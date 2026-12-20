@@ -6,13 +6,15 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { EnrollmentPrompt } from '../lib/enrollment';
 import { Enrollment } from './Enrollment';
 
+const code = `vis://applicant#${'ab'.repeat(32)}`;
+
 function invitation() {
   const prompt = {
     mode: 'person', inviter: 'Alice', machine: 'Studio', expiresAt: Date.now() + 1000,
     join: vi.fn<EnrollmentPrompt['join']>().mockResolvedValue(true),
-    dismiss: vi.fn(), pendingQr: vi.fn(() => 'local-only'),
+    dismiss: vi.fn(), pendingQr: vi.fn(() => code),
   } satisfies EnrollmentPrompt;
-  return { prompt, onClose: vi.fn(), renderQr: vi.fn((_code: string) => <span>Return QR</span>) };
+  return { prompt, onClose: vi.fn() };
 }
 
 afterEach(() => {
@@ -52,11 +54,11 @@ it('shows only the pending code after consent and removes it at expiry', async (
   await act(async () => { fireEvent.click(button('Join')); });
   expect(props.prompt.join).toHaveBeenCalledWith({ enroll: true, storeLocally: true });
   expect(screen.getByRole('status').textContent).toContain('Waiting for approval');
-  expect(props.renderQr).toHaveBeenCalledWith('local-only');
+  expect(screen.getByRole('img', { name: 'Approval QR code' }).querySelector('path')).toBeTruthy();
   expect(screen.queryByText('Sessions')).toBeNull();
-  expect(screen.queryByText('local-only')).toBeNull();
+  expect(document.body.innerHTML).not.toContain(code);
   act(() => vi.advanceTimersByTime(1000));
-  expect(screen.queryByText('Return QR')).toBeNull();
+  expect(screen.queryByRole('img')).toBeNull();
   expect(screen.getByRole('status').textContent).toContain('expired');
   expect(props.prompt.dismiss).toHaveBeenCalledOnce();
 });
@@ -73,7 +75,7 @@ it('ignores a late response after closing the pending request', async () => {
   fireEvent.click(button('Close'));
   await act(async () => finish(true));
   act(() => vi.advanceTimersByTime(1000));
-  expect(props.renderQr).not.toHaveBeenCalled();
+  expect(screen.queryByRole('img')).toBeNull();
   expect(screen.queryByRole('status')).toBeNull();
 });
 
@@ -100,6 +102,16 @@ it('does not render a code or allow reuse on failure', async () => {
   fireEvent.click(screen.getByRole('checkbox'));
   await act(async () => { fireEvent.click(button('Join')); });
   expect(screen.getByRole('alert')).toBeTruthy();
-  expect(props.renderQr).not.toHaveBeenCalled();
+  expect(screen.queryByRole('img')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Join' })).toBeNull();
+});
+
+it('never renders a device link as an approval code', async () => {
+  const props = invitation();
+  props.prompt.pendingQr.mockReturnValue('vis://invite/device#invalid');
+  render(<Enrollment {...props} />);
+  fireEvent.click(screen.getByRole('checkbox'));
+  await act(async () => { fireEvent.click(button('Join')); });
+  expect(screen.getByRole('alert')).toBeTruthy();
+  expect(screen.queryByRole('img')).toBeNull();
 });

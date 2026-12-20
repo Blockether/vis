@@ -36,7 +36,8 @@ async function decode(page, modules) {
 const results = [];
 let returned;
 
-const source = readFileSync(new URL('../src/lib/enrollment.ts', import.meta.url), 'utf8');
+const source = ['enrollment', 'applicantQr'].map(name =>
+  readFileSync(new URL(`../src/lib/${name}.ts`, import.meta.url), 'utf8')).join('\n');
 const script = ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
 }).outputText;
@@ -59,7 +60,7 @@ async function probe(engine) {
     const scan = await decode(page, fixture.modules);
     assert.ok(scan === fixture.scan, 'Invitation QR mismatch');
     const result = await page.evaluate(async ({ data, scan }) => {
-      const { prepareEnrollment } = await import('/enrollment.js');
+      const { prepareEnrollment, applicantPath } = await import('/enrollment.js');
       const offer = {
         mode: 'person', scan: data.scan, gatewayId: new Uint8Array(data.gatewayId),
         inviter: 'Owner', machine: 'Test', expiresAt: data.expiresAt,
@@ -75,9 +76,22 @@ async function probe(engine) {
       if (!prompt || prompt.pendingQr() !== null) throw new Error('Unexpected initial state');
       if (!await prompt.join({ enroll: true, storeLocally: true })) throw new Error('Submission failed');
       const qr = prompt.pendingQr();
+      const path = applicantPath(qr);
+      if (!path) throw new Error('Missing local QR');
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 225;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = 'white';
+      ctx.fillRect(0, 0, 225, 225);
+      ctx.scale(5, 5);
+      ctx.fillStyle = 'black';
+      ctx.fill(new Path2D(path));
+      const pixels = ctx.getImageData(0, 0, 225, 225);
+      const local = window.jsQR(pixels.data, 225, 225);
+      if (!local || local.data !== qr) throw new Error('Local approval QR mismatch');
       prompt.dismiss();
       if (prompt.pendingQr() !== null) throw new Error('Dismissal failed');
-      return qr;
+      return local.data;
     }, { data: fixture, scan });
     assert.equal(unexpected.length, 0);
     assert.match(result, /^vis:\/\/applicant#[a-f0-9]{64}$/);

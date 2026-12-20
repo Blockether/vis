@@ -1,13 +1,12 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
+import { applicantPath } from '../lib/applicantQr';
 import type { EnrollmentPrompt } from '../lib/enrollment';
 import { Button } from './ui/button';
 import { Checkbox } from './ui/checkbox';
 
 interface Props {
   prompt: EnrollmentPrompt;
-  // Trusted local renderer only. Never send the pending code to a QR service.
-  renderQr: (code: string) => ReactNode;
   onClose: () => void;
 }
 
@@ -61,7 +60,7 @@ function useInvitation(prompt: EnrollmentPrompt) {
   return { phase, dismiss, submit };
 }
 
-function Invitation({ prompt, renderQr, onClose }: Props) {
+function Invitation({ prompt, onClose }: Props) {
   const [store, setStore] = useState(false);
   const { phase, dismiss, submit } = useInvitation(prompt);
   if (phase === 'closed') return null;
@@ -73,7 +72,7 @@ function Invitation({ prompt, renderQr, onClose }: Props) {
         <Checkbox checked={store} onCheckedChange={setStore}>
           Create my identity and store my sign-in keys on this device.
         </Checkbox>
-      ) : <Status phase={phase} prompt={prompt} renderQr={renderQr} />}
+      ) : <Status phase={phase} prompt={prompt} />}
       <div className="flex flex-wrap gap-(--layout-gap)">
         {phase === 'consent' && <Button type="button" disabled={!store} onClick={() => submit(store)}>Join</Button>}
         <Button type="button" variant="outline" onClick={() => { dismiss(); onClose(); }}>
@@ -84,15 +83,20 @@ function Invitation({ prompt, renderQr, onClose }: Props) {
   );
 }
 
-function Status({ phase, prompt, renderQr }: Pick<Props, 'prompt' | 'renderQr'> & { phase: Phase }) {
+function Status({ phase, prompt }: Pick<Props, 'prompt'> & { phase: Phase }) {
   if (phase === 'expired') return <p role="status">Invitation expired. Ask for a new invitation.</p>;
   if (phase === 'sending') return <p role="status">Sending request…</p>;
   const qr = phase === 'pending' ? prompt.pendingQr() : null;
-  if (!qr) return <p role="alert">Could not confirm your request. Ask for a new invitation.</p>;
+  const path = qr && applicantPath(qr);
+  if (!path) return <p role="alert">Could not confirm your request. Ask for a new invitation.</p>;
   return (
     <>
       <p role="status">Waiting for approval. Show this code to your inviter. You don’t have access yet.</p>
-      {renderQr(qr)}
+      <svg role="img" aria-label="Approval QR code" viewBox="0 0 45 45" width="225" height="225"
+        className="h-auto max-w-full" shapeRendering="crispEdges">
+        <rect width="45" height="45" fill="white" />
+        <path d={path} fill="black" />
+      </svg>
     </>
   );
 }
