@@ -206,6 +206,23 @@ describe('execution grouping', () => {
     await waitFor(() => expect(view.queryByRole('button', { name: 'Show more' })).toBeNull());
   });
 
+  it('opens code at its final size without measuring each fold', () => {
+    const forms = [{ source: 'first()' }, { source: 'second()' }];
+    const view = renderOpenSteps(<IterationTrace whole iterations={iterations(forms)} />);
+    const buttons = view.getAllByRole('button', { name: 'Expand code' });
+    const bounds = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect');
+    try {
+      for (const button of buttons) fireEvent.click(button);
+      expect(view.container.querySelectorAll('[data-code-body]')).toHaveLength(2);
+      const measured = bounds.mock.contexts.some((node) =>
+        node instanceof HTMLElement && node.closest('[data-execution-code]'),
+      );
+      expect(measured).toBe(false);
+    } finally {
+      bounds.mockRestore();
+    }
+  });
+
   it('opens code and long output independently for each execution', () => {
     const forms = [
       { source: 'first()', stdout: '1\n2\n3\n4\n5\nfirst tail' },

@@ -1715,6 +1715,9 @@ function outputPreview(text: string) {
   return head.endsWith('\r') || /[\uD800-\uDBFF]$/.test(head) ? head.slice(0, -1) : head;
 }
 
+// Rotating each SVG path invalidates layout on every frame when a run opens.
+const traceChevron = '[&>.lucide-chevron-right>path]:transition-none';
+
 function FormCode({ value, language, interrupted, title, action, icon }: {
   icon: 'code' | ReturnType<typeof operationIcon>;
   title: string;
@@ -1734,7 +1737,7 @@ function FormCode({ value, language, interrupted, title, action, icon }: {
             open={expanded}
             variant="execution"
             inlineChevron
-            className="min-h-6 min-w-0 flex-1 gap-(--layout-xs) rhythm-trace after:inset-y-0"
+            className={`${traceChevron} min-h-6 min-w-0 flex-1 gap-(--layout-xs) rhythm-trace after:inset-y-0`}
             data-search-toggle
             aria-label={expanded ? 'Collapse code' : 'Expand code'}
             aria-description={title}
@@ -1747,11 +1750,11 @@ function FormCode({ value, language, interrupted, title, action, icon }: {
         ) : <span className="min-w-0 flex-1 truncate type-trace-detail">{title}</span>}
         {action}
       </header>
-      <CollapsibleContent open={expanded}>{() => (
-        <div data-code-body className="border-b border-edge">
+      {expanded && (
+        <div data-code-body className={`border-b border-edge ${transcriptEnterClass}`}>
           <SyntaxCodeBlock value={value} language={language} compact bare frameless />
         </div>
-      )}</CollapsibleContent>
+      )}
     </section>
   );
 }
@@ -3284,7 +3287,7 @@ function StepDigest({
         alignsWithMarks
         size="lg"
         open={isOpen}
-        className={`relative flex-1 min-h-6 rhythm-row after:absolute after:inset-x-0 after:-inset-y-2.5 after:-z-10 after:content-[""] mouse:after:inset-y-0 ${failed ? 'text-err-ink!' : ''}`}
+        className={`${traceChevron} relative flex-1 min-h-6 rhythm-row after:absolute after:inset-x-0 after:-inset-y-2.5 after:-z-10 after:content-[""] mouse:after:inset-y-0 ${failed ? 'text-err-ink!' : ''}`}
         inlineChevron
         tally={parts.length > 0 && (
           <span className="ml-auto max-w-[65%] shrink-0 pl-(--layout-sm) text-right [&>span>span]:whitespace-nowrap">
