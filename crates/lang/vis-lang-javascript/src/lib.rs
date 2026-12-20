@@ -26,17 +26,6 @@ impl Tool for Method {
                 return encode_result(format::run(cx, &base, &args).await?).map(vis_lang::present);
             }
             let cwd = text(&args, "cwd");
-            if self.0 == "affected" {
-                let mut snapshot = vis_lang::affected(cx).await?;
-                if !cwd.is_empty() {
-                    let root = base.join(cwd).real()?;
-                    if !root.starts_with(&base) || !root.dir_exists() {
-                        return Err(fault("cwd must be a directory in the session"));
-                    }
-                    snapshot.paths.retain(|p| base.join(p).starts_with(&root));
-                }
-                return encode_result(snapshot);
-            }
             if matches!(self.0, "check" | "run_tests") {
                 let first = args["paths"]
                     .as_str()
@@ -62,7 +51,8 @@ impl Tool for Method {
                         .map(vis_lang::present);
                 }
                 let selected = runtime::select(&root, text(&args, "runtime"))?;
-                return runner::tests(cx, &base, &root, &args, selected).await;
+                return encode_result(runner::tests(cx, &root, &args, selected).await?)
+                    .map(vis_lang::present);
             }
             let root = base.join(cwd).real()?;
             if self.0 == "repl_eval" && args["code"].is_string() {
@@ -112,19 +102,15 @@ pub fn declaration() -> Value {
     let mut value: Value =
         serde_json::from_str(DECLARATION).expect("declaration.json is valid JSON");
     value["version"] = env!("CARGO_PKG_VERSION").into();
+    value["prompt"] = vis_lang::PROMPT.into();
     value
 }
 
-/// The worker: the `js.*` tools and the fixed prompt.
+/// The JavaScript tools with the shared language prompt.
 pub fn extension() -> Extension {
-    let prompt = declaration()["prompt"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
     [
         "check",
         "format",
-        "affected",
         "run_tests",
         "repl_start",
         "repl_status",
@@ -132,7 +118,7 @@ pub fn extension() -> Extension {
         "repl_stop",
     ]
     .into_iter()
-    .fold(Extension::new().prompt(prompt), |worker, id| {
+    .fold(Extension::new().prompt(vis_lang::PROMPT), |worker, id| {
         worker.tool(Method(id))
     })
 }

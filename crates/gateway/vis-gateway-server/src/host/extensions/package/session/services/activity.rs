@@ -398,7 +398,7 @@ mod tests {
             presentation: None,
             bytes: 0,
         };
-        let result = json!({"language":"go","passed":3,"total":3,"failed":0,"skipped":0,"failures":[],"duration_ms":10,"is_passed":true,"freshness":"stable"});
+        let result = json!({"language":"go","passed":3,"total":3,"failed":0,"skipped":0,"failures":[],"duration_ms":10,"is_passed":true});
         let (card, _) = row.result_card(&result).unwrap();
         assert_eq!(card["summary"], "3 passed");
         let record = json!({"__vis_object__":"TestResult", "__vis_attrs__":result, "__vis_text__":"3 passed"});
@@ -470,7 +470,7 @@ mod tests {
                 )
                 .unwrap()
         };
-        let result = json!({"language":"js","passed":3,"total":3,"failed":0,"skipped":0,"failures":[],"duration_ms":10,"is_passed":true,"freshness":"stable"});
+        let result = json!({"language":"js","passed":3,"total":3,"failed":0,"skipped":0,"failures":[],"duration_ms":10,"is_passed":true});
         let started = run_tests();
         started.show_tests(&vis_guest::runtime::Object::new()).await;
         started.finish(State::Succeeded, Some(&result)).await;

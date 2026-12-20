@@ -117,7 +117,7 @@ const CALLS: &[(&str, &[&str], &str)] = &[
     (
         "council.owners",
         &[],
-        "Name the sessions that changed paths in this workspace: candidates with source and confidence, never one culprit.",
+        "Path ownership is unavailable while Review is offline. Ping sessions directly.",
     ),
 ];
 
@@ -349,6 +349,14 @@ impl Bindings {
             tools,
             ..Self::default()
         }
+    }
+
+    /// Only installed built-ins participate. A client can shadow the same binding.
+    pub(super) fn project_language(&self, id: &str) -> Option<&'static str> {
+        if self.tools.iter().any(|row| same_binding(&row.tool, id)) {
+            return None;
+        }
+        self.installed.as_ref()?.project_language(id)
     }
 
     /// The exact tool IDs bound in the session and admitted on its return path.

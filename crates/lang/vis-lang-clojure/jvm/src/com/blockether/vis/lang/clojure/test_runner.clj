@@ -1094,12 +1094,12 @@
                               {:type :clj/bad-args
                                :got arg
                                :examples
-                               ["clj.run_tests([\"test/com/example/thing_test.clj\"])"
-                                "clj.run_tests([\"src/com/example/thing.clj\"])"
-                                "clj.run_tests([\"test/com/example/thing_test.clj::adds-test\"])"
-                                "clj.run_tests([\"::adds-test\"])"
-                                "clj.run_tests(namespaces=[\"com.example.thing-test\"])"
-                                "clj.run_tests([\"test\"], exclude=[\"slow\"])"]}))))
+                               ["lang.run_tests(language=\"clojure\", paths=[\"test/com/example/thing_test.clj\"])"
+                                "lang.run_tests(language=\"clojure\", paths=[\"src/com/example/thing.clj\"])"
+                                "lang.run_tests(language=\"clojure\", paths=[\"test/com/example/thing_test.clj::adds-test\"])"
+                                "lang.run_tests(language=\"clojure\", paths=[\"::adds-test\"])"
+                                "lang.run_tests(language=\"clojure\", namespaces=[\"com.example.thing-test\"])"
+                                "lang.run_tests(language=\"clojure\", paths=[\"test\"], exclude=[\"slow\"])"]}))))
 
 (defn- namespace-name?
   "True when a `paths` entry is spelled as a namespace (`a.core-test`): a dotted
@@ -1307,7 +1307,7 @@
                  "nREPL at localhost:" port
                  " went down mid-run (" (.getMessage e)
                  ") — the server is no longer reachable. Stop it, "
-                 "then start a fresh one (repl \"clojure\" \"stop\", then repl \"clojure\" \"start\"), and retry.")
+                 "then start a fresh one (lang.repl_stop(language=\"clojure\"), then lang.repl_start(language=\"clojure\")), and retry.")
                "repl_unusable" true}
               (throw e))))))))
 
@@ -2298,7 +2298,7 @@
         (update result
                 "error"
                 (fn [e]
-                  (str e " Stop it (clj.repl_stop()) — the next run then uses a clean JVM.")))
+                  (str e " Stop it (lang.repl_stop(language=\"clojure\")) — the next run then uses a clean JVM.")))
         :else result))
 
 (defn- has-build-file?
@@ -2373,7 +2373,7 @@
           (case (str (get result "mode"))
             "repl"
             (str "the run REUSED this session's nREPL, which carries only the aliases"
-                 " `repl_start` booted it with — clj.repl_stop() first for a clean"
+                 " `repl_start` booted it with — lang.repl_stop(language=\"clojure\") first for a clean"
                  " JVM, or restart that REPL with these aliases")
 
             "this run did not invoke the deps.edn CLI")
@@ -2385,27 +2385,6 @@
               "note"
               (fn [n]
                 (if (str/blank? (str n)) note (str note " " n)))))))
-
-(defn- isolated-tests
-  "A project must explicitly promise that changing this file cannot affect any
-   other test, even via runtime loading or shared state. Match only files in
-   the runner's own index, never read an arbitrary change path."
-  [changes index]
-  (when (seq changes)
-    (let [paths
-          (set changes)
-
-          names
-          (for [[n ^java.io.File file]
-                index
-
-                :when (and (paths (.getCanonicalPath file))
-                           (str/ends-with? (.getName file) "_test.clj")
-                           (true? (:vis/isolated (meta (declared-ns file)))))]
-
-            n)]
-
-      (when (= (count paths) (count names)) (vec (sort names))))))
 
 (defn clj-test-fn
   "Run tests selected by paths, namespaces or vars. Source paths map to their
@@ -2550,21 +2529,12 @@
              (seq cljs-nses)
              (and shadow-root (shadow-config (.getPath ^java.io.File shadow-root))))
 
-         isolated
-         (when (and (true? (get arg "fresh"))
-                    (not cljs?)
-                    (not (:coverage norm))
-                    (not-any? seq
-                              [paths ns-selectors (:include norm) (:exclude norm) (:aliases norm)]))
-           (isolated-tests (get arg "changes") (:ns-files selection)))
-
          {:keys [nses] :as norm}
          (assoc norm
            :vars (:vars resolved)
-           :nses (or isolated (:nses selection))
-           :namespace-focus? (boolean (or isolated (some :path paths) (some :ns ns-selectors)))
-           :focused? (boolean (or isolated
-                                  (seq paths)
+           :nses (:nses selection)
+           :namespace-focus? (boolean (or (some :path paths) (some :ns ns-selectors)))
+           :focused? (boolean (or (seq paths)
                                   (seq ns-selectors)
                                   (seq (:include norm))
                                   (seq (:exclude norm)))))
@@ -2595,7 +2565,7 @@
          ;; also when it has none: any other REPL runs another env, so the clean JVM
          ;; runs. A REPL attached from outside has no fingerprint and counts as none.
          port
-         (when-not (or cljs? (:coverage norm) (true? (get arg "fresh")))
+         (when-not (or cljs? (:coverage norm))
            (let [repl (repl-manager/live-repl-for-dir session-id eff-root)]
              (when (= (host/env-fingerprint (host/call-env-values (:env norm)))
                       (or (:env-fingerprint repl) {}))
@@ -2655,7 +2625,5 @@
                        (run-via-cli eff-root norm)
                        result)]
 
-         (host/success {:result (cond-> (assoc (note-unapplied-aliases (:aliases norm) result')
-                                          "language" "clojure")
-                                  isolated
-                                  (assoc "isolated" isolated))}))))))
+         (host/success {:result (assoc (note-unapplied-aliases (:aliases norm) result')
+                                  "language" "clojure")}))))))

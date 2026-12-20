@@ -202,7 +202,7 @@ fn builds_and_test_runs_use_runner_verdicts() {
 
     let plain = TestResult::of("Go", TestCounts::default(), 0, Vec::new(), "", None);
     assert!(!plain.is_passed);
-    assert_eq!(json!(plain)["freshness"], "unknown");
+    assert!(json!(plain).get("freshness").is_none());
     assert_eq!(json!(plain)["coverage"], Value::Null);
     let counts = TestCounts {
         total: 3,

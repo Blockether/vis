@@ -27,7 +27,7 @@ error card for the provider, HTTP status, and request ID. Give the ID to provide
 
 The agent gets the same details with `read_session()`. An iteration lists its routing
 failures, a block its Bash processes; `await block.shells[0].output.read()` reads one log whole.
-[Inspect a session](sessions-api.md#inspect-the-record-of-a-session).
+[Read the session history](sessions-api.md#read-the-history-of-a-session).
 
 ## Rotation and retention
 

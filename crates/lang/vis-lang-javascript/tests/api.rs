@@ -7,15 +7,28 @@ fn declaration_names_the_js_tools_without_implementations() {
     assert_eq!(value["alias"], "js");
     assert_eq!(value["version"], env!("CARGO_PKG_VERSION"));
     assert!(value.get("implementations").is_none());
-    assert!(
-        value["prompt"]
-            .as_str()
-            .is_some_and(|text| !text.is_empty())
-    );
-    let ids: Vec<&str> = value["groups"][0]["methods"]
+    assert_eq!(value["prompt"], vis_lang::PROMPT);
+    let methods = value["groups"][0]["methods"].as_array().unwrap();
+    let tests = methods.iter().find(|row| row["id"] == "run_tests").unwrap();
+    let names: Vec<_> = tests["parameters"]
         .as_array()
-        .into_iter()
-        .flatten()
+        .unwrap()
+        .iter()
+        .map(|field| field["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "paths",
+            "cwd",
+            "keyword",
+            "max_failures",
+            "timeout",
+            "runtime"
+        ]
+    );
+    let ids: Vec<&str> = methods
+        .iter()
         .filter_map(|method| method["id"].as_str())
         .collect();
     assert_eq!(
@@ -23,7 +36,6 @@ fn declaration_names_the_js_tools_without_implementations() {
         [
             "check",
             "format",
-            "affected",
             "run_tests",
             "repl_start",
             "repl_status",

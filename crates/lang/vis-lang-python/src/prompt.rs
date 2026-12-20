@@ -1,16 +1,4 @@
-//! What the model reads about these tools.
-
-/// The extension's prompt.
-pub const PROMPT: &str = "Python tools, not shell (signatures: doc(name)):
-- Format -> py.format (paths write by default; dry=True previews; source stays in memory)
-- Lint and check types -> py.check
-- Test without REPL -> py.run_tests (coverage=True: gaps per file, raw JSON via py.read_coverage(report); affected=True: full discovery when dependencies are uncertain)
-- Changed paths -> py.affected(); wait from a revision -> py.watch_changes(revision, timeout)
-- Start with project dependencies -> py.repl_start (install failures in detail)
-- Find a live REPL -> py.repl_status (it persists between calls)
-- Evaluate with project packages -> py.repl_eval (not sandbox Python); call py.repl_start if stopped
-- Refresh loaded source in place -> py.repl_refresh; existing imports and instances may need rebinding
-- End REPL -> py.repl_stop; confirm before discarding globals";
+//! Reports on Python syntax errors and repairs.
 
 use vis_extension::{CallContext, ContextFacts};
 
@@ -99,7 +87,7 @@ mod tests {
         assert!(filename("../x").is_none());
         assert_eq!(render(&[], &[]), "");
         let lines = vec!["🐈".repeat(500); 100];
-        assert!(render(&lines, &lines).len() + PROMPT.len() < 16384);
+        assert!(render(&lines, &lines).len() + vis_lang::PROMPT.len() < 16384);
         assert!(render(&[], &["x.py: closed (".into()]).contains("x.py: closed ("));
     }
 }

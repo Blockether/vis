@@ -12,11 +12,6 @@ members = [
 # The desktop Companion build unpacks a Tauri project here. It is not a member.
 exclude = ["apps/vis-companion/build"]
 
-# Cross-crate inputs from src, tests, examples and benches (*.rs) must
-# follow Cargo dependencies. Other inputs still select the full workspace.
-[workspace.metadata.vis]
-cargo-source-graph = true
-
 [workspace.package]
 version = "1.10.0"
 edition = "2024"

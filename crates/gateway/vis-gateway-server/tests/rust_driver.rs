@@ -143,30 +143,43 @@ fn latency() {
 }
 
 #[test]
-#[ignore = "uses the local Cargo registry to measure reuse across two fresh drivers"]
+#[ignore = "manual benchmark of dependency builds within and across drivers"]
 fn cached_dependency() {
     let project = std::env::temp_dir().join(format!("vis-rs-dep-{}", std::process::id()));
-    let mut hits = Vec::new();
+    let dep = project.join("probe");
+    fs::create_dir_all(dep.join("src")).unwrap();
+    fs::write(
+        dep.join("Cargo.toml"),
+        "[package]\nname='probe'\nversion='0.1.0'\nedition='2024'\n",
+    )
+    .unwrap();
+    fs::write(dep.join("src/lib.rs"), "pub const ANSWER: u32 = 42;").unwrap();
+    fs::write(
+        dep.join("build.rs"),
+        r#"use std::{fs::OpenOptions, io::Write};
+fn main() {
+    println!("cargo:rerun-if-changed=src/lib.rs");
+    let mut builds = OpenOptions::new().append(true).create(true).open("../builds").unwrap();
+    builds.write_all(b"x").unwrap();
+}"#,
+    )
+    .unwrap();
+
+    let count = || fs::metadata(project.join("builds")).unwrap().len();
     for name in ["first", "second"] {
         let mut driver = Driver::start(&project, name);
         assert_eq!(driver.call(Request::Ping), Reply::default());
-        let answer = driver.eval(":dep memchr = \"2\"\nmemchr::memchr(97,b\"cat\")");
-        assert_eq!(answer.value, "Some(1)", "{answer:?}");
-        let stats = driver.eval(":cache");
-        eprintln!("{name}: {}", stats.value);
-        hits.push(
-            stats
-                .value
-                .lines()
-                .find_map(|s| s.strip_prefix("Hits: "))
-                .unwrap()
-                .parse::<u64>()
-                .unwrap(),
-        );
+        let load = |driver: &mut Driver| {
+            let loaded = driver.eval(":dep probe = { path = 'probe' }");
+            assert!(loaded.error.is_empty(), "{loaded:?}");
+            let answer = driver.eval("probe::ANSWER");
+            assert_eq!(answer.value, "42", "{answer:?}");
+        };
+        load(&mut driver);
+        let builds = count();
+        eprintln!("{name}: {builds} cumulative dependency builds");
+        load(&mut driver);
+        assert_eq!(count(), builds, "a repeated import rebuilt the dependency");
     }
-    assert!(
-        hits[1] > hits[0],
-        "the second driver did not reuse the compiled dependency"
-    );
     fs::remove_dir_all(project).unwrap();
 }

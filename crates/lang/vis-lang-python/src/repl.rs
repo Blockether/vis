@@ -68,18 +68,7 @@ struct Session {
     sync: Option<crate::environment::Sync>,
     /// True while code that ignored an interrupt can still hold the driver.
     stuck: bool,
-    changes: Changes,
     quiet: Duration,
-}
-
-/// A missing baseline cannot safely be recovered by taking a later snapshot.
-enum Changes {
-    New,
-    Unavailable,
-    Since {
-        revision: String,
-        pending: Vec<String>,
-    },
 }
 
 thread_local! {
@@ -311,7 +300,7 @@ impl Session {
 fn closed(text: &str) -> Error {
     let said = tail_lines(text, STDERR_TAIL_LINES);
     errors::failed(format!(
-        "Python REPL closed the connection; start it again with py.repl_start().{}",
+        "Python REPL closed the connection; start it again with lang.repl_start(language='python').{}",
         if said.is_empty() {
             String::new()
         } else {
@@ -321,7 +310,9 @@ fn closed(text: &str) -> Error {
 }
 
 fn gone() -> Error {
-    errors::failed("The Python REPL is not running; start it with py.repl_start().")
+    errors::failed(
+        "The Python REPL is not running; start it with lang.repl_start(language='python').",
+    )
 }
 
 fn session_of(dir: &Path, session: Option<&Session>, state: &str, detail: &str) -> ReplSession {
@@ -360,7 +351,7 @@ pub(crate) async fn warm(cx: &CallContext, dir: &Path) -> Result<(), Error> {
 fn live_upgrade() -> Error {
     Error::fault(
         "repl-live",
-        "this directory has a live REPL. Its globals are the work, so it is never replaced. Call py.repl_stop, then py.repl_start with upgrade.",
+        "this directory has a live REPL. Its globals are the work, so it is never replaced. Call lang.repl_stop(language='python'), then lang.repl_start(language='python', upgrade=True).",
         None,
     )
 }
@@ -394,7 +385,7 @@ pub async fn start(cx: &CallContext, cwd: &str, upgrade: bool) -> Result<ReplSes
     if upgrade && !can_sync {
         return Err(Error::fault(
             "dependency-sync-off",
-            "upgrade needs dependency sync. It is off for this session, so no installer runs. Turn dependency sync on, then call py.repl_start with upgrade.",
+            "upgrade needs dependency sync. It is off for this session, so no installer runs. Turn dependency sync on, then call lang.repl_start(language='python', upgrade=True).",
             None,
         ));
     }
@@ -455,7 +446,6 @@ async fn launch(
         ids: 0,
         sync,
         stuck: false,
-        changes: Changes::New,
         quiet,
     })
 }
@@ -594,8 +584,7 @@ pub async fn eval(
 /// Reload loaded Python source modules without replacing the interpreter.
 ///
 /// # Errors
-/// No interpreter runs, the gateway snapshot is incomplete or unavailable
-/// for automatic discovery, or the host refused a step.
+/// No interpreter runs or the host refused a step.
 pub async fn refresh(
     cx: &CallContext,
     cwd: &str,
@@ -634,42 +623,6 @@ async fn run_request(
         ACTIVE.with(|active| active.borrow_mut().insert(lease.id.clone(), "warming"));
         await_startup(cx, session).await?;
         ACTIVE.with(|active| active.borrow_mut().insert(lease.id.clone(), "busy"));
-    }
-    // Take the baseline under the lease, before the first user import. An
-    // ordinary eval must never acknowledge changes to already loaded code.
-    let first = matches!(session.changes, Changes::New);
-    if first {
-        session.changes = match vis_lang::affected(cx).await {
-            Ok(snapshot) if snapshot.complete => Changes::Since {
-                revision: snapshot.revision,
-                pending: Vec::new(),
-            },
-            _ => Changes::Unavailable,
-        };
-    }
-    let mut next = None;
-    let refresh = request["op"] == "refresh";
-    if refresh || !first {
-        let mut paths = Vec::new();
-        if let Changes::Since { revision, pending } = &session.changes
-            && let Ok(snapshot) = vis_lang::affected_since(cx, revision).await
-            && snapshot.complete
-        {
-            paths = snapshot.paths;
-            paths.extend_from_slice(pending);
-            next = Some(snapshot.revision);
-        }
-        if refresh && next.is_none() && request["modules"] == json!([]) {
-            return Err(errors::failed(
-                "Change history is incomplete. No modules were reloaded.",
-            ));
-        }
-        if refresh {
-            request["paths"] = json!(paths);
-        } else {
-            request["paths"] = json!(next.take().map(|_| paths));
-            request["root"] = json!(cx.session_root().await?);
-        }
     }
     // If the caller is cancelled, the interpreter can still be evaluating.
     session.stuck = true;
@@ -731,7 +684,7 @@ async fn run_request(
             session.stuck = true;
             let answer = result_of(
                 session,
-                &json!({"exc": format!("{said}, and the code did not stop on KeyboardInterrupt. It can wait in a C call or catch the interrupt. The REPL is busy until the code ends. Call py.repl_stop() to end it, and lose its globals.")}),
+                &json!({"exc": format!("{said}, and the code did not stop on KeyboardInterrupt. It can wait in a C call or catch the interrupt. The REPL is busy until the code ends. Call lang.repl_stop(language='python') to end it, and lose its globals.")}),
                 code,
                 began,
             );
@@ -739,14 +692,6 @@ async fn run_request(
         }
         Err(error) => return Err(error),
     };
-    if let Some(revision) = next
-        && answer["ok"] == true
-    {
-        // Explicit refresh may have left other loaded modules untouched.
-        let pending = serde_json::from_value(answer["pending"].clone())
-            .map_err(|_| errors::failed("missing pending paths in refresh reply"))?;
-        session.changes = Changes::Since { revision, pending };
-    }
     let mut answer = result_of(session, &answer, code, began);
     if let Some(proposal) = accepted {
         answer.repairs = proposal.notes();
@@ -942,14 +887,13 @@ mod tests {
             )["value"],
             "1"
         );
-        let refresh = |id, modules: &[&str]| json!({"id": id, "op": "refresh", "root": place, "paths": ["sample.py"], "modules": modules});
+        let refresh = |id, modules: &[&str]| json!({"id": id, "op": "refresh", "root": place, "modules": modules});
         std::fs::write(&source, "def value(): return 2\n").unwrap();
-        let stale = ask(
-            json!({"id":"stale", "code":"sample.value()", "root":place, "paths":["sample.py"]}),
-        );
-        assert_eq!(stale["value"], "1");
-        assert!(stale["out"].as_str().unwrap().contains("sample.py"));
-        let refreshed = ask(refresh("fresh", &[]));
+        let before = ask(json!({"id":"before", "code":"sample.value()"}));
+        assert_eq!(before["value"], "1");
+        assert_eq!(before["out"], "");
+        assert_eq!(ask(refresh("empty", &[]))["ok"], false);
+        let refreshed = ask(refresh("fresh", &["sample"]));
         assert_eq!(refreshed["ok"], true, "{refreshed}");
         assert_eq!(
             ask(json!({"id": "bindings", "code": "(x, sample.value(), value())"}))["value"],
@@ -983,13 +927,12 @@ mod tests {
         );
         let retry = ask(refresh("retry", &["first"]));
         assert_eq!(retry["ok"], true);
-        assert_eq!(retry["pending"], json!(["sample.py"]));
         assert_eq!(
             ask(json!({"id":"clean", "code":"(hasattr(first, 'old'), first.new)"}))["value"],
             "(False, 2)"
         );
         std::fs::remove_file(source).unwrap();
-        let removed = ask(refresh("removed", &[]));
+        let removed = ask(refresh("removed", &["sample"]));
         assert!(
             removed["exc"]
                 .as_str()

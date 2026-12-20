@@ -95,9 +95,6 @@ struct TestArgs {
     /// Continue with the remaining test binaries after a failure.
     #[serde(default)]
     no_fail_fast: bool,
-    /// Test the changed packages and their dependents, or the workspace if uncertain.
-    #[serde(default)]
-    affected: bool,
 }
 
 impl TestArgs {
@@ -129,7 +126,7 @@ impl TestArgs {
                 .filter(|(_, root, _)| *root == source);
             let Some((pkg, _, flag)) = found.next() else {
                 return Err(failed(format!(
-                    "{path} is not a test target root. See test_paths in rs.workspace()."
+                    "{path} is not a test target root. See test_paths in lang.workspace(language='rust')."
                 )));
             };
             let name = pkg["name"]
@@ -155,13 +152,6 @@ impl TestArgs {
         if self.keyword.starts_with('-') || (self.exact && self.keyword.is_empty()) {
             return Err(failed(
                 "Pass a test name as keyword; exact requires a keyword",
-            ));
-        }
-        if self.affected
-            && (self.cargo.workspace || !self.cargo.package.is_empty() || !self.paths.0.is_empty())
-        {
-            return Err(failed(
-                "affected cannot be combined with workspace, package or paths",
             ));
         }
         if !self.paths.0.is_empty() && (self.cargo.workspace || self.cargo.all_targets) {
@@ -231,7 +221,7 @@ impl Tool for TestTool {
     fn declaration(&self) -> vis_extension::Result<Value> {
         row::<TestArgs, TestResult>(
             self.id(),
-            "Run Rust tests with Cargo. Use paths for specific test target roots or affected for changed packages and dependents. keyword filters test names in either scope. Check freshness separately from is_passed.",
+            "Run Rust tests with Cargo. Use package to choose a crate and paths for specific test target roots. keyword filters test names.",
             json!({"label":"Test Rust project","presenter":"tests"}),
             "verification",
         )
@@ -252,58 +242,22 @@ fn scope_args(argv: &mut Vec<String>, flags: impl IntoIterator<Item = String>) {
 async fn run_tests(cx: &CallContext, args: TestArgs) -> Result<Value, Error> {
     let mut argv = args.argv()?;
     let cwd = directory(cx, &args.cargo.cwd).await?;
-    let (revision, complete, reason) = if args.affected {
-        let plan = crate::affected::plan(cx, &cwd).await?;
-        if !plan.workspace && plan.packages.is_empty() {
-            return crate::encoded(TestResult {
-                language: "rust".into(),
-                output: format!("{} Revision: {}", plan.reason, plan.revision),
-                ..Default::default()
-            });
-        }
-        if plan.workspace {
-            scope_args(&mut argv, ["--workspace".into()]);
-        } else {
-            scope_args(
-                &mut argv,
-                plan.packages.iter().map(|name| format!("--package={name}")),
-            );
-        }
-        (plan.revision, plan.complete, plan.reason)
-    } else if !args.paths.0.is_empty() {
-        let snapshot = vis_lang::affected(cx).await.unwrap_or_default();
+    if !args.paths.0.is_empty() {
         let root = directory(cx, "").await?.canonicalize()?;
         let cwd = cwd.canonicalize()?;
-        let meta = crate::affected::metadata(cx, &cwd)
-            .await?
-            .filter(|m| crate::affected::covered(m, &root))
-            .ok_or_else(|| {
-                failed("Test paths need locked offline metadata covering the session workspace")
-            })?;
+        if !cwd.starts_with(&root) {
+            return Err(failed("Cargo directory is outside the session root"));
+        }
+        let meta = crate::workspace::metadata(cx, &cwd).await?;
+        if !crate::workspace::test_paths_inside(&meta, &root) {
+            return Err(failed(
+                "Open a session covering the workspace and its local dependencies",
+            ));
+        }
         scope_args(&mut argv, args.targets(&meta, &cwd)?);
-        (snapshot.revision, snapshot.complete, "")
-    } else {
-        let snapshot = vis_lang::affected(cx).await.unwrap_or_default();
-        let problem = if snapshot.complete {
-            crate::affected::scope_problem(cx, &cwd).await?
-        } else {
-            Some("The checkout snapshot was incomplete before testing.")
-        };
-        (
-            snapshot.revision,
-            problem.is_none(),
-            problem.unwrap_or_default(),
-        )
-    };
-    let done = run(cx, argv).cwd(cwd).await?;
-    let mut result = test_result(&done);
-    result.freshness = vis_lang::freshness(cx, complete.then_some(revision.as_str())).await;
-    let mut shown = crate::encoded(result)?;
-    if !reason.is_empty() {
-        let summary = shown["text"].as_str().unwrap_or_default();
-        shown["text"] = json!(format!("{summary}\n{reason}"));
     }
-    Ok(shown)
+    let done = run(cx, argv).cwd(cwd).await?;
+    crate::encoded(test_result(&done))
 }
 
 pub struct BuildTool;
@@ -538,6 +492,7 @@ mod tests {
         );
         let declaration = TestTool.declaration().unwrap();
         let parameters = declaration["parameters"].as_array().unwrap();
+        assert!(!parameters.iter().any(|param| param["name"] == "affected"));
         for name in [
             "cwd",
             "package",
@@ -545,7 +500,6 @@ mod tests {
             "features",
             "paths",
             "keyword",
-            "affected",
         ] {
             assert!(
                 parameters.iter().any(|param| param["name"] == name),
@@ -563,7 +517,7 @@ mod tests {
     }
 
     #[test]
-    fn target_roots_and_affected_flags_precede_the_name_filter() {
+    fn target_roots_precede_the_name_filter() {
         let mut meta = json!({"workspace_members":["a","b"],"packages":[
             {"id":"a","name":"a","targets":[
                 {"test":true,"src_path":"/w/src/lib.rs","kind":["lib"],"name":"a"},
@@ -598,11 +552,10 @@ mod tests {
         }
         meta["packages"][1]["targets"][0]["src_path"] = json!("/w/src/lib.rs");
         assert!(args.targets(&meta, Path::new("/w")).is_err());
-        let args: TestArgs =
-            vis_extension::decode_args(json!({"affected":true,"keyword":"works"})).unwrap();
-        let mut argv = args.argv().unwrap();
-        scope_args(&mut argv, ["--package=a".into()]);
-        assert_eq!(&argv[4..], ["--package=a", "--", "works"]);
+    }
+
+    #[test]
+    fn a_run_with_no_matching_tests_does_not_pass() {
         assert!(
             !test_result(&ToolRun {
                 exit_code: 0,
@@ -610,22 +563,6 @@ mod tests {
             })
             .is_passed
         );
-    }
-
-    #[test]
-    fn affected_test_scope_cannot_be_overridden() {
-        for extra in [
-            json!({"package":"a"}),
-            json!({"workspace":true}),
-            json!({"paths":"src/lib.rs"}),
-        ] {
-            let mut args = json!({"affected": true});
-            args.as_object_mut()
-                .unwrap()
-                .extend(extra.as_object().unwrap().clone());
-            let args: TestArgs = vis_extension::decode_args(args).unwrap();
-            assert!(args.argv().is_err());
-        }
     }
 
     #[test]

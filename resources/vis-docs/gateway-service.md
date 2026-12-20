@@ -317,5 +317,6 @@ Keep remote authentication on.
 
 ## Collect evidence when work stops progressing
 
-Vis writes a JSON report before stopping an unresponsive worker. Review it before sharing.
-[Hang reports](logging.md#hang-reports) and [retention](logging.md#rotation-and-retention).
+Vis writes a JSON report before stopping an unresponsive worker.
+[Review it before sharing](logging.md#review-before-sharing) and check
+[log retention](logging.md#rotation-and-retention).

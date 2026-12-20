@@ -47,10 +47,17 @@ pub fn ask(id: &str, args: &Value, plan: &Plan<'_>) -> Result<Ask> {
         "check" => Ok(check(args)),
         "run_tests" => run_tests(args),
         "repl_start" => Ok(repl_start(args)),
-        "repl_refresh" => Ok(Ask::repl(
-            "refresh",
-            json!({"namespaces": list(args, "namespaces")}),
-        )),
+        "repl_refresh" => {
+            let names = list(args, "namespaces");
+            if names.is_empty()
+                || args["namespaces"]
+                    .as_array()
+                    .is_some_and(|rows| rows.len() != names.len())
+            {
+                return invalid("Give one or more nonempty namespace names.");
+            }
+            Ok(Ask::repl("refresh", json!({"namespaces": names})))
+        }
         "repl_status" => Ok(Ask::repl("status", json!({}))),
         "repl_stop" => Ok(repl_stop(args)),
         "repl_connect" => Ok(repl_connect(args)),
@@ -124,18 +131,10 @@ fn check(args: &Value) -> Ask {
     Ask::new("lint", arg)
 }
 
-/// Send a complete change set to the runner. Only Clojure selects namespaces.
-pub fn changed_tests(ask: &mut Ask, base: &std::path::Path, paths: &[String]) {
-    ask.arg["changes"] = json!(paths.iter().map(|p| base.join(p)).collect::<Vec<_>>());
-}
-
 /// The project's tests, keeping a margin of its own limit to answer in.
 fn run_tests(args: &Value) -> Result<Ask> {
     let paths = list(args, "paths");
     let mut arg = Map::new();
-    if flag(args, "affected") {
-        arg.insert("fresh".into(), json!(true));
-    }
     if !paths.is_empty() {
         arg.insert("paths".into(), json!(paths));
     }

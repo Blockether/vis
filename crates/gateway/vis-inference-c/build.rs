@@ -137,6 +137,11 @@ fn main() {
 fn zonos() {
     println!("cargo:rerun-if-changed=zonos");
     let mut config = cmake::Config::new("zonos");
+    // On macOS an auto-detected sccache can exceed the socket path limit in a worker's TMPDIR.
+    // CMake still honors an explicit compiler launcher.
+    if cfg!(target_os = "macos") {
+        config.define("GGML_CCACHE", "OFF");
+    }
     // ggml cannot build portable ARM64 kernels with the MSVC compiler.
     if env::var("TARGET").as_deref() == Ok("aarch64-pc-windows-msvc") {
         config.generator_toolset("ClangCL").cxxflag("/EHsc");

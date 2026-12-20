@@ -1,15 +1,13 @@
 //! Git reads repository-local settings even with global settings disabled.
 //! Accept data settings only; unknown settings fail closed.
 
-pub(super) fn check(bytes: &[u8], rebases: bool) -> Result<(), String> {
+pub(super) fn check(bytes: &[u8]) -> Result<(), String> {
     let text = std::str::from_utf8(bytes).map_err(|_| "Git configuration is not UTF-8")?;
     for row in text.split_terminator('\0') {
         let (key, value) = row.split_once('\n').unwrap_or((row, "true"));
-        if (rebases && key.starts_with("merge.") && key.ends_with(".driver"))
-            || !allowed(key, value)
-        {
+        if !allowed(key, value) {
             // Do not echo values: remote URLs and config values can contain secrets.
-            return Err("Git configuration is not supported by Review. Use Git directly for this repository.".into());
+            return Err("Unsupported Git configuration.".into());
         }
     }
     Ok(())
@@ -52,51 +50,9 @@ fn subsection(key: &str, value: &str) -> bool {
     }
 }
 
-pub(in super::super) fn remote_name(name: &str) -> bool {
+fn remote_name(name: &str) -> bool {
     name.starts_with(|c: char| c.is_ascii_alphanumeric())
         && name
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
-}
-
-pub(in super::super) fn remote_url(url: &str) -> bool {
-    if url.is_empty()
-        || url
-            .bytes()
-            .any(|b| b.is_ascii_control() || b.is_ascii_whitespace() || b == b'\\')
-    {
-        return false;
-    }
-    if let Some(address) = url.strip_prefix("https://") {
-        return address
-            .split_once('/')
-            .is_some_and(|(host, path)| host_port(host) && !path.is_empty());
-    }
-    if let Some(address) = url.strip_prefix("ssh://") {
-        return address
-            .split_once('/')
-            .is_some_and(|(host, path)| ssh_host(host) && !path.is_empty());
-    }
-    url.split_once(':')
-        .is_some_and(|(host, path)| !path.starts_with(':') && !path.is_empty() && ssh_host(host))
-}
-
-fn ssh_host(host: &str) -> bool {
-    if let Some((user, host)) = host.split_once('@') {
-        remote_name(user) && host_port(host)
-    } else {
-        host_port(host)
-    }
-}
-
-fn host_port(address: &str) -> bool {
-    let host = if let Some((host, port)) = address.split_once(':') {
-        if port.parse::<u16>().map_or(true, |port| port == 0) {
-            return false;
-        }
-        host
-    } else {
-        address
-    };
-    remote_name(host)
 }

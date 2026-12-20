@@ -121,7 +121,7 @@ impl Tool for ReplRefreshTool {
     fn declaration(&self) -> vis_extension::Result<Value> {
         row::<RefreshArgs, repl::RefreshResult>(
             self.id(),
-            "Report checkout freshness and REPL state. Only restart=True replaces the live REPL and discards bindings.",
+            "Report REPL state. Only restart=True replaces the live REPL and discards bindings.",
             json!({"label":"Refresh Rust REPL","presenter":"generic"}),
             "mutation",
         )

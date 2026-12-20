@@ -22,9 +22,13 @@
 
 (defdescribe
   refresh-test
-  (it "follows transitive dependents without expanding to unrelated libraries"
-      (let [deps {"app" #{"mid" "other"} "mid" #{"base"} "base" #{} "other" #{}}]
-        (expect (= #{"app" "mid" "base"} (#'api/with-dependents deps #{"base"})))))
+  (it "requires explicit namespaces before contacting the REPL"
+      (with-redefs [repl-manager/live-repl-for-dir
+                    (fn [& _] (throw (AssertionError. "Unexpected REPL lookup")))]
+        (doseq [names [nil [] [""] ["app.core" nil]]]
+          (expect (try (api/repl-start-fn {:workspace/root "."} "refresh" {"namespaces" names})
+                       false
+                       (catch clojure.lang.ExceptionInfo _ true))))))
   (it
     "routes refresh to the session JVM and keeps the original nREPL eval history"
     (let [srv
@@ -42,19 +46,11 @@
           ns-name
           "com.blockether.vis.lang.clojure.refresh-fixture"
 
-          source
-          (str (.getCanonicalFile (io/file
-                                    "test/com/blockether/vis/lang/clojure/refresh_fixture.clj")))
-
           dependent
           "com.blockether.vis.lang.clojure.refresh-dependent"
 
-          consumer
-          (str/replace source "fixture.clj" "dependent.clj")
-
-          changes
-          (fn [paths]
-            {"changes" {"complete" true "paths" paths "revision" "test-revision"}})]
+          refresh
+          #(result (api/repl-start-fn env "refresh" {"namespaces" %}))]
 
       (try
         (with-redefs [repl-manager/live-repl-for-dir (constantly {:port port})]
@@ -63,7 +59,7 @@
                                  ns-name
                                  ") (def user-refresh-value 42) user-refresh-value)"))))
           (alter-var-root (ns-resolve (symbol ns-name) 'observed) (constantly :stale))
-          (expect (try (api/repl-start-fn env "refresh" (changes [source (str source ".deleted")]))
+          (expect (try (refresh [ns-name "clojure.string"])
                        false
                        (catch clojure.lang.ExceptionInfo _ true)))
           (expect (= :stale (var-get (ns-resolve (symbol ns-name) 'observed))))
@@ -73,18 +69,17 @@
                          assoc
                          :file
                          (:file (meta (ns-resolve (symbol ns-name) 'observed))))
-            (let [answer (result (api/repl-start-fn env "refresh" (changes [consumer source])))]
+            (let [answer (refresh [ns-name dependent ns-name "example.not-loaded"])]
               (expect (= :fresh (var-get (ns-resolve (symbol dependent) 'snapshot))))
               (expect (nil? (ns-resolve (symbol ns-name) 'obsolete)))
               (expect (= [ns-name dependent] (:reloaded answer)))
-              (expect (= []
-                         (:reloaded (result
-                                      (api/repl-start-fn env "refresh" (changes ["README.md"]))))))
-              (expect (= "test-revision" (:revision answer)))))
+              (expect (= ["example.not-loaded"] (:not_loaded answer)))
+              (expect (not (contains? answer :revision)))))
           (alter-var-root (ns-resolve (symbol dependent) 'snapshot) (constantly :stale))
-          (let [answer (result (api/repl-start-fn env "refresh" (changes [source])))]
-            (expect (= [ns-name dependent] (:reloaded answer)))
-            (expect (= :fresh (var-get (ns-resolve (symbol dependent) 'snapshot)))))
+          (expect (= [ns-name] (:reloaded (refresh [ns-name]))))
+          (expect (= :stale (var-get (ns-resolve (symbol dependent) 'snapshot))))
+          (expect (= [dependent] (:reloaded (refresh [dependent]))))
+          (expect (= :fresh (var-get (ns-resolve (symbol dependent) 'snapshot))))
           (expect (= "[42 42]" (eval! "[*1 user-refresh-value]")))
           (expect (= :fresh (var-get (ns-resolve (symbol ns-name) 'observed)))))
         (finally (nc/close-all!) (server/stop-server srv))))))

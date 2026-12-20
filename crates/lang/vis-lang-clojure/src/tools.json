@@ -101,7 +101,7 @@
       "label": "Run Clojure tests",
       "presenter": "tests"
     },
-    "doc": "Run the project's own tests, Lazytest or clojure.test, JVM or ClojureScript.\n\nThe project's test command runs in a clean JVM, unless this session already has a REPL for the project, which is reused. The command can use the Cognitect test-runner, Kaocha or Lazytest. Selecting a source file runs its test namespace. A selection that spans both runtimes is refused rather than silently trimmed. Counts are tests, not assertions.\n\nWith `coverage=True`, the tests run once in a clean JVM under the ClojureStorm compiler and Clofidence, never in a live REPL. This needs a deps.edn Lazytest runner and JVM tests. The result's `coverage` gives each file's covered expressions and branches, and its gaps: the code and the branches that never ran. The run also writes `target/coverage/clofidence.json`.\n\nThe tests get the environment variables added by a before hook, when Vis provides hook variables. A live REPL is reused only when it was started with the same variables; otherwise the tests run in a clean JVM.\n\nAffected mode uses a fresh runner so edits to dependencies are visible. If the dependency graph is not known to be complete, the full selected suite runs. Check freshness separately from is_passed.",
+    "doc": "Run the project's own tests, Lazytest or clojure.test, JVM or ClojureScript.\n\nThe project's test command runs in a clean JVM, unless this session already has a REPL for the project, which is reused. The command can use the Cognitect test-runner, Kaocha or Lazytest. Selecting a source file runs its test namespace. A selection that spans both runtimes is refused rather than silently trimmed. Counts are tests, not assertions.\n\nWith `coverage=True`, the tests run once in a clean JVM under the ClojureStorm compiler and Clofidence, never in a live REPL. This needs a deps.edn Lazytest runner and JVM tests. The result's `coverage` gives each file's covered expressions and branches, and its gaps: the code and the branches that never ran. The run also writes `target/coverage/clofidence.json`.\n\nThe tests get the environment variables added by a before hook, when Vis provides hook variables. A live REPL is reused only when it was started with the same variables; otherwise the tests run in a clean JVM.\n\nAfter editing dependencies in a live REPL, reload the relevant namespaces with lang.repl_refresh(language=\"clojure\", namespaces=[\"app.core\"]).",
     "id": "run_tests",
     "parameters": [
       {
@@ -233,13 +233,6 @@
         "name": "timeout_s",
         "required": false,
         "type": "integer"
-      },
-      {
-        "default": false,
-        "doc": "Run in a fresh JVM. Narrow a bare suite only when all changes are JVM tests marked ^:vis/isolated. Otherwise run the full selected suite.",
-        "name": "affected",
-        "required": false,
-        "type": "boolean"
       }
     ],
     "result": {
@@ -380,7 +373,7 @@
       "label": "Evaluate in Clojure REPL",
       "presenter": "repl"
     },
-    "doc": "Evaluate code in the project's live REPL, keeping its state between calls.\n\nStart the REPL first: evaluating without one is an error naming the project that has none. Without `cwd`, the evaluation uses the workspace project, or else the one other project with a running REPL. Output notes project changes since start or the last automatic refresh. Evaluation uses the code already loaded. Code with unbalanced delimiters is repaired first when its indentation shows the missing closers. When no repair is safe, the code is not evaluated and the error says why.",
+    "doc": "Evaluate code in the project's live REPL, keeping its state between calls.\n\nStart the REPL first: evaluating without one is an error naming the project that has none. Without `cwd`, the evaluation uses the workspace project, or else the one other project with a running REPL. Evaluation uses the code already loaded. Reload edited namespaces explicitly. Code with unbalanced delimiters is repaired first when its indentation shows the missing closers. When no repair is safe, the code is not evaluated and the error says why.",
     "id": "repl_eval",
     "parameters": [
       {
@@ -418,126 +411,28 @@
   },
   {
     "activity": {
-      "label": "Find changed files",
-      "presenter": "generic",
-      "show_start": false
-    },
-    "doc": "Snapshot changes against HEAD, including untracked files, deletions and both sides of renames. Paths are session-relative; cwd filters by project. The revision covers the entire session root.",
-    "id": "affected",
-    "parameters": [
-      {
-        "default": "",
-        "doc": "Only include paths under this project. Empty includes the session root.",
-        "name": "cwd",
-        "required": false,
-        "type": "string"
-      }
-    ],
-    "result": {
-      "type": "object",
-      "properties": {
-        "complete": {
-          "type": "boolean"
-        },
-        "paths": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "revision": {
-          "type": "string"
-        },
-        "sequence": {
-          "type": "integer"
-        }
-      },
-      "required": [
-        "complete",
-        "paths",
-        "revision",
-        "sequence"
-      ]
-    },
-    "tag": "observation"
-  },
-  {
-    "activity": {
-      "label": "Wait for changes",
-      "presenter": "generic",
-      "show_start": false
-    },
-    "doc": "Wait up to 30 seconds for changes since a revision. Returns session-relative paths and a new cursor. Incomplete history cannot verify the REPL state.",
-    "id": "watch_changes",
-    "parameters": [
-      {
-        "doc": "Revision from affected or watch_changes.",
-        "name": "since",
-        "required": true,
-        "type": "string"
-      },
-      {
-        "default": 30,
-        "doc": "Seconds to wait, up to 30. Zero polls once.",
-        "name": "timeout",
-        "required": false,
-        "type": "number"
-      }
-    ],
-    "result": {
-      "type": "object",
-      "properties": {
-        "complete": {
-          "type": "boolean"
-        },
-        "paths": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "revision": {
-          "type": "string"
-        },
-        "sequence": {
-          "type": "integer"
-        }
-      },
-      "required": [
-        "complete",
-        "paths",
-        "revision",
-        "sequence"
-      ]
-    },
-    "tag": "observation"
-  },
-  {
-    "activity": {
       "label": "Refresh Clojure nREPL",
       "presenter": "generic",
       "show_start": false
     },
-    "doc": "Reload changed JVM namespaces and their loaded project dependents in dependency order since start or the last automatic refresh. Explicit namespaces reload only those named. Preserves nREPL bindings and eval history. External nREPLs and shadow-cljs are not changed.",
+    "doc": "Reload the named namespaces in this session's managed JVM nREPL, in the order given. Include any dependents you want to reload. Existing bindings and eval history are kept. Previously compiled code and values may remain stale.",
     "id": "repl_refresh",
     "parameters": [
+      {
+        "doc": "Loaded JVM namespaces to reload, dependencies first.",
+        "name": "namespaces",
+        "required": true,
+        "type": [
+          "array",
+          "string"
+        ]
+      },
       {
         "default": "",
         "doc": "Project directory the REPL runs in.",
         "name": "cwd",
         "required": false,
         "type": "string"
-      },
-      {
-        "default": [],
-        "doc": "Explicit JVM namespace names to reload, dependencies first. When omitted, use the change snapshot. Only already loaded namespaces are reloaded.",
-        "name": "namespaces",
-        "required": false,
-        "type": [
-          "array",
-          "string",
-          "null"
-        ]
       }
     ],
     "result": {
@@ -555,12 +450,6 @@
             "type": "string"
           }
         },
-        "revision": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "warning": {
           "type": "string"
         }
@@ -568,7 +457,6 @@
       "required": [
         "reloaded",
         "not_loaded",
-        "revision",
         "warning"
       ]
     },

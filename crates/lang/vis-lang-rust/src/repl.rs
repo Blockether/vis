@@ -49,7 +49,6 @@ struct Session {
     stuck: bool,
     /// A background start still needs its first successful ping.
     warming: bool,
-    revision: Option<String>,
 }
 
 // Short display IDs are never lookup keys. Keep the original OS path.
@@ -270,31 +269,6 @@ fn session_of(session: &Session, is_running: bool, happened: &str) -> ReplSessio
     }
 }
 
-/// Avoid booting a compiler for unrelated blocks or for status and stop calls.
-pub fn relevant(code: &str) -> bool {
-    code.match_indices("rs.").any(|(i, _)| {
-        !code[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == '.')
-            && code[i + 3..]
-                .strip_prefix("repl_eval")
-                .is_some_and(|s| s.trim_start().starts_with('('))
-    })
-}
-
-pub async fn warm(cx: &CallContext) -> Result<(), Error> {
-    let (owner, dir) = directories(cx, "").await?;
-    if !dir.join("Cargo.toml").is_file() {
-        return Ok(());
-    }
-    let id = key(&owner, &dir);
-    thread_local! {static ATTEMPTED:RefCell<std::collections::BTreeSet<Key>>=const{RefCell::new(std::collections::BTreeSet::new())};}
-    if ATTEMPTED.with(|ids| ids.borrow_mut().insert(id.clone()))
-        && !SESSIONS.with(|s| s.borrow().contains_key(&id))
-    {
-        start(cx, "", true).await?;
-    }
-    Ok(())
-}
-
 // A detached preheat may finish between calls. Poll only drivers that have
 // not yet accepted code; a cancelled poll must never discard user bindings.
 async fn poll_preheat(cx: &CallContext, id: &Key) -> Result<(), Error> {
@@ -349,8 +323,6 @@ async fn launch(
     background: bool,
 ) -> Result<Session, Error> {
     let id = id_of(&owner, &dir);
-    let snapshot = vis_lang::affected(cx).await?;
-    let covered = snapshot.complete && crate::affected::covers_project(cx, &dir).await?;
     let place = rendezvous(cx, &id).await?;
     let exe = std::env::current_exe().map_err(|error| {
         errors::failed(format!(
@@ -398,7 +370,6 @@ async fn launch(
         cmd: vec![exe, DRIVER_ARG.to_owned()],
         stuck: false,
         warming: background,
-        revision: covered.then_some(snapshot.revision),
     };
     if !background {
         await_startup(cx, &mut session).await?;
@@ -507,38 +478,7 @@ pub async fn stop(cx: &CallContext, cwd: &str) -> Result<ReplSession, Error> {
 #[derive(Serialize, schemars::JsonSchema)]
 pub struct RefreshResult {
     session: ReplSession,
-    revision: String,
-    complete: bool,
-    freshness: Freshness,
     restarted: bool,
-}
-
-#[derive(Debug, PartialEq, Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "lowercase")]
-enum Freshness {
-    Current,
-    Changed,
-    Unknown,
-}
-
-fn freshness(revision: Option<&str>, snapshot: &vis_lang::Affected) -> Freshness {
-    match revision {
-        Some(r) if snapshot.complete => {
-            if r == snapshot.revision && snapshot.paths.is_empty() {
-                Freshness::Current
-            } else {
-                Freshness::Changed
-            }
-        }
-        _ => Freshness::Unknown,
-    }
-}
-
-async fn checkout(cx: &CallContext, previous: Option<&str>) -> Result<vis_lang::Affected, Error> {
-    match previous {
-        Some(revision) => vis_lang::affected_since(cx, revision).await,
-        None => vis_lang::affected(cx).await,
-    }
 }
 
 pub async fn refresh(cx: &CallContext, cwd: &str, restart: bool) -> Result<RefreshResult, Error> {
@@ -553,36 +493,23 @@ pub async fn refresh(cx: &CallContext, cwd: &str, restart: bool) -> Result<Refre
             sessions.remove(&id);
             return None;
         }
-        Some((
-            session_of(session, true, "bindings kept"),
-            session.revision.clone(),
-        ))
+        Some(session_of(session, true, "bindings kept"))
     });
     let restarted = restart && live.is_some();
-    let (session, previous) = if restarted {
+    let session = if restarted {
         if let Some(old) = take_live(&id, cx)
             && let Some(handle) = old.handle
         {
             handle.attach(cx).cancel().await?;
         }
         let session = launch(cx, owner, dir, false).await?;
-        let state = (
-            session_of(&session, true, "restarted; previous bindings discarded"),
-            session.revision.clone(),
-        );
+        let state = session_of(&session, true, "restarted; previous bindings discarded");
         SESSIONS.with(|sessions| sessions.borrow_mut().insert(id, session));
         state
     } else {
-        live.unwrap_or_else(|| (idle_session(&owner, &dir, "not running"), None))
+        live.unwrap_or_else(|| idle_session(&owner, &dir, "not running"))
     };
-    let snapshot = checkout(cx, previous.as_deref()).await?;
-    Ok(RefreshResult {
-        session,
-        freshness: freshness(previous.as_deref(), &snapshot),
-        revision: snapshot.revision,
-        complete: snapshot.complete && previous.is_some(),
-        restarted,
-    })
+    Ok(RefreshResult { session, restarted })
 }
 
 /// Evaluate `code` in the live driver, keeping its state between calls.
@@ -609,29 +536,11 @@ pub async fn eval(
     if session.warming {
         await_startup(cx, &mut session).await?;
     }
-    let answer = evaluate(cx, &mut session, code, limit).await;
+    let answer = run_code(cx, &mut session, code, limit).await;
     if session.handle.is_some() {
         SESSIONS.with(|sessions| sessions.borrow_mut().insert(id, session));
     }
     answer
-}
-
-async fn evaluate(
-    cx: &CallContext,
-    session: &mut Session,
-    code: &str,
-    limit: Duration,
-) -> Result<ReplResult, Error> {
-    let previous = session.revision.as_deref();
-    let snapshot = checkout(cx, previous).await?;
-    let note = match freshness(previous, &snapshot) {
-        Freshness::Current => "",
-        Freshness::Changed => "Checkout changed since REPL startup; existing bindings kept.\n",
-        Freshness::Unknown => "Checkout freshness unknown; existing bindings kept.\n",
-    };
-    let mut result = run_code(cx, session, code, limit).await?;
-    result.output.insert_str(0, note);
-    Ok(result)
 }
 
 async fn run_code(
@@ -706,7 +615,7 @@ async fn execute(
     }
     session.stuck = true;
     Ok(Reply::failed(format!(
-        "{said}, and the code did not stop. It can wait in a blocking call. The REPL is busy until the code ends. Call rs.repl_stop() to end it, and lose its state."
+        "{said}, and the code did not stop. It can wait in a blocking call. The REPL is busy until the code ends. Call lang.repl_stop(language='rust') to end it, and lose its state."
     )))
 }
 
@@ -761,23 +670,6 @@ mod tests {
     }
 
     #[test]
-    fn only_a_known_unchanged_revision_can_keep_fresh_bindings() {
-        let mut snapshot = vis_lang::Affected {
-            sequence: 1,
-            revision: "a".into(),
-            paths: vec![],
-            complete: true,
-        };
-        assert_eq!(freshness(Some("a"), &snapshot), Freshness::Current);
-        assert_eq!(freshness(Some("b"), &snapshot), Freshness::Changed);
-        assert_eq!(freshness(None, &snapshot), Freshness::Unknown);
-        snapshot.paths.push("src/lib.rs".into());
-        assert_eq!(freshness(Some("a"), &snapshot), Freshness::Changed);
-        snapshot.complete = false;
-        assert_eq!(freshness(Some("a"), &snapshot), Freshness::Unknown);
-    }
-
-    #[test]
     fn a_repl_belongs_to_one_session_and_one_project() {
         let one = Path::new("/p/app");
         assert_eq!(id_of("s1", one), id_of("s1", Path::new("/p/app")));
@@ -795,22 +687,6 @@ mod tests {
         assert!(SessionGuard::acquire(&key("a", Path::new("/project"))).is_ok());
     }
 
-    #[test]
-    fn automatic_start_is_only_for_rust_work() {
-        assert!(relevant("print(await rs.repl_eval('1'))"));
-        for tool in [
-            "check",
-            "format",
-            "workspace",
-            "run_tests",
-            "build",
-            "affected",
-        ] {
-            assert!(!relevant(&format!("print(await rs.{tool}())")));
-        }
-        assert!(!relevant("await rs.repl_status()"));
-        assert!(!relevant("await others.check()"));
-    }
     #[test]
     fn empty_lines_come_off_a_tail() {
         assert_eq!(tail_lines("a\n\n b \n", 1), [" b "]);

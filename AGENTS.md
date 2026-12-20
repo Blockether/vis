@@ -36,10 +36,12 @@
 - Release or deploy only when asked (`docs/RELEASE.md`).
 
 ## Checks
-- Rust -> `rs.check` and `rs.run_tests` with `package` set to each touched crate; `rs.format` on the
-  changed `.rs` files.
-- Companion -> `js.check` and `js.run_tests` with `cwd="apps/vis-companion"`.
-- Python runtime -> `py.check` and `py.run_tests` with `cwd="crates/gateway/vis-python-runtime"`.
+- Use `lang.check` and `lang.run_tests` with named arguments.
+  - Rust -> `language="rust"` and `package` set to each touched crate. To select a test target,
+    pass a root from `lang.workspace(language="rust")` (`test_paths`) as `paths`.
+    Run `lang.format(language="rust", paths=...)` on the changed `.rs` files.
+  - Companion -> `language="javascript", cwd="apps/vis-companion"`.
+  - Python runtime -> `language="python", cwd="crates/gateway/vis-python-runtime"`.
 - Edit in `contract/schema/`, `contract/engine/` or another `vis-gen` input -> `cargo run --bin vis-gen`
   in `bash`; commit its outputs in the same commit.
 - Workspace checks and `.github/scripts/` -> CI. Each run on `main` ends and takes every commit pushed
@@ -47,8 +49,7 @@
 - One shared `target/`. Logs and scratch files -> `/tmp`.
 - Keep ad hoc tests local in `tests/local/`. Never commit them. For tests that must live elsewhere,
   add their exact paths to `.git/info/exclude`.
-- Check fails in code you did not touch -> name the file and the check in the answer;
-  `council.owners([path])` names who changed it, `council.publish(..., ping={"paths": [path]})` tells them.
+- Check fails in code you did not touch -> name the file and the check in the answer.
 - Answer -> name each check you ran and each one you could not run.
 
 ## Shared checkout
@@ -61,7 +62,7 @@
 - Pushed -> end the turn; the answer says CI is pending. CI red in your crate -> fix it.
 - End of turn -> every finished change is pushed.
 - Your push moves or deletes a file that another session edits -> `council.publish` with the path and
-  the step it needs, `ping={"paths": [path]}`.
+  the step it needs. Use `ping=[session_id]` if you know the session.
 
 ## Commits
 - `type(scope): summary` under 72 characters, trailer `Vis-Session: <full session uuid>`, no Claude or

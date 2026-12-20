@@ -40,21 +40,6 @@ pub async fn call(cx: &CallContext, id: &str, args: Value) -> Result<Value> {
         "format" => format(cx, &args).await,
         "check" => check(cx, &args).await,
         "run_tests" => run_tests(cx, &args).await,
-        "affected" => {
-            let mut changes = vis_lang::affected(cx).await?;
-            if let Some(cwd) = request::text(&args, "cwd").filter(|s| !s.is_empty()) {
-                let root = root_of(cx, cwd, &[]).await?;
-                project_changes(cx, &root, &mut changes).await?;
-            }
-            encode(changes)
-        }
-        "watch_changes" => {
-            let since = request::text(&args, "since").ok_or(Error::BadArguments)?;
-            let seconds = args.get("timeout").and_then(Value::as_f64).unwrap_or(30.0);
-            let wait = std::time::Duration::try_from_secs_f64(seconds.min(30.0))
-                .map_err(|_| Error::BadArguments)?;
-            encode(vis_lang::wait_for_changes(cx, since, wait).await?)
-        }
         "repl_refresh" => repl_refresh(cx, &args).await,
         "repl_start" => repl_start(cx, &args).await,
         "repl_status" | "repl_stop" | "repl_connect" => repl_op(cx, id, &args).await,
@@ -65,48 +50,6 @@ pub async fn call(cx: &CallContext, id: &str, args: Value) -> Result<Value> {
             None,
         )),
     }
-}
-
-/// Keep session-relative paths (including deletions) under the selected project.
-fn scope_paths(paths: &mut Vec<String>, base: &Path, root: &Path) {
-    paths.retain(|path| base.join(path).starts_with(root));
-}
-
-pub(crate) async fn project_changes(
-    cx: &CallContext,
-    root: &Path,
-    changes: &mut vis_lang::Affected,
-) -> Result<PathBuf> {
-    let base = cx.session_root().await?.ok_or_else(|| {
-        Error::fault(
-            "clojure-root",
-            "The session has no root for changed paths.",
-            None,
-        )
-    })?;
-    if !root.starts_with(&base) && !base.starts_with(root) {
-        return Err(Error::fault(
-            "clojure-root",
-            "The project is outside the session root.",
-            None,
-        ));
-    }
-    scope_paths(&mut changes.paths, &base, root);
-    Ok(base)
-}
-
-pub(crate) fn change_note(complete: bool, paths: &[String]) -> String {
-    if !complete {
-        return "[Clojure REPL: incomplete change history; loaded code may be stale.]\n".into();
-    }
-    if paths.is_empty() {
-        return String::new();
-    }
-    let shown = &paths[..paths.len().min(8)];
-    format!(
-        "[Clojure REPL: {} path(s) changed since start or automatic refresh; loaded code may be stale: {shown:?}]\n",
-        paths.len()
-    )
 }
 
 /// Format a source string, or the files a caller named.
@@ -135,16 +78,7 @@ async fn check(cx: &CallContext, args: &Value) -> Result<Value> {
 
 /// Run the project's own tests, with coverage when asked for.
 async fn run_tests(cx: &CallContext, args: &Value) -> Result<Value> {
-    let (root, mut ask) = rooted_ask(cx, "run_tests", args).await?;
-    let affected = request::flag(args, "affected");
-    let base = cx.session_root().await?;
-    let before = vis_lang::affected(cx)
-        .await
-        .ok()
-        .filter(|s| s.token().is_some() && base.as_ref().is_some_and(|dir| root.starts_with(dir)));
-    if affected && let (Some(snapshot), Some(base)) = (&before, &base) {
-        request::changed_tests(&mut ask, base, &snapshot.paths);
-    }
+    let (root, ask) = rooted_ask(cx, "run_tests", args).await?;
     let started = Instant::now();
     let answer = send(
         cx,
@@ -154,40 +88,14 @@ async fn run_tests(cx: &CallContext, args: &Value) -> Result<Value> {
     )
     .await?;
     let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-    let mut mapped = map::test_result(&answer, elapsed_ms, &root.to_string_lossy())
+    let mapped = map::test_result(&answer, elapsed_ms, &root.to_string_lossy())
         .map_err(|said| Error::fault("clojure-error", said, None))?;
-    let scope = if let Some(names) = answer["isolated"].as_array() {
-        Some(format!(
-            "Selected isolated test namespaces: {}.",
-            json!(names)
-        ))
-    } else if affected {
-        let reason = if before.is_some() {
-            "namespace dependencies (including test helpers) may be loaded dynamically"
-        } else {
-            "the change list was incomplete"
-        };
-        Some(format!("Ran the full selected suite: {reason}."))
-    } else {
-        None
-    };
-    mapped.freshness =
-        vis_lang::freshness(cx, before.as_ref().and_then(vis_lang::Affected::token)).await;
-    // The shared serializer omits runner logs for clean runs. Scope is not a log.
-    let mut report = encode(mapped)?;
-    if let Some(scope) = scope {
-        let log = report["output"].as_str().unwrap_or_default();
-        report["output"] = json!(format!("{scope}\n{log}").trim_end());
-    }
-    Ok(report)
-}
-
-pub(crate) fn verified(complete: bool, revision: &str, still_complete: bool, after: &str) -> bool {
-    complete && still_complete && !revision.is_empty() && revision == after
+    encode(mapped)
 }
 
 /// Refresh the existing nREPL, never booting or replacing its server.
 async fn repl_refresh(cx: &CallContext, args: &Value) -> Result<Value> {
+    let ask = request::ask("repl_refresh", args, &Plan::default())?;
     let root = eval_root(cx, request::text(args, "cwd").unwrap_or_default()).await?;
     if !has_repl(cx, &root).await {
         return Err(Error::fault(
@@ -196,7 +104,6 @@ async fn repl_refresh(cx: &CallContext, args: &Value) -> Result<Value> {
             None,
         ));
     }
-    let ask = request::ask("repl_refresh", args, &Plan::default())?;
     send(cx, &root, &ask, bridge::DEFAULT_TIMEOUT).await
 }
 
@@ -529,25 +436,6 @@ mod tests {
         assert_eq!(eval_ms(&json!({"timeout_ms": 1100})), 1100);
         assert_eq!(eval_seconds(&json!({"timeout_ms": 1100})), 60.0);
     }
-}
-
-#[cfg(test)]
-mod revision_tests {
-    use super::*;
-
-    #[test]
-    fn nested_refresh_and_eval_only_see_project_changes() {
-        let mut paths = vec![
-            "sub/src/x.clj".into(),
-            "sub2/deps.edn".into(),
-            "README.md".into(),
-        ];
-        scope_paths(&mut paths, Path::new("/repo"), Path::new("/repo/sub"));
-        assert_eq!(paths, ["sub/src/x.clj"]);
-        assert!(change_note(true, &paths).contains("sub/src/x.clj"));
-        assert!(change_note(true, &[]).is_empty());
-        assert!(change_note(false, &[]).contains("incomplete"));
-    }
 
     #[test]
     fn inferred_test_root_does_not_duplicate_subproject() {
@@ -559,12 +447,5 @@ mod revision_tests {
         .unwrap();
         rebase_paths(&mut ask, Path::new("/repo"), Path::new("/repo/sub"));
         assert_eq!(ask.arg["paths"], json!(["test/a_test.clj::one", "a.b"]));
-    }
-
-    #[test]
-    fn unverified_run_cannot_pass() {
-        assert!(!verified(true, "before", true, "after"));
-        assert!(!verified(false, "same", false, "same"));
-        assert!(verified(true, "same", true, "same"));
     }
 }

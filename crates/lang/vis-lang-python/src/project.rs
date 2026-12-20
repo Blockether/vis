@@ -57,15 +57,23 @@ pub fn expand_home(path: &str) -> PathBuf {
     }
 }
 
-/// The nearest Python project above `cwd`, or above the first path.
+/// A Python project can set the root above an explicit cwd. A Git checkout alone cannot.
 #[must_use]
 pub fn root(cwd: &str, paths: &[String], workspace: &Path) -> PathBuf {
-    let start = if cwd.is_empty() {
-        paths.first().map_or(".", String::as_str)
-    } else {
-        cwd
-    };
-    project_root(&absolute(start, workspace), &MARKERS[..])
+    if cwd.trim().is_empty() {
+        let start = paths.first().map_or(".", String::as_str);
+        return project_root(&absolute(start, workspace), &MARKERS);
+    }
+    let start = absolute(cwd, workspace);
+    let root = project_root(&start, &MARKERS);
+    if root.join(".git").entry_exists()
+        && !MARKERS
+            .iter()
+            .any(|name| *name != ".git" && root.join(name).entry_exists())
+    {
+        return project_root(&start, &[]);
+    }
+    root
 }
 
 /// `paths` as the caller means them: a relative name belongs to `root`.

@@ -112,31 +112,11 @@ def _syntax_error(ex):
     }
 
 
-def _matches(req):
-    root = Path(req["root"]).resolve()
-    changed = {(root / path).resolve(): path for path in req["paths"]}
-    matches = {}
-    if changed:
-        for name, module in tuple(sys.modules.items()):
-            if not isinstance(module, types.ModuleType):
-                continue
-            origin = vars(module).get("__file__")
-            if isinstance(origin, str) and (path := Path(origin).resolve()) in changed:
-                matches[name] = changed[path]
-    return matches
-
-
 def _refresh(req):
     root = Path(req["root"]).resolve()
     names = list(dict.fromkeys(req["modules"]))
-    matches = _matches(req)
     if not names:
-        names = list(matches)
-        if len(names) > 1:
-            raise ValueError(
-                f"Several loaded modules match the changes: {', '.join(names)}. "
-                "No modules were reloaded."
-            )
+        raise ValueError("Pass at least one loaded module name.")
 
     # Compile all requested source before executing any of it. Read source
     # bytes directly: timestamp-based bytecode may still look fresh after an edit.
@@ -178,31 +158,18 @@ def _refresh(req):
         raise
     for name in names:
         print(f"Reloaded {name}.")
-    if not prepared:
-        print("No loaded modules match the gateway snapshot.")
     print("Existing imports and instances can still refer to old code.")
-    return [path for name, path in matches.items() if name not in names]
 
 
-def _run(code, refresh=None, snapshot=None):
+def _run(code, refresh=None):
     out, err = _Capture(), _Capture()
-    pending = []
     value, ok, exc, syntax = None, True, "", None
     _busy[0] = True
     try:
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             if refresh is not None:
-                pending = _refresh(refresh)
+                _refresh(refresh)
             else:
-                if snapshot is not None:
-                    try:
-                        matches = _matches(snapshot) if snapshot.get("paths") is not None else None
-                    except (OSError, RuntimeError, ValueError):
-                        matches = None
-                    if matches is None:
-                        print("Before eval: loaded module history incomplete.")
-                    elif matches:
-                        print("Before eval: loaded modules with changed paths:", matches)
                 try:
                     prefix, last = _compile(code)
                 except SyntaxError as ex:
@@ -222,7 +189,6 @@ def _run(code, refresh=None, snapshot=None):
         _busy[0] = False
     return {
         "ok": ok,
-        "pending": pending,
         "out": out.getvalue(),
         "err": err.getvalue(),
         "value": (_repr(value) if value is not None else None),
@@ -262,7 +228,7 @@ def _serve(line):
     elif req.get("op") == "refresh":
         res = _run("", refresh=req)
     else:
-        res = _run(req.get("code", ""), snapshot=req if "paths" in req else None)
+        res = _run(req.get("code", ""))
     if "id" in req:
         res["id"] = req["id"]
     _answer(res)

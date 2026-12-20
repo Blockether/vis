@@ -275,7 +275,6 @@ pub fn test_result(result: &Value, elapsed_ms: u64, root: &str) -> Result<TestRe
         duration_ms: elapsed_ms,
         failures,
         output: brief_log(output, 4000),
-        freshness: vis_lang::Freshness::Unknown,
         is_passed: counted > 0 && passed_verdict && failed == 0,
         coverage: measured_coverage,
     })

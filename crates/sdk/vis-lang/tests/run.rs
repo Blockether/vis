@@ -29,54 +29,6 @@ async fn lint(cx: &CallContext, _: Empty) -> Result<Value> {
     }
 }
 
-#[tool]
-async fn coordinate(cx: &CallContext, _: Empty) -> Result<Value> {
-    let changes = vis_lang::affected(cx).await?;
-    let delta = vis_lang::affected_since(cx, &changes.revision).await?;
-    assert!(delta.paths.is_empty());
-    let notice =
-        vis_lang::wait_for_changes(cx, &changes.revision, Duration::from_millis(500)).await?;
-    assert_eq!(notice.paths, ["new.rs"]);
-    assert!(notice.sequence > changes.sequence);
-    Ok(json!(changes))
-}
-
-#[tokio::test]
-async fn change_journal_uses_the_bound_call() {
-    with_worker(
-        Extension::new().tool(coordinate),
-        TIMEOUT,
-        async |mut host| {
-            host.hello().await.unwrap();
-            host.bind(json!({"tools":[{"id":"coordinate"}]}))
-                .await
-                .unwrap();
-            let call = host.call("one", "coordinate", json!({})).await.unwrap();
-            let changes = json!({"revision":"r","sequence":1,"complete":true,"paths":["gone.rs"]});
-            for (payload, answer) in [
-                (Value::Null, changes.clone()),
-                (
-                    json!("r"),
-                    json!({"revision":"r","sequence":1,"complete":true,"paths":[]}),
-                ),
-                (
-                    json!({"since":"r","wait_ms":500}),
-                    json!({"revision":"s","sequence":2,"complete":true,"paths":["new.rs"]}),
-                ),
-            ] {
-                let request = host.receive_control().await.unwrap();
-                assert_eq!(request["service"], "language-affected");
-                assert_eq!(request["payload"], payload);
-                host.answer(&request, answer).await.unwrap();
-            }
-            assert_eq!(host.success(call).await.unwrap(), changes);
-            host.stop().await.unwrap();
-        },
-    )
-    .await
-    .unwrap();
-}
-
 fn base64(bytes: &[u8]) -> String {
     const ABC: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();

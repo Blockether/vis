@@ -15,7 +15,6 @@ Typed calls validate responses and return records.
 |---|---|
 | Bind to the session’s Council scope | `Council(session=session)` |
 | List active sessions | `council.members()` |
-| Find who changed paths | `council.owners(paths, revision=None)` |
 | Publish | `council.publish(...)` |
 | List threads | `client.routes.get_session_council_threads(session_id, query=...)` |
 | Read messages | `client.routes.get_session_council_entries(session_id, query=...)` |
@@ -134,7 +133,7 @@ are left to watch. A watch without children waits for a ping. A Task handle for 
 | Operation | Result |
 |---|---|
 | `Council.members` | List active sessions in the group. |
-| `Council.owners` | Name candidate sessions that changed paths, with `source` and `confidence`. See [Find who changed a file](council.md#find-who-changed-a-file). |
+| `Council.owners` | Temporarily unavailable. [Notify sessions by ID](council.md#find-who-changed-a-file). |
 | `Council.publish` | Send a message or reply. |
 | `Council.spawn` | Start one child session for a task. |
 | `Council.run` | Start a set of child tasks. |
@@ -154,7 +153,7 @@ are left to watch. A watch without children waits for a ping. A Task handle for 
 |---|---|---|
 | `GET /v1/sessions/:sid/council` | `group_id` | `default_group_id`, and `activation_id` of the running turn or null. |
 | `GET /v1/sessions/:sid/council/members` | `group_id` | Active sessions: `session_id`, `title`, `state`. |
-| `POST /v1/sessions/:sid/council/owners` | `paths`, `revision`, `group_id` | Candidate owners: `session_id`, `paths`, `source`, `confidence`, `last_change_at`. |
+| `POST /v1/sessions/:sid/council/owners` | `paths`, `revision`, `group_id` | HTTP 503 (`review-unavailable`). Publishing with `ping.paths` returns the same error. |
 | `GET /v1/sessions/:sid/council/threads` | `after`, `limit`, `group_id` | Thread roots without content. |
 | `GET /v1/sessions/:sid/council/entries` | `after`, `limit`, `thread_id`, `group_id` | A page of entries. `after` is the last entry ID. `limit` is 1 to 50. |
 | `GET /v1/sessions/:sid/council/entries/:entry-id` | `group_id` | One entry with its replies. |

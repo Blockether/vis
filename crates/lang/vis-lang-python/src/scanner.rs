@@ -223,7 +223,40 @@ impl Scanner {
     }
 
     pub(crate) fn uses_python_tools(source: &str) -> bool {
-        source.contains("py") && Self::new(source).scan().python_tool
+        source.contains("python") && Self::new(source).scan().python_tool
+    }
+
+    /// Warm only a direct language call with a literal Python selector.
+    fn python_call(&self, end: usize) -> bool {
+        let Some(&open) = self.stack.last() else {
+            return false;
+        };
+        let mut next = self.s[end..].iter().copied();
+        if self.s[open] != '(' || next.find(|c| !c.is_whitespace()) != Some('=') {
+            return false;
+        }
+        let Some(quote @ ('\'' | '"')) = next.find(|c| !c.is_whitespace()) else {
+            return false;
+        };
+        if !next.by_ref().take(6).eq("python".chars())
+            || next.next() != Some(quote)
+            || !matches!(next.find(|c| !c.is_whitespace()), Some(',' | ')'))
+        {
+            return false;
+        }
+        let call = self.slice_text(0, open);
+        let Some((object, method)) = call.rsplit_once('.') else {
+            return false;
+        };
+        matches!(
+            method.trim(),
+            "format" | "check" | "run_tests" | "repl_eval"
+        ) && object
+            .trim_end()
+            .strip_suffix("lang")
+            .is_some_and(|prefix| {
+                !prefix.ends_with(ident_part) && !prefix.trim_end().ends_with('.')
+            })
     }
 
     /// The problems in the order the scan found them.
@@ -430,21 +463,8 @@ impl Scanner {
                 j += 1;
             }
             let word: String = self.s[i..j].iter().collect();
-            if word == "py" && self.s[..i].iter().rev().find(|c| !c.is_whitespace()) != Some(&'.') {
-                let mut next = self.s[j..]
-                    .iter()
-                    .copied()
-                    .skip_while(|c| c.is_whitespace());
-                if next.next() == Some('.') {
-                    let method: String = next
-                        .skip_while(|c| c.is_whitespace())
-                        .take_while(|c| ident_part(*c))
-                        .collect();
-                    self.python_tool |= matches!(
-                        method.as_str(),
-                        "format" | "check" | "run_tests" | "repl_eval"
-                    );
-                }
+            if word == "language" && !self.python_tool {
+                self.python_tool = self.python_call(j);
             }
             if char == 'n'
                 && self.frames.is_empty()

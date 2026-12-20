@@ -1,7 +1,7 @@
 use super::*;
 use vis_contract::language::{
-    BuildArtifact, BuildOutput, CoverageGap, CoverageResult, FileCoverage, Freshness, GapKind,
-    TestCounts, TestFailure, TestResult,
+    BuildArtifact, BuildOutput, CoverageGap, CoverageResult, FileCoverage, GapKind, TestCounts,
+    TestFailure, TestResult,
 };
 use vis_testkit::assert_schema;
 
@@ -53,7 +53,7 @@ fn format_and_lint_report_the_command_without_repeating_the_result() {
 }
 
 #[test]
-fn only_a_stable_pass_is_verified() {
+fn the_card_uses_the_runner_verdict() {
     let mut result = TestResult::of(
         "rust",
         TestCounts {
@@ -66,15 +66,11 @@ fn only_a_stable_pass_is_verified() {
         "",
         None,
     );
-    for freshness in [Freshness::Stable, Freshness::Changed, Freshness::Unknown] {
-        result.freshness = freshness;
-        let card = test_presentation("Tests", &result);
-        assert_presentation(&card);
-        assert_eq!(card["summary"], "1 passed");
-        assert_eq!(card["verdict"] == "passed", freshness == Freshness::Stable);
-        assert_eq!(card.get("aside").is_some(), freshness != Freshness::Stable);
-        assert_ne!(card["verdict"], "failed");
-    }
+    let card = test_presentation("Tests", &result);
+    assert_presentation(&card);
+    assert_eq!(card["summary"], "1 passed");
+    assert_eq!(card["verdict"], "passed");
+    assert!(card.get("aside").is_none());
     result.is_passed = false;
     assert_eq!(test_presentation("Tests", &result)["verdict"], "failed");
 }

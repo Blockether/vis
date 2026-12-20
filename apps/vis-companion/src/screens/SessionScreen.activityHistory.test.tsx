@@ -14,11 +14,9 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-it('opens the edited file in Review without expanding the inline patch', async () => {
+it('opens the Review placeholder without expanding the inline patch', async () => {
   const path = 'src/change.ts';
-  const files = [path, 'other.ts'].map((path) => ({
-    path, added: 1, removed: 1, diff: `--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-old\n+new`,
-  }));
+  const sessionReview = vi.fn();
   const activity: ActivityProjection = {
     state: 'succeeded', counts: { succeeded: 1, running: 0, failed: 0, cancelled: 0 },
     rows: [{
@@ -32,7 +30,7 @@ it('opens the edited file in Review without expanding the inline patch', async (
   renderSessionScreen({
     session: sessionFixture({ id: 'activity-review' }),
     client: {
-      sessionReview: async () => ({ revision: 'now', checkpoints: [], files }),
+      sessionReview,
       cachedRunningTurn: () => ({
         turn: {
           id: 'edit-turn', request: 'Edit', answer: '', status: 'running', startedAt: Date.now(),
@@ -44,8 +42,8 @@ it('opens the edited file in Review without expanding the inline patch', async (
   fireEvent.click(await screen.findByRole('button', { name: /^Expand steps/ }));
   fireEvent.click(await screen.findByRole('button', { name: `Review ${path}` }));
   expect(await screen.findByRole('tab', { name: 'Review' })).toHaveAttribute('aria-selected', 'true');
-  expect(await screen.findByRole('button', { name: `Comment on ${path} line 1` })).toBeVisible();
-  expect(screen.queryByRole('button', { name: 'Comment on other.ts line 1' })).toBeNull();
+  expect(screen.getByText('do poprawki')).toBeVisible();
+  expect(sessionReview).not.toHaveBeenCalled();
   expect(screen.queryByLabelText('Unified diff')).toBeNull();
 });
 

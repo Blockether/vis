@@ -1,10 +1,18 @@
 # vis-lang-python
 
-The Python tools the gateway serves as `py.*`: Ruff format and check, pytest runs,
-coverage, affected tests and one managed REPL per project. Hooks keep edited
-Python parseable.
+Use `lang` with `language="python"` for Ruff formatting and checks, pytest,
+coverage and a managed REPL per project. Edit hooks check Python syntax.
 
-`extension()` builds the worker; `declaration()` gives its package declaration.
+Use `lang.run_tests(language="python", paths="test_one.py", keyword="adds")`
+to select tests by file and name. Omit both filters for pytest discovery.
+Check `is_passed` for the verdict.
+
+After editing a loaded module, call
+`lang.repl_refresh(language="python", modules="sample")`. Pass a list in
+dependency order to reload several modules. REPL globals survive a refresh.
+Existing imports and instances can still refer to old code.
+
+`extension()` builds the worker and `declaration()` gives its package declaration.
 `src/repl_driver.py` runs inside the project interpreter.
 
-`tests/mcp_repl.py` drives a live REPL through Vis; point `VIS_HOME` at a test install.
+`tests/mcp_repl.py` drives a live REPL through Vis. Point `VIS_HOME` at a test install.

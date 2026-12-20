@@ -36,19 +36,30 @@ struct Member {
     dependencies: Vec<String>,
 }
 
-async fn metadata(cx: &CallContext, cwd: &Path) -> Result<Value, Error> {
-    let result = run(
-        cx,
-        [
-            "cargo",
-            "metadata",
-            "--format-version=1",
-            "--no-deps",
-            "--offline",
-        ],
-    )
-    .cwd(cwd)
-    .await?;
+const METADATA: [&str; 6] = [
+    "cargo",
+    "metadata",
+    "--format-version=1",
+    "--offline",
+    "--locked",
+    "--no-deps",
+];
+
+/// Check the workspace and the local paths its members declare. Cargo resolves the graph.
+pub(crate) fn test_paths_inside(meta: &Value, root: &Path) -> bool {
+    let inside = |v: &Value| v.as_str().is_some_and(|s| Path::new(s).starts_with(root));
+    inside(&meta["workspace_root"])
+        && meta["packages"].as_array().is_some_and(|pkgs| {
+            pkgs.iter().all(|pkg| {
+                inside(&pkg["manifest_path"])
+                    && items(&pkg["dependencies"])
+                        .all(|dep| dep["path"].is_null() || inside(&dep["path"]))
+            })
+        })
+}
+
+pub(crate) async fn metadata(cx: &CallContext, cwd: &Path) -> Result<Value, Error> {
+    let result = run(cx, METADATA).cwd(cwd).await?;
     if !result.is_ok() {
         return Err(failed(result.err));
     }
@@ -301,6 +312,37 @@ impl Imports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn listing_test_targets_needs_no_registry_or_dependency_graph() {
+        let output = std::process::Command::new(METADATA[0])
+            .args(&METADATA[1..])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let meta: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(meta["resolve"].is_null());
+        assert!(items(&meta["packages"]).all(|package| package["source"].is_null()));
+        assert!(items(&meta["packages"]).any(|package| {
+            package["name"] == "vis-lang-rust"
+                && test_targets(package).any(|(_, arg)| arg == "--lib")
+        }));
+    }
+
+    #[test]
+    fn test_paths_require_the_workspace_and_local_dependencies_inside_the_session() {
+        let meta = json!({"workspace_root":"/r/project", "packages":[
+            {"manifest_path":"/r/project/Cargo.toml","dependencies":[{"path":"/r/local"},{}]}
+        ]});
+        assert!(test_paths_inside(&meta, Path::new("/r")));
+        assert!(!test_paths_inside(&meta, Path::new("/r/project")));
+        assert!(!test_paths_inside(&meta, Path::new("/r/local")));
+    }
+
     #[test]
     fn paths_skip_comments_and_literals() {
         assert_eq!(

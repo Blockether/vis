@@ -1,5 +1,4 @@
 //! Rust project tools and the session compiler.
-mod affected;
 mod cargo_tools;
 mod checks;
 mod errors;
@@ -20,22 +19,12 @@ fn encoded<T: serde::Serialize>(result: T) -> vis_extension::Result<serde_json::
 
 pub fn extension() -> Extension {
     Extension::new()
-        .prompt("Use rs.repl_eval directly. Use rs.repl_start(background=True) to warm the compiler in the background. Bindings persist in this session. Use rs.workspace for Cargo members and rs.affected for changed packages. Use rs.run_tests(affected=True) to test changed packages and their dependents. For one target use paths from rs.workspace test_paths relative to the workspace root. keyword filters names in either scope. Check freshness separately from is_passed. rs.repl_refresh reports checkout freshness and preserves bindings by default. Library paths load on demand. Use rs.check for type and lint diagnostics, rs.run_tests for tests and rs.build to compile. Use rs.format to write named .rs files, dry=True to preview, or source to format text in memory. Print results directly. Only REPL evaluation warms the compiler automatically. Stop with rs.repl_stop.")
+        .prompt(vis_lang::PROMPT)
         .tool(workspace::WorkspaceTool)
-        .tool(affected::ToolImpl)
-        .tool(affected::WatchTool)
         .tool(cargo_tools::CheckTool)
         .tool(cargo_tools::TestTool)
         .tool(cargo_tools::BuildTool)
         .tool(checks::FormatTool)
-        .hook("before_block", |cx, payload| {
-            Box::pin(async move {
-                if let Some(code)=payload["args"][0].as_str() && repl::relevant(code) {
-                    let _ = repl::warm(cx).await;
-                }
-                Ok(json!(null))
-            })
-        })
         .tool(tools::ReplStartTool)
         .tool(tools::ReplStatusTool)
         .tool(tools::ReplRefreshTool)
@@ -50,7 +39,7 @@ pub fn declaration() -> serde_json::Value {
         "description": "Workspace-aware Rust REPL, Cargo checks, tests, builds, rustfmt and Clippy.",
         "category": "tools", "alias": "rs",
         "permissions": {"env":["VIS_LANG_IDLE_S"],"files":[{"path":"${workspace}", "mode":"read_write", "reason":"Run Rust code in the project directory."}]},
-        "skills": [], "hooks": [{"id":"before_block", "handler":"before_block", "phase":"before", "ops":["py3"]}],
+        "skills": [], "hooks": [],
     });
     vis_extension::manifest::declaration(&extension(), metadata).expect("valid Rust tools")
 }
@@ -73,7 +62,6 @@ mod tests {
         assert_eq!(
             tools,
             [
-                "affected",
                 "build",
                 "check",
                 "format",
@@ -83,7 +71,6 @@ mod tests {
                 "repl_status",
                 "repl_stop",
                 "run_tests",
-                "watch_changes",
                 "workspace",
             ]
         );

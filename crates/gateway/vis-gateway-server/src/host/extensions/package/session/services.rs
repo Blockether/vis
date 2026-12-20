@@ -9,7 +9,6 @@ mod gateway_stream;
 mod host_exec;
 mod input;
 mod interactive;
-mod language;
 mod relay;
 mod scratch;
 pub(super) mod settings;
@@ -88,7 +87,6 @@ impl CallProvider {
 }
 
 pub(super) struct Services {
-    language: Option<Arc<language::Changes>>,
     store: NativeStore,
     owner: String,
     attachments: Option<AttachmentAccess>,
@@ -118,7 +116,6 @@ enum Service {
     Setting,
     SettingRoot,
     SessionRoot,
-    Affected,
     VcFiles,
     TempDir,
     StateDir,
@@ -153,7 +150,6 @@ impl Service {
             "setting" => Self::Setting,
             "setting-root" => Self::SettingRoot,
             "session-root" | "project-root" => Self::SessionRoot,
-            "language-affected" => Self::Affected,
             "vc-files" => Self::VcFiles,
             "temp-dir" => Self::TempDir,
             "state-dir" => Self::StateDir,
@@ -231,7 +227,6 @@ impl Services {
         Self {
             store,
             owner,
-            language: None,
             attachments: None,
             interactive: None,
             automation_input: None,
@@ -370,7 +365,6 @@ impl HostCalls for Services {
                 .is_some_and(Bus::installed_services_enabled),
             Some(Service::Bus(bus::Door::ContextDetached)) => true,
             Some(Service::Bus(_)) => self.bus.is_some(),
-            Some(Service::Affected) => self.language.is_some(),
             Some(Service::ToolCall) => self.nested.is_some(),
             Some(Service::TempDir) => self.scratch.is_some(),
             Some(Service::StateDir) => self.state_directory.is_some(),
@@ -495,11 +489,6 @@ impl HostCalls for Services {
             return Ok(host_exec::call(self.host_exec.as_ref(), payload, &cancel));
         }
         let value = match service {
-            Service::Affected => self
-                .language
-                .as_ref()
-                .ok_or(HostFailure)?
-                .affected(&payload, &cancel)?,
             Service::HostEnv => {
                 let name = payload.as_str().ok_or(HostFailure)?;
                 if !self.host_env.iter().any(|allowed| allowed == name) {

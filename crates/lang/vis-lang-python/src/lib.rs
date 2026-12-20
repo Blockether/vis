@@ -16,7 +16,6 @@ pub mod repair;
 pub mod repl;
 pub mod ruff;
 pub mod scanner;
-mod selection;
 pub mod shell;
 pub mod syntax;
 pub mod tools;
@@ -26,8 +25,8 @@ use serde_json::{Value, json};
 use vis_extension::Extension;
 
 use tools::{
-    AffectedTool, CheckTool, FormatTool, ReadCoverageTool, ReplEvalTool, ReplRefreshTool,
-    ReplStartTool, ReplStatusTool, ReplStopTool, RunTestsTool, WatchTool,
+    CheckTool, FormatTool, ReadCoverageTool, ReplEvalTool, ReplRefreshTool, ReplStartTool,
+    ReplStatusTool, ReplStopTool, RunTestsTool,
 };
 
 /// Package metadata shown at install time.
@@ -80,14 +79,12 @@ fn metadata() -> Value {
 /// The Python worker: its tools, the two edit hooks, the prompt and context.
 pub fn extension() -> Extension {
     Extension::new()
-        .prompt(prompt::PROMPT)
+        .prompt(vis_lang::PROMPT)
         .context(|cx, facts| Box::pin(prompt::report(cx, facts)))
         .tool(FormatTool)
         .tool(CheckTool)
         .tool(RunTestsTool)
         .tool(ReadCoverageTool)
-        .tool(AffectedTool)
-        .tool(WatchTool)
         .tool(ReplRefreshTool)
         .tool(ReplStartTool)
         .tool(ReplStatusTool)

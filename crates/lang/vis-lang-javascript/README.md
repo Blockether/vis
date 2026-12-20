@@ -1,8 +1,12 @@
 # vis-lang-javascript
 
-JavaScript and TypeScript tools for Vis: `js.check`, `js.format`, `js.run_tests` and a
-persistent Node or Bun REPL (`js.repl_*`). The gateway runs it as a built-in extension worker.
+Use `lang` with `language="javascript"` for JavaScript and TypeScript checks,
+formatting, tests and a persistent Node or Bun REPL.
 
-- `extension()` builds the worker; `declaration()` gives the package declaration.
+Use `lang.run_tests(language="javascript", paths="one.test.js", keyword="adds")`
+to select tests by file and name. Omit both filters for the runner's default
+discovery. Check `is_passed` for the verdict.
+
+- `extension()` builds the worker and `declaration()` gives the package declaration.
 - Tool docs live in `declaration.json`. The REPL driver is `src/driver.mjs` and `src/driver/`.
-- Needs Node 22.18+ or Bun 1.4.5+. Script tests: `node tests/driver.mjs node|bun [--nest]`.
+- Use Node 22.18+ or Bun 1.4.5+. Run `node tests/driver.mjs node|bun [--nest]`.

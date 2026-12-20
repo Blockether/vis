@@ -16,8 +16,14 @@ impl Services {
         reply: &dyn Reply,
         cancel: &Cancellation,
     ) -> Answer {
-        let Invoke { id, tool, args, .. } = call;
-        scope.catalog.admit(&tool, &args)?;
+        let Invoke {
+            id, tool, mut args, ..
+        } = call;
+        let target = scope.catalog.admit(&tool, &args)?;
+        if target != tool {
+            args.remove("language");
+        }
+        let tool = target.to_owned();
         if !reply.live() || cancel.flag.is_cancelled() {
             return Err(stale());
         }
@@ -316,19 +322,10 @@ impl Services {
         };
         let native = self.native.clone();
         let cancel = request.cancel.flag.clone();
-        #[cfg(unix)]
-        let sid = self.dispatch.sid.clone();
-        let result = tokio::task::spawn_blocking(move || {
-            #[cfg(unix)]
-            let review = review_patch(&sid, &req);
-            let result = native.call(req, cancel);
-            #[cfg(unix)]
-            finish_review_patch(&sid, review);
-            result
-        })
-        .await
-        .map_err(|_| failed())?
-        .map_err(|_| failed())?;
+        let result = tokio::task::spawn_blocking(move || native.call(req, cancel))
+            .await
+            .map_err(|_| failed())?
+            .map_err(|_| failed())?;
         native_answer(name, result)
     }
 
@@ -530,30 +527,6 @@ fn is_gateway(tool: &str, bindings: &Bindings) -> bool {
             .installed
             .as_ref()
             .is_some_and(|ext| ext.contains(tool))
-}
-
-#[cfg(unix)]
-fn review_patch(sid: &str, request: &HostRequest) -> Option<crate::review::journal::Step> {
-    if request.tool != "edit" {
-        return None;
-    }
-    let path = request.arguments.args.first().and_then(Value::as_str)?;
-    match crate::review::journal::Step::patch(sid, path) {
-        Ok(step) => step,
-        Err(error) => {
-            glog!(session = sid; "Cannot start Review patch checkpoint: {error}");
-            None
-        }
-    }
-}
-
-#[cfg(unix)]
-fn finish_review_patch(sid: &str, review: Option<crate::review::journal::Step>) {
-    if let Some(step) = review
-        && let Err(error) = step.finish()
-    {
-        glog!(session = sid; "Cannot finish Review patch checkpoint: {error}");
-    }
 }
 
 fn native_answer(name: Option<&str>, result: HostResult) -> Answer {

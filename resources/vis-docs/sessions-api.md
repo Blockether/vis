@@ -85,6 +85,10 @@ Complete records arrive in `content.block.started` then `content.block.completed
 
 ## Operations
 
+Session Review is temporarily unavailable. Companion shows **do poprawki**.
+Interactive requests to `POST /v1/sessions/:sid/review` return HTTP 503
+(`review-unavailable`). Vis no longer keeps a Review journal.
+
 `Session.create()` uses the gateway runtime by default. Choose `runtime_id` at creation. Before sending `runtime_id` over HTTP, check `client.routes.get_capabilities()` for `session_runtime_selection: true`. The catalog returns `types.RuntimeList`.
 
 | Task | Typed call | Generated method |
@@ -183,6 +187,9 @@ Use a fresh key for each new session. Failed requests release their keys for ret
 session = Session.get(session_id)
 session.update(tools=["-py.repl_start", "-py.repl_stop"])
 ```
+
+This filter disables Python REPL start and stop. Use [extension names in filters](configuration.md#choose-single-tools)
+and [`lang` in session code](python-sandbox.md#project-language-tools).
 
 Use `agent.session.update(tools=[...])` for an `Agent`. The new list replaces the old one immediately if idle, or at the next step if busy. It survives resume. Send `["*"]` to enable every tool.
 

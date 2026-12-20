@@ -195,17 +195,6 @@ class PrintedTest(unittest.TestCase):
         self.assertEqual("128 passed · 1.84s", str(result))
         self.assertEqual("128 passed · 1.84s", f"{result}")
 
-    def test_checkout_changes_leave_the_runner_verdict_intact(self):
-        for state in ("changed", "unknown"):
-            result = session_bindings.result("js.run_tests", dict(PASSED, freshness=state))
-            self.assertIn(state, str(result))
-            result = session_bindings.result(
-                "js.run_tests", dict(result, text=str(result))
-            )
-            self.assertTrue(result.is_passed)
-            self.assertEqual(state, result.freshness)
-            self.assertIn(state, str(result))
-
     def test_the_mapping_keeps_every_field(self):
         result = session_bindings.result("py.run_tests", dict(PASSED))
         self.assertEqual(128, result["passed"])

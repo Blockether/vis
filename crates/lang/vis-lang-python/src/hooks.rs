@@ -231,14 +231,23 @@ mod tests {
     fn warmup_requires_a_python_tool_in_code() {
         for (code, expected) in [
             ("print(1)", false),
-            ("# await py.check()", false),
-            ("print('py.repl_eval()')", false),
-            ("await other.py.check()", false),
-            ("await py.repl_stop()", false),
-            ("await py.repl_status()", false),
-            ("await py.check()", true),
-            ("await py.format(paths=['demo.py'])", true),
-            ("await py . repl_eval('x')", true),
+            ("# await lang.check(language='python')", false),
+            (r#"print("lang.repl_eval(language='python')")"#, false),
+            ("await other.lang.check(language='python')", false),
+            ("await lang.repl_stop(language='python')", false),
+            ("await lang.repl_status(language='python')", false),
+            ("await lang.check(language='javascript')", false),
+            ("await lang.check(language='rust', package='python')", false),
+            ("await lang.check(language='python')", true),
+            (
+                "await lang.format(paths=['demo.py'], language='python')",
+                true,
+            ),
+            (
+                r#"await lang . repl_eval(language = "python", code='x')"#,
+                true,
+            ),
+            ("await lang.run_tests(\n    language='python',\n)", true),
         ] {
             assert_eq!(
                 is_relevant(&serde_json::json!({"args": [code]})),

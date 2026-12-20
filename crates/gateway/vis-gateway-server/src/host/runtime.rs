@@ -1328,75 +1328,6 @@ impl LazyWorker {
         Ok(())
     }
 
-    #[cfg(unix)]
-    async fn review_step(&self, call: &Invocation) -> Option<crate::review::journal::Step> {
-        let root = self
-            .facts
-            .root
-            .as_ref()
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())?;
-        let sid = self.facts.session.id.clone();
-        let leader = self.review_leader(&sid).await;
-        let label = if self.live_turn {
-            format!("Block · iteration {}", call.iteration)
-        } else {
-            "Block".into()
-        };
-        let named = crate::review::journal::named_paths(&call.source);
-        let home = self.home.clone();
-        match tokio::task::spawn_blocking(move || {
-            let leader = leader
-                .filter(|(_, path)| {
-                    path.is_absolute()
-                        && root
-                            .canonicalize()
-                            .ok()
-                            .zip(path.canonicalize().ok())
-                            .is_some_and(|(own, leader)| own == leader)
-                })
-                .map(|(id, _)| id);
-            crate::review::journal::Step::begin(&home, &root, sid, leader, label, named)
-        })
-        .await
-        {
-            Ok(Ok(step)) => Some(step),
-            Ok(Err(error)) => {
-                glog!(session = self.facts.session.id; "Cannot start Review checkpoint: {error}");
-                None
-            }
-            Err(error) => {
-                glog!(session = self.facts.session.id; "Review checkpoint task failed: {error}");
-                None
-            }
-        }
-    }
-
-    #[cfg(unix)]
-    async fn review_leader(&self, sid: &str) -> Option<(String, PathBuf)> {
-        let agent = self.store.agent_get(sid.to_owned()).await.ok().flatten()?;
-        let id = agent.get("leader_id")?.as_str().filter(|id| *id != sid)?;
-        let facts = self.store.session_get(id.into()).await.ok().flatten()?;
-        if facts.session.owner_id != self.facts.session.owner_id {
-            return None;
-        }
-        Some((facts.session.id, PathBuf::from(facts.root?)))
-    }
-
-    #[cfg(unix)]
-    async fn finish_review_step(&self, review: Option<crate::review::journal::Step>) {
-        let Some(review) = review else { return };
-        match tokio::task::spawn_blocking(move || review.finish()).await {
-            Ok(Ok(())) => (),
-            Ok(Err(error)) => {
-                glog!(session = self.facts.session.id; "Cannot finish Review checkpoint: {error}");
-            }
-            Err(error) => {
-                glog!(session = self.facts.session.id; "Review checkpoint task failed: {error}");
-            }
-        }
-    }
-
     async fn evaluation_worker<'a>(
         &self,
         slot: &'a mut Option<(retained::Worker, Value)>,
@@ -1538,8 +1469,6 @@ impl LazyWorker {
             let Some((worker, _)) = slot.as_mut() else {
                 return failed("Session worker is unavailable.".into());
             };
-            #[cfg(unix)]
-            let review = self.review_step(&call).await;
             let attachments = self.attachment_owner();
             // After a reload the worker and the new extensions have different owners.
             let own = worker.link.owner.clone();
@@ -1554,8 +1483,6 @@ impl LazyWorker {
                 return failed("Cannot start a block in this session peer.".into());
             }
             let (mut result, retire_peer) = self.run_evaluation(worker, call, interrupt).await;
-            #[cfg(unix)]
-            self.finish_review_step(review).await;
             result.fold_count = take_fold_count(&self.folds, &self.fold_count).await;
             if interrupt.is_some_and(EvalInterrupt::unbind) {
                 hook = None;
@@ -2672,6 +2599,10 @@ fn state_reads(state: &Path) -> Vec<PathBuf> {
 fn bound_roots(bindings: &super::callbacks::Bindings) -> std::collections::BTreeSet<String> {
     let rows = bindings::with_session_services(bindings.declarations(), true);
     let services = bindings::session_services(true);
+    // Reserve both the public namespace and the worker names used for dispatch.
+    let lang = rows
+        .iter()
+        .any(|row| bindings.project_language(&row.tool).is_some());
     rows.iter()
         .chain(&services)
         .flat_map(|row| {
@@ -2687,6 +2618,7 @@ fn bound_roots(bindings: &super::callbacks::Bindings) -> std::collections::BTree
             [root, member, domain]
         })
         .filter(|name| !name.is_empty())
+        .chain(lang.then(|| "lang".to_owned()))
         .collect()
 }
 

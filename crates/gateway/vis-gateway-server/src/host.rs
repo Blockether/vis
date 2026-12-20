@@ -204,7 +204,6 @@ pub(crate) async fn join(
         clock.clone(),
     ));
     mcp::supervise(&mcp);
-    let provider = execution.provider.clone();
     let turns =
         NativeTurns::with_factories(store.clone(), events.clone(), clock, Rc::new(execution));
     let sessions = crate::server::NativeSessionHost {
@@ -280,7 +279,7 @@ pub(crate) async fn join(
             runtime,
         }),
         audit: Rc::new(crate::prompt_audit::AuditFiles),
-        review: Some(Rc::new(crate::review::Review { home, provider })),
+        review: Some(Rc::new(crate::review::Review)),
         routing: providers.routing,
         providers: providers.routes,
         turns: Rc::new(turns.clone()),

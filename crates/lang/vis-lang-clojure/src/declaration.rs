@@ -124,9 +124,12 @@ mod tests {
     }
 
     #[test]
-    fn affected_accepts_a_nested_project() {
-        let args = normalize(row("affected").unwrap(), json!({"cwd": "sub"})).unwrap();
-        assert_eq!(args["cwd"], "sub");
+    fn refresh_requires_namespaces() {
+        let refresh = row("repl_refresh").unwrap();
+        assert!(normalize(refresh, json!({})).is_err());
+        assert!(normalize(refresh, json!({"namespaces": null})).is_err());
+        let reload = json!({"namespaces": ["app.core"]});
+        assert!(normalize(refresh, reload).is_ok());
     }
 
     #[test]
@@ -149,8 +152,6 @@ mod tests {
                 "repl_stop",
                 "repl_connect",
                 "repl_eval",
-                "affected",
-                "watch_changes",
                 "repl_refresh"
             ]
         );

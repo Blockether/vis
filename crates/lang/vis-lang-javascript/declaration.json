@@ -2,7 +2,6 @@
   "contract_version": 2,
   "name": "vis-lang-javascript",
   "description": "JavaScript and TypeScript formatting, checks, tests and a managed REPL for Node.js and Bun.",
-  "prompt": "JavaScript and TypeScript tools, not shell (signatures: doc(name)):\n- Format -> js.format (paths write; dry=True previews; source stays in memory)\n- Lint and check types -> js.check (ESLint, Biome, tsc; never fixes)\n- Test -> js.run_tests (Vitest, Jest, bun test or node:test). Use js.affected for changed paths, affected=True for related tests and keyword for test names. Check freshness separately from is_passed.\n- Evaluate -> js.repl_eval; js.repl_start first when the project is not recognized\n- REPL persists between calls -> js.repl_status to check, js.repl_stop to end",
   "category": "tools",
   "alias": "js",
   "permissions": {
@@ -101,51 +100,6 @@
         },
         {
           "activity": {
-            "label": "Find JavaScript changes",
-            "presenter": "generic",
-            "show_start": false
-          },
-          "doc": "Snapshot changes against HEAD, including untracked files, deletions and both sides of renames. Paths are session-relative; cwd filters by project. The revision covers the entire session root.",
-          "id": "affected",
-          "parameters": [
-            {
-              "default": "",
-              "doc": "Only include paths under this project. Empty includes the session root.",
-              "name": "cwd",
-              "required": false,
-              "type": "string"
-            }
-          ],
-          "result": {
-            "type": "object",
-            "properties": {
-              "complete": {
-                "type": "boolean"
-              },
-              "paths": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              "revision": {
-                "type": "string"
-              },
-              "sequence": {
-                "type": "integer"
-              }
-            },
-            "required": [
-              "complete",
-              "paths",
-              "revision",
-              "sequence"
-            ]
-          },
-          "tag": "observation"
-        },
-        {
-          "activity": {
             "label": "Run JavaScript tests",
             "presenter": "tests"
           },
@@ -175,13 +129,6 @@
               "name": "keyword",
               "required": false,
               "type": "string"
-            },
-            {
-              "default": false,
-              "doc": "Select related tests from checkout changes. Vitest and Jest use their import graphs. Bun and Node narrow only changed test files. Uncertain changes use full discovery. Omit paths. The keyword filter still applies.",
-              "name": "affected",
-              "required": false,
-              "type": "boolean"
             },
             {
               "default": 0,
@@ -215,7 +162,7 @@
             "label": "Start JavaScript REPL",
             "presenter": "generic"
           },
-          "doc": "Start a persistent REPL for this directory, or keep the live one.\n\n\"auto\" runs Bun when the project uses it (bun.lock, bun.lockb or\n\"packageManager\": \"bun@...\"), else Node. It needs Node 22.18 or newer\nfrom nvm or PATH, or Bun 1.4.5 or newer on PATH. A .nvmrc or .node-version\nfile selects an installed Node from nvm. require and import() resolve\nfrom the directory.\nA live REPL is never replaced, because its state is the work: \"auto\"\nkeeps it, and a live REPL on another named runtime is refused. A REPL\nwhose files are gone cannot be reached, so a start replaces it. It gets\nthe variables that a `before` op hook on `js.repl_start` adds with\n`hooks.env`, over those of env_file; NODE_OPTIONS and BUN_OPTIONS\nfrom the file are skipped. A live REPL with other variables is refused.\n\nWith nest, the REPL loads the built app (build it first) up to its\nNestFactory call and makes an application context from that root\nmodule. It does not listen, and without init no lifecycle hook runs.\nNest's REPL functions are bound (get, $, resolve, select, debug,\nmethods, help), every provider, controller and module class by name, and\nsvc(name), services(regex), load(path in dist), app and checkpoint().\nsvc refuses a request-scoped or transient provider: use await resolve(X).\nA `.vis/js-repl.cjs` in cwd or a parent can export before(ctx) and\nbindings(ctx). An interrupted eval fails at its next fetch, HTTP, pg or\nioredis call. Raises ToolMissing when the runtime is not installed or\nis too old, and RuntimeError when it fails its startup handshake.",
+          "doc": "Start a persistent REPL for this directory, or keep the live one.\n\n\"auto\" runs Bun when the project uses it (bun.lock, bun.lockb or\n\"packageManager\": \"bun@...\"), else Node. It needs Node 22.18 or newer\nfrom nvm or PATH, or Bun 1.4.5 or newer on PATH. A .nvmrc or .node-version\nfile selects an installed Node from nvm. require and import() resolve\nfrom the directory.\nA live REPL is never replaced, because its state is the work: \"auto\"\nkeeps it, and a live REPL on another named runtime is refused. A REPL\nwhose files are gone cannot be reached, so a start replaces it. It gets\nthe variables that a `before` hook for this operation adds with\n`hooks.env`, over those of env_file; NODE_OPTIONS and BUN_OPTIONS\nfrom the file are skipped. A live REPL with other variables is refused.\n\nWith nest, the REPL loads the built app (build it first) up to its\nNestFactory call and makes an application context from that root\nmodule. It does not listen, and without init no lifecycle hook runs.\nNest's REPL functions are bound (get, $, resolve, select, debug,\nmethods, help), every provider, controller and module class by name, and\nsvc(name), services(regex), load(path in dist), app and checkpoint().\nsvc refuses a request-scoped or transient provider: use await resolve(X).\nA `.vis/js-repl.cjs` in cwd or a parent can export before(ctx) and\nbindings(ctx). An interrupted eval fails at its next fetch, HTTP, pg or\nioredis call. Raises ToolMissing when the runtime is not installed or\nis too old, and RuntimeError when it fails its startup handshake.",
           "id": "repl_start",
           "parameters": [
             {
@@ -308,7 +255,7 @@
             "label": "Evaluate in JavaScript REPL",
             "presenter": "repl"
           },
-          "doc": "Evaluate code in the live REPL, keeping declarations between calls.\n\nTypeScript types are stripped before the code runs. Node 26 and later\ncannot transform enums, namespaces with runtime code, or parameter\nproperties. Use Node 24 or Bun, or compile the code first.\nTop-level await works. Use require() or await import()\nfor modules; on Node a static import statement is refused. On Bun a\nstatic import works, a const can be declared again, and a declaration\nanswers its value. The value of the last\nexpression comes back as util.inspect shows it, with what the code\nprinted. Code that does not parse runs nothing. A timeout interrupts\nsynchronous code, or abandons a promise that the code waits on; that\npromise can still run. Start the REPL first: evaluating without one\nraises ReplError, and so does code that does not stop.\n\nThe first JavaScript tool call in a recognized project can start the plain REPL automatically. Else start it explicitly with js.repl_start.",
+          "doc": "Evaluate code in the live REPL, keeping declarations between calls.\n\nTypeScript types are stripped before the code runs. Node 26 and later\ncannot transform enums, namespaces with runtime code, or parameter\nproperties. Use Node 24 or Bun, or compile the code first.\nTop-level await works. Use require() or await import()\nfor modules; on Node a static import statement is refused. On Bun a\nstatic import works, a const can be declared again, and a declaration\nanswers its value. The value of the last\nexpression comes back as util.inspect shows it, with what the code\nprinted. Code that does not parse runs nothing. A timeout interrupts\nsynchronous code, or abandons a promise that the code waits on; that\npromise can still run. Start the REPL first: evaluating without one\nraises ReplError, and so does code that does not stop.\n\nThe first JavaScript tool call in a recognized project can start the plain REPL automatically. Otherwise call lang.repl_start(language=\"javascript\").",
           "id": "repl_eval",
           "parameters": [
             {

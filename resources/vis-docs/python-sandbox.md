@@ -25,6 +25,37 @@ Language extensions use Python to check and repair files after each block, even 
 agent sees fixes in its next context. Writes take effect immediately without rollback. Formatters
 change layout only.
 
+### Project language tools
+
+`lang` runs project checks, tests, formatters and REPLs.
+
+```python
+print(await doc("lang.run_tests"))
+result = await lang.run_tests(language="python", paths="tests/test_parser.py", keyword="adds")
+print(result.is_passed)
+```
+
+Name every argument, including `language`. Choose `"python"`, `"javascript"` (also TypeScript),
+`"rust"` or `"clojure"`. Use `await doc("lang.check")`, `await doc("lang.format")` or
+`await doc("lang.run_tests")` for the options each language accepts.
+[Tool filters](configuration.md#choose-single-tools) use the extension names.
+
+Use `paths` to select tests and `keyword` to filter their names. For Rust, choose a
+target root such as `src/lib.rs` or `tests/parser.rs` from the `test_paths` in
+`await lang.workspace(language="rust")`. Give paths relative to `cwd`, all from one
+package. A keyword alone still lets Cargo build the package's default test targets.
+`is_passed` reports the test verdict. Vis does not track file changes during the run.
+
+In a live REPL, use `await lang.repl_eval(language="python", code="import parser")` to run project code.
+After editing a loaded Python module, call `await lang.repl_refresh(language="python", modules="parser")`.
+For Clojure, pass `language="clojure"` and `namespaces=["app.parser"]`.
+List dependencies first. The REPL keeps its state, so existing bindings may still
+refer to old code.
+
+For Rust, `await lang.repl_refresh(language="rust", restart=True)` discards the live
+bindings. Each Rust REPL builds its own dependencies. Project checks and tests share
+the project's Cargo target directory.
+
 ## Sandbox state after a restart
 
 Import a library or define a helper once. Blocks and turns share a namespace while the worker
@@ -229,8 +260,8 @@ also cover imports.
 Missing packages raise `ModuleNotFoundError` on import. Install packages explicitly.
 
 Extension packages use their own environment. Their dependencies are not added to `py3`.
-See [project environments](configuration.md#python-extension-environment) for `py.repl_start` and
-`py.run_tests`. To run Python with session tools and no model, use
+See [project environments](configuration.md#python-extension-environment) for the Python REPL and
+pytest. To run Python with session tools and no model, use
 [`client.routes.post_session_run`](sessions-api.md#operations).
 
 ### Editable projects

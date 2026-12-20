@@ -69,13 +69,6 @@
       "owner": "session",
       "phase": "service"
     },
-    "language-affected": {
-      "payload": {"$ref": "#/$defs/language-affected_service/properties/payload"},
-      "result": {"$ref": "#/$defs/language-affected_service/properties/result"},
-      "owner": "call",
-      "phase": "service",
-      "description": "Null lists changes against HEAD. A revision lists changes since that snapshot. Pass since and wait_ms to wait for a change. Incomplete results require a broad check."
-    },
     "vc-files": {
       "payload": {"$ref": "#/$defs/vc-files_service/properties/payload"},
       "result": {"$ref": "#/$defs/vc-files_service/properties/result"},
@@ -731,18 +724,6 @@
     "session-root_service": {
       "type": "object",
       "properties": {"payload": {"type": "null"}, "result": {"type": ["string", "null"]}},
-      "additionalProperties": false,
-      "required": ["payload", "result"]
-    },
-    "language-affected_service": {
-      "type": "object",
-      "properties": {
-        "payload": {"oneOf": [
-          {"type": ["null", "string"], "maxLength": 64},
-          {"type": "object", "properties": {"since": {"type": "string", "maxLength": 64}, "wait_ms": {"type": "integer", "minimum": 0, "maximum": 30000}}, "required": ["since", "wait_ms"], "additionalProperties": false}
-        ]},
-        "result": {"type": "object", "properties": {"paths": {"type": "array", "items": {"type": "string"}, "maxItems": 4096}, "revision": {"type": "string"}, "sequence": {"type":"integer","minimum":0}, "complete": {"type": "boolean"}}, "required": ["paths", "revision", "sequence", "complete"], "additionalProperties": false}
-      },
       "additionalProperties": false,
       "required": ["payload", "result"]
     },

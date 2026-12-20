@@ -20,6 +20,8 @@ struct Tool {
     path: Vec<String>,
     params: Vec<Param>,
     doc: String,
+    /// Only a public lang method has variants. Each retains the worker's own arguments.
+    variants: BTreeMap<&'static str, Tool>,
 }
 
 /// The same immutable snapshot supplies the peer's stubs and validates invokes.
@@ -33,19 +35,52 @@ impl Catalog {
         shell: bool,
     ) -> Result<Self, ApiError> {
         let rows = bindings::with_session_services(bindings.declarations(), shell);
-        Self::new(
+        Self::compile(
             rows.into_iter()
                 .chain(bindings::session_services(bindings.subagents)),
+            |id| bindings.project_language(id),
         )
     }
 
+    #[cfg(test)]
     pub(in crate::host) fn new(
         rows: impl IntoIterator<Item = ToolBinding>,
     ) -> Result<Self, ApiError> {
-        let mut tools = BTreeMap::new();
-        let mut paths = BTreeSet::new();
+        Self::compile(rows, |_| None)
+    }
+
+    fn compile(
+        rows: impl IntoIterator<Item = ToolBinding>,
+        language: impl Fn(&str) -> Option<&'static str>,
+    ) -> Result<Self, ApiError> {
+        let mut ordinary = Vec::new();
+        let mut project = BTreeMap::<String, BTreeMap<_, _>>::new();
         for row in rows {
             let tool = Tool::new(row)?;
+            if let Some(language) = language(&tool.id) {
+                let [_, method] = tool.path.as_slice() else {
+                    return Err(invalid_catalog());
+                };
+                if tool.params.iter().any(|p| p.name == "language")
+                    || project
+                        .entry(method.clone())
+                        .or_default()
+                        .insert(language, tool)
+                        .is_some()
+                {
+                    return Err(invalid_catalog());
+                }
+            } else {
+                ordinary.push(tool);
+            }
+        }
+        let mut tools = BTreeMap::new();
+        let mut paths = BTreeSet::new();
+        for tool in ordinary.into_iter().chain(
+            project
+                .into_iter()
+                .map(|(method, variants)| Tool::project(method, variants)),
+        ) {
             let normalized: Vec<_> = tool
                 .path
                 .iter()
@@ -79,7 +114,7 @@ impl Catalog {
             .map(|tool| (tool.id.as_str(), tool.doc.as_str()))
     }
 
-    pub(in crate::host) fn admit(&self, id: &str, args: &Object) -> Result<(), ApiError> {
+    pub(in crate::host) fn admit(&self, id: &str, args: &Object) -> Result<&str, ApiError> {
         let tool = self.0.get(id).ok_or_else(|| {
             ApiError::new(
                 403,
@@ -87,6 +122,24 @@ impl Catalog {
                 "The tool is not configured in this session.",
             )
         })?;
+        let project = !tool.variants.is_empty();
+        let tool = if project {
+            args.get("language")
+                .and_then(Value::as_str)
+                .and_then(|name| tool.variants.get(name))
+                .ok_or_else(|| {
+                    ApiError::new(
+                        400,
+                        "invalid-arguments",
+                        format!(
+                            "Choose language for {id} from {}.",
+                            tool.variants.keys().copied().collect::<Vec<_>>().join(", ")
+                        ),
+                    )
+                })?
+        } else {
+            tool
+        };
         let open = tool.params.iter().any(|param| param.kind == "var_keyword");
         let mut faults: Vec<String> = tool
             .params
@@ -95,6 +148,9 @@ impl Catalog {
             .map(|param| format!("missing required \"{}\"", shown(&param.name)))
             .collect();
         for (key, value) in args {
+            if project && key == "language" {
+                continue;
+            }
             match tool.params.iter().find(|param| param.name == *key) {
                 Some(param) if param.kind == "var_positional" && !value.is_array() => {
                     faults.push(format!("\"{}\" takes a list", shown(key)));
@@ -104,7 +160,7 @@ impl Catalog {
             }
         }
         if faults.is_empty() {
-            return Ok(());
+            return Ok(&tool.id);
         }
         let takes: Vec<String> = tool.params.iter().map(|param| shown(&param.name)).collect();
         let takes = if takes.is_empty() {
@@ -117,7 +173,7 @@ impl Catalog {
             "invalid-arguments",
             format!(
                 "Invalid named tool arguments for {}: {}. {takes}",
-                shown(&tool.id),
+                shown(id),
                 faults.join(", ")
             ),
         ))
@@ -130,6 +186,43 @@ fn shown(text: &str) -> String {
 }
 
 impl Tool {
+    fn project(method: String, variants: BTreeMap<&'static str, Self>) -> Self {
+        let id = format!("lang.{method}");
+        let mut params = vec![Param {
+            name: "language".into(),
+            kind: "positional_or_keyword",
+            required: true,
+        }];
+        let mut doc = format!(
+            "Choose language from {}.",
+            variants.keys().copied().collect::<Vec<_>>().join(", ")
+        );
+        for (language, tool) in &variants {
+            let mut signature = format!("{id}(language=\"{language}\"");
+            for param in &tool.params {
+                signature.push_str(", ");
+                signature.push_str(&param.name);
+                signature.push_str(if param.required { "=..." } else { "=None" });
+                if !params.iter().any(|seen| seen.name == param.name) {
+                    params.push(Param {
+                        name: param.name.clone(),
+                        kind: "keyword_only",
+                        required: false,
+                    });
+                }
+            }
+            doc.push_str(&format!("\n\n{signature})\n{}", tool.doc));
+        }
+        doc.truncate(doc.floor_char_boundary(65_536));
+        Self {
+            id,
+            path: vec!["lang".into(), method],
+            params,
+            doc,
+            variants,
+        }
+    }
+
     fn wire(&self) -> Value {
         let params: Vec<_> = self
             .params
@@ -160,6 +253,7 @@ impl Tool {
             path,
             params,
             doc,
+            variants: BTreeMap::new(),
         })
     }
 }

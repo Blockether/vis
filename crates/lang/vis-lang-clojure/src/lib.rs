@@ -44,7 +44,7 @@ impl Tool for CljTool {
     }
 }
 
-/// The extension: every declared tool, the edit hooks and the prompt beside them.
+/// All declared tools and edit hooks.
 pub fn extension() -> Extension {
     declaration::ROWS
         .iter()
@@ -60,7 +60,7 @@ pub fn extension() -> Extension {
                 hooks::after_edit(cx).await
             })
         })
-        .prompt(include_str!("prompt.txt"))
+        .prompt(vis_lang::PROMPT)
         .context(|cx, _facts| Box::pin(async move { hooks::context(cx).await }))
 }
 

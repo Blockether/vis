@@ -357,29 +357,34 @@ fn long_test_logs_keep_the_cause_and_summary_within_budget() {
 }
 
 #[test]
-fn keyword_selects_one_var_in_a_fresh_runner() {
-    let args = json!({"affected":true,"keyword":"x-test/adds"});
+fn keyword_selects_one_var() {
+    let args = json!({"keyword":"x-test/adds"});
     let ask = request::ask("run_tests", &args, &Plan::default()).unwrap();
     assert_eq!(ask.arg["vars"], json!(["x-test/adds"]));
-    assert_eq!(ask.arg["fresh"], true);
     let args = json!({"vars":["one"],"keyword":"two"});
     assert!(request::ask("run_tests", &args, &Plan::default()).is_err());
 }
 
 #[test]
-fn changed_tests_keep_all_paths_for_the_jvm_to_decide() {
-    let mut ask = request::ask("run_tests", &json!({"affected": true}), &Plan::default()).unwrap();
-    let root = std::path::Path::new("/repo");
-    request::changed_tests(
-        &mut ask,
-        root,
-        &["test/a_test.clj".into(), "removed.clj".into()],
-    );
-    assert_eq!(ask.arg["fresh"], true);
-    // Paths join with the platform separator; the JVM reads both.
-    let path = |name: &str| root.join(name).to_string_lossy().into_owned();
-    assert_eq!(
-        ask.arg["changes"],
-        json!([path("test/a_test.clj"), path("removed.clj")])
-    );
+fn test_scope_comes_from_explicit_selectors() {
+    let row = declaration::row("run_tests").unwrap();
+    assert!(declaration::normalize(row, json!({"affected": true})).is_err());
+    let args = declaration::normalize(row, json!({"paths": "test/a_test.clj", "keyword": "adds"}))
+        .unwrap();
+    let ask = request::ask("run_tests", &args, &Plan::default()).unwrap();
+    assert_eq!(ask.arg["paths"], json!(["test/a_test.clj"]));
+    assert_eq!(ask.arg["vars"], json!(["adds"]));
+}
+
+#[test]
+fn refresh_refuses_missing_or_malformed_namespace_names() {
+    for names in [
+        json!([]),
+        json!("  "),
+        json!(["app.core", null]),
+        json!(["app.core", ""]),
+    ] {
+        let args = json!({"namespaces": names});
+        assert!(request::ask("repl_refresh", &args, &Plan::default()).is_err());
+    }
 }

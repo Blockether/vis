@@ -13,44 +13,32 @@ use vis_extension::{
     CallContext, Error, ExtensionArgs, HandlerFuture, Tool, manifest,
     manifest::ExtensionArgs as ArgsSchema, schemars,
 };
-use vis_lang::{
-    FormatResult, LintResult, OneOrMany, ReplResult, ReplSession, TestResult, project_root,
-};
+use vis_lang::{FormatResult, LintResult, OneOrMany, ReplResult, ReplSession, TestResult};
 
 use crate::{errors, project, pytest, repl, ruff};
 
 /// Method descriptions included in the manifest.
 const FORMAT_DOC: &str = "Format Python with Ruff from the project or PATH.\n\nPass explicit paths to write files, or use dry=true to preview changes. Pass source instead of paths to format text in memory, even when it is empty.";
 const CHECK_DOC: &str = "Check Python with Ruff and an installed project type checker.\n\nFindings keep ruff's own rule codes. Syntax errors and undefined names are reported as errors, and every other rule as a warning. With source, that text is linted under the project's settings, and its findings are reported against `<stdin>`. Source is not type-checked; use paths to check types. This tool does not write fixes.";
-const TEST_DOC: &str = "Run pytest under the project's interpreter or system Python 3.12 or newer.\n\nCounts and failures come from the JUnit report pytest writes. With coverage, pytest runs under the project's coverage.py with branches. The result's coverage gives each file's covered lines and branches, and its gaps: the lines and branches that never ran. Read the original JSON with py.read_coverage(report=result['coverage']['report']). Empty discovery and nonzero exit do not pass. Check freshness separately for checkout changes. With affected=true, follow local Python imports back to tests. The summary reports full project discovery when dependencies are uncertain.";
-const AFFECTED_DOC: &str = "Report the gateway's snapshot of changes against HEAD, including untracked files, deletions and both sides of renames. Paths are relative to the session root. An incomplete snapshot must not be used to narrow work.";
-const REFRESH_DOC: &str = "Reload Python source modules in the live interpreter without restarting it. With no modules, find a single loaded module changed since the first eval or last successful refresh. Pass modules in dependency order to reload several explicitly. Existing imports made with `from ... import ...` and existing instances can still point to old code. Refresh never discards REPL globals or restarts the interpreter.";
+const TEST_DOC: &str = "Run pytest under the project's interpreter or system Python 3.12 or newer.\n\nCounts and failures come from the JUnit report pytest writes. With coverage, pytest runs under the project's coverage.py with branches. The result's coverage gives each file's covered lines and branches, and its gaps: the lines and branches that never ran. Read the original JSON with lang.read_coverage(language='python', report=result['coverage']['report']). Empty discovery and nonzero exit do not pass.";
+const REFRESH_DOC: &str = "Reload Python source modules in the live interpreter without restarting it. Pass one or more loaded module names in dependency order. Existing imports made with `from ... import ...` and existing instances can still point to old code. Refresh never discards REPL globals or restarts the interpreter.";
 const START_DOC: &str = "Start a persistent interpreter for this directory, or keep the live one.\n\nIts globals live between calls. A live REPL is never replaced, because its globals are the work.\n\nWith sync_dependencies enabled, uv or Poetry installs dependencies when project files change. An upgrade installs the newest versions those files allow: a pinned version stays. A live REPL refuses upgrade; stop it first.";
 const STATUS_DOC: &str = "Whether this directory has a live interpreter, and what launched it.";
 const STOP_DOC: &str = "Stop this directory's interpreter and discard its globals. Confirm before using this to restart a live REPL. Safe when none is running.";
-const EVAL_DOC: &str = "Evaluate code in the live interpreter, keeping globals between calls.\n\nThe value of a trailing expression comes back as its repr. The result also carries anything the code printed. Output includes loaded modules whose paths changed before evaluation. Start the REPL first.";
+const EVAL_DOC: &str = "Evaluate code in the live interpreter, keeping globals between calls.\n\nThe value of a trailing expression comes back as its repr. The result also carries anything the code printed. Start the REPL first.";
 
 /// How long an eval waits for its answer by default.
 pub const DEFAULT_EVAL_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// The longest `watch_changes` waits, in seconds.
-const MAX_WATCH_SECONDS: f64 = 30.0;
-
 /// A positive, finite wait in seconds, or the default.
-///
-/// # Errors
-/// The value is not a positive finite number of seconds, or exceeds `max`.
-fn seconds(given: Option<f64>, default: Duration, max: Option<f64>) -> Result<Duration, Error> {
+fn seconds(given: Option<f64>) -> Result<Duration, Error> {
     let Some(value) = given else {
-        return Ok(default);
+        return Ok(DEFAULT_EVAL_TIMEOUT);
     };
-    if !value.is_finite() || value <= 0.0 || max.is_some_and(|max| value > max) {
-        let bound = max.map_or(String::new(), |max| format!(" up to {max}"));
-        return Err(errors::arguments(format!(
-            "timeout must be a positive number of seconds{bound}"
-        )));
-    }
-    Ok(Duration::from_secs_f64(value))
+    Duration::try_from_secs_f64(value)
+        .ok()
+        .filter(|duration| !duration.is_zero())
+        .ok_or_else(|| errors::arguments("timeout must be a positive number of seconds"))
 }
 
 /// The directory a call reads relative names from.
@@ -61,16 +49,6 @@ async fn workspace(cx: &CallContext) -> Result<PathBuf, Error> {
     cx.session_root()
         .await?
         .ok_or_else(|| errors::failed("the session has no working directory"))
-}
-
-/// The project of one call: `cwd` when given, else the first path.
-fn root_of(workspace: &Path, cwd: &str, paths: &[String]) -> PathBuf {
-    let start = if cwd.trim().is_empty() {
-        paths.first().map_or(".", String::as_str)
-    } else {
-        cwd
-    };
-    project_root(&project::absolute(start, workspace), &project::MARKERS)
 }
 
 /// Every Python file under `paths`, or an error naming the empty answer.
@@ -161,11 +139,11 @@ impl Tool for FormatTool {
             let workspace = workspace(cx).await?;
             let result: FormatResult = match target {
                 FormatTarget::Source(source) => {
-                    let root = root_of(&workspace, &cwd, &[]);
+                    let root = project::root(&cwd, &[], &workspace);
                     ruff::format_source(cx, &source, &root, "").await?
                 }
                 FormatTarget::Files { paths, dry } => {
-                    let root = root_of(&workspace, &cwd, &paths);
+                    let root = project::root(&cwd, &paths, &workspace);
                     let base = if cwd.trim().is_empty() {
                         workspace
                     } else {
@@ -221,7 +199,7 @@ impl Tool for CheckTool {
             let args: CheckArgs = vis_extension::decode_args(given)?;
             let workspace = workspace(cx).await?;
             let paths = args.paths.0;
-            let root = root_of(&workspace, &args.cwd, &paths);
+            let root = project::root(&args.cwd, &paths, &workspace);
             let result: LintResult = if let Some(source) = args.source {
                 let mut lint = ruff::check_source(cx, &source, &root, "").await?;
                 lint.chosen_by = crate::typecheck::SOURCE_SKIPPED.into();
@@ -258,6 +236,7 @@ impl Tool for CheckTool {
 }
 
 #[derive(Debug, Default, Deserialize, ExtensionArgs)]
+#[serde(deny_unknown_fields)]
 struct TestArgs {
     /// Test files or directories; pytest discovers when empty.
     #[serde(default, alias = "path", alias = "file", alias = "files")]
@@ -274,9 +253,6 @@ struct TestArgs {
     /// Also measure coverage: lines, branches and gaps (coverage.py).
     #[serde(default)]
     coverage: bool,
-    /// Consider the gateway snapshot; use full discovery when Python dependencies are uncertain.
-    #[serde(default)]
-    affected: bool,
 }
 
 #[derive(Deserialize, ExtensionArgs)]
@@ -316,104 +292,6 @@ impl Tool for ReadCoverageTool {
     }
 }
 
-/// The wire shape from the gateway, with a schema for tool discovery.
-#[derive(schemars::JsonSchema, serde::Serialize)]
-struct AffectedResult {
-    revision: String,
-    sequence: u64,
-    paths: Vec<String>,
-    complete: bool,
-}
-
-/// Report the gateway change snapshot.
-#[derive(Debug)]
-pub struct AffectedTool;
-
-impl Tool for AffectedTool {
-    fn id(&self) -> &'static str {
-        "affected"
-    }
-
-    fn namespace(&self) -> Option<&'static str> {
-        Some("py")
-    }
-
-    fn call<'a>(&'a self, cx: &'a CallContext, given: Value) -> HandlerFuture<'a> {
-        Box::pin(async move {
-            vis_extension::decode_args::<AffectedArgs>(given)?;
-            let snapshot = vis_lang::affected(cx).await?;
-            vis_extension::encode_result(snapshot)
-        })
-    }
-
-    fn declaration(&self) -> vis_extension::Result<Value> {
-        row::<AffectedArgs, AffectedResult>(
-            "affected",
-            AFFECTED_DOC,
-            json!({"label": "Find changed files", "presenter": "generic"}),
-            "observation",
-        )
-    }
-}
-
-#[expect(
-    clippy::empty_structs_with_brackets,
-    reason = "The wire carries an empty argument object, not null."
-)]
-#[derive(Deserialize, ExtensionArgs)]
-#[serde(deny_unknown_fields)]
-struct AffectedArgs {}
-
-#[derive(Deserialize, ExtensionArgs)]
-#[serde(deny_unknown_fields)]
-struct WatchArgs {
-    /// Revision from a previous snapshot.
-    revision: String,
-    /// Seconds to wait, up to 30.
-    timeout: f64,
-}
-
-/// Wait for a checkout change, without sharing REPL state.
-#[derive(Debug)]
-pub struct WatchTool;
-
-impl Tool for WatchTool {
-    fn id(&self) -> &'static str {
-        "watch_changes"
-    }
-
-    fn namespace(&self) -> Option<&'static str> {
-        Some("py")
-    }
-
-    fn call<'a>(&'a self, cx: &'a CallContext, given: Value) -> HandlerFuture<'a> {
-        Box::pin(async move {
-            let args: WatchArgs = vis_extension::decode_args(given)?;
-            let timeout = seconds(Some(args.timeout), Duration::ZERO, Some(MAX_WATCH_SECONDS))?;
-            let snapshot = vis_lang::wait_for_changes(cx, &args.revision, timeout).await?;
-            vis_extension::encode_result(snapshot)
-        })
-    }
-
-    fn declaration(&self) -> vis_extension::Result<Value> {
-        row::<WatchArgs, AffectedResult>(
-            self.id(),
-            "Wait for changed paths since a revision. On timeout the revision is unchanged. An incomplete history cannot narrow work.",
-            json!({"label": "Wait for changed files", "presenter": "generic"}),
-            "observation",
-        )
-    }
-}
-
-fn affected_test_scope(args: &TestArgs) -> Result<(), Error> {
-    if args.affected && !args.paths.0.is_empty() {
-        return Err(errors::arguments(
-            "affected=true uses project discovery; omit paths",
-        ));
-    }
-    Ok(())
-}
-
 /// Run pytest under the project's interpreter or system Python 3.12 or newer.
 #[derive(Debug)]
 pub struct RunTestsTool;
@@ -430,59 +308,30 @@ impl Tool for RunTestsTool {
     fn call<'a>(&'a self, cx: &'a CallContext, given: Value) -> HandlerFuture<'a> {
         Box::pin(async move {
             let args: TestArgs = vis_extension::decode_args(given)?;
-            affected_test_scope(&args)?;
-            let before = vis_lang::affected(cx)
-                .await
-                .ok()
-                .filter(|s| s.token().is_some());
             let workspace = workspace(cx).await?;
-            let mut paths = args.paths.0;
-            let root = root_of(&workspace, &args.cwd, &paths);
-            let mut notes = Vec::new();
-            let selection;
-            if args.affected {
-                selection = match before.as_ref().filter(|_| root == workspace) {
-                    Some(snapshot) => match crate::selection::tests(cx, &root, &snapshot.paths).await {
-                        Ok(tests) => {
-                            paths = tests;
-                            format!("Affected selection: {}", paths.join(", "))
-                        }
-                        Err(reason) => format!("Affected selection: full project discovery ({reason})."),
-                    },
-                    None => "Affected selection: full project discovery (incomplete or different project snapshot).".to_owned(),
-                };
-                notes.push(selection.as_str());
-            }
+            let root = project::root(&args.cwd, &args.paths.0, &workspace);
             let options = pytest::Options {
-                paths: &paths,
+                paths: &args.paths.0,
                 root: &root,
                 keyword: &args.keyword,
                 max_failures: args.max_failures,
             };
-            let mut result = pytest::run(cx, &options, args.coverage).await?;
-            let token = before
-                .as_ref()
-                .filter(|_| root.starts_with(&workspace))
-                .and_then(vis_lang::Affected::token);
-            result.freshness = vis_lang::freshness(cx, token).await;
-            let hint;
-            if let Some(coverage) = &result.coverage {
-                hint = if coverage.report.is_empty() {
+            let result = pytest::run(cx, &options, args.coverage).await?;
+            let hint = result.coverage.as_ref().map(|coverage| {
+                if coverage.report.is_empty() {
                     "Coverage JSON exceeds the 32 MiB worker limit.".to_owned()
                 } else {
                     format!(
-                        "Coverage JSON: await py.read_coverage(report='{}')",
+                        "Read coverage with await lang.read_coverage(language='python', report='{}')",
                         coverage.report
                     )
-                };
-                notes.push(&hint);
-            }
+                }
+            });
             let mut shown = vis_lang::present(vis_extension::encode_result(result)?);
-            if !notes.is_empty() {
+            if let Some(hint) = hint {
                 shown["text"] = json!(format!(
-                    "{}\n{}",
+                    "{}\n{hint}",
                     shown["text"].as_str().unwrap_or_default(),
-                    notes.join("\n")
                 ));
             }
             Ok(shown)
@@ -615,8 +464,7 @@ struct RefreshArgs {
     /// Project directory the interpreter runs in.
     #[serde(default)]
     cwd: String,
-    /// Loaded module names in dependency order. Empty uses the gateway snapshot.
-    #[serde(default)]
+    /// One or more loaded module names in dependency order.
     modules: OneOrMany,
     /// Seconds to wait for the answer.
     #[serde(default)]
@@ -639,7 +487,7 @@ impl Tool for ReplRefreshTool {
     fn call<'a>(&'a self, cx: &'a CallContext, given: Value) -> HandlerFuture<'a> {
         Box::pin(async move {
             let args: RefreshArgs = vis_extension::decode_args(given)?;
-            let timeout = seconds(args.timeout, DEFAULT_EVAL_TIMEOUT, None)?;
+            let timeout = seconds(args.timeout)?;
             let result = repl::refresh(cx, &args.cwd, &args.modules.0, timeout).await?;
             vis_extension::encode_result(result).map(vis_lang::present)
         })
@@ -685,7 +533,7 @@ impl Tool for ReplEvalTool {
     fn call<'a>(&'a self, cx: &'a CallContext, given: Value) -> HandlerFuture<'a> {
         Box::pin(async move {
             let args: EvalArgs = vis_extension::decode_args(given)?;
-            let timeout = seconds(args.timeout, DEFAULT_EVAL_TIMEOUT, None)?;
+            let timeout = seconds(args.timeout)?;
             let result: ReplResult = repl::eval(cx, &args.cwd, &args.code, timeout).await?;
             vis_extension::encode_result(result).map(vis_lang::present)
         })
@@ -709,45 +557,34 @@ mod tests {
     fn waits_take_seconds_named_timeout() {
         let eval: EvalArgs = serde_json::from_value(json!({"code": "1", "timeout": 0.5})).unwrap();
         assert_eq!(eval.timeout, Some(0.5));
-        let refresh: RefreshArgs = serde_json::from_value(json!({"timeout": 2})).unwrap();
+        let refresh: RefreshArgs =
+            serde_json::from_value(json!({"modules": "sample", "timeout": 2})).unwrap();
         assert_eq!(refresh.timeout, Some(2.0));
-        let watch: WatchArgs =
-            serde_json::from_value(json!({"revision": "r", "timeout": 1.5})).unwrap();
-        assert_eq!((watch.revision.as_str(), watch.timeout), ("r", 1.5));
+        assert_eq!(refresh.modules.0, ["sample"]);
+        assert!(serde_json::from_value::<RefreshArgs>(json!({})).is_err());
         assert!(serde_json::from_value::<EvalArgs>(json!({"timeout_ms": 300})).is_err());
-        assert!(serde_json::from_value::<RefreshArgs>(json!({"timeout_ms": 300})).is_err());
         assert!(
-            serde_json::from_value::<WatchArgs>(json!({"since": "r", "wait_ms": 500})).is_err()
+            serde_json::from_value::<RefreshArgs>(json!({"modules": "sample", "timeout_ms": 300}))
+                .is_err()
         );
-        assert_eq!(
-            seconds(Some(0.25), DEFAULT_EVAL_TIMEOUT, None).unwrap(),
-            Duration::from_millis(250)
-        );
-        assert_eq!(
-            seconds(None, DEFAULT_EVAL_TIMEOUT, None).unwrap(),
-            DEFAULT_EVAL_TIMEOUT
-        );
-        for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
-            assert!(seconds(Some(bad), DEFAULT_EVAL_TIMEOUT, None).is_err());
+        assert_eq!(seconds(Some(0.25)).unwrap(), Duration::from_millis(250));
+        assert_eq!(seconds(None).unwrap(), DEFAULT_EVAL_TIMEOUT);
+        for bad in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::MAX] {
+            assert!(seconds(Some(bad)).is_err());
         }
-        assert!(seconds(Some(31.0), Duration::ZERO, Some(MAX_WATCH_SECONDS)).is_err());
     }
 
     #[test]
-    fn affected_tests_accept_a_keyword_but_not_paths() {
-        for (options, allowed) in [
-            (json!({"affected": true}), true),
-            (
-                json!({"affected": true, "coverage": true, "maxfail": 1}),
-                true,
-            ),
-            (json!({"affected": true, "paths": "test_one.py"}), false),
-            (json!({"affected": true, "k": "one"}), true),
-            (json!({"paths": "test_one.py", "k": "one"}), true),
-        ] {
-            let args = vis_extension::decode_args(options).unwrap();
-            assert_eq!(affected_test_scope(&args).is_ok(), allowed);
-        }
+    fn explicit_test_scope_accepts_paths_keywords_and_coverage() {
+        let args: TestArgs = vis_extension::decode_args(json!({
+            "paths": "test_one.py", "keyword": "one", "coverage": true, "maxfail": 1,
+        }))
+        .unwrap();
+        assert_eq!(args.paths.0, ["test_one.py"]);
+        assert_eq!(args.keyword, "one");
+        assert!(args.coverage);
+        assert_eq!(args.max_failures, 1);
+        assert!(vis_extension::decode_args::<TestArgs>(json!({"affected": true})).is_err());
     }
 
     #[test]
@@ -801,6 +638,17 @@ mod tests {
     }
 
     #[test]
+    fn a_git_root_alone_does_not_widen_an_explicit_cwd() {
+        let dir = std::env::temp_dir().join(format!("vis-py-cwd-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        std::fs::create_dir_all(dir.join("app/test")).unwrap();
+        let root = project::root("app", &["test/test_sample.py".into()], &dir);
+        let app = dir.join("app").canonicalize().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(root, app);
+    }
+
+    #[test]
     fn the_project_of_a_call_is_the_nearest_marker_above_it() {
         let dir = std::env::temp_dir().join(format!("vis-py-root-{}", std::process::id()));
         let nested = dir.join("app/src");
@@ -808,8 +656,8 @@ mod tests {
         std::fs::write(dir.join("app/pyproject.toml"), "").unwrap();
         let app = dir.join("app").canonicalize().unwrap();
         let shown = nested.display().to_string();
-        assert_eq!(root_of(&dir, "", std::slice::from_ref(&shown)), app);
-        assert_eq!(root_of(&dir, &shown, &[]), app);
+        assert_eq!(project::root("", std::slice::from_ref(&shown), &dir), app);
+        assert_eq!(project::root(&shown, &[], &dir), app);
         std::fs::remove_dir_all(&dir).ok();
     }
 }

@@ -63,39 +63,6 @@
         (sequential? a) (mapv name a)
         :else [(name a)]))
 
-(defn- refresh-source
-  "Resolve an existing project file to [namespace canonical path] without evaluating it."
-  [root path]
-  (let [file (.getCanonicalFile (io/file path))]
-    (when-not (and (.startsWith (.toPath file) (.toPath (.getCanonicalFile (io/file root))))
-                   (.isFile file)
-                   (re-find #"\.cljc?$" (.getName file)))
-      (throw (ex-info (str "Cannot refresh safely from changed path " path) {:path path})))
-    (with-open [r (java.io.PushbackReader. (io/reader file))]
-      (let [form (binding [*read-eval* false
-                           *data-readers* {}
-                           *default-data-reader-fn* nil]
-
-                   (read {:eof nil :read-cond :allow :features #{:clj}} r))]
-        (when-not (and (seq? form) (= 'ns (first form)) (symbol? (second form)))
-          (throw (ex-info (str "No leading namespace declaration in " path) {:path path})))
-        {:name (str (second form)) :path (.getPath file) :clauses (drop 2 form)}))))
-
-(defn- lib-names
-  "Read ordinary and prefix libspecs in :require and :use."
-  [spec]
-  (cond (symbol? spec) [(str spec)]
-        (sequential? spec) (if (or (nil? (second spec)) (keyword? (second spec)))
-                             [(str (first spec))]
-                             (map #(str (first spec) "." %) (mapcat lib-names (rest spec))))))
-
-(defn- dependencies
-  [{:keys [clauses]}]
-  (into
-    #{}
-    (comp (filter #(and (seq? %) (#{:require :use} (first %)))) (mapcat rest) (mapcat lib-names))
-    clauses))
-
 (defn- isolated-result
   [repl form]
   (let [r (nrepl-client/eval-isolated! (assoc repl :code (pr-str form)))]
@@ -105,77 +72,16 @@
                            (get r "err"))
                       {})))))
 
-(def ^:private loaded-paths-form
-  ;; The bridge has a different classpath. Ask the live JVM which project sources it uses.
-  '(fn
-    [root]
-    (require 'clojure.java.io 'clojure.string)
-    (let
-     [base (.toPath (.getCanonicalFile (clojure.java.io/file root)))]
-     (pr-str
-      (vec
-       (for
-        [lib (loaded-libs) :let
-         [stem (-> (str lib) (clojure.string/replace "-" "_") (clojure.string/replace "." "/")) url
-          (some clojure.java.io/resource [(str stem ".clj") (str stem ".cljc")])] :when
-         (and url (= "file" (.getProtocol url))) :let
-         [file (.getCanonicalFile (clojure.java.io/file url))] :when
-         (.startsWith (.toPath file) base)]
-        (.getPath file)))))))
-
-(defn- with-dependents
-  [deps changed]
-  (loop [selected changed]
-    (let [expanded (into selected
-                         (for [[lib requires] deps
-                               :when (some selected requires)]
-
-                           lib))]
-      (if (= selected expanded) selected (recur expanded)))))
-
-(defn- ordered-sources
-  [repl dir paths]
-  (let [changed
-        (remove #(re-find #"(?i)\.(md|rst|adoc)$" %) (distinct paths))
-
-        loaded
-        (when (seq changed) (isolated-result repl (list loaded-paths-form dir)))
-
-        sources
-        (mapv #(refresh-source dir %) (distinct (concat changed loaded)))
-
-        pending
-        (into {} (map (juxt :name dependencies)) sources)
-
-        selected
-        (with-dependents pending (set (map :name (take (count changed) sources))))]
-
-    (when-not (= (count pending) (count sources))
-      (throw (ex-info "Several changed files declare the same namespace" {})))
-    (loop [left
-           (select-keys pending selected)
-
-           result
-           []]
-
-      (if (empty? left)
-        result
-        (if-let [{:keys [name path]} (first (filter #(and (contains? left (:name %))
-                                                          (not-any? left (left (:name %))))
-                                                    sources))]
-          (recur (dissoc left name) (conj result [name path]))
-          (throw (ex-info "Cyclic namespace dependencies" {:names (keys left)})))))))
-
 (def ^:private reload-form
   ;; Runs on the target JVM. Preflight every path before modifying any namespace.
   '(fn
-    [root sources]
+    [root names]
     (require 'clojure.java.io 'clojure.string)
     (let
-     [loaded (filterv #(contains? (loaded-libs) (symbol (first %))) sources) root-path
+     [loaded (filterv #(contains? (loaded-libs) (symbol %)) names) root-path
       (.toPath (.getCanonicalFile (clojure.java.io/file root)))]
      (doseq
-      [[n path] loaded]
+      [n loaded]
       (let
        [stem (-> n (clojure.string/replace "-" "_") (clojure.string/replace "." "/")) url
         (some clojure.java.io/resource [(str stem ".clj") (str stem ".cljc")]) file
@@ -183,13 +89,13 @@
          (and url (= "file" (.getProtocol url)))
          (.getCanonicalFile (clojure.java.io/file url)))]
        (when-not
-        (and file (.startsWith (.toPath file) root-path) (or (not path) (= path (.getPath file))))
+        (and file (.isFile file) (.startsWith (.toPath file) root-path))
         (throw
          (ex-info (str "The live classpath does not resolve " n " to its project source") {})))))
      ;; A def replaces its Var metadata even if the value stays the same.
      ;; Limit cleanup to this source, never user definitions from the REPL.
      (doseq
-      [[n] loaded]
+      [n loaded]
       (let
        [lib (symbol n) stem (-> n (clojure.string/replace "-" "_") (clojure.string/replace "." "/"))
         files #{(str stem ".clj") (str stem ".cljc")} before
@@ -201,46 +107,25 @@
         [[sym [v m]] before :when (and (identical? v (ns-resolve lib sym)) (identical? m (meta v)))]
         (ns-unmap lib sym))))
      (pr-str
-      {:not_loaded (mapv first (remove (set loaded) sources)) :reloaded (mapv first loaded)}))))
+      {:not_loaded (vec (remove (set loaded) names)) :reloaded loaded}))))
 
 (defn- refresh!
-  "Reload JVM source without unloading namespaces or replacing the nREPL."
+  "Reload named project namespaces in the order given, keeping the live nREPL."
   [sid dir opts]
-  (let [changes
-        (get opts "changes")
-
-        namespaces
-        (seq (get opts "namespaces"))
-
-        repl
-        (repl-manager/live-repl-for-dir sid dir)]
-
-    (when-not (and repl (not (:external? repl)))
-      (throw
-        (ex-info
-          "Refresh needs this session's managed JVM nREPL. External and ClojureScript REPLs are not changed."
-          {})))
-    (when (and (not namespaces) (not (true? (get changes "complete"))))
-      (throw (ex-info "The change list is incomplete. The nREPL was left untouched." {})))
-    (let [sources
-          (if namespaces
-            (mapv #(vector % nil) (distinct namespaces))
-            (ordered-sources repl dir (get changes "paths")))
-
-          answer
-          (if (seq sources)
-            (isolated-result repl (list reload-form dir sources))
-            {:reloaded [] :not_loaded []})]
-
-      (assoc answer
-        :revision (get changes "revision")
+  (let [names (get opts "namespaces")]
+    (when-not (and (sequential? names) (seq names)
+                   (every? #(and (string? %) (not (str/blank? %))) names))
+      (throw (ex-info "Give one or more nonempty namespace names." {})))
+    (let [repl (repl-manager/live-repl-for-dir sid dir)]
+      (when-not (and repl (not (:external? repl)))
+        (throw (ex-info "Refresh needs this session's managed JVM nREPL." {})))
+      (assoc (isolated-result repl (list reload-form dir (vec (distinct names))))
         :warning
-        (str
-          "The nREPL and session bindings were kept. Reloaded source can redefine Vars; "
-          "existing values and code compiled against old macros, functions or types can stay stale.")))))
+        (str "The nREPL and session bindings were kept. "
+             "Existing values and code compiled against old definitions can stay stale.")))))
 
 (defn repl-start-fn
-  "Manage THIS session's workspace nREPL(s). The `clj` extension tools
+  "Manage this session's workspace nREPLs. The Clojure tools
    `repl_start` / `repl_status` / `repl_stop` / `repl_connect` reach this
    library through the `repl` verb as an op STRING (default \"status\") +
    optional opts dict `{\"cwd\": <path>, \"aliases\": [\"dev\", \"test\"]}`:
@@ -315,7 +200,7 @@
                                 " — or {\"build\": \"app\"} to attach to the shadow-cljs watch"
                                 " running under \"cwd\" (it publishes its own port)."
                                 " Optional \"host\", \"cwd\" — e.g."
-                                " clj.repl_connect(port=7888) /" " clj.repl_connect(build=\"app\")")
+                                " lang.repl_connect(language=\"clojure\", port=7888) /" " lang.repl_connect(language=\"clojure\", build=\"app\")")
                            {:type :clj/bad-args :got opts})))
          (let [r (repl-manager/connect!
                    sid
@@ -347,9 +232,9 @@
                        {:type :clj/bad-args
                         :got op
                         :examples
-                        ["clj.repl_start()" "clj.repl_status()"
-                         "clj.repl_start(cwd=\"apps/vis-tui\", aliases=[\"dev\", \"test\"])"
-                         "clj.repl_stop()"]}))))))
+                        ["lang.repl_start(language=\"clojure\")" "lang.repl_status(language=\"clojure\")"
+                         "lang.repl_start(language=\"clojure\", cwd=\"apps/example\", aliases=[\"dev\", \"test\"])"
+                         "lang.repl_stop(language=\"clojure\")"]}))))))
 
 (defn- coerce-eval-arg
   "Accept the call shapes a caller is most likely to send:
@@ -364,8 +249,8 @@
                               {:type :clj/bad-args
                                :got arg
                                :examples
-                               ["clj.repl_eval(\"(+ 1 1)\")"
-                                "clj.repl_eval(\"...\", ns=\"user\", timeout_ms=5000)"]}))))
+                               ["lang.repl_eval(language=\"clojure\", code=\"(+ 1 1)\")"
+                                "lang.repl_eval(language=\"clojure\", code=\"...\", ns=\"user\", timeout_ms=5000)"]}))))
 
 (defn- strip-blank-repl-fields
   "Prune result fields the model gains nothing from seeing: nil, blank strings,
@@ -482,13 +367,13 @@
                                                   ;; `/Users/you/vis`.
                                                   (repl-manager/home-relativize (str (:dir (ex-data
                                                                                              e))))
-                                                  " — start one: clj.repl_start()")
+                                                  " — start one: lang.repl_start(language=\"clojure\")")
                                     :hint "then retry the eval"}})
 
              :clj/unknown-repl-id
              (host/failure {:error {:message (str "no REPL under id '"
                                                   (:id (ex-data e))
-                                                  "' — check clj.repl_status()")
+                                                  "' — check lang.repl_status(language=\"clojure\")")
                                     :hint "pass a live id, or omit it to use the default REPL"}})
 
              (throw e))))))))
@@ -696,7 +581,7 @@
       (merge {"before" code "after" out}))))
 
 (defn clj-format-fn
-  "Format Clojure source for the `format` verb (`clj.format`). Accepts:
+  "Format Clojure source for the `format` verb (`lang.format`). Accepts:
      - a raw code string / {\"code\": ...}   -> the formatted \"text\" + changed? + char delta
      - {\"path\": \"src/foo.clj\"}              -> format that file IN PLACE
      - {\"paths\": [\"src\" \"test\" ...]}        -> format those paths IN PLACE; a
@@ -826,7 +711,7 @@
          (lint/merge-results))))
 
 (defn clj-lint-fn
-  "clj-kondo lint for the `lint` verb (`clj.check`). Accepts:
+  "clj-kondo lint for the `lint` verb (`lang.check`). Accepts:
      - a raw code string / {\"code\": ...}  -> lint it on stdin
      - {\"path\": \"src/foo.clj\"}           -> lint that file
      - {\"paths\": [\"src\", \"test\"]}        -> lint those paths

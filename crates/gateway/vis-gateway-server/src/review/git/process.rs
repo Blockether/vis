@@ -6,16 +6,15 @@ use std::{
 };
 
 use tokio::{
-    io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
+    io::{AsyncRead, AsyncReadExt},
     process::Command,
     runtime::Runtime,
 };
 use vis_codec::etag::sha256_hex;
 
-use super::{BASE_REFS, NULL, checked};
+use super::{NULL, checked};
 
 mod config;
-pub(super) use config::{remote_name, remote_url};
 
 pub(super) struct Repository {
     top: PathBuf,
@@ -25,7 +24,7 @@ pub(super) struct Repository {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Git<'a>(pub(super) &'a Path, &'a Repository, &'a Runtime);
+pub(super) struct Git<'a>(&'a Path, &'a Repository, &'a Runtime);
 
 impl Repository {
     pub(super) fn find(root: &Path) -> Result<Option<Self>, String> {
@@ -41,7 +40,7 @@ impl Repository {
             } else if metadata.is_file() {
                 linked(&dot)?
             } else {
-                return Err("Review cannot use linked Git metadata at this path".into());
+                return Err("Cannot use linked Git metadata at this path".into());
             };
             let repo = Self {
                 top: top.into(),
@@ -64,7 +63,7 @@ impl Repository {
         ] {
             if !matches!(fs::symlink_metadata(path), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
             {
-                return Err("Review cannot use redirected Git object storage".into());
+                return Err("Cannot use redirected Git object storage".into());
             }
         }
         for path in [
@@ -96,7 +95,7 @@ impl Repository {
     }
 
     pub(super) fn prepare(&mut self, root: &Path, runtime: &Runtime) -> Result<(), String> {
-        self.config = Git(root, self, runtime).audit(false)?;
+        self.config = Git(root, self, runtime).audit()?;
         Ok(())
     }
 
@@ -119,7 +118,7 @@ impl<'a> Git<'a> {
             "PATH",
             env::join_paths(paths).map_err(|error| error.to_string())?,
         );
-        for key in ["HOME", "USERPROFILE", "SYSTEMROOT", "SSH_AUTH_SOCK"] {
+        for key in ["HOME", "USERPROFILE", "SYSTEMROOT"] {
             if let Some(value) = env::var_os(key) {
                 cmd.env(key, value);
             }
@@ -132,8 +131,7 @@ impl<'a> Git<'a> {
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_OPTIONAL_LOCKS", "0")
             .env("GIT_NO_REPLACE_OBJECTS", "1")
-            .env("GIT_ALLOW_PROTOCOL", "https:ssh")
-            .env("GIT_SSH_COMMAND", "ssh -F /dev/null -oBatchMode=yes")
+            .env("GIT_ALLOW_PROTOCOL", "")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -141,7 +139,7 @@ impl<'a> Git<'a> {
         Ok(cmd)
     }
 
-    fn audit(self, rebases: bool) -> Result<String, String> {
+    fn audit(self) -> Result<String, String> {
         let mut configs = Vec::new();
         for path in [
             self.1.common.join("config"),
@@ -157,49 +155,21 @@ impl<'a> Git<'a> {
             cmd.current_dir(&self.1.common)
                 .args(["config", "--no-includes", "--null", "--list", "--file"])
                 .arg(path);
-            let contents = checked(self.output(cmd, None)?, "Could not read Git configuration")?;
-            config::check(&contents, rebases)?;
+            let contents = checked(self.output(cmd)?, "Could not read Git configuration")?;
+            config::check(&contents)?;
             configs.push(contents);
         }
         let bytes = serde_json::to_vec(&configs).map_err(|error| error.to_string())?;
         Ok(sha256_hex(&bytes))
     }
 
-    pub(super) fn config_revision(self) -> &'a str {
-        &self.1.config
-    }
-
     pub(super) fn top(self) -> &'a Path {
         &self.1.top
     }
 
-    pub(super) fn directory(self) -> &'a Path {
-        &self.1.directory
-    }
-
     pub(super) fn run(self, args: &[&str]) -> Result<Output, String> {
-        self.execute(args, None)
-    }
-
-    pub(super) fn with_paths(self, args: &[&str], paths: &[&str]) -> Result<Output, String> {
-        let args = [args, &["--pathspec-from-file=-", "--pathspec-file-nul"]].concat();
-        let mut input = Vec::new();
-        for path in paths {
-            input.extend_from_slice(path.as_bytes());
-            input.push(0);
-        }
-        self.execute(&args, Some(input))
-    }
-
-    fn execute(self, args: &[&str], input: Option<Vec<u8>>) -> Result<Output, String> {
-        if matches!(
-            args.first().copied(),
-            Some("add" | "commit" | "pull" | "push" | "branch")
-        ) {
-            self.1.check_layout()?;
-        }
-        if self.audit(args.first() == Some(&"pull"))? != self.1.config {
-            return Err("Git configuration changed. Refresh Review before trying again.".into());
+        if self.audit()? != self.1.config {
+            return Err("Git configuration changed.".into());
         }
         let mut cmd = self.command()?;
         cmd.current_dir(self.0)
@@ -225,110 +195,32 @@ impl<'a> Git<'a> {
         ] {
             cmd.args(["-c", &setting]);
         }
-        self.output_with_identity(cmd, args, input)
-    }
-
-    fn output_with_identity(
-        self,
-        mut cmd: Command,
-        args: &[&str],
-        input: Option<Vec<u8>>,
-    ) -> Result<Output, String> {
-        if matches!(args.first().copied(), Some("commit" | "pull")) {
-            for key in ["user.name", "user.email"] {
-                self.identity(&mut cmd, key)?;
-            }
-        }
         cmd.args(args);
-        self.output(cmd, input)
+        self.output(cmd)
     }
 
-    fn identity(self, cmd: &mut Command, key: &str) -> Result<(), String> {
-        // Import only the user's name and email from trusted global configuration.
-        let mut global = self.command()?;
-        global
-            .current_dir(&self.1.common)
-            .env_remove("GIT_CONFIG_GLOBAL")
-            .args(["config", "--global", "--no-includes", "--get", key]);
-        let output = self.output(global, None)?;
-        if !output.status.success() {
-            return Ok(());
-        }
-        let Ok(value) = String::from_utf8(output.stdout) else {
-            return Ok(());
-        };
-        let mut local = self.command()?;
-        local
-            .current_dir(&self.1.common)
-            .args(["config", "--no-includes", "--file"])
-            .arg(self.1.common.join("config"))
-            .args(["--get", key]);
-        if !self.output(local, None)?.status.success() {
-            cmd.args(["-c", &format!("{key}={}", value.trim_end_matches('\n'))]);
-        }
-        Ok(())
-    }
-
-    fn output(self, cmd: Command, input: Option<Vec<u8>>) -> Result<Output, String> {
+    fn output(self, cmd: Command) -> Result<Output, String> {
         self.2.block_on(async {
-            tokio::time::timeout(Duration::from_secs(60), child_output(cmd, input))
+            tokio::time::timeout(Duration::from_secs(60), child_output(cmd))
                 .await
                 .map_err(|_| "Git operation timed out".to_owned())?
         })
     }
-
-    pub(super) fn read(self, args: &[&str]) -> Option<String> {
-        let result = self.run(args).ok()?;
-        if !result.status.success() {
-            return None;
-        }
-        let mut value = String::from_utf8(result.stdout).ok()?;
-        if value.ends_with('\n') {
-            value.pop();
-        }
-        Some(value)
-    }
-
-    pub(super) fn base(self) -> Option<String> {
-        BASE_REFS.iter().find_map(|reference| {
-            self.read(&["rev-parse", "--verify", &format!("{reference}^{{commit}}")])
-        })
-    }
 }
 
-async fn child_output(mut cmd: Command, input: Option<Vec<u8>>) -> Result<Output, String> {
-    if input.is_some() {
-        cmd.stdin(Stdio::piped());
-    }
+async fn child_output(mut cmd: Command) -> Result<Output, String> {
     let mut child = cmd
         .spawn()
         .map_err(|error| format!("Could not start Git: {error}"))?;
     let out = child.stdout.take().ok_or("Missing Git stdout")?;
     let err = child.stderr.take().ok_or("Missing Git stderr")?;
-    let stdin = child.stdin.take();
     let wait = async { child.wait().await.map_err(|error| error.to_string()) };
-    let (stdout, stderr, (), status) =
-        tokio::try_join!(bounded(out), bounded(err), send_input(stdin, input), wait)?;
+    let (stdout, stderr, status) = tokio::try_join!(bounded(out), bounded(err), wait)?;
     Ok(Output {
         status,
         stdout,
         stderr,
     })
-}
-
-async fn send_input(
-    stdin: Option<tokio::process::ChildStdin>,
-    input: Option<Vec<u8>>,
-) -> Result<(), String> {
-    let (Some(mut stdin), Some(input)) = (stdin, input) else {
-        return Ok(());
-    };
-    if let Err(error) = stdin.write_all(&input).await
-        && error.kind() != std::io::ErrorKind::BrokenPipe
-    {
-        return Err(error.to_string());
-    }
-    Ok(())
 }
 
 async fn bounded(reader: impl AsyncRead + Unpin) -> Result<Vec<u8>, String> {
@@ -349,7 +241,7 @@ fn regular_if_present(path: &Path) -> Result<bool, String> {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.is_file() && !multiple_links(&meta) => Ok(true),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        _ => Err("Review cannot use non-regular Git metadata".into()),
+        _ => Err("Cannot use non-regular Git metadata".into()),
     }
 }
 
@@ -365,7 +257,7 @@ fn plain_tree(path: &Path, allow_hardlinks: bool) -> Result<(), String> {
             continue;
         }
         if !metadata.is_dir() {
-            return Err("Review cannot use non-regular Git metadata".into());
+            return Err("Cannot use non-regular Git metadata".into());
         }
         for entry in path.read_dir().map_err(|error| error.to_string())? {
             pending.push(entry.map_err(|error| error.to_string())?.path());
@@ -388,7 +280,7 @@ fn multiple_links(metadata: &fs::Metadata) -> bool {
 }
 
 fn linked(dot: &Path) -> Result<(PathBuf, PathBuf), String> {
-    let invalid = "Review cannot verify linked worktree metadata";
+    let invalid = "Cannot verify linked worktree metadata";
     let file = pointer(dot)?;
     let path = file.strip_prefix("gitdir: ").ok_or(invalid)?;
     let directory = dot

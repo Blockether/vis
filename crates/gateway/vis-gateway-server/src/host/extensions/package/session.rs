@@ -1459,7 +1459,6 @@ fn prepare(
         .with_caller(host)
         .with_interactive(interactive, automation_input)
         .with_bus(bus.clone())
-        .with_language(host, relay_root.as_deref(), &policy, discovered)
         .with_settings(settings)
         .with_scratch(run.clone(), scratch)
         .with_host_env(env)
@@ -2066,10 +2065,17 @@ impl Extensions {
 
     pub(in crate::host) fn description(&self, text: &mut String) {
         use std::fmt::Write as _;
+        let mut methods = BTreeMap::<_, Vec<_>>::new();
         for tool in self.declarations().filter(|tool| {
             self.export(&tool.tool)
                 .is_none_or(|export| export.declaration["hidden"] != true)
         }) {
+            if let Some(language) = self.project_language(&tool.tool)
+                && let Some((_, method)) = tool.tool.split_once(['.', '/'])
+            {
+                methods.entry(method.to_owned()).or_default().push(language);
+                continue;
+            }
             let _ = write!(text, "\n\nCall {} in a session block", tool.tool);
             if tool.tool.contains(['.', '/']) {
                 let _ = write!(
@@ -2083,6 +2089,9 @@ impl Extensions {
                 ". {}\nParameters: {}",
                 tool.summary, tool.contract["parameters"]
             );
+        }
+        for (method, languages) in methods {
+            let _ = write!(text, "\nlang.{method} (language={})", languages.join(" | "));
         }
     }
 
@@ -2157,7 +2166,7 @@ impl Extensions {
     }
 
     pub(in crate::host) fn static_prompts(&self) -> Vec<vis_engine::prompt::Extension> {
-        self.prompts.iter().map(|row| row.text.clone()).collect()
+        project_prompts(self.prompts.iter().map(|row| row.text.clone()))
     }
 
     pub(in crate::host) async fn prompts(
@@ -2165,7 +2174,7 @@ impl Extensions {
         facts: &vis_gateway_core::store::SessionFacts,
         child: bool,
     ) -> Vec<vis_engine::prompt::Extension> {
-        let mut prompts = self.static_prompts();
+        let mut prompts: Vec<_> = self.prompts.iter().map(|row| row.text.clone()).collect();
         let workers: Vec<_> = self
             .prompts
             .iter()
@@ -2199,7 +2208,7 @@ impl Extensions {
             }
             result.push(text);
         }
-        result
+        project_prompts(result)
     }
 
     async fn facts_callbacks(
@@ -2261,6 +2270,20 @@ impl Extensions {
         })
     }
 
+    pub(in crate::host) fn project_language(&self, name: &str) -> Option<&'static str> {
+        let worker = self.workers.get(self.export(name)?.worker)?;
+        if worker.discovered {
+            return None;
+        }
+        match worker.owner.as_str() {
+            "vis-lang-clojure" => Some("clojure"),
+            "vis-lang-javascript" => Some("javascript"),
+            "vis-lang-python" => Some("python"),
+            "vis-lang-rust" => Some("rust"),
+            _ => None,
+        }
+    }
+
     pub(in crate::host) fn contains(&self, name: &str) -> bool {
         self.export(name).is_some()
     }
@@ -2312,6 +2335,35 @@ fn context_text(reply: Option<Value>, owner: Option<&str>) -> Option<String> {
             None
         }
     }
+}
+
+/// Keep dynamic per-worker context together with the one shared language guide.
+fn project_prompts(
+    rows: impl IntoIterator<Item = vis_engine::prompt::Extension>,
+) -> Vec<vis_engine::prompt::Extension> {
+    let mut result = Vec::new();
+    let mut project: Option<vis_engine::prompt::Extension> = None;
+    for mut row in rows {
+        if !built_in::reserved(&row.name) {
+            result.push(row);
+            continue;
+        }
+        if let Some(shared) = &mut project {
+            if let Some(context) = row
+                .common
+                .as_deref()
+                .and_then(|text| text.strip_prefix(vis_lang::PROMPT))
+            {
+                shared.common.get_or_insert_default().push_str(context);
+            }
+        } else {
+            row.name = "vis-lang".into();
+            row.alias = Some("lang".into());
+            project = Some(row);
+        }
+    }
+    result.extend(project);
+    result
 }
 
 /// The prompt of one extension: the fixed manifest text, and a slot for its context.
@@ -2395,6 +2447,28 @@ fn matches_type(ty: &Value, value: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_prompts_keep_one_guide_and_each_live_context() {
+        let prompt = |name: &str, body: &str| {
+            extension_prompt(&json!({"name":name, "prompt":body}), false).unwrap()
+        };
+        let shared = vis_lang::PROMPT;
+        let prompts = project_prompts([
+            prompt("vis-lang-clojure", shared),
+            prompt("vis-lang-python", &format!("{shared}\n\nPython ready")),
+            prompt("other", "Other guide"),
+            prompt("vis-lang-rust", &format!("{shared}\n\nRust ready")),
+            prompt("vis-lang-javascript", shared),
+        ]);
+        assert_eq!(prompts.len(), 2);
+        assert_eq!(prompts[0].common.as_deref(), Some("Other guide"));
+        assert_eq!(prompts[1].alias.as_deref(), Some("lang"));
+        assert_eq!(
+            prompts[1].common,
+            Some(format!("{shared}\n\nPython ready\n\nRust ready"))
+        );
+    }
 
     #[tokio::test]
     async fn overflowing_callback_deadline_expires_each_call() {

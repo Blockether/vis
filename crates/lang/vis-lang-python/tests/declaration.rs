@@ -7,6 +7,7 @@ fn the_declaration_matches_the_last_published_manifest() {
     let mut published: Value =
         serde_json::from_str(include_str!("fixtures/declaration.json")).expect("valid JSON");
     let declaration = vis_lang_python::declaration();
+    assert_eq!(declaration["prompt"], vis_lang::PROMPT);
     assert!(declaration.get("implementations").is_none());
     assert_eq!(declaration["version"], env!("CARGO_PKG_VERSION"));
     let map = published.as_object_mut().expect("an object");
@@ -25,5 +26,5 @@ fn every_declared_tool_is_served() {
             .flatten()
             .map(|group| group["methods"].as_array().map_or(0, Vec::len))
             .sum::<usize>();
-    assert_eq!(tools, 11);
+    assert_eq!(tools, 9);
 }
