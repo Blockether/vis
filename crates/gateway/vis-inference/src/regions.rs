@@ -116,14 +116,10 @@ impl Regions {
         cuts
     }
 
-    pub(crate) fn intervals(&self) -> serde_json::Value {
+    pub(crate) fn intervals(&self) -> Vec<Range<u64>> {
         self.spans
             .iter()
-            .map(|r| {
-                serde_json::json!({
-                    "start_ms": r.start / MS, "end_ms": r.end.div_ceil(MS)
-                })
-            })
+            .map(|r| (r.start / MS) as u64..r.end.div_ceil(MS) as u64)
             .collect()
     }
 
@@ -201,16 +197,16 @@ mod tests {
                     &mut |_| {},
                 )
                 .unwrap();
-            let lines = row["segments"].as_array().unwrap();
+            let lines = row.segments();
             assert!(lines.len() >= 2);
-            assert!(lines.last().unwrap()["start"].as_f64().unwrap() > 6.0);
+            assert!(lines.last().unwrap().start_seconds > 6.0);
         }
     }
 
     #[test]
     fn silence_and_isolated_spikes_are_not_speech() {
         let regions = Regions::from_scores(&[0., 0., 1., 0., 0.]);
-        assert_eq!(regions.intervals(), serde_json::json!([]));
+        assert!(regions.intervals().is_empty());
         assert!(regions.windows(16000, false).is_empty());
         assert_eq!(regions.windows(16000, true).first(), Some(&(0..16000)));
     }
@@ -232,6 +228,6 @@ mod tests {
             regions.windows(len, false),
             vec![0..1465 * MS, 4550 * MS..len]
         );
-        assert_eq!(regions.intervals()[2]["end_ms"], 5015);
+        assert_eq!(regions.intervals()[2].end, 5015);
     }
 }

@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 use std::{env, ffi::OsString, path::Path, process::ExitCode};
-use vis_inference::Transcriber;
+use vis_inference::{AsrResult, Transcriber};
 
 const USAGE: &str = "Usage:
   vis-transcribe status --models-dir DIR
@@ -104,33 +104,21 @@ fn transcribe(dir: &Path, inputs: &[&Path], mut emit: impl FnMut(Value)) -> Resu
         let row = transcriber
             .transcribe_wav(wav, &mut progress)
             .map_err(|_| failure("transcription_failed", "Could not transcribe the recording"))?;
-        append_segments(&mut segments, index, &row)
-            .map_err(|message| failure("invalid_transcript", message))?;
+        append_segments(&mut segments, index, &row);
         progress(100);
     }
     Ok(json!({"event": "result", "segments": segments}))
 }
 
-fn append_segments(
-    segments: &mut Vec<Value>,
-    index: usize,
-    row: &Value,
-) -> Result<(), &'static str> {
-    for segment in row["segments"].as_array().ok_or("Invalid transcript")? {
-        let ms = |key: &str| {
-            segment[key]
-                .as_f64()
-                .map(|s| (s * 1000.0).round() as u64)
-                .ok_or("Invalid segment time")
-        };
+fn append_segments(segments: &mut Vec<Value>, index: usize, result: &AsrResult) {
+    for segment in result.segments() {
         segments.push(json!({
             "input_index": index,
-            "start_ms": ms("start")?,
-            "end_ms": ms("end")?,
-            "text": segment["text"].as_str().ok_or("Invalid segment text")?,
+            "start_ms": (segment.start_seconds * 1000.0).round() as u64,
+            "end_ms": (segment.end_seconds * 1000.0).round() as u64,
+            "text": segment.text,
         }));
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -139,19 +127,24 @@ mod tests {
 
     #[test]
     fn segments_keep_the_input_clock_even_after_a_silent_track() {
-        let row = json!({
-            "text": "Dzień dobry!",
-            "segments": [{"start": 0.1196, "end": 2.4001, "text": "Dzień dobry!"}]
-        });
+        let row = AsrResult::from_words(
+            vec![vis_inference::TimedWord {
+                text: "Tak!".into(),
+                start_seconds: 0.1196,
+                end_seconds: 2.4001,
+                confidence: None,
+            }],
+            None,
+        );
         let mut segments = Vec::new();
-        append_segments(&mut segments, 0, &row).unwrap();
-        append_segments(&mut segments, 1, &json!({"segments": []})).unwrap();
-        append_segments(&mut segments, 2, &row).unwrap();
+        append_segments(&mut segments, 0, &row);
+        append_segments(&mut segments, 1, &AsrResult::default());
+        append_segments(&mut segments, 2, &row);
         assert_eq!(
             segments,
             [
-                json!({"input_index": 0, "start_ms": 120, "end_ms": 2400, "text": "Dzień dobry!"}),
-                json!({"input_index": 2, "start_ms": 120, "end_ms": 2400, "text": "Dzień dobry!"}),
+                json!({"input_index": 0, "start_ms": 120, "end_ms": 2400, "text": "Tak!"}),
+                json!({"input_index": 2, "start_ms": 120, "end_ms": 2400, "text": "Tak!"}),
             ]
         );
     }

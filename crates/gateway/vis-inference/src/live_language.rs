@@ -57,9 +57,8 @@ impl DictationLanguages {
             .or_else(|| confident(session.title.as_deref()?).filter(|code| supported(code)))
     }
 
-    pub(crate) fn observe(&self, session: &DictationSession, row: &serde_json::Value) {
+    pub(crate) fn observe(&self, session: &DictationSession, text: &str) {
         if let Some(store) = self.0.get()
-            && let Some(text) = row["text"].as_str()
             && let Some(code) = confident(text).filter(|code| supported(code))
         {
             store.save_language(&session.id, &code);
@@ -116,11 +115,8 @@ mod tests {
         let languages = DictationLanguages::default();
         languages.bind(Memory::default());
         assert_eq!(languages.hint(&session).as_deref(), Some("pl"));
-        languages.observe(
-            &session,
-            &serde_json::json!({"text":"Now I will tell you the same story in English."}),
-        );
-        languages.observe(&session, &serde_json::json!({"text":"OK"}));
+        languages.observe(&session, "Now I will tell you the same story in English.");
+        languages.observe(&session, "OK");
         assert_eq!(languages.hint(&session).as_deref(), Some("en"));
         assert_eq!(languages.hint(&other), None);
     }

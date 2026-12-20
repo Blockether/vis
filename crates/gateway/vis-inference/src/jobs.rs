@@ -1,4 +1,4 @@
-use crate::{failure, nonce, speech::Worker};
+use crate::{AsrResult, failure, nonce, speech::Worker};
 use futures_util::stream;
 use serde_json::{Value, json};
 use std::{
@@ -144,7 +144,7 @@ impl Jobs {
                             }
                         },
                     )
-                    .map(|row| (row, None))
+                    .map(|result| (result.into_gateway(), None))
             }
             SpeechBatch::Synthesize(request) => {
                 self.advance(id, "synthesizing", 0, None, None);
@@ -189,7 +189,7 @@ impl Jobs {
                     remote
                         .transcribe(engine, wav, None)
                         .await
-                        .map(|text| (json!({"text": text, "segments": []}), None))
+                        .map(|text| (AsrResult::text_only(text).into_gateway(), None))
                 }
                 SpeechBatch::Synthesize(request) => {
                     jobs.advance(&id, "synthesizing", 0, None, None);

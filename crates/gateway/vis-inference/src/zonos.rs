@@ -266,12 +266,8 @@ mod tests {
                 )
                 .unwrap();
             assert!(
-                row["text"]
-                    .as_str()
-                    .unwrap()
-                    .split_whitespace()
-                    .any(|w| w == "SQLite"),
-                "{row}"
+                row.text.split_whitespace().any(|w| w == "SQLite"),
+                "{row:?}"
             );
         }
     }

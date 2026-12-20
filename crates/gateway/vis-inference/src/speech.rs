@@ -1,5 +1,5 @@
-use crate::assets::Assets;
 use crate::resident::{Limits, ModelIdle, Resident, expired};
+use crate::{AsrResult, assets::Assets};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -8,6 +8,26 @@ use std::{
     time::Instant,
 };
 use vis_gateway_core::ports::{Audio, SpeechWork};
+
+impl AsrResult {
+    pub(crate) fn into_gateway(self) -> Value {
+        let segments: Vec<_> = self
+            .segments()
+            .into_iter()
+            .map(
+                |segment| json!({"start": segment.start_seconds, "end": segment.end_seconds, "text": segment.text}),
+            )
+            .collect();
+        let mut row = json!({"text": self.text, "segments": segments});
+        if let Some(spans) = self.speech_spans_ms {
+            row["speech_spans"] = spans
+                .into_iter()
+                .map(|span| json!({"start_ms": span.start, "end_ms": span.end}))
+                .collect();
+        }
+        row
+    }
+}
 
 /// The bytes of the regular files directly in `dir`: the model files.
 pub(crate) fn model_bytes(dir: &Path) -> u64 {
@@ -58,7 +78,7 @@ impl Worker {
         preserve_audio: bool,
         session: Option<&vis_gateway_core::ports::DictationSession>,
         mut progress: impl FnMut(u32),
-    ) -> Result<Value, String> {
+    ) -> Result<AsrResult, String> {
         let pcm = recording_samples(wav)?;
         if engine != crate::asr::ENGINE {
             return Err("The model engine is not available".into());
@@ -68,7 +88,7 @@ impl Worker {
         }
         let row = self.transcribe_pcm(&pcm, preserve_audio, session, &mut progress)?;
         if let Some(session) = session {
-            self.asr.languages.observe(session, &row);
+            self.asr.languages.observe(session, &row.text);
         }
         Ok(row)
     }
@@ -79,7 +99,7 @@ impl Worker {
         preserve_audio: bool,
         session: Option<&vis_gateway_core::ports::DictationSession>,
         progress: &mut impl FnMut(u32),
-    ) -> Result<Value, String> {
+    ) -> Result<AsrResult, String> {
         let hint = session.and_then(|s| self.asr.languages.hint(s));
         self.asr.transcribe_with(
             crate::asr::Recording::Pcm(pcm),

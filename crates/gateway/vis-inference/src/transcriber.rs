@@ -1,7 +1,7 @@
 //! File transcription shares model weights with live speech on the gateway.
 
 use crate::{
-    asr,
+    AsrResult, asr,
     assets::{self, Assets},
     lexicon::Lexicon,
     live::Decoder,
@@ -10,7 +10,6 @@ use crate::{
     resident::{ModelIdle, expired},
     vad,
 };
-use serde_json::Value;
 use std::{
     path::Path,
     sync::{Arc, Mutex},
@@ -128,7 +127,11 @@ impl Transcriber {
     }
 
     /// Decode mono 16 kHz samples. Progress is a percentage and segment times are in seconds.
-    pub fn transcribe(&self, pcm: &[f32], mut progress: impl FnMut(u32)) -> Result<Value, String> {
+    pub fn transcribe(
+        &self,
+        pcm: &[f32],
+        mut progress: impl FnMut(u32),
+    ) -> Result<AsrResult, String> {
         self.transcribe_with(
             asr::Recording::Pcm(pcm),
             false,
@@ -143,7 +146,7 @@ impl Transcriber {
         &self,
         wav: vis_inference_c::Wav,
         mut progress: impl FnMut(u32),
-    ) -> Result<Value, String> {
+    ) -> Result<AsrResult, String> {
         self.transcribe_with(
             asr::Recording::Wav(wav),
             false,
@@ -160,7 +163,7 @@ impl Transcriber {
         lexicon: &Lexicon,
         hint: Option<&str>,
         progress: &mut impl FnMut(u32),
-    ) -> Result<Value, String> {
+    ) -> Result<AsrResult, String> {
         let detector = self.vad_model()?;
         let mut detected = 0;
         let regions = Regions::scan(&detector.0.model, &mut pcm, |percent| {
@@ -180,9 +183,7 @@ impl Transcriber {
             hint,
             &mut |percent| progress(detected + (100 - detected) * percent / 100),
         )?;
-        row.as_object_mut()
-            .ok_or("Invalid transcript")?
-            .insert("speech_spans".into(), regions.intervals());
+        row.speech_spans_ms = Some(regions.intervals());
         Ok(row)
     }
 

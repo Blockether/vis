@@ -37,6 +37,7 @@ mod transcript;
 mod tts;
 mod vad;
 pub use transcriber::{SpeechDetector, Transcriber, TranscriptionStatus};
+pub use transcript::{AsrResult, TimedWord, TranscriptSegment};
 mod voice;
 
 use jobs::Jobs;
@@ -151,20 +152,20 @@ impl NativeInference {
             let samples: Vec<_> = pcm.into_iter().map(|n| f32::from(n) / 32768.).collect();
             let mut row = worker.transcribe_pcm(&samples, true, Some(&session), &mut |_| {})?;
             if let Some(preview) = preview {
-                let text = row["text"].as_str().unwrap_or_default();
+                let text = &row.text;
                 if let Some(recovered) =
                     asr::recover_short_final(&preview, text, &samples, |audio| {
                         let alternative = worker
                             .transcribe_pcm(audio, true, Some(&session), &mut |_| {})
                             .ok()?;
-                        Some(alternative["text"].as_str()?.to_owned())
+                        Some(alternative.text)
                     })
                 {
-                    row["text"] = Value::String(recovered);
+                    row.text = recovered;
                 }
             }
-            worker.asr.languages.observe(&session, &row);
-            Ok(row)
+            worker.asr.languages.observe(&session, &row.text);
+            Ok(row.into_gateway())
         })
         .await
     }
@@ -206,7 +207,7 @@ impl NativeInference {
                 let row =
                     blocking(move || worker.transcribe(asr::ENGINE, &wav, false, None, |_| {}))
                         .await?;
-                Ok(row["text"].as_str().unwrap_or_default().to_owned())
+                Ok(row.text)
             }
             Err(error) => Err(error),
         }
@@ -1112,7 +1113,7 @@ mod tests {
             .work
             .transcribe(asr::ENGINE, &wav, false, None, |_| {})
             .expect("decode with the installed GigaAM model");
-        assert!(text["text"].as_str().is_some_and(|s| !s.trim().is_empty()));
+        assert!(!text.text.trim().is_empty());
     }
 
     #[test]

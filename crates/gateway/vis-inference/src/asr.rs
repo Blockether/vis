@@ -9,7 +9,7 @@ pub(crate) use recording::Recording;
 
 use std::{borrow::Cow, path::Path};
 
-use serde_json::Value;
+use crate::AsrResult;
 
 pub(crate) const ENGINE: &str = "gigaam-local";
 pub(crate) const ASSET: &str = "gigaam-multilingual-v2-q8";
@@ -107,7 +107,7 @@ impl Model {
         context: Final<'_>,
         hint: Option<&str>,
         report: &mut impl FnMut(u32),
-    ) -> Result<Value, String> {
+    ) -> Result<AsrResult, String> {
         self.0.set_language(None).map_err(failed)?;
         let mut opening = true;
         decode(
@@ -635,7 +635,7 @@ fn decode(
     mut transcribe: impl FnMut(&[f32]) -> Result<String, vis_inference_c::Error>,
     mut stream: impl FnMut(&[f32]) -> Result<String, vis_inference_c::Error>,
     report: &mut impl FnMut(u32),
-) -> Result<Value, String> {
+) -> Result<AsrResult, String> {
     let mut spans = Vec::new();
     for window in windows {
         let parts = pcm.split(window.clone())?;
@@ -681,7 +681,7 @@ fn decode(
             *text = spelling;
         }
     }
-    Ok(crate::transcript::render_timed(&chunks))
+    Ok(AsrResult::from_windows(&chunks))
 }
 
 impl Stream {
@@ -706,7 +706,7 @@ impl Stream {
     }
 
     /// Decode the whole utterance again with full context.
-    pub(crate) fn finish(mut self, context: Final<'_>) -> Result<Value, String> {
+    pub(crate) fn finish(mut self, context: Final<'_>) -> Result<AsrResult, String> {
         self.pcm.extend(self.resampler.flush());
         decode(
             Recording::Pcm(&self.pcm),
@@ -915,7 +915,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             row,
-            crate::transcript::render_timed(&[(3601., 3602., "Tak.".into())])
+            AsrResult::from_windows(&[(3601., 3602., "Tak.".into())])
         );
     }
 
@@ -937,7 +937,7 @@ mod tests {
             )
             .unwrap();
             assert_eq!(calls, 1);
-            assert_eq!(row["text"], reply);
+            assert_eq!(row.text, reply);
         }
     }
 
@@ -959,7 +959,7 @@ mod tests {
             &mut |_| {},
         )
         .unwrap();
-        assert_eq!(row["text"], "To działa tak wolno.");
+        assert_eq!(row.text, "To działa tak wolno.");
     }
 
     #[test]
@@ -982,12 +982,9 @@ mod tests {
             &mut |_| {},
         )
         .unwrap();
-        assert_eq!(row["text"], "Tak.");
+        assert_eq!(row.text, "Tak.");
         assert_eq!(lengths, [32_000, 41_600]);
-        assert_eq!(
-            row,
-            crate::transcript::render_timed(&[(0., 2., "Tak.".into())])
-        );
+        assert_eq!(row, AsrResult::from_windows(&[(0., 2., "Tak.".into())]));
     }
 
     #[test]
@@ -1015,10 +1012,7 @@ mod tests {
         assert_eq!(lengths, [160_000, 169_600, 224_000]);
         assert_eq!(
             row,
-            crate::transcript::render_timed(&[
-                (0., 10., "Tak.".into()),
-                (10., 24., "Dalej.".into())
-            ])
+            AsrResult::from_windows(&[(0., 10., "Tak.".into()), (10., 24., "Dalej.".into())])
         );
     }
 
@@ -1050,10 +1044,7 @@ mod tests {
             &mut |_| {},
         )
         .unwrap();
-        assert_eq!(
-            row["text"],
-            "First sentence. Here is the rest. Next speaker."
-        );
+        assert_eq!(row.text, "First sentence. Here is the rest. Next speaker.");
     }
 
     #[test]
@@ -1118,7 +1109,7 @@ mod tests {
                 &mut |_| {},
             )
             .unwrap();
-            assert_eq!(row["text"], expected);
+            assert_eq!(row.text, expected);
             assert_eq!(replies.len(), usize::from(!active || windows.len() > 1));
         }
     }
@@ -1136,7 +1127,7 @@ mod tests {
             &mut |_| {},
         )
         .unwrap();
-        assert_eq!(row["text"], "Tak. Tak, dalej.");
+        assert_eq!(row.text, "Tak. Tak, dalej.");
     }
 
     /// Run with a local speech fixture that previously returned no words.
@@ -1246,10 +1237,8 @@ mod tests {
             let decode = |audio: &[f32]| {
                 worker
                     .transcribe_pcm(audio, true, Some(&session), &mut |_| {})
-                    .unwrap()["text"]
-                    .as_str()
                     .unwrap()
-                    .to_owned()
+                    .text
             };
             let text = decode(&samples);
             let final_text = recover_short_final(
@@ -1404,7 +1393,7 @@ mod tests {
                 let row = worker
                     .transcribe(ENGINE, &wav, true, Some(&session), |_| {})
                     .unwrap();
-                let text = row["text"].as_str().unwrap();
+                let text = &row.text;
                 let ok = if n == 0 {
                     text.starts_with("Dobra zrobić")
                         && text.contains("co nie")
@@ -1440,14 +1429,14 @@ mod tests {
         let row = worker
             .transcribe(ENGINE, &wav, true, Some(&session), |_| {})
             .unwrap();
-        assert_eq!(row["text"], "Zmień dawkę wody na 500 ml.");
-        assert_eq!(row["text"], row["segments"][0]["text"]);
+        assert_eq!(row.text, "Zmień dawkę wody na 500 ml.");
+        assert_eq!(row.text, row.segments()[0].text);
         if let Some(ru) = std::env::var_os("VIS_INFER_RU_WAV") {
             let wav = std::fs::read(ru).unwrap();
             let row = worker
                 .transcribe(ENGINE, &wav, true, Some(&session), |_| {})
                 .unwrap();
-            assert_eq!(row["text"], "Измени дозу воды на 500 мл.");
+            assert_eq!(row.text, "Измени дозу воды на 500 мл.");
         }
     }
 
@@ -1462,10 +1451,7 @@ mod tests {
         let worker = crate::speech::Worker::new(Path::new(&home));
         let wav = std::fs::read(path).unwrap();
         let row = worker.transcribe(ENGINE, &wav, true, None, |_| {}).unwrap();
-        assert!(
-            row["text"].as_str().unwrap().contains("dużo, dużo"),
-            "{row}"
-        );
+        assert!(row.text.contains("dużo, dużo"), "{row:?}");
     }
 
     #[test]
@@ -1479,7 +1465,7 @@ mod tests {
         let worker = crate::speech::Worker::new(Path::new(&home));
         let wav = std::fs::read(path).unwrap();
         let row = worker.transcribe(ENGINE, &wav, true, None, |_| {}).unwrap();
-        assert!(row["text"].as_str().is_some_and(|s| !s.trim().is_empty()));
+        assert!(!row.text.trim().is_empty());
     }
 
     /// Set VIS_INFER_GIGAAM to the model directory and VIS_INFER_WAV to a speech clip.

@@ -1,9 +1,8 @@
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
 use vis_gateway_core::ports::{DictationSession, LiveReadiness, LiveUpdate, LiveWork};
 
-use crate::{Transcriber, asr, assets::Assets, speech::Worker};
+use crate::{AsrResult, Transcriber, asr, assets::Assets, speech::Worker};
 
 const MAX_SAMPLES: usize = 720_000;
 
@@ -221,7 +220,7 @@ impl Transcriber {
         context: asr::Final<'_>,
         hint: Option<&str>,
         progress: &mut impl FnMut(u32),
-    ) -> Result<Value, String> {
+    ) -> Result<AsrResult, String> {
         let mut state = self.state.lock().map_err(|_| "The ASR worker failed")?;
         if state.active.is_some() {
             return Err("Local ASR stream is busy".into());
@@ -280,11 +279,7 @@ impl Transcriber {
                     lexicon,
                     speech: &|part| self.speech_regions(part),
                 })
-                .map(|value| {
-                    vec![LiveUpdate::Final {
-                        text: value["text"].as_str().unwrap_or_default().into(),
-                    }]
-                }),
+                .map(|result| vec![LiveUpdate::Final { text: result.text }]),
             LiveWork::Abort => Ok(vec![LiveUpdate::Aborted]),
             _ => Err("Unsupported speech operation".into()),
         };
@@ -378,7 +373,7 @@ fn file_transcription_respects_the_live_stream_and_resets_between_recordings() {
     let asr = Transcriber::open(&dir).unwrap();
     let speech = vis_inference_c::read_wav(&wav).unwrap();
     let first = asr.transcribe(&speech, |_| {}).unwrap();
-    assert!(!first["segments"].as_array().unwrap().is_empty());
+    assert!(!first.words.is_empty());
 
     let lexicon = crate::lexicon::Lexicon::default();
     let live = |work| asr.run(&lexicon, "call".into(), work);
@@ -394,8 +389,8 @@ fn file_transcription_respects_the_live_stream_and_resets_between_recordings() {
     );
     live(LiveWork::Abort).unwrap();
     let second = asr.transcribe(&silence, |_| {}).unwrap();
-    assert_eq!(second["segments"], serde_json::json!([]));
-    assert_eq!(second["speech_spans"], serde_json::json!([]));
+    assert!(second.words.is_empty());
+    assert_eq!(second.speech_spans_ms, Some(vec![]));
 }
 
 #[test]
