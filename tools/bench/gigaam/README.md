@@ -105,3 +105,29 @@ from actual speech to displayed text and check complete final transcripts.
 - [Earlier token and character previews](early.md)
 - [Structured FFN pruning and distillation](distill.md)
 - [Attention masks and workspace measurements](profile.md#stream-workspace-and-masking)
+
+
+## PL and EN training pilot
+
+Prepare the [corpus](corpus.md) and [native archive](profile.md).
+Use absolute paths. Run from this directory with the comparison Python
+environment and PyTorch available.
+
+```sh
+P="$P" D="$D" MODEL="$MODEL" LIB="$LIB_DIR" bash pilot.sh
+"$P" -m unittest corpus_test ctc_test student_test
+```
+
+The runner validates the full local pool, then each arm reads its own
+subset from the original archives and manifest. Each run creates a private
+CTC directory. Set LIMIT (distinct transcripts per language, default 12)
+and EPOCHS (default 40) for the [CTC arm](ctc.md). The [496M student](student.md)
+uses a separate fixed calibration split. Compare each to its paired native
+control only. The pruned model is a diagnostic.
+
+Exit 3 rejects one or both candidates. Per clip require no added edits,
+no lost correct start, nonempty output and no slower or premature first
+fragment. CTC also checks stable first word delay. Student starts use
+the first word of the final hypothesis. These are screening checks.
+Even a pass needs independent validation for the 300–500 ms goal.
+No weights are installed.
