@@ -46,6 +46,7 @@ export interface EnrollmentPrompt {
   readonly mode: Mode;
   readonly inviter: string;
   readonly machine: string;
+  readonly expiresAt: number;
   dismiss(): void;
   pendingQr(): string | null;
   join(consent: { enroll: boolean; storeLocally: boolean }): Promise<boolean>;
@@ -74,6 +75,7 @@ export async function prepareEnrollment(
     mode: action,
     inviter,
     machine,
+    expiresAt,
     dismiss() {
       open = false;
       dismissed = true;
