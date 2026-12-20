@@ -160,8 +160,42 @@ mod tests {
             .collect()
     }
 
+    #[test]
+    fn verbatim_keeps_a_whole_reply_and_its_timing() {
+        let row = AsrResult::from_windows(
+            [line(1., "Hmm.")],
+            TranscriptMode::default(),
+            Some("pl"),
+            &Lexicon::default(),
+        );
+        assert_eq!(row.text, "Hmm.");
+        assert_eq!(row.words, line(1., "Hmm."));
+        assert_eq!(row.segments()[0].text, "Hmm.");
+    }
+
     fn cleaned(windows: impl IntoIterator<Item = Vec<TimedWord>>) -> AsrResult {
         AsrResult::from_windows(windows, TranscriptMode::Clean, None, &Lexicon::default())
+    }
+
+    #[test]
+    fn only_clean_applies_spelling_and_filler_rules_within_each_window() {
+        let lexicon = Lexicon::default();
+        lexicon.spelling("GitHub");
+        let windows = || {
+            [
+                line(0., "Hm, nie wiem."),
+                line(1., "Tak, tak, tak."),
+                line(2., "Yyy, github."),
+                line(3., "Hmm."),
+            ]
+        };
+        let raw =
+            AsrResult::from_windows(windows(), TranscriptMode::Verbatim, Some("pl"), &lexicon);
+        assert_eq!(raw.text, "Hm, nie wiem. Tak, tak, tak. Yyy, github. Hmm.");
+        let clean = AsrResult::from_windows(windows(), TranscriptMode::Clean, Some("pl"), &lexicon);
+        assert_eq!(clean.text, "nie wiem. Tak, tak, tak. GitHub.");
+        assert_eq!(clean.words.last().unwrap().start_seconds, 2.);
+        assert_eq!(clean.segments().last().unwrap().text, "GitHub.");
     }
 
     #[test]
@@ -187,6 +221,25 @@ mod tests {
         assert_eq!(segments[0].text, "I I transcribe.");
         assert!(segments[0].start_seconds >= 2.0);
         assert!(segments[1].end_seconds <= 4.0);
+    }
+
+    #[test]
+    fn clean_keeps_german_words_and_short_ambiguous_replies() {
+        let row = cleaned([line(0., "Er kommt um drei."), line(2., "Um.")]);
+        assert_eq!(row.text, "Er kommt um drei. Um.");
+    }
+
+    #[test]
+    fn auto_cleanup_detects_language_per_window() {
+        let row = cleaned([
+            line(0., "Yyy, dzień dobry, jak mogę ci dzisiaj pomóc?"),
+            line(4., "Um, now I will tell you the same story in English."),
+            line(8., "Uhh, Um."),
+        ]);
+        assert_eq!(
+            row.text,
+            "dzień dobry, jak mogę ci dzisiaj pomóc? now I will tell you the same story in English. Um."
+        );
     }
 
     #[test]

@@ -238,6 +238,10 @@ mod tests {
             "install --models-dir models --input a.wav",
             "install --models-dir models --language pl",
             "status --models-dir models --language auto",
+            "status --models-dir models --mode clean",
+            "install --models-dir models --mode verbatim",
+            "transcribe --models-dir models --input a.wav --mode",
+            "transcribe --models-dir models --input a.wav --mode verbatim --mode clean",
             "status --models-dir models --input a.wav",
             "status --models-dir models --models-dir other",
             "transcribe --input a.wav",
@@ -251,6 +255,16 @@ mod tests {
                 .collect::<Vec<_>>();
             assert_eq!(run(&args, |_| {}).unwrap_err()["code"], "invalid_arguments");
         }
+    }
+
+    #[test]
+    fn unsupported_mode_fails_before_opening_models_or_audio() {
+        let args = "transcribe --models-dir missing --input recording.wav --mode raw"
+            .split_whitespace()
+            .map(OsString::from)
+            .collect::<Vec<_>>();
+        let failure = run(&args, |_| panic!("unexpected progress")).unwrap_err();
+        assert_eq!(failure["code"], "unsupported_mode");
     }
 
     #[test]
