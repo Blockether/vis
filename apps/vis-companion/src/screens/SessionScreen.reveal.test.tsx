@@ -84,6 +84,7 @@ describe('opening a session', () => {
 
     const loading = screen.getByLabelText('Loading recent turns');
     expect(loading).toHaveTextContent('Loading recent turns…');
+    expect(loading.querySelector('svg.animate-spin')).toBeVisible();
 
     // A slow network response must not advance a counter for turns that do not exist yet.
     await new Promise((resolve) => window.setTimeout(resolve, 50));

@@ -4,6 +4,7 @@ import { forwardRef, type HTMLAttributes } from 'react';
 import type { LiveSpinnerVariant } from '@/lib/live-view';
 import { cn } from '@/lib/utils';
 import viewSchema from '../../../../../contract/schema/view.json';
+import { LoadingIcon } from '../icons';
 import { spinnerVariants } from './spinner-variants';
 
 // Use the same frames and cadence as the terminal client.
@@ -30,22 +31,28 @@ type SpinnerProps = HTMLAttributes<HTMLSpanElement> & VariantProps<typeof spinne
   pattern?: LiveSpinnerVariant;
 };
 
-/** Stack the frames in a fixed cell. CSS changes opacity without a timer or layout updates. */
+// Only Live views request a specific frame pattern.
 export const Spinner = forwardRef<HTMLSpanElement, SpinnerProps>(function Spinner(
-  { variant, pattern = 'braille', className, ...props },
+  { variant, pattern, className, ...props },
   ref,
 ) {
   return (
     <span ref={ref} data-slot="spinner" aria-hidden="true" className={cn(spinnerVariants({ variant }), className)} {...props}>
-      {SPINNER_FRAMES[pattern].map((frame, index) => (
-        <span
-          key={index}
-          className={cn('col-start-1 row-start-1 animate-spinner-frame opacity-0 motion-reduce:hidden', SPINNER_DELAYS[index])}
-        >
-          {frame}
-        </span>
-      ))}
-      <span className="col-start-1 row-start-1 hidden motion-reduce:block">●</span>
+      {pattern ? (
+        <>
+          {SPINNER_FRAMES[pattern].map((frame, index) => (
+            <span
+              key={index}
+              className={cn('col-start-1 row-start-1 animate-spinner-frame opacity-0 motion-reduce:hidden', SPINNER_DELAYS[index])}
+            >
+              {frame}
+            </span>
+          ))}
+          <span className="col-start-1 row-start-1 hidden motion-reduce:block">●</span>
+        </>
+      ) : (
+        <LoadingIcon />
+      )}
     </span>
   );
 });
