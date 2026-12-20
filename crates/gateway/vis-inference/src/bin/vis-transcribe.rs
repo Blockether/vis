@@ -73,3 +73,41 @@ fn output(row: &Value) -> Result<Value, &'static str> {
     }
     Ok(json!({"segments": segments}))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_segments_with_rounded_milliseconds_reach_stdout() {
+        let row = json!({
+            "text": "Dzień dobry!",
+            "segments": [{"start": 0.1196, "end": 2.4001, "text": "Dzień dobry!"}]
+        });
+        assert_eq!(
+            output(&row).unwrap(),
+            json!({"segments": [{"start_ms": 120, "end_ms": 2400, "text": "Dzień dobry!"}]})
+        );
+        assert_eq!(
+            output(&json!({"text": "", "segments": []})).unwrap(),
+            json!({"segments": []})
+        );
+    }
+
+    #[test]
+    fn requires_an_explicit_directory_and_exactly_one_input_for_transcription() {
+        for args in [
+            "install",
+            "install --models-dir models --input a.wav",
+            "transcribe --input a.wav",
+            "transcribe --models-dir models",
+            "transcribe --models-dir models --input a.wav --input b.wav",
+        ] {
+            let args = args
+                .split_whitespace()
+                .map(OsString::from)
+                .collect::<Vec<_>>();
+            assert_eq!(run(&args).unwrap_err(), USAGE);
+        }
+    }
+}

@@ -368,6 +368,37 @@ impl Worker {
 }
 
 #[test]
+fn file_transcription_respects_the_live_stream_and_resets_between_recordings() {
+    let (Some(dir), Some(wav)) = (
+        crate::env_path("VIS_SPEECH_MODELS_DIR"),
+        crate::env_path("VIS_INFER_WAV"),
+    ) else {
+        return;
+    };
+    let asr = Transcriber::open(&dir).unwrap();
+    let speech = vis_inference_c::read_wav(&wav).unwrap();
+    let first = asr.transcribe(&speech, |_| {}).unwrap();
+    assert!(!first["segments"].as_array().unwrap().is_empty());
+
+    let lexicon = crate::lexicon::Lexicon::default();
+    let live = |work| asr.run(&lexicon, "call".into(), work);
+    live(LiveWork::OpenAsr {
+        language: None,
+        engine: None,
+    })
+    .unwrap();
+    let silence = vec![0.; asr::RATE as usize];
+    assert_eq!(
+        asr.transcribe(&silence, |_| {}).unwrap_err(),
+        "Local ASR stream is busy"
+    );
+    live(LiveWork::Abort).unwrap();
+    let second = asr.transcribe(&silence, |_| {}).unwrap();
+    assert_eq!(second["segments"], serde_json::json!([]));
+    assert_eq!(second["speech_spans"], serde_json::json!([]));
+}
+
+#[test]
 fn dictation_rejects_gaps_and_duplicates_without_advancing() {
     let Some(home) = crate::env_path("VIS_DICTATION_TEST_HOME") else {
         return;
