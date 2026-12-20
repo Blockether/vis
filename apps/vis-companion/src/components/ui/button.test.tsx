@@ -53,3 +53,38 @@ it.each(['composer', 'composer-starting', 'composer-recording', 'composer-send',
     expect(getByRole('button')).toHaveClass('size-4', '[&>svg]:size-4', 'after:size-11', 'mouse:after:size-8');
   },
 );
+
+it('does not pass the touch click to the next row after removal', () => {
+  const remove = vi.fn();
+  const row = (id: string) => (
+    <Button key={id} size="icon" variant="remove" onClick={() => remove(id)}>{id}</Button>
+  );
+  const view = render(<>{row('First')}{row('Second')}</>);
+  const first = view.getByText('First');
+  const second = view.getByText('Second');
+  const tap = { pointerType: 'touch', button: 0 };
+  fireEvent.pointerDown(first, tap);
+  fireEvent.pointerUp(first, tap);
+  expect(remove).toHaveBeenCalledWith('First');
+  view.rerender(<>{row('Second')}</>);
+  fireEvent.click(second, { detail: 1 });
+  expect(remove).toHaveBeenCalledTimes(1);
+
+  fireEvent.click(second, { detail: 0 });
+  expect(remove).toHaveBeenLastCalledWith('Second');
+  expect(remove).toHaveBeenCalledTimes(2);
+});
+
+it('allows the next tap when WebKit skips the previous click', () => {
+  const press = vi.fn();
+  const view = render(<><Button size="icon">First</Button><CloseButton aria-label="Close" onClick={press} /></>);
+  const first = view.getByText('First');
+  const close = view.getByRole('button', { name: 'Close' });
+  const tap = { pointerType: 'touch', button: 0 };
+  fireEvent.pointerDown(first, tap);
+  fireEvent.pointerUp(first, tap);
+  fireEvent.pointerDown(close, tap);
+  fireEvent.pointerUp(close, tap);
+  fireEvent.click(close, { detail: 1 });
+  expect(press).toHaveBeenCalledTimes(1);
+});

@@ -17,6 +17,29 @@ import { useEffect, useRef, type MouseEvent, type PointerEvent } from 'react';
 /** The longest wait for the click that echoes a press read on release. */
 const TAP_ECHO_MS = 1000;
 
+// A touch can remove the button before the browser hits the page again for
+// click. WebKit reports that click as a mouse click on the newly exposed row.
+function guardTouchClick({ currentTarget, clientX, clientY }: PointerEvent<HTMLButtonElement>) {
+  const page = currentTarget.ownerDocument;
+  const controller = new AbortController();
+  const options = { capture: true, signal: controller.signal };
+  const timer = setTimeout(() => controller.abort(), TAP_ECHO_MS);
+  const finish = () => {
+    clearTimeout(timer);
+    controller.abort();
+  };
+  page.addEventListener('pointerdown', finish, options);
+  page.addEventListener('click', (click) => {
+    if (!click.detail) return;
+    finish();
+    if (click.composedPath().includes(currentTarget)) return;
+    // Touch coordinates can be fractional while click coordinates are rounded.
+    if (Math.abs(click.clientX - clientX) > 1 || Math.abs(click.clientY - clientY) > 1) return;
+    click.preventDefault();
+    click.stopImmediatePropagation();
+  }, options);
+}
+
 export function useTapPress(
   onPress: ((event: MouseEvent<HTMLButtonElement>) => void) | undefined,
   isDisabled: boolean,
@@ -58,6 +81,7 @@ export function useTapPress(
       if (!isOver(event)) return;
       gesture.current = 'pressed';
       pressedAt.current = event.timeStamp;
+      if (onPress && event.pointerType === 'touch') guardTouchClick(event);
       onPress?.(event);
     },
     onClick: (event: MouseEvent<HTMLButtonElement>) => {
