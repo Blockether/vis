@@ -1,3 +1,4 @@
+import { iconSize } from '@/components/ui/classes';
 import { keyed } from '../lib/keyed';
 import { SaveIndicator } from '@/components/ui/save-status';
 import { useSaveStatus } from '@/components/ui/use-save-status';
@@ -1092,7 +1093,7 @@ export function AddMachine({
             onClick={() => setScanning(true)}
             disabled={busy}
           >
-            <ScanPairingIcon className="size-5" />
+            <ScanPairingIcon className={iconSize.lg} />
           </Button>
         ) : (
           <PairLinkIcon className="size-4 shrink-0 text-dialog-hint" />
@@ -1128,7 +1129,7 @@ export function AddMachine({
             onClick={add}
             disabled={busy || !payload.trim()}
           >
-            {busy ? <Spinner variant="accent" /> : <PairIcon className="size-5" />}
+            {busy ? <Spinner variant="accent" /> : <PairIcon className={iconSize.lg} />}
           </Button>
         </div>
       </div>

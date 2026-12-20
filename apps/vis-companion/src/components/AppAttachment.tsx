@@ -4,6 +4,7 @@
  * its view and saves through `draft`, `change` and `submit` actions.
  */
 
+import { iconSize } from '@/components/ui/classes';
 import {
   memo,
   useCallback,
@@ -158,7 +159,7 @@ const BAND_ICON = 'ml-(--layout-gutter) size-4 shrink-0 self-center';
 function AppMark({ icon, state, className }: { icon?: LiveViewModel['icon']; state?: string; className: string }) {
   return (
     <span className={`relative grid place-items-center ${className}`}>
-      <AppIcon name={icon} className="size-full" />
+      <AppIcon name={icon} className={iconSize.lg} />
       {state !== undefined && (
         <span
           role="img"

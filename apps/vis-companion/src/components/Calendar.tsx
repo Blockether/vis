@@ -12,7 +12,7 @@
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { useBackLayer } from '../lib/edge-back';
-import { CalendarIcon, ChevronIcon, DotIcon } from './icons';
+import { CalendarIcon, ChevronIcon } from './icons';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useAnchoredLayer } from '@/components/ui/use-anchored-layer';
@@ -251,7 +251,7 @@ export function Calendar({
                     className={cn(CALENDAR_DAY_CLASS, isChosen ? 'focus-visible:ring-accent-foreground' : 'focus-visible:ring-accent', dayFace)}
                   >
                     {Number(day.slice(8))}
-                    {isToday && !isChosen && <DotIcon className="absolute bottom-1 left-1/2 size-1 -translate-x-1/2" />}
+                    {isToday && !isChosen && <span aria-hidden className="absolute bottom-1 left-1/2 size-1 -translate-x-1/2 bg-accent" />}
                   </Button>
                 </span>
               );

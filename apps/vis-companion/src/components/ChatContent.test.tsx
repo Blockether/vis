@@ -2113,7 +2113,7 @@ describe('steps between progress notes', () => {
     const rows = [...painted.container.querySelectorAll<HTMLElement>('button[data-step-digest]')];
     expect(rows.length).toBeGreaterThan(0);
     for (const row of rows) {
-      expect(row).toHaveClass('min-h-6', 'rhythm-trace', 'after:-inset-y-2.5', 'mouse:after:inset-y-0');
+      expect(row).toHaveClass('min-h-6', 'rhythm-row', 'after:-inset-y-2.5', 'mouse:after:inset-y-0');
       // User screenshot: a titled digest broke its counts onto a second line on a phone.
       expect(row).not.toHaveClass('max-sm:flex-wrap');
       expect(row).not.toHaveClass('min-h-11');

@@ -30,7 +30,7 @@ import { forwardRef, type ButtonHTMLAttributes, type LabelHTMLAttributes, type R
 import { holdPageSelection, useTapPress } from '@/lib/use-tap-press';
 import { cn } from '@/lib/utils';
 import { ChevronIcon, CloseIcon, SidebarIcon } from '../icons';
-import { buttonControlClass } from './classes';
+import { buttonControlClass, iconSize } from './classes';
 import { buttonVariants, getButtonBehavior } from './button-variants';
 
 // Controls with their own gestures use the native event handlers unchanged.
@@ -177,7 +177,7 @@ export const CloseButton = forwardRef<HTMLButtonElement, CloseButtonProps>(funct
       {size === 'band-leading' ? (
         <ChevronIcon back className="mx-(--layout-pixel) size-3.5" />
       ) : (
-        <CloseIcon className={size === 'sm' ? 'size-2.5' : undefined} />
+        <CloseIcon className={size === 'sm' ? iconSize.sm : undefined} />
       )}
     </Button>
   );

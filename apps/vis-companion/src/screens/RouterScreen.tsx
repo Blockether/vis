@@ -206,7 +206,7 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
       >
         <div className="flex min-h-0 flex-1">
           <nav aria-label="Providers" className="flex w-12 shrink-0 flex-col items-center overflow-y-auto border-r border-edge py-(--layout-xs)">
-            {rows.map((provider) => railItem(provider.id, provider.label, <ProviderMark provider={provider} className="size-5" />))}
+            {rows.map((provider) => railItem(provider.id, provider.label, <ProviderMark provider={provider} />))}
           </nav>
 
           <div className="flex min-w-0 flex-1 flex-col">

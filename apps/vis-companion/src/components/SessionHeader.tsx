@@ -1,3 +1,4 @@
+import { iconSize } from '@/components/ui/classes';
 import { sessionBarClass } from './session-bar';
 import { Input } from '@/components/ui/input';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
@@ -45,7 +46,7 @@ function GoalMark({ goal }: { goal: SessionGoal }) {
   const label = `Goal: ${GOAL_STATUS[goal.status]} - ${duration}`;
   return (
     <sup role="img" title={label} aria-label={label} className="relative -top-1.5 ml-(--layout-fixed-3) shrink-0">
-      <GoalIcon className={`size-2 ${goal.status === 'active' ? 'text-ok' : 'text-warn'}`} />
+      <GoalIcon className={`${iconSize.sm} ${goal.status === 'active' ? 'text-ok' : 'text-warn'}`} />
     </sup>
   );
 }

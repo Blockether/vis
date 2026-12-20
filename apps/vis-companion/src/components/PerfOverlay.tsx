@@ -1,3 +1,4 @@
+import { iconSize } from '@/components/ui/classes';
 import { useEffect, useState } from 'react';
 import {
   buildHeatmap,
@@ -292,12 +293,12 @@ function MemoryHeading({
       >
         {open ? (
           <span className="inline-flex items-center gap-(--layout-gap)">
-            <MinusIcon className="size-5 mouse:size-4" />
+            <MinusIcon className="size-4" />
             <span>Minimize</span>
           </span>
         ) : (
           // Closed, the overlay is only a dot: the figures wait behind a click.
-          <DotIcon className="size-2.5" />
+          <DotIcon className={iconSize.sm} />
         )}
       </Button>
       {open ? (

@@ -1,3 +1,4 @@
+import { iconSize } from '@/components/ui/classes';
 import { designLabel } from '../lib/paste';
 import { inlineChip } from './ui/inline-chip-variants';
 import { FileReferenceChip } from './FileReferenceChip';
@@ -57,7 +58,7 @@ export function MarkChip({
         onClick={() => (mark.kind === 'image' ? commands.removeAttachment(mark.id) : commands.removePaste(mark.id))}
         className="inline-flex h-4 min-w-5 items-center justify-center text-dialog-hint hover:text-err-ink"
       >
-        <CloseIcon className="size-2.5" />
+        <CloseIcon className={iconSize.sm} />
       </Button>
     </span>
   );

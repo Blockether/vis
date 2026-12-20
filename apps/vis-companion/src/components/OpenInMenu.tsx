@@ -1,3 +1,4 @@
+import { iconSize } from '@/components/ui/classes';
 import { useEffect, useState } from "react";
 
 import type { GatewayClient } from "../lib/gateway";
@@ -117,7 +118,7 @@ export function OpenInMenu({
         align="end"
         className={compact ? "w-8 hover:text-white mouse:w-7" :
           "w-6 text-current enabled:hover:text-accent-ink mouse:w-5"}
-        icon={<ChevronIcon open className="size-2.5" />}
+        icon={<ChevronIcon open className={iconSize.sm} />}
         disabled={isOpening}
         items={openers.map((opener) => ({
           id: opener.id,

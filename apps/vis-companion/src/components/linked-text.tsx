@@ -18,8 +18,7 @@ const LINK_LOOK = "emphasis-label text-link hover:text-link-hover";
 export const TEXT_LINK =
   "emphasis-label text-link hover:text-link-hover break-all";
 
-/** A mark before the words of a link sits on their line and is as tall as their type. */
-const LINK_MARK = "mr-(--layout-word) inline-block size-[1em] align-[-0.125em]";
+const LINK_MARK = "mr-(--layout-word) inline-block size-3.5 align-middle";
 
 /**
  * A browser may break a line right after an inline-block mark. So the mark and the first

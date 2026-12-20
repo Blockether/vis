@@ -24,6 +24,7 @@
  * shrinks a hit box, so an iPad keeps 44px targets at desktop width.
  */
 
+import { iconSize } from '@/components/ui/classes';
 import {
   useCallback,
   useContext,
@@ -391,7 +392,7 @@ function ImageThumbnail({ box, url, failed }: { box: string; url: string | null;
             failed ? '' : 'animate-pulse motion-reduce:animate-none'
           }`}
         >
-          {failed ? <AlertIcon className="size-5" /> : null}
+          {failed ? <AlertIcon className={iconSize.lg} /> : null}
         </span>
       )}
     </span>
@@ -436,7 +437,7 @@ function Thumb({
         className={`grid place-items-center bg-code text-dialog-hint ${box}`}
         aria-hidden="true"
       >
-        <MicIcon className="size-7" />
+        <MicIcon className={iconSize.lg} />
       </span>
     );
   }
@@ -462,7 +463,7 @@ function Thumb({
             </span>
           </>
         ) : (
-          <PlayIcon className="size-7" />
+          <PlayIcon className={iconSize.lg} />
         )}
       </span>
     );

@@ -109,7 +109,7 @@ import {
   InlineButton,
   LoadMore,
 } from '@/components/ui/button';
-import { THINKING_LABEL } from '@/components/ui/classes';
+import { THINKING_LABEL, iconSize } from '@/components/ui/classes';
 import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
 import { CopyButton } from '@/components/ui/copy-button';
 import { Item } from '@/components/ui/item';
@@ -874,7 +874,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
           aria-label={checked ? 'Done' : 'Not done'}
           className={`absolute left-0 top-[0.25lh] inline-flex size-[1.5ch] items-center justify-center border border-field-edge ${checked ? 'bg-accent text-accent-foreground' : 'opacity-70'}`}
         >
-          {checked && <CheckIcon aria-hidden="true" className="size-full" />}
+          {checked && <CheckIcon aria-hidden="true" className={iconSize.sm} />}
         </span>
       ) : null,
     ol: ({ children: list, node, start }) => {
@@ -3285,7 +3285,7 @@ function StepDigest({
         alignsWithMarks
         size="lg"
         open={isOpen}
-        className={`relative flex-1 min-h-6 rhythm-trace after:absolute after:inset-x-0 after:-inset-y-2.5 after:-z-10 after:content-[""] mouse:after:inset-y-0 ${failed ? 'text-err-ink!' : ''}`}
+        className={`relative flex-1 min-h-6 rhythm-row after:absolute after:inset-x-0 after:-inset-y-2.5 after:-z-10 after:content-[""] mouse:after:inset-y-0 ${failed ? 'text-err-ink!' : ''}`}
         inlineChevron
         tally={parts.length > 0 && (
           <span className="ml-auto max-w-[65%] shrink-0 pl-(--layout-sm) text-right [&>span>span]:whitespace-nowrap">
@@ -5391,7 +5391,7 @@ function TapTime({ date }: { date: Date }) {
 // No box: the button is its icon and the row gap spaces them. The invisible reach
 // stays inside half the 16px gap, so a tap never lands on the neighbour.
 const messageAction =
-  'relative size-auto min-h-0 min-w-0 rounded-none p-0 text-dialog-hint after:h-7 hover:bg-transparent hover:text-accent-ink mouse:size-auto [&_svg]:size-[11px] mouse:[&_svg]:size-3 [&_.fork-mark]:size-[11px] mouse:[&_.fork-mark]:size-3';
+  'relative size-auto min-h-0 min-w-0 rounded-none p-0 text-dialog-hint after:h-7 hover:bg-transparent hover:text-accent-ink mouse:size-auto [&_svg]:size-3 [&_.fork-mark]:size-3';
 
 /** Copy and fork as small icons right under a message; the header keeps only who and when. */
 function MessageActions({ text, onFork, isForking = false }: {

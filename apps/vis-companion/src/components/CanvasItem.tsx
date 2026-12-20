@@ -5,6 +5,7 @@
  * The colours come from the `--cv-*` paints of the style sheet.
  */
 
+import { iconSize } from '@/components/ui/classes';
 import { memo, useState, type CSSProperties, type ReactNode } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -198,7 +199,7 @@ function MediaPlayer({ media }: { media: LiveCanvasMedia }) {
           isVideo ? 'size-9' : 'size-5'
         }`}
       >
-        <PlayIcon className={isVideo ? 'size-3.5' : 'size-2.5'} />
+        <PlayIcon className={isVideo ? iconSize.md : iconSize.sm} />
       </span>
       <span
         className={
@@ -348,8 +349,8 @@ function FarTitle({
       aria-hidden="true"
       className={`absolute inset-0 hidden items-center overflow-hidden [[data-canvas][data-far=true]_&]:flex ${isTight ? 'gap-(--layout-gap)' : 'gap-(--layout-md)'} ${place}`}
     >
-      {card.icon && <AppIcon name={card.icon} className={`shrink-0 ${isTight ? 'size-5' : 'size-6'} ${INK}`} />}
-      {card.tone && mark(card.tone, isTight ? 'size-5' : 'size-6')}
+      {card.icon && <AppIcon name={card.icon} className={`shrink-0 ${iconSize.lg} ${INK}`} />}
+      {card.tone && mark(card.tone, iconSize.lg)}
       <span
         className={`min-w-0 truncate emphasis-heading ${isTight ? 'type-canvas-title rhythm-canvas' : 'type-display'} ${titleClass}`}
       >

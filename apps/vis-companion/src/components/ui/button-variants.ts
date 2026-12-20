@@ -154,7 +154,7 @@ export const buttonVariants = cva('', {
     { variant: 'overlay', size: [...iconSizes], class: 'text-white enabled:hover:text-accent-ink' },
     { variant: ['meta', 'meta-picker'], class: [metaBox, colorTransition] },
     { variant: ['meta', 'meta-picker'], size: 'default', class: 'px-(--layout-xs) spacing-action-key' },
-    { variant: ['meta', 'meta-picker'], size: 'sm', class: 'px-(--layout-xs) spacing-action-small mouse:[&>svg]:size-2.5' },
+    { variant: ['meta', 'meta-picker'], size: 'sm', class: 'px-(--layout-xs) spacing-action-small [&>svg]:size-3' },
     // The inline action sits next to the preceding words.
     { variant: ['meta', 'meta-picker'], size: 'inline', class: 'pr-(--layout-xs) pl-0 spacing-action-key' },
     { variant: ['link', 'link-token', 'link-band', 'link-tally'], class: [linkBox, colorTransition] },

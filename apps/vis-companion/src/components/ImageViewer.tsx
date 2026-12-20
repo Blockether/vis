@@ -1,3 +1,4 @@
+import { iconSize } from '@/components/ui/classes';
 import {
   useCallback,
   useContext,
@@ -381,7 +382,7 @@ export function ImageViewer({
               <CloseIcon className="size-4" />
             </Button>
             <Button size="icon" aria-label="Apply crop" title="Apply crop" disabled={busy !== null} onClick={() => void applyCrop()}>
-              {busy === 'trim' ? <Spinner /> : <CheckIcon className="size-5" />}
+              {busy === 'trim' ? <Spinner /> : <CheckIcon className={iconSize.lg} />}
             </Button>
           </div>
         ) : (
@@ -728,11 +729,11 @@ function ImageActions({
         </div>
       )}
       <Button size="icon" variant="ghost" aria-label="More actions" title="More actions" aria-expanded={panel === 'files'} onClick={() => togglePanel('files')}>
-        <MoreIcon className="size-5" />
+        <MoreIcon className={iconSize.lg} />
       </Button>
       {editable && (
         <Button size="icon" aria-label={applyName} title={applyName} onClick={() => void applyEdit()} disabled={busy !== null}>
-          {busy === 'apply' ? <Spinner /> : <CheckIcon className="size-5" />}
+          {busy === 'apply' ? <Spinner /> : <CheckIcon className={iconSize.lg} />}
         </Button>
       )}
       <div hidden={panel !== 'files'} className="absolute top-full right-0 mt-(--layout-xxl)">
