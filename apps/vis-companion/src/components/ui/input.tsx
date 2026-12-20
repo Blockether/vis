@@ -1,6 +1,8 @@
 import { forwardRef, useState, type ComponentPropsWithRef, type InputHTMLAttributes, type ReactNode } from 'react';
 import type { VariantProps } from 'class-variance-authority';
 import { cn } from '@/lib/utils';
+import { VisibilityIcon } from '../icons';
+import { Button } from './button';
 import { Textarea } from './textarea';
 import { inputVariants } from './input-variants';
 
@@ -23,10 +25,37 @@ export function Input(field: FieldProps) {
     const { multiline: _, ...props } = field;
     return <Textarea {...props} />;
   }
+  return <SingleLineInput {...field} />;
+}
+
+function SingleLineInput(field: Extract<FieldProps, { multiline?: false }>) {
   const { ref, className, inputClassName, icon, action, size, htmlSize, multiline: _, ...props } = field;
+  const [revealed, setRevealed] = useState(false);
+  const secret = props.type === 'password';
+  const visible = secret && revealed && !props.disabled;
+  const toggleLabel = visible ? 'Hide value' : 'Show value';
+  const trailing = secret ? (
+    <Button
+      type="button"
+      size="icon"
+      variant="ghost"
+      aria-label={toggleLabel}
+      title={toggleLabel}
+      disabled={props.disabled}
+      onClick={(event) => {
+        event.currentTarget.focus({ preventScroll: true });
+        setRevealed(!visible);
+      }}
+    >
+      <VisibilityIcon shown={!visible} className="size-4" />
+    </Button>
+  ) : action;
   return (
     <span
       data-slot="input-wrapper"
+      onBlurCapture={secret ? (event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setRevealed(false);
+      } : undefined}
       className={cn("relative block w-full min-w-0 self-center before:absolute before:inset-x-0 before:-top-1.5 before:h-1.5 before:content-[''] after:absolute after:inset-x-0 after:-bottom-1.5 after:h-1.5 after:content-[''] mouse:before:content-none mouse:after:content-none", className)}
       onPointerDown={(event) => {
         // Focus the input on presses in the outer strips. Keep native caret placement inside it.
@@ -41,12 +70,13 @@ export function Input(field: FieldProps) {
         data-slot="input"
         size={typeof size === 'number' ? size : htmlSize}
         className={cn(
-          inputVariants({ size: typeof size === 'string' ? size : undefined, hasIcon: !!icon, hasAction: !!action }),
+          inputVariants({ size: typeof size === 'string' ? size : undefined, hasIcon: !!icon, hasAction: !!trailing }),
           // Keep the password dots distinct. Keep the usual spacing for other text.
-          props.type === 'password' && 'spacing-wordmark',
+          secret && !visible && 'spacing-wordmark',
           inputClassName,
         )}
         {...props}
+        type={visible ? 'text' : props.type}
       />
       {icon && (
         <span
@@ -56,8 +86,11 @@ export function Input(field: FieldProps) {
           {icon}
         </span>
       )}
-      {action && (
-        <span className="absolute inset-y-0 right-0 flex items-center text-white">{action}</span>
+      {trailing && (
+        <span className={cn(
+          'absolute inset-y-0 right-0 flex items-center text-white',
+          secret && 'w-(--layout-button) justify-center mouse:w-(--layout-action)',
+        )}>{trailing}</span>
       )}
     </span>
   );

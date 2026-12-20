@@ -735,3 +735,19 @@ it('saves a long masked key only on confirmation', () => {
   fireEvent.click(save);
   expect(finishApiKey).toHaveBeenCalledOnce();
 });
+
+it('reveals only the current key and masks it again when focus leaves', () => {
+  const finishApiKey = vi.fn(async () => {});
+  render(<ProviderNotice auth={state({ flow: apiKeyFlow('my-gateway'), apiKey: 'example', finishApiKey })} provider={provider('my-gateway')} />);
+  const key = screen.getByLabelText('API key');
+  const eye = screen.getByRole('button', { name: 'Show value' });
+  fireEvent.click(eye);
+  expect(key).toHaveAttribute('type', 'text');
+  expect(key).toHaveValue('example');
+  fireEvent.click(screen.getByRole('button', { name: 'Hide value' }));
+  expect(key).toHaveAttribute('type', 'password');
+  fireEvent.click(eye);
+  fireEvent.blur(eye, { relatedTarget: screen.getByText('Save key') });
+  expect(key).toHaveAttribute('type', 'password');
+  expect(finishApiKey).not.toHaveBeenCalled();
+});
