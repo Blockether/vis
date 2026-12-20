@@ -17,7 +17,7 @@ unsafe extern "C" {
     fn dlerror() -> *const c_char;
 }
 type Store = BTreeMap<String, (String, Box<dyn Any>)>;
-type Run = fn(&mut Store) -> Result<String, String>;
+type Run = fn(&mut Store, u128) -> Result<String, String>;
 
 #[cfg(unix)]
 fn load(path: &Path) -> Result<Run, String> {
@@ -66,14 +66,18 @@ fn main() -> io::Result<()> {
     let mut store = Store::new();
     let mut modules = BTreeMap::<String, Run>::new();
     for line in io::stdin().lock().lines() {
-        let id = line?;
+        let line = line?;
+        let (id, value) = line.split_once(' ').ok_or(io::ErrorKind::InvalidData)?;
+        let value = value
+            .parse::<u128>()
+            .map_err(|_| io::ErrorKind::InvalidData)?;
         let path = dir.join(format!("{DLL_PREFIX}cell_{id}{DLL_SUFFIX}"));
-        let result = if let Some(run) = modules.get(&id) {
-            run(&mut store)
+        let result = if let Some(run) = modules.get(id) {
+            run(&mut store, value)
         } else {
             load(&path).and_then(|run| {
-                modules.insert(id, run);
-                run(&mut store)
+                modules.insert(id.to_owned(), run);
+                run(&mut store, value)
             })
         };
         io::stdout().flush()?;

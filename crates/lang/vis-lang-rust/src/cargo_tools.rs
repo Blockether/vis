@@ -286,8 +286,16 @@ async fn run_tests(cx: &CallContext, args: TestArgs) -> Result<Value, Error> {
         (snapshot.revision, snapshot.complete, "")
     } else {
         let snapshot = vis_lang::affected(cx).await.unwrap_or_default();
-        let complete = snapshot.complete && crate::affected::covers_project(cx, &cwd).await?;
-        (snapshot.revision, complete, "")
+        let problem = if snapshot.complete {
+            crate::affected::scope_problem(cx, &cwd).await?
+        } else {
+            Some("The checkout snapshot was incomplete before testing.")
+        };
+        (
+            snapshot.revision,
+            problem.is_none(),
+            problem.unwrap_or_default(),
+        )
     };
     let done = run(cx, argv).cwd(cwd).await?;
     vis_lang::release_build(cx).await?;

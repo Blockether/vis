@@ -52,12 +52,20 @@ use {
 };
 
 #[cfg(unix)]
-pub(super) fn file_stamp(root: &Path, path: &str) -> std::io::Result<String> {
-    let (parent, name) = fs::parent(&fs::root(root)?, path, false)?;
-    Ok(format!(
-        "{:?}",
-        fs::stamp(&fs::input(&parent, &name)?.metadata()?)
-    ))
+pub(super) fn file_stamps(
+    root: &Path,
+) -> std::io::Result<impl FnMut(&str) -> std::io::Result<String> + use<>> {
+    // Git lists siblings together. Pin the root once per scan and reuse the
+    // last parent, but open and verify every file even on a directory hit.
+    let root = fs::root(root)?;
+    let mut last = fs::LastDir::default();
+    Ok(move |path: &str| {
+        let (parent, name) = last.parent(&root, path)?;
+        Ok(format!(
+            "{:?}",
+            fs::stamp(&fs::input(parent, &name)?.metadata()?)
+        ))
+    })
 }
 
 #[cfg(unix)]

@@ -302,3 +302,34 @@ fn many_type_errors_in_one_compiler_pass() {
         assert!(error.contains(&format!("line {line}, column ")), "{error}");
     }
 }
+
+#[test]
+fn varying_operands_share_code_and_keep_integer_checks() {
+    let mut e = engine();
+    expect(&mut e, "let mut n=0i64;", "");
+    for i in 1..=4 {
+        expect(&mut e, &format!("n+=1; n + {i}"), &(i * 2).to_string());
+    }
+    assert_eq!(e.compiled.len(), 1);
+    expect(&mut e, "let small=2u8;", "");
+    assert!(run(&mut e, "small + 300").error.contains("out of range"));
+    expect(&mut e, "small + 3", "5");
+}
+
+#[test]
+fn renamed_fields_and_partial_moves_survive() {
+    let mut e = engine();
+    expect(&mut e, "struct Pair { left: String, right: String }", "");
+    expect(
+        &mut e,
+        r#"let pair=Pair{left:"left".into(), right:"right".into()};"#,
+        "",
+    );
+    expect(&mut e, "let Pair { left: mut label, right } = pair;", "");
+    expect(
+        &mut e,
+        "label.push('!'); (label, right)",
+        r#"("left!", "right")"#,
+    );
+    assert!(run(&mut e, "right").error.contains("E0425"));
+}

@@ -136,12 +136,13 @@ fn stamps(git: Git<'_>, dirty: &BTreeMap<String, String>) -> Option<BTreeMap<Str
     .ok()?;
     let names = std::str::from_utf8(&files).ok()?.split_terminator('\0');
     let mut stamps = BTreeMap::new();
+    let mut file_stamp = crate::review::journal::file_stamps(git.0).ok()?;
     let deadline = Instant::now().checked_add(Duration::from_secs(3))?;
     for path in names.chain(dirty.keys().map(String::as_str)) {
         if !safe_path(path) || Instant::now() >= deadline || stamps.len() >= 100_000 {
             return None;
         }
-        let stamp = match crate::review::journal::file_stamp(git.0, path) {
+        let stamp = match file_stamp(path) {
             Ok(value) => value,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
             Err(_) => return None,

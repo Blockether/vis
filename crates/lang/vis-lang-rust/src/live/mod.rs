@@ -84,6 +84,33 @@ impl Cell {
     }
 }
 
+// Only lift a decimal operand when a primitive binding fixes its type.
+// Leave casts, overloads, constants and out-of-range literals to rustc.
+fn operand(tail: &mut Section, types: &BTreeMap<String, String>) -> Option<u128> {
+    let text = tail.text.trim_end();
+    let end = text.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+    let value = text[end..].parse::<u128>().ok()?;
+    let mut left = text[..end].trim_end().chars();
+    if !matches!(left.next_back()?, '+' | '-' | '*' | '&' | '|' | '^') {
+        return None;
+    }
+    let ty = types.get(left.as_str().trim())?;
+    let bits = match ty.get(1..)? {
+        "size" => usize::BITS,
+        width => width.parse().ok()?,
+    };
+    if !matches!(ty.as_bytes()[0], b'i' | b'u') || !(8..=128).contains(&bits) {
+        return None;
+    }
+    let max = u128::MAX >> (128 - bits + u32::from(ty.starts_with('i')));
+    if value > max {
+        return None;
+    }
+    tail.text.truncate(end);
+    tail.text.push_str(&format!("(__vis_operand as {ty})"));
+    Some(value)
+}
+
 fn parse(code: &str) -> Cell {
     let mut c = Cell::default();
     let mut offset = 0;
@@ -157,7 +184,15 @@ fn parse(code: &str) -> Cell {
         } else {
             if head == "let" {
                 let mut mutable = false;
-                for w in words.iter().skip(1).copied() {
+                let mut braces = 0;
+                for (i, &w) in words.iter().enumerate().skip(1) {
+                    match w {
+                        "{" => braces += 1,
+                        "}" => braces -= 1,
+                        ":" if braces > 0 => continue,
+                        _ if braces > 0 && words.get(i + 1) == Some(&":") => continue,
+                        _ => {}
+                    }
                     if matches!(w, "=" | ":" | ";") {
                         break;
                     }
@@ -396,7 +431,7 @@ impl Engine {
         locations.append(&mut code, &c.imports);
         locations.append(&mut code, &c.items);
         code += include_str!("support.txt");
-        code += "\n#[unsafe(no_mangle)] pub fn vis_live_cell(__s:&mut __Store)->Result<String,String>{\n";
+        code += "\n#[unsafe(no_mangle)] pub fn vis_live_cell(__s:&mut __Store,__vis_operand:u128)->Result<String,String>{\n";
         // rustc infers even private types in a closure which is never called.
         // Match every dynamic value before taking ownership of any binding.
         if !self.types.is_empty() {
@@ -497,7 +532,6 @@ impl Engine {
         if code.trim_start().starts_with(":dep ") {
             return self.dependency(code);
         }
-        self.boot()?;
         self.seq += 1;
         let mut c = parse(code);
         let name = format!("cell_{}", self.seq);
@@ -510,6 +544,15 @@ impl Engine {
             && c.imports.text.is_empty()
             && !code.contains('!')
             && !code.contains("static");
+        let input = if reusable
+            && !self.types.contains_key("__vis_operand")
+            && !code.contains("__vis_operand")
+            && !c.statements.text.contains("let")
+        {
+            operand(&mut c.tail, &self.types).unwrap_or_default()
+        } else {
+            0
+        };
         let (module, src, locations) = loop {
             let (src, lines, locations) = self.source(&c, &skip);
             if reusable && let Some((_, module)) = self.compiled.iter().find(|(old, _)| old == &src)
@@ -543,7 +586,17 @@ impl Engine {
                     "dependency=target/debug/deps",
                 ]);
             }
-            let out = cmd.output()?;
+            // The first cell and the private worker only share a directory.
+            let out = if self.child.is_none() {
+                thread::scope(|scope| {
+                    let cell = scope.spawn(move || cmd.output());
+                    self.boot()?;
+                    cell.join()
+                        .map_err(|_| io::Error::other("cell compiler thread failed"))?
+                })?
+            } else {
+                cmd.output()?
+            };
             fs::remove_file(self.dir.join(&file))?;
             if cancel.load(Ordering::Acquire) == id {
                 return Ok(Reply::failed("interrupted".into()));
@@ -594,14 +647,29 @@ impl Engine {
             }
         };
         let proc = self.child.as_mut().unwrap();
-        writeln!(proc.stdin.as_mut().unwrap(), "{module}")?;
+        writeln!(proc.stdin.as_mut().unwrap(), "{module} {input}")?;
         let path = self.dir.join("reply");
+        // Direct engine tests bypass the gateway's interrupt deadline.
+        #[cfg(test)]
+        let waiting = std::time::Instant::now();
         while !path.exists() {
+            #[cfg(test)]
+            assert!(
+                waiting.elapsed() < Duration::from_secs(90),
+                "worker did not answer cell {module}: {code}"
+            );
             if cancel.load(Ordering::Acquire) == id || proc.try_wait()?.is_some() {
                 self.halt();
                 return Ok(Reply::failed("worker stopped; live values dropped".into()));
             }
             thread::sleep(Duration::from_millis(2));
+        }
+        // Loaded images stay mapped while references, vtables or threads live.
+        // On Unix only item crates need a path for future --extern arguments.
+        #[cfg(unix)]
+        if module == self.seq && c.items.text.is_empty() {
+            use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
+            let _ = fs::remove_file(self.dir.join(format!("{DLL_PREFIX}{name}{DLL_SUFFIX}")));
         }
         let result = fs::read_to_string(&path)?;
         fs::remove_file(path)?;

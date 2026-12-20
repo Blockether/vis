@@ -86,16 +86,33 @@ pub(crate) async fn metadata(cx: &CallContext, cwd: &Path) -> Result<Option<Valu
 }
 
 pub(crate) async fn covers_project(cx: &CallContext, cwd: &Path) -> Result<bool, Error> {
+    Ok(scope_problem(cx, cwd).await?.is_none())
+}
+
+pub(crate) async fn scope_problem(
+    cx: &CallContext,
+    cwd: &Path,
+) -> Result<Option<&'static str>, Error> {
     let root = directory(cx, "").await?.canonicalize()?;
     if !cwd.starts_with(&root) {
-        return Ok(false);
+        return Ok(Some("Cargo directory is outside the session root."));
     }
     if !cwd.join("Cargo.toml").is_file() {
-        return Ok(true);
+        return Ok(None);
     }
-    Ok(metadata(cx, cwd)
-        .await?
-        .is_some_and(|meta| covered(&meta, &root)))
+    Ok(scope_note(metadata(cx, cwd).await?.as_ref(), &root))
+}
+
+fn scope_note(meta: Option<&Value>, root: &Path) -> Option<&'static str> {
+    match meta {
+        None => Some(
+            "Could not read locked offline Cargo metadata. Check cargo metadata --offline --locked --all-features.",
+        ),
+        Some(meta) if !covered(meta, root) => Some(
+            "The workspace or a local dependency is outside the session root. Open a session covering the whole workspace.",
+        ),
+        Some(_) => None,
+    }
 }
 
 pub(crate) fn covered(meta: &Value, root: &Path) -> bool {
@@ -360,6 +377,17 @@ mod tests {
 
     #[test]
     fn workspace_above_session_is_not_covered() {
+        assert!(
+            scope_note(Some(&graph()), Path::new("/r/a"))
+                .unwrap()
+                .contains("outside")
+        );
+        assert!(
+            scope_note(None, Path::new("/r"))
+                .unwrap()
+                .contains("metadata")
+        );
+        assert_eq!(scope_note(Some(&graph()), Path::new("/r")), None);
         assert_eq!(
             packages(&graph(), Path::new("/r/a"), &["src/lib.rs".into()]),
             None

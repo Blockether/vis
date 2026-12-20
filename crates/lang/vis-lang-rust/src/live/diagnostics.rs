@@ -57,7 +57,11 @@ impl Locations {
 
     pub fn explain(&self, user: &str, file: &str, msg: &Value) -> String {
         let mut out = String::new();
-        if msg["level"] != "error" {
+        if msg["level"] != "error"
+            || msg["message"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("aborting due to "))
+        {
             return out;
         }
         if let Some(id) = msg["code"]["code"].as_str() {

@@ -494,3 +494,38 @@ fn owners_find_uncommitted_changes_and_read_git_signals() {
         .contains("Unknown Git revision")
     );
 }
+
+#[test]
+fn stamps_reuse_a_parent_and_recheck_each_file() {
+    let ws = Workspace::new();
+    let dir = ws.root.join("items");
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("a"), "one").unwrap();
+    fs::write(dir.join("b"), "two").unwrap();
+    symlink("a", dir.join("link")).unwrap();
+    let mut stamp = super::file_stamps(&ws.root.canonicalize().unwrap()).unwrap();
+    let a = stamp("items/a").unwrap();
+    assert_ne!(a, stamp("items/b").unwrap());
+    assert!(stamp("items/link").is_err());
+    assert!(stamp("../items/a").is_err());
+    assert!(stamp("missing/file").is_err());
+    fs::write(dir.join("a"), "changed").unwrap();
+    assert_ne!(a, stamp("items/a").unwrap());
+}
+
+#[test]
+fn journal_decode_reads_in_blocks() {
+    struct Source(std::io::Cursor<Vec<u8>>, usize);
+    impl std::io::Read for Source {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.1 += 1;
+            self.0.read(buf)
+        }
+    }
+    let mut bytes = vec![b' '; 32 * 1024];
+    bytes.extend_from_slice(br#"{"baseline":{},"steps":[]}"#);
+    let mut source = Source(std::io::Cursor::new(bytes), 0);
+    let journal = super::state::read_journal(&mut source).unwrap();
+    assert!(journal.steps.is_empty());
+    assert!(source.1 < 64, "{} reads", source.1);
+}

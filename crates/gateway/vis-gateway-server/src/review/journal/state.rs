@@ -45,6 +45,12 @@ pub(super) fn collect_pool(root: &Path, review: &File, objects: &File) -> io::Re
     result.and(objects.unlock())
 }
 
+// Collection holds the object pool lock across every journal. Buffer the
+// decoder's byte iterator so one byte does not cost one system call.
+pub(super) fn read_journal(input: impl Read) -> serde_json::Result<Journal> {
+    serde_json::from_reader(io::BufReader::new(input))
+}
+
 fn sweep(root: &Path, review: &File, objects: &File) -> io::Result<()> {
     use std::os::unix::fs::MetadataExt;
     let journals = safe::subdir(review, &CString::new("journals")?)?;
@@ -66,7 +72,7 @@ fn sweep(root: &Path, review: &File, objects: &File) -> io::Result<()> {
             continue;
         }
         let file = safe::input(&journals, &CString::new(key)?)?;
-        let journal: Journal = serde_json::from_reader(file)?;
+        let journal: Journal = read_journal(file)?;
         live.extend(references(&journal).map(str::to_owned));
     }
     for name in safe::names(objects, Instant::now() + Duration::from_secs(30))? {
@@ -192,7 +198,7 @@ impl Store {
     pub(super) fn load(&self, sid: &str) -> Result<Option<Journal>, String> {
         let name = c_name(&self.key(sid))?;
         match safe::input(&self.journals, &name) {
-            Ok(file) => serde_json::from_reader(file)
+            Ok(file) => read_journal(file)
                 .map(Some)
                 .map_err(|error| error.to_string()),
             Err(error) if missing(&error) => Ok(None),
