@@ -66,6 +66,11 @@ decoding. This is inference calibration, not retraining.
 
 The failing fixture originally gave 3 and 0 words. The candidate gave
 15 and 18. This checks emission only. Use separate quality controls.
+For the public runs below, both libraries used Clang `-O3` and four
+threads. Match compiler flags, kernels and thread counts across arms.
+Changing only the optimization level changed token emissions on the
+same audio. Keep a separate output root for each build.
+
 The public screen uses distinct FLEURS prompts per language. Compare
 isolated clips and a single stream concatenating them with six seconds
 of silence after each clip. Count deliveries during the final four
@@ -87,7 +92,7 @@ three short clips per language. It cannot certify conversational WER.
 
 | Context ms | Isolated baseline | Isolated candidate | Spaced baseline | Spaced candidate |
 | ---: | ---: | ---: | ---: | ---: |
-| 160 | 28 | 27 | 87 | 35 |
+| 160 | 28 | 28 | 87 | 35 |
 | 320 | 26 | 26 | 83 | 36 |
 | 640 | 24 | 24 | 112 | 58 |
 
