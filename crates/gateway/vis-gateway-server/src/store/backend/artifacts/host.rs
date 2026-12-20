@@ -1,6 +1,7 @@
 //! Private, synchronous host adapter. A client proof authenticates a key, not
 //! a session owner. Only the host can supply the reviewed ownership records.
 use super::{message::Binding, *};
+use crate::client_proof::session::{Members, label};
 use vis_codec::id::SpaceId;
 use vis_crypto::{
     IdentityId,
@@ -13,6 +14,8 @@ use vis_store_sqlite::spaces::{Spaces, membership::Address};
 pub(in crate::store) struct Ownership<'a> {
     pub space: &'a SpaceId,
     pub owner: HumanId,
+    pub members: &'a dyn Members,
+    pub store: &'a vis_store_sqlite::SqliteStore,
     pub session: HostedSession<'a>,
     pub membership: NonZeroU64,
     pub incarnation: NonZeroU64,
@@ -84,7 +87,7 @@ impl Archive {
         host: &Genesis,
         spaces: &mut Spaces,
         owners: &[Ownership<'_>],
-        grants: Vec<Grant>,
+        load_grants: impl FnOnce() -> Result<Vec<Grant>>,
         operation: impl FnOnce(Attachments<'_>) -> Result<T>,
     ) -> Result<T> {
         self.replace(Vec::new());
@@ -97,6 +100,18 @@ impl Archive {
         let mut bindings = Vec::new();
         for row in owners {
             let id = row.session.local_id(host).map_err(|_| denied())?;
+            let pin = row
+                .members
+                .owner(host.id(), row.owner.id())
+                .map_err(|_| denied())?;
+            let binding = vis_store_sqlite::ownership::session::Binding {
+                row: pin,
+                subject: label(host.id(), row.owner.id()),
+            };
+            binding
+                .resume(row.store, id)
+                .map_err(|_| denied())?
+                .ok_or_else(denied)?;
             // Membership is space-specific, but ownership belongs to the hosted session.
             if session_owners
                 .insert(id, row.owner)
@@ -126,7 +141,8 @@ impl Archive {
             });
         }
         spaces.with_memberships(&gateway, &selected, || {
-            self.replace_bound(grants, bindings)?;
+            // Read local policy only after the roster is locked. Never reuse prior grants.
+            self.replace_bound(load_grants()?, bindings)?;
             let active = Reset(self);
             operation(Attachments(active.0))
         })?

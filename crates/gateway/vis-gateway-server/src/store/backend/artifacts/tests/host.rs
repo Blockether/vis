@@ -17,6 +17,33 @@ use vis_store_sqlite::{
     },
 };
 
+use crate::{
+    client_proof::session::{self, Members},
+    identity_files::bootstrap::SessionPins,
+};
+
+fn create(
+    pins: &SessionPins<impl Fn(IdentityId) -> bool>,
+    store: &SqliteStore,
+    gateway: IdentityId,
+    human: IdentityId,
+) -> String {
+    pins.provision(store, human).unwrap();
+    let binding = vis_store_sqlite::ownership::session::Binding {
+        row: pins.owner(gateway, human).unwrap(),
+        subject: session::label(gateway, human),
+    };
+    binding
+        .create(
+            store,
+            &vis_store::NewSession {
+                root: "/private".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+}
+
 fn pair(seed: u8) -> SigningPair {
     SigningPair {
         ml: SecretSeed::import(Algorithm::MlDsa65, Material::Seed, vec![seed; 32]).unwrap(),
@@ -66,8 +93,14 @@ fn host_requires_current_person_and_session_in_the_same_space() {
         let scope = space.as_str();
         let mut db = Archive::open(dir, &gateway).unwrap();
         let council = SqliteStore::memory().unwrap();
-        let sending = host.session("sending").unwrap();
-        let receiving = host.session("receiving").unwrap();
+        let store = SqliteStore::memory().unwrap();
+        let active = std::cell::Cell::new(true);
+        let pins =
+            SessionPins::open(dir, host.id(), |id| id == owner.id() || active.get()).unwrap();
+        let from = create(&pins, &store, host.id(), owner.id());
+        let to = create(&pins, &store, host.id(), reader.id());
+        let sending = host.session(&from).unwrap();
+        let receiving = host.session(&to).unwrap();
         let address = |session| Address::verified(Participant::Session(session), &host).unwrap();
         let change = |spaces: &mut Spaces, change| {
             let admin = spaces
@@ -87,6 +120,8 @@ fn host_requires_current_person_and_session_in_the_same_space() {
             Ownership {
                 space: &space,
                 owner,
+                members: &pins,
+                store: &store,
                 session: sending,
                 membership: n(1),
                 incarnation: n(3),
@@ -95,6 +130,8 @@ fn host_requires_current_person_and_session_in_the_same_space() {
             Ownership {
                 space: &space,
                 owner: reader,
+                members: &pins,
+                store: &store,
                 session: receiving,
                 membership: n(2),
                 incarnation: n(4),
@@ -116,7 +153,7 @@ fn host_requires_current_person_and_session_in_the_same_space() {
             Snapshot::first(&gateway, publish.actor, "notes", "text/plain", b"shared").unwrap();
         let d = snapshot.descriptor();
         let grants = || {
-            vec![
+            Ok(vec![
                 Grant {
                     scope: scope.into(),
                     ..grant(&author, Publish, d)
@@ -126,23 +163,32 @@ fn host_requires_current_person_and_session_in_the_same_space() {
                     membership: n(2),
                     ..grant(&recipient, Fetch, d)
                 },
-            ]
+            ])
         };
-        db.replace(grants());
+        db.replace(grants().unwrap());
         db.publish(db.admit(publish).unwrap(), &snapshot).unwrap();
         let receiver = |db: &Archive| Session {
-            id: "receiving",
+            id: to.as_str(),
             request: db.admit(access(&recipient, 2, Fetch)).unwrap(),
         };
+        // Both humans are members, but the author does not own the receiving session.
+        rows[1].owner = owner;
+        rows[1].membership = n(1);
+        assert!(
+            db.with_sessions(&host, &mut spaces, &rows, grants, |_| Ok(()))
+                .is_err()
+        );
+        rows[1].owner = reader;
+        rows[1].membership = n(2);
         let id = db
-            .with_sessions(&host, &mut spaces, &rows, grants(), |db| {
+            .with_sessions(&host, &mut spaces, &rows, grants, |db| {
                 db.attach(
                     &council,
-                    ("sending", access(&author, 1, Publish)),
-                    ("receiving", access(&recipient, 2, Fetch)),
+                    (from.as_str(), access(&author, 1, Publish)),
+                    (to.as_str(), access(&recipient, 2, Fetch)),
                     NewCouncilEntry {
                         group_id: Some(scope.into()),
-                        author_session_id: "sending".into(),
+                        author_session_id: from.clone(),
                         activation_id: "active".into(),
                         source: "host".into(),
                         idempotency_key: "once".into(),
@@ -159,10 +205,10 @@ fn host_requires_current_person_and_session_in_the_same_space() {
                 .is_err()
         );
         assert!(
-            db.with_sessions(&host, &mut spaces, &rows, grants(), |attachments| {
+            db.with_sessions(&host, &mut spaces, &rows, grants, |attachments| {
                 attachments.read_attachment(
                     &council,
-                    ("sending", access(&recipient, 2, Fetch)),
+                    (from.as_str(), access(&recipient, 2, Fetch)),
                     id,
                     |_| panic!("wrong session"),
                 )
@@ -170,24 +216,46 @@ fn host_requires_current_person_and_session_in_the_same_space() {
             .is_err()
         );
         let mut out = None;
-        db.with_sessions(&host, &mut spaces, &rows, grants(), |db| {
+        db.with_sessions(&host, &mut spaces, &rows, grants, |db| {
             db.read_attachment(
                 &council,
-                ("receiving", access(&recipient, 2, Fetch)),
+                (to.as_str(), access(&recipient, 2, Fetch)),
                 id,
                 |bytes| out = Some(bytes),
             )
         })
         .unwrap();
         assert_eq!(out.as_deref(), Some(snapshot.bytes()));
+        let revoked = || Ok(vec![grants()?.remove(0)]);
+        assert!(
+            db.with_sessions(&host, &mut spaces, &rows, revoked, |db| {
+                db.read_attachment(&council, (&to, access(&recipient, 2, Fetch)), id, |_| {
+                    panic!("revoked grant")
+                })
+            })
+            .is_err()
+        );
+        assert!(
+            db.with_sessions(
+                &host,
+                &mut spaces,
+                &rows,
+                || Err(denied()),
+                |_| -> Result<()> { panic!("unavailable grants") }
+            )
+            .is_err()
+        );
         let reject = |db: &mut Archive, spaces: &mut Spaces, rows: &[Ownership<'_>]| {
             assert!(
-                db.with_sessions(&host, spaces, rows, grants(), |_| -> Result<()> {
+                db.with_sessions(&host, spaces, rows, grants, |_| -> Result<()> {
                     panic!("stale roster")
                 })
                 .is_err()
             );
         };
+        active.set(false);
+        reject(&mut db, &mut spaces, &rows);
+        active.set(true);
         change(&mut spaces, Change::Remove(&target));
         reject(&mut db, &mut spaces, &rows);
         change(&mut spaces, Change::Join(&target, Role::Member));
@@ -209,7 +277,11 @@ fn one_hosted_session_has_one_owner_across_spaces() {
         let gateway = key(host.id());
         let alice = identity(Kind::Human, 2).human_id().unwrap();
         let bob = identity(Kind::Human, 3).human_id().unwrap();
-        let session = host.session("shared").unwrap();
+        let store = SqliteStore::memory().unwrap();
+        let pins = SessionPins::open(dir, host.id(), |_| true).unwrap();
+        let shared = create(&pins, &store, host.id(), alice.id());
+        pins.provision(&store, bob.id()).unwrap();
+        let session = host.session(&shared).unwrap();
         let address = Address::verified(Participant::Session(session), &host).unwrap();
         let mut spaces = Spaces::open(dir, &gateway).unwrap();
         let mut db = Archive::open(dir, &gateway).unwrap();
@@ -238,6 +310,8 @@ fn one_hosted_session_has_one_owner_across_spaces() {
         let assignment = |space, owner, generation| Ownership {
             space,
             owner,
+            members: &pins,
+            store: &store,
             session,
             membership: NonZeroU64::new(generation).unwrap(),
             incarnation: NonZeroU64::new(2).unwrap(),
@@ -245,13 +319,17 @@ fn one_hosted_session_has_one_owner_across_spaces() {
         };
         let mut rows = [assignment(&first, alice, 1), assignment(&second, bob, 1)];
         assert!(
-            db.with_sessions(&host, &mut spaces, &rows, vec![], |_| -> Result<()> {
-                panic!("conflicting owners admitted")
-            })
+            db.with_sessions(
+                &host,
+                &mut spaces,
+                &rows,
+                || Ok(vec![]),
+                |_| -> Result<()> { panic!("conflicting owners admitted") }
+            )
             .is_err()
         );
         rows[1] = assignment(&second, alice, 3);
-        db.with_sessions(&host, &mut spaces, &rows, vec![], |_| Ok(()))
+        db.with_sessions(&host, &mut spaces, &rows, || Ok(vec![]), |_| Ok(()))
             .unwrap();
     });
 }
