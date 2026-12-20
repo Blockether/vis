@@ -3,7 +3,8 @@ import { fireEvent, render, waitFor } from '@testing-library/react';
 import { CompressionStream, DecompressionStream } from 'node:stream/web';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildZip } from '../lib/zip-harness';
-import { ZipArchive, zipEntryMediaType } from './ZipArchive';
+import { ZipArchive } from './ZipArchive';
+import { zipEntryMediaType } from './zip-media';
 
 const bytes = (value: string) => new TextEncoder().encode(value);
 

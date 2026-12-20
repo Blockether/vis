@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AssistantMessage, AttachmentRail, earlierStepsPendingInView } from './ChatContent';
+import { AssistantMessage, AttachmentRail } from './ChatContent';
+import { earlierStepsPendingInView } from './chat-content';
 import { GatewayClient } from '../lib/gateway';
 import type { TranscriptIteration, TranscriptTurn } from '../lib/types';
 

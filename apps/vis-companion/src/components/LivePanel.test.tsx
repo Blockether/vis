@@ -3,7 +3,8 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LIVE_CHANGE_DEBOUNCE_MS, LiveView as LiveViews, LiveViewPanel } from './LiveView';
-import { LivePanel, ResizablePanel, initialPanelWidth } from './LivePanel';
+import { LivePanel, ResizablePanel } from './LivePanel';
+import { initialPanelWidth } from './panel-width';
 import type { GatewayClient } from '../lib/gateway';
 import { liveInputNodes, liveViewFromWire, livePlacement, type LiveView } from '../lib/live-view';
 

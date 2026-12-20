@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { SettingsBandsOpen } from '../screens/settings/SettingsLayout';
+import { SettingsBandsOpen } from '../screens/settings/settings-layout-context';
 
 /**
  * Opens every settings band below it. Settings opens with every band folded; a story

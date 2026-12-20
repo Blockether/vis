@@ -3,7 +3,8 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { MemoryCell, PerfReport } from '../lib/perf';
-import { formatBytes, PerfOverlay } from './PerfOverlay';
+import { formatBytes } from './byte-size';
+import { PerfOverlay } from './PerfOverlay';
 
 const MB = 1024 * 1024;
 

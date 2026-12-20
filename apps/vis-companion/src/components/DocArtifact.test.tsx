@@ -3,19 +3,16 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DocFrame, DocOverlay, DocPreview, OverlayScreen } from './DocArtifact';
 import {
-  DocFrame,
-  DocOverlay,
-  DocPreview,
   DOC_LINK_BRIDGE,
-  OverlayScreen,
   docAgentNote,
   docErrorText,
   docLinkHref,
   docSandbox,
   docStackSummary,
   withDocLinkBridge,
-} from './DocArtifact';
+} from './doc-bridge';
 import { digestCaption } from '../lib/digest-caption';
 import { dismissTopLayer } from '../lib/edge-back';
 import { VIEW_AGENT_NOTE_MAX } from '../lib/view';

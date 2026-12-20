@@ -11,7 +11,8 @@ import {
   type RefObject,
 } from 'react';
 import { flushSync } from 'react-dom';
-import { CONTEXT_TRIGGER, LIST_EDGE_END } from './SessionNavigator';
+import { CONTEXT_TRIGGER } from './SessionNavigator';
+import { LIST_EDGE_END } from './navigator-style';
 import { DotsIcon } from './icons';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
 import { Button } from '@/components/ui/button';

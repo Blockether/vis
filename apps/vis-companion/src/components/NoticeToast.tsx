@@ -4,7 +4,7 @@ import { revealKeptFile } from '../lib/artifact-open';
 import { homeifyPath } from '../lib/path';
 import type { Notices } from '../lib/use-notices';
 import { useOpenPath } from '../lib/open-path';
-import { fileUrlLink, linkedText, type OpenPath } from './linked-text';
+import { FileUrlLink, LinkedText, type OpenPath } from './linked-text';
 import { Toast } from '@/components/ui/toast';
 
 const toastVariant = {
@@ -22,7 +22,7 @@ const toastVariant = {
 function noticeText(text: string, path: string | undefined, openPath: OpenPath | null, onLost: () => void): ReactNode {
   const shown = homeifyPath(path);
   const at = path ? text.indexOf(shown) : -1;
-  if (!path || at < 0) return linkedText(text, openPath);
+  if (!path || at < 0) return <LinkedText text={text} openPath={openPath} />;
   const show = () => {
     void revealKeptFile(path).then((isShown) => {
       if (!isShown) onLost();
@@ -31,7 +31,7 @@ function noticeText(text: string, path: string | undefined, openPath: OpenPath |
   return (
     <>
       {text.slice(0, at)}
-      {fileUrlLink(path, shown, show)}
+      <FileUrlLink path={path} label={shown} openPath={show} />
       {text.slice(at + shown.length)}
     </>
   );

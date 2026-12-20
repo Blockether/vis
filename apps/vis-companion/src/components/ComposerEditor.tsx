@@ -14,7 +14,7 @@ import { isMessageLink, messageLinkParts } from '../lib/message-links';
 import { SESSION_ID_MARKER_PREFIX } from '../lib/session-id';
 import { pastedPageTitle } from '../lib/page-titles';
 import { useOpenPath } from '../lib/open-path';
-import { linkedText } from './linked-text';
+import { LinkedText } from './linked-text';
 import { ImageViewer } from './ImageViewer';
 import { commandFor, leadingCommand, SlashCatalog } from './slash-catalog';
 import { CommandChip } from './CommandChip';
@@ -178,7 +178,7 @@ export function ComposerEditor({
               chip.host,
               chip.key,
             )
-          : createPortal(linkedText(chip.token, openPath), chip.host, chip.key);
+          : createPortal(<LinkedText text={chip.token} openPath={openPath} />, chip.host, chip.key);
       })}
       {viewed?.kind === 'image' && (
         <ImageViewer

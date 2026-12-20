@@ -2,7 +2,8 @@
 // #212: complete durable history stays reachable; the band reads it whole, never in pages.
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ActivityHistoryContext, ActivityPanel } from './ActivityPanel';
+import { ActivityHistoryContext } from './activity-parts';
+import { ActivityPanel } from './ActivityPanel';
 import { activityProjectionFromWire } from '../lib/activity';
 import {
   activityHistoryPage as page,

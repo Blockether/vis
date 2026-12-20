@@ -1,7 +1,7 @@
 import { modelName } from './model-name';
 import { useEffect, useRef } from 'react';
 
-import { useCommands } from '../lib/commands';
+import { useCommands } from '../lib/command-registry';
 import { keepKeyboard } from '../lib/keyboard';
 import { ButtonBase } from '@/components/ui/button';
 import type { ReactNode } from 'react';

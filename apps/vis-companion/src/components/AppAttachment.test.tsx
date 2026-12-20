@@ -12,13 +12,8 @@ import { SessionEventsContext } from '../lib/session-events';
 import type { SessionSubscriptionHub } from '../lib/subscriptions';
 import type { IterationAttachment, SseEvent } from '../lib/types';
 import { VIEW_PATCH_EVENT, type ViewAction } from '../lib/view';
-import {
-  AppAttachmentRow,
-  AppRevealContext,
-  AppSurface,
-  AppsListDialog,
-  SessionAppViewsContext,
-} from './AppAttachment';
+import { AppAttachmentRow, AppSurface, AppsListDialog } from './AppAttachment';
+import { AppRevealContext, SessionAppViewsContext } from './app-view';
 import { useLiveViews, useSessionAppList, useSessionViews } from '../lib/session-views';
 import { StoryAppHost, TODO, type StoryApp } from '../dev/story-apps';
 import { VIEW_CLOSE_EVENT, VIEW_OPEN_EVENT } from '../lib/view';

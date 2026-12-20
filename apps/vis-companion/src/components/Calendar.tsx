@@ -11,13 +11,13 @@
  */
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-
 import { useBackLayer } from '../lib/edge-back';
 import { CalendarIcon, ChevronIcon, DotIcon } from './icons';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useAnchoredLayer } from '@/components/ui/use-anchored-layer';
 import { cn } from '@/lib/utils';
+import { pad, localDay } from './calendar-day';
 
 // Each day fills its cell and keeps the focus ring inside it.
 const CALENDAR_DAY_CLASS =
@@ -36,8 +36,6 @@ const DAY_MS = 86_400_000;
 /** The tallest that the open panel grows before it scrolls inside itself, in CSS pixels. */
 const PANEL_HEIGHT = 480;
 
-const pad = (value: number) => String(value).padStart(2, '0');
-
 /** A `YYYY-MM-DD` day as epoch ms at UTC midnight, or NaN. */
 function dayMillis(day: string): number {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
@@ -48,12 +46,6 @@ function dayMillis(day: string): number {
 function utcDay(millis: number): string {
   const date = new Date(millis);
   return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`;
-}
-
-/** The day of epoch ms on the clock of this device. */
-export function localDay(millis: number): string {
-  const date = new Date(millis);
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
 const addDays = (day: string, count: number) => utcDay(dayMillis(day) + count * DAY_MS);

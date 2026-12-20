@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Subagent } from '../lib/types';
 import { agentHop, arrowsTaken } from './agent-navigation';
-import { agentPath } from './AgentCrumb';
+import { agentPath } from './agent-path';
 import { AgentDock } from './AgentDock';
 
 const base: Subagent = { session_id: 'a1', parent_id: 'lead', leader_id: 'lead', team_id: 'turn-1',

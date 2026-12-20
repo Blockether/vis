@@ -10,27 +10,10 @@ import {
   type RefObject,
   type VideoHTMLAttributes,
 } from 'react';
-
 import { fetchArtifact } from '../lib/artifact-fetch';
-import {
-  archiveOpenVerb,
-  keepArchive,
-  openSpreadsheet,
-} from '../lib/artifact-open';
-import {
-  artifactShareVerb,
-  canShareArtifactFiles,
-  downloadArtifact,
-  shareArtifact,
-} from '../lib/artifact-share';
-import {
-  fileHost,
-  fileVerbs,
-  saveArtifactAs,
-  type FileKind,
-  type FileVerb,
-} from '../lib/artifact-save';
-import { artifactMedia, attachmentBytes, isXlsxMedia, isZipMedia } from '../lib/artifacts';
+import { archiveOpenVerb, keepArchive } from '../lib/artifact-open';
+import { artifactShareVerb, shareArtifact } from '../lib/artifact-share';
+import { isZipMedia } from '../lib/artifacts';
 import {
   mediaCaptionClass,
   mediaFrameClass,
@@ -41,19 +24,13 @@ import {
 } from '../lib/media-frame';
 import { ImageGallery } from '../lib/gallery';
 import type { TranscriptionSegment } from '../lib/types';
-import {
-  ArrowOutIcon,
-  CircleXIcon,
-  DownloadIcon,
-  PauseIcon,
-  PlayIcon,
-  ShareIcon,
-} from './icons';
+import { ArrowOutIcon, DownloadIcon, PauseIcon, PlayIcon, ShareIcon } from './icons';
 import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { PROSE } from '@/components/ui/text';
 import { cn } from '@/lib/utils';
+import { clipTeaserSrc, clockTime } from './media-info';
 
 // The current transcript line uses the accent fill.
 const TRANSCRIPT_LINE_CLASS =
@@ -107,19 +84,6 @@ export function MediaPlate({
       ) : null}
     </figure>
   );
-}
-
-/**
- * Where a clip opens: on its FIRST FRAME, never on a grey plate. WebKit (iOS
- * Safari and the app's own web view) decodes nothing of a `blob:` clip before
- * play, `preload="auto"` included, but a media-fragment start makes it seek and
- * the seek paints that frame. `#t=0` is a no-op there, hence the millisecond. A
- * `data:` address cannot carry the fragment (WebKit then refuses the whole
- * source), and an address that already names a fragment keeps its own.
- */
-export function clipTeaserSrc(src: string): string {
-  if (src.startsWith('data:') || src.includes('#')) return src;
-  return `${src}#t=0.001`;
 }
 
 /**
@@ -228,149 +192,6 @@ export function MediaShareButton({
   );
 }
 
-/** The original bytes that an opened artifact gives to the platform. */
-export type ArtifactShareSource = {
-  name: string;
-  mediaType: string;
-  load: () => Promise<Blob>;
-  /** What the outcome and the share sheet call this file. */
-  noun?: string;
-};
-
-/** The verb a running or failed press belongs to. */
-type Press = { verb: FileVerb; isFailed: boolean } | null;
-
-function verbIcon(verb: FileVerb): ReactNode {
-  if (verb === 'Share') return <ShareIcon />;
-  if (verb === 'Open in app') return <ArrowOutIcon />;
-  return <DownloadIcon />;
-}
-
-/** What one verb does with the bytes. Resolves the sentence to announce. */
-async function handOff(
-  verb: FileVerb,
-  blob: Blob,
-  source: ArtifactShareSource,
-  kind: FileKind,
-): Promise<{ status: string }> {
-  const noun = source.noun ?? 'Artifact';
-  if (verb === 'Save…') {
-    const file = await saveArtifactAs(blob, source.name);
-    return { status: file ? `Saved to ${file.path}.` : '' };
-  }
-  if (verb === 'Open in app' || (verb === 'Download' && kind === 'workbook')) {
-    return { status: await openSpreadsheet(blob, source.name, source.mediaType) };
-  }
-  if (verb === 'Save') return { status: await keepArchive(blob, source.name, source.mediaType) };
-  if (verb === 'Download') return { status: downloadArtifact(blob, source.name, noun) };
-  return {
-    status: await shareArtifact(blob, source.name, source.mediaType, {
-      dialogTitle: `Share ${noun.toLowerCase()}`,
-      noun,
-    }),
-  };
-}
-
-function failure(verb: FileVerb, kind: FileKind, name: string, cause: unknown): string {
-  if (verb === 'Save…') {
-    const reason = cause instanceof Error ? cause.message : String(cause);
-    return `Could not save ${name}: ${reason}. Choose another folder or try again.`;
-  }
-  if (kind === 'workbook') return 'Could not open workbook. Try again.';
-  if (kind === 'archive') return 'Could not save archive. Try again.';
-  return 'Could not share artifact.';
-}
-
-/**
- * The file cells of an opened artifact's band, and their outcome.
- *
- * The desktop offers `Save…` as the primary verb, as a PDF reader does, and the
- * share sheet beside it. A phone offers one Share. See `fileVerbs`.
- *
- * The outcome is never a header line of its own. A success is announced only; the
- * save panel, the share sheet or the download is its visible result. A failure
- * floats over the body, which must be the `relative` box that `notice` is
- * rendered in.
- */
-export function useFileActions(source: ArtifactShareSource | null, layout: 'band' | 'icon' = 'band'): {
-  cells: ReactNode;
-  notice: ReactNode;
-} {
-  const [press, setPress] = useState<Press>(null);
-  const [isBusy, setBusy] = useState(false);
-  const [status, setStatus] = useState('');
-  const [error, setError] = useState('');
-  if (!source) return { cells: null, notice: null };
-  const kind: FileKind = isXlsxMedia(source.mediaType, source.name)
-    ? 'workbook'
-    : isZipMedia(source.mediaType, source.name)
-      ? 'archive'
-      : 'file';
-  const verbs = fileVerbs(fileHost(), kind, canShareArtifactFiles(source.name, source.mediaType));
-  const run = (verb: FileVerb) => {
-    setBusy(true);
-    setPress({ verb, isFailed: false });
-    setStatus('');
-    setError('');
-    void source
-      .load()
-      .then((blob) => handOff(verb, blob, source, kind))
-      .then((done) => {
-        setStatus(done.status);
-        setPress(null);
-      })
-      .catch((cause: unknown) => {
-        setError(failure(verb, kind, source.name, cause));
-        setPress({ verb, isFailed: true });
-      })
-      .finally(() => setBusy(false));
-  };
-  const cells = verbs.map((verb) => {
-    const isPressed = press?.verb === verb;
-    const isFailed = isPressed && press.isFailed;
-    const text = isFailed
-      ? 'Try again'
-      : isPressed && isBusy
-        ? verb === 'Save…'
-          ? 'Saving…'
-          : `${verb.replace(/…$/u, '')}…`
-        : verb;
-    return (
-      <Button
-        key={verb}
-        variant={layout === 'icon' ? 'ghost' : 'band'}
-        size={layout === 'icon' ? 'icon' : 'default'}
-        disabled={isBusy}
-        aria-busy={isPressed && isBusy}
-        title={text}
-        className={isFailed ? (layout === 'icon' ? 'text-err-ink' : 'bg-warn-surface') : undefined}
-        onClick={() => run(verb)}
-      >
-        <span className="flex items-center gap-(--layout-gap)">
-          {isFailed ? <CircleXIcon /> : verbIcon(verb)}
-          <span className="sr-only">{text}</span>
-        </span>
-      </Button>
-    );
-  });
-  const notice = (
-    <>
-      <span role="status" className="sr-only">
-        {status}
-      </span>
-      {error ? (
-        <div
-          role="alert"
-          className="absolute inset-x-4 top-3 z-20 mx-auto max-w-lg border border-dialog-edge bg-warn-surface px-(--layout-md) py-(--layout-sm) text-center face-app type-media-badge text-answer-foreground shadow-float"
-        >
-          {error}
-        </div>
-      ) : null}
-    </>
-  );
-  return { cells: <>{cells}</>, notice };
-}
-
 /**
  * What a recording's row says when it has NO words — the app's spelling of the
  * gateway's `transcription_status`.
@@ -399,19 +220,6 @@ const RecordingTimelineContext = createContext<RecordingTimeline>({
   playFromRef: null,
   onPosition: () => undefined,
 });
-
-/**
- * `mm:ss`, or `h:mm:ss` once a recording passes the hour — a meeting is measured
- * in hours, and `72:14` is not a time anybody reads.
- */
-export function clockTime(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds <= 0) return '0:00';
-  const whole = Math.floor(seconds);
-  const secs = String(whole % 60).padStart(2, '0');
-  const mins = Math.floor(whole / 60) % 60;
-  const hours = Math.floor(whole / 3600);
-  return hours > 0 ? `${hours}:${String(mins).padStart(2, '0')}:${secs}` : `${mins}:${secs}`;
-}
 
 const WAVE_BOX = 40;
 const WAVE_PITCH = 3;
@@ -889,29 +697,4 @@ export function MediaGrid({ summary, children }: { summary?: string; children: R
  *  reserved before its bytes land for exactly the same reason the plate is. */
 export function MediaTile({ children }: { children: ReactNode }) {
   return <div className={mediaTileFrameClass}>{children}</div>;
-}
-
-/**
- * `3 images · 1.2MB` — what a gallery is, said once under it.
- *
- * The weight is claimed only when every picture reported one: a partial total
- * is a wrong number, not a smaller one.
- */
-export function mediaSummary(pictures: { size?: number }[]): string {
-  const things = `${pictures.length} ${pictures.length === 1 ? 'image' : 'images'}`;
-  const total = pictures.every((picture) => typeof picture.size === 'number')
-    ? attachmentBytes(pictures.reduce((sum, picture) => sum + (picture.size ?? 0), 0))
-    : '';
-  return total ? `${things} · ${total}` : things;
-}
-
-/** `PNG · 287KB` — the right half of a plate's caption, spelled the same way
- *  for a picture the human sent and one the model produced. */
-export function mediaMeta(item: { filename?: string; media_type?: string; size?: number; duration?: number }): string {
-  const duration = item.duration;
-  return [
-    item.media_type === 'audio/mp4' ? 'M4A' : artifactMedia(item),
-    attachmentBytes(item.size),
-    duration !== undefined && Number.isFinite(duration) && duration > 0 ? clockTime(duration) : '',
-  ].filter(Boolean).join(' · ');
 }

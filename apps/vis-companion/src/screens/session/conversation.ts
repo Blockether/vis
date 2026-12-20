@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useSessionExport } from '../../components/SessionExportMenu';
+import { useSessionExport } from '../../components/use-session-export';
 import { draftMessageKey, sessionTitle } from '../../lib/draft-messages';
 import { sessionIsArchived } from '../../lib/fleet';
 import type { GatewayClient } from '../../lib/gateway';

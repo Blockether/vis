@@ -1,14 +1,14 @@
 import { keyed } from '../lib/keyed';
 import { useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
-import { agentStep, LEADER_STEP, PathStep, type AgentStep } from '../components/AgentCrumb';
-import { agentsByTurn, storedLeaderLane, TurnAgents } from '../components/AgentTeam';
+import { agentStep, LEADER_STEP } from '../components/agent-path';
+import { PathStep, type AgentStep } from '../components/AgentCrumb';
+import { agentsByTurn, storedLeaderLane } from '../components/agent-team';
+import { TurnAgents } from '../components/AgentTeam';
 import { SessionStatsPanel } from '../components/SessionList';
 import { TRANSCRIPT_SCROLLER_CLASS } from '../components/transcript-layout';
-import {
-  StoredTurnRow,
-  transcriptColumnClass,
-} from '../components/TranscriptRows';
+import { StoredTurnRow } from '../components/TranscriptRows';
+import { transcriptColumnClass } from '../components/transcript-column';
 import { SyntaxCodeBlock } from '../components/ChatContent';
 import { ChevronIcon } from '../components/icons';
 import { Button } from '@/components/ui/button';

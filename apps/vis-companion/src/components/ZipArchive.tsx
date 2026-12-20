@@ -14,49 +14,20 @@ import {
   readZipEntries,
   type ZipEntry,
 } from '../lib/zip';
-import { DataTable, parseCsv } from './DataTable';
+import { DataTable } from './DataTable';
+import { parseCsv } from './table-data';
 import { ChevronIcon } from './icons';
 import { MediaShareButton } from './Media';
 import { TextBody } from './TextArtifact';
 import { CollapsibleContent } from '@/components/ui/collapsible';
 import { Item } from '@/components/ui/item';
 import { Text } from '@/components/ui/text';
+import { zipEntryMediaType } from './zip-media';
 
-const TEXT_EXTENSIONS = new Set([
-  'txt', 'md', 'markdown', 'csv', 'tsv', 'json', 'jsonl', 'ndjson', 'log', 'xml', 'html', 'htm',
-  'css', 'js', 'mjs', 'ts', 'tsx', 'jsx', 'py', 'clj', 'cljs', 'cljc', 'edn', 'yml', 'yaml',
-  'toml', 'ini', 'sh', 'sql', 'rs', 'java', 'go', 'rb', 'c', 'h', 'cpp', 'svg',
-]);
-const IMAGE_MEDIA: Record<string, string> = {
-  png: 'image/png',
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  gif: 'image/gif',
-  webp: 'image/webp',
-  avif: 'image/avif',
-};
 const TEXT_PREVIEW_BYTES = 200_000;
 
 /** The preview starts under the file name: the row gutter, the chevron and its gap. */
 const PREVIEW_EDGE = 'pb-(--layout-md) pl-(--layout-nested) pr-(--layout-gutter)';
-
-function extensionOf(name: string): string {
-  const base = name.split('/').pop() ?? '';
-  const dot = base.lastIndexOf('.');
-  return dot > 0 ? base.slice(dot + 1).toLowerCase() : '';
-}
-
-/** The media type of an entry, from its extension. */
-export function zipEntryMediaType(name: string): string {
-  const extension = extensionOf(name);
-  if (IMAGE_MEDIA[extension]) return IMAGE_MEDIA[extension];
-  if (extension === 'zip') return 'application/zip';
-  if (extension === 'md' || extension === 'markdown') return 'text/markdown';
-  if (extension === 'csv') return 'text/csv';
-  if (extension === 'tsv') return 'text/tab-separated-values';
-  if (TEXT_EXTENSIONS.has(extension)) return 'text/plain';
-  return 'application/octet-stream';
-}
 
 /** The `vis-table` block that `DataTable` reads: five header lines, then the CSV. */
 function tableBlock(entry: ZipEntry, media: string, csv: string): string {

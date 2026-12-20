@@ -5,7 +5,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
 import { mediaFrameClass } from '../lib/media-frame';
-import { MediaPlate, MediaRecording, RecordingPlayer, clipTeaserSrc, mediaMeta, mediaSummary } from './Media';
+import { MediaPlate, MediaRecording, RecordingPlayer } from './Media';
+import { clipTeaserSrc, mediaMeta, mediaSummary } from './media-info';
 
 /** The frame element of a rendered plate/tile, class list and all. */
 const frame = (html: string) => /<div class="([^"]*)"/u.exec(html)?.[1] ?? '';

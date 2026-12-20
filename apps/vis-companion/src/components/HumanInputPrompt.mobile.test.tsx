@@ -9,7 +9,7 @@ import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Capacitor } from '@capacitor/core';
 import { HumanInputPrompt, HumanInputSheet } from './HumanInputPrompt';
-import { HUMAN_INPUT_REQUESTS } from '../dev/humanInputVariants';
+import { HUMAN_INPUT_REQUESTS } from '../dev/human-input-requests';
 import {
   initialHumanInputValues,
   type HumanInputRequest,

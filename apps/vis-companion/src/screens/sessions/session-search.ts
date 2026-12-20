@@ -1,6 +1,6 @@
 import { searchTerms } from '../../lib/search-highlight';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { draftSearchText } from '../../components/SessionList';
+import { draftSearchText } from '../../components/session-labels';
 import { searchSelection, useOpenSessionHits } from '../../components/use-open-session-hits';
 import { useSessionSearchScope } from './SessionSearchScopes';
 import type { SessionMatch, SessionMatchHit, GatewayClient } from '../../lib/gateway';

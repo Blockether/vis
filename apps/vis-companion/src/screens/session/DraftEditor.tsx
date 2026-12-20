@@ -1,7 +1,7 @@
 import { ButtonBase } from '@/components/ui/button';
 import { startTransition } from 'react';
 import { ComposerEditor } from '../../components/ComposerEditor';
-import { composerSuggestionListId } from '../../components/ComposerSuggestions';
+import { composerSuggestionListId } from '../../components/composer-suggestions';
 import { detachLostReferences } from '../../lib/composer-images';
 import { isLayerUp } from '../../lib/edge-back';
 import { isSubmitEnter, keepKeyboard } from '../../lib/keyboard';

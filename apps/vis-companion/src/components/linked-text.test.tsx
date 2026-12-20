@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
-import { fileUrlLink, linkedText, WebLink } from './linked-text';
+import { FileUrlLink, LinkedText, WebLink } from './linked-text';
 
 afterEach(cleanup);
 
 it('keeps a bare GitHub URL in plain text whole, with the GitHub mark', () => {
-  render(<p>{linkedText('See https://github.com/blockether/vis/pull/412 now', null)}</p>);
+  render(<p><LinkedText text={'See https://github.com/blockether/vis/pull/412 now'} openPath={null} /></p>);
   const link = screen.getByRole('link', { name: 'https://github.com/blockether/vis/pull/412' });
   expect(link.querySelector('svg')).not.toBeNull();
 });
@@ -32,7 +32,7 @@ it('keeps a label that the writer chose, and other sites as they are', () => {
 });
 
 it('shows a link to a folder with a folder mark, and a home path as ~', () => {
-  render(<p>{fileUrlLink('/Users/ana/vis/look/', 'look', () => {})}</p>);
+  render(<p><FileUrlLink path="/Users/ana/vis/look/" label="look" openPath={() => {}} /></p>);
   const link = screen.getByRole('button', { name: 'look' }).closest('label')!;
   expect(link.querySelector('svg.lucide-folder')).not.toBeNull();
   expect(link.getAttribute('title')).toBe('~/vis/look/');

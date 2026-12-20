@@ -1,4 +1,4 @@
-import { type ComponentType, lazy, type ReactNode, Suspense, useState } from 'react';
+import { type ComponentType, createElement, lazy, type ReactNode, Suspense, useState } from 'react';
 
 import { warm } from './warm';
 
@@ -35,11 +35,11 @@ export function splitScreen<P extends object>(
   function Screen(props: P) {
     // Chosen once for each mount: a new element type later would mount the screen again.
     const [Loaded] = useState(() => loaded);
-    if (Loaded) return <Loaded {...props} />;
-    return (
-      <Suspense fallback={typeof fallback === 'function' ? fallback(props) : fallback}>
-        <Lazy {...props} />
-      </Suspense>
+    if (Loaded) return createElement(Loaded, props);
+    return createElement(
+      Suspense,
+      { fallback: typeof fallback === 'function' ? fallback(props) : fallback },
+      createElement(Lazy, props),
     );
   }
   return { Screen, warm: () => warm(read()) };

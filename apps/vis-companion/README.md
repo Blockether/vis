@@ -61,7 +61,13 @@ Add a new control the shadcn/ui way (`components.json`):
 - Use the color names of `src/index.css`. They come from the themes, so each
   theme paints the control. Do not write a hex color. Corners are square.
 - Put a hook, a context or a `cva` result in a `.ts` file next to the component,
-  so that Fast Refresh keeps working (`scripts/refresh-lint.mjs`).
+  so that Fast Refresh can update the view without losing local state.
+
+`npm run lint` checks TSX exports with the TypeScript parser. Export components,
+types and stable literal constants from these modules. Import values from their
+owner instead of re-exporting them through a component file. A changed literal
+can still make Vite reload an importer. Run `node scripts/refresh-lint.mjs`
+to check just these boundaries.
 
 ## Testing
 

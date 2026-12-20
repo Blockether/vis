@@ -10,7 +10,6 @@ import {
   type MouseEvent,
   type ReactNode,
 } from 'react';
-
 import { Alert } from '@/components/ui/alert';
 import { CollapsibleContent } from '@/components/ui/collapsible';
 import { Button } from '@/components/ui/button';
@@ -18,15 +17,8 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { ItemConfirm } from '@/components/ui/item';
 import { LIST_EDGE } from '@/components/ui/text';
 import { SessionHealth } from './SessionHealth';
-import {
-  EditableNameField,
-  HeaderActions,
-  HeaderTitle,
-  LIST_EDGE_END,
-  RowDisclosure,
-  SectionHeader,
-  sessionStatusTone,
-} from './SessionNavigator';
+import { EditableNameField, HeaderActions, HeaderTitle, RowDisclosure, SectionHeader } from './SessionNavigator';
+import { LIST_EDGE_END, sessionStatusTone } from './navigator-style';
 import { SwipeActions, type SwipeAction } from './SwipeActions';
 import {
   ArchiveIcon,
@@ -972,10 +964,6 @@ export function NavigatorSkeleton() {
   );
 }
 
-export function shortId(id: string): string {
-  return id.split('-')[0]?.slice(0, 8) || id.slice(0, 8);
-}
-
 function statusLabel(session: Session, stopped: boolean, hasUnsent: boolean, unread: number, isPutAway: boolean): string {
   // The DEMAND outranks liveness: a parked run is still live, and "LIVE" is
   // exactly what made the row look like it was getting on with it.
@@ -998,13 +986,6 @@ function statusLabel(session: Session, stopped: boolean, hasUnsent: boolean, unr
   // news about the session; this is news about you, and it waits its turn.
   if (hasUnsent) return 'DIRTY';
   return 'IDLE';
-}
-
-export function draftSearchText(draft: DraftMessage | undefined): string {
-  if (!draft) return '';
-  return [draft.text, ...draft.attachments.map((attachment) => attachment.filename)]
-    .join(' ')
-    .toLowerCase();
 }
 
 function dateMillis(value?: string): number {

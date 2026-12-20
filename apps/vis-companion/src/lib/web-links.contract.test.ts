@@ -4,7 +4,7 @@ import { createElement } from 'react';
 import { afterEach, expect, it } from 'vitest';
 
 import fixture from '../../../../contract/fixtures/web-link-labels.json';
-import { linkedText } from '../components/linked-text';
+import { LinkedText } from '../components/linked-text';
 import { longUrlLabel } from './web-links';
 
 afterEach(cleanup);
@@ -16,7 +16,7 @@ it.each(fixture.cases)('$name', ({ url, shown }) => {
 it.each(fixture.cases.filter((c) => c.url.startsWith('http')))(
   'a bare link shows its label and keeps its target: $name',
   ({ url, shown }) => {
-    render(createElement('p', null, linkedText(`See ${url} now`, null)));
+    render(createElement('p', null, createElement(LinkedText, { text: `See ${url} now`, openPath: null })));
     const link = screen.getByRole('link', { name: shown ?? url });
     expect(link).toHaveAttribute('href', url);
     if (shown) expect(link).toHaveAttribute('title', url);

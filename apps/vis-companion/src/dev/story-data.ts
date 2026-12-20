@@ -50,8 +50,8 @@ import type {
   TranscriptIteration,
   TranscriptTurn,
 } from '../lib/types';
-import type { GwHealth } from '../components/Machines';
-import type { ProviderAuth } from '../components/ProviderAuth';
+import type { GwHealth } from '../components/fleet-health';
+import type { ProviderAuth } from '../components/provider-auth';
 
 /**
  * The fleet every story shares. Three machines, because two never show that the

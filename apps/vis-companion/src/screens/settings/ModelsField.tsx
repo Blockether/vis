@@ -6,7 +6,7 @@ import { AgentIcon, ChevronIcon, SubagentsIcon } from '@/components/icons';
 import { CollapsibleContent } from '@/components/ui/collapsible';
 import { Item } from '@/components/ui/item';
 import { Text } from '@/components/ui/text';
-import { isProviderAuthed, useProviderFleet } from '../../components/ProviderAuth';
+import { isProviderAuthed, useProviderFleet } from '../../components/provider-auth';
 import type { GatewayClient } from '../../lib/gateway';
 import {
   availableChoices,
@@ -22,7 +22,8 @@ import { ProviderRouterDialog } from '../RouterScreen';
 import { profiles } from './priority-profiles';
 import { ModelPriorityEditor } from './ModelPriorityEditor';
 import { SettingsDisclosure } from './SettingsSection';
-import { SettingMachine, SettingTag } from './SettingField';
+import { SettingMachine } from './setting-context';
+import { SettingTag } from './SettingField';
 
 /** The presets every gateway offers, from `contract/engine/model-presets.json`. */
 const PRESETS: ModelPresets = presetsJson;

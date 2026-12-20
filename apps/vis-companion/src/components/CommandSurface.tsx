@@ -9,7 +9,7 @@ import {
   type CSSProperties,
 } from 'react';
 
-import { useCommandRegistry, useCommands, type CommandRegistry } from '../lib/commands';
+import { useCommandRegistry, useCommands, type CommandRegistry } from '../lib/command-registry';
 import {
   KEYMAP_GROUPS,
   KEYMAP_VERBS,

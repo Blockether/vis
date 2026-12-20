@@ -2,7 +2,8 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { ArtifactsSheet, previewBlocks, previewLines } from './ArtifactsSheet';
+import { ArtifactsSheet } from './ArtifactsSheet';
+import { previewBlocks, previewLines } from './artifact-preview';
 import type { GatewayClient } from '../lib/gateway';
 import type { SessionArtifact } from '../lib/artifacts';
 import { PreviewSession } from '../lib/visualization-prompt';

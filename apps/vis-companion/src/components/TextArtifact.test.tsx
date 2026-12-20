@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { clampArtifactText, readArtifactText, TEXT_ARTIFACT_LIMIT, TextBody } from './TextArtifact';
+import { clampArtifactText, readArtifactText, TEXT_ARTIFACT_LIMIT } from './text-reader';
+import { TextBody } from './TextArtifact';
 
 const html = (node: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(node);
 

@@ -5,7 +5,7 @@ import { commentLines, fileCommentsPrompt } from '../lib/file-comments';
 import type { FileWindow } from '../lib/types';
 import { FileLines, type LineComments } from './FileView';
 import type { DocumentChrome } from './MarkdownArtifact';
-import { readArtifactText } from './TextArtifact';
+import { readArtifactText } from './text-reader';
 import { Button } from '@/components/ui/button';
 import { Text } from '@/components/ui/text';
 

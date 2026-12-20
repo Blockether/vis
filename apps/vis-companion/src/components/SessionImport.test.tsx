@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { SessionImport } from './SessionImport';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -7,7 +8,7 @@ import { GatewayClient, GatewayError } from '../lib/gateway';
 import type { Session } from '../lib/types';
 import { useNotices } from '../lib/use-notices';
 import { NoticeToast } from './NoticeToast';
-import { useSessionImport } from './SessionImport';
+import { useSessionImport } from './use-session-import';
 
 const target = { root: '/Users/dev/shop', groupId: 'group-1' };
 const snapshot = new File([new Uint8Array([86, 73, 83, 83, 78, 65, 80])], 'shop.vissnap');
@@ -21,7 +22,7 @@ function Screen({ client, onImported }: { client: GatewayClient; onImported: (se
       <button type="button" onClick={() => sessionImport.open(client, target, onImported)}>
         Import
       </button>
-      {sessionImport.input}
+      <SessionImport {...sessionImport.input} />
       <NoticeToast notices={notices} />
     </>
   );

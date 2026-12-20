@@ -1,10 +1,10 @@
 import { useEffect, useEffectEvent, useRef } from 'react';
-import { agentPath } from '../../components/AgentCrumb';
-import { waitLine } from '../../components/AgentTeam';
+import { agentPath } from '../../components/agent-path';
+import { waitLine } from '../../components/agent-team';
 import type { SessionHeaderCommands, SessionHeaderModel } from '../../components/SessionHeader';
 import { agentHop, arrowsTaken } from '../../components/agent-navigation';
 import type { AnchorBox } from '../../lib/anchored-menu';
-import { useCommands } from '../../lib/commands';
+import { useCommands } from '../../lib/command-registry';
 import { isFavorite } from '../../lib/favorites';
 import type { TranscriptSearchTarget } from '../../lib/gateway';
 import type { SessionParts } from './model';

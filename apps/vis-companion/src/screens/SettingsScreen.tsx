@@ -42,7 +42,8 @@ import { loadFont } from '../lib/fonts';
 import { appearanceMatches } from '../lib/appearance';
 import { Switch } from '@/components/ui/switch';
 import { Text } from '@/components/ui/text';
-import { AddMachine, MachineIdentity, MachineRows, useFleetHealth } from '../components/Machines';
+import { AddMachine, MachineIdentity, MachineRows } from '../components/Machines';
+import { useFleetHealth } from '../components/fleet-health';
 import { ThisComputer } from '../components/ThisComputer';
 import {
   ENGINE_VERBS,
@@ -52,9 +53,10 @@ import {
 } from '../lib/local-engine';
 import { DiagnosticsPanel } from './settings/DiagnosticsPanel';
 import { machineSections } from './settings/machine-sections';
-import { MachineSettings, searchMachine, type MachineSection } from './settings/MachineSettings';
+import { MachineSettings, type MachineSection } from './settings/MachineSettings';
+import { searchMachine } from './settings/machine-settings-model';
 import { machineLabel } from '../lib/fleet';
-import { SettingsBandsOpen } from './settings/SettingsLayout';
+import { SettingsBandsOpen } from './settings/settings-layout-context';
 import { SettingsPage } from './settings/settings-page';
 
 type Page = 'app:general' | 'app:diagnostics' | MachineSection;

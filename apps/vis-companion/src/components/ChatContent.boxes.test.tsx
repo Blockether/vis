@@ -3,7 +3,7 @@ import v8 from 'node:v8';
 import vm from 'node:vm';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { observeBox } from './ChatContent';
+import { observeBox } from './chat-content';
 
 v8.setFlagsFromString('--expose-gc');
 const collectGarbage = vm.runInNewContext('gc') as () => void;

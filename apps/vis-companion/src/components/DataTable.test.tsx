@@ -3,8 +3,8 @@ import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it } from 'vitest';
+import { DataTable } from './DataTable';
 import {
-  DataTable,
   clampPage,
   csvNumber,
   isNumericColumn,
@@ -16,7 +16,7 @@ import {
   sortRows,
   toCsv,
   type TableRow,
-} from './DataTable';
+} from './table-data';
 
 /** The block `attach` emits for a CSV artifact: five header lines, then the payload. */
 const fence = [

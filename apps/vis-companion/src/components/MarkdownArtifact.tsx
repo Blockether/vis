@@ -4,7 +4,7 @@ import { diffHeaderAnchors, diffHeaderPath } from '../lib/diff';
 import { useOpenPath } from '../lib/open-path';
 import { InlineButton } from './ui/button';
 import { Markdown } from './ChatContent';
-import { readArtifactText } from './TextArtifact';
+import { readArtifactText } from './text-reader';
 import { Text } from '@/components/ui/text';
 
 export type DocumentChrome = (parts: {

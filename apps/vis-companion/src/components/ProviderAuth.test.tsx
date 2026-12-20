@@ -21,17 +21,19 @@ import { GatewayClient } from '../lib/gateway';
 import {
   AddProviderButton,
   AddProviderPicker,
-  isProviderAuthed,
   ProviderNotice,
   ProviderLimitMeters,
   ProviderRows,
+} from './ProviderAuth';
+import {
+  isProviderAuthed,
   providerLimitsLine,
   providerThinkingChoices,
   providerStatusMark,
   unscopedMessage,
   useProviderFleet,
   type ProviderAuth,
-} from './ProviderAuth';
+} from './provider-auth';
 import { CircleAlertIcon, CircleCheckIcon, CircleDashedIcon, CircleXIcon } from './icons';
 
 afterEach(cleanup);

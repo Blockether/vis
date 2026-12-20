@@ -4,7 +4,7 @@ import { useClock } from '../lib/clock';
 import type { BackgroundTask, GatewayClient } from '../lib/gateway';
 import type { LiveView } from '../lib/live-view';
 import type { SessionSubscriptionHub } from '../lib/subscriptions';
-import { useCommands } from '../lib/commands';
+import { useCommands } from '../lib/command-registry';
 import { chordLabel, KEYMAP_VERBS } from '../lib/keymap';
 import { DropdownMenuNote } from '@/components/ui/dropdown-menu';
 import { Button } from '@/components/ui/button';

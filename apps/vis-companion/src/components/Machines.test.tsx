@@ -4,7 +4,8 @@ import { useEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { GatewayConn } from '../lib/types';
-import { MachineRows, useFleetHealth } from './Machines';
+import { MachineRows } from './Machines';
+import { useFleetHealth } from './fleet-health';
 
 // Regression, user report ("why are we telling it's green if it's not — I closed
 // this laptop and the gateway is not accessible"): a machine row painted the LAST

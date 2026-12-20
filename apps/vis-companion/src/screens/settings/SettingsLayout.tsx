@@ -1,11 +1,11 @@
 import './settings.css';
 import { createPortal } from 'react-dom';
 import { SettingsPage } from './settings-page';
-import { Children, createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-
+import { Children, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { SettingsHeader } from './SettingsSection';
 import { CollapsibleContent } from '@/components/ui/collapsible';
 import { Text } from '@/components/ui/text';
+import { SettingsBandsOpen, SettingsNested } from './settings-layout-context';
 
 /** WHERE THE DIALOG'S TWO COLUMNS STAND SIDE BY SIDE: the same `sm:` the settings
  *  grid stacks at, so the fold and the layout it serves can never disagree. */
@@ -111,17 +111,6 @@ export function SettingsColumn({
     </section>
   );
 }
-
-/**
- * Whether settings bands without their own `defaultOpen` start open. Settings opens
- * with every band folded. A search opens them all, so a folded band cannot hide a match.
- */
-export const SettingsBandsOpen = createContext(false);
-/**
- * Whether a panel stands inside a section band. Such a panel is a subsection: it does not
- * fold, and its name is one heading level lower.
- */
-export const SettingsNested = createContext(false);
 /** One section band: every settings panel inside it is a subsection. */
 export function SettingsSection({
   title,

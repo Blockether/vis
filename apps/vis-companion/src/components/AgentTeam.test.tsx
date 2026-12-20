@@ -9,8 +9,8 @@ import { SessionEventsContext } from '../lib/session-events';
 import { SessionSubscriptionHub } from '../lib/subscriptions';
 import type { SseEvent, Subagent, TranscriptTurn } from '../lib/types';
 import { AgentDock } from './AgentDock';
+import { TurnAgents } from './AgentTeam';
 import {
-  TurnAgents,
   agentLabel,
   agentStatus,
   agentTime,
@@ -26,7 +26,7 @@ import {
   formatAgentTime,
   teamClockTime,
   useAgentTeam,
-} from './AgentTeam';
+} from './agent-team';
 
 const T0 = new Date(2026, 4, 3, 14, 3, 7).getTime();
 

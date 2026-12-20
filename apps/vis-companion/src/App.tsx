@@ -22,13 +22,8 @@ import { BrandLogo } from './components/BrandLogo';
 import { useBrand, VIS_NAME } from './lib/brand';
 import { appIconName } from './lib/view';
 import { CommandSurface } from './components/CommandSurface';
-import {
-  CommandProvider,
-  CommandRegistry,
-  CommandScope,
-  useCommands,
-  type CommandHandlers,
-} from './lib/commands';
+import { CommandProvider, CommandScope } from './lib/commands';
+import { CommandRegistry, useCommands, type CommandHandlers } from './lib/command-registry';
 import { SessionActive } from './lib/session-active';
 import { UsageBar } from './components/UsageBar';
 import {

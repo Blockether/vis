@@ -6,7 +6,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { HumanInputFieldRow, HumanInputSheet } from './HumanInputPrompt';
-import { HUMAN_INPUT_REQUESTS } from '../dev/humanInputVariants';
+import { HUMAN_INPUT_REQUESTS } from '../dev/human-input-requests';
 import fixture from '../lib/human-input.fixture.json';
 import canonical from '../../../../contract/fixtures/view.json';
 import {

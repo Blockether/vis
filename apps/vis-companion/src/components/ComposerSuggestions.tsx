@@ -1,28 +1,7 @@
 import { useLayoutEffect, useRef } from 'react';
-
-import type { FileSuggestion, SlashCommand } from '../lib/types';
 import { CommandChip } from './CommandChip';
 import { ItemOption } from '@/components/ui/item';
-
-type FileSuggestions = {
-  kind: 'files';
-  items: readonly FileSuggestion[];
-  selectedIndex: number;
-  onSelect: (file: FileSuggestion) => void;
-};
-
-type SlashSuggestions = {
-  kind: 'slashes';
-  items: readonly SlashCommand[];
-  selectedIndex: number;
-  onSelect: (command: SlashCommand) => void;
-};
-
-export type ComposerSuggestionsProps = FileSuggestions | SlashSuggestions;
-
-export function composerSuggestionListId(kind: ComposerSuggestionsProps['kind']): string {
-  return kind === 'files' ? 'file-mention-list' : 'slash-command-list';
-}
+import { type ComposerSuggestionsProps, composerSuggestionListId } from './composer-suggestions';
 
 // The list stands inside the composer card and joins its top edge: as wide as the card,
 // no gap, the card's top corners carried up to the list.

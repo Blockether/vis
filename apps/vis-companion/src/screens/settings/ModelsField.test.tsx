@@ -6,7 +6,8 @@ import { renderOpenBands } from '../../test-settings';
 import { GatewayClient } from '../../lib/gateway';
 import type { RouterProvider, SettingValue, SettingsResponse, SettingsTarget, Toggle } from '../../lib/types';
 import { DEFAULT_SPEECH_PREFS } from '../../lib/storage';
-import { MachineSettings, searchMachine } from './MachineSettings';
+import { MachineSettings } from './MachineSettings';
+import { searchMachine } from './machine-settings-model';
 import { ScopedSettingsDialog } from './ScopedSettingsDialog';
 import fixture from '../../../../../contract/fixtures/setting-models.json';
 

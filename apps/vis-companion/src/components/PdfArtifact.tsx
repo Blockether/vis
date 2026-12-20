@@ -6,7 +6,6 @@ import {
   useRef,
   useState,
 } from 'react';
-
 import { fetchArtifact } from '../lib/artifact-fetch';
 import { EDGE_ZONE_PX } from '../lib/edge-back';
 import { openPdf, type PdfPages, type PdfRangeSource, type RenderedPage } from '../lib/pdf-annotate';
@@ -16,15 +15,7 @@ import { useZoomPan, ZOOM_FRAME_CLASS, ZOOMED_CLASS } from '../lib/zoom-surface'
 import { Button } from '@/components/ui/button';
 import type { DocumentChrome } from './MarkdownArtifact';
 import { ChevronIcon, MinusIcon, PlusIcon } from './icons';
-
-/**
- * The density a page is rasterised at for a zoom. A zoomed page is drawn again more
- * sharply once the zoom stops, and only in two steps, so a pinch never re-renders it
- * frame by frame.
- */
-export function rasterScale(zoom: number): number {
-  return zoom > 1.5 ? 4 : 2;
-}
+import { rasterScale } from './pdf-raster';
 
 /** How long a zoom has to rest before the page is drawn again at its new density. */
 const SHARPEN_MS = 200;

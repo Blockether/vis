@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
-import { storedLeaderLane } from '../../components/AgentTeam';
+import { storedLeaderLane } from '../../components/agent-team';
 import { AssistantMessage, UserMessage, transcriptEnterClass } from '../../components/ChatContent';
 import { StoredTurnRow, TurnChunks } from '../../components/TranscriptRows';
 import type { SessionParts, SessionViewModel } from './model';

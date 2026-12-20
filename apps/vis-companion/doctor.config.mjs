@@ -35,7 +35,7 @@ export default {
       { files: ['src/components/AppNodes.tsx'], rules: ['react-doctor/effect-needs-cleanup'] },
       // These reads check for cancellation before they change state.
       {
-        files: ['src/components/ActivityPanel.tsx', 'src/components/LiveView.tsx', 'src/screens/sessions/SessionSearchScopes.tsx', 'src/screens/settings/ScopedSettingsDialog.tsx', 'src/screens/SessionScreen.tsx'],
+        files: ['src/components/ActivityPanel.tsx', 'src/components/LiveView.tsx', 'src/screens/settings/ScopedSettingsDialog.tsx', 'src/screens/SessionScreen.tsx'],
         rules: ['react-doctor/no-set-state-after-await-in-effect'],
       },
       // The send and save handlers catch request failures and show them in the UI.

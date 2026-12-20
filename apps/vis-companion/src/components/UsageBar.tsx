@@ -7,7 +7,7 @@ import type { GatewayClient } from '../lib/gateway';
 import type { ProviderLimitRow, RouterProvider } from '../lib/types';
 import { AlertIcon, AppIcon, ChevronIcon } from './icons';
 import { legacyQuotaValue } from './provider-limits';
-import { useProviderFleet } from './ProviderAuth';
+import { useProviderFleet } from './provider-auth';
 import { ButtonBase } from './ui/button';
 import { useDialogFocus } from './ui/use-dialog-focus';
 import { Popover, PopoverContent } from './ui/popover';

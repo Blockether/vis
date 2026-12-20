@@ -3,7 +3,7 @@ import { act, fireEvent, render } from '@testing-library/react';
 import { useRef } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { linkedText, WebLink } from './linked-text';
+import { LinkedText, WebLink } from './linked-text';
 import { OpenPathContext } from '../lib/open-path';
 import { OpenSessionContext, SessionLinksContext } from '../lib/open-session';
 import { ComposerEditor, type ComposerEditorElement } from './ComposerEditor';
@@ -568,7 +568,7 @@ describe('ComposerEditor', () => {
       type === 'text/html' ? `<a href="${url}">A &amp; B</a>` : url } });
     expect(editor.querySelector('a')?.textContent).toBe('A & B');
     expect(editor.value).toBe(`${url} `);
-    const view = render(<p>{linkedText(url, null)}<WebLink href={url} label="My label" /></p>);
+    const view = render(<p><LinkedText text={url} openPath={null} /><WebLink href={url} label="My label" /></p>);
     expect(view.container.textContent).toBe('A & BMy label');
     expect(view.container.querySelector('a')?.getAttribute('href')).toBe(url);
   });

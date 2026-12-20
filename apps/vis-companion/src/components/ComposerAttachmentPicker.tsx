@@ -1,7 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { useRef, useState, type ChangeEvent } from 'react';
 
-import { useCommands } from '../lib/commands';
+import { useCommands } from '../lib/command-registry';
 import { keepKeyboard } from '../lib/keyboard';
 import { CameraIcon, ClipIcon, ImageIcon, MicIcon, PlusIcon, RecordScreenIcon, RecordVideoIcon } from './icons';
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu';

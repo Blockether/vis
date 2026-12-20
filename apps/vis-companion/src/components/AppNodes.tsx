@@ -47,7 +47,6 @@ import type { ViewAnchor } from '../lib/view';
 import {
   ChevronIcon,
   DiffChangeIcon,
-  COMMAND_ICONS,
   RefreshIcon,
   ReviewFileIcon,
   RenameArrowIcon,
@@ -61,7 +60,9 @@ import {
   UnifiedDiffIcon,
   WrapIcon,
 } from './icons';
-import { DiffSearch, useDiffSearch } from './AppDiffSearch';
+import { COMMAND_ICONS } from './command-icons';
+import { DiffSearch } from './AppDiffSearch';
+import { useDiffSearch } from './diff-search';
 import { ImageNodeView } from './AppImage';
 import { MediaNodeView } from './AppMedia';
 import { ariaShortcut } from '../lib/app-shortcuts';

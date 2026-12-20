@@ -2,7 +2,7 @@ import { memo, useEffect, useState } from 'react';
 
 import { parseDiff, diffSourceLabel, type DiffEnvelope } from '../lib/diff';
 import { PlainText, type DocumentChrome } from './MarkdownArtifact';
-import { readArtifactText } from './TextArtifact';
+import { readArtifactText } from './text-reader';
 
 /** A stored patch snapshot, read only. A review with threads is an app attachment. */
 export const DiffArtifact = memo(function DiffArtifact({

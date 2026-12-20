@@ -1,8 +1,9 @@
 import { useId, useState } from 'react';
 import { useClock } from '../lib/clock';
-import { useCommands } from '../lib/commands';
+import { useCommands } from '../lib/command-registry';
 import type { Subagent, TeamClock } from '../lib/types';
-import { TeamLine, TurnAgents, currentTurn, dockTeams, hasTimeline, longestClock, type TeamProps } from './AgentTeam';
+import { TeamLine, TurnAgents, type TeamProps } from './AgentTeam';
+import { currentTurn, dockTeams, hasTimeline, longestClock } from './agent-team';
 import { ChevronIcon, MARK_NUDGE, TimelineIcon } from './icons';
 import { Button } from '@/components/ui/button';
 import { CollapsibleContent } from '@/components/ui/collapsible';

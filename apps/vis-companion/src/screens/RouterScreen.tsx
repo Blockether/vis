@@ -14,15 +14,14 @@ import { Text } from '@/components/ui/text';
 import { CheckIcon, FastIcon, ModalityIcon, ReasoningIcon, ThinkingIcon, VerbosityIcon } from '../components/icons';
 import { ProviderMark } from '../components/ProviderMark';
 import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
+import { ProviderLimitMeters, ProviderSummary } from '../components/ProviderAuth';
 import {
-  ProviderLimitMeters,
-  ProviderSummary,
   defaultFirstProviders,
   isProviderAuthed,
   providerAuthState,
   providerStatusLine,
   useProviderFleet,
-} from '../components/ProviderAuth';
+} from '../components/provider-auth';
 import { providerQuotaMark } from '../components/provider-limits';
 import { useClock } from '../lib/clock';
 import { formatPin, pinText, pinnableAccounts } from '../lib/provider-accounts';

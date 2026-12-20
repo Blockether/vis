@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { createRoot } from 'react-dom/client';
 import {
   buildHeatmap,
   PERF_BUILD,
@@ -14,6 +13,7 @@ import {
 import { DotIcon, MinusIcon } from './icons';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import { formatBytes } from './byte-size';
 
 const REFRESH_MS = 2_000;
 /** Samples kept for the trend lines: three minutes at the default refresh. */
@@ -30,14 +30,6 @@ interface Baseline {
   nodes: number;
   listeners: number;
   groups: Map<string, number>;
-}
-
-/** `1.2 MB`, `640 KB`, `12 B`. */
-export function formatBytes(bytes: number): string {
-  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
-  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${bytes} B`;
 }
 
 function groupKey(group: ListenerGroupReport): string {
@@ -260,20 +252,6 @@ export function PerfOverlay({
       ) : null}
     </section>
   );
-}
-
-/**
- * Mount the overlay in its own root, outside the app's tree and layout. Its dot sits just
- * after the VIS wordmark, or at the middle of the right edge while the app bar is away.
- */
-export function mountPerfOverlay(): void {
-  if (document.getElementById('vis-perf')) return;
-  const host = document.createElement('div');
-  host.id = 'vis-perf';
-  host.className =
-    'pointer-events-none fixed inset-0 z-[2147483000] flex items-center justify-end pb-(--layout-safe-bottom-plus-sm) pl-(--layout-safe-left-plus-sm) pr-(--layout-safe-right-plus-sm) pt-(--layout-safe-top-plus-sm)';
-  document.body.append(host);
-  createRoot(host).render(<PerfOverlay />);
 }
 
 function MemoryHeading({

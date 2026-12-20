@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { clientAuthFlow, watchAuth } from './oauth';
 import type { SignInFlow } from './types';
 import { act, cleanup, renderHook } from '@testing-library/react';
-import { useProviderAuth } from '../components/ProviderAuth';
+import { useProviderAuth } from '../components/provider-auth';
 import type { GatewayClient } from './gateway';
 import type { RouterProvider } from './types';
 const host = vi.hoisted(() => ({

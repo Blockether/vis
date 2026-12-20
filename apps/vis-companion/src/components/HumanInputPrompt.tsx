@@ -19,7 +19,7 @@ import { ItemGroup, ItemChoice } from '@/components/ui/item';
 import { Select } from '@/components/ui/select';
 import { RadioGroup } from '@/components/ui/radio-group';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { COMMAND_ICONS } from './icons';
+import { COMMAND_ICONS } from './command-icons';
 import { Clipboard } from '@capacitor/clipboard';
 import { Capacitor } from '@capacitor/core';
 import { Markdown } from './ChatContent';

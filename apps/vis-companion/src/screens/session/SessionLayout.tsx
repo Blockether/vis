@@ -1,8 +1,9 @@
+import { ExportChoices } from '../../components/SessionExportMenu';
 import type { ReactNode } from 'react';
-import { ActivityHistoryContext } from '../../components/ActivityPanel';
-import { AppRevealContext, SessionAppViewsContext, SessionAppsReadContext } from '../../components/AppAttachment';
+import { ActivityHistoryContext } from '../../components/activity-parts';
+import { AppRevealContext, SessionAppViewsContext, SessionAppsReadContext } from '../../components/app-view';
 import { BackgroundTasks } from '../../components/BackgroundTasks';
-import { ProviderSettingsContext } from '../../components/ChatContent';
+import { ProviderSettingsContext } from '../../components/chat-content';
 import { FilePanel } from '../../components/FilePanel';
 import { FilePreview } from '../../components/FilePreview';
 import { HumanInputPrompt } from '../../components/HumanInputPrompt';
@@ -170,7 +171,7 @@ function SessionTopBar({ model }: { model: SessionViewModel }) {
        is answered. Its overlay stands in THIS pane, so a waiting question
        never covers the desk beside it — the TUI shows the same form. */}
       <HumanInputPrompt client={client} subscriptions={subscriptions} sid={sid} withSessionOpen />
-      {sessionExport.menu}
+      {sessionExport.menu && <ExportChoices {...sessionExport.menu} />}
       {settingsOpen && (
         <ScopedSettingsScreen
           client={client}

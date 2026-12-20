@@ -10,16 +10,16 @@ import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Text } from '@/components/ui/text';
-import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { SettingsBandsOpen } from './SettingsLayout';
+import { useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { SettingsBandsOpen } from './settings-layout-context';
 import { ChevronIcon, PlusIcon, ProjectsIcon, TrashIcon } from '../../components/icons';
 import { ProjectFolderSheet } from '../../components/ProjectFolderSheet';
 import { PANEL_SIZES } from '@/components/ui/menu-sizes';
 import { FRAMED_ROOM, framedPosition, roomBelow, type MenuPosition } from '../../lib/anchored-menu';
-import type { GatewayClient } from '../../lib/gateway';
 import type { SettingValue, Toggle } from '../../lib/types';
 import configSchema from '../../../../../contract/schema/config.json';
 import runtimePackageSchema from '../../../../../contract/schema/runtime-package.json';
+import { SettingMachine, SettingState } from './setting-context';
 
 // The access legend spans the editor and aligns with its add controls.
 const ACCESS_DISCLOSURE_CLASS =
@@ -57,17 +57,6 @@ function numericSchema(pointer?: string): NumericSchema {
   }
   return node && typeof node === 'object' && pointer ? (node as NumericSchema) : {};
 }
-
-/** The editors whose own legend shows the setting's label and description, so the row adds none. */
-export const ownsLegend = (setting: Toggle) =>
-  setting.editor === 'list' || setting.editor === 'tools' || setting.editor === 'paths'
-  || setting.editor === 'filesystem' || setting.editor === 'network';
-
-/** The machine whose settings these are, so a folder field can browse its disk. */
-export const SettingMachine = createContext<{ client: GatewayClient; label: string } | null>(null);
-
-/** The state that a row shows beside its label, with the reason as the tooltip. */
-export const SettingState = createContext<{ word: 'locked' | 'inherited'; reason: string } | null>(null);
 
 /** `(locked)` or `(inherited)` beside a row label. One word replaces a sentence under the row (user). */
 export function SettingTag() {

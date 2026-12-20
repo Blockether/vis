@@ -3,7 +3,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, expect, it, vi } from 'vitest';
 import { GatewayClient } from '../lib/gateway';
 import type { GatewayConn, ProviderResetOutcome, RouterProvider } from '../lib/types';
-import { ProviderRows, useProviderAuth, useProviderFleet } from './ProviderAuth';
+import { ProviderRows } from './ProviderAuth';
+import { useProviderAuth, useProviderFleet } from './provider-auth';
 import { ProviderLimitReset } from './ProviderLimitReset';
 
 afterEach(() => {

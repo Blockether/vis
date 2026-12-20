@@ -9,29 +9,15 @@ import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsi
 import { Toggle } from '@/components/ui/toggle';
 import { ResizeEdge } from './ResizeEdge';
 import { clampWidth, useChosenWidth } from '../lib/chosen-width';
-import { LiveView, ToneMark, runSummary, runTone } from './LiveView';
+import { LiveView } from './LiveView';
+import { ToneMark } from './ViewTone';
+import { runSummary, runTone } from './run-summary';
 import type { GatewayClient } from '../lib/gateway';
 import type { LiveView as LiveViewModel } from '../lib/live-view';
-
-/**
- * The side panel width in CSS pixels, and the step of one arrow key. A new panel
- * takes `share` of the window between `fitMin` and `fitMax`, so a review toolbar fits on one row.
- */
-export const LIVE_PANEL_WIDTH = { min: 280, max: 1200, step: 16, share: 0.42, fitMin: 360, fitMax: 560 } as const;
+import { LIVE_PANEL_WIDTH, liveViewOwner, initialPanelWidth } from './panel-width';
 
 /** Only a width that the person chose is kept. The old key held every first width. */
 const WIDTH_KEY = 'vis.live-panel.chosen-width';
-
-/** The extension that owns `view`. A view without an owner stands under `session`. */
-export function liveViewOwner(view: LiveViewModel): string {
-  return view.extension ?? 'session';
-}
-
-/** The width of a panel that the person has not resized, for a window `windowWidth` wide. */
-export function initialPanelWidth(windowWidth: number): number {
-  const { share, fitMin, fitMax } = LIVE_PANEL_WIDTH;
-  return Math.round(Math.min(fitMax, Math.max(fitMin, windowWidth * share)));
-}
 
 /** Views as fold rows. A folded view shows only its title and state. */
 export function LiveViewList({

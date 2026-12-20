@@ -4,7 +4,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import fixture from '../../../../contract/fixtures/provider-accounts.json';
 import { GatewayClient, GatewayError } from '../lib/gateway';
 import type { AuthFlow, GatewayConn, RouterProvider } from '../lib/types';
-import { ProviderRows, useProviderAuth } from './ProviderAuth';
+import { ProviderRows } from './ProviderAuth';
+import { useProviderAuth } from './provider-auth';
 
 afterEach(() => {
   cleanup();

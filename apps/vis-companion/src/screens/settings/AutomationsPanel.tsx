@@ -2,7 +2,8 @@ import { lazy, Suspense, useContext, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { MinusIcon, PlusIcon } from '../../components/icons';
 import type { AutomationsClient, AutomationsForm } from '../AutomationsScreen';
-import { SettingsBandsOpen, SettingsPanel } from './SettingsLayout';
+import { SettingsBandsOpen } from './settings-layout-context';
+import { SettingsPanel } from './SettingsLayout';
 
 const AutomationsBoard = lazy(async () => ({
   default: (await import('../AutomationsScreen')).AutomationsBoard,

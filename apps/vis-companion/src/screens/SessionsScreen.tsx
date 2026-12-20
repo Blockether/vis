@@ -1,3 +1,5 @@
+import { ExportChoices } from '../components/SessionExportMenu';
+import { SessionImport } from '../components/SessionImport';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Alert } from '@/components/ui/alert';
@@ -763,8 +765,8 @@ export function SessionsScreen(props: Props) {
             place, one band height above the top, landed back on the glass under the app bar
             for the length of every stroke. */}
         {createPortal(<PullToSearchHint phase={pullPhase} ref={hintRef} />, overlayLayer().host)}
-        {sessionExport.menu}
-      {sessionImport.input}
+        {sessionExport.menu && <ExportChoices {...sessionExport.menu} />}
+        <SessionImport {...sessionImport.input} />
         {/* The export toast hangs in the overlay layer too, so it shows above the session
             search, whose rows have the same export action. */}
         {notices.page &&

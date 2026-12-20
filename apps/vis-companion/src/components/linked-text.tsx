@@ -56,17 +56,15 @@ export type OpenPath = (path: string, line?: number) => void;
  * the press shows that file in the preview of the app, not in a browser (#449). It is an
  * inline span, so `JustifiedProse` measures it as text. Without an opener it stays text.
  */
-export function fileUrlLink(
-  path: string,
-  label: ReactNode,
-  openPath: OpenPath | null,
-  key?: string | number,
-  line?: number,
-) {
-  if (!openPath) return <span key={key}>{label}</span>;
+export function FileUrlLink({ path, label, openPath, line }: {
+  path: string;
+  label: ReactNode;
+  openPath: OpenPath | null;
+  line?: number;
+}) {
+  if (!openPath) return <span>{label}</span>;
   return (
     <InlineButton
-      key={key}
       title={homeifyPath(path)}
       aria-label={typeof label === "string" ? label : undefined}
       // A file name moves to the next line whole. It breaks inside only when it is wider than a line.
@@ -153,10 +151,7 @@ export function WebLink({
  * rendered from the original URLs. A `file:///` URL opens
  * the file preview of the app instead (#449).
  */
-export function linkedText(
-  text: string,
-  openPath: OpenPath | null,
-): ReactNode[] {
+export function LinkedText({ text, openPath }: { text: string; openPath: OpenPath | null }) {
   const occurrences = new Map<string, number>();
   return messageLinkParts(text).map((part) => {
     if (typeof part === "string") return part;
@@ -169,7 +164,7 @@ export function linkedText(
     if (/^file:/i.test(part.url)) {
       const location = fileLocation(part.url);
       return location
-        ? fileUrlLink(location.path, part.url, openPath, key, location.line)
+        ? <FileUrlLink key={key} path={location.path} label={part.url} openPath={openPath} line={location.line} />
         : part.url;
     }
     return <WebLink key={key} href={part.url} label={part.url} isShortened={false} />;

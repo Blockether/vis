@@ -42,7 +42,20 @@ change when the body of a function changes. The ledger has no role in lint.
 
 Keep the full scan in `npm run lint`. It fails on any reported finding,
 a partial scan or inconsistent counts. The React Doctor baseline and its
-update command are gone. Fast Refresh has its own check and inventory.
+update command are gone. Fast Refresh also runs without a baseline.
+
+## Fast Refresh audit
+
+The former list covered 144 exports in 39 TSX files. It held 109 helpers,
+14 hooks, 10 contexts, 9 data values and 2 re-exports. These are potential
+breaks in hot updates. A full reload depends on the import chain.
+The TypeScript check also caught the `CommandRegistry` class and a
+`ToneMark` re-export. The latter was a component. Its only consumer now
+imports it directly from `ViewTone`.
+
+To check an update in Chromium, advance the calendar one month. Edit
+the next-month button label in `Calendar.tsx`. The new label should
+appear without replacing the document or resetting the month.
 
 Size and complexity flagged 14 and 49 sites in the second pass. These
 counts overlap. Use them to find responsibilities that can move together.

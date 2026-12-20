@@ -42,7 +42,7 @@ import {
   TrashIcon,
   TrimIcon,
 } from './icons';
-import { useFileActions } from './Media';
+import { useFileActions } from './file-actions';
 import { ColorPicker } from '@/components/ui/color-picker';
 import { Button } from '@/components/ui/button';
 import { DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
@@ -50,7 +50,7 @@ import { COMPACT_MENU, PANEL_SIZES } from '@/components/ui/menu-sizes';
 import { CropFrame } from './CropFrame';
 import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
-import { useGalleryStep, type GalleryPicture } from '../lib/gallery';
+import { useGalleryStep, type GalleryPicture } from '../lib/gallery-state';
 import { useStickyOverlay } from '../lib/sticky-overlay';
 
 interface ExpandableImageProps {

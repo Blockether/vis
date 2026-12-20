@@ -5,7 +5,7 @@ import { ArtifactsSheet } from '../../components/ArtifactsSheet';
 import { BrandLogo } from '../../components/BrandLogo';
 import { NoticeToast } from '../../components/NoticeToast';
 import { SessionAppSlot } from '../../components/SessionAppSlot';
-import { transcriptColumnClass } from '../../components/TranscriptRows';
+import { transcriptColumnClass } from '../../components/transcript-column';
 import { WelcomeProjectPicker } from '../../components/WelcomeProjectPicker';
 import { TraceGrowthContext } from '../../components/trace-growth';
 import { TRANSCRIPT_SCROLLER_CLASS } from '../../components/transcript-layout';

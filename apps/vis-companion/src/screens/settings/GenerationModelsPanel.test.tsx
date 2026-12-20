@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { GenerationCatalog } from '../../lib/types';
-import { searchMachine } from './MachineSettings';
+import { searchMachine } from './machine-settings-model';
 import { GenerationModelsPanel } from './GenerationModelsPanel';
 import { SettingsSection } from './SettingsLayout';
 

@@ -14,7 +14,6 @@ import {
   type ReactNode,
   type Ref,
 } from 'react';
-
 import { useClock } from '../lib/clock';
 import { shortAge } from '../lib/fleet';
 import type { PullPhase } from '../lib/pull-to-search';
@@ -35,6 +34,7 @@ import { SearchTrigger } from '@/components/ui/search-input';
 import { Button } from '@/components/ui/button';
 import { overlayLayer } from '@/components/ui/layers';
 import { cn } from '@/lib/utils';
+import { HEADER_TRAIL, sessionStatusTone } from './navigator-style';
 
 // Put the focus ring around the full project title cell.
 const PROJECT_DISCLOSURE_CLASS =
@@ -85,18 +85,6 @@ export function PullToSearchHint({ phase, ref }: { phase: PullPhase; ref?: Ref<H
 }
 
 /**
- * THE INNER EDGE OF A PRESSABLE ROW, and the other half of `LIST_EDGE`.
- *
- * A row's pressable half is a HOVER SLAB: it fills the row from the leading edge up to
- * the trailing control cluster, and it PAINTS. Measured on a 390px iPhone, the session
- * row's own facts — the status badge, the timestamp — ended at 340 and the slab ended
- * at 340 too, so on hover the ink sat exactly on the boundary of its own highlight.
- * A slab needs the same air inside its trailing edge that `LIST_EDGE` gives its
- * leading one; the gap BETWEEN the slab and the cluster stays `LIST_TRAIL`'s business.
- */
-export const LIST_EDGE_END = 'pr-(--layout-gutter)';
-
-/**
  * A row's disclosure sits just inside its separate menu cell. A small end inset
  * pulls the disclosure right and gives the pressable slab (including its status and
  * timestamp) that width, without moving the menu or shrinking either hit target.
@@ -106,9 +94,6 @@ const LIST_TRAIL = 'flex shrink-0 items-stretch gap-(--layout-gap) self-stretch 
 
 // A right-click opens the same menu. Keep the trigger for touch and keyboard focus.
 export const CONTEXT_TRIGGER = 'mouse:not-focus-visible:sr-only mouse:not-focus-visible:pointer-events-none';
-
-/** Header menus sit centered in the band, with the glyph on the shared edge. */
-export const HEADER_TRAIL = `flex shrink-0 items-center gap-(--layout-gap) self-stretch mouse:gap-(--layout-control) ${LIST_EDGE_END}`;
 
 /** Machine and project headers align their identity and disclosure marks. */
 export const LIST_MARK = 'grid size-(--layout-icon) shrink-0 place-items-center';
@@ -630,20 +615,6 @@ export function HeaderTally({
       {count} {noun}
     </span>
   );
-}
-
-/** Use the same status colors in session rows, group headers, and project headers. */
-export function sessionStatusTone(status: string): string {
-  switch (status.trim().split(/\s+/, 1)[0]?.toUpperCase()) {
-    // One hue per state: a row says its status with a dot alone, so no two may look alike.
-    case 'HITL': return 'text-status-input';
-    case 'LIVE': return 'text-ok';
-    case 'STOPPED': return 'text-err';
-    case 'NEW': return 'text-status-new';
-    case 'DIRTY': return 'text-status-draft';
-    case 'ARCHIVED': return 'text-muted';
-    default: return 'text-dialog-hint';
-  }
 }
 
 /**

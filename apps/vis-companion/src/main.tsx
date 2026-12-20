@@ -60,4 +60,4 @@ root.render(
 
 // The memory overlay, when Settings, `?perf=1` or the `perf` build turned it on: in its
 // own root, so the app's tree and layout stay exactly what a normal launch renders.
-if (perfActive()) void import('./components/PerfOverlay').then((overlay) => overlay.mountPerfOverlay());
+if (perfActive()) void import('./components/mount-perf').then((overlay) => overlay.mountPerfOverlay());

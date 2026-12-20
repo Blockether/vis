@@ -1,14 +1,14 @@
 import { deleteInOrder } from './delete-in-order';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useSessionExport } from '../../components/SessionExportMenu';
-import { useSessionImport } from '../../components/SessionImport';
+import { useSessionExport } from '../../components/use-session-export';
+import { useSessionImport } from '../../components/use-session-import';
 import { useNotices } from '../../lib/use-notices';
 import type { SessionListActions, SessionRowAction, SessionRowCommands } from '../../components/SessionList';
 import type { ProjectActions, ProjectCreation } from './SessionProjectGroups';
 import { PANEL_SIZES } from '@/components/ui/menu-sizes';
 import { menuPosition, type MenuPosition } from '../../lib/anchored-menu';
 import { favoriteRank, nextFavoriteRank } from '../../lib/favorites';
-import { useCommands } from '../../lib/commands';
+import { useCommands } from '../../lib/command-registry';
 import { machineKey, projectPath, type FleetMachine, type ProjectGroupView } from '../../lib/fleet';
 import { createAttempt, creationKey } from './creation-key';
 import { clientFor, type useFleet, type useReadMarks } from './fleet-state';

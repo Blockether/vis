@@ -14,12 +14,11 @@ import {
   HeaderActions,
   HEADER_COUNTS,
   CONTEXT_TRIGGER,
-  LIST_EDGE_END,
   LIST_MARK,
   ProjectCrumb,
   SectionHeader,
-  sessionStatusTone,
 } from '../../components/SessionNavigator';
+import { LIST_EDGE_END, sessionStatusTone } from '../../components/navigator-style';
 import { Checkbox } from '@/components/ui/checkbox';
 import { ChevronIcon, DotsIcon, LoadingIcon, FolderIcon, NewSessionIcon } from '../../components/icons';
 import { CollapsibleContent } from '@/components/ui/collapsible';

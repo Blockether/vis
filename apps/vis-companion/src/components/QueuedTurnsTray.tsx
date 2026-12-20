@@ -3,7 +3,7 @@ import { useRef, useState } from 'react';
 import type { GatewayClient } from '../lib/gateway';
 import { GatewayError, isCommandRequest } from '../lib/gateway';
 import { hasPasteFence } from '../lib/paste';
-import { useCommands } from '../lib/commands';
+import { useCommands } from '../lib/command-registry';
 import type { QueuedTurn, QueuePausedInfo } from '../lib/types';
 import { MOTION_KEY, useListMotion } from '../lib/list-motion';
 import { ChevronIcon, PencilIcon, SendIcon, TrashIcon } from './icons';

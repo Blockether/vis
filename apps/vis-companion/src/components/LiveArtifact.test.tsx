@@ -6,13 +6,8 @@
 // picture rather than the whole log.
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  LiveArtifact,
-  liveRecordFromEdges,
-  liveRunName,
-  LiveRunRow,
-  LIVE_RECORD_FOLD_LIMIT,
-} from './LiveArtifact';
+import { LiveArtifact, LiveRunRow } from './LiveArtifact';
+import { liveRecordFromEdges, liveRunName, LIVE_RECORD_FOLD_LIMIT } from './live-record';
 import fixture from '../lib/live-view.fixture.json';
 import type { GatewayClient } from '../lib/gateway';
 import type { IterationAttachment } from '../lib/types';

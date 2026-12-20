@@ -6,7 +6,6 @@ import {
   AssistantMessage,
   ContentBlockView,
   ErrorBlockCard,
-  ProviderSettingsContext,
   AttachmentRail,
   IterationTrace,
   Markdown,
@@ -14,6 +13,7 @@ import {
   ThinkingBand,
   UserMessage,
 } from './ChatContent';
+import { ProviderSettingsContext } from './chat-content';
 import { openStepsMarkup, renderOpenSteps } from './trace-harness';
 import type { ActivityProjection } from '../lib/activity';
 import { ArtifactLinkContext } from '../lib/artifact-links';
@@ -2336,7 +2336,7 @@ describe('user log attachments', () => {
 
 // #212: adjacent forms must not flatten away durable source addresses.
 it('keeps independently paged Activity sources addressable in a combined execution band', async () => {
-  const { ActivityHistoryContext } = await import('./ActivityPanel');
+  const { ActivityHistoryContext } = await import('./activity-parts');
   const { activityHistoryPage } = await import('../dev/activity-history');
   const first = activityHistoryPage();
   const second = activityHistoryPage();

@@ -7,7 +7,8 @@ import { DEFAULT_SPEECH_PREFS } from '../../lib/storage';
 import { renderOpenBands } from '../../test-settings';
 import type { DecisionModel, Toggle, ToggleGroup } from '../../lib/types';
 import { DecisionModelsPanel } from './DecisionModelsPanel';
-import { MachineSettings, searchMachine } from './MachineSettings';
+import { MachineSettings } from './MachineSettings';
+import { searchMachine } from './machine-settings-model';
 import { SettingsSection } from './SettingsLayout';
 
 const cold: DecisionModel = {

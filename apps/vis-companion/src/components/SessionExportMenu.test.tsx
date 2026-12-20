@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
+import { ExportChoices } from './SessionExportMenu';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { GatewayClient, GatewayError } from '../lib/gateway';
 import { useNotices } from '../lib/use-notices';
 import { NoticeToast } from './NoticeToast';
-import { useSessionExport } from './SessionExportMenu';
+import { useSessionExport } from './use-session-export';
 
 const session = { id: '123e4567-e89b-12d3-a456-426614174000', title: 'Stalled stream' };
 
@@ -21,7 +22,7 @@ function Screen({ client }: { client: GatewayClient }) {
       >
         Export
       </button>
-      {sessionExport.menu}
+      {sessionExport.menu && <ExportChoices {...sessionExport.menu} />}
       <NoticeToast notices={notices} />
     </>
   );

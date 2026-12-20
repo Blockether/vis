@@ -1,5 +1,6 @@
 import type { ToggleGroup } from '../../lib/types';
-import { searchMachine, type MachineSection } from './MachineSettings';
+import { searchMachine } from './machine-settings-model';
+import { type MachineSection } from './MachineSettings';
 
 /** The pages of one machine, in order, from its catalog. Unknown catalogs list the fixed ones. */
 export function machineSections(groups: readonly ToggleGroup[] | null): { id: MachineSection; title: string }[] {

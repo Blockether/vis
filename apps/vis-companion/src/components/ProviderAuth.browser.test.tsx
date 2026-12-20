@@ -3,7 +3,7 @@ import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GatewayClient } from '../lib/gateway';
 import type { AuthFlow, RouterProvider } from '../lib/types';
-import { useProviderAuth } from './ProviderAuth';
+import { useProviderAuth } from './provider-auth';
 
 vi.mock('@capacitor/core', () => ({
   Capacitor: { isNativePlatform: () => true, isPluginAvailable: () => false },

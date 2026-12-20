@@ -4,7 +4,8 @@ import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { Button } from '@/components/ui/button';
-import { SettingsBandsOpen, SettingsPanel, SettingsSection } from './settings/SettingsLayout';
+import { SettingsBandsOpen } from './settings/settings-layout-context';
+import { SettingsPanel, SettingsSection } from './settings/SettingsLayout';
 
 afterEach(() => {
   document.body.innerHTML = '';

@@ -1,5 +1,5 @@
 import { keyed } from '../lib/keyed';
-import { createContext, Fragment, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Fragment, useContext, useEffect, useMemo, useState } from 'react';
 import { commandLabel, operationIcon } from '../lib/digest-caption';
 import { BadgeRow, CompareGrid, NumberedCode, StepsRows, TallyBar } from './ViewDetail';
 import { TONE_WORD } from '../lib/view-ink';
@@ -31,6 +31,8 @@ import { rootRelativePath } from '../lib/path';
 import { AlertIcon, AppIcon, ArrowOutIcon, ImageIcon, PencilIcon, SearchIcon } from './icons';
 import { ReviewPathContext, useOpenPath } from '../lib/open-path';
 import { useSessionRoots } from '../lib/session-roots';
+import { type ActivityCostPart, ActivityAttachmentContext, ActivityHistoryContext, activityStatePart, activityCostParts } from './activity-parts';
+export type { ActivityCostPart, ActivityHistorySource } from './activity-parts';
 
 /** `2 more files`, `3 more steps` — what a rule holds back, counted and named. */
 function moreCount(n: number, noun: string) {
@@ -63,48 +65,6 @@ function activityStepObject(row: ActivityRow): string {
 function activityStepHeadline(row: ActivityRow): string {
   if (row.presentation) return row.presentation.headline;
   return [row.fallback?.headline ?? row.operation, activityStepObject(row)].filter(Boolean).join(' · ');
-}
-
-/** One counter in the margin: the words, and the tone that repeats them. */
-export interface ActivityCostPart {
-  readonly text: string;
-  readonly icon?: 'failure' | 'mutation' | 'observation' | 'verification' | 'command' | 'external';
-  readonly short?: string;
-  /** Empty for the margin's own ink — a count that needs no colour to be read. */
-  readonly tone: string;
-}
-
-// Local shell jobs also carry the external signal. Count a job once across
-// receipts, even if a later read or wait shares its handle. Without a handle
-// two identical commands can be distinct runs.
-export function activityCostParts(activity?: ActivityProjection): readonly ActivityCostPart[] {
-  const handles = new Set<string>();
-  const counts = { mutation: 0, observation: 0, verification: 0, command: 0, external: 0 };
-  for (const row of activity?.rows ?? []) {
-    const signal = row.signal;
-    if (signal === 'external' && row.presenter === 'shell') {
-      const handle = row.handle_id ?? row.presentation?.handle_id;
-      if (handle) handles.add(handle);
-      else counts.command++;
-    } else if (signal === 'mutation' || signal === 'observation' ||
-               signal === 'verification' || signal === 'external') {
-      counts[signal]++;
-    }
-  }
-  counts.command += handles.size;
-  const parts: ActivityCostPart[] = [];
-  function add(icon: keyof typeof counts, tone: string) {
-    const count = counts[icon];
-    if (!count) return;
-    const plural = count === 1 || icon === 'external' ? '' : 's';
-    parts.push({ icon, text: `${count} ${icon}${plural}`, tone });
-  }
-  add('mutation', 'text-accent-ink');
-  add('observation', 'text-code-syntax-keyword');
-  add('verification', '');
-  add('command', 'text-code-syntax-special');
-  add('external', 'text-code-syntax-special');
-  return parts;
 }
 
 const tallyMarks = { observation: 'files', verification: 'checklist', command: 'terminal', external: 'globe' } as const;
@@ -152,19 +112,6 @@ export function ActivityTally({
       })}
     </Text>
   );
-}
-
-/** The phone's word for each run state, a prefix of the whole word. */
-const STATE_SHORT = { running: 'run', failed: 'fail', cancelled: 'canc' } as const;
-
-export function activityStatePart(
-  count: number,
-  state: keyof typeof STATE_SHORT,
-  tone = '',
-): ActivityCostPart {
-  const text = `${count} ${state}`;
-  if (state === 'failed') return { text, icon: 'failure', tone };
-  return { text, short: `${count} ${STATE_SHORT[state]}`, tone };
 }
 
 function diffLineInk(kind: ActivityDiffEvidence['lines'][number]['kind']): string {
@@ -505,21 +452,6 @@ function ActivityText({
   if (format === 'markdown' && block) return <Markdown compact>{text}</Markdown>;
   return <InlineMarkdown>{text}</InlineMarkdown>;
 }
-
-/**
- * ONE STEP, AND WHAT IT DID UNDER IT.
- *
- * A step that stands for several changes at once — a code block that wrote its own
- * files — keeps ONE mark on the chronology and hangs its changes under it, sharing
- * that mark's left edge and indented from it. Not a card, not a second rail: the
- * group is the indent, exactly as the terminal draws it.
- *
- * The depth is HARD. Three levels — the step, the change, the paths the change
- * touched — is the whole tree either surface will draw, because a fourth is a file
- * tree printed into a chronology and nothing on this axis is worth that.
- */
-/** The containing trace resolves only attachments belonging to this transcript. */
-export const ActivityAttachmentContext = createContext<((id: string) => ReactNode) | null>(null);
 
 /** Consecutive tables with the same schema share intrinsic column sizing, not data. */
 function activityContentRuns(content: ActivityContent[]): ActivityContent[][] {
@@ -1653,19 +1585,6 @@ function ActivityThread({ activity }: { activity?: ActivityProjection }) {
     </ol>
   );
 }
-
-export interface ActivityHistorySource {
-  load: (
-    id: string,
-    after: number,
-    query: string,
-    signal: AbortSignal,
-  ) => Promise<ActivityProjection>;
-  exportText?: (id: string, revision: number, signal: AbortSignal) => Promise<string>;
-}
-
-/** SessionScreen owns authenticated retrieval; stories replace only this boundary. */
-export const ActivityHistoryContext = createContext<ActivityHistorySource | null>(null);
 
 function operationCount(activity: ActivityProjection): number {
   return Math.max(

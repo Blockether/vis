@@ -3,13 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Capacitor } from '@capacitor/core';
-import {
-  ProjectFolderSheet,
-  isFolderName,
-  isPathQuery,
-  projectPlaces,
-  startingDir,
-} from './ProjectFolderSheet';
+import { ProjectFolderSheet } from './ProjectFolderSheet';
+import { isFolderName, isPathQuery, projectPlaces, startingDir } from './project-folders';
 import type { GatewayClient } from '../lib/gateway';
 import type { BrowseEntry, BrowseListing } from '../lib/types';
 

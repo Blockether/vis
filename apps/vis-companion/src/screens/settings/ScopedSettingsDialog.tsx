@@ -8,14 +8,17 @@ import { Button } from '@/components/ui/button';
 import { SettingsSearch } from '@/components/ui/settings-search';
 import { Text } from '@/components/ui/text';
 import { settingPreview } from './setting-preview';
-import { McpServersPanel, SettingRow, settingTree } from './MachineSettings';
+import { McpServersPanel, SettingRow } from './MachineSettings';
+import { settingTree } from './machine-settings-model';
 import { splitExtensionSkills, isSkillGroup, isExtensionGroup } from './extension-groups';
-import { ExtensionsPanel, SkillSources, hasExtensionNotice, type SettingHead } from './ExtensionSettings';
-import { SettingMachine } from './SettingField';
+import { ExtensionsPanel, SkillSources, type SettingHead } from './ExtensionSettings';
+import { hasExtensionNotice } from './extension-status';
+import { SettingMachine } from './setting-context';
 import { hostOf } from '../../lib/endpoints';
 import { onWake } from '../../lib/wake';
 import { ScopedSettingsShell } from './ScopedSettingsShell';
-import { SettingsBandsOpen, SettingsLoading, SettingsPanel } from './SettingsLayout';
+import { SettingsBandsOpen } from './settings-layout-context';
+import { SettingsLoading, SettingsPanel } from './SettingsLayout';
 
 type ScopedSettingsProps = {
   client: GatewayClient;

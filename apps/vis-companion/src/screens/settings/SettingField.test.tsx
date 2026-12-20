@@ -4,7 +4,8 @@ import userEvent, { PointerEventsCheckLevel } from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest';
 import type { GatewayClient } from '../../lib/gateway';
 import type { SettingValue, Toggle } from '../../lib/types';
-import { SettingField, SettingMachine } from './SettingField';
+import { SettingField } from './SettingField';
+import { SettingMachine } from './setting-context';
 import runtimeConfig from '../../../../../contract/fixtures/runtime-config.json';
 
 afterEach(cleanup);

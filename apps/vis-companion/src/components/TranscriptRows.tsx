@@ -4,13 +4,6 @@ import { TurnDisclosureScope } from '../lib/chunk-hold';
 import { turnChunks } from '../lib/turn-chunks';
 import type { TranscriptTurn } from '../lib/types';
 
-/** Centre the new-session cue instead of the turns. */
-export function transcriptColumnClass({ empty }: { empty: boolean }): string {
-  return `transcript-column mx-auto min-h-full w-full max-w-3xl mouse:max-w-6xl ${
-    empty ? 'flex flex-col py-(--layout-lg) sm:py-(--layout-xxl)' : 'flex flex-col justify-end pb-(--layout-lg) sm:pb-(--layout-xxl)'
-  }`;
-}
-
 /**
  * One persisted turn of a transcript: the request, then the answer. The HTML export draws the same row.
  */

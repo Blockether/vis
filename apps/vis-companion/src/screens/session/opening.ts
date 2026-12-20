@@ -1,5 +1,5 @@
 import { startTransition, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
-import { earlierStepsPendingInView } from '../../components/ChatContent';
+import { earlierStepsPendingInView } from '../../components/chat-content';
 import { FIRST_PAINT_TURNS } from '../../lib/gateway';
 import { readerOwnsScroll } from '../../lib/reader-gesture';
 import { followEnd, heightSettler } from '../../lib/reading-position';

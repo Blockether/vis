@@ -1,8 +1,14 @@
 import { createElement, useCallback, useEffect, useMemo } from 'react';
+import { TurnAgents, type LeaderLane } from '../../components/AgentTeam';
 import {
-  TurnAgents, agentsByTurn, currentTurn, dockTeams, leaderLane, storedAgents, storedClocks,
-  type LeaderLane, useAgentTeam,
-} from '../../components/AgentTeam';
+  agentsByTurn,
+  currentTurn,
+  dockTeams,
+  leaderLane,
+  storedAgents,
+  storedClocks,
+  useAgentTeam,
+} from '../../components/agent-team';
 import { withStoredSteps } from '../../lib/running-turn';
 import type { SessionParts } from './model';
 import { overlayRecordingMetadata, recordingRows } from './recording-data';

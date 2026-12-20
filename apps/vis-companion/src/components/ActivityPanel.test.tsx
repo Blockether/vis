@@ -5,7 +5,8 @@
 // that is the Live View rail, and it is a different file for that reason.
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ActivityPanel, ActivityTally, activityCostParts } from './ActivityPanel';
+import { ActivityPanel, ActivityTally } from './ActivityPanel';
+import { activityCostParts } from './activity-parts';
 import activityFixture from '../../../../contract/fixtures/activity.json';
 import argumentCases from '../../../../contract/fixtures/activity-arguments.json';
 import { ACTIVITY_LONG_RUNNING, ACTIVITY_TREE_CHANGES } from '../dev/story-data';
