@@ -64,10 +64,18 @@ fn main() -> io::Result<()> {
     use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
     let dir = std::path::PathBuf::from(std::env::args_os().nth(1).unwrap());
     let mut store = Store::new();
+    let mut modules = BTreeMap::<String, Run>::new();
     for line in io::stdin().lock().lines() {
         let id = line?;
         let path = dir.join(format!("{DLL_PREFIX}cell_{id}{DLL_SUFFIX}"));
-        let result = load(&path).and_then(|run| run(&mut store));
+        let result = if let Some(run) = modules.get(&id) {
+            run(&mut store)
+        } else {
+            load(&path).and_then(|run| {
+                modules.insert(id, run);
+                run(&mut store)
+            })
+        };
         io::stdout().flush()?;
         io::stderr().flush()?;
         let names = store
@@ -80,7 +88,7 @@ fn main() -> io::Result<()> {
             Err(e) => format!("-{e}"),
         };
         fs::write(dir.join("reply.tmp"), answer)?;
-        fs::rename(dir.join("reply.tmp"), dir.join(format!("reply-{id}")))?;
+        fs::rename(dir.join("reply.tmp"), dir.join("reply"))?;
     }
     Ok(())
 }

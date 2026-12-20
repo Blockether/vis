@@ -8,7 +8,7 @@
 | `image` | Scale model input and normalize MCP favicons | Existing locked crate; PNG, JPEG, GIF and WebP plus ICO and its BMP decoder |
 | `zeroize` | Clear identity wrapping keys and plaintext buffers on drop | Existing locked crate; small buffer wipe routines on Unix |
 | `vis-lang-clojure` | Run Clojure tools and serve the JVM sources | About 390 KiB of Clojure source plus the worker. JVM dependencies resolve on first use |
-| `vis-lang-rust` | Run Cargo tools and the REPL driver | Links evcxr and rust-analyzer. The combined language change adds about 122 MiB to the macOS arm64 debug binary |
+| `vis-lang-rust` | Run Cargo tools and the REPL driver | Uses the installed Rust toolchain for evaluation |
 | `vis-python-runtime` | Check the system interpreter probe | Probe text and decoder only |
 | `vis-cli` | Parse commands and render pinned help | CLI text and validation alone |
 | `vis-codec` | Discovery record JSON and key digest | Shared with `vis-gateway-core` |

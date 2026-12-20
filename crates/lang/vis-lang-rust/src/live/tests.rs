@@ -187,3 +187,118 @@ fn closures_capture_once_and_survive_failed_cells() {
     expect(&mut e, "6*7", "42");
     expect(&mut e, "inc(41)", "42");
 }
+
+#[test]
+fn diagnostics_point_into_the_submitted_cell() {
+    let mut e = engine();
+    expect(&mut e, "let saved=42;", "");
+    let err = run(&mut e, "let a=1;\nlet b: i32 = \"no\";\na+b").error;
+    assert!(
+        err.contains("E0308")
+            && err.contains("line 2, column 14")
+            && err.contains("let b: i32")
+            && !err.contains("cell.rs"),
+        "{err}"
+    );
+    let err = run(&mut e, "let z = 3;\n  z + missing").error;
+    assert!(
+        err.contains("line 2, column 7") && err.contains("missing"),
+        "{err}"
+    );
+    let err = run(&mut e, "let z=1;\n panic!(\"bad input\");").error;
+    assert!(
+        err.contains("line 2, column 2") && err.contains("bad input"),
+        "{err}"
+    );
+    expect(&mut e, "saved", "42");
+}
+
+#[test]
+fn repeating_a_cell_runs_it_again_without_growing_the_session() {
+    let mut e = engine();
+    expect(&mut e, "let mut x=0;", "");
+    for n in 1..=4 {
+        expect(&mut e, "x+=1;x", &n.to_string());
+    }
+    assert_eq!(e.history.matches("x+=").count(), 0);
+    assert!(!e.dir.join("reply-1").exists());
+}
+
+#[test]
+fn data_exploration_and_shadowing() {
+    let mut e = engine();
+    expect(
+        &mut e,
+        r#"
+        use std::{rc::Rc, cell::RefCell};
+        let records = Rc::new(RefCell::new(vec![("a",2),("b",3),("a",4)]));
+        let alias = records.clone();
+        let mut totals = std::collections::BTreeMap::new();
+        for &(name, n) in alias.borrow().iter() { *totals.entry(name).or_insert(0) += n; };
+        let [first, _, third] = [2,3,4];
+        let (head, ..) = (first, third);
+        let label = format!("{}:{}", head, third);
+        (records.borrow().len(), totals["a"], label.as_str())
+    "#,
+        r#"(3, 6, "2:4")"#,
+    );
+    expect(
+        &mut e,
+        r#"
+        alias.borrow_mut().push(("c", 1));
+        let label = label.len();
+        let parsed = "21".parse::<i32>()?;
+        let data = [Some(parsed), None, Some(parsed)];
+        let r#type = data.into_iter().flatten().sum::<i32>();
+        (records.borrow().len(),label,r#type)
+    "#,
+        "(4, 3, 42)",
+    );
+    expect(&mut e, "(label,r#type)", "(3, 42)");
+    assert!(
+        run(&mut e, "use no_such_crate::Thing;")
+            .error
+            .contains("E0432")
+    );
+    expect(&mut e, "totals.len()", "2");
+}
+
+#[test]
+fn a_panic_in_an_earlier_function_keeps_its_own_location() {
+    let mut e = engine();
+    expect(&mut e, "fn fail() {\n    panic!(\"in helper\");\n}", "");
+    let err = run(&mut e, "fail();").error;
+    assert!(
+        err.contains("line 2, column 5") && err.contains("in helper"),
+        "{err}"
+    );
+}
+
+#[test]
+fn reset_reclaims_modules_and_introspection_never_executes_code() {
+    let mut e = engine();
+    expect(&mut e, "let mut total=40;", "");
+    expect(&mut e, ":vars", "total: i32");
+    expect(&mut e, "total+=1;total", "41");
+    expect(&mut e, ":clear", "");
+    assert!(e.dir.read_dir().unwrap().all(|entry| {
+        !entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .contains("cell_")
+    }));
+    expect(&mut e, ":vars", "");
+}
+
+#[test]
+fn many_type_errors_in_one_compiler_pass() {
+    let mut e = engine();
+    let code = (0..24)
+        .map(|i| format!("let bad_{i}: u32 = false;\n"))
+        .collect::<String>();
+    let error = run(&mut e, &code).error;
+    for line in 1..=24 {
+        assert!(error.contains(&format!("line {line}, column ")), "{error}");
+    }
+}

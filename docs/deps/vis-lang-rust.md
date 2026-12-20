@@ -11,5 +11,4 @@
 | getrandom | Private driver identifiers | Already in the workspace |
 | schemars | Tool schemas | Already in the workspace |
 | toml | Cargo manifests | Already in the workspace |
-| evcxr | Persistent Rust evaluation | Large, links rust-analyzer and its type checker |
-| ra-ap-rustc_lexer | Rust syntax tokens | Also used by rust-analyzer |
+| ra-ap-rustc_lexer | Rust syntax tokens | Tokenizes cells without linking a compiler |

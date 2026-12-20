@@ -2,11 +2,8 @@
 mod affected;
 mod cargo_tools;
 mod checks;
-#[cfg(not(all(feature = "live-repl", any(unix, windows))))]
-mod driver;
 mod errors;
 mod ipc;
-#[cfg(all(feature = "live-repl", any(unix, windows)))]
 mod live;
 mod repl;
 mod tools;
@@ -58,13 +55,6 @@ pub fn declaration() -> serde_json::Value {
     });
     vis_extension::manifest::declaration(&extension(), metadata).expect("valid Rust tools")
 }
-pub fn runtime_hook() {
-    #[cfg(not(all(feature = "live-repl", any(unix, windows))))]
-    evcxr::runtime_hook();
-}
 pub fn driver() -> anyhow::Result<()> {
-    #[cfg(not(all(feature = "live-repl", any(unix, windows))))]
-    return driver::run();
-    #[cfg(all(feature = "live-repl", any(unix, windows)))]
     Ok(live::serve(ipc::connect()?)?)
 }

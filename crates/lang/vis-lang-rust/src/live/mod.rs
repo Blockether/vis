@@ -1,8 +1,10 @@
 //! Persistent driver for trusted Rust code. Each session owns a child process.
+mod diagnostics;
 use crate::wire::{Reply, Request};
+use diagnostics::{Locations, Section};
 use ra_ap_rustc_lexer::{FrontmatterAllowed, TokenKind, tokenize};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     fs,
     io::{self, Read, Seek, Write},
     net::TcpStream,
@@ -19,10 +21,10 @@ use std::{
 type Names = BTreeMap<String, bool>;
 #[derive(Default)]
 struct Cell {
-    items: String,
-    imports: String,
-    statements: String,
-    tail: String,
+    items: Section,
+    imports: Section,
+    statements: Section,
+    tail: Section,
     names: Names,
     closures: BTreeMap<String, (usize, &'static str)>,
 }
@@ -118,7 +120,7 @@ fn parse(code: &str) -> Cell {
         let chunk = &code[start..offset];
         if item {
             if !matches!(head, "impl" | "pub" | "#") {
-                c.items.push_str("pub ");
+                c.items.text.push_str("pub ");
             }
             // Each cell is a crate. Expose fields of structs declared at REPL scope.
             if head == "struct" && matches!(words.get(2), Some(&("(" | "{"))) {
@@ -129,8 +131,8 @@ fn parse(code: &str) -> Cell {
                     let pos = w.as_ptr() as usize - chunk.as_ptr() as usize;
                     if field && !matches!(w, ")" | "}" | "," | "#") {
                         if w != "pub" {
-                            c.items.push_str(&chunk[at..pos]);
-                            c.items.push_str("pub ");
+                            c.items.copy(&chunk[at..pos], start + at);
+                            c.items.text.push_str("pub ");
                             at = pos;
                         }
                         field = false;
@@ -144,14 +146,14 @@ fn parse(code: &str) -> Cell {
                         field = true;
                     }
                 }
-                c.items.push_str(&chunk[at..]);
+                c.items.copy(&chunk[at..], start + at);
             } else {
-                c.items.push_str(chunk);
+                c.items.copy(chunk, start);
             }
-            c.items.push('\n');
+            c.items.text.push('\n');
         } else if head == "use" {
-            c.imports.push_str(chunk);
-            c.imports.push('\n');
+            c.imports.copy(chunk, start);
+            c.imports.text.push('\n');
         } else {
             if head == "let" {
                 let mut mutable = false;
@@ -176,14 +178,14 @@ fn parse(code: &str) -> Cell {
                     }
                 }
             }
-            c.statements.push_str(chunk);
-            c.statements.push('\n');
+            c.statements.copy(chunk, start);
+            c.statements.text.push('\n');
         }
         words.clear();
         start = offset;
     }
     if !words.is_empty() {
-        c.tail = code[start..].trim().to_owned();
+        c.tail.copy(&code[start..], start);
     }
     c
 }
@@ -199,6 +201,8 @@ struct Engine {
     items: Vec<String>,
     deps: BTreeMap<String, String>,
     seq: u64,
+    compiled: VecDeque<(String, u64)>,
+    definitions: BTreeMap<u64, diagnostics::Frame>,
     stdout: u64,
     stderr: u64,
 }
@@ -214,6 +218,7 @@ impl Engine {
             let _ = c.kill();
             let _ = c.wait();
         }
+        self.compiled.clear();
         self.types.clear();
         self.history.clear();
         self.mutable.clear();
@@ -370,10 +375,16 @@ impl Engine {
             }
         }
         self.search = search;
+        self.compiled.clear();
         self.deps = next;
         Ok(Reply::default())
     }
-    fn source(&self, c: &Cell, skip: &BTreeSet<String>) -> (String, BTreeMap<usize, String>) {
+    fn source(
+        &self,
+        c: &Cell,
+        skip: &BTreeSet<String>,
+    ) -> (String, BTreeMap<usize, String>, Locations) {
+        let mut locations = Locations::default();
         let mut code = String::from("extern crate alloc;\n");
         for name in &self.items {
             code += &format!("use {name}::*;\n");
@@ -382,8 +393,8 @@ impl Engine {
             code += "use live_deps::*;\n";
         }
         code += &self.imports;
-        code += &c.imports;
-        code += &c.items;
+        locations.append(&mut code, &c.imports);
+        locations.append(&mut code, &c.items);
         code += include_str!("support.txt");
         code += "\n#[unsafe(no_mangle)] pub fn vis_live_cell(__s:&mut __Store)->Result<String,String>{\n";
         // rustc infers even private types in a closure which is never called.
@@ -416,14 +427,13 @@ impl Engine {
             }
         }
         code += "let __r=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||->Result<String,Box<dyn std::error::Error>>{\n";
-        code += &c.statements;
-        if c.tail.is_empty() {
+        locations.append(&mut code, &c.statements);
+        if c.tail.text.is_empty() {
             code += "let __text=String::new();\n";
         } else {
-            code += &format!(
-                "let __v=&({}\n);let __text=if std::any::type_name_of_val(__v)==\"()\"{{String::new()}}else{{format!(\"{{:?}}\",__v)}};\n",
-                c.tail
-            );
+            code += "let __v=&(";
+            locations.append(&mut code, &c.tail);
+            code += "\n);let __text=if std::any::type_name_of_val(__v)==\"()\"{String::new()}else{format!(\"{:?}\",__v)};\n";
         }
         // Map compiler spans to generated lines only. Never retry a move
         // or a failed cast in user code.
@@ -457,11 +467,28 @@ impl Engine {
         }
         code +=
             "match __r{Ok(r)=>r.map_err(|e|e.to_string()),Err(_)=>Err(String::from(\"panic\"))}}";
-        (code, lines)
+        (code, lines, locations)
     }
     fn eval(&mut self, code: &str, cancel: &AtomicU64, id: u64) -> io::Result<Reply> {
+        if code.trim() == ":vars" {
+            return Ok(Reply {
+                value: self
+                    .types
+                    .iter()
+                    .map(|(name, ty)| format!("{name}: {ty}"))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                ..Reply::default()
+            });
+        }
         if code.trim() == ":clear" {
             self.halt();
+            self.definitions.clear();
+            self.search.clear();
+            // The directory belongs solely to this engine, including loaded
+            // libraries. Terminate the process before deleting them on Windows.
+            fs::remove_dir_all(&self.dir)?;
+            fs::create_dir(&self.dir)?;
             self.imports.clear();
             self.items.clear();
             self.deps.clear();
@@ -474,16 +501,28 @@ impl Engine {
         self.seq += 1;
         let mut c = parse(code);
         let name = format!("cell_{}", self.seq);
+        let file = format!("{name}.rs");
         let mut skip = BTreeSet::new();
-        loop {
-            let (src, lines) = self.source(&c, &skip);
-            fs::write(self.dir.join("cell.rs"), src)?;
+        // Reuse code, never results. Match the entire generated environment.
+        // Macro inputs and local statics may change between evaluations.
+        let reusable = c.names.is_empty()
+            && c.items.text.is_empty()
+            && c.imports.text.is_empty()
+            && !code.contains('!')
+            && !code.contains("static");
+        let (module, src, locations) = loop {
+            let (src, lines, locations) = self.source(&c, &skip);
+            if reusable && let Some((_, module)) = self.compiled.iter().find(|(old, _)| old == &src)
+            {
+                break (*module, src, locations);
+            }
+            fs::write(self.dir.join(&file), &src)?;
             let mut cmd = self.compiler();
             cmd.args([
                 "--crate-type=dylib",
                 "--crate-name",
                 &name,
-                "cell.rs",
+                &file,
                 "--error-format=json",
                 "-L",
                 ".",
@@ -505,11 +544,18 @@ impl Engine {
                 ]);
             }
             let out = cmd.output()?;
+            fs::remove_file(self.dir.join(&file))?;
             if cancel.load(Ordering::Acquire) == id {
                 return Ok(Reply::failed("interrupted".into()));
             }
             if out.status.success() {
-                break;
+                if reusable && src.len() <= 65536 {
+                    if self.compiled.len() >= 16 {
+                        self.compiled.pop_front();
+                    }
+                    self.compiled.push_back((src.clone(), self.seq));
+                }
+                break (self.seq, src, locations);
             }
             let stderr = String::from_utf8_lossy(&out.stderr);
             let mut retry = false;
@@ -518,10 +564,10 @@ impl Engine {
                 let Ok(msg) = serde_json::from_str::<serde_json::Value>(line) else {
                     continue;
                 };
-                text += msg["rendered"].as_str().unwrap_or("");
+                text += &locations.explain(code, &file, &msg);
                 let diagnostic = msg["code"]["code"].as_str().unwrap_or_default();
                 for span in msg["spans"].as_array().into_iter().flatten() {
-                    if span["file_name"] != "cell.rs" {
+                    if span["file_name"] != file {
                         continue;
                     }
                     if let Some(name) = span["line_start"]
@@ -546,10 +592,10 @@ impl Engine {
                     text
                 }));
             }
-        }
+        };
         let proc = self.child.as_mut().unwrap();
-        writeln!(proc.stdin.as_mut().unwrap(), "{}", self.seq)?;
-        let path = self.dir.join(format!("reply-{}", self.seq));
+        writeln!(proc.stdin.as_mut().unwrap(), "{module}")?;
+        let path = self.dir.join("reply");
         while !path.exists() {
             if cancel.load(Ordering::Acquire) == id || proc.try_wait()?.is_some() {
                 self.halt();
@@ -557,18 +603,19 @@ impl Engine {
             }
             thread::sleep(Duration::from_millis(2));
         }
-        let result = fs::read_to_string(path)?;
+        let result = fs::read_to_string(&path)?;
+        fs::remove_file(path)?;
         self.types = fs::read_to_string(self.dir.join("types"))?
             .lines()
             .filter_map(|s| s.split_once('\t'))
             .map(|(k, v)| (k.to_owned(), v.to_owned()))
             .collect();
-        if result.starts_with('+') {
-            self.history += &c.statements;
+        if result.starts_with('+') && !c.names.is_empty() {
+            self.history += &c.statements.text;
             // The first call can constrain otherwise unknown argument types.
             // Keep it only inside the inference closure, which never runs.
-            if !c.closures.is_empty() && !c.tail.is_empty() {
-                self.history += &format!("let _=&({}\n);\n", c.tail);
+            if !c.closures.is_empty() && !c.tail.text.is_empty() {
+                self.history += &format!("let _=&({}\n);\n", c.tail.text);
             }
             self.history += &c.saved_closures(&skip);
             self.mutable.extend(c.names);
@@ -577,10 +624,13 @@ impl Engine {
             self.history.clear();
         }
 
-        if !c.items.is_empty() {
+        if !c.items.text.is_empty() || !c.closures.is_empty() {
+            self.definitions.insert(module, locations.frame(code, &src));
+        }
+        if !c.items.text.is_empty() {
             self.items.push(name)
         }
-        self.imports += &c.imports;
+        self.imports += &c.imports.text;
         let mut reply = Reply {
             out: read_new(&self.dir.join("out"), &mut self.stdout)?,
             err: read_new(&self.dir.join("err"), &mut self.stderr)?,
@@ -589,7 +639,24 @@ impl Engine {
         if let Some(value) = result.strip_prefix('+') {
             reply.value = value.into()
         } else {
-            reply.error = result[1..].into()
+            reply.error = result[1..].into();
+            if reply.error == "panic"
+                && let Some((origin, row, col, reason)) = diagnostics::panic_site(&reply.err)
+            {
+                let at = if origin == module {
+                    locations.frame(code, &src).describe(row, col)
+                } else {
+                    self.definitions
+                        .get(&origin)
+                        .and_then(|frame| frame.describe(row, col))
+                };
+                if let Some(at) = at {
+                    reply.error = format!("panic: {reason}\ncell {origin}, {at}");
+                    if let Some((before, _)) = reply.err.rsplit_once("thread 'main'") {
+                        reply.err = before.trim_end().into();
+                    }
+                }
+            }
         }
         Ok(reply)
     }
@@ -609,7 +676,7 @@ fn read_new(path: &Path, pos: &mut u64) -> io::Result<String> {
     Ok(String::from_utf8_lossy(&data).into_owned())
 }
 pub fn serve(stream: TcpStream) -> io::Result<()> {
-    let base = std::env::var_os("EVCXR_TMPDIR")
+    let base = std::env::var_os("VIS_RS_SCRATCH")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
     fs::create_dir_all(&base)?;

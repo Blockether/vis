@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import sys
 
-names = re.compile(r"vis_lang_(python|javascript|clojure|rust)|evcxr|ra_ap_")
+names = re.compile(r"vis_lang_(python|javascript|clojure|rust)|ra_ap_rustc_lexer")
 counts = Counter()
 seen = set()
 in_text = False
@@ -25,7 +25,7 @@ with Path(sys.argv[1]).open(errors="replace") as link_map:
         match = names.search(name)
         if match and int(size, 16):
             seen.add(address)
-            group = match[1] or "evcxr + ra_ap"
+            group = match[1] or "rust"
             counts[group] += int(size, 16)
 
 if not counts:

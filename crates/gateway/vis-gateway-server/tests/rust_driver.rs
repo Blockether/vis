@@ -27,7 +27,7 @@ impl Driver {
                 "VIS_RS_PORT",
                 listener.local_addr().unwrap().port().to_string(),
             )
-            .env("EVCXR_TMPDIR", scratch)
+            .env("VIS_RS_SCRATCH", scratch)
             .env("VIS_RS_WARMED", marker.unwrap_or(Path::new("")))
             .env(
                 "VIS_RS_DEADLINE",

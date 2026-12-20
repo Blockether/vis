@@ -409,7 +409,7 @@ async fn launch(
         .arg(DRIVER_ARG)
         .cwd(dir.to_string_lossy())
         .env("VIS_RS_PORT", listener.local_addr()?.port().to_string())
-        .env("EVCXR_TMPDIR", scratch)
+        .env("VIS_RS_SCRATCH", scratch)
         .env("VIS_RS_WARMED", marker)
         .env(
             "VIS_RS_DEADLINE",
@@ -701,7 +701,7 @@ async fn run_code(
     let (deps, body) = dependency_prefix(&source);
     let began = Instant::now();
     if !deps.is_empty() {
-        // Force evcxr to compile the new dependencies in a separate request.
+        // Compile dependencies before evaluating the cell.
         // Never run the user's expression under the checkout-wide build lease.
         let answer = execute(cx, session, format!("{deps}\n()"), limit).await?;
         if !answer.error.is_empty() {

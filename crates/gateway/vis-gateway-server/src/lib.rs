@@ -216,7 +216,6 @@ fn build_id() -> Option<String> {
 
 /// Run a private worker before either CLI reads configuration or starts threads.
 pub fn language_worker() -> Option<io::Result<()>> {
-    vis_lang_rust::runtime_hook();
     let mut args = std::env::args_os().skip(1);
     Some(
         match args.next().as_deref().and_then(std::ffi::OsStr::to_str) {
