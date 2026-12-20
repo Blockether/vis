@@ -107,6 +107,61 @@ fn acceptance_not_issue_sets_the_boundary_for_every_reader() {
     });
 }
 
+// Space roles are not gateway roles. Model the visible suffix by position in
+// the fixture, independent of stored IDs, timestamps and cursor arithmetic.
+#[test]
+fn shared_thread_matches_the_invited_history_in_both_directions() {
+    for (direction, reader_id, owner_id) in [("alice_to_bob", 1, 5), ("bob_to_alice", 5, 1)] {
+        for role in [Member, Guest] {
+            for (policy, start) in [("from_join", 3), ("selected", 1), ("all", 0)] {
+                let case = format!("thread-{direction}-{role:?}-{policy}");
+                fixture(&case, |path| {
+                    let owner = party(owner_id, Kind::Human).0.human_id().unwrap();
+                    let target =
+                        Address::person(party(reader_id, Kind::Human).0.human_id().unwrap());
+                    let open = || Spaces::open(path, "home").unwrap();
+                    let mut db = open();
+                    let space = db.create_owned(owner).unwrap();
+                    let author = db
+                        .membership(&space, &Address::person(owner))
+                        .unwrap()
+                        .unwrap();
+                    let root = db.append_entry(&author, None, "original").unwrap();
+                    let selected = db.append_entry(&author, Some(root), "selected").unwrap();
+                    let backlog = match policy {
+                        "from_join" => Backlog::FromJoin,
+                        "selected" => Backlog::From(selected),
+                        "all" => Backlog::All,
+                        _ => unreachable!(),
+                    };
+                    let invite = db.invite(&author, &target, role, backlog, 20, now).unwrap();
+                    db.append_entry(&author, Some(root), "pending").unwrap();
+                    db.accept_invitation(&space, &target, invite, now).unwrap();
+                    let latest = db.append_entry(&author, Some(root), "shared").unwrap();
+                    drop(db);
+
+                    let mut db = open();
+                    let reader = db.membership(&space, &target).unwrap().unwrap();
+                    let history = ["original", "selected", "pending", "shared"];
+                    for (who, floor) in [(&reader, start), (&author, 0)] {
+                        let (rows, next) = page(&mut db, who, View::Thread(latest), None);
+                        let cursor = next.expect("nonempty thread has a resume cursor");
+                        let (tail, end) = page(&mut db, who, View::Thread(latest), Some(&cursor));
+                        assert!(tail.is_empty() && end.is_none(), "{case}");
+                        let bodies: Vec<_> = rows.iter().map(|row| row.body.as_str()).collect();
+                        assert_eq!(bodies, history[floor..], "{case}");
+                        assert_eq!(
+                            rows.last().unwrap().root,
+                            (floor == 0).then_some(root),
+                            "{case}"
+                        );
+                    }
+                });
+            }
+        }
+    }
+}
+
 #[test]
 fn only_the_owner_can_share_a_backlog_in_the_same_space() {
     fixture("history-share", |path| {
