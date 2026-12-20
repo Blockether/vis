@@ -705,3 +705,11 @@ it('accepts custom models when no presets remain', async () => {
     id: 'local-test', models: ['org/model', 'alpha'], api_style: 'anthropic',
   }), 'https://example.org/v1', {api_style: 'anthropic', models: ['org/model', 'alpha']});
 });
+
+it('outlines all four custom provider fields before entry and highlights focus', () => {
+  render(<AddProviderPicker auth={state({ presets: [] })} onClose={() => {}} />);
+  fireEvent.click(screen.getByText('Custom provider'));
+  for (const label of ['Provider ID', 'API format', 'Model IDs, separated by commas', 'Base URL']) {
+    expect(screen.getByLabelText(label)).toHaveClass('border', 'border-dialog-hint/65', 'focus:border-accent-ink');
+  }
+});

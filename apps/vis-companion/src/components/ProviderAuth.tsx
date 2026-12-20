@@ -847,6 +847,8 @@ function validEndpoint(chosen: ProviderPreset, url: string, id: string, models: 
   return /^[a-z][a-z0-9-]{0,63}$/.test(id) && models.length > 0 && !taken.some(row => row.id === id);
 }
 
+const endpointField = 'w-full border border-dialog-hint/65 bg-ink focus:border-accent-ink focus:ring-1 focus:ring-accent-ink';
+
 function ProviderEndpoint({auth, chosen, onBack, onClose}: {
   auth: ProviderAuth;
   chosen: ProviderPreset;
@@ -872,21 +874,22 @@ function ProviderEndpoint({auth, chosen, onBack, onClose}: {
         <div className="space-y-(--layout-sm)">
           {custom && <>
             <FormLabel label="Provider ID">
-              <Input placeholder="my-provider" value={id} autoCapitalize="off" onChange={event => setId(event.target.value)} />
+              <Input inputClassName={endpointField} placeholder="my-provider" value={id} autoCapitalize="off" onChange={event => setId(event.target.value)} />
             </FormLabel>
             <FormLabel label="API format">
-              <Select aria-label="API format" value={style} onValueChange={setStyle} options={[
+              <Select className={`${endpointField} enabled:hover:bg-ink aria-expanded:border-accent-ink`} aria-label="API format" value={style} onValueChange={setStyle} options={[
                 {value: 'openai-compatible-chat', label: 'OpenAI Chat Completions'},
                 {value: 'openai-compatible-responses', label: 'OpenAI Responses'},
                 {value: 'anthropic', label: 'Anthropic Messages'},
               ]} />
             </FormLabel>
             <FormLabel label="Model IDs, separated by commas">
-              <Input placeholder="org/model, another-model" value={models} autoCapitalize="off" onChange={event => setModels(event.target.value)} />
+              <Input inputClassName={endpointField} placeholder="org/model, another-model" value={models} autoCapitalize="off" onChange={event => setModels(event.target.value)} />
             </FormLabel>
           </>}
           <FormLabel label={custom ? 'Base URL' : cloudflare ? 'Cloudflare gateway URL' : `Where ${chosen.label} listens on that machine`}>
             <Input
+              inputClassName={endpointField}
               id="add-provider-base-url"
               value={baseUrl}
               inputMode="url"
