@@ -190,6 +190,7 @@ mod tests {
                     crate::asr::Recording::Pcm(&pcm),
                     &windows,
                     crate::asr::Final {
+                        mode: crate::TranscriptMode::Clean,
                         lexicon: &crate::lexicon::Lexicon::default(),
                         speech: &|part| Regions::detect(&vad, part).unwrap(),
                     },

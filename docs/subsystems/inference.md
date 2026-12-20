@@ -6,7 +6,7 @@ Full Vis loads local speech and decision engines.
 
 Startup skips models and downloads. Live voice needs the GigaAM, FireRedVAD and Supertonic models. The gateway runs FireRedVAD on the microphone stream of a live session: it opens and ends utterances and stops playback when the user speaks over it.
 
-ASR runs GigaAM Multilingual v2 (21 languages) in the Vis C engine, `crates/gateway/vis-inference-c`, linked into `vis`. It is based on tstt by SPE Labs (MIT). Files use the full-context mode, split at pauses into parts of up to 20 s. Live voice feeds 640 ms parts to the streaming mode for the text shown while a person speaks, then decodes the whole utterance again in full-context mode for the final text (Polish FLEURS: 7.6 % to 5.1 % WER). Companion live voice and files both detect the spoken language. Clients may name a language at live start. Unknown tags fall back to detection. Both paths clean the text of each window separately so a word repeated after a pause survives.
+ASR runs GigaAM Multilingual v2 (21 languages) in the Vis C engine, `crates/gateway/vis-inference-c`, linked into `vis`. It is based on tstt by SPE Labs (MIT). Files use the full-context mode, split at pauses into parts of up to 20 s. Live voice feeds 640 ms parts to the streaming mode for the text shown while a person speaks, then decodes the whole utterance again in full-context mode for the final text (Polish FLEURS: 7.6 % to 5.1 % WER). Companion live voice and files both detect the spoken language. Clients may name a language at live start. Unknown tags fall back to detection. The gateway cleans each window separately so a word repeated after a pause survives.
 
 `vis_inference::NativeInference::open` takes Vis home. Batch work and installation use blocking host workers. Core stays independent of inference and files.
 
@@ -21,10 +21,14 @@ ASR runs GigaAM Multilingual v2 (21 languages) in the Vis C engine, `crates/gate
 ## Offline transcription with vis-transcribe
 
 ```sh
-vis-transcribe transcribe --models-dir "$models" --language pl --input mic.wav --input system.wav
+vis-transcribe transcribe --models-dir "$models" --language pl --mode verbatim --input mic.wav --input system.wav
 ```
 
 Use `--language pl` for a Polish conversation. The selected language applies to every input, including short replies and retries. Omit the option or pass `--language auto` for automatic detection. An unsupported code returns `unsupported_language` with the list of accepted codes before the CLI loads the models.
+
+The CLI defaults to `--mode verbatim`. It keeps the words the recognizer returns after boundary repair. It cannot restore sounds the detector or recognizer missed. Use `--mode clean` to apply spelling corrections and remove fillers in each window. The mode applies to all inputs. Both modes build segments from the resulting words. The gateway uses `clean` for files and live speech.
+
+Clean mode removes `uh`, `umm` and `uhh` in all languages. Polish also removes `hm`, `hmm`, `yyy`, `eee` and `ymm`. English also removes `um` and `erm`. An explicit language takes precedence. In automatic mode, the filter applies language rules only when fastText scores the window text at least 0.90 for that language.
 
 The CLI loads the models once and reads each 16 kHz WAV in input order. It writes one JSON event per line to stdout. After the `progress` events, a single `result` contains two arrays, `segments` and `words`. Both use `input_index` starting at zero, `text`, `start_ms` and `end_ms`. A word includes `confidence` only when the model supplies it. Silence produces no entries and keeps its input index. If any input fails, the CLI emits an `error` and exits with a nonzero status without returning a partial transcript.
 

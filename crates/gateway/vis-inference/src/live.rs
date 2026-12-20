@@ -276,6 +276,7 @@ impl Transcriber {
             }
             LiveWork::FinishAsr => stream
                 .finish(asr::Final {
+                    mode: crate::TranscriptMode::Clean,
                     lexicon,
                     speech: &|part| self.speech_regions(part),
                 })
@@ -372,7 +373,9 @@ fn file_transcription_respects_the_live_stream_and_resets_between_recordings() {
     };
     let asr = Transcriber::open(&dir).unwrap();
     let speech = vis_inference_c::read_wav(&wav).unwrap();
-    let first = asr.transcribe(&speech, None, |_| {}).unwrap();
+    let transcribe =
+        |pcm: &[f32]| asr.transcribe(pcm, None, crate::TranscriptMode::Verbatim, |_| {});
+    let first = transcribe(&speech).unwrap();
     assert!(!first.words.is_empty());
 
     let lexicon = crate::lexicon::Lexicon::default();
@@ -384,11 +387,11 @@ fn file_transcription_respects_the_live_stream_and_resets_between_recordings() {
     .unwrap();
     let silence = vec![0.; asr::RATE as usize];
     assert_eq!(
-        asr.transcribe(&silence, None, |_| {}).unwrap_err(),
+        transcribe(&silence).unwrap_err(),
         "Local ASR stream is busy"
     );
     live(LiveWork::Abort).unwrap();
-    let second = asr.transcribe(&silence, None, |_| {}).unwrap();
+    let second = transcribe(&silence).unwrap();
     assert!(second.words.is_empty());
     assert_eq!(second.speech_spans_ms, Some(vec![]));
 }

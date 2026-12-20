@@ -104,6 +104,7 @@ impl Worker {
         self.asr.transcribe_with(
             crate::asr::Recording::Pcm(pcm),
             preserve_audio,
+            crate::TranscriptMode::Clean,
             &self.lexicon,
             hint.as_deref().map(crate::asr::Language::Hint),
             progress,

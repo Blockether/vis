@@ -1,5 +1,16 @@
 //! Shared speech recognition output. A text-only engine leaves the word list empty.
+use crate::lexicon::Lexicon;
 use std::ops::Range;
+
+/// Text processing after recognition and boundary repair.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TranscriptMode {
+    /// Keep the words and timings returned by the recognizer.
+    #[default]
+    Verbatim,
+    /// Apply spelling corrections and remove fillers in each window.
+    Clean,
+}
 
 #[derive(Debug, Default, PartialEq)]
 pub struct AsrResult {
@@ -26,40 +37,6 @@ pub struct TranscriptSegment {
     pub text: String,
     pub start_seconds: f64,
     pub end_seconds: f64,
-}
-
-fn outer(text: &str) -> &str {
-    text.trim_matches(|c: char| !c.is_alphanumeric() && !c.is_whitespace())
-}
-
-fn comparable(word: &TimedWord) -> String {
-    outer(&word.text).to_lowercase()
-}
-
-fn clean(words: Vec<TimedWord>) -> Vec<TimedWord> {
-    let mut input = words.into_iter().peekable();
-    let mut words = Vec::new();
-    while let Some(word) = input.next() {
-        let key = comparable(&word);
-        let paired = match key.as_str() {
-            "you" => Some("know"),
-            "i" => Some("mean"),
-            _ => None,
-        };
-        if let Some(pair) = paired
-            && input.peek().is_some_and(|next| comparable(next) == pair)
-        {
-            input.next();
-        } else if !word.text.trim().is_empty()
-            && !matches!(
-                key.as_str(),
-                "ah" | "eh" | "er" | "erm" | "hm" | "hmm" | "mm" | "uh" | "um" | "huh"
-            )
-        {
-            words.push(word);
-        }
-    }
-    words
 }
 
 pub(crate) fn text(words: &[TimedWord]) -> String {
@@ -130,8 +107,21 @@ impl AsrResult {
         out
     }
 
-    pub(crate) fn from_windows(windows: impl IntoIterator<Item = Vec<TimedWord>>) -> Self {
-        Self::from_words(windows.into_iter().flat_map(clean).collect(), None)
+    pub(crate) fn from_windows(
+        windows: impl IntoIterator<Item = Vec<TimedWord>>,
+        mode: TranscriptMode,
+        language: Option<&str>,
+        lexicon: &Lexicon,
+    ) -> Self {
+        let words = windows.into_iter().flat_map(|mut words| match mode {
+            TranscriptMode::Verbatim => words,
+            TranscriptMode::Clean => {
+                lexicon.correct_words(&mut words);
+                crate::fillers::remove(&mut words, language);
+                words
+            }
+        });
+        Self::from_words(words.collect(), None)
     }
 }
 
@@ -170,23 +160,27 @@ mod tests {
             .collect()
     }
 
+    fn cleaned(windows: impl IntoIterator<Item = Vec<TimedWord>>) -> AsrResult {
+        AsrResult::from_windows(windows, TranscriptMode::Clean, None, &Lexicon::default())
+    }
+
     #[test]
     fn boundary_preserves_repetition_and_earlier_punctuation() {
         let text = "Słuchaj! To to to to jest mój dom. Bardzo bardzo lubię to.";
-        let row = AsrResult::from_windows([line(0., text)]);
+        let row = cleaned([line(0., text)]);
         assert_eq!(row.text, text);
     }
 
     #[test]
     fn separate_windows_keep_words_and_repeated_speech_after_a_pause() {
-        let row = AsrResult::from_windows([line(1., "Tak"), line(8., "Tak")]);
+        let row = cleaned([line(1., "Tak"), line(8., "Tak")]);
         assert_eq!(row.text, "Tak Tak");
         assert!(row.segments()[1].start_seconds >= 8.0);
     }
 
     #[test]
     fn timed_repetitions_stay_and_sentences_split() {
-        let row = AsrResult::from_windows([line(2., "Um I I transcribe. Hello!")]);
+        let row = cleaned([line(2., "Umm I I transcribe. Hello!")]);
         assert_eq!(row.text, "I I transcribe. Hello!");
         let segments = row.segments();
         assert_eq!(segments.len(), 2);
@@ -196,9 +190,14 @@ mod tests {
     }
 
     #[test]
-    fn cleanup_drops_fillers() {
-        let row = AsrResult::from_windows([line(0., "Um, you know, I mean, we we did it!")]);
-        assert_eq!(row.text, "we we did it!");
+    fn english_cleanup_preserves_meaningful_phrases() {
+        let row = AsrResult::from_windows(
+            [line(0., "Um, erm, do you know what I mean?")],
+            TranscriptMode::Clean,
+            Some("en"),
+            &Lexicon::default(),
+        );
+        assert_eq!(row.text, "do you know what I mean?");
         assert!(row.words.iter().all(|word| word.confidence.is_none()));
         assert!(row.language.is_none());
     }

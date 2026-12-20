@@ -10,7 +10,7 @@ pub(crate) use recording::Recording;
 
 use std::{borrow::Cow, path::Path};
 
-use crate::{AsrResult, TimedWord};
+use crate::{AsrResult, TimedWord, TranscriptMode};
 
 type DecodeResult = Result<AsrResult, vis_inference_c::Error>;
 
@@ -47,12 +47,14 @@ pub(crate) enum Language<'a> {
 
 #[derive(Clone, Copy)]
 pub(crate) struct Final<'a> {
+    pub(crate) mode: TranscriptMode,
     pub(crate) lexicon: &'a crate::lexicon::Lexicon,
     pub(crate) speech: &'a dyn Fn(&[f32]) -> crate::regions::Regions,
 }
 
 pub(crate) struct Stream {
     inner: vis_inference_c::Stream,
+    language: Option<String>,
     /// Shares the weights; decodes the whole utterance at the end.
     model: vis_inference_c::Model,
     /// The utterance at `RATE`, kept for that final decode.
@@ -95,6 +97,7 @@ impl Model {
     pub(crate) fn start(&mut self, language: Option<&str>) -> Result<Stream, String> {
         self.0.set_language(language).map_err(failed)?;
         Ok(Stream {
+            language: language.map(str::to_owned),
             inner: self.0.stream(LIVE_CHUNK_MS, threads()).map_err(failed)?,
             model: self.0.clone(),
             pcm: Vec::new(),
@@ -128,6 +131,7 @@ impl Model {
         decode(
             pcm,
             windows,
+            selected,
             context,
             |part| {
                 let primary = recognize(&self.0, part)?;
@@ -647,6 +651,7 @@ fn decode_part(
 fn decode(
     mut pcm: Recording<'_>,
     windows: &[std::ops::Range<usize>],
+    language: Option<&str>,
     context: Final<'_>,
     mut transcribe: impl FnMut(&[f32]) -> DecodeResult,
     mut stream: impl FnMut(&[f32]) -> DecodeResult,
@@ -693,11 +698,12 @@ fn decode(
                 .min(99),
         );
     }
-    // Match raw readings before applying learned spellings.
-    for chunk in &mut chunks {
-        context.lexicon.correct_words(chunk);
-    }
-    Ok(AsrResult::from_windows(chunks))
+    Ok(AsrResult::from_windows(
+        chunks,
+        context.mode,
+        language,
+        context.lexicon,
+    ))
 }
 
 impl Stream {
@@ -727,6 +733,7 @@ impl Stream {
         decode(
             Recording::Pcm(&self.pcm),
             std::slice::from_ref(&(0..self.pcm.len())),
+            self.language.as_deref(),
             context,
             |part| recognize(&self.model, part),
             |part| stream_reading(&self.model, part),
@@ -886,6 +893,7 @@ mod tests {
         static LEXICON: std::sync::LazyLock<crate::lexicon::Lexicon> =
             std::sync::LazyLock::new(Default::default);
         Final {
+            mode: TranscriptMode::Clean,
             lexicon: &LEXICON,
             speech: &|pcm| {
                 crate::regions::Regions::from_scores(
@@ -933,6 +941,7 @@ mod tests {
         let row = decode(
             Recording::Wav(wav),
             std::slice::from_ref(&(start..end)),
+            None,
             context(),
             |part| {
                 assert_eq!(part.len(), RATE as usize);
@@ -956,6 +965,7 @@ mod tests {
             let row = decode(
                 Recording::Pcm(&vec![value; samples]),
                 std::slice::from_ref(&(0..samples)),
+                None,
                 context(),
                 |_| {
                     calls += 1;
@@ -976,6 +986,7 @@ mod tests {
         let row = decode(
             Recording::Pcm(&pcm),
             std::slice::from_ref(&(0..pcm.len())),
+            None,
             Final {
                 speech: &|_| crate::regions::Regions::from_scores(&[1.; 415]),
                 ..context()
@@ -998,6 +1009,7 @@ mod tests {
         let row = decode(
             Recording::Pcm(&pcm),
             std::slice::from_ref(&(0..pcm.len())),
+            None,
             context(),
             |part| {
                 lengths.push(part.len());
@@ -1024,6 +1036,7 @@ mod tests {
         let row = decode(
             Recording::Pcm(&pcm),
             std::slice::from_ref(&(0..pcm.len())),
+            None,
             context(),
             |part| {
                 lengths.push(part.len());
@@ -1056,6 +1069,7 @@ mod tests {
         let row = decode(
             Recording::Pcm(&pcm),
             std::slice::from_ref(&(0..pcm.len())),
+            None,
             Final {
                 speech: &|part| {
                     if part.len() == 160_000 {
@@ -1139,6 +1153,7 @@ mod tests {
             let row = decode(
                 Recording::Pcm(&pcm),
                 windows,
+                None,
                 Final {
                     speech: &|part| {
                         if active && part.len() == 96_000 {
@@ -1172,6 +1187,7 @@ mod tests {
         let row = decode(
             Recording::Pcm(&pcm),
             std::slice::from_ref(&(0..pcm.len())),
+            None,
             context(),
             |_| Ok(reading(replies.next().unwrap())),
             |_| panic!("unexpected streaming retry"),

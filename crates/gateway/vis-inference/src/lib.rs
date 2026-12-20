@@ -15,6 +15,7 @@ pub fn injection_pin() -> &'static str {
 }
 mod edge;
 mod edge_prompt;
+mod fillers;
 mod generation;
 mod injection;
 mod jobs;
@@ -37,7 +38,7 @@ mod transcript;
 mod tts;
 mod vad;
 pub use transcriber::{SpeechDetector, Transcriber, TranscriptionStatus};
-pub use transcript::{AsrResult, TimedWord, TranscriptSegment};
+pub use transcript::{AsrResult, TimedWord, TranscriptMode, TranscriptSegment};
 mod voice;
 
 use jobs::Jobs;

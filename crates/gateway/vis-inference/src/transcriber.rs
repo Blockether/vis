@@ -1,7 +1,7 @@
 //! File transcription shares model weights with live speech on the gateway.
 
 use crate::{
-    AsrResult, asr,
+    AsrResult, TranscriptMode, asr,
     assets::{self, Assets},
     lexicon::Lexicon,
     live::Decoder,
@@ -131,11 +131,13 @@ impl Transcriber {
         &self,
         pcm: &[f32],
         language: Option<&str>,
+        mode: TranscriptMode,
         mut progress: impl FnMut(u32),
     ) -> Result<AsrResult, String> {
         self.transcribe_with(
             asr::Recording::Pcm(pcm),
             false,
+            mode,
             &Lexicon::default(),
             language.map(asr::Language::Selected),
             &mut progress,
@@ -147,11 +149,13 @@ impl Transcriber {
         &self,
         wav: vis_inference_c::Wav,
         language: Option<&str>,
+        mode: TranscriptMode,
         mut progress: impl FnMut(u32),
     ) -> Result<AsrResult, String> {
         self.transcribe_with(
             asr::Recording::Wav(wav),
             false,
+            mode,
             &Lexicon::default(),
             language.map(asr::Language::Selected),
             &mut progress,
@@ -162,6 +166,7 @@ impl Transcriber {
         &self,
         mut pcm: asr::Recording<'_>,
         preserve_audio: bool,
+        mode: TranscriptMode,
         lexicon: &Lexicon,
         language: Option<asr::Language<'_>>,
         progress: &mut impl FnMut(u32),
@@ -179,6 +184,7 @@ impl Transcriber {
             pcm,
             &windows,
             asr::Final {
+                mode,
                 lexicon,
                 speech: &|part| Regions::detect(&detector.0.model, part).unwrap_or_default(),
             },
