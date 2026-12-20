@@ -1,4 +1,5 @@
-import { createContext, Fragment, useContext, useEffect, useState, type ReactNode } from 'react';
+import { keyed } from '../lib/keyed';
+import { createContext, Fragment, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { commandLabel, operationIcon } from '../lib/digest-caption';
 import { BadgeRow, CompareGrid, NumberedCode, StepsRows, TallyBar } from './ViewDetail';
 import { TONE_WORD } from '../lib/view-ink';
@@ -187,11 +188,10 @@ function ActivityDiff({ diff }: { diff: ActivityDiffEvidence }) {
       aria-label="Unified diff"
     >
       <div className="w-max min-w-full">
-        {diff.lines
-          .filter((line) => !line.is_redacted)
-          .map((line, index) => (
+        {keyed(diff.lines.filter((line) => !line.is_redacted), (line) => `${line.kind}:${line.text}`)
+          .map(({ item: line, key }) => (
             <span
-              key={`${index}-${line.kind}-${line.text}`}
+              key={key}
               className={`flex w-max min-w-full whitespace-pre px-(--layout-sm) py-(--layout-pixel) ${diffLineInk(line.kind)}`}
             >
               <span className="w-3 shrink-0 select-none text-center" aria-hidden="true">
@@ -587,11 +587,11 @@ function commandPreview(command: string) {
 }
 
 function TerminalCommand({ command }: Pick<ActivityTerminalBlock, 'command'>) {
-  const stages = command.map((stage, index) => {
+  const stages = keyed(command, (stage) => stage).map(({ item: stage, key }, index) => {
     const match = index > 0 ? TERMINAL_STAGE.exec(stage) : null;
     return (
       <div
-        key={`stage-${index}`}
+        key={key}
         data-terminal-stage
         className={`whitespace-pre-wrap [overflow-wrap:anywhere] text-code-foreground ${index > 0 ? 'pl-(--layout-marker)' : ''}`}
       >
@@ -655,17 +655,25 @@ function ActivityTerminal({ block, tail }: { block: ActivityTerminalBlock; tail?
     </div>
   );
 }
+function runIdentity([block]: ActivityContent[]) {
+  if ('attachment_id' in block) return block.attachment_id;
+  if (block.type === 'terminal') return JSON.stringify(block.command);
+  if (block.type === 'heading') return block.text;
+  if (block.type === 'table') return JSON.stringify(block.columns);
+  return block.type;
+}
+
 function ActivityBody({ content, running, isRich = false }: { content: ActivityContent[]; running: boolean; isRich?: boolean }) {
   const attachment = useContext(ActivityAttachmentContext);
   return (
     <div className={`grid min-w-0 ${isRich ? 'gap-(--layout-gap)' : 'gap-(--layout-xs)'}`} data-activity-content>
-      {activityContentRuns(content).map((blocks, index) => {
+      {keyed(activityContentRuns(content), runIdentity).map(({ item: blocks, key }, index) => {
         const block = blocks[0];
         switch (block.type) {
           case 'heading':
             return (
               <h5
-                key={index}
+                key={key}
                 className={`${ACTIVITY_TEXT_INSET} type-trace-caption emphasis-strong text-code-result ${index > 0 ? 'mt-(--layout-md)' : 'mt-(--text-meta--line-height)'}`}
               >
                 {block.text}
@@ -674,7 +682,7 @@ function ActivityBody({ content, running, isRich = false }: { content: ActivityC
           case 'text':
             return (
               <p
-                key={index}
+                key={key}
                 className={`${ACTIVITY_TEXT_INSET} whitespace-pre-wrap break-words type-trace-caption text-code-result`}
               >
                 {block.text}
@@ -682,7 +690,7 @@ function ActivityBody({ content, running, isRich = false }: { content: ActivityC
             );
           case 'markdown':
             return (
-              <div key={index} className={`min-w-0 ${ACTIVITY_TEXT_INSET}`}>
+              <div key={key} className={`min-w-0 ${ACTIVITY_TEXT_INSET}`}>
                 <Markdown compact nested headingLevel={5}>
                   {block.text}
                 </Markdown>
@@ -693,7 +701,7 @@ function ActivityBody({ content, running, isRich = false }: { content: ActivityC
           case 'steps':
           case 'badge':
             return (
-              <div key={index} className={`min-w-0 ${ACTIVITY_TEXT_INSET}`}>
+              <div key={key} className={`min-w-0 ${ACTIVITY_TEXT_INSET}`}>
                 {block.type === 'tally' && <TallyBar {...block} />}
                 {block.type === 'compare' && <CompareGrid rows={block.rows} />}
                 {block.type === 'steps' && <StepsRows steps={block.steps} />}
@@ -704,14 +712,14 @@ function ActivityBody({ content, running, isRich = false }: { content: ActivityC
           case 'diff':
             if (block.type === 'code' && (block.start_line !== undefined || block.marks?.length)) {
               return (
-                <div key={index} className={`min-w-0 ${ACTIVITY_TEXT_INSET}`}>
+                <div key={key} className={`min-w-0 ${ACTIVITY_TEXT_INSET}`}>
                   <NumberedCode {...block} />
                 </div>
               );
             }
             return (
               <SyntaxCodeBlock
-                key={index}
+                key={key}
                 value={block.text}
                 language={block.type === 'diff' ? 'diff' : (block.language ?? 'text')}
                 compact
@@ -722,7 +730,7 @@ function ActivityBody({ content, running, isRich = false }: { content: ActivityC
           case 'table':
             return (
               <div
-                key={index}
+                key={key}
                 className="min-w-0 overflow-x-auto px-(--layout-xs)"
                 role="group"
                 aria-label="Activity table"
@@ -774,10 +782,10 @@ function ActivityBody({ content, running, isRich = false }: { content: ActivityC
               </div>
             );
           case 'terminal':
-            return <ActivityTerminal key={index} block={block} />;
+            return <ActivityTerminal key={key} block={block} />;
           case 'progress':
             return (
-              <div key={index} className={`${ACTIVITY_TEXT_INSET} type-trace-caption text-dialog-hint`}>
+              <div key={key} className={`${ACTIVITY_TEXT_INSET} type-trace-caption text-dialog-hint`}>
                 <p>
                   {block.label}
                   {block.total !== undefined
@@ -798,7 +806,7 @@ function ActivityBody({ content, running, isRich = false }: { content: ActivityC
             );
           default:
             return (
-              <div key={index} className={`min-w-0 ${ACTIVITY_TEXT_INSET}`}>
+              <div key={key} className={`min-w-0 ${ACTIVITY_TEXT_INSET}`}>
                 <p className="type-trace-caption text-dialog-hint">{block.label}</p>
                 {attachment?.(block.attachment_id) ?? (
                   <p className="type-trace-caption text-dialog-hint">Attachment unavailable</p>
@@ -1276,9 +1284,9 @@ function ActivityStep({
             {content && content.length > 0 && (
               <ActivityBody content={content} running={running} isRich={rich} />
             )}
-            {sections.map((section, index) => (
+            {keyed(sections, (section) => JSON.stringify([section.trail, section.headline])).map(({ item: section, key }, index) => (
               <ActivitySectionView
-                key={index}
+                key={key}
                 section={section}
                 isRich={rich}
                 running={running}
@@ -1626,9 +1634,8 @@ function ActivityHistoryThread({
   setLoaded: React.Dispatch<React.SetStateAction<Array<LoadedActivity | undefined>>>;
 }) {
   const source = useContext(ActivityHistoryContext);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState<{ request: object; error: string }>();
   const pages = activities.map((activity, index) => {
     const cached = loaded[index]?.receipt;
     const embedded = activity.history;
@@ -1695,22 +1702,24 @@ function ActivityHistoryThread({
       return merged;
     });
   };
+  const request = useMemo(
+    () => isOpen && source && incomplete ? { attempt, historyKey, source } : null,
+    [attempt, historyKey, incomplete, isOpen, source],
+  );
+  const busy = request !== null && result?.request !== request;
+  const error = result?.request === request ? result.error : '';
   useEffect(() => {
-    if (!isOpen || !source || !incomplete) return;
+    if (!request) return;
     const controller = new AbortController();
-    setBusy(true);
-    setError('');
-    void (async () => {
-      try {
-        await Promise.all(activities.map((_, index) => read(index, controller.signal)));
-      } catch (cause) {
-        if (!controller.signal.aborted)
-          setError(cause instanceof Error ? cause.message : 'Activity could not be loaded.');
-      }
-      if (!controller.signal.aborted) setBusy(false);
-    })();
+    const settle = (message: string) => {
+      if (!controller.signal.aborted) setResult({ request, error: message });
+    };
+    void Promise.all(activities.map((_, index) => read(index, controller.signal))).then(
+      () => settle(''),
+      (cause) => settle(cause instanceof Error ? cause.message : 'Activity could not be loaded.'),
+    );
     return () => controller.abort();
-  }, [attempt, historyKey, incomplete, isOpen, source]);
+  }, [request]);
   return (
     <div className="min-w-0" aria-busy={busy}>
       <ActivityThread activity={page} />

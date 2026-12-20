@@ -1,5 +1,5 @@
 import { useSaveStatus } from '@/components/ui/use-save-status';
-import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { GatewayConn, SpeechPrefs, ThemePref, Toggle, ToggleGroup } from '../lib/types';
 import { GatewayClient } from '../lib/gateway';
@@ -177,21 +177,21 @@ export function SettingsDialog({
   useEffect(() => watchThemePref(setPref), []);
   useEffect(() => watchAppearance(setAppearance), []);
 
+  const handleKeyDown = useEffectEvent((event: KeyboardEvent) => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    // One Escape, one surface: the pairing form closes first, or adding a machine
+    // and reading its settings ended on the same keystroke.
+    if (isAdding) {
+      setIsAdding(false);
+      return;
+    }
+    onClose?.();
+  });
   useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      // One Escape, one surface: the pairing form closes first, or adding a machine
-      // and reading its settings ended on the same keystroke.
-      if (isAdding) {
-        setIsAdding(false);
-        return;
-      }
-      onClose?.();
-    };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isAdding, onClose]);
+  }, []);
 
   async function chooseTheme(next: ThemePref) {
     await themeSave.track(async () => {

@@ -1,0 +1,251 @@
+file,original_line,rule,assessment,remaining_line,reason
+src/App.tsx,375,no-high-complexity-react-function,debt,477,"Shell mixes navigation, connection recovery and layout"
+src/App.tsx,375,no-giant-component,debt,477,"Shell mixes navigation, connection recovery and layout"
+src/App.tsx,417,rerender-state-only-in-handlers,noise,,Talk links wake the router after an external event
+src/App.tsx,574,set-state-in-effect,noise,,Pairing writes the new connection before updating the shell
+src/App.tsx,737,set-state-in-effect,debt,,Pending share already comes from a lazy state initializer
+src/App.tsx,809,set-state-in-effect,debt,,Initial navigation waits for stored connections
+src/App.tsx,967,js-set-map-lookups,noise,,Each pairing has its own address list
+src/App.tsx,1001,set-state-in-effect,debt,,An external share first renders a nonce then navigates
+src/App.tsx,1011,set-state-in-effect,risk,,Compatibility verdict can outlive its gateway
+src/App.tsx,1055,no-set-state-after-await-in-effect,risk,,A later probe can replace an in-flight recovery before it publishes
+src/App.tsx,1335,set-state-in-effect,debt,,Push tap state is consumed only by routing
+src/App.tsx,1344,set-state-in-effect,debt,,Talk link state is consumed only by routing
+src/App.tsx,1433,async-await-in-loop,noise,,Each storage patch reads and writes the entire connection list
+src/components/ActivityPanel.tsx,208,no-array-index-as-key,noise,,Static display fragments have no local state or editable controls
+src/components/ActivityPanel.tsx,607,no-array-index-as-key,noise,,Static display fragments have no local state or editable controls
+src/components/ActivityPanel.tsx,681,no-array-index-as-key,debt,,"Shared content switch uses position for all block types, including media"
+src/components/ActivityPanel.tsx,690,no-array-index-as-key,debt,,"Shared content switch uses position for all block types, including media"
+src/components/ActivityPanel.tsx,698,no-array-index-as-key,debt,,"Shared content switch uses position for all block types, including media"
+src/components/ActivityPanel.tsx,709,no-array-index-as-key,debt,,"Shared content switch uses position for all block types, including media"
+src/components/ActivityPanel.tsx,720,no-array-index-as-key,debt,,"Shared content switch uses position for all block types, including media"
+src/components/ActivityPanel.tsx,727,no-array-index-as-key,debt,,"Shared content switch uses position for all block types, including media"
+src/components/ActivityPanel.tsx,738,no-array-index-as-key,debt,,"Shared content switch uses position for all block types, including media"
+src/components/ActivityPanel.tsx,790,no-array-index-as-key,debt,,"Shared content switch uses position for all block types, including media"
+src/components/ActivityPanel.tsx,793,no-array-index-as-key,debt,,"Shared content switch uses position for all block types, including media"
+src/components/ActivityPanel.tsx,814,no-array-index-as-key,debt,,"Shared content switch uses position for all block types, including media"
+src/components/ActivityPanel.tsx,854,no-high-complexity-react-function,debt,849,`ActivitySectionView` has cyclomatic complexity 21
+src/components/ActivityPanel.tsx,1080,no-high-complexity-react-function,debt,1075,`ActivityStep` has cyclomatic complexity 78
+src/components/ActivityPanel.tsx,1294,no-array-index-as-key,risk,,Reordering directories transferred disclosure to the wrong section.
+src/components/ActivityPanel.tsx,1718,set-state-in-effect,debt,,History changes trigger a separate busy-state render
+src/components/AgentDock.tsx,47,purity,risk,,Clock read can become stale under memoization
+src/components/AppAttachment.tsx,389,no-high-complexity-react-function,debt,482,Branches combine distinct responsibilities in AppSurface
+src/components/AppAttachment.tsx,389,no-giant-component,debt,,Long render mixes logic with markup in AppSurface
+src/components/AppAttachment.tsx,425,no-pass-data-to-parent,debt,,Parent mirrors state received from the view
+src/components/AppAttachment.tsx,425,no-pass-live-state-to-parent,debt,,Parent mirrors the child session state
+src/components/AppAttachment.tsx,425,no-prop-callback-in-effect,risk,,Unstable callback identity can trigger repeated notifications
+src/components/AppAttachment.tsx,599,prefer-use-effect-event,debt,,Listener lifetime depends on callback identity
+src/components/AppAttachment.tsx,775,no-high-complexity-react-function,debt,,Branches combine distinct responsibilities in AppAttachmentRow
+src/components/AppAttachment.tsx,807,no-adjust-state-on-prop-change,debt,842,Restoring a disconnected app forces another paint
+src/components/AppAttachment.tsx,807,set-state-in-effect,debt,841,Synchronous reset renders a second time
+src/components/AppAttachment.tsx,808,no-adjust-state-on-prop-change,debt,841,Restoring a disconnected app forces another paint
+src/components/AppNodes.tsx,8,no-flush-sync,noise,8,Browser requires committed DOM before synchronous copy or layout read
+src/components/AppNodes.tsx,135,no-high-complexity-react-function,debt,,Branches combine distinct responsibilities in ThreadBlock
+src/components/AppNodes.tsx,563,no-array-index-as-key,risk,,Position keys can reuse DOM across reordered records
+src/components/AppNodes.tsx,1169,no-giant-component,debt,,Long render mixes logic with markup in DiffNodeView
+src/components/AppNodes.tsx,1631,no-high-complexity-react-function,debt,,Branches combine distinct responsibilities in DiffToolbar
+src/components/ArtifactsSheet.tsx,160,set-state-in-effect,debt,,Synchronous reset renders a second time
+src/components/ArtifactsSheet.tsx,404,no-high-complexity-react-function,debt,,Branches combine distinct responsibilities in Thumb
+src/components/ArtifactsSheet.tsx,796,no-fetch-in-effect,debt,,Read ignores late responses but lacks request cancellation
+src/components/ArtifactsSheet.tsx,841,no-high-complexity-react-function,debt,,Branches combine distinct responsibilities in ArtifactDetail
+src/components/ArtifactsSheet.tsx,1208,js-set-map-lookups,debt,,Repeated membership scan during filtering
+src/components/BackgroundTasks.tsx,152,set-state-in-effect,debt,152,Synchronous reset renders a second time
+src/components/BackgroundTasks.tsx,193,js-set-map-lookups,debt,,Repeated membership scan during filtering
+src/components/CanvasItem.tsx,578,no-high-complexity-react-function,debt,635,Branches combine distinct responsibilities in Item
+src/components/CanvasThreads.tsx,103,no-high-complexity-react-function,debt,181,Branches combine distinct responsibilities in Thread
+src/components/CanvasThreads.tsx,290,no-high-complexity-react-function,debt,,Branches combine distinct responsibilities in CanvasThreads
+src/components/ChatContent.tsx,347,no-array-index-as-key,noise,,Static display fragments have no local state or editable controls
+src/components/ChatContent.tsx,428,no-high-complexity-react-function,debt,430,`SyntaxCodeBlock` has cyclomatic complexity 18
+src/components/ChatContent.tsx,489,no-array-index-as-key,noise,,Static display fragments have no local state or editable controls
+src/components/ChatContent.tsx,891,no-array-index-as-key,noise,,Static display fragments have no local state or editable controls
+src/components/ChatContent.tsx,1524,no-high-complexity-react-function,debt,1526,`ToolCard` has cyclomatic complexity 22
+src/components/ChatContent.tsx,2334,no-high-complexity-react-function,debt,2324,`AttachmentTile` has cyclomatic complexity 31
+src/components/ChatContent.tsx,2642,set-state-in-effect,risk,,Document version changes can briefly show the previous cut
+src/components/ChatContent.tsx,3602,no-array-index-as-key,risk,,Queued messages without IDs can transfer attachment state when reordered
+src/components/ChatContent.tsx,3614,no-high-complexity-react-function,debt,3599,`TraceSegment` has cyclomatic complexity 30
+src/components/ChatContent.tsx,4244,no-high-complexity-react-function,debt,4229,`ErrorBlockCard` has cyclomatic complexity 24
+src/components/ChatContent.tsx,4376,no-high-complexity-react-function,debt,4361,`ContentBlockView` has cyclomatic complexity 25
+src/components/ChatContent.tsx,5568,no-high-complexity-react-function,debt,5553,`AssistantMessage` has cyclomatic complexity 54
+src/components/ChatContent.tsx,5845,set-state-in-effect,debt,,Pruning the attachment snapshot in layout effects triggers another render
+src/components/ChatContent.tsx,5863,set-state-in-effect,debt,,Pruning the attachment snapshot in layout effects triggers another render
+src/components/ChatContent.tsx,6024,no-high-complexity-react-function,debt,6006,`UserFileAttachment` has cyclomatic complexity 16
+src/components/DataTable.tsx,265,no-giant-component,debt,,Long render mixes logic with markup in DataTable
+src/components/DataTable.tsx,265,no-high-complexity-react-function,debt,,Branches combine distinct responsibilities in DataTable
+src/components/DataTable.tsx,525,no-array-index-as-key,risk,,Position keys can reuse DOM across reordered records
+src/components/DocArtifact.tsx,525,no-high-complexity-react-function,debt,572,Branches combine distinct responsibilities in DocOverlay
+src/components/HumanInputPrompt.tsx,537,no-high-complexity-react-function,debt,637,Branches combine distinct responsibilities in HumanInputFieldRow
+src/components/HumanInputPrompt.tsx,537,no-giant-component,debt,,Long render mixes logic with markup in HumanInputFieldRow
+src/components/HumanInputPrompt.tsx,594,no-array-index-as-key,risk,,Position keys can reuse DOM across reordered records
+src/components/HumanInputPrompt.tsx,977,prefer-use-effect-event,debt,,Listener lifetime depends on callback identity
+src/components/ImageViewer.tsx,184,no-high-complexity-react-function,debt,185,Branches combine distinct responsibilities in ImageViewer
+src/components/ImageViewer.tsx,184,no-giant-component,debt,185,Long render mixes logic with markup in ImageViewer
+src/components/ImageViewer.tsx,350,prefer-use-effect-event,debt,,Listener lifetime depends on callback identity
+src/components/ImageViewer.tsx,350,prefer-use-effect-event,debt,,Listener lifetime depends on callback identity
+src/components/JustifiedProse.tsx,12,no-flush-sync,noise,12,Browser requires committed DOM before synchronous copy or layout read
+src/components/LiveArtifact.tsx,119,no-fetch-in-effect,debt,,Read ignores late responses but lacks request cancellation
+src/components/LiveArtifact.tsx,121,set-state-in-effect,debt,,Synchronous reset renders a second time
+src/components/LiveCanvas.tsx,187,no-high-complexity-react-function,debt,258,Branches combine distinct responsibilities in LiveCanvas
+src/components/LiveCanvas.tsx,187,no-giant-component,debt,258,Long render mixes logic with markup in LiveCanvas
+src/components/LiveCanvas.tsx,487,set-state-in-effect,noise,558,Card measurements depend on committed layout
+src/components/LiveCanvas.tsx,660,click-events-have-key-events,noise,,Captured clicks suppress gestures after pointer drag
+src/components/LiveView.tsx,690,no-array-index-as-key,risk,,Position keys can reuse DOM across reordered records
+src/components/LiveView.tsx,738,no-high-complexity-react-function,debt,741,Branches combine distinct responsibilities in LogRows
+src/components/LiveView.tsx,816,set-state-in-effect,debt,819,Synchronous reset renders a second time
+src/components/LiveView.tsx,833,async-defer-await,noise,836,Reader must await this page before checking cancellation and consuming its lines
+src/components/LiveView.tsx,1618,no-array-index-as-key,risk,,Position keys can reuse DOM across reordered records
+src/components/LiveView.tsx,2009,no-high-complexity-react-function,debt,,Branches combine distinct responsibilities in NodeBody
+src/components/LiveView.tsx,2232,no-high-complexity-react-function,debt,2267,Branches combine distinct responsibilities in LiveViewPanel
+src/components/LiveView.tsx,2232,no-giant-component,debt,2267,Long render mixes logic with markup in LiveViewPanel
+src/components/LiveView.tsx,2721,prefer-use-effect-event,debt,,Listener lifetime depends on callback identity
+src/components/LiveVoicePanel.tsx,103,no-pass-data-to-parent,debt,105,The parent needs the active phase to gate other microphone controls.
+src/components/LiveVoicePanel.tsx,103,no-pass-live-state-to-parent,debt,105,The parent needs the active phase to gate other microphone controls.
+src/components/LiveVoicePanel.tsx,103,no-prop-callback-in-effect,risk,105,Replacing the activity callback cancelled a pending start. The regression test now covers this.
+src/components/LiveVoicePanel.tsx,219,no-high-complexity-react-function,debt,221,Branches combine distinct responsibilities in LiveVoicePanelContent
+src/components/Machines.tsx,382,set-state-in-effect,debt,,Synchronous effect resets state after rendering an obsolete value
+src/components/Machines.tsx,1091,no-array-index-as-key,noise,,Static display fragments have no local state or editable controls
+src/components/PdfArtifact.tsx,82,no-derived-state,debt,,Range input is copied into state although it can be read directly
+src/components/PerfOverlay.tsx,183,no-high-complexity-react-function,debt,183,`PerfOverlay` has cyclomatic complexity 37
+src/components/ProjectFolderSheet.tsx,260,no-high-complexity-react-function,debt,260,`ProjectFolderSheet` has cyclomatic complexity 46
+src/components/ProjectFolderSheet.tsx,260,no-giant-component,debt,260,"Component ""ProjectFolderSheet"" is over 300 lines long"
+src/components/ProviderAuth.tsx,205,no-array-index-as-key,noise,,Quota rows are read-only and use provider IDs when available
+src/components/ProviderAuth.tsx,608,set-state-in-effect,risk,,Form fields may briefly remain visible when the machine changes
+src/components/ProviderAuth.tsx,1055,no-array-index-as-key,noise,,Static display fragments have no local state or editable controls
+src/components/ProviderAuth.tsx,1118,no-high-complexity-react-function,debt,1125,`ProviderFlowPanel` has cyclomatic complexity 31
+src/components/ProviderLimitReset.tsx,21,no-high-complexity-react-function,debt,21,`ProviderLimitReset` has cyclomatic complexity 31
+src/components/QrScanner.tsx,53,set-state-in-effect,debt,,Synchronous effect resets state after rendering an obsolete value
+src/components/ReferenceAttachment.tsx,213,set-state-in-effect,risk,,Previous media can be shown while a new reference starts loading
+src/components/SessionHeader.tsx,139,no-high-complexity-react-function,debt,140,`SessionHeader` has cyclomatic complexity 34
+src/components/SessionHealth.tsx,15,no-high-complexity-react-function,debt,15,`SessionHealth` has cyclomatic complexity 30
+src/components/SessionList.tsx,465,no-giant-component,debt,446,"Component ""SessionRow"" is over 300 lines long"
+src/components/SessionList.tsx,465,no-high-complexity-react-function,debt,446,`SessionRow` has cyclomatic complexity 61
+src/components/SessionList.tsx,655,set-state-in-effect,debt,,Synchronous effect resets state after rendering an obsolete value
+src/components/SessionList.tsx,1002,set-state-in-effect,debt,,Synchronous effect resets state after rendering an obsolete value
+src/components/SessionList.tsx,1020,no-high-complexity-react-function,debt,1002,`SessionStatsPanel` has cyclomatic complexity 24
+src/components/SessionNavigator.tsx,717,no-high-complexity-react-function,debt,717,`MachineTab` has cyclomatic complexity 18
+src/components/SwipeActions.tsx,326,no-high-complexity-react-function,debt,326,`SwipeActions` has cyclomatic complexity 13
+src/components/TextArtifact.tsx,101,no-array-index-as-key,noise,,Static display fragments have no local state or editable controls
+src/components/TextArtifact.tsx,144,no-fetch-in-effect,debt,,Manual artifact fetch ignores late results but does not cancel the read
+src/components/ThisComputer.tsx,60,no-high-complexity-react-function,debt,,`ThisComputer` has cyclomatic complexity 23
+src/components/ViewDetail.tsx,117,no-array-index-as-key,noise,,Static display fragments have no local state or editable controls
+src/components/ViewDetail.tsx,137,no-array-index-as-key,noise,,Static display fragments have no local state or editable controls
+src/components/ZipArchive.tsx,85,set-state-in-effect,debt,,Synchronous effect resets state after rendering an obsolete value
+src/components/ui/collapsible.tsx,127,no-layout-property-animation,noise,127,Height must move adjacent rows during expansion and collapse; reduced motion is honored
+src/components/ui/collapsible.tsx,127,no-layout-property-animation,noise,127,Height must move adjacent rows during expansion and collapse; reduced motion is honored
+src/components/ui/copy-button.tsx,82,no-high-complexity-react-function,debt,84,`CopyButton` has cyclomatic complexity 26
+src/components/ui/item.tsx,244,no-high-complexity-react-function,debt,244,`ItemChoiceCell` has cyclomatic complexity 15
+src/components/ui/select.tsx,74,no-high-complexity-react-function,debt,74,`Select` has cyclomatic complexity 22
+src/components/ui/use-anchored-layer.ts,75,effect-needs-cleanup,noise,75,Listeners are removed. A one-shot focus return must outlive the dismissed layer
+src/lib/attachment-cache.ts,181,async-await-in-loop,debt,,Independent storage operations wait for each other
+src/lib/clamp-motion.ts,55,set-state-in-effect,noise,55,Layout measurements decide whether the clamp must apply before paint
+src/lib/desktop-notify.ts,176,async-await-in-loop,debt,,Independent storage operations wait for each other
+src/lib/desktop-notify.ts,194,async-await-in-loop,noise,,Desktop banners must preserve discovery order
+src/lib/diagnostics.ts,209,async-await-in-loop,debt,,Independent storage operations wait for each other
+src/lib/gateway.ts,871,async-await-in-loop,noise,871,Stream consumers must receive payloads in event order with backpressure
+src/lib/live-view.ts,2421,js-set-map-lookups,debt,,Membership scans grow with the number of selected options
+src/lib/notify.ts,178,async-await-in-loop,noise,,Read-modify-write updates to shared storage must remain serialized
+src/lib/oauth.ts,220,async-await-in-loop,noise,,Manual OAuth input must wait for the active poll or submission
+src/lib/pending-voice.ts,152,async-await-in-loop,debt,,Independent storage operations wait for each other
+src/lib/relay.ts,248,async-await-in-loop,noise,,Stop retries after transport failure to avoid repeated timeouts
+src/lib/share-files.ts,41,async-await-in-loop,debt,,Independent storage operations wait for each other
+src/lib/share-files.ts,56,async-await-in-loop,noise,,Bound peak memory when the native bridge decodes large files
+src/lib/sticky-overlay.ts,66,no-adjust-state-on-prop-change,noise,66,Overlay handover must run after unmount cleanup and before the next paint
+src/lib/sticky-overlay.ts,66,set-state-in-effect,noise,66,Overlay handover must run after unmount cleanup and before the next paint
+src/lib/web-launch.ts,201,async-await-in-loop,noise,,Read-modify-write updates to shared storage must remain serialized
+src/lib/web-push.ts,164,async-await-in-loop,debt,,Independent registration requests can block other gateways
+src/lib/web-push.ts,192,async-await-in-loop,noise,,Read-modify-write updates to shared storage must remain serialized
+src/screens/AutomationForm.tsx,253,no-array-index-as-key,risk,,Removing an editable row may transfer local state to its successor
+src/screens/AutomationForm.tsx,360,no-high-complexity-react-function,debt,362,AutomationForm combines too many branches
+src/screens/AutomationForm.tsx,360,no-giant-component,debt,362,AutomationForm mixes multiple UI sections and state handling
+src/screens/AutomationForm.tsx,491,no-array-index-as-key,risk,,Removing an editable row may transfer local state to its successor
+src/screens/AutomationForm.tsx,509,no-array-index-as-key,risk,,Removing an editable row may transfer local state to its successor
+src/screens/AutomationsScreen.tsx,61,no-high-complexity-react-function,debt,,AutomationsBoard combines too many branches
+src/screens/AutomationsScreen.tsx,303,no-high-complexity-react-function,debt,305,AutomationDetail combines too many branches
+src/screens/RouterScreen.tsx,140,no-high-complexity-react-function,debt,141,ProviderRouterDialog combines too many branches
+src/screens/RouterScreen.tsx,494,set-state-in-effect,noise,,Abortable remote read delivers results asynchronously
+src/screens/SessionScreen.tsx,1194,no-high-complexity-react-function,debt,1193,"SessionScreen owns transcript paging, voice, attachments and navigation."
+src/screens/SessionScreen.tsx,1194,no-giant-component,debt,1193,"Session screen owns transcript, composer and gateway events"
+src/screens/SessionScreen.tsx,1470,set-state-in-effect,debt,,Queue reconciliation updates state after committing a stale row
+src/screens/SessionScreen.tsx,2107,set-state-in-effect,risk,,Old transcript may paint on a session switch
+src/screens/SessionScreen.tsx,2109,no-adjust-state-on-prop-change,risk,,Transcript freshness belongs to one session
+src/screens/SessionScreen.tsx,2111,no-adjust-state-on-prop-change,debt,,Paging progress belongs to the previous visit
+src/screens/SessionScreen.tsx,2112,no-adjust-state-on-prop-change,debt,,Failed page flag belongs to the previous visit
+src/screens/SessionScreen.tsx,2123,no-adjust-state-on-prop-change,risk,,Last settling bubble belongs to the previous visit
+src/screens/SessionScreen.tsx,2136,no-adjust-state-on-prop-change,risk,,Paste editor can retain another draft
+src/screens/SessionScreen.tsx,2158,no-adjust-state-on-prop-change,debt,,Visible window should start at its default size
+src/screens/SessionScreen.tsx,2164,no-adjust-state-on-prop-change,debt,,Jump affordance belongs to one viewport
+src/screens/SessionScreen.tsx,2166,no-adjust-state-on-prop-change,debt,,Unread count belongs to one transcript
+src/screens/SessionScreen.tsx,2168,no-adjust-state-on-prop-change,debt,,Handover row identifier belongs to one transcript
+src/screens/SessionScreen.tsx,2169,no-adjust-state-on-prop-change,debt,,Model picker should close on a visit change
+src/screens/SessionScreen.tsx,2174,exhaustive-deps,risk,,Cache reset captures a client outside effect dependencies
+src/screens/SessionScreen.tsx,4233,set-state-in-effect,debt,,Restoring a saved scroll position triggers another layout commit
+src/screens/SessionScreen.tsx,4464,set-state-in-effect,debt,,Suggestion state is seeded after rendering the new draft
+src/screens/SessionScreen.tsx,5766,js-set-map-lookups,noise,,Paste marker is a substring search in editor text
+src/screens/SessionScreen.tsx,6041,js-set-map-lookups,noise,,Comment marker is a substring search in editor text
+src/screens/SessionScreen.tsx,6111,no-adjust-state-on-prop-change,risk,,An unavailable restored app can remain selected for a render
+src/screens/SessionScreen.tsx,6111,set-state-in-effect,risk,,An unavailable restored app can remain selected for a render
+src/screens/SessionScreen.tsx,6112,no-adjust-state-on-prop-change,debt,,Restore status is updated after app discovery
+src/screens/SessionScreen.tsx,6145,set-state-in-effect,debt,,Revealing an app waits for its corresponding gateway patch
+src/screens/SessionScreen.tsx,6911,set-state-in-effect,debt,,A jump expands the mounted transcript before measuring its target
+src/screens/SessionScreen.tsx,7286,no-pass-live-state-to-parent,noise,,Parent relationship comes from the gateway once per change
+src/screens/SessionScreen.tsx,7286,no-prop-callback-in-effect,noise,,Parent relationship comes from the gateway once per change
+src/screens/SessionsScreen.tsx,383,async-await-in-loop,debt,383,Serial bulk deletes add latency but keep gateway load bounded
+src/screens/SessionsScreen.tsx,399,no-high-complexity-react-function,debt,399,SessionsScreen combines too many branches
+src/screens/SessionsScreen.tsx,399,no-giant-component,debt,399,SessionsScreen mixes multiple UI sections and state handling
+src/screens/SessionsScreen.tsx,445,set-state-in-effect,debt,,Primary switch updates the scope a render late
+src/screens/SessionsScreen.tsx,462,set-state-in-effect,debt,,Cleared input briefly retains settled search
+src/screens/SessionsScreen.tsx,564,no-effect-chain,noise,,External notification sink observes the fleet without updating React state
+src/screens/SessionsScreen.tsx,572,no-effect-chain,noise,,External notification sink observes the fleet without updating React state
+src/screens/SessionsScreen.tsx,628,exhaustive-deps,risk,,Read mark may use stale connection details after credential rotation
+src/screens/SessionsScreen.tsx,1004,no-adjust-state-on-prop-change,debt,,Changing machines requires another render to reconcile errors
+src/screens/SessionsScreen.tsx,1716,js-set-map-lookups,noise,1700,Substring matching and search predicate are not array lookups
+src/screens/SessionsScreen.tsx,1850,async-await-in-loop,debt,,Serial bulk deletes add latency but keep gateway load bounded
+src/screens/SessionsScreen.tsx,2172,no-pass-data-to-parent,debt,2161,Parent receives a deduplicated outage notification after render
+src/screens/SessionsScreen.tsx,2172,no-pass-live-state-to-parent,debt,2161,Parent receives a deduplicated outage notification after render
+src/screens/SessionsScreen.tsx,2621,js-set-map-lookups,debt,,Repeated membership scans can become quadratic on bulk selection
+src/screens/SettingsScreen.tsx,83,no-high-complexity-react-function,debt,83,SettingsDialog combines too many branches
+src/screens/SettingsScreen.tsx,83,no-giant-component,debt,83,SettingsDialog mixes multiple UI sections and state handling
+src/screens/SettingsScreen.tsx,194,prefer-use-effect-event,debt,,Escape listener resubscribes on callback changes
+src/screens/TranscriptExport.tsx,192,no-array-index-as-key,noise,192,Immutable export has no stable ID for repeated failures
+src/screens/sessions-screen-harness.tsx,460,js-set-map-lookups,debt,,Repeated membership scans can become quadratic on bulk selection
+src/screens/sessions-screen-harness.tsx,467,js-set-map-lookups,debt,,Repeated membership scans can become quadratic on bulk selection
+src/screens/sessions/SessionProjectGroups.tsx,933,no-giant-component,debt,933,ProjectGroup mixes multiple UI sections and state handling
+src/screens/sessions/SessionProjectGroups.tsx,933,no-high-complexity-react-function,debt,933,ProjectGroup combines too many branches
+src/screens/sessions/SessionProjectGroups.tsx,1079,set-state-in-effect,debt,,External fold command mirrors local open state
+src/screens/sessions/SessionProjectGroups.tsx,1466,no-adjust-state-on-prop-change,debt,,Shrinking list resets pagination after render
+src/screens/sessions/SessionProjectGroups.tsx,1466,set-state-in-effect,debt,,Shrinking list resets pagination after render
+src/screens/sessions/SessionProjectGroups.tsx,1580,no-adjust-state-on-prop-change,debt,1580,Last matched wall and rows are snapshotted after render
+src/screens/sessions/SessionProjectGroups.tsx,1580,set-state-in-effect,debt,1580,Last matched wall and rows are snapshotted after render
+src/screens/sessions/SessionProjectGroups.tsx,1699,set-state-in-effect,debt,1699,Missing group label triggers an extra read
+src/screens/sessions/SessionProjectGroups.tsx,1762,js-set-map-lookups,debt,,Repeated membership scans can become quadratic on bulk selection
+src/screens/sessions/SessionProjectGroups.tsx,1891,no-adjust-state-on-prop-change,debt,1892,Selection cleanup occurs after visibility changes
+src/screens/sessions/SessionProjectGroups.tsx,2072,js-set-map-lookups,debt,,Repeated membership scans can become quadratic on bulk selection
+src/screens/sessions/SessionProjectGroups.tsx,2110,async-await-in-loop,debt,2112,Serial bulk deletes add latency but keep gateway load bounded
+src/screens/sessions/SessionProjectGroups.tsx,2116,js-set-map-lookups,debt,,Repeated membership scans can become quadratic on bulk selection
+src/screens/sessions/SessionProjectGroups.tsx,2191,js-set-map-lookups,debt,,Repeated membership scans can become quadratic on bulk selection
+src/screens/settings/ExtensionSettings.tsx,179,no-high-complexity-react-function,debt,,ExtensionsPanel combines too many branches
+src/screens/settings/MachineSettings.tsx,200,no-high-complexity-react-function,debt,,SecretSetting combines too many branches
+src/screens/settings/MachineSettings.tsx,555,no-high-complexity-react-function,debt,551,SettingRow combines too many branches
+src/screens/settings/MachineSettings.tsx,760,no-high-complexity-react-function,debt,756,MachineSettings combines too many branches
+src/screens/settings/MachineSettings.tsx,1044,set-state-in-effect,noise,,Abortable remote read delivers results asynchronously
+src/screens/settings/MachineSettings.tsx,1150,no-high-complexity-react-function,debt,1144,McpServersPanel combines too many branches
+src/screens/settings/MachineSettings.tsx,1150,no-giant-component,debt,1144,McpServersPanel mixes multiple UI sections and state handling
+src/screens/settings/MachineSettings.tsx,1210,set-state-in-effect,debt,,Clearing scroll request schedules another render
+src/screens/settings/MachineSettings.tsx,1255,set-state-in-effect,debt,,Inventory load resets polling state on mount
+src/screens/settings/MachineSettings.tsx,1265,set-state-in-effect,debt,,Poll completion triggers another timeout cleanup render
+src/screens/settings/NotificationSettings.tsx,78,no-high-complexity-react-function,debt,,WebNotificationsPanel combines too many branches
+src/screens/settings/NotificationSettings.tsx,316,no-high-complexity-react-function,debt,321,NativeNotificationsPanel combines too many branches
+src/screens/settings/NotificationSettings.tsx,387,set-state-in-effect,noise,,Abortable remote read delivers results asynchronously
+src/screens/settings/PresetsField.tsx,72,no-high-complexity-react-function,debt,72,PresetsField combines too many branches
+src/screens/settings/ScopedSettingsDialog.tsx,31,no-high-complexity-react-function,debt,,ScopedSettingsContent combines too many branches
+src/screens/settings/SettingField.tsx,299,no-array-index-as-key,risk,,Removing one of two equal entries could replace the surviving input.
+src/screens/settings/SettingField.tsx,484,no-array-index-as-key,risk,,Removing one of two equal entries could replace the surviving input.
+src/screens/settings/SettingField.tsx,614,no-array-index-as-key,risk,,Removing one of two equal entries could replace the surviving input.
+src/screens/settings/SettingField.tsx,671,no-array-index-as-key,risk,,Removing one of two equal entries could replace the surviving input.
+src/screens/settings/SettingsLayout.tsx,147,no-high-complexity-react-function,debt,,SettingsPanel combines too many branches
+src/screens/settings/SpeechSettings.tsx,51,no-high-complexity-react-function,debt,52,VoicesPanel combines too many branches
+src/screens/settings/SpeechSettings.tsx,51,no-giant-component,debt,52,VoicesPanel mixes multiple UI sections and state handling
+src/screens/settings/SpeechSettings.tsx,149,set-state-in-effect,noise,,Abortable remote read delivers results asynchronously
+src/screens/settings/SpeechSettings.tsx,759,no-high-complexity-react-function,debt,756,EngineProblem combines too many branches
+src/screens/settings/SpeechSettings.tsx,833,no-high-complexity-react-function,debt,830,SpeechEnginesPanel combines too many branches
+src/screens/settings/SpeechSettings.tsx,833,no-giant-component,debt,830,SpeechEnginesPanel mixes multiple UI sections and state handling
+src/screens/settings/SpeechSettings.tsx,967,set-state-in-effect,noise,,Abortable remote read delivers results asynchronously

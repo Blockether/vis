@@ -1,3 +1,4 @@
+import { inOrder } from './ordered';
 /**
  * System alerts for the desktop app, which is this same bundle inside a Pake (Tauri) window.
  *
@@ -161,7 +162,10 @@ export async function notifyDesktopFleet(machines: FleetMachine[]): Promise<void
   try {
     const next = new Map<string, Map<string, SessionMark>>();
     const pending: PendingAlert[] = [];
-    const watched = new Set<string>();
+    const preferences = await Promise.all(machines.map(async ({ conn, error, sessions }) =>
+      !error && sessions && marks.has(conn.url) && await getGatewayNotify(conn.url) ? conn.url : null,
+    ));
+    const watched = new Set(preferences.filter((url) => url !== null));
     for (const machine of machines) {
       const url = machine.conn.url;
       const before = marks.get(url);
@@ -173,8 +177,7 @@ export async function notifyDesktopFleet(machines: FleetMachine[]): Promise<void
       const current = new Map<string, SessionMark>();
       next.set(url, current);
       const label = machineLabel(machine.conn);
-      const wanted = before !== undefined && (await getGatewayNotify(url));
-      if (wanted) watched.add(url);
+      const wanted = watched.has(url);
       for (const session of sessions) {
         const now = markOf(session);
         current.set(session.id, now);
@@ -191,7 +194,7 @@ export async function notifyDesktopFleet(machines: FleetMachine[]): Promise<void
     marks = next;
     // Every machine is asked at once; the banners themselves stay in the order they were found.
     const alerts = await Promise.all(pending.map((alert) => alertFor(alert, watched.size > 1)));
-    for (const alert of alerts) await showDesktopAlert(alert);
+    await inOrder(alerts, showDesktopAlert);
   } finally {
     running = false;
   }

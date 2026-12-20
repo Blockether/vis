@@ -144,19 +144,7 @@ export function SettingsSection({
     </SettingsPanel>
   );
 }
-export function SettingsPanel({
-  title,
-  titleVariant,
-  titleStatus,
-  headingLevel = 4,
-  meta,
-  note,
-  action,
-  disclosure,
-  defaultOpen,
-  isFoldable,
-  children,
-}: {
+type SettingsPanelProps = {
   title: string;
   titleStatus?: ReactNode;
   titleVariant?: 'label' | 'group' | 'band';
@@ -174,16 +162,14 @@ export function SettingsPanel({
   /** Folds a subsection too, so a long subsection starts folded under its band. */
   isFoldable?: boolean;
   children: ReactNode;
-}) {
+};
+
+function usePanelFold({ title, isFoldable, disclosure, defaultOpen }: SettingsPanelProps, hasBody: boolean, isNested: boolean) {
   // EVERY BAND WITH A BODY FOLDS, AND STARTS FOLDED. Settings opens as a short list
   // of names, and the reader opens only the band they came for. A band with only a
   // header, such as a lone switch, has nothing to hide and shows no chevron.
   const bandsOpen = useContext(SettingsBandsOpen);
-  const isNested = useContext(SettingsNested);
-  const page = useContext(SettingsPage);
-  const isCard = page !== null && !isNested;
   const [isOwnOpen, setOwnOpen] = useState(defaultOpen ?? bandsOpen);
-  const hasBody = Children.toArray(children).length > 0;
   // A subsection shows its rows under its band, so only the band folds, unless it asks to fold.
   const fold = isNested && !isFoldable
     ? undefined
@@ -237,11 +223,13 @@ export function SettingsPanel({
       if (!disclosure.isOpen) disclosure.onToggle();
     } else setOwnOpen(true);
   };
-  const level = isNested ? headingLevel + 1 : headingLevel;
-  const TitleContainer = fold && !isCard ? 'span' : 'div';
-  const TitleHeading = fold && !isCard ? 'span' : level === 3 ? 'h3' : level === 4 ? 'h4' : 'h5';
-  const namedInHeader = isCard && title === page.title;
-  const titleBlock = (
+  return { fold, sectionRef, pressFold, openBand, revealGrown };
+}
+
+function panelTitle({ title, titleStatus, titleVariant, note, meta }: SettingsPanelProps, level: number, asSpan: boolean, namedInHeader: boolean, isNested: boolean) {
+  const TitleContainer = asSpan ? 'span' : 'div';
+  const TitleHeading = asSpan ? 'span' : level === 3 ? 'h3' : level === 4 ? 'h4' : 'h5';
+  return (
     <TitleContainer className="flex min-w-0 flex-auto flex-wrap items-baseline gap-x-(--layout-md) gap-y-(--layout-xs)">
       {!namedInHeader && <Text
         as={TitleHeading}
@@ -262,30 +250,54 @@ export function SettingsPanel({
       )}
     </TitleContainer>
   );
+}
 
+function PanelCard({ sectionRef, namedInHeader, actions, titleBlock, hasBody, panel }: {
+  sectionRef: React.RefObject<HTMLElement | null>;
+  namedInHeader: boolean;
+  actions: HTMLDivElement | null;
+  titleBlock: ReactNode;
+  hasBody: boolean;
+  panel: SettingsPanelProps;
+}) {
+  const { action, meta, note, children } = panel;
+  return (
+    <section ref={sectionRef} className="min-w-0 pt-(--layout-sm) first:pt-0">
+      {namedInHeader && action && actions && createPortal(action, actions)}
+      {(!namedInHeader || meta || note) && (
+        <header className="flex min-h-(--layout-row) items-center gap-(--layout-gap) px-(--layout-gutter)">
+          {titleBlock}
+          {!namedInHeader && action}
+        </header>
+      )}
+      {hasBody && (
+        <div className="overflow-hidden bg-panel">
+          <SettingsNested.Provider value>{children}</SettingsNested.Provider>
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function SettingsPanel(props: SettingsPanelProps) {
+  const { title, titleVariant, headingLevel = 4, meta, note, action, children } = props;
+  const isNested = useContext(SettingsNested);
+  const page = useContext(SettingsPage);
+  const isCard = page !== null && !isNested;
+  const hasBody = Children.toArray(children).length > 0;
+  const { fold, sectionRef, pressFold, openBand, revealGrown } = usePanelFold(props, hasBody, isNested);
+  const level = isNested ? headingLevel + 1 : headingLevel;
+  const namedInHeader = isCard && title === page.title;
+  const titleBlock = panelTitle(props, level, Boolean(fold) && !isCard, namedInHeader, isNested);
   if (isCard) {
-    return (
-      <section ref={sectionRef} className="min-w-0 pt-(--layout-sm) first:pt-0">
-        {namedInHeader && action && page.actions && createPortal(action, page.actions)}
-        {(!namedInHeader || meta || note) && (
-          <header className="flex min-h-(--layout-row) items-center gap-(--layout-gap) px-(--layout-gutter)">
-            {titleBlock}
-            {!namedInHeader && action}
-          </header>
-        )}
-        {hasBody && (
-          <div className="overflow-hidden bg-panel">
-            <SettingsNested.Provider value>{children}</SettingsNested.Provider>
-          </div>
-        )}
-      </section>
-    );
+    return <PanelCard sectionRef={sectionRef} namedInHeader={namedInHeader} actions={page.actions}
+      titleBlock={titleBlock} hasBody={hasBody} panel={props} />;
   }
   if (isNested && !fold && !action && !meta && !note) {
     return (
       <section className="min-w-0 bg-panel">
         <header className="flex min-h-(--layout-row) items-center gap-(--layout-gap) px-(--layout-gutter)">
-          <Text as={TitleHeading} variant={titleVariant ?? 'group'} aria-level={level} className="break-words">{title}</Text>
+          <Text as={level === 4 ? 'h4' : 'h5'} variant={titleVariant ?? 'group'} aria-level={level} className="break-words">{title}</Text>
         </header>
         <div>{children}</div>
       </section>

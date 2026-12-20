@@ -1,3 +1,4 @@
+import { useAbortableLoad } from '../lib/use-abortable-load';
 import { hasHardwarePointer } from '../lib/pointer';
 import { useCallback, useEffect, useLayoutEffect, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import type { GatewayClient } from '../lib/gateway';
@@ -488,12 +489,7 @@ function useModelSelection({ client, sid, pin, onChoose, onPicked, onClose }: Pi
     [client, sid],
   );
 
-  useEffect(() => {
-    if (pin !== undefined) return;
-    const controller = new AbortController();
-    void loadPref(controller.signal);
-    return () => controller.abort();
-  }, [loadPref, pin]);
+  useAbortableLoad(loadPref, pin === undefined);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {

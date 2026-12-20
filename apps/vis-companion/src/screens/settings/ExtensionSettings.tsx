@@ -172,6 +172,30 @@ function actionError(error: unknown): string {
     : (error as Error).message;
 }
 
+function ReloadDetails({ details, open, onToggle }: {
+  details: ExtensionReloadReport['details'];
+  open: boolean;
+  onToggle: () => void;
+}) {
+  if (!details.length) return null;
+  return (
+    <>
+      <CollapsibleTrigger className="mt-(--layout-xs)" open={open} onClick={onToggle}>
+        Details
+      </CollapsibleTrigger>
+      <CollapsibleContent open={open} className="settings-expanded">
+        <ul className="space-y-(--layout-xs)">
+          {details.map((line) => (
+            <li key={line}>
+              <Text as="span" variant="description" className="break-words">{line}</Text>
+            </li>
+          ))}
+        </ul>
+      </CollapsibleContent>
+    </>
+  );
+}
+
 /**
  * Every extension section stands under one Extensions heading. Its reload button runs trusted
  * extension code where these settings apply, then reads the settings catalog again.
@@ -202,7 +226,8 @@ export function ExtensionsPanel({
   const [isDetailsOpen, setDetailsOpen] = useState(false);
   // Only a finished machine reload report points to Project settings.
   const [isReported, setReported] = useState(false);
-  const scoped = Boolean(target && target.scope !== 'global');
+  const scope = target?.scope ?? 'global';
+  const scoped = scope !== 'global';
   const headingLevel = scoped ? 3 : 4;
   // Inside a section band the Extensions heading is one level lower, and so are its extensions.
   const isNested = useContext(SettingsNested);
@@ -251,22 +276,7 @@ export function ExtensionsPanel({
       {hasActions && status && (
         <div role="status" className="px-(--layout-gutter) py-(--layout-sm) text-left">
           <Text as="p" variant="description" className="break-words">{status.summary.join(' ')}</Text>
-          {status.details.length > 0 && (
-            <>
-              <CollapsibleTrigger className="mt-(--layout-xs)" open={isDetailsOpen} onClick={() => setDetailsOpen((open) => !open)}>
-                Details
-              </CollapsibleTrigger>
-              <CollapsibleContent open={isDetailsOpen} className="settings-expanded">
-                <ul className="space-y-(--layout-xs)">
-                  {status.details.map((line) => (
-                    <li key={line}>
-                      <Text as="span" variant="description" className="break-words">{line}</Text>
-                    </li>
-                  ))}
-                </ul>
-              </CollapsibleContent>
-            </>
-          )}
+          <ReloadDetails details={status.details} open={isDetailsOpen} onToggle={() => setDetailsOpen((open) => !open)} />
           {isReported && openProject && (
             <Button variant="outline" size="panel" className="mt-(--layout-xs)" onClick={openProject}>Open Project settings</Button>
           )}
@@ -275,7 +285,7 @@ export function ExtensionsPanel({
       {hasActions && groups.length === 0 && (
         <div className="px-(--layout-gutter) py-(--layout-sm) text-left">
           <Text as="p" variant="description">
-            No extension settings for this {target && target.scope !== 'global' ? target.scope : 'machine'}.
+            No extension settings for this {scoped ? scope : 'machine'}.
           </Text>
         </div>
       )}

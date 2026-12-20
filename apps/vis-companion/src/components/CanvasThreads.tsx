@@ -100,18 +100,9 @@ function Message({ message, isLast }: { message: LiveMessage; isLast: boolean })
 }
 
 /** One thread: its messages, the saved draft of the person, and the reply control. */
-function Thread({
-  thread,
-  nodeId,
-  actions,
-}: {
-  thread: LiveThread;
-  nodeId: string;
-  actions?: AppNodeActions;
-}) {
+function useThreadDraft(thread: LiveThread, nodeId: string, actions?: AppNodeActions) {
   const [edit, setEdit] = useState<{ seq?: number; draft?: string } | null>(null);
   const [conflictSeq, setConflictSeq] = useState<number | null>(null);
-  const isEditing = edit !== null;
   const [status, setStatus] = useState<AppActionStatus>('idle');
   const canEdit = Boolean(actions) && !actions?.isReadOnly;
   const draft = thread.draft;
@@ -139,12 +130,15 @@ function Thread({
     const result = await save(null, actions?.baseSeq);
     setStatus(result.status === 'saved' ? 'idle' : result.status);
   };
+  return { edit, setEdit, status, canEdit, draft, hasDraft, count, draftChanged, canRetry, setConflictSeq, saveEdit, remove };
+}
+
+function ThreadMessages({ thread, isEditing }: { thread: LiveThread; isEditing: boolean }) {
+  const count = thread.messages.length;
+  const draft = thread.draft;
+  const hasDraft = draft !== undefined;
   return (
-    <section
-      aria-label={`Thread, ${count} ${count === 1 ? 'message' : 'messages'}${thread.is_resolved ? ', resolved' : ''}`}
-      data-thread-id={thread.id}
-      className="min-w-0 border border-edge bg-panel-2"
-    >
+    <>
       {thread.is_resolved && (
         <p className="flex items-center gap-(--layout-compact) border-b border-edge px-(--layout-control) py-(--layout-xs) face-app type-media-caption emphasis-strong text-ok">
           <CheckIcon className="size-3" />
@@ -171,15 +165,43 @@ function Thread({
           </Row>
         )}
       </ol>
+    </>
+  );
+}
+
+function DraftConflict({ draft }: { draft?: string }) {
+  return (
+    <div role="status" className="mb-(--layout-sm) break-words face-app type-media-detail text-dialog-foreground">
+      <p>{draft === undefined ? 'The saved draft was removed.' : 'The saved draft changed:'}</p>
+      {draft !== undefined && <p className="whitespace-pre-wrap">{draft || 'No note'}</p>}
+    </div>
+  );
+}
+
+function Thread({
+  thread,
+  nodeId,
+  actions,
+}: {
+  thread: LiveThread;
+  nodeId: string;
+  actions?: AppNodeActions;
+}) {
+  const { edit, setEdit, status, canEdit, draft, hasDraft, count, draftChanged, canRetry, setConflictSeq, saveEdit, remove } = useThreadDraft(thread, nodeId, actions);
+  const isEditing = edit !== null;
+  return (
+    <section
+      aria-label={`Thread, ${count} ${count === 1 ? 'message' : 'messages'}${thread.is_resolved ? ', resolved' : ''}`}
+      data-thread-id={thread.id}
+      className="min-w-0 border border-edge bg-panel-2"
+    >
+      <ThreadMessages {...{ thread, isEditing }} />
       {canEdit && (
         <div className={`border-t border-edge ${isEditing ? 'px-(--layout-control) py-(--layout-sm)' : 'px-(--layout-xs) py-(--layout-hairline)'}`}>
           {isEditing ? (
             <>
               {draftChanged && (
-                <div role="status" className="mb-(--layout-sm) break-words face-app type-media-detail text-dialog-foreground">
-                  <p>{draft === undefined ? 'The saved draft was removed.' : 'The saved draft changed:'}</p>
-                  {draft !== undefined && <p className="whitespace-pre-wrap">{draft || 'No note'}</p>}
-                </div>
+                <DraftConflict draft={draft} />
               )}
               <ReviewMemoryContext.Provider value={null}>
                 <DraftEditor
@@ -283,6 +305,19 @@ function ItemThreads({
   );
 }
 
+function threadItems(node: LiveCanvasNode, itemId: string | null) {
+  const item = itemId === null ? undefined : node.cards.find((card) => card.id === itemId);
+  const byItem = new Map<string, LiveThread[]>();
+  for (const thread of node.threads) {
+    const held = byItem.get(thread.item_id ?? '');
+    if (held) held.push(thread);
+    else byItem.set(thread.item_id ?? '', [thread]);
+  }
+  // The board order of the items is the order of the list.
+  const talked = node.cards.filter((card) => byItem.has(card.id));
+  return { item, talked, byItem };
+}
+
 /**
  * The panel of the discussions. `itemId` names one item; without it the panel lists
  * the threads of the whole board under the title of each item.
@@ -311,15 +346,7 @@ export function CanvasThreads({
   onOpen: (itemId: string | null) => void;
   onClose: () => void;
 }) {
-  const item = itemId === null ? undefined : node.cards.find((card) => card.id === itemId);
-  const byItem = new Map<string, LiveThread[]>();
-  for (const thread of node.threads) {
-    const held = byItem.get(thread.item_id ?? '');
-    if (held) held.push(thread);
-    else byItem.set(thread.item_id ?? '', [thread]);
-  }
-  // The board order of the items is the order of the list.
-  const talked = node.cards.filter((card) => byItem.has(card.id));
+  const { item, talked, byItem } = threadItems(node, itemId);
   const title = item ? item.title : 'Comments';
   const panel = useRef<HTMLElement>(null);
   // Move focus before a narrow sheet makes the background inert.

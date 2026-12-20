@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Capacitor } from '@capacitor/core';
 import {
@@ -87,21 +87,23 @@ export function LiveVoicePanel({
   const attempt = useRef(0);
   const [handledRequest, setHandledRequest] = useState(0);
   const pending = useRef(false);
+  const reportActivity = useEffectEvent(onActive);
   // Only a pending start ends with the screen. A started voice belongs to the device.
   useEffect(() => {
     return () => {
       attempt.current += 1;
       pending.current = false;
-      onActive(false);
+      reportActivity(false);
     };
-  }, [client, sid, onActive]);
+  }, [client, sid]);
+  const active = view && (view.phase === 'starting' || view.phase === 'live');
   useEffect(() => {
-    if (!view) return;
-    const active = view.phase === 'starting' || view.phase === 'live';
     // A lock-screen control can mute. A retry starts with the same microphone state.
-    if (active) muted.current = view.muted;
-    onActive(active);
-  }, [view, onActive]);
+    if (active && view) muted.current = view.muted;
+  }, [active, view]);
+  useEffect(() => {
+    if (active != null) reportActivity(active);
+  }, [active]);
   const start = useCallback(async () => {
     if (disabled || pending.current) return;
     const other = currentLiveVoice();

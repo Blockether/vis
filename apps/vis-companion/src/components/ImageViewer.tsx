@@ -2,6 +2,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -294,60 +295,60 @@ export function ImageViewer({
       : null,
   });
 
+  // Left and right are what a reader already presses in front of a gallery,
+  // on a phone keyboard as much as on a desktop one, so the viewer answers
+  // them instead of making the reader close it once per picture.
+  const keyDown = useEffectEvent((event: KeyboardEvent) => {
+    // Text typed on the picture keeps its own keys: Escape, arrows, undo.
+    if (event.target instanceof Element && isKeyboardInputElement(event.target)) return;
+    if (event.key === 'Escape' && panel) {
+      event.preventDefault();
+      setPanel(null);
+      return;
+    }
+    if (crop) {
+      if (event.key === 'Escape') setCrop(null);
+      return;
+    }
+    if (selection && !event.isComposing && (event.key === 'Delete' || event.key === 'Backspace')) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) deleteSelection();
+      return;
+    }
+    if (selection && event.key === 'Escape') {
+      event.preventDefault();
+      annotationRef.current?.deselect();
+      return;
+    }
+    if (editable && !event.altKey && !event.isComposing && (event.metaKey || event.ctrlKey)) {
+      const key = event.key.toLowerCase();
+      if (key === 'z' || (event.ctrlKey && !event.shiftKey && key === 'y')) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.shiftKey || key === 'y') annotationRef.current?.redo();
+        else annotationRef.current?.undo();
+        return;
+      }
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      onClose();
+    }
+    // The width slider owns its own arrows.
+    if (event.target instanceof Element && event.target.closest('input[type="range"], [role="slider"]')) return;
+    if (event.key === 'ArrowLeft') stepTo(step - 1);
+    if (event.key === 'ArrowRight') stepTo(step + 1);
+  });
   useEffect(() => {
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-    // Left and right are what a reader already presses in front of a gallery,
-    // on a phone keyboard as much as on a desktop one, so the viewer answers
-    // them instead of making the reader close it once per picture.
-    const keyDown = (event: KeyboardEvent) => {
-      // Text typed on the picture keeps its own keys: Escape, arrows, undo.
-      if (event.target instanceof Element && isKeyboardInputElement(event.target)) return;
-      if (event.key === 'Escape' && panel) {
-        event.preventDefault();
-        setPanel(null);
-        return;
-      }
-      if (crop) {
-        if (event.key === 'Escape') setCrop(null);
-        return;
-      }
-      if (selection && !event.isComposing && (event.key === 'Delete' || event.key === 'Backspace')) {
-        event.preventDefault();
-        event.stopPropagation();
-        if (!event.repeat) deleteSelection();
-        return;
-      }
-      if (selection && event.key === 'Escape') {
-        event.preventDefault();
-        annotationRef.current?.deselect();
-        return;
-      }
-      if (editable && !event.altKey && !event.isComposing && (event.metaKey || event.ctrlKey)) {
-        const key = event.key.toLowerCase();
-        if (key === 'z' || (event.ctrlKey && !event.shiftKey && key === 'y')) {
-          event.preventDefault();
-          event.stopPropagation();
-          if (event.shiftKey || key === 'y') annotationRef.current?.redo();
-          else annotationRef.current?.undo();
-          return;
-        }
-      }
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        onClose();
-      }
-      // The width slider owns its own arrows.
-      if (event.target instanceof Element && event.target.closest('input[type="range"], [role="slider"]')) return;
-      if (event.key === 'ArrowLeft') stepTo(step - 1);
-      if (event.key === 'ArrowRight') stepTo(step + 1);
-    };
     window.addEventListener('keydown', keyDown, true);
     return () => {
       document.body.style.overflow = previousOverflow;
       window.removeEventListener('keydown', keyDown, true);
     };
-  }, [crop, editable, onClose, stepTo, step, panel, selection, deleteSelection]);
+  }, []);
 
   function fitAnnotations() {
     const image = imageRef.current;

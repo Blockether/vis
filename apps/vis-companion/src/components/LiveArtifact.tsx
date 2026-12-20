@@ -17,6 +17,7 @@
  * file server-side, one window at a time.
  */
 
+import { useAbortableLoad } from '../lib/use-abortable-load';
 import { memo, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { attachmentBytes } from '../lib/artifacts';
 import type { GatewayClient } from '../lib/gateway';
@@ -82,8 +83,8 @@ export function liveRecordFromEdges(head: string, tail: string): LiveRecord | nu
 }
 
 /** The record behind one artifact URL, read whole or at its edges by SIZE. */
-export async function readLiveRecord(url: string): Promise<LiveRecord | null> {
-  const response = await fetch(url);
+export async function readLiveRecord(url: string, signal?: AbortSignal): Promise<LiveRecord | null> {
+  const response = await fetch(url, { signal });
   if (!response.ok) throw new Error(`live record ${response.status}`);
   const blob = await response.blob();
   if (blob.size <= LIVE_RECORD_FOLD_LIMIT) {
@@ -112,29 +113,16 @@ export function LiveArtifact({
   url: string;
   chrome: (parts: { subtitle: string; body: ReactNode }) => ReactNode;
 }) {
-  const [record, setRecord] = useState<LiveRecord | null>(null);
-  const [shown, setShown] = useState<LiveRecord['view'] | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [result, setResult] = useState<{ url: string; record: LiveRecord | null } | null>(null);
+  const [selection, setSelection] = useState<{ record: LiveRecord; view: LiveRecord['view'] } | null>(null);
+  const record = result?.url === url ? result.record : null;
+  const shown = selection?.record === record ? selection.view : record?.view;
+  const failed = result?.url === url && !record;
 
-  useEffect(() => {
-    let alive = true;
-    setRecord(null);
-    setShown(null);
-    setFailed(false);
-    readLiveRecord(url)
-      .then((next) => {
-        if (!alive) return;
-        setRecord(next);
-        setShown(next?.view ?? null);
-        setFailed(next === null);
-      })
-      .catch(() => {
-        if (alive) setFailed(true);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [url]);
+  useAbortableLoad(useCallback(async (signal: AbortSignal) => {
+    const record = await readLiveRecord(url, signal).catch(() => null);
+    if (!signal.aborted) setResult({ url, record });
+  }, [url]));
 
   const body =
     record && shown ? (
@@ -150,7 +138,7 @@ export function LiveArtifact({
                   const snapshot = record.selection_snapshots?.find(
                     (one) => one.node_id === nodeId && one.selected_ids.join('\u0000') === wanted,
                   );
-                  if (snapshot) setShown(snapshot.view);
+                  if (snapshot) setSelection({ record, view: snapshot.view });
                 }
               : undefined
           }

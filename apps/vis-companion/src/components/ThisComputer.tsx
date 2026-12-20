@@ -140,24 +140,7 @@ export function ThisComputer({
   const isRunning = engine.kind === 'running';
   const isRelease = engine.track === 'release';
   const hasUpdate = hasEngineUpdate(engine);
-  // A gateway that runs needs no words. Only a state that asks for an act has them.
-  const state = !isRunning
-    ? 'the gateway does not run'
-    : !isUpdateShown
-      ? onConnect
-        ? undefined
-        : 'the gateway asks for a pairing link'
-      : hasUpdate
-        ? isRelease
-          ? `${engine.latest} is available`
-          : 'a newer build is available'
-        : isCheckFailed
-          ? 'the check for updates got no answer'
-          : engine.latest
-            ? isRelease
-              ? 'the newest release'
-              : 'the newest build'
-            : undefined;
+  const state = engineStatus(engine, isUpdateShown, !!onConnect, isCheckFailed);
   const version = [`Vis ${engine.version}`, isRelease ? undefined : engine.track, state]
     .filter(Boolean)
     .join(' · ');
@@ -188,4 +171,18 @@ export function ThisComputer({
         ))}
     </Row>
   );
+}
+
+function engineStatus(
+  engine: Extract<LocalEngine, { version: string }>,
+  isUpdateShown: boolean,
+  canConnect: boolean,
+  isCheckFailed: boolean,
+) {
+  if (engine.kind !== 'running') return 'the gateway does not run';
+  if (!isUpdateShown) return canConnect ? undefined : 'the gateway asks for a pairing link';
+  const release = engine.track === 'release';
+  if (hasEngineUpdate(engine)) return release ? `${engine.latest} is available` : 'a newer build is available';
+  if (isCheckFailed) return 'the check for updates got no answer';
+  if (engine.latest) return release ? 'the newest release' : 'the newest build';
 }

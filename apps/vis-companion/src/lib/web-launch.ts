@@ -1,3 +1,4 @@
+import { inOrder } from './ordered';
 // One-time web launch. `vis-agent web` asks its gateway for a launch code and opens
 //
 //   http://127.0.0.1:7890/#launch=<code>&gw=<gateway id>
@@ -198,7 +199,7 @@ export async function applyWebLaunch(plan: WebLaunchPlan): Promise<GatewayConn> 
       await clearRevocation(plan.stale);
       return applyWebLaunch(plan.then);
     case 'add': {
-      for (const { url, alts } of plan.release) await updateConnection(url, { alts });
+      await inOrder(plan.release, ({ url, alts }) => updateConnection(url, { alts }));
       await upsertConnection(plan.conn);
       return plan.conn;
     }

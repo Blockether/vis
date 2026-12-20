@@ -57,6 +57,10 @@ const message = (error: unknown) =>
 /** The open form: a null id creates an automation. The settings band owns it. */
 export type AutomationsForm = { id: string | null } | null;
 
+function findAutomation(list: AutomationList | null, id?: string | null) {
+  return list?.automations.find((item) => item.id === id) ?? null;
+}
+
 /** Production workflow; stories and tests replace only the authenticated gateway boundary. */
 export function AutomationsBoard({
   client,
@@ -111,10 +115,8 @@ export function AutomationsBoard({
     setError(null);
     setNotice(null);
   };
-  const selected = list?.automations.find((item) => item.id === selectedId) ?? null;
-  const editing = form?.id
-    ? (list?.automations.find((item) => item.id === form.id) ?? null)
-    : null;
+  const selected = findAutomation(list, selectedId);
+  const editing = findAutomation(list, form?.id);
   const edit = (id: string | null) => {
     onForm({ id });
     setError(null);

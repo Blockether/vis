@@ -28,6 +28,7 @@ import {
   getPrimaryConnection,
   loadConnections,
   loadConnectionsSync,
+  saveConnections,
   saveMachineOrder,
   loadOpenSession,
   rememberOpenSession,
@@ -371,6 +372,108 @@ function sessionRoot(origin: Parameters<typeof projectPath>[0]) {
   return projectPath(origin) || undefined;
 }
 
+async function recoverGatewayAddress(
+  active: GatewayConn,
+  knownAltsKey: string,
+  signal: AbortSignal,
+  publish: (connections: GatewayConn[]) => void,
+) {
+  const { url: activeUrl, token: activeToken, pinned: activePinned, label: activeLabel, id: activeId } = active;
+  const creds = { url: activeUrl, token: activeToken };
+  let advertised: string[] = [];
+  let activeResponded = false;
+  try {
+    const { addresses } = await new GatewayClient(creds).capabilities(signal, { force: true });
+    if (addresses != null) advertised = addresses;
+    activeResponded = true;
+  } catch {
+    // An address can disappear while the device remains online (for example,
+    // during Wi-Fi → mobile handoff). Probe the stored alternatives below.
+  }
+  if (signal.aborted) return;
+  // What the gateway advertises is authoritative when it answers at all:
+  // an address it no longer serves — a stale DHCP lease, a tailnet IP from
+  // a machine that was re-imaged — has to disappear instead of lingering
+  // forever as an unreachable row nobody can delete.
+  const known = advertised.length
+    ? mergeAddresses([activeUrl], advertised)
+    : mergeAddresses([activeUrl], knownAltsKey.split(' '));
+  if (known.join(' ') !== knownAltsKey) {
+    const updated = await updateConnection(activeUrl, { alts: known });
+    if (signal.aborted) return;
+    publish(updated);
+  }
+  // A pinned address stays preferred while it works, but it must not turn a
+  // temporary network change into a permanent dead connection.
+  if (activePinned && activeResponded) return;
+  // An address that has gone silent is not asked again on every wake: the
+  // list holds LAN addresses from other networks and machines that were
+  // re-imaged, and each of them costs a probe (`lib/reachability.ts`).
+  // The desktop window runs ON the gateway's machine, so there loopback is
+  // the best address there is: it needs no LAN interface, so no firewall can
+  // refuse it and no Wi-Fi change can take it away. Everywhere else the
+  // durability order stands, where loopback means the device itself.
+  const preference = { sameMachine: Boolean(desktopInvoke()) };
+  const candidates = (
+    activeResponded ? known.filter((url) => isUpgrade(url, activeUrl, preference)) : known
+  ).filter((url) => isProbeDue(url));
+  if (!candidates.length) return;
+  // An answer proves only that SOME gateway listens there, and `/healthz`
+  // needs no token. So an address is taken only when the gateway answering
+  // there reports the instance id this machine has: identity, not
+  // reachability. Loopback needs that proof even when the id is not saved yet
+  // (#277), and any other address needs it once the id is known (#397).
+  const wantsLoopback =
+    preference.sameMachine && candidates.some((url) => reachOf(url) === 'loopback');
+  const selfId =
+    activeId ?? (wantsLoopback ? await new GatewayClient(creds).identify(signal) : null);
+  if (signal.aborted) return;
+  const reachable = (
+    await Promise.all(
+      candidates.map(async (url) => {
+        const client = new GatewayClient({ ...creds, url });
+        const answered =
+          reachOf(url) === 'loopback'
+            ? Boolean(selfId) && (await client.identify(signal)) === selfId
+            : (await client.ping(signal).catch(() => false)) &&
+              (!selfId || (await client.identify(signal)) === selfId);
+        // An aborted probe says nothing about the address: this effect
+        // re-runs whenever the pairing changes.
+        if (signal.aborted) return null;
+        if (answered) noteReachable(url);
+        else noteUnreachable(url);
+        return answered ? url : null;
+      }),
+    )
+  ).filter((url): url is string => url !== null);
+  const chosen = bestAddress(reachable, preference);
+  if (signal.aborted || !chosen) return;
+  // The capabilities request failed but its follow-up ping won: the original
+  // address recovered before failover completed, so simply restore the UI.
+  if (chosen === activeUrl) return 'recovered';
+  // A machine the user renamed keeps its name across an address switch; an
+  // auto-derived host label follows the address it describes.
+  const named = Boolean(activeLabel) && activeLabel !== hostOf(activeUrl);
+  // THE PIN DOES NOT TRAVEL. It records the address a human picked BY NAME,
+  // and this move is the app's own: carrying it would leave the row saying
+  // `Pinned` about an address nobody chose, and would freeze the app there —
+  // a pin outranks the durability order, so no better address is taken
+  // afterwards either. A pin the app could not honour is released here.
+  await switchConnectionUrl(activeUrl, chosen, {
+    pinned: false,
+    ...(named ? {} : { label: hostOf(chosen) }),
+  });
+  if (signal.aborted) return;
+  return 'switched';
+}
+
+async function savePairing(conn: GatewayConn, makeActive: boolean) {
+  const next = await upsertConnection(conn);
+  if (next.length === 1) await Promise.all([setPrimaryUrl(conn.url), setActiveUrl(conn.url)]);
+  const selected = makeActive ? conn : await getPrimaryConnection();
+  return { next, selected };
+}
+
 export function App({ launch = null }: AppProps = {}) {
   // Warm the split screens once the shell is up — off the critical path, so the
   // launch frame stays the list and the first tap still opens instantly.
@@ -413,7 +516,7 @@ export function App({ launch = null }: AppProps = {}) {
     openTarget ? paneKey(openTarget.conn, openTarget.sid) : undefined,
   );
   // A Talk link waits here until the launch route is applied.
-  const [talkIntent, setTalkIntent] = useState<TalkLink | null>(null);
+  const talkIntent = useRef<TalkLink | null>(null);
   const [settingsDestination, setSettingsDestination] = useState<{
     machines?: boolean;
     providerMachineUrl?: string;
@@ -449,18 +552,12 @@ export function App({ launch = null }: AppProps = {}) {
   // A Wi-Fi → mobile handoff keeps `navigator.onLine` true, so it does not emit
   // the browser's `online` event. A failed request therefore explicitly kicks
   // address recovery instead of waiting for the next wake event.
-  const [compat, setCompat] = useState<Compat | null>(null);
+  const [verdict, setVerdict] = useState<{ gateway: GatewayClient; compat: Compat | null }>();
   const [compatNonce, setCompatNonce] = useState(0);
   // The 426 listener is registered once, while its Effect Event always reads
   // whether a re-read is already on its way and the latest verdict. Keeping
   // that verdict in an Effect Event avoids mutating a ref during render.
   const compatRecheckPending = useRef(false);
-  const handleGatewayIncompatible = useEffectEvent(() => {
-    if (!shouldRereadCompat(compatRecheckPending.current, compat)) return;
-    compatRecheckPending.current = true;
-    setCompatNonce((n) => n + 1);
-  });
-
   const sessionConn = openTarget?.conn ?? active;
   // Transport identity is the URL/token pair — the only fields `GatewayClient`
   // reads — so renaming a connection's label never tears down the live stream.
@@ -470,6 +567,13 @@ export function App({ launch = null }: AppProps = {}) {
     () => (connUrl ? new GatewayClient({ url: connUrl, token: connToken }) : null),
     [connUrl, connToken],
   );
+  const compat = verdict?.gateway === client ? verdict.compat : null;
+  const handleGatewayIncompatible = useEffectEvent(() => {
+    if (!shouldRereadCompat(compatRecheckPending.current, compat)) return;
+    compatRecheckPending.current = true;
+    setCompatNonce((n) => n + 1);
+  });
+
   const subscriptions = useMemo(
     () => (client ? new SessionSubscriptionHub(client) : null),
     [client],
@@ -531,17 +635,14 @@ export function App({ launch = null }: AppProps = {}) {
     setRecoveryNonce((nonce) => nonce + 1);
   }, []);
 
-  const addConnection = useCallback(async (conn: GatewayConn, makeActive = true) => {
-    const next = await upsertConnection(conn);
-    if (next.length === 1) {
-      await Promise.all([setPrimaryUrl(conn.url), setActiveUrl(conn.url)]);
-      setPrimary(conn);
-    }
-    setConns(next);
-    setOffline(null);
-    setActive(makeActive ? conn : await getPrimaryConnection());
-    setLaunchNotice(null);
-  }, []);
+  const addConnection = useCallback((conn: GatewayConn, makeActive = true) =>
+    savePairing(conn, makeActive).then(({ next, selected }) => {
+      if (next.length === 1) setPrimary(conn);
+      setConns(next);
+      setOffline(null);
+      setActive(selected);
+      setLaunchNotice(null);
+    }), []);
 
   // The desktop app alone: start the gateway of Vis on this computer, then pair with
   // it. With other machines paired, pair only when the person asked for this one.
@@ -696,7 +797,11 @@ export function App({ launch = null }: AppProps = {}) {
   // fleet list already names every session on every machine, and the yellow +
   // on a project header is the "new session" answer. The payload stays parked
   // until a composer takes it, so choosing slowly never loses it.
-  const openSharedSession = useCallback(async () => {
+  const [routeApplied, setRouteApplied] = useState(false);
+  const shareWaiting = useRef(false);
+  const openSharedSession = useEffectEvent(async () => {
+    shareWaiting.current = !routeApplied;
+    if (!routeApplied || !peekUnclaimedShare()) return;
     setSettingsDestination(null);
     setOpenTarget(null);
     setSearching(false);
@@ -706,7 +811,7 @@ export function App({ launch = null }: AppProps = {}) {
     const conn = active ?? (await getPrimaryConnection());
     if (!conn) return;
     setActive(conn);
-  }, [active, revealChooser]);
+  });
 
   // Dropping the share: the staged copies go with it, or a shared memo stays on
   // the device as megabytes nobody asked us to keep.
@@ -720,22 +825,15 @@ export function App({ launch = null }: AppProps = {}) {
   // One registry for the life of the shell: screens add the verbs that they can run.
   const [commandRegistry] = useState(() => new CommandRegistry());
 
-  // Bumped by every accepted share. A counter, not a flag: two links dropped
-  // back to back must both re-route, including the one that arrives while the
-  // first is still opening.
-  const [shareNonce, setShareNonce] = useState(0);
-  const handledShareNonce = useRef(0);
-
   // Every new payload opens the chooser, including a share from inside Vis.
   // Claimed shares no longer need the chooser. Only recent unclaimed shares
   // from storage steer a launch.
   useEffect(() => {
     let current = peekUnclaimedShare();
     let disposed = false;
-    setPendingShare(current);
     const off = onSharedText(() => {
       const share = peekUnclaimedShare();
-      if (share && share !== current) setShareNonce((nonce) => nonce + 1);
+      if (share && share !== current) void openSharedSession();
       current = share;
       setPendingShare(share);
     });
@@ -745,7 +843,7 @@ export function App({ launch = null }: AppProps = {}) {
       current = share;
       setPendingShare(share);
       if (share && Date.now() - (share.at ?? 0) < RESUMABLE_SHARE_MS) {
-        setShareNonce((nonce) => nonce + 1);
+        void openSharedSession();
       }
     });
     return () => {
@@ -775,7 +873,6 @@ export function App({ launch = null }: AppProps = {}) {
   );
 
   // Apply the initial hash once connections are loaded, then track hashchange.
-  const [routeApplied, setRouteApplied] = useState(false);
   // True only while a history entry WE pushed (the list → session step) is on
   // top of the stack. Nothing else may be popped: a session reached by deep link
   // or cold start has no entry of ours beneath it, and going back from there
@@ -783,7 +880,8 @@ export function App({ launch = null }: AppProps = {}) {
   const pushedSessionRef = useRef(false);
   useEffect(() => {
     if (!ready) return;
-    if (!routeApplied) {
+    let pending = !routeApplied;
+    if (pending) {
       // Adopting the address bar IS synchronising from an external system, and it
       // happens exactly once per load — not a cascading render. But a cold
       // relaunch after iOS killed the WebContent process (Capacitor #7810/#7905)
@@ -794,28 +892,31 @@ export function App({ launch = null }: AppProps = {}) {
       // was last seen, one whose gateway is known to be dark, and one after the
       // user had already gone back to the list all start on the list.
       const hash = window.location.hash;
-      if (!hash && active) {
-        void loadOpenSession().then(
-          (open) => {
-            const conn = open && resumableConnection(open, conns);
-            if (open && conn) openGatewaySession(conn, open.sid);
-            else applyRoute(hash);
-          },
-          () => applyRoute(hash),
-        ).finally(() => setRouteApplied(true));
-      } else {
-        applyRoute(hash);
+      const resume = !hash && active ? loadOpenSession().catch(() => null) : Promise.resolve(null);
+      void resume.then((open) => {
+        if (!pending) return;
+        const conn = open && resumableConnection(open, conns);
+        if (open && conn) openGatewaySession(conn, open.sid);
+        else applyRoute(hash);
+        pending = false;
         setRouteApplied(true);
-      }
+      });
     }
     const onHash = () => {
+      if (pending) {
+        pending = false;
+        setRouteApplied(true);
+      }
       // Any arrival at a non-session URL (our own pop, browser back, a pasted
       // link) means our pushed entry is gone from the top.
       if (parseRoute(window.location.hash).name !== 'session') pushedSessionRef.current = false;
       applyRoute(window.location.hash);
     };
     window.addEventListener('hashchange', onHash);
-    return () => window.removeEventListener('hashchange', onHash);
+    return () => {
+      pending = false;
+      window.removeEventListener('hashchange', onHash);
+    };
   }, [ready, routeApplied, applyRoute, active, conns, openGatewaySession]);
 
   // Reflect view state back into the URL so the address bar is always shareable.
@@ -868,10 +969,15 @@ export function App({ launch = null }: AppProps = {}) {
   if (!openTarget && freshKeys.size > 0) setFreshKeys(new Set());
   const [lastPaneKey, setLastPaneKey] = useState<string | null>(null);
   if (openKey && openKey !== lastPaneKey) setLastPaneKey(openKey);
-  // Until the snapshot arrives, the opener is the pane waiting underneath.
-  const parentSid = openTarget
-    ? openTarget.sid in parents ? parents[openTarget.sid] : (openTarget.from ?? null)
-    : null;
+  // Use the opener while the gateway has no snapshot of the session yet.
+  const cachedSession = useMemo(
+    () => visibleSid ? client?.cachedSession?.(visibleSid) : null,
+    [client, visibleSid],
+  );
+  const cachedParent = cachedSession?.agent?.role === 'subagent' ? cachedSession.agent.parent_id : null;
+  const parentSid = openTarget && openTarget.sid in parents
+    ? parents[openTarget.sid]
+    : (cachedSession ? cachedParent : openTarget?.from) ?? null;
   function goBack() {
     if (openTarget && parentSid) returnToSession(openTarget.conn, parentSid);
     else leaveSession();
@@ -947,6 +1053,29 @@ export function App({ launch = null }: AppProps = {}) {
     });
   }, []);
 
+  // The Action Button (`Talk to Vis`): open the session of the link, or a new one,
+  // and request hands-free voice there. Like a parked tap, it waits for the route.
+  const routeTalk = useEffectEvent(() => {
+    if (!talkIntent.current || !routeApplied || conns.length === 0) return;
+    const link = talkIntent.current;
+    talkIntent.current = null;
+    const conn = talkConnection(link, conns, primary ?? active);
+    if (!conn) return;
+    if (link.session !== 'new') {
+      openGatewaySession(conn, link.session, false, link.nonce);
+      return;
+    }
+    void new GatewayClient(conn)
+      .createSession({ channel: 'web', idempotencyKey: `talk-${link.nonce}` })
+      .then((session) => {
+        if (session.id) openGatewaySession(conn, session.id, true, link.nonce);
+      })
+      .catch((error: unknown) => setOffline(error instanceof Error ? error.message : String(error)));
+  });
+  useEffect(() => {
+    routeTalk();
+  }, [routeApplied, conns, primary, active]);
+
   // Deep-linked pairing: vis://gateway?url=…&token=…
   // Deep-linked session: vis://s/<sid>?gw=<id> — the shareable form on native,
   // where the WebView origin (capacitor://localhost) is not an openable URL.
@@ -962,8 +1091,8 @@ export function App({ launch = null }: AppProps = {}) {
         const address = normalizeAddress(parsed.url);
         // Reopening a pairing link must not reconfigure an imported machine,
         // including one whose selected address has changed since the import.
-        if (connections.some((conn) => mergeAddresses([conn.url], conn.alts).includes(address)))
-          return;
+        const addresses = connections.flatMap((conn) => [conn.url, ...(conn.alts ?? [])]);
+        if (mergeAddresses(addresses).includes(address)) return;
         // Keep alternatives so a new pairing can recover on another network.
         await addConnection(parsed);
         return;
@@ -977,7 +1106,8 @@ export function App({ launch = null }: AppProps = {}) {
       }
       const talk = parseTalkLink(url);
       if (talk) {
-        setTalkIntent(talk);
+        talkIntent.current = talk;
+        routeTalk();
         return;
       }
       const hash = parseSessionDeepLink(url);
@@ -991,13 +1121,8 @@ export function App({ launch = null }: AppProps = {}) {
   // Show the destination chooser after the initial route has been applied:
   // routing earlier would be overwritten by the hash we booted with.
   useEffect(() => {
-    if (!shareNonce || !routeApplied || shareNonce === handledShareNonce.current) return;
-    handledShareNonce.current = shareNonce;
-    // The banner shows before this effect runs. A tap in that time names the
-    // destination: do not go back to the list.
-    if (!peekUnclaimedShare()) return;
-    void openSharedSession();
-  }, [shareNonce, routeApplied, openSharedSession]);
+    if (routeApplied && shareWaiting.current) void openSharedSession();
+  }, [routeApplied]);
 
   // Version handshake, once per gateway. `/healthz` stays open even to a client
   // the gateway refuses to serve, so a protocol mismatch can explain itself
@@ -1005,15 +1130,12 @@ export function App({ launch = null }: AppProps = {}) {
   // unreachable gateway yields no verdict — that is a connection problem, and
   // the screens below already report it.
   useEffect(() => {
-    if (!client) {
-      setCompat(null);
-      return;
-    }
+    if (!client) return;
     const ctrl = new AbortController();
     void client.health(ctrl.signal, compatNonce ? 0 : BOOT_HEALTH_MAX_AGE_MS).then((health) => {
-      if (!ctrl.signal.aborted) setCompat(compatFromHealth(health));
+      if (!ctrl.signal.aborted) setVerdict({ gateway: client, compat: compatFromHealth(health) });
     }).catch(() => {
-      if (!ctrl.signal.aborted) setCompat(null);
+      if (!ctrl.signal.aborted) setVerdict(undefined);
     }).finally(() => {
       compatRecheckPending.current = false;
     });
@@ -1052,103 +1174,22 @@ export function App({ launch = null }: AppProps = {}) {
   const knownAltsKey = (active?.alts ?? []).join(' ');
   useEffect(() => {
     if (!activeUrl) return;
-    let cancelled = false;
     let ctrl = new AbortController();
 
-    const run = async () => {
+    const run = () => {
       ctrl.abort();
       ctrl = new AbortController();
       const signal = ctrl.signal;
-      const creds = { url: activeUrl, token: activeToken };
-      let advertised: string[] = [];
-      let activeResponded = false;
-      try {
-        const { addresses } = await new GatewayClient(creds).capabilities(signal, { force: true });
-        if (addresses != null) advertised = addresses;
-        activeResponded = true;
-      } catch {
-        // An address can disappear while the device remains online (for example,
-        // during Wi-Fi → mobile handoff). Probe the stored alternatives below.
-      }
-      if (cancelled) return;
-      // What the gateway advertises is authoritative when it answers at all:
-      // an address it no longer serves — a stale DHCP lease, a tailnet IP from
-      // a machine that was re-imaged — has to disappear instead of lingering
-      // forever as an unreachable row nobody can delete.
-      const known = advertised.length
-        ? mergeAddresses([activeUrl], advertised)
-        : mergeAddresses([activeUrl], knownAltsKey.split(' '));
-      if (known.join(' ') !== knownAltsKey) {
-        await updateConnection(activeUrl, { alts: known });
-        if (cancelled) return;
-        setConns(await loadConnections());
-      }
-      // A pinned address stays preferred while it works, but it must not turn a
-      // temporary network change into a permanent dead connection.
-      if (activePinned && activeResponded) return;
-      // An address that has gone silent is not asked again on every wake: the
-      // list holds LAN addresses from other networks and machines that were
-      // re-imaged, and each of them costs a probe (`lib/reachability.ts`).
-      // The desktop window runs ON the gateway's machine, so there loopback is
-      // the best address there is: it needs no LAN interface, so no firewall can
-      // refuse it and no Wi-Fi change can take it away. Everywhere else the
-      // durability order stands, where loopback means the device itself.
-      const preference = { sameMachine: Boolean(desktopInvoke()) };
-      const candidates = (
-        activeResponded ? known.filter((url) => isUpgrade(url, activeUrl, preference)) : known
-      ).filter((url) => isProbeDue(url));
-      if (!candidates.length) return;
-      // An answer proves only that SOME gateway listens there, and `/healthz`
-      // needs no token. So an address is taken only when the gateway answering
-      // there reports the instance id this machine has: identity, not
-      // reachability. Loopback needs that proof even when the id is not saved yet
-      // (#277), and any other address needs it once the id is known (#397).
-      const wantsLoopback =
-        preference.sameMachine && candidates.some((url) => reachOf(url) === 'loopback');
-      const selfId =
-        activeId ?? (wantsLoopback ? await new GatewayClient(creds).identify(signal) : null);
-      if (cancelled) return;
-      const reachable = (
-        await Promise.all(
-          candidates.map(async (url) => {
-            const client = new GatewayClient({ ...creds, url });
-            const answered =
-              reachOf(url) === 'loopback'
-                ? Boolean(selfId) && (await client.identify(signal)) === selfId
-                : (await client.ping(signal).catch(() => false)) &&
-                  (!selfId || (await client.identify(signal)) === selfId);
-            // An aborted probe says nothing about the address: this effect
-            // re-runs whenever the pairing changes.
-            if (signal.aborted) return null;
-            if (answered) noteReachable(url);
-            else noteUnreachable(url);
-            return answered ? url : null;
-          }),
-        )
-      ).filter((url): url is string => url !== null);
-      const chosen = bestAddress(reachable, preference);
-      if (cancelled || !chosen) return;
-      // The capabilities request failed but its follow-up ping won: the original
-      // address recovered before failover completed, so simply restore the UI.
-      if (chosen === activeUrl) {
+      return recoverGatewayAddress(
+        { url: activeUrl, token: activeToken, pinned: activePinned, label: activeLabel, id: activeId },
+        knownAltsKey,
+        signal,
+        setConns,
+      ).then((outcome) => {
+        if (!outcome || signal.aborted) return;
         setOffline(null);
-        return;
-      }
-      // A machine the user renamed keeps its name across an address switch; an
-      // auto-derived host label follows the address it describes.
-      const named = Boolean(activeLabel) && activeLabel !== hostOf(activeUrl);
-      // THE PIN DOES NOT TRAVEL. It records the address a human picked BY NAME,
-      // and this move is the app's own: carrying it would leave the row saying
-      // `Pinned` about an address nobody chose, and would freeze the app there —
-      // a pin outranks the durability order, so no better address is taken
-      // afterwards either. A pin the app could not honour is released here.
-      await switchConnectionUrl(activeUrl, chosen, {
-        pinned: false,
-        ...(named ? {} : { label: hostOf(chosen) }),
+        if (outcome === 'switched') return refresh();
       });
-      if (cancelled) return;
-      setOffline(null);
-      await refresh();
     };
 
     void run();
@@ -1164,7 +1205,6 @@ export function App({ launch = null }: AppProps = {}) {
     };
     window.addEventListener('online', onNetworkChange);
     return () => {
-      cancelled = true;
       ctrl.abort();
       window.removeEventListener('online', onNetworkChange);
       off();
@@ -1303,7 +1343,26 @@ export function App({ launch = null }: AppProps = {}) {
   // handler used to read the active gateway right there, find none, and return,
   // consuming the tap: the notification opened the app on the session list and
   // the session it was about never appeared. See `lib/push-intent.ts`.
-  const [pushIntent, setPushIntent] = useState<PushIntent | null>(null);
+  const pushIntent = useRef<PushIntent | null>(null);
+  // Drain the parked tap as soon as the launch route is applied AND a gateway
+  // exists to open it on — both of which arrive after the tap during a cold
+  // start. Re-evaluated on every state change that could unblock it.
+  const routePush = useEffectEvent(() => {
+    if (!pushIntent.current) return;
+    const outcome = resolvePushIntent(pushIntent.current, {
+      isRouteApplied: routeApplied,
+      conns,
+      active,
+      now: Date.now(),
+    });
+    if (outcome.action === 'wait') return;
+    pushIntent.current = null;
+    if (outcome.action === 'open') openGatewaySession(outcome.conn, outcome.sid);
+  });
+  useEffect(() => {
+    routePush();
+  }, [routeApplied, conns, active]);
+
   useEffect(() => {
     // Mount-once on purpose: re-subscribing whenever the active gateway changes
     // leaves a window with no listener attached, which is where the retained
@@ -1314,50 +1373,16 @@ export function App({ launch = null }: AppProps = {}) {
       // keyboard-height pin survives into the notification's destination.
       reclaimViewportForExternalNavigation();
       const intent = pushIntentFrom(tap, Date.now());
-      if (intent) setPushIntent(intent);
+      if (intent) {
+        pushIntent.current = intent;
+        routePush();
+      }
     });
   }, []);
-
-  // Drain the parked tap as soon as the launch route is applied AND a gateway
-  // exists to open it on — both of which arrive after the tap during a cold
-  // start. Re-evaluated on every state change that could unblock it.
-  useEffect(() => {
-    if (!pushIntent) return;
-    const outcome = resolvePushIntent(pushIntent, {
-      isRouteApplied: routeApplied,
-      conns,
-      active,
-      now: Date.now(),
-    });
-    if (outcome.action === 'wait') return;
-    setPushIntent(null);
-    if (outcome.action === 'open') openGatewaySession(outcome.conn, outcome.sid);
-  }, [pushIntent, routeApplied, conns, active, openGatewaySession]);
-
-  // The Action Button (`Talk to Vis`): open the session of the link, or a new one,
-  // and request hands-free voice there. Like a parked tap, it waits for the route.
-  useEffect(() => {
-    if (!talkIntent || !routeApplied || conns.length === 0) return;
-    const link = talkIntent;
-    setTalkIntent(null);
-    const conn = talkConnection(link, conns, primary ?? active);
-    if (!conn) return;
-    if (link.session !== 'new') {
-      openGatewaySession(conn, link.session, false, link.nonce);
-      return;
-    }
-    void new GatewayClient(conn)
-      .createSession({ channel: 'web', idempotencyKey: `talk-${link.nonce}` })
-      .then((session) => {
-        if (session.id) openGatewaySession(conn, session.id, true, link.nonce);
-      })
-      .catch((error: unknown) => setOffline(error instanceof Error ? error.message : String(error)));
-  }, [talkIntent, routeApplied, conns, primary, active, openGatewaySession]);
 
   const syncedOrder = useRef<string | null>(null);
   // Primary owns the fleet order. Failures keep the last durable answer, and retries
   // never derive positions from health or response timing.
-  // eslint-disable-next-line react-doctor/no-set-state-after-await-in-effect -- Cleanup aborts the read before it can update the machine list.
   useEffect(() => {
     const owner = conns.find((conn) => conn.url === primary?.url);
     if (!owner?.id) return;
@@ -1367,23 +1392,20 @@ export function App({ launch = null }: AppProps = {}) {
     if (syncedOrder.current === key) return;
     const ctrl = new AbortController();
     let busy = false;
-    const sync = async () => {
+    const sync = () => {
       if (busy || ctrl.signal.aborted || syncedOrder.current === key) return;
       busy = true;
-      await (async () => {
-        try {
-          const ids = await new GatewayClient(owner).machineOrder(members, ctrl.signal);
-          if (ctrl.signal.aborted) return;
-          await saveMachineOrder(primaryId, ids);
-          const next = await loadConnections();
-          if (!ctrl.signal.aborted) {
-            syncedOrder.current = key;
-            if (next.some((conn, index) => conn.url !== conns[index]?.url)) setConns(next);
-          }
-        } catch {
-          // The cached server order remains usable offline; retry on wake or reconnect.
-        }
-      })().finally(() => {
+      return new GatewayClient(owner).machineOrder(members, ctrl.signal).then(async (ids) => {
+        if (ctrl.signal.aborted) return;
+        await saveMachineOrder(primaryId, ids);
+        return loadConnections();
+      }).then((next) => {
+        if (!next || ctrl.signal.aborted) return;
+        syncedOrder.current = key;
+        if (next.some((conn, index) => conn.url !== conns[index]?.url)) setConns(next);
+      }).catch(() => {
+        // The cached server order remains usable offline. Retry on wake or reconnect.
+      }).finally(() => {
         busy = false;
       });
     };
@@ -1427,8 +1449,11 @@ export function App({ launch = null }: AppProps = {}) {
         ),
       );
       if (cancelled || patches.every((patch) => !patch)) return;
-      for (const [index, patch] of patches.entries())
-        if (patch) await updateConnection(paired[index]!.url, patch);
+      // Merge into the latest list so a pending health read cannot undo a removal.
+      const current = await loadConnections();
+      if (cancelled) return;
+      const changes = new Map(paired.map((conn, index) => [conn.url, patches[index]]));
+      await saveConnections(current.map((conn) => ({ ...conn, ...changes.get(conn.url) })));
       if (!cancelled) await refresh();
     })();
     return () => {

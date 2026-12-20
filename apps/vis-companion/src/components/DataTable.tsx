@@ -262,6 +262,130 @@ function useSheet(): [{ rows: number; overflowX: boolean }, (node: HTMLDivElemen
   return [{ rows, overflowX }, ref];
 }
 
+function TableHead({ header, aligns, sort, toggleSort, toggleAll, hasSelection }: {
+  header: string[];
+  aligns: boolean[];
+  sort: Sort;
+  toggleSort: (index: number) => void;
+  toggleAll: () => void;
+  hasSelection: boolean;
+}) {
+  // CSV headers can repeat or be empty.
+  const seen = new Map<string, number>();
+  const columns = header.map((label) => {
+    const occurrence = seen.get(label) ?? 0;
+    seen.set(label, occurrence + 1);
+    return { label, key: `${label}:${occurrence}` };
+  });
+  return (
+    <thead>
+      <tr>
+        <th scope="col" className={`${HEAD_CELL} left-0 z-20 border-r border-edge`}>
+          <Button
+            variant="plain"
+            nativeClick
+            // The select-all mark aligns with the row numbers.
+            className="h-full w-full px-(--layout-sm) text-right type-badge emphasis-strong text-code-foreground"
+            tabIndex={-1}
+            onClick={toggleAll}
+            aria-label={
+              hasSelection ? 'Clear selection' : 'Select every row on this page'
+            }
+          >
+            #
+          </Button>
+        </th>
+        {columns.map(({ label: cellLabel, key }, index) => (
+          <th
+            key={key}
+            scope="col"
+            aria-sort={
+              sort?.index === index
+                ? sort.dir === 'asc'
+                  ? 'ascending'
+                  : 'descending'
+                : 'none'
+            }
+            className={`${HEAD_CELL} ${index > 0 ? COLUMN_RULE : ''} ${aligns[index] ? 'text-right' : 'text-left'}`}
+          >
+            <Button
+              variant="plain"
+              nativeClick
+              // A sort control keeps its glyph next to the column label.
+              onClick={() => toggleSort(index)}
+              aria-label={`Sort by ${cellLabel || `column ${index + 1}`}`}
+              className={cn('flex h-full w-full max-w-[34ch] items-center gap-(--layout-xs) px-(--layout-sm) type-caption emphasis-heading text-code-foreground', aligns[index] ? 'justify-end' : 'justify-start')}
+            >
+              <span className="truncate">{cellLabel || ' '}</span>
+              <SortIcon
+                dir={sort?.index === index ? sort.dir : undefined}
+                className={sort?.index === index ? 'size-3' : 'size-3 opacity-50'}
+              />
+            </Button>
+          </th>
+        ))}
+      </tr>
+    </thead>
+  );
+}
+
+function TableSummary({ chosen, ordered, header, label, shape, isNameShown, cell, selectedCount }: {
+  chosen: TableRow[];
+  ordered: TableRow[];
+  header: string[];
+  label: string;
+  shape: string;
+  isNameShown: boolean;
+  cell: Cell;
+  selectedCount: number;
+}) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    const payload = (chosen.length > 0 ? chosen : ordered).map((row) => row.cells);
+    void navigator.clipboard?.writeText(toCsv([header, ...payload]));
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1200);
+  };
+
+  const focused =
+    cell === null ? null : (ordered.find((row) => row.key === cell.row)?.cells[cell.col] ?? '');
+
+  return (
+    <>
+      <div className="flex min-h-9 flex-wrap items-center gap-x-(--layout-md) gap-y-(--layout-xs) border-b border-edge-strong bg-panel px-(--layout-sm) py-(--layout-compact)">
+        <span className="flex min-w-0 flex-1 items-baseline gap-(--layout-gap)">
+          {isNameShown ? <span className="min-w-0 truncate emphasis-heading text-white">{label}</span> : null}
+          <span className="shrink-0 text-dialog-hint">{shape}</span>
+        </span>
+        <span className="shrink-0 text-dialog-hint" aria-live="polite">
+          {selectedCount > 0 ? `${selectedCount} selected` : ''}
+        </span>
+        <Button variant="outline" size="inline" onClick={copy}>
+          {copied ? 'Copied' : chosen.length > 0 ? `Copy ${chosen.length} rows` : 'Copy CSV'}
+        </Button>
+      </div>
+
+      {cell !== null && (
+        <div className="flex items-start gap-(--layout-gap) border-b border-edge bg-panel-2 px-(--layout-sm) py-(--layout-compact)">
+          <span className="shrink-0 pt-(--layout-hairline) type-badge text-dialog-hint">
+            {`${header[cell.col] ?? ''}, row ${cell.row + 1}`}
+          </span>
+          <pre className="max-h-20 min-w-0 flex-1 overflow-auto type-caption break-all whitespace-pre-wrap text-code-foreground">
+            {focused === '' ? 'NULL' : focused}
+          </pre>
+          <Button
+            variant="outline"
+            size="inline"
+            onClick={() => void navigator.clipboard?.writeText(focused ?? '')}
+          >
+            Copy value
+          </Button>
+        </div>
+      )}
+    </>
+  );
+}
+
 export const DataTable = memo(function DataTable({
   body,
   compact,
@@ -300,7 +424,6 @@ export const DataTable = memo(function DataTable({
   const [sort, setSort] = useState<Sort>(null);
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
   const [cell, setCell] = useState<Cell>(null);
-  const [copied, setCopied] = useState(false);
   const [pageSize, setPageSize] = useState<number | 'fit'>(PAGE_SIZES[1]);
   const [page, setPage] = useState(0);
   const [sheet, sheetRef] = useSheet();
@@ -398,50 +521,11 @@ export const DataTable = memo(function DataTable({
     act();
   };
 
-  const copy = () => {
-    const payload = (chosen.length > 0 ? chosen : ordered).map((row) => row.cells);
-    void navigator.clipboard?.writeText(toCsv([header, ...payload]));
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1200);
-  };
-
-  const focused =
-    cell === null ? null : (ordered.find((row) => row.key === cell.row)?.cells[cell.col] ?? '');
-
   return (
     <div
       className={`${fill ? 'h-full w-full' : `${compact ? 'my-(--layout-sm)' : 'my-(--layout-md)'} w-fit max-w-full`} flex max-h-full min-h-0 flex-col overflow-hidden face-app type-caption text-code-foreground [-webkit-text-size-adjust:none] [text-size-adjust:none] ${SHEET} ${frameless ? '' : 'border border-edge-strong'}`}
     >
-      <div className="flex min-h-9 flex-wrap items-center gap-x-(--layout-md) gap-y-(--layout-xs) border-b border-edge-strong bg-panel px-(--layout-sm) py-(--layout-compact)">
-        <span className="flex min-w-0 flex-1 items-baseline gap-(--layout-gap)">
-          {isNameShown ? <span className="min-w-0 truncate emphasis-heading text-white">{label}</span> : null}
-          <span className="shrink-0 text-dialog-hint">{shape}</span>
-        </span>
-        <span className="shrink-0 text-dialog-hint" aria-live="polite">
-          {selected.size > 0 ? `${selected.size} selected` : ''}
-        </span>
-        <Button variant="outline" size="inline" onClick={copy}>
-          {copied ? 'Copied' : chosen.length > 0 ? `Copy ${chosen.length} rows` : 'Copy CSV'}
-        </Button>
-      </div>
-
-      {cell !== null && (
-        <div className="flex items-start gap-(--layout-gap) border-b border-edge bg-panel-2 px-(--layout-sm) py-(--layout-compact)">
-          <span className="shrink-0 pt-(--layout-hairline) type-badge text-dialog-hint">
-            {`${header[cell.col] ?? ''}, row ${cell.row + 1}`}
-          </span>
-          <pre className="max-h-20 min-w-0 flex-1 overflow-auto type-caption break-all whitespace-pre-wrap text-code-foreground">
-            {focused === '' ? 'NULL' : focused}
-          </pre>
-          <Button
-            variant="outline"
-            size="inline"
-            onClick={() => void navigator.clipboard?.writeText(focused ?? '')}
-          >
-            Copy value
-          </Button>
-        </div>
-      )}
+      <TableSummary {...{ chosen, ordered, header, label, shape, isNameShown, cell }} selectedCount={selected.size} />
 
       {paged && (
         <div className="flex flex-wrap items-center gap-(--layout-gap) border-b border-edge bg-panel px-(--layout-sm) py-(--layout-xs)">
@@ -503,54 +587,7 @@ export const DataTable = memo(function DataTable({
               frameless ? '' : '[&>tbody>tr:last-child>td]:border-b-0'
             }`}
           >
-            <thead>
-              <tr>
-                <th scope="col" className={`${HEAD_CELL} left-0 z-20 border-r border-edge`}>
-                  <Button
-                    variant="plain"
-                    nativeClick
-                    // The select-all mark aligns with the row numbers.
-                    className="h-full w-full px-(--layout-sm) text-right type-badge emphasis-strong text-code-foreground"
-                    tabIndex={-1}
-                    onClick={toggleAll}
-                    aria-label={
-                      selected.size > 0 ? 'Clear selection' : 'Select every row on this page'
-                    }
-                  >
-                    #
-                  </Button>
-                </th>
-                {header.map((cellLabel, index) => (
-                  <th
-                    key={index}
-                    scope="col"
-                    aria-sort={
-                      sort?.index === index
-                        ? sort.dir === 'asc'
-                          ? 'ascending'
-                          : 'descending'
-                        : 'none'
-                    }
-                    className={`${HEAD_CELL} ${index > 0 ? COLUMN_RULE : ''} ${aligns[index] ? 'text-right' : 'text-left'}`}
-                  >
-                    <Button
-                      variant="plain"
-                      nativeClick
-                      // A sort control keeps its glyph next to the column label.
-                      onClick={() => toggleSort(index)}
-                      aria-label={`Sort by ${cellLabel || `column ${index + 1}`}`}
-                      className={cn('flex h-full w-full max-w-[34ch] items-center gap-(--layout-xs) px-(--layout-sm) type-caption emphasis-heading text-code-foreground', aligns[index] ? 'justify-end' : 'justify-start')}
-                    >
-                      <span className="truncate">{cellLabel || ' '}</span>
-                      <SortIcon
-                        dir={sort?.index === index ? sort.dir : undefined}
-                        className={sort?.index === index ? 'size-3' : 'size-3 opacity-50'}
-                      />
-                    </Button>
-                  </th>
-                ))}
-              </tr>
-            </thead>
+            <TableHead {...{ header, aligns, sort, toggleSort, toggleAll }} hasSelection={selected.size > 0} />
             <tbody>
               {shown.map((row, offset) => {
                 const picked = selected.has(row.key);

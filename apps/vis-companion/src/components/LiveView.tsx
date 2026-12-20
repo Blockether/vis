@@ -5,6 +5,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useEffectEvent,
   useId,
   useMemo,
   useRef,
@@ -678,7 +679,9 @@ function LogLines({
   lines,
   tones,
   numbers,
+  firstLine = 1,
 }: {
+  firstLine?: number;
   lines: string[];
   tones?: (LiveTone | null)[];
   numbers?: number[];
@@ -687,7 +690,7 @@ function LogLines({
     const tone = tones?.[index];
     return (
       <span
-        key={index}
+        key={numbers?.[index] ?? firstLine + index}
         className={tone ? TONE_INK[tone] : undefined}
         title={tone ? `Severity: ${tone}` : undefined}
       >
@@ -999,9 +1002,9 @@ function LogRows({
           )
         ) : (
           <>
-            {head && <LogLines lines={head.lines} tones={head.tones} />}
+            {head && <LogLines firstLine={windowStart - head.lines.length + 1} lines={head.lines} tones={head.tones} />}
             {head && head.lines.length > 0 && node.lines.length > 0 && '\n'}
-            <LogLines lines={node.lines} tones={node.line_tones} />
+            <LogLines firstLine={windowStart + 1} lines={node.lines} tones={node.line_tones} />
           </>
         )}
       </pre>
@@ -1613,9 +1616,9 @@ function TableRows({
               </td>
             </tr>
           )}
-          {chunks.slice(0, shownChunks).map((items, index) => (
+          {chunks.slice(0, shownChunks).map((items) => (
             <LiveTableChunk
-              key={index}
+              key={items[0].kind === 'row' ? `row:${items[0].row.id}` : `group:${items[0].id}`}
               items={items}
               nodeId={node.id}
               columns={node.columns}
@@ -2006,30 +2009,9 @@ function buttonPress(node: Extract<LiveNode, { type: 'button' }>, presentation: 
     ?? (entry?.actions ? presentation.onLocalPress : undefined);
 }
 
-function NodeBody({
-  node,
-  load,
-  onSelect,
-  presentation,
-  statusAction,
-  inRow = false,
-  compact = false,
-}: NodeCellProps) {
-  const contentId = useId();
-  if (node.type === 'dialog') {
-    return <ViewDialog node={node} load={load} onSelect={onSelect} presentation={presentation} />;
-  }
-  if (node.type === 'menu') {
-    return <AppCommandMenu node={node} isSettled={presentation.isSettled} onActivate={presentation.onActivate} keys={presentation.keys} />;
-  }
-  if (isLiveContainer(node)) return <NodeLayout {...{ node, load, onSelect, presentation }} />;
-  const isDisclosure = node.type === 'log';
-  const isOpen = Object.hasOwn(presentation.expanded, node.id)
-    ? presentation.expanded[node.id]
-    : !presentation.isSettled && isDisclosure && node.default_expanded === true;
-  const label = node.label || (node.type === 'log' ? 'Output' : node.id);
-  const body = (
-    <div id={contentId} className="min-w-0">
+function TextNode({ node, inRow, presentation }: Pick<NodeCellProps, 'node' | 'inRow' | 'presentation'>) {
+  return (
+    <>
       {/* A divider is vertical in a flex row. */}
       {node.type === 'divider' &&
         (inRow ? (
@@ -2080,6 +2062,13 @@ function NodeBody({
           <span>{node.text}</span>
         </p>
       )}
+    </>
+  );
+}
+
+function ActionNodes({ node, presentation, statusAction, compact }: Pick<NodeCellProps, 'node' | 'presentation' | 'statusAction' | 'compact'>) {
+  return (
+    <>
       {node.type === 'button' && (
         <ActionButton
           node={node}
@@ -2111,18 +2100,13 @@ function NodeBody({
       {node.type === 'badge' && <BadgeRow badges={node.badges} />}
       {node.type === 'list' && <ListRows node={node} />}
       {node.type === 'chart' && <ChartView node={node} />}
-      {node.type === 'log' && (
-        <LogRows
-          node={node}
-          load={
-            load &&
-            ((from, limit, query) =>
-              query === undefined
-                ? load(node.id, from, limit)
-                : load(node.id, from, limit, query))
-          }
-        />
-      )}
+    </>
+  );
+}
+
+function MediaNodes({ node, onSelect, presentation }: Pick<NodeCellProps, 'node' | 'onSelect' | 'presentation'>) {
+  return (
+    <>
       {node.type === 'table' && <TableRows node={node} onSelect={onSelect} onReorder={presentation.entryFor(node)?.item ? undefined : presentation.onReorder} seq={presentation.seq} />}
       {node.type === 'link' && <LinkRows node={node} />}
       {node.type === 'diff' && (
@@ -2150,32 +2134,83 @@ function NodeBody({
       {node.type === 'media' && <MediaNodeView node={node} />}
       {node.type === 'avatar' && <Avatar name={node.text} size={node.size} className={node.tone && rowInk(node.tone)} />}
       {node.type === 'skeleton' && <Skeleton lines={node.lines} variant={node.variant} />}
-    </div>
+    </>
   );
+}
+
+function LogDisclosure({ node, load, presentation }: Pick<NodeCellProps, 'load' | 'presentation'> & { node: LiveLogNode }) {
+  const contentId = useId();
+  const isOpen = Object.hasOwn(presentation.expanded, node.id)
+    ? presentation.expanded[node.id]
+    : !presentation.isSettled && node.default_expanded === true;
+  const label = node.label || 'Output';
+  return (
+    <>
+      <CollapsibleTrigger
+        className="max-w-fit"
+        open={isOpen}
+        variant="branch"
+        inlineChevron
+        size="lg"
+        aria-label={label}
+        aria-controls={isOpen ? contentId : undefined}
+        onClick={() => presentation.toggle(node.id, !isOpen)}
+        tally={<span className="emphasis-regular type-media-detail text-dialog-hint">{node.total_lines} lines</span>}
+      >
+        <NodeLabel>{label}</NodeLabel>
+      </CollapsibleTrigger>
+      {!isOpen && <LogErrors node={node} label={label} />}
+      <CollapsibleContent open={isOpen}>
+        <div id={contentId} className="min-w-0">
+          <LogRows
+            node={node}
+            load={
+              load &&
+              ((from, limit, query) =>
+                query === undefined
+                  ? load(node.id, from, limit)
+                  : load(node.id, from, limit, query))
+            }
+          />
+        </div>
+      </CollapsibleContent>
+    </>
+  );
+}
+
+function NodeBody({
+  node,
+  load,
+  onSelect,
+  presentation,
+  statusAction,
+  inRow = false,
+  compact = false,
+}: NodeCellProps) {
+  if (node.type === 'dialog') {
+    return <ViewDialog node={node} load={load} onSelect={onSelect} presentation={presentation} />;
+  }
+  if (node.type === 'menu') {
+    return <AppCommandMenu node={node} isSettled={presentation.isSettled} onActivate={presentation.onActivate} keys={presentation.keys} />;
+  }
+  if (isLiveContainer(node)) return <NodeLayout {...{ node, load, onSelect, presentation }} />;
   return (
     <div className="min-w-0 space-y-(--layout-sm)">
       {isLiveInputNode(node) ? (
         <LiveInput node={node} presentation={presentation} isInline={compact} />
-      ) : isDisclosure ? (
-        <CollapsibleTrigger
-          className="max-w-fit"
-          open={isOpen}
-          variant="branch"
-          inlineChevron
-          size="lg"
-          aria-label={label}
-          aria-controls={isOpen ? contentId : undefined}
-          onClick={() => presentation.toggle(node.id, !isOpen)}
-          tally={<span className="emphasis-regular type-media-detail text-dialog-hint">{node.total_lines} lines</span>}
-        >
-          <NodeLabel>{label}</NodeLabel>
-        </CollapsibleTrigger>
+      ) : node.type === 'log' ? (
+        <LogDisclosure {...{ node, load, presentation }} />
       ) : (
-        node.label && node.type !== 'button' && node.type !== 'card' &&
-        node.type !== 'diff' && <NodeLabel>{node.label}</NodeLabel>
+        <>
+          {node.label && node.type !== 'button' && node.type !== 'card' &&
+            node.type !== 'diff' && <NodeLabel>{node.label}</NodeLabel>}
+          <div className="min-w-0">
+            <TextNode {...{ node, inRow, presentation }} />
+            <ActionNodes {...{ node, presentation, statusAction, compact }} />
+            <MediaNodes {...{ node, onSelect, presentation }} />
+          </div>
+        </>
       )}
-      {node.type === 'log' && !isOpen && <LogErrors node={node} label={label} />}
-      {!isLiveInputNode(node) && (isDisclosure ? <CollapsibleContent open={isOpen}>{body}</CollapsibleContent> : body)}
     </div>
   );
 }
@@ -2709,16 +2744,17 @@ export function RunDialog({
   // Escape is the way out a keyboard has. An ARMED interrupt inside the run stops the
   // key before it reaches here, so Escape sends that stop rather than closing the run.
   const isActive = useSessionActive();
+  const escape = useEffectEvent(onClose);
   useEffect(() => {
     if (!isActive) return;
     function onKey(event: KeyboardEvent) {
       if (event.key !== 'Escape') return;
       event.preventDefault();
-      onClose();
+      escape();
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose, isActive]);
+  }, [isActive]);
   return (
     <Dialog within={within} onOpenChange={onClose}>
       <DialogContent

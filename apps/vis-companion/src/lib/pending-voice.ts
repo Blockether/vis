@@ -149,5 +149,5 @@ async function prune(): Promise<void> {
         .slice(MAX_ENTRIES)
         .map((row) => row.key),
     );
-  for (const key of doomed) await clearPendingVoice(key);
+  await Promise.all(doomed.map(clearPendingVoice));
 }

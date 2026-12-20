@@ -120,6 +120,21 @@ function Messages({ messages }: MessagesProps) {
   );
 }
 
+function ThreadDraft({ draft, isFinding }: { draft: string; isFinding: boolean }) {
+  return (
+    <div className="min-w-0">
+      <span className="block face-app type-detail text-dialog-hint">
+        {isFinding ? 'In the next message' : 'Comment · in the next message'}
+      </span>
+      {draft !== '' && (
+        <p className="whitespace-pre-wrap face-app type-copy text-dialog-foreground [overflow-wrap:anywhere]">
+          {draft}
+        </p>
+      )}
+    </div>
+  );
+}
+
 interface ThreadBlockProps {
   thread: LiveThread;
   nodeId: string;
@@ -132,13 +147,12 @@ interface ThreadBlockProps {
  * message of the session adds its draft. A thread with messages is a finding: its
  * messages stay as text, and "Add to message" adds them, with an optional note.
  */
-function ThreadBlock({ thread, nodeId, actions, title }: ThreadBlockProps) {
-  const [isEditing, setEditing] = useReviewState(`${nodeId}:${thread.id}:editing`, false);
+function ThreadActions({ nodeId, thread, actions, isAdded, isFinding, onEdit }: ThreadBlockProps & {
+  isAdded: boolean;
+  isFinding: boolean;
+  onEdit: () => void;
+}) {
   const [status, setStatus] = useState<AppActionStatus>('idle');
-  const isFinding = thread.messages.length > 0;
-  const isAdded = thread.draft !== undefined;
-  const draft = thread.draft ?? '';
-  const canEdit = Boolean(actions) && !actions?.isReadOnly;
   const remove = async () => {
     if (!actions) return;
     setStatus('saving');
@@ -146,24 +160,39 @@ function ThreadBlock({ thread, nodeId, actions, title }: ThreadBlockProps) {
     setStatus(result.status === 'saved' ? 'idle' : result.status);
   };
   return (
+    <div className="flex flex-wrap items-center gap-(--layout-gap)">
+      <Button variant="outline" size="sm" onClick={onEdit}>
+        {!isAdded ? 'Add to message' : isFinding ? 'Edit note' : 'Edit'}
+      </Button>
+      {isAdded && (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={status === 'saving'}
+          onClick={() => void remove()}
+        >
+          Remove
+        </Button>
+      )}
+      <ActionStatus status={status} />
+    </div>
+  );
+}
+
+function ThreadBlock({ thread, nodeId, actions, title }: ThreadBlockProps) {
+  const [isEditing, setEditing] = useReviewState(`${nodeId}:${thread.id}:editing`, false);
+  const isFinding = thread.messages.length > 0;
+  const isAdded = thread.draft !== undefined;
+  const draft = thread.draft ?? '';
+  const canEdit = Boolean(actions) && !actions?.isReadOnly;
+  return (
     <section
       className="comment-panel space-y-(--layout-sm)"
       aria-label={title ?? 'Thread'}
       data-thread-id={thread.id}
     >
       <Messages messages={thread.messages} />
-      {isAdded && !isEditing && (
-        <div className="min-w-0">
-          <span className="block face-app type-detail text-dialog-hint">
-            {isFinding ? 'In the next message' : 'Comment · in the next message'}
-          </span>
-          {draft !== '' && (
-            <p className="whitespace-pre-wrap face-app type-copy text-dialog-foreground [overflow-wrap:anywhere]">
-              {draft}
-            </p>
-          )}
-        </div>
-      )}
+      {isAdded && !isEditing && <ThreadDraft draft={draft} isFinding={isFinding} />}
       {isEditing && actions ? (
         <DraftEditor
           memoryId={`${nodeId}:${thread.id}:${draft}`}
@@ -177,22 +206,7 @@ function ThreadBlock({ thread, nodeId, actions, title }: ThreadBlockProps) {
         />
       ) : (
         canEdit && (
-          <div className="flex flex-wrap items-center gap-(--layout-gap)">
-            <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
-              {!isAdded ? 'Add to message' : isFinding ? 'Edit note' : 'Edit'}
-            </Button>
-            {isAdded && (
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={status === 'saving'}
-                onClick={() => void remove()}
-              >
-                Remove
-              </Button>
-            )}
-            <ActionStatus status={status} />
-          </div>
+          <ThreadActions {...{ nodeId, thread, actions, isAdded, isFinding }} onEdit={() => setEditing(true)} />
         )
       )}
     </section>
@@ -559,8 +573,8 @@ function HunkView(model: HunkProps) {
         >
           <table className="diff-table" data-diff-lines>
             <tbody>
-              {chunk.rows.map(({ row, old, lines }, i) => (
-                <DiffRow key={i} old={old} next={row.new} split={model.split} lines={lines} model={model} cell={cell} />
+              {chunk.rows.map(({ row, old, lines }) => (
+                <DiffRow key={anchorKey(lines[0].anchor)} old={old} next={row.new} split={model.split} lines={lines} model={model} cell={cell} />
               ))}
             </tbody>
           </table>
@@ -1165,15 +1179,9 @@ interface DiffNodeViewProps {
   commands?: DiffCommandActions;
 }
 
-/** Unified and split diffs share anchored comments, file controls and one scroller per file. */
-export function DiffNodeView({ node, heading, actions, commands }: DiffNodeViewProps) {
-  // A new thread or a resent node with the same patch does not parse the patch again.
-  const shape = useMemo(() => diffShape(node.patch), [node.patch]);
-  const { files: sourceFiles, words, digits, columns, total } = shape;
-  const elsewhere = useMemo(() => strayThreads(shape, node.threads), [shape, node.threads]);
-
-  const [opened, setOpened] = useReviewState<ViewAnchor | null>(`${node.id}:opened`, null);
-  const [selected, setSelected] = useReviewState<ViewAnchor | null>(`${node.id}:selected`, null);
+function useDiffSelection(nodeId: string, sourceFiles: Parameters<typeof lineOrders>[0]) {
+  const [opened, setOpened] = useReviewState<ViewAnchor | null>(`${nodeId}:opened`, null);
+  const [selected, setSelected] = useReviewState<ViewAnchor | null>(`${nodeId}:selected`, null);
   const orders = useMemo(() => lineOrders(sourceFiles), [sourceFiles]);
 
   // The line where a Shift click starts its range.
@@ -1231,6 +1239,17 @@ export function DiffNodeView({ node, heading, actions, commands }: DiffNodeViewP
     setDragging(true);
   };
 
+  return { opened, setOpened, selected, setSelected, orders, pivot, isClickSkipped, isDragging, press };
+}
+
+/** Unified and split diffs share anchored comments, file controls and one scroller per file. */
+export function DiffNodeView({ node, heading, actions, commands }: DiffNodeViewProps) {
+  // A new thread or a resent node with the same patch does not parse the patch again.
+  const shape = useMemo(() => diffShape(node.patch), [node.patch]);
+  const { files: sourceFiles, words, digits, columns, total } = shape;
+  const elsewhere = useMemo(() => strayThreads(shape, node.threads), [shape, node.threads]);
+
+  const { opened, setOpened, selected, setSelected, orders, pivot, isClickSkipped, isDragging, press } = useDiffSelection(node.id, sourceFiles);
   const [folded, setFolded] = useReviewState<ReadonlySet<string>>(`${node.id}:folded`, () => new Set());
   const [split, setSplit] = useReviewPref(`${node.id}:split`, false);
   const [wrap, setWrap] = useReviewPref(`${node.id}:wrap`, false);
@@ -1628,6 +1647,47 @@ interface DiffToolbarProps {
  * menus, the base it compares against and the line counts on the left; the app's
  * icon commands and the display toggles on the right; the app's icon menus last.
  */
+function toolbarGroups(nodes: DiffToolbarProps['nodes']) {
+  const icon = (node: LiveNode) => (node.type === 'menu' || node.type === 'button' ? node.icon : undefined);
+  const menus = nodes.filter((node) => !icon(node));
+  const iconActions = nodes.filter((node) => icon(node) && node.type === 'button');
+  const iconMenus = nodes.filter((node) => icon(node) && node.type === 'menu');
+  return { menus, iconActions, iconMenus };
+}
+
+function FoldAll({ allFolded, onFold }: Pick<DiffToolbarProps, 'allFolded' | 'onFold'>) {
+  const label = allFolded ? 'Expand all' : 'Collapse all';
+  return (
+    <Button
+      type="button"
+      variant="diff-action"
+      aria-label={label}
+      title={label}
+      onClick={onFold}
+    >
+      {allFolded ? <ExpandAllIcon className="size-3.5" /> : <CollapseAllIcon className="size-3.5" />}
+    </Button>
+  );
+}
+
+function ToolbarSummary({ stat, isInBand, heading, count, reviewCommands }: Pick<DiffToolbarProps, 'heading' | 'count'> & {
+  stat: ReactNode;
+  isInBand: boolean;
+  reviewCommands: ReactNode;
+}) {
+  return (
+    <span className="diff-toolbar-summary">
+      {heading}
+      {isInBand ? null : reviewCommands || (
+        <span className="shrink-0">
+          {count} {count === 1 ? 'file' : 'files'}
+        </span>
+      )}
+      {stat}
+    </span>
+  );
+}
+
 function DiffToolbar({
   nodes,
   commands,
@@ -1649,10 +1709,7 @@ function DiffToolbar({
   onTests,
   onWhitespace,
 }: DiffToolbarProps) {
-  const icon = (node: LiveNode) => (node.type === 'menu' || node.type === 'button' ? node.icon : undefined);
-  const menus = nodes.filter((node) => !icon(node));
-  const iconActions = nodes.filter((node) => icon(node) && node.type === 'button');
-  const iconMenus = nodes.filter((node) => icon(node) && node.type === 'menu');
+  const { menus, iconActions, iconMenus } = toolbarGroups(nodes);
   // The file headers stick below the toolbar, so the diff knows its height.
   const bar = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -1688,17 +1745,7 @@ function DiffToolbar({
   return (
     <div ref={bar} className="diff-toolbar" role="toolbar" aria-label="Diff display">
       {isInBand && createPortal(reviewCommands, band)}
-      {hasSummary && (
-        <span className="diff-toolbar-summary">
-          {heading}
-          {isInBand ? null : reviewCommands || (
-            <span className="shrink-0">
-              {count} {count === 1 ? 'file' : 'files'}
-            </span>
-          )}
-          {stat}
-        </span>
-      )}
+      {hasSummary && <ToolbarSummary {...{ stat, isInBand, heading, count, reviewCommands }} />}
       <div className="diff-toolbar-controls">
         <Button variant="plain" nativeClick
           type="button"
@@ -1716,15 +1763,7 @@ function DiffToolbar({
         ) : iconActions.map((node) => (
           <DiffCommand key={node.id} node={node} commands={commands} />
         ))}
-        <Button
-          type="button"
-          variant="diff-action"
-          aria-label={allFolded ? 'Expand all' : 'Collapse all'}
-          title={allFolded ? 'Expand all' : 'Collapse all'}
-          onClick={onFold}
-        >
-          {allFolded ? <ExpandAllIcon className="size-3.5" /> : <CollapseAllIcon className="size-3.5" />}
-        </Button>
+        <FoldAll {...{ allFolded, onFold }} />
         <div className="diff-layout flex shrink-0" role="group" aria-label="Diff layout">
           <Button
             type="button"

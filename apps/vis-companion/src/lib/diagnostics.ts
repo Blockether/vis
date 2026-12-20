@@ -195,6 +195,7 @@ async function pruneRetainedLogs(reserveBytes = 0): Promise<void> {
       (right.mtime ?? right.ctime ?? 0) - (left.mtime ?? left.ctime ?? 0) ||
       right.name.localeCompare(left.name),
   );
+  const discarded: FileInfo[] = [];
   let retainedBytes = 0;
   let retainedCount = 0;
   const now = Date.now();
@@ -206,15 +207,16 @@ async function pruneRetainedLogs(reserveBytes = 0): Promise<void> {
       retainedCount < MAX_RETAINED_FILES &&
       retainedBytes + file.size <= Math.max(0, MAX_RETAINED_BYTES - reserveBytes);
     if (!isCurrentRun && (expired || !fits)) {
-      await Filesystem.deleteFile({
-        path: `${LOG_DIRECTORY}/${file.name}`,
-        directory: LOG_STORAGE,
-      });
+      discarded.push(file);
       continue;
     }
     retainedCount += 1;
     retainedBytes += file.size;
   }
+  await Promise.all(discarded.map((file) => Filesystem.deleteFile({
+    path: `${LOG_DIRECTORY}/${file.name}`,
+    directory: LOG_STORAGE,
+  })));
 }
 
 async function readLogFile(file: FileInfo): Promise<string> {

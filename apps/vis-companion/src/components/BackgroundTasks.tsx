@@ -190,7 +190,8 @@ function ProcessPanel({ client, subscriptions, sid, views, onOpenView, tasks, ag
   }, [choosing, currentId]);
 
   function openView(task: BackgroundTask) {
-    const view = views.find((item) => task.view_ids.includes(item.id));
+    const ids = new Set(task.view_ids);
+    const view = views.find((item) => ids.has(item.id));
     if (!view) return;
     onClose();
     onOpenView(view);

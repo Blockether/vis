@@ -1,3 +1,4 @@
+import { useEditableRows } from './use-editable-rows';
 import { FormLabel } from '@/components/ui/form-label';
 import { useState, type ReactNode } from 'react';
 import { DateTimeField } from '../components/Calendar';
@@ -100,6 +101,7 @@ function TriggerFields({
   onChange: (fields: Partial<TriggerDraft>) => void;
   onRemove?: () => void;
 }) {
+  const filters = useEditableRows(trigger.filters);
   return (
     <div role="group" aria-label={label} className="space-y-(--layout-md) border border-edge-strong p-(--layout-md)">
       {(isKindShown || onRemove) && (
@@ -250,7 +252,7 @@ function TriggerFields({
                 });
               return (
                 <div
-                  key={index}
+                  key={filters.keys[index]}
                   role="group"
                   aria-label={name}
                   className="flex flex-wrap items-center gap-(--layout-gap) face-app type-detail"
@@ -289,7 +291,7 @@ function TriggerFields({
                     variant="remove"
                     disabled={busy}
                     onClick={() =>
-                      onChange({ filters: trigger.filters.filter((_, place) => place !== index) })
+                      onChange({ filters: filters.remove(index) })
                     }
                   >
                     <TrashIcon className="size-3.5" />
@@ -375,6 +377,7 @@ export function AutomationForm({
   const isNew = !automation;
   const [initial] = useState(() => automationDraft(automation, Date.now(), deviceTimeZone()));
   const [draft, setDraft] = useState(initial);
+  const triggers = useEditableRows(draft.triggers);
   // A saved automation opens on its review: every answer is there, with a way to each step.
   const [at, setAt] = useState(isNew ? 0 : LAST);
   // The furthest step that you can open. A new automation opens each step in turn.
@@ -488,7 +491,7 @@ export function AutomationForm({
               const isMany = draft.triggers.length > 1;
               const card = (
                 <TriggerFields
-                  key={index}
+                  key={triggers.keys[index]}
                   trigger={trigger}
                   label={isMany ? `Trigger ${index + 1}` : 'Trigger'}
                   // Several triggers each name their own kind; any one of them can go.
@@ -498,7 +501,7 @@ export function AutomationForm({
                   onChange={(fields) => changeTrigger(index, fields)}
                   onRemove={
                     isMany
-                      ? () => change({ triggers: draft.triggers.filter((_, place) => place !== index) })
+                      ? () => change({ triggers: triggers.remove(index) })
                       : undefined
                   }
                 />
@@ -506,7 +509,7 @@ export function AutomationForm({
               // Several cards read as an ordered list: a small caption over each card's
               // top-left corner keeps both edges of the cards in line.
               return isMany ? (
-                <div key={index} className="space-y-(--layout-xs)">
+                <div key={triggers.keys[index]} className="space-y-(--layout-xs)">
                   <p aria-hidden className="face-app type-caption emphasis-strong text-dialog-hint">
                     {index + 1} / {draft.triggers.length}
                   </p>

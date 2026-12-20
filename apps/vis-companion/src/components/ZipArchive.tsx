@@ -76,24 +76,24 @@ type Preview =
   | { kind: 'none'; reason: string };
 
 function EntryPreview({ buffer, entry }: { buffer: ArrayBuffer; entry: ZipEntry }) {
+  const media = zipEntryMediaType(entry.name);
+  let reason: string | undefined;
+  if (!canExtractZipEntry(entry)) {
+    reason = entry.encrypted ? 'This entry is encrypted.' : 'This entry cannot be opened in the app.';
+  } else if (media.startsWith('text/') && entry.size > TEXT_PREVIEW_BYTES * 20) {
+    reason = 'File too large to preview. Save the file to read it.';
+  } else if (!media.startsWith('text/') && !media.startsWith('image/')) {
+    reason = 'No preview for this file type. Save the file to open it.';
+  }
+  if (reason) return <Text as="p" variant="description" className={PREVIEW_EDGE}>{reason}</Text>;
+  return <ExtractedPreview buffer={buffer} entry={entry} media={media} />;
+}
+
+function ExtractedPreview({ buffer, entry, media }: { buffer: ArrayBuffer; entry: ZipEntry; media: string }) {
   const [preview, setPreview] = useState<Preview | null>(null);
   useEffect(() => {
     let live = true;
     let url = '';
-    const media = zipEntryMediaType(entry.name);
-    if (!canExtractZipEntry(entry)) {
-      setPreview({ kind: 'none', reason: entry.encrypted ? 'This entry is encrypted.' : 'This entry cannot be opened in the app.' });
-      return;
-    }
-    const isText = media.startsWith('text/');
-    if (isText && entry.size > TEXT_PREVIEW_BYTES * 20) {
-      setPreview({ kind: 'none', reason: 'File too large to preview. Save the file to read it.' });
-      return;
-    }
-    if (!isText && !media.startsWith('image/')) {
-      setPreview({ kind: 'none', reason: 'No preview for this file type. Save the file to open it.' });
-      return;
-    }
     extractZipEntry(buffer, entry)
       .then((bytes) => {
         if (!live) return;
@@ -113,7 +113,7 @@ function EntryPreview({ buffer, entry }: { buffer: ArrayBuffer; entry: ZipEntry 
       live = false;
       if (url) URL.revokeObjectURL(url);
     };
-  }, [buffer, entry]);
+  }, [buffer, entry, media]);
 
   if (!preview) return <Text as="p" variant="description" className={`${PREVIEW_EDGE} pt-(--layout-md) text-center`}>Loading…</Text>;
   if (preview.kind === 'image') {
@@ -124,7 +124,6 @@ function EntryPreview({ buffer, entry }: { buffer: ArrayBuffer; entry: ZipEntry 
     );
   }
   if (preview.kind === 'text') {
-    const media = zipEntryMediaType(entry.name);
     // The same readers as an opened artifact: a note renders as a document, a table as a
     // table, and other text keeps its own line breaks.
     // The table draws its own frame, so only other text gets one here: one frame, never two.

@@ -215,9 +215,8 @@ export function watchAuth(
     })();
     return running;
   };
-  const complete = async (input: string) => {
-    clearTimeout(timer);
-    while (running) await running;
+  const complete = async (input: string): Promise<void> => {
+    if (running) return running.then(() => complete(input));
     clearTimeout(timer);
     if (stopped || expired()) return;
     // Manual input uses the same serialized operation as an app return, but a rejected

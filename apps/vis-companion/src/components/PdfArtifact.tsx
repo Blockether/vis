@@ -66,7 +66,8 @@ export const PdfReader = memo(function PdfReader({
 }) {
   const [page, setPage] = useState(1);
   const [raster, setRaster] = useState(() => rasterScale(FIT_SCALE));
-  const [source, setSource] = useState<ArrayBuffer | PdfRangeSource | null>(null);
+  const [download, setDownload] = useState<{ url: string; bytes: ArrayBuffer }>();
+  const source = range ?? (download?.url === url ? download?.bytes : undefined);
   const [rendered, setRendered] = useState<RenderedPage | null>(null);
   const [status, setStatus] = useState('');
   // The document opened once per file, so a page turn only draws a page.
@@ -78,16 +79,12 @@ export const PdfReader = memo(function PdfReader({
   // Both hung off one effect keyed on the page, so every ‹ › fetched the whole
   // document again before it could draw a page that was already in memory.
   useEffect(() => {
-    if (range) {
-      setSource(range);
-      return;
-    }
-    if (!url) return;
+    if (range || !url) return;
     let live = true;
     void (async () => {
       try {
         const bytes = await (await fetchArtifact(url)).arrayBuffer();
-        if (live) setSource(bytes);
+        if (live) setDownload({ url, bytes });
       } catch {
         if (live) setStatus('This PDF could not be opened.');
       }

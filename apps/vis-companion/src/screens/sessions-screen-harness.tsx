@@ -454,17 +454,20 @@ export function renderSessionsScreen({
         dry_run?: boolean;
       };
       const rows = machine.sessions ?? [];
+      const ids = body.ids && new Set(body.ids);
       const named = rows.filter(
         (row) =>
           row.archived_at == null &&
-          (body.ids ? body.ids.includes(row.id) : row.root === body.root) &&
+          (ids ? ids.has(row.id) : row.root === body.root) &&
           !(body.loose && row.group_id),
       );
       const working = named.filter((row) => row.status === 'running').map((row) => row.id);
       const archived = named.filter((row) => row.status !== 'running').map((row) => row.id);
-      if (!body.dry_run)
+      if (!body.dry_run) {
+        const archivedIds = new Set(archived);
         for (const [index, row] of rows.entries())
-          if (archived.includes(row.id)) rows[index] = { ...row, archived_at: Date.now() };
+          if (archivedIds.has(row.id)) rows[index] = { ...row, archived_at: Date.now() };
+      }
       return answer({ archived, working, dry_run: Boolean(body.dry_run) });
     }
     // PATCH /v1/sessions/:sid — the gateway OWNS what this changes: it applies the

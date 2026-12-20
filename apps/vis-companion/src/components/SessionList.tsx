@@ -632,9 +632,12 @@ export const SessionRow = memo(function SessionRow({
   const [archiveError, setArchiveError] = useState('');
   // The refusal says the session is still working, so it ends when that work ends.
   const isWorking = sessionIsLive(session) || sessionNeedsInput(session);
-  useEffect(() => {
-    if (!isWorking) setArchiveError((shown) => (shown === STILL_WORKING ? '' : shown));
-  }, [isWorking]);
+  // A busy reply can arrive before the list sees the new turn.
+  const [wasWorking, setWasWorking] = useState(isWorking);
+  if (wasWorking !== isWorking) {
+    setWasWorking(isWorking);
+    if (!isWorking && archiveError === STILL_WORKING) setArchiveError('');
+  }
   const toggleArchive = () => {
     const archive = commands.archive;
     if (!archive) return;
@@ -974,26 +977,25 @@ export const SessionRow = memo(function SessionRow({
 // carry for every session at once. It is fetched HERE only when the row opens,
 // and aborted if the row closes first; the gateway memoizes decoded tool tallies.
 function SessionStats({ session, conn }: { session: Session; conn: GatewayConn }) {
-  const [usage, setUsage] = useState<SessionUsage | null>(null);
-  const [phase, setPhase] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [result, setResult] = useState<{ conn: GatewayConn; id: string; usage?: SessionUsage | null }>();
+  const current = result?.conn === conn && result.id === session.id ? result : null;
 
   useEffect(() => {
     const controller = new AbortController();
-    setPhase('loading');
     new GatewayClient(conn)
       .sessionUsage(session.id, controller.signal)
       .then((next) => {
         if (controller.signal.aborted) return;
-        setUsage(next);
-        setPhase('ready');
+        setResult({ conn, id: session.id, usage: next });
       })
       .catch(() => {
-        if (!controller.signal.aborted) setPhase('error');
+        if (!controller.signal.aborted) setResult({ conn, id: session.id });
       });
     return () => controller.abort();
   }, [conn, session.id]);
 
-  return <SessionStatsPanel session={session} usage={usage} phase={phase} />;
+  return <SessionStatsPanel session={session} usage={current?.usage ?? null}
+    phase={!current ? 'loading' : current.usage === undefined ? 'error' : 'ready'} />;
 }
 
 /** The deterministic paint surface behind the row's on-demand usage read. */
@@ -1009,14 +1011,6 @@ export function SessionStatsPanel({
   /** Fill the column it stands in, as the transcript export does, not the list's 2xl width. */
   wide?: boolean;
 }) {
-  const cacheReadShare = usage?.cache_read_share_percent;
-  const reuseCoverage = usage?.reusable_prefix_coverage_percent;
-  // The coverage number is only as good as the calls it was measured on, so the
-  // card prints its sample beside it: a bold percentage over an undisclosed
-  // denominator is the trick this pair exists to refuse.
-  const reuseSamples = usage?.prompt_cache_sample_count;
-  const reuseIsEstimated = usage?.reusable_prefix_estimated;
-
   return (
     <div
       className={`${wide ? 'w-full' : 'max-w-2xl'} border-t border-edge-strong bg-panel-2 py-(--layout-lg) face-app ${LIST_EDGE} ${LIST_EDGE_END}`}
@@ -1093,29 +1087,7 @@ export function SessionStatsPanel({
               <Stat label="Total cost" value={formatUsd(usage.total_cost_usd)} />
             </dl>
           )}
-          <dl
-            aria-label="Prompt cache"
-            className="mt-(--layout-control) grid grid-cols-2 gap-(--layout-md) border-t border-edge pt-(--layout-sm)"
-          >
-            <CacheStat
-              label="Cached input"
-              value={typeof cacheReadShare === 'number' ? `${cacheReadShare}%` : '—'}
-              explanation="Input read from cache"
-            />
-            <CacheStat
-              label="Reuse coverage"
-              value={
-                typeof reuseCoverage === 'number'
-                  ? `${reuseIsEstimated ? '≈' : ''}${reuseCoverage}%`
-                  : '—'
-              }
-              explanation={
-                typeof reuseSamples === 'number'
-                  ? `${reuseIsEstimated ? 'Estimated reuse' : 'Reused'} prior input · ${compactCount(reuseSamples)} of ${compactCount(usage.iteration_count)} calls`
-                  : `${reuseIsEstimated ? 'Estimated reuse' : 'Reused'} prior input`
-              }
-            />
-          </dl>
+          <PromptCache usage={usage} />
           <dl className="mt-(--layout-control) flex flex-wrap items-baseline gap-x-(--layout-md) gap-y-(--layout-xs) border-t border-edge pt-(--layout-sm)">
             {/* `/usage` names the model the session actually RAN on, but only
                 once a turn has finished stamping it — a live session's newest
@@ -1135,6 +1107,42 @@ export function SessionStatsPanel({
         </>
       )}
     </div>
+  );
+}
+
+function PromptCache({ usage }: { usage: SessionUsage }) {
+  const cacheReadShare = usage.cache_read_share_percent;
+  const reuseCoverage = usage.reusable_prefix_coverage_percent;
+  // The coverage number is only as good as the calls it was measured on, so the
+  // card prints its sample beside it: a bold percentage over an undisclosed
+  // denominator is the trick this pair exists to refuse.
+  const reuseSamples = usage.prompt_cache_sample_count;
+  const reuseIsEstimated = usage.reusable_prefix_estimated;
+
+  return (
+    <dl
+      aria-label="Prompt cache"
+      className="mt-(--layout-control) grid grid-cols-2 gap-(--layout-md) border-t border-edge pt-(--layout-sm)"
+    >
+      <CacheStat
+        label="Cached input"
+        value={typeof cacheReadShare === 'number' ? `${cacheReadShare}%` : '—'}
+        explanation="Input read from cache"
+      />
+      <CacheStat
+        label="Reuse coverage"
+        value={
+          typeof reuseCoverage === 'number'
+            ? `${reuseIsEstimated ? '≈' : ''}${reuseCoverage}%`
+            : '—'
+        }
+        explanation={
+          typeof reuseSamples === 'number'
+            ? `${reuseIsEstimated ? 'Estimated reuse' : 'Reused'} prior input · ${compactCount(reuseSamples)} of ${compactCount(usage.iteration_count)} calls`
+            : `${reuseIsEstimated ? 'Estimated reuse' : 'Reused'} prior input`
+        }
+      />
+    </dl>
   );
 }
 

@@ -1,3 +1,4 @@
+import { keyed } from '../lib/keyed';
 import { Fragment } from 'react';
 import type { LiveBadge, LiveStep, LiveTone } from '../lib/live-view';
 import { CODE_DEFAULT_CLASS, highlightSegments } from '../lib/syntax';
@@ -104,8 +105,8 @@ export function TallyBar({ segments, total, isBare = false }: TallyDetail & { is
         className="meter-track grid h-1.5 overflow-hidden bg-edge-strong"
         style={{ gridTemplateColumns: columns.join(' ') }}
       >
-        {filled.map(({ label, tone }, index) => (
-          <span key={index} data-tally-segment={label} className={BAR_INK[tone]} />
+        {keyed(filled, (part) => part.label).map(({ item: { label, tone }, key }) => (
+          <span key={key} data-tally-segment={label} className={BAR_INK[tone]} />
         ))}
         {remainder > 0 && <span data-tally-remainder />}
       </div>
@@ -113,8 +114,8 @@ export function TallyBar({ segments, total, isBare = false }: TallyDetail & { is
         <p className="flex min-w-0 flex-wrap items-baseline gap-x-(--layout-md) gap-y-(--layout-xs) type-caption text-dialog-hint figures-table">
           {total !== undefined && <span className="text-code-result">{sum} / {total}</span>}
           {!isBare &&
-            counts.map(({ label, count, tone }, index) => (
-              <span key={index} className="min-w-0 [overflow-wrap:anywhere]">
+            keyed(counts, (part) => part.label).map(({ item: { label, count, tone }, key }) => (
+              <span key={key} className="min-w-0 [overflow-wrap:anywhere]">
                 <span className={MARK_INK[tone]}>{count}</span> {label}
               </span>
             ))}
@@ -133,8 +134,8 @@ const COMPARE_TINT: Partial<Record<LiveTone, string>> = {
 export function CompareGrid({ rows }: { rows: CompareRow[] }) {
   return (
     <dl data-view-compare className="grid min-w-0 grid-cols-[fit-content(min(30%,6rem))_minmax(0,1fr)] overflow-hidden border border-edge bg-code face-app sm:grid-cols-[fit-content(30%)_minmax(0,1fr)]">
-      {rows.map(({ label, text, tone = 'idle', language }, index) => (
-        <div key={index} className="contents">
+      {keyed(rows, (row) => row.label).map(({ item: { label, text, tone = 'idle', language }, key }) => (
+        <div key={key} className="contents">
           <dt className="min-w-0 border-r border-edge px-(--layout-control) py-(--layout-xs) type-caption text-dialog-hint [overflow-wrap:anywhere]">
             {label}
           </dt>

@@ -1,3 +1,4 @@
+import { inOrder } from './ordered';
 // Being woken by a machine that cannot sign a push.
 //
 // A gateway pushes with ITS OWN Apple or Firebase credentials, and most machines
@@ -243,13 +244,13 @@ export async function unregisterFromPush(
   gateway: Pick<PushGateway, 'unregister'>,
 ): Promise<void> {
   let failure: unknown = null;
-  for (const id of await registeredIds(token)) {
+  await inOrder(await registeredIds(token), async (id) => {
     try {
       await gateway.unregister(id);
     } catch (cause) {
       failure ??= cause;
-      if (cause instanceof GatewayError && cause.status === 0) break;
+      if (cause instanceof GatewayError && cause.status === 0) throw failure;
     }
-  }
+  });
   if (failure) throw failure;
 }

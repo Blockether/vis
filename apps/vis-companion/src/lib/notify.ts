@@ -1,3 +1,4 @@
+import { inOrder } from './ordered';
 // Notification consent is per paired gateway, though the push token belongs to this
 // device. Reconcile on launch and fleet changes, reading device state before writing
 // only disagreements. Pending revocations outlive removal of a machine.
@@ -166,12 +167,11 @@ export async function drainPushRevocations(
 ): Promise<string[]> {
   const revoked: string[] = [];
   await expireRevocations();
-  for (const conn of await pendingRevocations()) {
-    if (isCancelled()) break;
+  await inOrder(await pendingRevocations(), async (conn) => {
     // A machine that has been silent keeps its entry, but not the retry: this
     // list is drained on every launch and wake, and a forgotten machine is
     // usually forgotten because it is gone. See `lib/reachability.ts`.
-    if (!isProbeDue(conn.url) || revocationsInFlight.has(conn.url)) continue;
+    if (!isProbeDue(conn.url) || revocationsInFlight.has(conn.url)) return;
     revocationsInFlight.add(conn.url);
     try {
       try {
@@ -179,7 +179,7 @@ export async function drainPushRevocations(
       } catch {
         // Keep the debt until the machine accepts it.
         if (!isCancelled()) noteUnreachable(conn.url);
-        continue;
+        return;
       }
       noteReachable(conn.url);
       await clearRevocation(conn.url);
@@ -187,7 +187,7 @@ export async function drainPushRevocations(
     } finally {
       revocationsInFlight.delete(conn.url);
     }
-  }
+  }, isCancelled);
   return revoked;
 }
 

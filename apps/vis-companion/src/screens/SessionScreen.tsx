@@ -1285,7 +1285,8 @@ export function SessionScreen({
   // This snapshot drives suggestions, not the native editor. Typing updates it
   // at transition priority so the screen cannot block the next keyboard event.
   const predictionTurn = useRef<string | null>(null);
-  const [prediction, setPrediction] = useState('');
+  const suggestion = useMemo(() => subscriptions.promptSuggestion?.(sid), [subscriptions, sid]);
+  const [prediction, setPrediction] = useState(() => suggestion?.text ?? '');
   const [prompt, setPromptSnapshot] = useState(() => peekDraftMessage(draftMessageId).text);
   // The editor shows the hypothesis, but only confirmed words belong in storage.
   const provisional = useRef<{ draft: string; shown: string; host: HTMLElement } | null>(null);
@@ -1462,13 +1463,22 @@ export function SessionScreen({
   // A turn that the transcript or the bubble shows has left the queue. The frame that
   // says so, `turn.queued.drained`, is live-only, and the queue read after a wake can
   // fail or wait. The durable row is the proof that a wake and a cold start always hold.
-  const liveTurnId = runningTurn?.id;
+  const [drained, setDrained] = useState<{ sid: string; ids: Set<string> }>();
+  if (queued.length) {
+    const ids = new Set(queued.filter((row) => turnHasStarted(row.turnId, turns, runningTurn?.id))
+      .map((row) => row.turnId));
+    if (ids.size) {
+      setQueued(queued.filter((row) => !ids.has(row.turnId)));
+      setDrained({ sid, ids });
+    }
+  }
   useLayoutEffect(() => {
-    const started = new Set(queued.filter((row) => turnHasStarted(row.turnId, turns, liveTurnId)));
-    if (started.size === 0) return;
-    for (const row of started) noteQueueDelta(row.turnId, null);
-    setQueued((current) => current.filter((row) => !started.has(row)));
-  }, [queued, turns, liveTurnId, noteQueueDelta]);
+    if (drained?.sid !== sid) return;
+    for (const id of drained.ids) {
+      queueDeltasRef.current.set(id, { at: ++queueRevisionRef.current, row: null });
+      client.forgetQueuedTurn(sid, id);
+    }
+  }, [client, drained, sid]);
   const [queuePaused, setQueuePaused] = useState<QueuePausedInfo | null>(null);
   // In-flight snapshots must not undo a newer live pause or resume.
   const queuePausedRevisionRef = useRef(0);
@@ -1731,7 +1741,6 @@ export function SessionScreen({
   const [dictationPreview, setVoicePreview] = useState('');
   const readingRef = useRef<{ pending?: Promise<void>; words?: string; bytes?: number } | null>(null);
   const voicePhaseRef = useRef(voicePhase);
-  const [jumpTarget, setJumpTarget] = useState<string | null>(null);
   const jumpPagingRef = useRef<{ id: string; index: number; attempted: boolean } | null>(null);
   const outlineLandingRef = useRef<{ seat: () => void; expires: number } | null>(null);
   const scrollAnchorRef = useRef<ScrollAnchor | null>(null);
@@ -1771,7 +1780,7 @@ export function SessionScreen({
   // Leaving the screen used to cancel the recording: the words were lost and the mic went
   // quiet with no notice. A dev Fast Refresh did the same on every edit. Keep the audio in
   // its session's outbox. A screen that stays mounted transcribes it at once.
-  const shelveRecording = (stayed: boolean) => {
+  const shelveRecording = useCallback((stayed: boolean) => {
     const recording = recordingRef.current;
     recordingRef.current = null;
     if (!recording) return;
@@ -1786,7 +1795,7 @@ export function SessionScreen({
       setComposerNotice('Dictation stopped when the screen reloaded — transcribing what was said.');
       void retryPendingVoiceRef.current?.();
     });
-  };
+  }, []);
   const pasteCounterRef = useRef(peekDraftMessage(draftMessageId).counter);
   const disclosureScrollFrameRef = useRef<number | null>(null);
   const scrollMetricsFrameRef = useRef<number | null>(null);
@@ -2037,11 +2046,13 @@ export function SessionScreen({
   // cached re-entry still runs the same positioning pass, but paints immediately.
   const placeKey = JSON.stringify(['transcript', client.base, sid]);
   const [restoring, setReadingPlace] = useState<TranscriptPlace | null>(() => fresh ? null : readPlace(placeKey));
+  const [jumpTarget, setJumpTarget] = useState<string | null>(() => restoring?.id ?? null);
+  // A highlighted range needs its row even after the async reveal has finished.
+  const [searchHit, setSearchHit] = useState<{ id: string; pending: boolean } | null>(null);
+  const revealTarget = searchHit?.pending ? searchHit.id : null;
   const initialScrollPendingRef = useRef(!fresh);
-  // WHICH VISIT this screen has already placed. The reset effect below runs for
-  // the mounted session too, one phase AFTER the opening layout effect has
-  // already pinned it, so its own first run must not re-arm that pin — see
-  // there.
+  // Replaying the layout effect must not re-arm the opening pin for a reader
+  // who has already scrolled away from the bottom.
   const placedVisitRef = useRef(`${sid}\u0000${String(fresh)}\u0000${draftMessageId}`);
   // Mirror the latest render values for async callbacks. Written in an effect so
   // render itself stays pure.
@@ -2058,10 +2069,12 @@ export function SessionScreen({
 
   // Clear transient state before painting the next visit.
   const [visitState, setVisitState] = useState({ draftMessageId, fresh });
-  if (visitState.draftMessageId !== draftMessageId || visitState.fresh !== fresh) {
+  const changingVisit = visitState.draftMessageId !== draftMessageId || visitState.fresh !== fresh;
+  if (changingVisit) {
     setVisitState({ draftMessageId, fresh });
     if (visitState.draftMessageId !== draftMessageId) setReadyDraft(undefined);
     setSendingQueued([]);
+    setDrained(undefined);
     setError(null);
     setQueuePaused(null);
     setVoicePreview('');
@@ -2070,13 +2083,47 @@ export function SessionScreen({
     setVoiceFailures(0);
     setQueueMove(null);
     setComposerNotice(null);
-    setJumpTarget(null);
+    const savedPlace = fresh ? null : readPlace(placeKey);
+    setJumpTarget(savedPlace?.id ?? null);
+    setSearchHit(null);
+    const cached = client.cachedTranscript(sid);
+    const seed = seedRunningTurn(client, sid);
+    const draft = peekDraftMessage(draftMessageId);
+    setTurns(cached ?? []);
+    setAttachmentCache((held) => ({ ...held, recent: new Map(), metadata: new Map() }));
+    setTurnsFresh(false);
+    setEarlierRemaining(client.transcriptWindow(sid).offset);
+    setLoadingEarlier(false);
+    setEarlierFailed(false);
+    setRunningTurn(seed);
+    setRunning(seed?.status === 'running');
+    setCancelledTurnSnapshots(cancelledTurnSeed(client, sid));
+    setSettlingTurn(null);
+    setQueued(client.cachedQueuedTurns(sid) ?? []);
+    setSession(client.cachedSession(sid));
+    setAttachmentsSnapshot([...draft.attachments]);
+    setPastes(new Map(draft.pastes.map((paste) => [paste.id, paste])));
+    setEditingPaste(null);
+    setLoading(!fresh && cached === null);
+    setReadingPlace(savedPlace);
+    setVisibleTurnCount(INITIAL_VISIBLE_TURNS);
+    setHydratedTurnCount(FIRST_PAINT_TURNS);
+    setShowJump(false);
+    setRemainingMessages(0);
+    setHandedOverRowId('');
+    setRouterOpen(false);
+    setModelPref(client.cachedSessionModel(sid));
+    setDefaultPref(client.cachedDefaultModel(sid));
+    if (visitState.draftMessageId !== draftMessageId) {
+      setPromptSnapshot(draft.text);
+      setPrediction(suggestion?.text ?? '');
+    }
   }
 
   // Switching session identity resets this screen's whole view state. React's
   // alternative is remounting via `key`, which would also tear down the live SSE
   // subscription mid-stream, so the reset stays explicit here.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const visit = `${sid}\u0000${String(fresh)}\u0000${draftMessageId}`;
     const isNewVisit = placedVisitRef.current !== visit;
     placedVisitRef.current = visit;
@@ -2085,79 +2132,40 @@ export function SessionScreen({
     // An artifact overlay only hands itself over to the row that replaces it as a
     // turn settles. Changing session is not that: nothing here may re-open.
     dropOverlayHandovers();
-    const cachedTranscript = client.cachedTranscript(sid);
     voiceVisitRef.current++;
     if (voiceAcquisitionRef.current) voiceAcquisitionRef.current.cancelled = true;
     voiceHandoffRef.current = null;
     shelveRecording(false);
     pendingVoiceRef.current = null;
-    setTurns(cachedTranscript ?? []);
-    setAttachmentCache((held) => ({ ...held, recent: new Map(), metadata: new Map() }));
-    setTurnsFresh(false);
-    setEarlierRemaining(client.transcriptWindow(sid).offset);
-    setLoadingEarlier(false);
-    setEarlierFailed(false);
     earlierSidRef.current = sid;
     // Re-entering a session that is STILL streaming keeps its bubble: dropping it
     // here is what made the reader land on the previous turn's ending and wait for
     // a snapshot before the in-flight answer came back.
     const seed = seedRunningTurn(client, sid);
-    setRunningTurn(seed ?? null);
-    setRunning(seed?.status === 'running');
-    setCancelledTurnSnapshots(cancelledTurnSeed(client, sid));
     settlingTurnRef.current = null;
-    setSettlingTurn(null);
     queueDeltasRef.current.clear();
     queueOrderRef.current = null;
-    setQueued(client.cachedQueuedTurns(sid) ?? []);
     runningTurnRef.current = seed ?? null;
-    const seededTurn = seed;
-    endedTurnIdsRef.current = new Set(
-      seededTurn?.terminalConfirmed && seededTurn.id ? [seededTurn.id] : [],
-    );
+    endedTurnIdsRef.current = new Set(seed?.terminalConfirmed && seed.id ? [seed.id] : []);
     runningTurnSidRef.current = sid;
-    setSession(client.cachedSession(sid));
-    setAttachments([...peekDraftMessage(draftMessageId).attachments]);
-    setPastes(new Map());
-    setEditingPaste(null);
-    pasteCounterRef.current = 0;
-    imageCounterRef.current = peekDraftMessage(draftMessageId).imageCounter ?? 0;
+    const draft = peekDraftMessage(draftMessageId);
+    attachmentsRef.current = [...draft.attachments];
+    pasteCounterRef.current = draft.counter;
+    imageCounterRef.current = draft.imageCounter ?? 0;
     readingRef.current = null;
     speechOutput.stop();
-    const needsColdLoad = !fresh && cachedTranscript === null;
-    // The mount run follows the opening layout effect, which can hold the sheet over a
-    // long turn in view (see `revealWhenSettled`). Only a new visit may lower it here.
-    if (isNewVisit || needsColdLoad) setLoading(needsColdLoad);
-    // THE READING POSITION BELONGS TO THE VISIT, AND NOT TO EVERY RUN OF THIS
-    // EFFECT. This component mounts already holding it: `initialScrollPendingRef`
-    // is armed in its own initializer and the opening layout effect consumes it
-    // in the MOUNT COMMIT — one phase before this passive effect first runs.
-    // Re-arming it there left a SECOND opening pin loaded for whatever changed
-    // the transcript next, which on a session anyone is reading is the finished
-    // turn's persisted row: BLO-170, where the end of a turn threw the reader off
-    // the line they were on and re-asserted follow under them. Only a genuine
-    // session/visit change resets where the reader is.
+    modelPrefRevisionRef.current += 1;
+    // A replay of this effect must not re-arm the opening pin after placement.
     if (isNewVisit) {
-      setReadingPlace(fresh ? null : readPlace(placeKey));
       outlineLandingRef.current = null;
       scrollAnchorRef.current = null;
-      setVisibleTurnCount(INITIAL_VISIBLE_TURNS);
-      setHydratedTurnCount(FIRST_PAINT_TURNS);
       if (ballastRef.current) ballastRef.current.style.height = '';
       followingRef.current = true;
       initialScrollPendingRef.current = !fresh;
       showJumpRef.current = false;
-      setShowJump(false);
       remainingMessagesRef.current = 0;
-      setRemainingMessages(0);
     }
-    setHandedOverRowId('');
-    setRouterOpen(false);
-    // Switching sessions swaps the pin, so paint the NEW session's last known
-    // one rather than blanking the chip back to the placeholder word.
-    commitModelPref(client.cachedSessionModel(sid));
-    setDefaultPref(client.cachedDefaultModel(sid));
-  }, [sid, fresh, draftMessageId]);
+  }, [sid, fresh, draftMessageId, client, shelveRecording]);
 
   // A session the person just made opens ready to type in. Only where a keyboard
   // is already on screen: on a phone, the focus raises the virtual keyboard. The
@@ -3547,6 +3555,10 @@ export function SessionScreen({
     };
   }, []);
 
+  const reportSessionParent = useEffectEvent((row: Session) => {
+    const parent = row.agent?.role === 'subagent' ? row.agent.parent_id : null;
+    onParent?.(sid, parent ?? null);
+  });
   const pinAfterColdRead = useEffectEvent(() => {
     if (resumePinRef.current) requestAnimationFrame(() => pinToEnd());
     resumePinRef.current = false;
@@ -3609,6 +3621,7 @@ export function SessionScreen({
           if (signal.aborted || !opened) return null;
           const ids = applyQueue(client.cachedQueuedTurns(sid) ?? [], client.cachedQueuePaused(sid), readStartedAt, pauseRevision);
           recovery?.proveQueueRead(ids, covered, bound);
+          reportSessionParent(opened.session);
           const archiveMoved = archiveRevision !== archiveRevisionRef.current;
           setSession((current) => archiveMoved ? { ...opened.session, archived_at: current?.archived_at } : opened.session);
           if (!archiveMoved) setRefusedDraft(null);
@@ -4203,18 +4216,15 @@ export function SessionScreen({
   }, []);
 
   // Use the outline paging path to bring a saved turn into the mounted window.
+  const openingReady = !!(turns.length || (restoring && restoring.id === runningTurn?.id)) &&
+    hydratedTurnCount >= Math.min(FIRST_PAINT_TURNS, turns.length);
+  if (!changingVisit && openingReady && restoring && loading) setLoading(false);
   useLayoutEffect(() => {
-    if (
-      initialScrollPendingRef.current &&
-      (turns.length || (restoring && restoring.id === runningTurn?.id)) &&
-      hydratedTurnCount >= Math.min(FIRST_PAINT_TURNS, turns.length)
-    ) {
+    if (initialScrollPendingRef.current && openingReady) {
       initialScrollPendingRef.current = false;
       if (restoring) {
         followingRef.current = false;
         jumpPagingRef.current = { id: restoring.id, index: restoring.index, attempted: false };
-        setJumpTarget(restoring.id);
-        setLoading(false);
         return;
       }
       pinToEnd();
@@ -4238,6 +4248,7 @@ export function SessionScreen({
   }, [
     turns,
     restoring,
+    openingReady,
     visibleTurnCount,
     hydratedTurnCount,
     runningTurn?.id,
@@ -4256,7 +4267,8 @@ export function SessionScreen({
   useEffect(() => {
     const target = Math.min(visibleTurnCount, turns.length);
     if (hydratedTurnCount >= target) return;
-    const advance = (count: number) => Math.min(target, count + HYDRATE_TURNS_PER_FRAME);
+    // A queued transition can run after a jump has mounted a larger window.
+    const advance = (count: number) => count >= target ? count : Math.min(target, count + HYDRATE_TURNS_PER_FRAME);
     let frame: number | null = window.requestAnimationFrame(() => {
       frame = null;
       startTransition(() => setHydratedTurnCount(advance));
@@ -4442,11 +4454,13 @@ export function SessionScreen({
   // Seed only on a session change. A deferred typing snapshot must never write
   // back over newer native text, marked text or an unreported iOS correction.
   useLayoutEffect(() => {
-    const suggestion = subscriptions.promptSuggestion?.(sid);
     predictionTurn.current = suggestion?.tid ?? null;
-    setPrediction(suggestion?.text ?? '');
-    setPrompt(peekDraftMessage(draftMessageId).text);
-  }, [draftMessageId, setPrompt, subscriptions, sid]);
+    const textarea = composerRef.current;
+    const text = peekDraftMessage(draftMessageId).text;
+    provisional.current?.host.remove();
+    provisional.current = null;
+    if (textarea && textarea.value !== text) textarea.value = text;
+  }, [draftMessageId, suggestion]);
 
   useEffect(() => {
     const textarea = composerRef.current;
@@ -5741,7 +5755,8 @@ export function SessionScreen({
     });
   }
 
-  const activePastes = Array.from(pastes.values()).filter((paste) => prompt.includes(paste.token));
+  const pasteMarkers = new Set(prompt.match(/\[Pasted #\d+: [^\]]*\]/g));
+  const activePastes = Array.from(pastes.values()).filter((paste) => pasteMarkers.has(paste.token));
   // A picture or paste whose marker is in the text is a chip there; only the rest stay on the shelf.
   const promptImages = new Set(prompt.match(/\[IMAGE #\d+\]/g));
   const isChip = (attachment: PendingAttachment) =>
@@ -5931,9 +5946,13 @@ export function SessionScreen({
   // neither its retention nor that landing moves the oldest row on screen.
   const settlingShown = !!settlingTurn?.id && !settledTurnRow(turns, settlingTurn.id);
   const windowedTurns = paintableTurns.length + (settlingShown ? 1 : 0);
-  const visibleStart = Math.max(0, windowedTurns - visibleTurnCount);
-  // What is mounted this frame: the window, clamped by the hydration ramp.
-  const renderStart = Math.max(visibleStart, windowedTurns - hydratedTurnCount);
+  // A highlighted row must survive both the history window and the hydration
+  // ramp, including a delayed update from before the search loaded its page.
+  const pinnedTurnId = jumpTarget ?? searchHit?.id;
+  const pinnedIndex = pinnedTurnId ? paintableTurns.findIndex((turn) => turn.turn_id === pinnedTurnId) : -1;
+  const firstRequired = pinnedIndex < 0 ? windowedTurns : pinnedIndex;
+  const visibleStart = Math.min(firstRequired, Math.max(0, windowedTurns - visibleTurnCount));
+  const renderStart = Math.min(firstRequired, Math.max(visibleStart, windowedTurns - hydratedTurnCount));
   // Everything older than the first bubble on screen, wherever it lives.
   const earlierTotal = visibleStart + earlierRemaining;
   const visibleTurns = useMemo(
@@ -6004,10 +6023,14 @@ export function SessionScreen({
     const placed = placedCommentsRef.current;
     const editor = composerRef.current;
     const current = editor?.value ?? prompt;
-    const fresh = pendingComments.filter(
-      (comment) => !placed.has(comment.key) && !current.includes(comment.reference),
-    );
-    for (const comment of pendingComments) placed.add(comment.key);
+    const fresh = [];
+    // A file name or title may itself contain a closing bracket.
+    const markers = Array.from(current.matchAll(/\[COMMENT /g), (match) => match.index);
+    for (const comment of pendingComments) {
+      if (placed.has(comment.key)) continue;
+      placed.add(comment.key);
+      if (!markers.some((at) => current.startsWith(comment.reference, at))) fresh.push(comment);
+    }
     if (!fresh.length) return;
     const staged = insertCommentReferences(current, editor?.selectionStart ?? current.length, fresh);
     setPrompt(staged.text);
@@ -6065,20 +6088,25 @@ export function SessionScreen({
     ...launcherItems.filter((app) => !app.view_id || listedApps.some((view) => view.id === app.view_id)
       || !sessionAppViews.some((view) => view.id === app.view_id)),
   ];
-  const [pickedAppId, setPickedAppId] = useVisitState<string | null>(JSON.stringify([client.base, sid, 'picked-app']), null);
-  // A disconnected app does not open again when the session comes back. The first
-  // list read decides, because the held list can be old.
-  const [isRestoring, setRestoring] = useState(pickedAppId !== null);
-  const restoredApp = pickedAppId === null ? undefined : sessionAppViews.find((one) => one.id === pickedAppId);
-  const isRestoreRefused = isRestoring && !!restoredApp && !canOpenApp(restoredApp);
+  const appKey = JSON.stringify([client.base, sid, 'picked-app']);
+  const [savedAppId, rememberApp] = useVisitState<string | null>(appKey, null);
+  // Only restore an app that is still available. After a press it stays open
+  // even when it disconnects.
+  const [selection, selectApp] = useState({ key: appKey, id: savedAppId, restoring: !!savedAppId });
+  const setPickedAppId = useCallback((id: string | null) => {
+    selectApp({ key: appKey, id, restoring: false });
+  }, [appKey]);
+  if (selection.key !== appKey) {
+    selectApp({ key: appKey, id: savedAppId, restoring: !!savedAppId });
+  } else if (selection.restoring) {
+    const restored = sessionAppViews.find((one) => one.id === selection.id);
+    if (restored && !canOpenApp(restored)) setPickedAppId(null);
+    else if (isAppsRead) setPickedAppId(selection.id);
+  }
   useEffect(() => {
-    if (!isRestoring) return;
-    if (isRestoreRefused) {
-      setPickedAppId(null);
-      setRestoring(false);
-    } else if (isAppsRead) setRestoring(false);
-  }, [isRestoring, isRestoreRefused, isAppsRead, setPickedAppId]);
-  const pickedApp = isRestoreRefused ? null : pickedSessionApp(sessionAppViews, pickedAppId, docksPanel);
+    rememberApp(selection.id);
+  }, [rememberApp, selection.id]);
+  const pickedApp = pickedSessionApp(sessionAppViews, selection.id, docksPanel);
   // A press opens only an app that can open. An open app stays open when it disconnects.
   const openApp = useCallback(
     (id: string) => {
@@ -6104,17 +6132,16 @@ export function SessionScreen({
     (asked: AppReveal) => setReveal({ ...asked, until: Date.now() + APP_REVEAL_WAIT_MS }),
     [],
   );
+  const shownApp = reveal && revealedApp(listedApps, reveal);
+  if (shownApp) {
+    setPickedAppId(shownApp);
+    setReveal(null);
+  }
   useEffect(() => {
     if (!reveal) return;
-    const shown = revealedApp(listedApps, reveal);
-    if (shown) {
-      setPickedAppId(shown);
-      setReveal(null);
-      return;
-    }
     const timer = setTimeout(() => setReveal(null), Math.max(0, reveal.until - Date.now()));
     return () => clearTimeout(timer);
-  }, [reveal, listedApps, setPickedAppId]);
+  }, [reveal]);
   const reviewAvailable = !!session && session.agent?.role !== 'subagent';
   const isPanelOpen = (panelChoice ?? (docksPanel && panelViews.length > 0)) && pickedApp?.slot !== 'sidebar';
   const selectedTab = panelChoice === null && panelViews.length > 0 ? 'live' : sideTab;
@@ -6282,7 +6309,6 @@ export function SessionScreen({
     [client, sid, onOpenSession],
   );
 
-  const [revealTarget, setRevealTarget] = useState<string | null>(null);
   const turnRows = useMemo(
     () =>
       visibleTurns.map((turn, index) => (
@@ -6698,10 +6724,11 @@ export function SessionScreen({
     pending.done(false);
     if (jumpPagingRef.current?.id === pending.hit.turnId) jumpPagingRef.current = null;
     setJumpTarget((current) => current === pending.hit.turnId ? null : current);
-    setRevealTarget(null);
+    setSearchHit(null);
   }, []);
   const clearTranscriptHit = useCallback(() => {
     cancelSearchReveal();
+    setSearchHit(null);
     unpaintTranscriptHit();
   }, [cancelSearchReveal]);
   useEffect(() => () => {
@@ -6713,7 +6740,7 @@ export function SessionScreen({
   }, [sid]);
   // The turn a jump glides to. Its chunk stays mounted until the glide ends, or the
   // chunk empties as the band leaves it behind and the glide loses its row.
-  const [glideTarget, setGlideTarget] = useState<string | null>(null);
+  const glidingRowRef = useRef<HTMLElement | null>(null);
   // Stops listening for the end of the last jump's glide.
   const stopJumpGlideRef = useRef<(() => void) | null>(null);
   useEffect(() => () => stopJumpGlideRef.current?.(), []);
@@ -6736,10 +6763,7 @@ export function SessionScreen({
       window.cancelAnimationFrame(disclosureScrollFrameRef.current);
       disclosureScrollFrameRef.current = null;
     }
-    if (intent !== 'reveal') {
-      cancelSearchReveal();
-      unpaintTranscriptHit();
-    }
+    if (intent !== 'reveal') clearTranscriptHit();
     if (intent !== 'focus') feedFocusRef.current = null;
     jumpPagingRef.current = { id, index, attempted: false };
     setJumpTarget(id);
@@ -6787,7 +6811,7 @@ export function SessionScreen({
     clearTranscriptHit();
     return new Promise<boolean>((done) => {
       revealRef.current = { hit, done, stop: new AbortController() };
-      setRevealTarget(hit.turnId);
+      setSearchHit({ id: hit.turnId, pending: true });
       jumpToTurn(hit.turnId, hit.turnPosition ?? 0, 'reveal');
     });
   };
@@ -6824,7 +6848,16 @@ export function SessionScreen({
     jumpToTurn(id, Math.max(0, next + earlierRemaining), 'focus');
   }
 
+  const jumpIndex = jumpTarget ? pinnedIndex : -1;
+  // Mount every row down from the target before measuring its position.
+  if (!changingVisit && jumpTarget && (jumpIndex >= 0 || runningTurnId === jumpTarget) && (!restoring || openingReady)) {
+    const need = Math.max(jumpIndex < 0 ? 0 : windowedTurns - jumpIndex,
+      restoring ? Math.min(visibleTurnCount, windowedTurns) : 0);
+    if (visibleTurnCount < need) setVisibleTurnCount(need);
+    if (hydratedTurnCount < need) setHydratedTurnCount(need);
+  }
   useLayoutEffect(() => {
+    if (restoring && !openingReady) return;
     if (!jumpTarget) {
       if (restoring && jumpPagingRef.current?.id !== restoring.id && !initialScrollPendingRef.current && !loading && !loadingEarlier && turns.length) {
         setReadingPlace(null);
@@ -6832,7 +6865,7 @@ export function SessionScreen({
       }
       return;
     }
-    const index = paintableTurns.findIndex((turn) => turn.turn_id === jumpTarget);
+    const index = jumpIndex;
     // The transcript can arrive before the live row and its stored steps.
     if (restoring?.id === jumpTarget) {
       if (openingPrefix?.sid === sid && openingPrefix.tid === jumpTarget) return;
@@ -6853,15 +6886,6 @@ export function SessionScreen({
         if (revealRef.current?.hit.turnId === jumpTarget) cancelSearchReveal();
         setJumpTarget((current) => current === jumpTarget ? null : current);
       });
-      return;
-    }
-    // Mount every row from the target down at once. The ramp is for a session that
-    // opens; a reader who asked for one turn waits for that turn, not for the ramp.
-    const need = Math.max(index < 0 ? 0 : windowedTurns - index, restoring ? Math.min(visibleTurnCount, windowedTurns) : 0);
-    if (visibleTurnCount < need || hydratedTurnCount < need) {
-      anchorPrepend();
-      setVisibleTurnCount((count) => Math.max(count, need));
-      setHydratedTurnCount((count) => Math.max(count, need));
       return;
     }
     const viewport = scrollRef.current;
@@ -6900,7 +6924,6 @@ export function SessionScreen({
       place();
       return () => window.cancelAnimationFrame(frame);
     }
-    setJumpTarget(null);
     const pending = revealRef.current;
     if (pending?.hit.turnId === jumpTarget) {
       stopJumpGlideRef.current?.();
@@ -6908,11 +6931,12 @@ export function SessionScreen({
       queueMicrotask(() => {
         const { signal } = pending.stop;
         if (signal.aborted) return;
-        setGlideTarget(null);
+        glidingRowRef.current = null;
+        setJumpTarget((target) => target === jumpTarget ? null : target);
         void revealRenderedHit(row, pending.hit, signal).then((ranges) => {
           if (signal.aborted || revealRef.current !== pending) return;
           revealRef.current = null;
-          setRevealTarget(null);
+          setSearchHit(ranges.length ? { id: jumpTarget, pending: false } : null);
           if (!ranges.length) return pending.done(false);
           if (disclosureScrollFrameRef.current !== null) {
             window.cancelAnimationFrame(disclosureScrollFrameRef.current);
@@ -6941,7 +6965,8 @@ export function SessionScreen({
       row.addEventListener('blur', () => delete row.dataset.feedFocus, { once: true });
       row.focus({ preventScroll: true });
     }
-    setGlideTarget(jumpTarget);
+    if (glidingRowRef.current === row) return;
+    glidingRowRef.current = row;
     followingRef.current = false;
     scrollAnchorRef.current = null;
     const lineOf = () =>
@@ -6951,7 +6976,8 @@ export function SessionScreen({
     stopJumpGlideRef.current = glideTo(viewport, lineOf, () => {
       stopJumpGlideRef.current = null;
       outlineGlidingRef.current = false;
-      setGlideTarget(null);
+      glidingRowRef.current = null;
+      setJumpTarget((target) => target === jumpTarget ? null : target);
       if (!row.isConnected) return;
       // A replacement may change the line while the native glide is moving.
       // Re-read the live row, not the height that stood in for it before mount.
@@ -6981,6 +7007,8 @@ export function SessionScreen({
     });
   }, [
     jumpTarget,
+    jumpIndex,
+    openingReady,
     openingPrefix,
     session?.current_turn_id,
     sid,
@@ -7229,11 +7257,6 @@ export function SessionScreen({
     window.addEventListener('keydown', hopTeam);
     return () => window.removeEventListener('keydown', hopTeam);
   }, [isActive]);
-  // Before the session loads, its parent is not known: no parent yet is not "no parent".
-  const isLoaded = !!session;
-  useEffect(() => {
-    if (isLoaded) onParent?.(sid, parentId ?? null);
-  }, [onParent, sid, parentId, isLoaded]);
 
   const rightPanel = (processes: ReactNode) => (
     <SessionSidebar key={JSON.stringify([panelKey, session?.root])} under={docksPanel ? undefined : surfaceRef}
@@ -7459,7 +7482,7 @@ export function SessionScreen({
                   )}
 
                   <TraceGrowthContext.Provider value={followTraceGrowth}>
-                    <TurnChunks turns={visibleTurns} rows={turnRows} pinnedTurnId={jumpTarget ?? revealTarget ?? glideTarget} />
+                    <TurnChunks turns={visibleTurns} rows={turnRows} pinnedTurnId={pinnedTurnId} />
                     {settlingRow}
                     {liveRow}
                   </TraceGrowthContext.Provider>

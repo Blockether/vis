@@ -1,3 +1,4 @@
+import { keyed } from '../lib/keyed';
 import { TraceGrowthContext } from './trace-growth';
 import { flushSync } from 'react-dom';
 import {
@@ -330,14 +331,14 @@ const DiffBlock = memo(function DiffBlock({
         className={`${compact ? 'type-trace-caption' : 'type-trace-detail'} max-w-full overflow-x-auto overscroll-x-contain ${frameless ? '' : 'py-(--layout-sm)'} face-code`}
       >
         <div className="w-max min-w-full">
-          {rows.map((row, index) => {
+          {keyed(rows, (row) => `${row.kind}:${row.text}`).map(({ item: row, key }, index) => {
             // The copy chip floats over the top-right corner; only the first row keeps
             // its tail clear. Long lines remain available through this block's scroller.
             const clearance = !frameless && index === 0 ? ' pr-(--layout-panel)' : '';
             return row.kind === 'meta' ? (
               <span
                 className={`flex w-max min-w-full whitespace-pre px-(--layout-sm) py-(--layout-pixel) text-code-syntax-keyword${clearance}`}
-                key={`${index}-${row.text}`}
+                key={key}
               >
                 {row.text || ' '}
               </span>
@@ -345,7 +346,7 @@ const DiffBlock = memo(function DiffBlock({
               <DiffLineView
                 line={row}
                 className={clearance}
-                key={`${index}-${row.kind}-${row.text}`}
+                key={key}
               />
             );
           })}
@@ -487,7 +488,7 @@ export const SyntaxCodeBlock = memo(function SyntaxCodeBlock({
             const isMarked = marked?.has(number) ?? false;
             return (
               <div
-                key={index}
+                key={number}
                 data-code-mark={isMarked ? number : undefined}
                 className={`flex whitespace-pre-wrap ${frameless && !padded ? 'pr-(--layout-md)' : frameless ? 'px-(--layout-md)' : 'px-(--layout-md) first:pr-(--layout-panel)'}${isMarked ? ' bg-err-surface' : ''}`}
               >
@@ -888,8 +889,8 @@ const MarkdownPiece = memo(function MarkdownPiece({
         if (lines.length > 1)
           return (
             <div className={paragraphClass}>
-              {lines.map((line, index) => (
-                <JustifiedProse key={index} className={`my-0 min-h-[1lh] ${runningText}`}>
+              {keyed(lines, (line) => line.filter((part) => typeof part === 'string').join('')).map(({ item: line, key }) => (
+                <JustifiedProse key={key} className={`my-0 min-h-[1lh] ${runningText}`}>
                   {line}
                 </JustifiedProse>
               ))}
@@ -2611,8 +2612,7 @@ const AttachmentDocTile = memo(function AttachmentDocTile({
   versions: IterationAttachment[];
 }) {
   // The bytes on screen, with the cut that they belong to.
-  const [source, setSource] = useState<{ url: string; iterationId: string; index: number } | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [result, setResult] = useState<{ request: object; url: string | null }>();
   const [attempt, setAttempt] = useState(0);
   // The ROW is always the newest cut. The reader may go back through the band's
   // own version cell, and then it is that cut's bytes the tile fetches.
@@ -2622,28 +2622,28 @@ const AttachmentDocTile = memo(function AttachmentDocTile({
   const index = cut.index ?? 0;
   const name = attachment.filename || 'document';
   const needed = useCallback(() => setAttempt(n => n + 1), []);
+  const request = useMemo(() => ({ client, sid, iterationId, index, attempt }), [client, sid, iterationId, index, attempt]);
+  const current = result?.request === request ? result : null;
+  const source = current?.url ? { url: current.url, iterationId, index } : null;
+  const failed = current?.url === null;
 
   useEffect(() => {
     if (!attempt || !iterationId || !sid) return;
     let alive = true;
-    // Another cut is another set of bytes: the ones on screen are dropped rather
-    // than left painting the version that was just left behind.
-    setSource(null);
-    setFailed(false);
     const release = client.retainAttachment(sid, iterationId, index);
     client
       .attachmentUrl(sid, iterationId, index)
       .then((next) => {
-        if (alive) setSource({ url: next, iterationId, index });
+        if (alive) setResult({ request, url: next });
       })
       .catch(() => {
-        if (alive) setFailed(true);
+        if (alive) setResult({ request, url: null });
       });
     return () => {
       alive = false;
       release();
     };
-  }, [client, sid, iterationId, index, attempt]);
+  }, [client, sid, iterationId, index, attempt, request]);
 
   // An HTML page's note belongs to the cut whose bytes are on screen. Just after a
   // pick, the shown bytes can still be those of the cut before it.
@@ -3582,9 +3582,9 @@ function DeliveredUserInputBand({
         <span className="emphasis-regular text-dialog-hint"> · sent now · iter {step}</span>
       </div>
       <div className="type-request" data-search-text>
-        {messages.map((message, index) => (
+        {keyed(messages, (message) => message.queued_turn_id ?? deliveredText(message)).map(({ item: message, key }, index) => (
           <DeliveredMessage
-            key={message.queued_turn_id ?? index}
+            key={key}
             message={message}
             index={index}
             client={client}
@@ -5824,8 +5824,12 @@ function useStoredBytes(
     source: typeof source;
     rows: Map<string, StoredAttachment | StoredBytesState>;
   }>();
+  const ids = useMemo(() => new Set(attachments.filter(isStoredAttachment).map((att) => att.id)), [attachments]);
+  if (snapshot && snapshot.source !== source) setSnapshot(undefined);
+  else if (snapshot && [...snapshot.rows.keys()].some((id) => !ids.has(id))) {
+    setSnapshot({ source, rows: new Map([...snapshot.rows].filter(([id]) => ids.has(id))) });
+  }
   useLayoutEffect(() => {
-    setSnapshot(undefined);
     return () => {
       const active = reads.current;
       active?.forEach(releaseAttachmentRead);
@@ -5834,7 +5838,6 @@ function useStoredBytes(
     };
   }, [source]);
   useLayoutEffect(() => {
-    const ids = new Set(attachments.filter(isStoredAttachment).map((att) => att.id));
     const active = reads.current;
     if (active) {
       for (const [id, entry] of active) {
@@ -5843,11 +5846,7 @@ function useStoredBytes(
         releaseAttachmentRead(entry);
       }
     }
-    setSnapshot((current) => {
-      if (!current || [...current.rows.keys()].every((id) => ids.has(id))) return current;
-      return { ...current, rows: new Map([...current.rows].filter(([id]) => ids.has(id))) };
-    });
-  }, [attachments]);
+  }, [ids]);
 
   const read = useCallback(
     (id: string, size = 0): Promise<StoredAttachment> => {

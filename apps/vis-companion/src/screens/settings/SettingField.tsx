@@ -1,3 +1,4 @@
+import { useEditableRows } from '../use-editable-rows';
 import { NestedFieldStatus } from '@/components/ui/use-field-saves';
 import { SaveIndicator } from '@/components/ui/save-status';
 import { SettingFeedback } from '@/components/ui/use-save-status';
@@ -281,6 +282,7 @@ function StringList({
   suggestions?: string[];
 }) {
   const rows = Array.isArray(value) ? value : [];
+  const entries = useEditableRows(rows);
   const suggestionsId = useId();
   return (
     <fieldset disabled={disabled} className="min-w-0 space-y-(--layout-sm)">
@@ -296,7 +298,7 @@ function StringList({
         )}
       </ListHeader>
       {rows.map((entry, index) => (
-        <div key={index} className="flex min-w-0 items-center gap-(--layout-gap)">
+        <div key={entries.keys[index]} className="flex min-w-0 items-center gap-(--layout-gap)">
           <Input
             className="min-w-0 flex-1"
             aria-label={`${name} ${index + 1}`}
@@ -315,7 +317,7 @@ function StringList({
             size="icon"
             aria-label={`Remove ${name} ${index + 1}`}
             variant="remove"
-            onClick={() => onChange(rows.filter((_, i) => i !== index))}
+            onClick={() => onChange(entries.remove(index))}
           >
             <TrashIcon className="size-3.5" />
           </Button>
@@ -441,6 +443,7 @@ function RootsEditor({ setting, value, disabled, onChange }: FieldProps) {
     };
   }, [pickedAnchor]);
   const rows = Array.isArray(value) ? value : [];
+  const entries = useEditableRows(rows);
   const first = useFirstCount(rows.length);
   const update = (index: number, key: string, next: SettingValue) =>
     onChange(rows.map((row, i) => {
@@ -481,7 +484,7 @@ function RootsEditor({ setting, value, disabled, onChange }: FieldProps) {
         const path = String(row.path ?? '');
         return (
           <Entry
-            key={index}
+            key={entries.keys[index]}
             index={index}
             count={rows.length}
             name={path || 'New folder'}
@@ -491,7 +494,7 @@ function RootsEditor({ setting, value, disabled, onChange }: FieldProps) {
             <CardField
               path={`${index}.path`} label="Folder"
               removeLabel={`Remove root ${index + 1}`}
-              onRemove={() => onChange(rows.filter((_, i) => i !== index))}
+              onRemove={() => onChange(entries.remove(index))}
             >
               <span className="flex min-w-0 items-center gap-(--layout-gap)">
                 <Input
@@ -592,6 +595,7 @@ function RequestRules({
   disabled: boolean;
 }) {
   const rows = Array.isArray(value) ? value : [];
+  const entries = useEditableRows(rows);
   const update = (index: number, key: string, text: string) =>
     onChange(
       rows.map((entry, i) => {
@@ -611,7 +615,7 @@ function RequestRules({
       {rows.map((entry, index) => {
         const row = objectValue(entry);
         return (
-          <div key={index} className="flex min-w-0 items-center gap-(--layout-gap)">
+          <div key={entries.keys[index]} className="flex min-w-0 items-center gap-(--layout-gap)">
             <div className="w-28 shrink-0">
               <Select
                 aria-label={`Rule ${rule} request ${index + 1} method`}
@@ -632,7 +636,7 @@ function RequestRules({
               size="icon"
               aria-label={`Remove rule ${rule} request ${index + 1}`}
               variant="remove"
-              onClick={() => onChange(rows.filter((_, i) => i !== index))}
+              onClick={() => onChange(entries.remove(index))}
             >
               <TrashIcon className="size-3.5" />
             </Button>
@@ -653,6 +657,7 @@ function NetworkRules({
   disabled: boolean;
 }) {
   const rows = Array.isArray(value) ? value : [];
+  const entries = useEditableRows(rows);
   const first = useFirstCount(rows.length);
   const update = (index: number, key: string, next: SettingValue) =>
     onChange(
@@ -668,7 +673,7 @@ function NetworkRules({
         const ruleAccess = enumValue(networkRuleProperties.access, String(row.access ?? 'read-write'));
         return (
           <Entry
-            key={index}
+            key={entries.keys[index]}
             index={index}
             count={rows.length}
             name={String(row.host ?? '') || 'New host'}
@@ -678,7 +683,7 @@ function NetworkRules({
             <CardField
               path={`rules.${index}.host`} label="Host"
               removeLabel={`Remove host rule ${index + 1}`}
-              onRemove={() => onChange(rows.filter((_, i) => i !== index))}
+              onRemove={() => onChange(entries.remove(index))}
             >
               <Input
                 aria-label={`Rule host ${index + 1}`}

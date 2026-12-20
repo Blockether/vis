@@ -575,6 +575,63 @@ const MOTION = {
  * One item at its box. `data-canvas-card` is the body that the layout measures. A
  * frame is as large as its box, and the layout measures its header.
  */
+function ItemFace({ card, mark }: { card: LiveCanvasCard; mark: CanvasToneMark }) {
+  switch (card.kind) {
+    case 'card': return <CardFace card={card} mark={mark} />;
+    case 'note': return <NoteFace card={card} mark={mark} />;
+    case 'shape': return <ShapeFace card={card} mark={mark} />;
+    case 'text': return <TextFace card={card} />;
+    case 'frame': return <FrameFace card={card} mark={mark} />;
+  }
+}
+
+function FrameFace({ card, mark }: { card: LiveCanvasCard; mark: CanvasToneMark }) {
+  return (
+    <div data-canvas-head="" className="relative px-(--layout-md) pb-(--layout-sm) pt-(--layout-control)">
+      <span className={`block ${NEAR} ${MOVES}`}>
+        <Heading card={card} mark={mark} titleClass={`${TITLE_SIZE[card.size]} ${TITLE}`} />
+      </span>
+      <FarTitle card={card} mark={mark} place={card.media ? 'items-start px-(--layout-md) pt-(--layout-control)' : undefined} />
+      {card.text && <ItemText text={card.text} className={`${HINT} ${NEAR}`} />}
+      {(card.picture || card.media) && (
+        <span className="block max-w-80">
+          {card.picture && <span className={`block ${NEAR}`}><ItemPicture picture={card.picture} isLoose /></span>}
+          {card.media && <ItemMedia media={card.media} />}
+        </span>
+      )}
+      {(card.badges.length > 0 || card.progress !== undefined) && (
+        <span className={`block ${NEAR} ${MOVES}`}>
+          <Badges badges={card.badges} />
+          {card.progress !== undefined && <ItemProgress value={card.progress} className="mt-(--layout-sm) h-[3px]" />}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function itemStyle(card: LiveCanvasCard, box: CanvasBox, isSelected: boolean) {
+  const { kind } = card;
+  const isFrame = kind === 'frame';
+  const isShape = kind === 'shape';
+  const isBoxed = kind === 'card' || isFrame;
+  const room = SHAPE_ROOM[card.shape];
+  const style: CSSProperties = isFrame
+    ? { height: box.height }
+    : isShape
+      ? {
+          minHeight: canvasItemMinHeight(card),
+          paddingInline: Math.round(box.width * room.x),
+          gridTemplateRows: `minmax(8px, ${room.top}fr) minmax(min-content, 1fr) minmax(8px, ${room.bottom}fr)`,
+        }
+      : { minHeight: canvasItemMinHeight(card) };
+  const ring =
+    isSelected && !isShape ? 'outline outline-2 outline-offset-2 outline-accent' : '';
+  const whole = card.animation === 'pulse' || card.animation === 'glow' ? card.animation : undefined;
+  const motionName = whole === 'glow' && !isBoxed ? 'animate-canvas-glow-form' : whole && MOTION[whole];
+  const motion = motionName ? `${motionName} motion-reduce:animate-none` : '';
+  return { kind, isShape, isBoxed, style, ring, whole, motion };
+}
+
 function Item({
   card,
   box,
@@ -603,25 +660,7 @@ function Item({
   /** Opens the discussion of the item. Absent when there is nothing to show or to write. */
   onTalk?: (itemId: string) => void;
 }) {
-  const { kind } = card;
-  const isFrame = kind === 'frame';
-  const isShape = kind === 'shape';
-  const isBoxed = kind === 'card' || isFrame;
-  const room = SHAPE_ROOM[card.shape];
-  const style: CSSProperties = isFrame
-    ? { height: box.height }
-    : isShape
-      ? {
-          minHeight: canvasItemMinHeight(card),
-          paddingInline: Math.round(box.width * room.x),
-          gridTemplateRows: `minmax(8px, ${room.top}fr) minmax(min-content, 1fr) minmax(8px, ${room.bottom}fr)`,
-        }
-      : { minHeight: canvasItemMinHeight(card) };
-  const ring =
-    isSelected && !isShape ? 'outline outline-2 outline-offset-2 outline-accent' : '';
-  const whole = card.animation === 'pulse' || card.animation === 'glow' ? card.animation : undefined;
-  const motionName = whole === 'glow' && !isBoxed ? 'animate-canvas-glow-form' : whole && MOTION[whole];
-  const motion = motionName ? `${motionName} motion-reduce:animate-none` : '';
+  const { kind, isShape, isBoxed, style, ring, whole, motion } = itemStyle(card, box, isSelected);
   return (
     <div
       className="absolute"
@@ -668,31 +707,7 @@ function Item({
             so they drop them here and a zoom does not style the words again. A value
             that the frame can also have, such as 1, does not stop that. */}
         <div className={`pointer-events-none [--cv-mark:initial] [--cv-weight:initial] ${isShape ? 'relative row-start-2 min-w-0 max-w-full self-center' : ''}`}>
-          {kind === 'card' && <CardFace card={card} mark={mark} />}
-          {kind === 'note' && <NoteFace card={card} mark={mark} />}
-          {kind === 'text' && <TextFace card={card} />}
-          {isShape && <ShapeFace card={card} mark={mark} />}
-          {isFrame && (
-            <div data-canvas-head="" className="relative px-(--layout-md) pb-(--layout-sm) pt-(--layout-control)">
-              <span className={`block ${NEAR} ${MOVES}`}>
-                <Heading card={card} mark={mark} titleClass={`${TITLE_SIZE[card.size]} ${TITLE}`} />
-              </span>
-              <FarTitle card={card} mark={mark} place={card.media ? 'items-start px-(--layout-md) pt-(--layout-control)' : undefined} />
-              {card.text && <ItemText text={card.text} className={`${HINT} ${NEAR}`} />}
-              {(card.picture || card.media) && (
-                <span className="block max-w-80">
-                  {card.picture && <span className={`block ${NEAR}`}><ItemPicture picture={card.picture} isLoose /></span>}
-                  {card.media && <ItemMedia media={card.media} />}
-                </span>
-              )}
-              {(card.badges.length > 0 || card.progress !== undefined) && (
-                <span className={`block ${NEAR} ${MOVES}`}>
-                  <Badges badges={card.badges} />
-                  {card.progress !== undefined && <ItemProgress value={card.progress} className="mt-(--layout-sm) h-[3px]" />}
-                </span>
-              )}
-            </div>
-          )}
+          <ItemFace card={card} mark={mark} />
           {after && <span className="sr-only">After {after}</span>}
         </div>
         {onTalk && (

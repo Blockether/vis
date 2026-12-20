@@ -1,3 +1,4 @@
+import { useAbortableLoad } from '../../lib/use-abortable-load';
 import { SaveIndicator } from '@/components/ui/save-status';
 import { useSaveStatus, type SaveStatus } from '@/components/ui/use-save-status';
 import { SettingInfo } from '@/components/ui/setting-info';
@@ -73,6 +74,19 @@ export function NotificationsPanel({
   if (isDesktopNotificationsPlatform()) return <DesktopNotificationsPanel gateway={gateway}>{children}</DesktopNotificationsPanel>;
   if (isWebNotificationsPlatform()) return <WebNotificationsPanel gateway={gateway}>{children}</WebNotificationsPanel>;
   return <NativeNotificationsPanel client={client} gateway={gateway}>{children}</NativeNotificationsPanel>;
+}
+
+function webPushWarnings(err: string | null, supported: boolean) {
+  if (!err && supported) return null;
+  return (
+    <div className="space-y-(--layout-sm) px-(--layout-gutter) py-(--layout-section)">
+      {err && <Alert variant="destructive">{err}</Alert>}
+
+      {!supported && (
+        <Alert variant="warning">This browser does not support background Web Push.</Alert>
+      )}
+    </div>
+  );
 }
 
 function WebNotificationsPanel({ gateway, children }: { gateway: GatewayConn; children?: ReactNode }) {
@@ -166,7 +180,6 @@ function WebNotificationsPanel({ gateway, children }: { gateway: GatewayConn; ch
     if (live !== null) rememberNotifyVerdict(gateway.url, live);
   }, [live, gateway.url]);
   const shown = live ?? remembered;
-  const hasBanner = Boolean(err) || !supported;
 
   // NO ADDRESS IN THE BAND. It printed the machine beside its own title — the same one
   // the row three lines above is named after — and that was reported (paraphrased: drop
@@ -192,15 +205,7 @@ function WebNotificationsPanel({ gateway, children }: { gateway: GatewayConn; ch
         />
       }
     >
-      {hasBanner && (
-        <div className="space-y-(--layout-sm) px-(--layout-gutter) py-(--layout-section)">
-          {err && <Alert variant="destructive">{err}</Alert>}
-
-          {!supported && (
-            <Alert variant="warning">This browser does not support background Web Push.</Alert>
-          )}
-        </div>
-      )}
+      {webPushWarnings(err, supported)}
       {children}
     </SettingsPanel>
   );
@@ -382,11 +387,7 @@ export function NativeNotificationsPanel({
     [client, gateway.url],
   );
 
-  useEffect(() => {
-    const ctrl = new AbortController();
-    void load(ctrl.signal);
-    return () => ctrl.abort();
-  }, [load]);
+  useAbortableLoad(load);
 
   const token = cachedPushToken();
   // This device can appear in the list under either of its names: its push token,

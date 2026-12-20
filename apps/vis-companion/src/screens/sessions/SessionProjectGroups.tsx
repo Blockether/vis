@@ -1073,10 +1073,13 @@ export const ProjectGroup = memo(function ProjectGroup({
     setIsOpen(open);
   };
   const foldAll = reading.foldAll;
+  const [lastFold, setLastFold] = useState<typeof foldAll>();
+  if (foldAll !== lastFold) {
+    setLastFold(foldAll);
+    if (foldAll) setIsOpen(foldAll.open);
+  }
   useEffect(() => {
-    if (!foldAll) return;
-    writeProjectFold(foldKey, foldAll.open);
-    setIsOpen(foldAll.open);
+    if (foldAll) writeProjectFold(foldKey, foldAll.open);
   }, [foldAll, foldKey]);
   // THE WALL THIS READER WAS SHOWN LAST TIME, held by the client beside the project's head:
   // a cold start names its bands from it on the first frame instead of after a round trip,
@@ -1460,11 +1463,8 @@ export const ProjectGroup = memo(function ProjectGroup({
       return gid === undefined ? row : { ...row, group_id: gid };
     });
   }, [shelved, rows, pendingMoves]);
-  useEffect(() => {
-    // The wall shrank under its own steps (a band deleted, a band put away): the same
-    // rule as the page above, on the other list.
-    if (groupPage > groupPageCount) setGroupPage(1);
-  }, [groupPage, groupPageCount]);
+  // Reset the page when removing a band shrinks the wall.
+  if (groupPage > groupPageCount) setGroupPage(1);
   // Stars change the mark, not recency or paging. Keep the changed row visible
   // on its current page, including when it is starred from a later page.
   // Observe only rows present before and after: turning a page is not an unstar.
@@ -1758,8 +1758,9 @@ export const ProjectGroup = memo(function ProjectGroup({
     : section !== undefined && !searching && bands.some((band) => band.id === section) && isGroupOpen(section)
       ? groupShelf(section).shown : [];
   const sectionIds = sectionRows.map(({ session }) => session.id);
+  const requestedIds = new Set(selection?.ids);
   const selectedIds = selection?.scope === selectionScope
-    ? (section === undefined ? visibleIds : sectionIds).filter((id) => selection.ids.includes(id))
+    ? (section === undefined ? visibleIds : sectionIds).filter((id) => requestedIds.has(id))
     : [];
   const selecting = selection?.scope === selectionScope && sectionIds.length > 0 &&
     (selection.ids.length === 0 || selectedIds.length > 0) ? section : undefined;
@@ -2065,11 +2066,12 @@ export const ProjectGroup = memo(function ProjectGroup({
   // SELECTING PROJECTS. Shift or Command (Control off Apple) on the header selects it like a
   // session row; a plain click folds it and ends the selection. Delete asks once, on the
   // header of the first selected project, for every selected project.
-  const isPicked = pickedRoots.includes(root);
+  const pickedSet = new Set(pickedRoots);
+  const isPicked = pickedSet.has(root);
   const isPickLead = isPicked && pickedRoots[0] === root;
   const batch =
     isPicked && picking && pickedRoots.length > 1
-      ? picking.groups.filter((one) => pickedRoots.includes(one.root))
+      ? picking.groups.filter((one) => pickedSet.has(one.root))
       : null;
   const onPickClick = (event: MouseEvent<HTMLButtonElement>): boolean => {
     if (!picking || !projectActions || !hasHardwarePointer()) return false;
@@ -2104,17 +2106,17 @@ export const ProjectGroup = memo(function ProjectGroup({
   // its note and the other refused projects selected, and Yes retries only those.
   const removePicked = async (picked: readonly ProjectGroupView[]) => {
     if (!projectActions || !picking) return;
-    const kept: string[] = [];
+    const kept = new Set<string>();
     for (const other of picked.filter((one) => one.root !== root)) {
       try {
         await projectActions.remove(conn, other);
       } catch {
-        kept.push(other.root);
+        kept.add(other.root);
       }
     }
-    if (kept.length > 0) {
-      picking.setRoots(picking.groups.map((one) => one.root).filter((one) => one === root || kept.includes(one)));
-      throw new Error(`${kept.length} of ${picked.length} projects could not be deleted.`);
+    if (kept.size > 0) {
+      picking.setRoots(picking.groups.map((one) => one.root).filter((one) => one === root || kept.has(one)));
+      throw new Error(`${kept.size} of ${picked.length} projects could not be deleted.`);
     }
     await projectActions.remove(conn, group);
     picking.setRoots([]);
@@ -2185,10 +2187,10 @@ export const ProjectGroup = memo(function ProjectGroup({
     });
   } : undefined;
   const archiveSelected = putAwaySession ? async (session: Session, rowConn: GatewayConn, away: boolean) => {
-    const held = latestSelectedIds.current;
-    const others = held.length > 1 && held.includes(session.id)
+    const held = new Set(latestSelectedIds.current);
+    const others = held.size > 1 && held.has(session.id)
       ? latestPainted.current.filter(
-          (row) => row.id !== session.id && held.includes(row.id) && sessionIsArchived(row) !== away,
+          (row) => row.id !== session.id && held.has(row.id) && sessionIsArchived(row) !== away,
         )
       : [];
     // An archive changes the project's page and its count (#387). Read both again after the

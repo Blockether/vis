@@ -350,3 +350,15 @@ it.each([
     rules: [{ ...entry, access: next }],
   });
 });
+
+it('keeps the surviving list input when a preceding duplicate is removed', () => {
+  const setting: Toggle = { id: 'jail_deny_exec', label: 'Denied executables', type: 'array', editor: 'list' };
+  const field = (value: string[]) => (
+    <SettingField setting={setting} value={value} disabled={false} onChange={vi.fn()} onRawChange={vi.fn()} />
+  );
+  const { rerender } = render(field(['curl', 'curl']));
+  const second = screen.getByRole('textbox', { name: 'Denied executables 2' });
+  fireEvent.click(screen.getByRole('button', { name: 'Remove Denied executables 1' }));
+  rerender(field(['curl']));
+  expect(screen.getByRole('textbox', { name: 'Denied executables 1' })).toBe(second);
+});

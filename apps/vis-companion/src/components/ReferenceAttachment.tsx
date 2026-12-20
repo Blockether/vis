@@ -56,7 +56,7 @@ export function ReferenceAttachment({
   onOpenPath?: ((path: string) => void) | null;
 }) {
   return referenceShape(attachment) === 'stream' ? (
-    <ReferenceStream client={client} sid={sid} attachment={attachment} onOpenPath={onOpenPath} />
+    <ReferenceStream key={JSON.stringify([client.base, sid, attachment.path])} client={client} sid={sid} attachment={attachment} onOpenPath={onOpenPath} />
   ) : (
     <ReferenceFile client={client} sid={sid} attachment={attachment} onOpenPath={onOpenPath} />
   );
@@ -210,7 +210,6 @@ function ReferenceStream({
   useEffect(() => {
     const abort = new AbortController();
     let isLive = true;
-    setRead({ state: 'reading' });
     isRenewed.current = false;
     void client
       .readPath(sid, path, undefined, abort.signal)

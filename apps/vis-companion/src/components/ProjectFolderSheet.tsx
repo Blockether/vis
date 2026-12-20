@@ -301,48 +301,10 @@ export function ProjectFolderSheet({
   const [chooseError, setError] = useState<string | null>(null);
   const error = chooseError ?? readError;
 
-  const home = listing?.home ?? '';
-  const here = listing?.path ?? '';
-  const crumbs = here ? crumbsOf(here, home) : [];
-  const shown = crumbs.slice(-CRUMB_TAIL);
-
-  // A typed path narrows by the start of the leaf; a filter matches anywhere in the name.
-  // The chips apply to both. The React Compiler memoizes this, so it takes no `useMemo`.
-  const pathLeaf = typedSplit ? typedSplit.leaf.toLowerCase() : null;
-  const needle = pathLeaf === null ? query.trim().toLowerCase() : '';
-  const rows = (listing?.entries ?? []).filter(
-    (entry) =>
-      (!pathLeaf || entry.name.toLowerCase().startsWith(pathLeaf)) &&
-      (!needle || entry.name.toLowerCase().includes(needle)) &&
-      (!isGitOnly || entry.is_repo) &&
-      (!isEmptyHidden || !isEmpty(entry)),
-  );
-  const repos = rows.filter((entry) => entry.is_repo);
-  const others = rows.filter((entry) => !entry.is_repo);
-  const places = projectPlaces(knownRoots, here);
-  const isPlacesShown = query === '' && !isGitOnly && places.length > 0 && !!listing;
-
-  // A typed path that NAMES a folder commits that folder, not the parent being listed.
-  const exact = typedSplit?.leaf
-    ? (rows.find((entry) => entry.name.toLowerCase() === typedSplit.leaf.toLowerCase()) ?? null)
-    : null;
-  const target = exact?.path ?? here;
-
-  const alreadyProject = !!target && knownRoots.has(target);
-
-  // A name that no folder here has can become one. The check reads every folder in the
-  // listing, not only the rows the chips leave, so a hidden empty folder is never offered
-  // again. A folder inside a known project is not offered, like the commit.
-  const createName = typedSplit ? typedSplit.leaf : query.trim();
-  const isCreatable =
-    settled &&
-    !!here &&
-    !knownRoots.has(here) &&
-    isFolderName(createName) &&
-    !(listing?.entries ?? []).some((entry) => entry.name.toLowerCase() === createName.toLowerCase());
-  const createdPath = `${homeify(here, home).replace(/\/$/, '')}/${createName}`;
-  // Enter opens a folder before it creates one (see `onFieldKey`).
-  const isEnterCreate = isCreatable && (typedSplit !== null || rows.length === 0);
+  const {
+    home, here, crumbs, shown, rows, repos, others, places, isPlacesShown,
+    exact, target, alreadyProject, createName, isCreatable, createdPath, isEnterCreate,
+  } = folderChoices(listing, settled, knownRoots, typedSplit, query, isGitOnly, isEmptyHidden);
 
   const choose = useCallback(
     async (pick: () => Promise<string>) => {
@@ -602,4 +564,62 @@ export function ProjectFolderSheet({
     </PopoverContent>
     </Popover>
   );
+}
+
+function folderChoices(
+  listing: BrowseListing | null,
+  settled: boolean,
+  knownRoots: Set<string>,
+  typedSplit: ReturnType<typeof splitTyped> | null,
+  query: string,
+  isGitOnly: boolean,
+  isEmptyHidden: boolean,
+) {
+  const home = listing?.home ?? '';
+  const here = listing?.path ?? '';
+  const crumbs = here ? crumbsOf(here, home) : [];
+  const shown = crumbs.slice(-CRUMB_TAIL);
+
+  // A typed path narrows by the start of the leaf; a filter matches anywhere in the name.
+  // The chips apply to both. The React Compiler memoizes this, so it takes no `useMemo`.
+  const pathLeaf = typedSplit ? typedSplit.leaf.toLowerCase() : null;
+  const needle = pathLeaf === null ? query.trim().toLowerCase() : '';
+  const rows = (listing?.entries ?? []).filter(
+    (entry) =>
+      (!pathLeaf || entry.name.toLowerCase().startsWith(pathLeaf)) &&
+      (!needle || entry.name.toLowerCase().includes(needle)) &&
+      (!isGitOnly || entry.is_repo) &&
+      (!isEmptyHidden || !isEmpty(entry)),
+  );
+  const repos = rows.filter((entry) => entry.is_repo);
+  const others = rows.filter((entry) => !entry.is_repo);
+  const places = projectPlaces(knownRoots, here);
+  const isPlacesShown = query === '' && !isGitOnly && places.length > 0 && !!listing;
+
+  // A typed path that NAMES a folder commits that folder, not the parent being listed.
+  const exact = typedSplit?.leaf
+    ? (rows.find((entry) => entry.name.toLowerCase() === typedSplit.leaf.toLowerCase()) ?? null)
+    : null;
+  const target = exact?.path ?? here;
+
+  const alreadyProject = !!target && knownRoots.has(target);
+
+  // A name that no folder here has can become one. The check reads every folder in the
+  // listing, not only the rows the chips leave, so a hidden empty folder is never offered
+  // again. A folder inside a known project is not offered, like the commit.
+  const createName = typedSplit ? typedSplit.leaf : query.trim();
+  const isCreatable =
+    settled &&
+    !!here &&
+    !knownRoots.has(here) &&
+    isFolderName(createName) &&
+    !(listing?.entries ?? []).some((entry) => entry.name.toLowerCase() === createName.toLowerCase());
+  const createdPath = `${homeify(here, home).replace(/\/$/, '')}/${createName}`;
+  // Enter opens a folder before it creates one (see `onFieldKey`).
+  const isEnterCreate = isCreatable && (typedSplit !== null || rows.length === 0);
+
+  return {
+    home, here, crumbs, shown, rows, repos, others, places, isPlacesShown,
+    exact, target, alreadyProject, createName, isCreatable, createdPath, isEnterCreate,
+  };
 }

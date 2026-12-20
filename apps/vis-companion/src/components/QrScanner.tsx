@@ -50,12 +50,10 @@ export function QrScanner({ onResult, onCancel }: Props) {
 
   useEffect(() => {
     if (phase === 'starting') {
-      setSlowStart(false);
       const timer = window.setTimeout(() => setSlowStart(true), SLOW_START_MS);
       return () => window.clearTimeout(timer);
     }
     if (phase === 'live') {
-      setNoHitYet(false);
       const timer = window.setTimeout(() => setNoHitYet(true), NO_HIT_HINT_MS);
       return () => window.clearTimeout(timer);
     }
@@ -92,6 +90,7 @@ export function QrScanner({ onResult, onCancel }: Props) {
   const stopScan = useEffectEvent(stopCamera);
 
   async function shootPhoto() {
+    setNoHitYet(false);
     setPhase('busy');
     setError('');
     try {

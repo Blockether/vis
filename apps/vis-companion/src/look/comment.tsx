@@ -135,7 +135,7 @@ function CommentView({ state, ready }: { state: string; ready: () => void }) {
   }, [view, ready]);
   return (
     <main className="mx-auto h-full max-w-xl overflow-y-auto face-app text-white">
-      <SessionHeader model={{ title: 'Panel domowej szklarni', sessionId: 'look', artifacts: { count: 0, isOpen: false } }}
+      <SessionHeader model={{ title: 'Panel domowej szklarni', sessionId: 'look', connected: true, artifacts: { count: 0, isOpen: false } }}
         commands={{ toggleArtifacts: () => {} }} />
       <nav className="flex items-center gap-(--layout-xl) border-b border-edge px-(--layout-md) type-copy">
         {Object.keys(targets).map(name => (

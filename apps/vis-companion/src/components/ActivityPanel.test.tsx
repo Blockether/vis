@@ -610,12 +610,14 @@ describe("one form's Activity on the phone", () => {
               presentation: {
                 ...row.presentation!,
                 summary: '8 entries',
+                sections: [...row.presentation!.sections!].reverse(),
               },
             },
           ],
         }}
       />,
     );
+    expect(screen.getByRole('button', { name: (name) => name.startsWith(headline) })).toBe(toggle);
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
     expect(screen.getByText('8 entries')).toBeVisible();
     expect(screen.getAllByRole('table')).toHaveLength(1);

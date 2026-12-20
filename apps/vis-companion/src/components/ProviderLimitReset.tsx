@@ -35,15 +35,7 @@ export function ProviderLimitReset({
   const available = credits?.status === 'ok' ? credits.available_count : null;
   const canReset = !!accountId && (hasPending || (available !== null && available > 0));
   const accountChanged = confirmAccount !== null && accountId !== confirmAccount;
-  const summary = isChecking
-    ? 'Checking available resets…'
-    : available !== null
-      ? `${available} ${available === 1 ? 'reset' : 'resets'} available`
-      : credits?.status === 'unsupported'
-        ? 'Limit resets are not available for this account.'
-        : !credits
-          ? 'The gateway did not report reset availability. Check that it is up to date.'
-          : 'Available resets could not be checked.';
+  const summary = resetSummary(credits, available, isChecking);
 
   const dismiss = useCallback(() => {
     if (inFlight.current) return;
@@ -169,4 +161,12 @@ export function ProviderLimitReset({
       )}
     </div>
   );
+}
+
+function resetSummary(credits: ProviderResetCredits | undefined, available: number | null, isChecking: boolean) {
+  if (isChecking) return 'Checking available resets…';
+  if (available !== null) return `${available} ${available === 1 ? 'reset' : 'resets'} available`;
+  if (credits?.status === 'unsupported') return 'Limit resets are not available for this account.';
+  if (!credits) return 'The gateway did not report reset availability. Check that it is up to date.';
+  return 'Available resets could not be checked.';
 }

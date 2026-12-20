@@ -176,10 +176,10 @@ async function cachedEntries(cache: Cache): Promise<CacheEntry[]> {
 
 async function evictCachedAttachments(cache: Cache, budget: CacheBudget): Promise<void> {
   const victims = cacheVictims(await cachedEntries(cache), budget);
-  for (const url of victims) {
+  await Promise.all(victims.map(async (url) => {
     used.delete(url);
     await cache.delete(url);
-  }
+  }));
 }
 
 /** What the device is holding — the honest number behind "cached". */

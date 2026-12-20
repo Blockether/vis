@@ -34,6 +34,20 @@ function board(withArrows = false) {
   } };
 }
 
+it('centres a card with Shift+Enter just like a double click', () => {
+  const { frame, pose } = board(true);
+  const card = frame.querySelector<HTMLElement>('[data-canvas-card="next"]')!;
+  fireEvent.wheel(frame, { ctrlKey: true, deltaY: -120, clientX: 100, clientY: 100 });
+  const before = pose();
+  fireEvent.keyDown(card, { key: 'Enter' });
+  expect(pose()).toEqual(before);
+  fireEvent.keyDown(card, { key: 'Enter', shiftKey: true });
+  const centred = pose();
+  expect(centred).not.toEqual(before);
+  fireEvent.doubleClick(card);
+  expect(pose()).toEqual(centred);
+});
+
 it('does not pan when a mouse returns after release outside the board', () => {
   const { frame, pose } = board();
   const original = pose();

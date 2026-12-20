@@ -96,6 +96,18 @@ describe('hands-free opt-in panel', () => {
     expect(media.factory).not.toHaveBeenCalled();
     expect(screen.queryByRole('region')).toBeNull();
   });
+  it('keeps a pending start when the parent replaces its activity callback', async () => {
+    const client = gateway();
+    const props = { client, title: 'Chat', sid: 's', disabled: false, startRequest: 1, onBegin: vi.fn() };
+    const previous = vi.fn();
+    const view = render(<LiveVoicePanel {...props} onActive={previous} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Start voice' }));
+    view.rerender(<LiveVoicePanel {...props} onActive={vi.fn()} />);
+    expect(previous).not.toHaveBeenCalledWith(false);
+    await waitFor(() => expect(client.startLiveVoice).toHaveBeenCalledOnce());
+    fireEvent.click(screen.getByRole('button', { name: 'End voice mode' }));
+    await waitFor(() => expect(client.endLiveVoice).toHaveBeenCalledOnce());
+  });
   it('keeps one live session when its controls move to an artifact overlay', async () => {
     const target = document.createElement('div');
     document.body.append(target);

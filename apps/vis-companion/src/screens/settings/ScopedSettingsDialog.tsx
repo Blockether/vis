@@ -28,6 +28,36 @@ export function ScopedSettingsDialog(props: ScopedSettingsProps) {
   return <ScopedSettingsContent key={`${props.target.scope}:${props.target.target_id ?? ''}`} {...props} />;
 }
 
+function ScopedSettingsStatus({ data, error, retry, search, empty, clearSearch }: {
+  data: SettingsResponse | null;
+  error: string | null;
+  retry: () => Promise<void>;
+  search: string;
+  empty: boolean;
+  clearSearch: () => void;
+}) {
+  return (
+    <>
+      {error && (
+        <div className="space-y-(--layout-md) px-(--layout-gutter) py-(--layout-md)">
+          <Alert variant="destructive">{error}</Alert>
+          {!data && <Button variant="meta-picker" onClick={() => void retry()}>Retry</Button>}
+        </div>
+      )}
+      {/* Until the first catalog arrives, nothing below it stands half built. */}
+      {!data && !error && <SettingsLoading />}
+      {data && search.trim() && empty && (
+        <div className="flex flex-col items-center gap-(--layout-gap) px-(--layout-gutter) py-(--layout-lg) text-center">
+          <Text as="p" role="status" variant="description" className="[overflow-wrap:anywhere]">
+            No settings match “{search.trim()}”
+          </Text>
+          <Button variant="meta-picker" onClick={clearSearch}>Clear search</Button>
+        </div>
+      )}
+    </>
+  );
+}
+
 function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps) {
   const { scope, target_id } = target;
   const owner = useMemo(() => ({ scope, target_id }), [scope, target_id]);
@@ -167,22 +197,8 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
               </Text>
             )}
           </div>
-          {error && (
-            <div className="space-y-(--layout-md) px-(--layout-gutter) py-(--layout-md)">
-              <Alert variant="destructive">{error}</Alert>
-              {!data && <Button variant="meta-picker" onClick={() => void retry()}>Retry</Button>}
-            </div>
-          )}
-          {/* Until the first catalog arrives, nothing below it stands half built. */}
-          {!data && !error && <SettingsLoading />}
-          {data && needle && groups.length === 0 && (
-            <div className="flex flex-col items-center gap-(--layout-gap) px-(--layout-gutter) py-(--layout-lg) text-center">
-              <Text as="p" role="status" variant="description" className="[overflow-wrap:anywhere]">
-                No settings match “{search.trim()}”
-              </Text>
-              <Button variant="meta-picker" onClick={clearSearch}>Clear search</Button>
-            </div>
-          )}
+          <ScopedSettingsStatus data={data} error={error} retry={retry} search={search}
+            empty={groups.length === 0} clearSearch={clearSearch} />
           {data && (groups.length > 0 || !needle) && (
             // A search opens every band again, so a folded band cannot hide a match.
             <SettingsBandsOpen.Provider value={bandsOpen || Boolean(needle)}>

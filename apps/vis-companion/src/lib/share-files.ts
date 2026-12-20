@@ -1,3 +1,4 @@
+import { inOrder } from './ordered';
 // Files the SYSTEM share sheet handed over, on their way into the composer.
 //
 // A share is bytes on disk, not bytes in the URL: `vis://share?file=…` names a
@@ -37,12 +38,10 @@ function bytesFromBase64(base64: string): Uint8Array {
 
 /** Drop the staged copy. Best effort: the share is already in the composer. */
 export async function discardSharedFiles(files: SharedFile[]): Promise<void> {
-  for (const file of files) {
-    await bridged(
-      () => Filesystem.deleteFile({ path: file.path }),
-      () => undefined,
-    );
-  }
+  await Promise.all(files.map((file) => bridged(
+    () => Filesystem.deleteFile({ path: file.path }),
+    () => undefined,
+  )));
 }
 
 /**
@@ -52,13 +51,13 @@ export async function discardSharedFiles(files: SharedFile[]): Promise<void> {
  */
 export async function readSharedFiles(files: SharedFile[]): Promise<File[]> {
   const read: File[] = [];
-  for (const file of files) {
+  await inOrder(files, async (file) => {
     const data = await bridged<string | Blob | null>(
       async () => (await Filesystem.readFile({ path: file.path })).data,
       () => null,
       READ_TIMEOUT_MS,
     );
-    if (!data) continue;
+    if (!data) return;
     // The platform's claim is often `application/octet-stream` (Android's
     // document provider says that about any voice memo), so the extension gets
     // the same second word it gets in the picker.
@@ -66,7 +65,7 @@ export async function readSharedFiles(files: SharedFile[]): Promise<File[]> {
     const bytes: BlobPart =
       typeof data === 'string' ? (bytesFromBase64(data).buffer as ArrayBuffer) : data;
     read.push(new File([bytes], file.name, { type }));
-  }
+  });
   return read;
 }
 

@@ -175,6 +175,77 @@ const Board = memo(function Board({
   );
 });
 
+function useCanvasZoom(
+  frame: React.RefObject<HTMLDivElement | null>,
+  latest: React.RefObject<{ isLocked: boolean; whole: CanvasCamera }>,
+  move: (next: CanvasCamera) => void,
+  readCamera: () => CanvasCamera,
+) {
+  const safariPinch = useRef<{ camera: CanvasCamera; scale: number } | null>(null);
+  // React listens to the wheel passively, so these listeners are native. A plain
+  // wheel stays with the page. A pinch on a trackpad zooms about the pointer.
+  useEffect(() => {
+    const node = frame.current;
+    if (!node) return;
+    const overSheet = (event: Event) => (event.target as Element | null)?.closest('[aria-modal="true"][data-canvas-threads]');
+    const onWheel = (event: WheelEvent) => {
+      if (overSheet(event) || latest.current.isLocked || !(event.ctrlKey || event.metaKey)) return;
+      event.preventDefault();
+      move(
+        canvasZoomedAt(
+          readCamera(),
+          wheelFactor(event.deltaY, event.deltaMode, event.ctrlKey),
+          inFrame(node, { x: event.clientX, y: event.clientY }),
+          latest.current.whole.scale,
+        ),
+      );
+    };
+    const onGestureStart = (event: SafariGestureEvent) => {
+      if (overSheet(event) || latest.current.isLocked) return;
+      event.preventDefault();
+      safariPinch.current = { camera: readCamera(), scale: event.scale || 1 };
+    };
+    const onGestureChange = (event: SafariGestureEvent) => {
+      const base = safariPinch.current;
+      if (!base) return;
+      event.preventDefault();
+      move(
+        canvasZoomedAt(
+          base.camera,
+          (event.scale || 1) / base.scale,
+          inFrame(node, { x: event.clientX, y: event.clientY }),
+          latest.current.whole.scale,
+        ),
+      );
+    };
+    const onGestureEnd = () => {
+      safariPinch.current = null;
+    };
+    // Two fingers are a pinch of the board and never a scroll of the page.
+    const onTouchMove = (event: TouchEvent) => {
+      if (!overSheet(event) && !latest.current.isLocked && event.touches.length > 1 && event.cancelable) {
+        event.preventDefault();
+      }
+    };
+    const listeners: [string, (event: never) => void][] = [
+      ['wheel', onWheel],
+      ['gesturestart', onGestureStart],
+      ['gesturechange', onGestureChange],
+      ['gestureend', onGestureEnd],
+      ['touchmove', onTouchMove],
+    ];
+    for (const [type, listener] of listeners) {
+      node.addEventListener(type, listener as EventListener, { passive: false });
+    }
+    return () => {
+      for (const [type, listener] of listeners) {
+        node.removeEventListener(type, listener as EventListener);
+      }
+    };
+  }, [frame, latest, move, readCamera]);
+  return useCallback(() => { safariPinch.current = null; }, []);
+}
+
 /**
  * A live `canvas`: cards and arrows on a board with a camera. The owner points the
  * camera with `zoom` and `focus`. A person who moves the board holds the camera until
@@ -209,7 +280,6 @@ export function LiveCanvas({
   const cameraMode = useRef<'owner' | 'manual' | 'fit'>('owner');
   const canGlide = useRef(false);
   const pointers = useRef(new Map<number, Point>());
-  const safariPinch = useRef<{ camera: CanvasCamera; scale: number } | null>(null);
   const gesture = useRef({ hasMoved: false });
   const [barHeight, setBarHeight] = useState(0);
   const [size, setSize] = useState<Size>({ width: 0, height: 0 });
@@ -350,6 +420,7 @@ export function LiveCanvas({
     paint(true);
   };
 
+  const cancelPinch = useCanvasZoom(frame, latest, move, readCamera);
   // The owner points the camera: with a new `zoom`, `focus` or lock the person's hold ends.
   const pointed = `${node.zoom}:${node.focus}:${isLocked}`;
   const seenPointed = useRef(pointed);
@@ -362,14 +433,14 @@ export function LiveCanvas({
         if (node?.hasPointerCapture(id)) node.releasePointerCapture(id);
       }
       pointers.current.clear();
-      safariPinch.current = null;
+      cancelPinch();
       if (node) delete node.dataset.dragging;
       holdUnselected(false);
     }
     if (cameraMode.current === 'manual') return;
     camera.current = cameraMode.current === 'fit' ? whole : target;
     paint(canGlide.current);
-  }, [target, whole, pointed, paint]);
+  }, [target, whole, pointed, paint, cancelPinch]);
 
   // Only a locked board hides clipped items and controls from keyboard navigation.
   // Read the settled camera, not each frame of its transition.
@@ -565,11 +636,13 @@ export function LiveCanvas({
     if (mark) talkOpener.current = mark;
   }
 
-  function onDoubleClick(event: ReactMouseEvent<HTMLDivElement>) {
-    if (isLocked || (isTalkOpen && size.width < SHEET_WIDTH)) return;
-    const card = (event.target as Element).closest<HTMLElement>('[data-canvas-card]');
+  function centreCard(target: EventTarget) {
+    if (isLocked || (isTalkOpen && size.width < SHEET_WIDTH)) return false;
+    const card = (target as Element).closest<HTMLElement>('[data-canvas-card]');
     const id = card?.dataset.canvasCard;
-    if (id) move(canvasTarget(latest.current.layout, latest.current.room, 1, id), true);
+    if (!id) return false;
+    move(canvasTarget(latest.current.layout, latest.current.room, 1, id), true);
+    return true;
   }
 
   function onBoardFocus(event: ReactFocusEvent<HTMLDivElement>) {
@@ -591,68 +664,6 @@ export function LiveCanvas({
       move({ ...current, x: current.x + dx, y: current.y + dy }, true);
     }
   }
-
-  // React listens to the wheel passively, so these listeners are native. A plain
-  // wheel stays with the page. A pinch on a trackpad zooms about the pointer.
-  useEffect(() => {
-    const node = frame.current;
-    if (!node) return;
-    const overSheet = (event: Event) => (event.target as Element | null)?.closest('[aria-modal="true"][data-canvas-threads]');
-    const onWheel = (event: WheelEvent) => {
-      if (overSheet(event) || latest.current.isLocked || !(event.ctrlKey || event.metaKey)) return;
-      event.preventDefault();
-      move(
-        canvasZoomedAt(
-          readCamera(),
-          wheelFactor(event.deltaY, event.deltaMode, event.ctrlKey),
-          inFrame(node, { x: event.clientX, y: event.clientY }),
-          latest.current.whole.scale,
-        ),
-      );
-    };
-    const onGestureStart = (event: SafariGestureEvent) => {
-      if (overSheet(event) || latest.current.isLocked) return;
-      event.preventDefault();
-      safariPinch.current = { camera: readCamera(), scale: event.scale || 1 };
-    };
-    const onGestureChange = (event: SafariGestureEvent) => {
-      const base = safariPinch.current;
-      if (!base) return;
-      event.preventDefault();
-      move(
-        canvasZoomedAt(
-          base.camera,
-          (event.scale || 1) / base.scale,
-          inFrame(node, { x: event.clientX, y: event.clientY }),
-          latest.current.whole.scale,
-        ),
-      );
-    };
-    const onGestureEnd = () => {
-      safariPinch.current = null;
-    };
-    // Two fingers are a pinch of the board and never a scroll of the page.
-    const onTouchMove = (event: TouchEvent) => {
-      if (!overSheet(event) && !latest.current.isLocked && event.touches.length > 1 && event.cancelable) {
-        event.preventDefault();
-      }
-    };
-    const listeners: [string, (event: never) => void][] = [
-      ['wheel', onWheel],
-      ['gesturestart', onGestureStart],
-      ['gesturechange', onGestureChange],
-      ['gestureend', onGestureEnd],
-      ['touchmove', onTouchMove],
-    ];
-    for (const [type, listener] of listeners) {
-      node.addEventListener(type, listener as EventListener, { passive: false });
-    }
-    return () => {
-      for (const [type, listener] of listeners) {
-        node.removeEventListener(type, listener as EventListener);
-      }
-    };
-  }, [move, readCamera]);
 
   const summary = `Canvas, ${node.cards.length} ${node.cards.length === 1 ? 'item' : 'items'}`;
   const glide = 'duration-300 ease-out motion-reduce:transition-none';
@@ -679,7 +690,15 @@ export function LiveCanvas({
       onPointerLeave={onPointerLeave}
       onLostPointerCapture={onPointerUp}
       onClickCapture={onClickCapture}
-      onDoubleClick={onDoubleClick}
+      onDoubleClick={(event) => centreCard(event.target)}
+      onKeyDown={(event) => {
+        if (event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey) return;
+        // A keyboard user can centre the focused card without a double click.
+        if (event.key === 'Enter' && event.shiftKey && !event.nativeEvent.isComposing && centreCard(event.target)) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}
     >
       <div
         ref={world}

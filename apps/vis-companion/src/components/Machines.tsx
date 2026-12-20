@@ -1,3 +1,4 @@
+import { keyed } from '../lib/keyed';
 import { SaveIndicator } from '@/components/ui/save-status';
 import { useSaveStatus } from '@/components/ui/use-save-status';
 import { FormLabel } from '@/components/ui/form-label';
@@ -6,6 +7,7 @@ import {
   Suspense,
   lazy,
   useCallback,
+  useMemo,
   useEffect,
   useId,
   useLayoutEffect,
@@ -366,8 +368,9 @@ function useAddressReach(conn: GatewayConn | null): Record<string, AddressReach>
   // reload, and depending on its identity re-ran the probe forever.
   const addressKey = conn ? addressesOf(conn).join(' ') : '';
   const token = conn?.token;
-  const [reach, setReach] = useState<Record<string, AddressReach>>({});
   const [probeNonce, setProbeNonce] = useState(0);
+  const scope = useMemo(() => ({ addressKey, token, probeNonce }), [addressKey, token, probeNonce]);
+  const [results, setResults] = useState<{ scope: typeof scope; reach: Record<string, AddressReach> }>();
 
   // A tailnet address is routable seconds *after* the phone wakes, and a probe
   // taken while the interface was still down would otherwise stay red for as long
@@ -379,7 +382,6 @@ function useAddressReach(conn: GatewayConn | null): Record<string, AddressReach>
     const addresses = addressKey.split(' ');
     let cancelled = false;
     const inFlight = new Set<AbortController>();
-    setReach(Object.fromEntries(addresses.map((url) => [url, 'checking' as const])));
 
     // One controller PER address, never one shared across the batch: a single
     // deadline let the slowest address abort every probe still in flight and paint
@@ -409,7 +411,10 @@ function useAddressReach(conn: GatewayConn | null): Record<string, AddressReach>
         // on that one cold attempt marks a working gateway red.
         let ok = await probe(url);
         if (!ok && !cancelled) ok = await probe(url);
-        if (!cancelled) setReach((current) => ({ ...current, [url]: ok ? 'online' : 'offline' }));
+        if (!cancelled) setResults((current) => ({
+          scope,
+          reach: { ...(current?.scope === scope ? current.reach : {}), [url]: ok ? 'online' : 'offline' },
+        }));
       }),
     );
 
@@ -417,9 +422,9 @@ function useAddressReach(conn: GatewayConn | null): Record<string, AddressReach>
       cancelled = true;
       for (const ctrl of inFlight) ctrl.abort();
     };
-  }, [addressKey, token, probeNonce]);
+  }, [addressKey, token, scope]);
 
-  return reach;
+  return results?.scope === scope ? results.reach : {};
 }
 
 /** One address's verdict, in the dot the rest of this app measures reachability in. */
@@ -1087,8 +1092,8 @@ function PairCommand({ value }: { value: string }) {
           hyphen inside `--require-token`; a flag torn in two is a different flag. Each
           word is one unbreakable box, so the line only ever wraps between words. */}
       <code className="min-w-0 flex-1 face-app type-detail text-white">
-        {value.split(' ').map((word, index) => (
-          <Fragment key={index}>
+        {keyed(value.split(' '), (word) => word).map(({ item: word, key }, index) => (
+          <Fragment key={key}>
             {index > 0 ? ' ' : null}
             <span className="inline-block">{word}</span>
           </Fragment>

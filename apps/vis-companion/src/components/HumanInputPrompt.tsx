@@ -1,5 +1,5 @@
 import { RangeSlider } from './ui/range-slider';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useId, useRef, useState } from 'react';
 import { useSessionActive } from '../lib/session-active';
 import { viewFlexChildClass } from '../lib/view-layout';
 import {
@@ -534,6 +534,106 @@ function SelectFieldRow({ field, controlId, error, disabled, describedBy, isInli
   );
 }
 
+function ChoiceField({
+  field, value, controlId, error, disabled, describedBy, isInline, onChange, selectDisplay,
+}: {
+  field: HumanInputField;
+  value: HumanInputValues[string];
+  controlId: string;
+  error?: string;
+  disabled: boolean;
+  describedBy?: string;
+  isInline: boolean;
+  onChange: (id: string, value: HumanInputValues[string]) => void;
+  selectDisplay?: 'menu' | 'radio';
+}) {
+  const chosen = Array.isArray(value) ? value : [];
+  const options = field.options ?? [];
+  const isMulti = field.is_multiple;
+  const picked = typeof value === 'string' ? value : '';
+  if (isInline || selectDisplay) {
+    return <SelectFieldRow {...{ field, controlId, error, disabled, describedBy, isInline, onChange, chosen, picked, selectDisplay }} />;
+  }
+  // Three faces for one exclusive choice. A few short words are a strip of cells.
+  // Many choices fold into one line that opens a list, in a view and in a question,
+  // so the fields after them and the submit button stay in view. The rest is a list.
+  if (!isMulti && options.length >= HUMAN_INPUT_SELECT_FOLD_AT) {
+    return (
+      <FieldShell field={field} controlId={controlId} {...(error ? { error } : {})}>
+        <Select
+          id={controlId}
+          className="w-full sm:max-w-sm"
+          disabled={disabled}
+          aria-describedby={describedBy}
+          options={options}
+          value={picked}
+          placeholder="Choose one"
+          onValueChange={(next) => onChange(field.id, next)}
+        />
+      </FieldShell>
+    );
+  }
+  if (!isMulti && isShortChoice(options)) {
+    return (
+      <FieldShell field={field} {...(error ? { error } : {})}>
+        <ToggleGroup
+          type="single"
+          variant="segments"
+          aria-label={field.label}
+          disabled={disabled}
+          value={picked}
+          onValueChange={(next) => onChange(field.id, next)}
+        >
+          {options.map((option) => (
+            <ToggleGroupItem key={option.value} value={option.value}>{option.label}</ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+      </FieldShell>
+    );
+  }
+  const selected = new Set(chosen);
+  return (
+    <FieldShell field={field} {...(error ? { error } : {})}>
+      <ItemGroup role={isMulti ? 'group' : 'radiogroup'} aria-label={field.label}>
+        {options.map((option) => {
+          const on = isMulti ? selected.has(option.value) : value === option.value;
+          return isMulti ? (
+            <Checkbox
+              key={option.value}
+              checked={on}
+              disabled={disabled}
+              onCheckedChange={() =>
+                onChange(
+                  field.id,
+                  toggleHumanInputOption(field, { [field.id]: chosen }, option.value),
+                )
+              }
+            >
+              {option.label}
+            </Checkbox>
+          ) : (
+            <ItemChoice
+              key={option.value}
+              checked={on}
+              disabled={disabled}
+              role="radio"
+              aria-checked={on}
+              mark={
+                on
+                  ? HUMAN_INPUT_CHOICE_MARKS.exclusiveOn
+                  : HUMAN_INPUT_CHOICE_MARKS.exclusiveOff
+              }
+              onClick={() => onChange(field.id, option.value)}
+            >
+              {option.label}
+            </ItemChoice>
+          );
+        })}
+      </ItemGroup>
+    </FieldShell>
+  );
+}
+
 export function HumanInputFieldRow({
   field,
   values,
@@ -565,8 +665,6 @@ export function HumanInputFieldRow({
 }) {
   const value = values[field.id];
   const error = errors[field.id];
-  const chosen = Array.isArray(value) ? value : [];
-  const options = field.options ?? [];
   const controlId = useId();
   const [expanded, setExpanded] = useState(field.default_expanded === true);
   const describedIds = [field.description ? `${controlId}-description` : '', error ? `${controlId}-error` : '']
@@ -590,8 +688,8 @@ export function HumanInputFieldRow({
   }
 
   if (isViewContainerType(field.type)) {
-    const children = (field.children ?? []).map((child, index) => (
-      <div key={`${index}:${child.id}`} className={field.type === 'flex' ? viewFlexChildClass(field.direction, child.type, child.is_growing) : 'min-w-0'}>
+    const children = (field.children ?? []).map((child) => (
+      <div key={child.id} className={field.type === 'flex' ? viewFlexChildClass(field.direction, child.type, child.is_growing) : 'min-w-0'}>
         <HumanInputFieldRow
           isCompact={isCompact}
           field={child}
@@ -618,6 +716,8 @@ export function HumanInputFieldRow({
   }
 
   if (field.type === 'toggle') {
+    const chosen = Array.isArray(value) ? value : [];
+    const options = field.options ?? [];
     return (
       <FieldShell field={field} controlId={controlId} isInline={isInline} error={error}>
         <ToggleGroup
@@ -681,89 +781,7 @@ export function HumanInputFieldRow({
   }
 
   if (field.type === 'select') {
-    const isMulti = field.is_multiple;
-    const picked = typeof value === 'string' ? value : '';
-    if (isInline || selectDisplay) {
-      return <SelectFieldRow {...{ field, controlId, error, disabled, describedBy, isInline, onChange, chosen, picked, selectDisplay }} />;
-    }
-    // Three faces for one exclusive choice. A few short words are a strip of cells.
-    // Many choices fold into one line that opens a list, in a view and in a question,
-    // so the fields after them and the submit button stay in view. The rest is a list.
-    if (!isMulti && options.length >= HUMAN_INPUT_SELECT_FOLD_AT) {
-      return (
-        <FieldShell field={field} controlId={controlId} {...(error ? { error } : {})}>
-          <Select
-            id={controlId}
-            className="w-full sm:max-w-sm"
-            disabled={disabled}
-            aria-describedby={describedBy}
-            options={options}
-            value={picked}
-            placeholder="Choose one"
-            onValueChange={(next) => onChange(field.id, next)}
-          />
-        </FieldShell>
-      );
-    }
-    if (!isMulti && isShortChoice(options)) {
-      return (
-        <FieldShell field={field} {...(error ? { error } : {})}>
-          <ToggleGroup
-            type="single"
-            variant="segments"
-            aria-label={field.label}
-            disabled={disabled}
-            value={picked}
-            onValueChange={(next) => onChange(field.id, next)}
-          >
-            {options.map((option) => (
-              <ToggleGroupItem key={option.value} value={option.value}>{option.label}</ToggleGroupItem>
-            ))}
-          </ToggleGroup>
-        </FieldShell>
-      );
-    }
-    const selected = new Set(chosen);
-    return (
-      <FieldShell field={field} {...(error ? { error } : {})}>
-        <ItemGroup role={isMulti ? 'group' : 'radiogroup'} aria-label={field.label}>
-          {options.map((option) => {
-            const on = isMulti ? selected.has(option.value) : value === option.value;
-            return isMulti ? (
-              <Checkbox
-                key={option.value}
-                checked={on}
-                disabled={disabled}
-                onCheckedChange={() =>
-                  onChange(
-                    field.id,
-                    toggleHumanInputOption(field, { [field.id]: chosen }, option.value),
-                  )
-                }
-              >
-                {option.label}
-              </Checkbox>
-            ) : (
-              <ItemChoice
-                key={option.value}
-                checked={on}
-                disabled={disabled}
-                role="radio"
-                aria-checked={on}
-                mark={
-                  on
-                    ? HUMAN_INPUT_CHOICE_MARKS.exclusiveOn
-                    : HUMAN_INPUT_CHOICE_MARKS.exclusiveOff
-                }
-                onClick={() => onChange(field.id, option.value)}
-              >
-                {option.label}
-              </ItemChoice>
-            );
-          })}
-        </ItemGroup>
-      </FieldShell>
-    );
+    return <ChoiceField {...{ field, value, controlId, error, disabled, describedBy, isInline, onChange, selectDisplay }} />;
   }
 
   if (field.type === 'range') {
@@ -964,17 +982,18 @@ function OtpBoxes({
     setPasteAt(null);
     hideSystemMenu();
   }, [hideSystemMenu]);
+  const dismissPaste = useEffectEvent(hidePaste);
   useEffect(() => {
     // A touch outside the boxes closes Paste. The system menu of Android stays open under it.
     const onPointerDown = (event: PointerEvent) => {
-      if (!row.current?.contains(event.target as Node)) hidePaste();
+      if (!row.current?.contains(event.target as Node)) dismissPaste();
     };
     document.addEventListener('pointerdown', onPointerDown, true);
     return () => {
       document.removeEventListener('pointerdown', onPointerDown, true);
       hideSystemMenu();
     };
-  }, [hidePaste, hideSystemMenu]);
+  }, [hideSystemMenu]);
   useEffect(() => {
     // The keyboard of Android resizes the page after a tap, and the box moves. The system
     // menu follows the box. The shell takes its new height in the next frame, so the

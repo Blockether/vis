@@ -1,3 +1,4 @@
+import { inOrder } from './ordered';
 import { Capacitor } from '@capacitor/core';
 import { clearRevocation, getGatewayNotify, pendingRevocations } from './storage';
 import type { PushGateway } from './relay';
@@ -156,13 +157,13 @@ export async function syncWebPushRegistrations(
   isCancelled: () => boolean = () => false,
 ): Promise<void> {
   const seen = new Set<string>();
-  for (const conn of conns) {
-    if (isCancelled() || !conn.url || seen.has(conn.url)) continue;
+  await inOrder(conns, async (conn) => {
+    if (!conn.url || seen.has(conn.url)) return;
     seen.add(conn.url);
     try {
       const target = gatewayPushTarget(conn);
       if (await getGatewayNotify(conn.url)) {
-        if (webPushPermission() !== 'granted') continue;
+        if (webPushPermission() !== 'granted') return;
         const subscription = await getExistingWebPushSubscription(conn.url);
         if (subscription) await target.register(webPushDeviceRegistration(subscription));
       } else {
@@ -172,7 +173,7 @@ export async function syncWebPushRegistrations(
     } catch {
       // An unreachable or older gateway is retried on the next wake or settings visit.
     }
-  }
+  }, isCancelled);
 }
 
 /**
@@ -186,8 +187,7 @@ export async function syncWebPushRegistrations(
 export async function drainWebPushRevocations(
   isCancelled: () => boolean = () => false,
 ): Promise<void> {
-  for (const conn of await pendingRevocations()) {
-    if (isCancelled()) break;
+  await inOrder(await pendingRevocations(), async (conn) => {
     try {
       const subscription = await getExistingWebPushSubscription(conn.url);
       if (subscription) await gatewayPushTarget(conn).unregister(webPushToken(subscription));
@@ -195,5 +195,5 @@ export async function drainWebPushRevocations(
     } catch {
       // That gateway is still holding it; asked again on the next wake.
     }
-  }
+  }, isCancelled);
 }

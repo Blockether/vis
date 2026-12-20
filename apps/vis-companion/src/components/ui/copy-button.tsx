@@ -61,11 +61,7 @@ async function writeClipboard(
   }
 }
 
-/**
- * Copy without activating the surrounding header. An icon shows the result.
- * Pass children to keep a value, such as a session ID, visible.
- */
-export const CopyButton = forwardRef<HTMLButtonElement, Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'type' | 'value' | 'onError'> & {
+type CopyProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'type' | 'value' | 'onError'> & {
   asChild?: boolean;
   /** Text or a lazy source that stops when the control unmounts. */
   value: string | ((signal: AbortSignal) => Promise<string | Blob>);
@@ -79,7 +75,13 @@ export const CopyButton = forwardRef<HTMLButtonElement, Omit<ButtonHTMLAttribute
   /** Edge keeps its icon on the execution band's trailing inset. */
   variant?: 'default' | 'edge';
   children?: ReactNode;
-}>(function CopyButton({
+};
+
+/**
+ * Copy without activating the surrounding header. An icon shows the result.
+ * Pass children to keep a value, such as a session ID, visible.
+ */
+export const CopyButton = forwardRef<HTMLButtonElement, CopyProps>(function CopyButton({
   asChild = false,
   value,
   type = 'text/plain',
@@ -96,52 +98,7 @@ export const CopyButton = forwardRef<HTMLButtonElement, Omit<ButtonHTMLAttribute
   onPointerUp,
   ...props
 }, ref) {
-  const [isCopied, setIsCopied] = useState(false);
-  const [isCopying, setIsCopying] = useState(false);
-  const [error, setError] = useState('');
-  const pending = useRef<AbortController | null>(null);
-  const reset = useRef<number | undefined>(undefined);
-  useEffect(
-    () => () => {
-      pending.current?.abort();
-      pending.current = null;
-      window.clearTimeout(reset.current);
-    },
-    [],
-  );
-  async function copy(event: MouseEvent<HTMLButtonElement>) {
-    onClick?.(event);
-    if (event.defaultPrevented || disabled) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (pending.current) return;
-    const controller = new AbortController();
-    pending.current = controller;
-    window.clearTimeout(reset.current);
-    setIsCopied(false);
-    setIsCopying(true);
-    setError('');
-    onError?.('');
-    await writeClipboard(value, type, label, controller.signal).then(
-      () => {
-        if (controller.signal.aborted) return;
-        setIsCopied(true);
-        reset.current = window.setTimeout(() => setIsCopied(false), 1_500);
-      },
-      (cause: unknown) => {
-        if (!controller.signal.aborted) {
-          const message = cause instanceof Error ? cause.message : 'Clipboard unavailable.';
-          setError(message);
-          onError?.(message);
-          controller.abort();
-        }
-      },
-    );
-    if (pending.current === controller) {
-      pending.current = null;
-      setIsCopying(false);
-    }
-  }
+  const { copy, isCopied, isCopying, error } = useCopy({ value, type, label, onClick, onError, disabled });
   const isDisabled = disabled || isCopying;
   const tapPress = useTapPress(copy, isDisabled, onPointerDown, onPointerUp);
   const status = isCopying ? 'copying' : isCopied ? 'copied' : error ? 'error' : 'idle';
@@ -220,3 +177,53 @@ export const CopyButton = forwardRef<HTMLButtonElement, Omit<ButtonHTMLAttribute
   );
 });
 CopyButton.displayName = 'CopyButton';
+
+function useCopy({ value, type = 'text/plain', label, onClick, onError, disabled }: CopyProps) {
+  const [isCopied, setIsCopied] = useState(false);
+  const [isCopying, setIsCopying] = useState(false);
+  const [error, setError] = useState('');
+  const pending = useRef<AbortController | null>(null);
+  const reset = useRef<number | undefined>(undefined);
+  useEffect(
+    () => () => {
+      pending.current?.abort();
+      pending.current = null;
+      window.clearTimeout(reset.current);
+    },
+    [],
+  );
+  async function copy(event: MouseEvent<HTMLButtonElement>) {
+    onClick?.(event);
+    if (event.defaultPrevented || disabled) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    window.clearTimeout(reset.current);
+    setIsCopied(false);
+    setIsCopying(true);
+    setError('');
+    onError?.('');
+    await writeClipboard(value, type, label, controller.signal).then(
+      () => {
+        if (controller.signal.aborted) return;
+        setIsCopied(true);
+        reset.current = window.setTimeout(() => setIsCopied(false), 1_500);
+      },
+      (cause: unknown) => {
+        if (!controller.signal.aborted) {
+          const message = cause instanceof Error ? cause.message : 'Clipboard unavailable.';
+          setError(message);
+          onError?.(message);
+          controller.abort();
+        }
+      },
+    );
+    if (pending.current === controller) {
+      pending.current = null;
+      setIsCopying(false);
+    }
+  }
+  return { copy, isCopied, isCopying, error };
+}

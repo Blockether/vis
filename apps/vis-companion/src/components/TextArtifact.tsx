@@ -1,4 +1,6 @@
-import { memo, useEffect, useState } from 'react';
+import { useAbortableLoad } from '../lib/use-abortable-load';
+import { keyed } from '../lib/keyed';
+import { memo, useCallback, useState } from 'react';
 import { isMarkdownMedia, isSubtitleMedia } from '../lib/artifacts';
 import { parseSubtitles, type SubtitleCue } from '../lib/subtitles';
 import { Markdown } from './ChatContent';
@@ -30,9 +32,9 @@ export function clampArtifactText(text: string): string {
 }
 
 /** The artifact's own downloaded bytes, or an object URL for legacy readers. */
-export async function readArtifactText(source: Blob | string): Promise<string> {
+export async function readArtifactText(source: Blob | string, signal?: AbortSignal): Promise<string> {
   if (source instanceof Blob) return clampArtifactText(await source.text());
-  const response = await fetch(source);
+  const response = await fetch(source, { signal });
   if (!response.ok) throw new Error(`artifact text ${response.status}`);
   return clampArtifactText(await response.text());
 }
@@ -94,11 +96,11 @@ export const SubtitleBody = memo(function SubtitleBody({
       aria-label={name ?? 'Subtitles'}
       className="min-w-0 list-none bg-panel px-(--layout-gutter) py-(--layout-sm) face-interface type-document-copy text-foreground"
     >
-      {cues.map((cue, index) => {
+      {keyed(cues, (cue) => String(cue.start)).map(({ item: cue, key }, index) => {
         const isTurn = Boolean(cue.speaker) && cue.speaker !== cues[index - 1]?.speaker;
         return (
           <li
-            key={`${cue.start}-${index}`}
+            key={key}
             className={`flex min-w-0 gap-(--layout-md) ${isTurn && index > 0 ? 'mt-(--layout-md)' : 'mt-(--layout-xs)'} first:mt-0`}
           >
             <span className="w-10 shrink-0 pt-(--layout-hairline) face-app type-document-badge figures-table text-dialog-hint">
@@ -138,26 +140,15 @@ export const TextFrame = memo(function TextFrame({
   /** Paint markdown as its own source rather than as a rendered document. */
   raw?: boolean;
 }) {
-  const [text, setText] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [result, setResult] = useState<{ url: string; text: string | null }>();
+  useAbortableLoad(useCallback(async (signal: AbortSignal) => {
+    const text = await readArtifactText(url, signal).catch(() => null);
+    if (!signal.aborted) setResult({ url, text });
+  }, [url]));
+  const text = result?.url === url ? result.text : undefined;
+  const failed = text === null;
 
-  useEffect(() => {
-    let alive = true;
-    setText(null);
-    setFailed(false);
-    readArtifactText(url)
-      .then((next) => {
-        if (alive) setText(next);
-      })
-      .catch(() => {
-        if (alive) setFailed(true);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [url]);
-
-  if (failed || text === null) {
+  if (text == null) {
     return (
       <Text as="p" variant="description" className="px-(--layout-md) py-(--layout-lg) text-center">
         {failed ? 'Cannot read this artifact.' : 'Loading…'}

@@ -24,7 +24,7 @@
  * shrinks a hit box, so an iPad keeps 44px targets at desktop width.
  */
 
-import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ARTIFACT_FILTERS,
@@ -149,32 +149,32 @@ function useArtifactSource(
   artifact: SessionArtifact,
   enabled: boolean,
 ) {
-  const [source, setSource] = useState<{ url: string; blob: Blob; iterationId: string; index: number } | null>(
-    null,
-  );
-  const [failed, setFailed] = useState(false);
   const { iterationId, index } = artifact;
+  type Source = { url: string; blob: Blob; iterationId: string; index: number };
+  const request = useMemo(() => ({ client, sid, iterationId, index, enabled }), [client, sid, iterationId, index, enabled]);
+  const [result, setResult] = useState<{ request: typeof request; source: Source | null } | null>(null);
+  const source = result?.request === request ? result.source : null;
+  const failed = result?.request === request && result.source === null;
   useEffect(() => {
+    const { client, sid, iterationId, index, enabled } = request;
     if (!enabled || !iterationId || !sid) return;
     let alive = true;
-    setSource(null);
-    setFailed(false);
     const release = client.retainAttachment(sid, iterationId, index);
     Promise.all([
       client.attachmentUrl(sid, iterationId, index),
       client.attachmentBlob(sid, iterationId, index),
     ])
       .then(([url, blob]) => {
-        if (alive) setSource({ url, blob, iterationId, index });
+        if (alive) setResult({ request, source: { url, blob, iterationId, index } });
       })
       .catch(() => {
-        if (alive) setFailed(true);
+        if (alive) setResult({ request, source: null });
       });
     return () => {
       alive = false;
       release();
     };
-  }, [client, sid, iterationId, index, enabled]);
+  }, [request]);
   return {
     url: source?.url ?? null,
     blob: source?.blob ?? null,
@@ -401,6 +401,138 @@ function Peek({
  * reason. A document and a file have no cheap raster, and each says what it is
  * instead of faking one.
  */
+function thumbnailLines(artifact: SessionArtifact, head: string, subtitles: boolean): PreviewLine[] {
+  // Markdown is parsed into what its lines ARE; anything else is text and stays
+  // verbatim — the same split the reader makes on the same two files.
+  const plain = !isMarkdownMedia(artifact.mediaType, artifact.name);
+  // Subtitles peek as their cues, `0:05 Maya: Welcome…`, not as timing lines.
+  return subtitles
+    ? parseSubtitles(head)
+        .slice(0, PREVIEW_LINES)
+        .map((cue): PreviewLine => ({
+          kind: 'code',
+          text: `${clockTime(cue.start)} ${cue.speaker ? `${cue.speaker}: ` : ''}${cue.text}`,
+        }))
+    : plain
+      ? previewLines(head).map((text): PreviewLine => ({ kind: 'code', text }))
+      : previewBlocks(head);
+}
+
+function DocumentThumbnail({ artifact, head, table, box, hasHistory, subtitles }: {
+  artifact: SessionArtifact;
+  head: string;
+  table: boolean;
+  box: string;
+  hasHistory: boolean;
+  subtitles: boolean;
+}) {
+  const preview = thumbnailLines(artifact, head, subtitles);
+  if (table && head) {
+    const rows = parseCsv(head).slice(0, 5);
+    const columns = Math.min(4, Math.max(0, ...rows.map((row) => row.length)));
+    if (rows.length && columns) {
+      return (
+        <span
+          aria-hidden="true"
+          className={`block overflow-hidden bg-panel-2 px-(--layout-compact) py-(--layout-compact) face-app type-document-badge text-dialog-hint [mask-image:linear-gradient(to_bottom,black_85%,transparent)] ${box}`}
+        >
+          {rows.map((row, rowAt) => (
+            <span
+              key={rowAt}
+              className={`flex min-w-0 border-b ${
+                rowAt === 0 ? 'border-edge-strong emphasis-strong text-white' : 'border-edge'
+              }`}
+            >
+              {Array.from({ length: columns }, (_, columnAt) => (
+                <span
+                  key={columnAt}
+                  className="min-w-0 flex-1 truncate border-r border-edge px-(--layout-xs) py-(--layout-hairline) last:border-r-0"
+                >
+                  {row[columnAt] ?? ''}
+                </span>
+              ))}
+            </span>
+          ))}
+        </span>
+      );
+    }
+  }
+  // The note itself, clipped by the box rather than summarised: a page continues
+  // past the bottom of a thumbnail exactly as it does in the reader. It DISSOLVES
+  // there rather than being guillotined — a row of letters sliced through the middle
+  // reads as a broken box, while a fade reads as "there is more of this". The gradient
+  // is measured against the BOX, so it reaches zero exactly ON the cut whatever the
+  // note is: a page that overflows dissolves into the edge, and a four-line note fades
+  // empty paper, which is no fade at all.
+  //
+  // A document that shows itself wears NO kind chip: the meta line under the tile
+  // already says `MD · 1.9KB · turn 1`, and the chip was printed on top of the last
+  // line the fade had left legible — a label over the thing it labels.
+  if (preview.length) {
+    return (
+      <span
+        className={`block overflow-hidden bg-panel-2 px-(--layout-sm) py-(--layout-compact) [mask-image:linear-gradient(to_bottom,black_80%,transparent)] ${box}`}
+      >
+        <Peek lines={preview} plain={!isMarkdownMedia(artifact.mediaType, artifact.name)} reserve={hasHistory} />
+      </span>
+    );
+  }
+  // Nothing to read yet, or nothing this app can read: the plate, hued by name. Its
+  // ink starts on the caption's own leading edge, so a grid of tiles has ONE left
+  // margin instead of one for pictures, one for plates and one for peeks.
+  return (
+    <span
+      className={`relative flex flex-col justify-center gap-(--layout-xs) overflow-hidden bg-panel-2 px-(--layout-sm) ${box}`}
+    >
+      <span className={`h-1 w-2/3 ${artifactHue(artifact.key)}`} />
+      <span className="h-0.5 w-full bg-dialog-hint/50" />
+      <span className="h-0.5 w-full bg-dialog-hint/50" />
+      <span className="h-0.5 w-4/5 bg-dialog-hint/50" />
+      <span className="h-0.5 w-full bg-dialog-hint/50" />
+      <span className="h-0.5 w-1/2 bg-dialog-hint/50" />
+      <span className="absolute right-1 bottom-1 bg-ink/80 px-(--layout-xs) face-app type-document-badge text-white">
+        {docKindLabel(artifact.mediaType, artifact.name)}
+      </span>
+    </span>
+  );
+}
+
+function previewKinds(artifact: SessionArtifact) {
+  const table = isTableMedia(artifact.mediaType, artifact.name);
+  const subtitles = isSubtitleMedia(artifact.mediaType, artifact.name);
+  const previewable =
+    artifact.kind === 'doc' &&
+    (table || subtitles || isTextMedia(artifact.mediaType, artifact.name)) &&
+    typeof artifact.size === 'number' &&
+    artifact.size <= PREVIEW_LIMIT;
+  return { table, subtitles, previewable };
+}
+
+function ImageThumbnail({ box, url, failed }: { box: string; url: string | null; failed: boolean }) {
+  return (
+    <span className={`block overflow-hidden bg-code ${box}`}>
+      {url && !failed ? (
+        <img
+          src={url}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          className="h-full w-full object-cover"
+        />
+      ) : (
+        <span
+          aria-hidden="true"
+          className={`grid h-full w-full place-items-center text-dialog-hint ${
+            failed ? '' : 'animate-pulse motion-reduce:animate-none'
+          }`}
+        >
+          {failed ? <AlertIcon className="size-5" /> : null}
+        </span>
+      )}
+    </span>
+  );
+}
+
 function Thumb({
   client,
   sid,
@@ -413,13 +545,7 @@ function Thumb({
   hasHistory: boolean;
 }) {
   const box = 'h-24 sm:h-28 shrink-0 border-b border-edge';
-  const table = isTableMedia(artifact.mediaType, artifact.name);
-  const subtitles = isSubtitleMedia(artifact.mediaType, artifact.name);
-  const previewable =
-    artifact.kind === 'doc' &&
-    (table || subtitles || isTextMedia(artifact.mediaType, artifact.name)) &&
-    typeof artifact.size === 'number' &&
-    artifact.size <= PREVIEW_LIMIT;
+  const { table, subtitles, previewable } = previewKinds(artifact);
   // A file that the session database does not keep is never downloaded for a
   // thumbnail (#450): it wears the plate of its kind.
   const reference = Boolean(artifact.path);
@@ -429,116 +555,12 @@ function Thumb({
     artifact,
     !reference && (artifact.kind === 'image' || artifact.kind === 'video' || previewable),
   );
-  // Markdown is parsed into what its lines ARE; anything else is text and stays
-  // verbatim — the same split the reader makes on the same two files.
   const head = useArtifactPreview(blob, previewable);
-  const plain = !isMarkdownMedia(artifact.mediaType, artifact.name);
-  // Subtitles peek as their cues, `0:05 Maya: Welcome…`, not as timing lines.
-  const preview: PreviewLine[] = subtitles
-    ? parseSubtitles(head)
-        .slice(0, PREVIEW_LINES)
-        .map((cue): PreviewLine => ({
-          kind: 'code',
-          text: `${clockTime(cue.start)} ${cue.speaker ? `${cue.speaker}: ` : ''}${cue.text}`,
-        }))
-    : plain
-      ? previewLines(head).map((text): PreviewLine => ({ kind: 'code', text }))
-      : previewBlocks(head);
 
-  if (artifact.kind === 'image' && !reference) {
-    return (
-      <span className={`block overflow-hidden bg-code ${box}`}>
-        {url && !failed ? (
-          <img
-            src={url}
-            alt=""
-            loading="lazy"
-            decoding="async"
-            className="h-full w-full object-cover"
-          />
-        ) : (
-          <span
-            aria-hidden="true"
-            className={`grid h-full w-full place-items-center text-dialog-hint ${
-              failed ? '' : 'animate-pulse motion-reduce:animate-none'
-            }`}
-          >
-            {failed ? <AlertIcon className="size-5" /> : null}
-          </span>
-        )}
-      </span>
-    );
-  }
+  if (artifact.kind === 'image' && !reference) return <ImageThumbnail {...{ box, url, failed }} />;
 
   if (artifact.kind === 'doc') {
-    if (table && head) {
-      const rows = parseCsv(head).slice(0, 5);
-      const columns = Math.min(4, Math.max(0, ...rows.map((row) => row.length)));
-      if (rows.length && columns) {
-        return (
-          <span
-            aria-hidden="true"
-            className={`block overflow-hidden bg-panel-2 px-(--layout-compact) py-(--layout-compact) face-app type-document-badge text-dialog-hint [mask-image:linear-gradient(to_bottom,black_85%,transparent)] ${box}`}
-          >
-            {rows.map((row, rowAt) => (
-              <span
-                key={rowAt}
-                className={`flex min-w-0 border-b ${
-                  rowAt === 0 ? 'border-edge-strong emphasis-strong text-white' : 'border-edge'
-                }`}
-              >
-                {Array.from({ length: columns }, (_, columnAt) => (
-                  <span
-                    key={columnAt}
-                    className="min-w-0 flex-1 truncate border-r border-edge px-(--layout-xs) py-(--layout-hairline) last:border-r-0"
-                  >
-                    {row[columnAt] ?? ''}
-                  </span>
-                ))}
-              </span>
-            ))}
-          </span>
-        );
-      }
-    }
-    // The note itself, clipped by the box rather than summarised: a page continues
-    // past the bottom of a thumbnail exactly as it does in the reader. It DISSOLVES
-    // there rather than being guillotined — a row of letters sliced through the middle
-    // reads as a broken box, while a fade reads as "there is more of this". The gradient
-    // is measured against the BOX, so it reaches zero exactly ON the cut whatever the
-    // note is: a page that overflows dissolves into the edge, and a four-line note fades
-    // empty paper, which is no fade at all.
-    //
-    // A document that shows itself wears NO kind chip: the meta line under the tile
-    // already says `MD · 1.9KB · turn 1`, and the chip was printed on top of the last
-    // line the fade had left legible — a label over the thing it labels.
-    if (preview.length) {
-      return (
-        <span
-          className={`block overflow-hidden bg-panel-2 px-(--layout-sm) py-(--layout-compact) [mask-image:linear-gradient(to_bottom,black_80%,transparent)] ${box}`}
-        >
-          <Peek lines={preview} plain={plain} reserve={hasHistory} />
-        </span>
-      );
-    }
-    // Nothing to read yet, or nothing this app can read: the plate, hued by name. Its
-    // ink starts on the caption's own leading edge, so a grid of tiles has ONE left
-    // margin instead of one for pictures, one for plates and one for peeks.
-    return (
-      <span
-        className={`relative flex flex-col justify-center gap-(--layout-xs) overflow-hidden bg-panel-2 px-(--layout-sm) ${box}`}
-      >
-        <span className={`h-1 w-2/3 ${artifactHue(artifact.key)}`} />
-        <span className="h-0.5 w-full bg-dialog-hint/50" />
-        <span className="h-0.5 w-full bg-dialog-hint/50" />
-        <span className="h-0.5 w-4/5 bg-dialog-hint/50" />
-        <span className="h-0.5 w-full bg-dialog-hint/50" />
-        <span className="h-0.5 w-1/2 bg-dialog-hint/50" />
-        <span className="absolute right-1 bottom-1 bg-ink/80 px-(--layout-xs) face-app type-document-badge text-white">
-          {docKindLabel(artifact.mediaType, artifact.name)}
-        </span>
-      </span>
-    );
+    return <DocumentThumbnail {...{ artifact, head, table, box, hasHistory, subtitles }} />;
   }
 
   // A recording has no frame to show: the mark says what it IS, and the row's
@@ -791,15 +813,11 @@ function DetailOverlay({
 }
 
 /** Read raw CSV/TSV bytes into the same table block used in the transcript. */
-function TableDetail({ url, artifact }: { url: string; artifact: SessionArtifact }) {
+function TableDetail({ blob, artifact }: { blob: Blob; artifact: SessionArtifact }) {
   const [body, setBody] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
-    fetch(url)
-      .then((response) => {
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        return response.text();
-      })
+    blob.text()
       .then((csv) => {
         if (!alive) return;
         const grid = parseCsv(csv);
@@ -822,7 +840,7 @@ function TableDetail({ url, artifact }: { url: string; artifact: SessionArtifact
     return () => {
       alive = false;
     };
-  }, [url, artifact]);
+  }, [blob, artifact]);
 
   if (!body)
     return (
@@ -831,6 +849,86 @@ function TableDetail({ url, artifact }: { url: string; artifact: SessionArtifact
       </Text>
     );
   return <DataTable body={body} compact fill />;
+}
+
+function mediaDetail({ artifact, url, blob, onClose }: {
+  artifact: SessionArtifact;
+  url: string;
+  blob: Blob;
+  onClose: () => void;
+}) {
+  const share = { blob, name: artifact.name, mediaType: artifact.mediaType };
+  if (isXlsxMedia(artifact.mediaType, artifact.name)) {
+    return (
+      <DetailOverlay name={artifact.name} share={share} onClose={onClose}>
+        <Text as="p" variant="description" className="py-(--layout-lg) text-center">
+          {spreadsheetOpenVerb() === 'Download'
+            ? 'Download the workbook. Open it in a spreadsheet app.'
+            : 'Open the workbook in a spreadsheet app.'}
+        </Text>
+      </DetailOverlay>
+    );
+  }
+
+  // A ZIP archive is read in the app: its file list, a preview of one entry, and each
+  // entry's own bytes. The band keeps the whole archive as one file.
+  if (isZipMedia(artifact.mediaType, artifact.name)) {
+    return (
+      <DetailOverlay name={artifact.name} share={share} onClose={onClose}>
+        <ZipArchive blob={blob} name={artifact.name} />
+      </DetailOverlay>
+    );
+  }
+  // An arbitrary file may have no safe in-app reader, but its original bytes are
+  // still useful. The detail states that honestly and gives the band one real verb.
+  if (artifact.kind === 'file') {
+    return (
+      <DetailOverlay name={artifact.name} share={share} onClose={onClose}>
+        <Text as="p" variant="meta">
+          {artifact.media} · {artifact.sizeLabel || 'size unknown'}
+        </Text>
+      </DetailOverlay>
+    );
+  }
+
+  if (artifact.kind === 'audio') {
+    return (
+      <DetailOverlay name={artifact.name} share={share} onClose={onClose}>
+        <div className="p-(--layout-md)">
+          {/* The same row the transcript paints, so the words a memo carries are one
+              press away here too rather than only in the message it arrived on. */}
+          <MediaRecording
+            transcription={artifact.transcription}
+            transcriptionSegments={artifact.transcriptionSegments}
+            transcriptionStatus={artifact.transcriptionStatus}
+          >
+            <RecordingPlayer src={url} />
+          </MediaRecording>
+        </div>
+      </DetailOverlay>
+    );
+  }
+
+  if (artifact.kind === 'video') {
+    return (
+      <DetailOverlay name={artifact.name} share={share} onClose={onClose} fill>
+        <ClipVideo
+          src={url}
+          controls
+          className="min-h-0 flex-1 bg-code object-contain"
+        />
+      </DetailOverlay>
+    );
+  }
+
+  if (isTableMedia(artifact.mediaType, artifact.name)) {
+    return (
+      <DetailOverlay name={artifact.name} share={share} onClose={onClose} fill>
+        <TableDetail blob={blob} artifact={artifact} />
+      </DetailOverlay>
+    );
+  }
+  return null;
 }
 
 /**
@@ -927,85 +1025,13 @@ function ArtifactDetail({
 
   const share = { blob, name: artifact.name, mediaType: artifact.mediaType };
 
-  if (isXlsxMedia(artifact.mediaType, artifact.name)) {
-    return (
-      <DetailOverlay name={artifact.name} share={share} onClose={onClose}>
-        <Text as="p" variant="description" className="py-(--layout-lg) text-center">
-          {spreadsheetOpenVerb() === 'Download'
-            ? 'Download the workbook. Open it in a spreadsheet app.'
-            : 'Open the workbook in a spreadsheet app.'}
-        </Text>
-      </DetailOverlay>
-    );
-  }
-
-  // A ZIP archive is read in the app: its file list, a preview of one entry, and each
-  // entry's own bytes. The band keeps the whole archive as one file.
-  if (isZipMedia(artifact.mediaType, artifact.name)) {
-    return (
-      <DetailOverlay name={artifact.name} share={share} onClose={onClose}>
-        <ZipArchive blob={blob} name={artifact.name} />
-      </DetailOverlay>
-    );
-  }
-  // An arbitrary file may have no safe in-app reader, but its original bytes are
-  // still useful. The detail states that honestly and gives the band one real verb.
-  if (artifact.kind === 'file') {
-    return (
-      <DetailOverlay name={artifact.name} share={share} onClose={onClose}>
-        <Text as="p" variant="meta">
-          {artifact.media} · {artifact.sizeLabel || 'size unknown'}
-        </Text>
-      </DetailOverlay>
-    );
-  }
-
-  if (artifact.kind === 'audio') {
-    return (
-      <DetailOverlay name={artifact.name} share={share} onClose={onClose}>
-        <div className="p-(--layout-md)">
-          {/* The same row the transcript paints, so the words a memo carries are one
-              press away here too rather than only in the message it arrived on. */}
-          <MediaRecording
-            transcription={artifact.transcription}
-            transcriptionSegments={artifact.transcriptionSegments}
-            transcriptionStatus={artifact.transcriptionStatus}
-          >
-            <RecordingPlayer src={url} />
-          </MediaRecording>
-        </div>
-      </DetailOverlay>
-    );
-  }
-
-  if (artifact.kind === 'video') {
-    return (
-      <DetailOverlay name={artifact.name} share={share} onClose={onClose} fill>
-        <ClipVideo
-          src={url}
-          controls
-          className="min-h-0 flex-1 bg-code object-contain"
-        />
-      </DetailOverlay>
-    );
-  }
-
-  if (isTableMedia(artifact.mediaType, artifact.name)) {
-    return (
-      <DetailOverlay name={artifact.name} share={share} onClose={onClose} fill>
-        <TableDetail url={url} artifact={artifact} />
-      </DetailOverlay>
-    );
-  }
+  const media = mediaDetail({ artifact, url, blob, onClose });
+  if (media) return media;
 
   if (isSubtitleMedia(artifact.mediaType, artifact.name)) {
     return (
       <DetailOverlay name={artifact.name} share={share} onClose={onClose} fill>
-        {url ? (
-          <TextFrame url={url} mime={artifact.mediaType} name={artifact.name} fill />
-        ) : (
-          <Text as="p" variant="description" className="px-(--layout-md) py-(--layout-lg) text-center">Loading…</Text>
-        )}
+        <TextFrame url={url} mime={artifact.mediaType} name={artifact.name} fill />
       </DetailOverlay>
     );
   }
@@ -1204,8 +1230,8 @@ export function ArtifactsSheet({
   // two hundred requests the moment this sheet opens. One page at a time, by
   // count AND by weight, and a new filter starts its own first page.
   const [pages, setPages] = useState(1);
-  const kinds = ARTIFACT_FILTERS.find((entry) => entry.label === filter)?.kinds ?? [];
-  const shown = artifacts.filter((entry) => kinds.includes(entry.kind));
+  const kinds = new Set(ARTIFACT_FILTERS.find((entry) => entry.label === filter)?.kinds);
+  const shown = artifacts.filter((entry) => kinds.has(entry.kind));
   const page = pageBySize(shown, (entry) => entry.size, pages, SHEET_PAGE);
 
   useEffect(() => {

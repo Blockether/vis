@@ -522,6 +522,53 @@ export function docStackSummary(docs: { size?: number }[]): string {
  * An opened document owns the WHOLE viewport — full height and full width —
  * with nothing above it but its own caption row and the app's one X.
  */
+function useDocumentLink(onClose: () => void) {
+  const artifactLinks = useContext(ArtifactLinkContext);
+  return artifactLinks
+    ? (attachmentId: string) => {
+        onClose();
+        artifactLinks.open(attachmentId);
+      }
+    : undefined;
+}
+
+function DocumentVersions({ name, cuts, shownAt, onPick }: {
+  name: string;
+  cuts: IterationAttachment[];
+  shownAt: number;
+  onPick: (at: number) => void;
+}) {
+  return (
+    <ul
+      aria-label={`Versions of ${name}`}
+      className="flex min-h-0 flex-1 flex-col gap-(--layout-gap) overflow-y-auto px-(--layout-gutter) py-(--layout-section)"
+    >
+      {cuts.map((cut, at) => (
+        <li key={`${cut.iteration_id ?? 'iter'}-${cut.index}`}>
+          <Item
+            variant="outline"
+            onClick={() => onPick(at)}
+            aria-label={`Read v${cut.version ?? 1} of ${name}`}
+            className="gap-(--layout-md)"
+          >
+            <span className="face-app type-document-caption emphasis-strong text-white">
+              v{cut.version ?? 1}
+            </span>
+            <span className="min-w-0 flex-1 truncate face-app type-document-badge text-footer-muted">
+              {attachmentBytes(cut.size)}
+            </span>
+            {at === shownAt || at === 0 ? (
+              <span className="face-app type-document-badge text-accent-ink">
+                {at === shownAt ? 'reading' : 'latest'}
+              </span>
+            ) : null}
+          </Item>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export const DocOverlay = memo(function DocOverlay({
   name,
   mime,
@@ -549,13 +596,7 @@ export const DocOverlay = memo(function DocOverlay({
   /** Save an HTML page's note for the model; see `DocFrame`. */
   onAgentNote?: (text: string) => void;
 }) {
-  const artifactLinks = useContext(ArtifactLinkContext);
-  const openAttachment = artifactLinks
-    ? (attachmentId: string) => {
-        onClose();
-        artifactLinks.open(attachmentId);
-      }
-    : undefined;
+  const openAttachment = useDocumentLink(onClose);
   // THE HISTORY OF A NAME BELONGS TO THE BAND, NOT TO THE TRANSCRIPT.
   //
   // A revised document is ONE row in the step (`collapseAttachmentVersions`), so
@@ -613,60 +654,36 @@ export const DocOverlay = memo(function DocOverlay({
       actions: null,
       note: `${cuts.length} versions`,
       body: (
-        <ul
-          aria-label={`Versions of ${name}`}
-          className="flex min-h-0 flex-1 flex-col gap-(--layout-gap) overflow-y-auto px-(--layout-gutter) py-(--layout-section)"
-        >
-          {cuts.map((cut, at) => (
-            <li key={`${cut.iteration_id ?? 'iter'}-${cut.index}`}>
-              <Item
-                variant="outline"
-                onClick={() => {
-                  onPick?.(at);
-                  setHistory(false);
-                }}
-                aria-label={`Read v${cut.version ?? 1} of ${name}`}
-                className="gap-(--layout-md)"
-              >
-                <span className="face-app type-document-caption emphasis-strong text-white">
-                  v{cut.version ?? 1}
-                </span>
-                <span className="min-w-0 flex-1 truncate face-app type-document-badge text-footer-muted">
-                  {attachmentBytes(cut.size)}
-                </span>
-                {at === shownAt || at === 0 ? (
-                  <span className="face-app type-document-badge text-accent-ink">
-                    {at === shownAt ? 'reading' : 'latest'}
-                  </span>
-                ) : null}
-              </Item>
-            </li>
-          ))}
-        </ul>
+        <DocumentVersions {...{ name, cuts, shownAt }} onPick={(at) => {
+          onPick?.(at);
+          setHistory(false);
+        }} />
       ),
     });
 
-  if (url && !failed && isDiffMedia(mime)) {
-    return <DiffArtifact source={url} chrome={chrome} />;
-  }
-  if (url && !failed && isCodeMedia(mime, name)) {
-    return <CodeArtifact source={url} name={name} chrome={chrome} onClose={onClose} />;
-  }
-  if (url && !failed && isTextMedia(mime, name)) {
-    return (
-      <MarkdownArtifact
-        source={url}
-        plain={!isMarkdownMedia(mime, name)}
-        chrome={chrome}
-        onOpenAttachment={openAttachment}
-      />
-    );
-  }
+  if (url && !failed) {
+    if (isDiffMedia(mime)) {
+      return <DiffArtifact source={url} chrome={chrome} />;
+    }
+    if (isCodeMedia(mime, name)) {
+      return <CodeArtifact source={url} name={name} chrome={chrome} onClose={onClose} />;
+    }
+    if (isTextMedia(mime, name)) {
+      return (
+        <MarkdownArtifact
+          source={url}
+          plain={!isMarkdownMedia(mime, name)}
+          chrome={chrome}
+          onOpenAttachment={openAttachment}
+        />
+      );
+    }
 
-  // A PDF is read the same way: the app rasterises the page so it fits, and the
-  // band it hands up carries the pager.
-  if (url && !failed && isPdfMedia(mime)) {
-    return <PdfReader name={name} url={url} chrome={chrome} />;
+    // A PDF is read the same way: the app rasterises the page so it fits, and the
+    // band it hands up carries the pager.
+    if (isPdfMedia(mime)) {
+      return <PdfReader name={name} url={url} chrome={chrome} />;
+    }
   }
 
   return chrome({

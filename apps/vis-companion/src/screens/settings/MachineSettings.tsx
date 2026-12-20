@@ -1,3 +1,4 @@
+import { useAbortableLoad } from '../../lib/use-abortable-load';
 import { settingPreview, type SettingAction } from './setting-preview';
 import { NestedFieldStatus, useFieldSaves } from '@/components/ui/use-field-saves';
 import { SaveIndicator } from '@/components/ui/save-status';
@@ -186,6 +187,10 @@ export function StringSetting({
   );
 }
 
+function secretRemovalCost({ inherited_source: source }: Toggle) {
+  return source && source !== 'default' ? `The ${source} value applies again.` : undefined;
+}
+
 /**
  * Gateway-backed secret: the row action, Set or Replace, shows only whether a value is saved. A new value
  * is typed into a masked field, sent once, and cleared from this state at once.
@@ -263,9 +268,7 @@ export function SecretSetting({
     return (
       <ItemConfirm
         question={`Remove ${toggle.label}?`}
-        cost={toggle.inherited_source && toggle.inherited_source !== 'default'
-          ? `The ${toggle.inherited_source} value applies again.`
-          : undefined}
+        cost={secretRemovalCost(toggle)}
         keepLabel="Keep"
         confirmLabel={busy ? 'Removing…' : 'Remove'}
         isBusy={busy}
@@ -1030,11 +1033,9 @@ function useMachineCatalog(client: GatewayClient, contextSessionId?: string, onG
     [client, contextSessionId, publishGroups],
   );
 
+  useAbortableLoad(load);
   useEffect(() => {
     const controller = new AbortController();
-    // Mount-time settings fetch: `load` writes state only after it settles, and
-    // never once the signal aborts.
-    void load(controller.signal);
     // Another client can save a setting while this dialog is open.
     const offChanged = onSettingsChanged(client.base, () => {
       if (writes.current.size) refreshAfterWrite.current = true;
@@ -1193,15 +1194,16 @@ export function McpServersPanel({
   const [editing, setEditing] = useState<McpServer | null>(null);
   // The row a save just wrote. Closing the add form shortens the page, so a phone
   // was left below the list; the row scrolls into view, open, after the reload.
-  const [revealed, setRevealed] = useState<string | null>(null);
+  const revealRequest = useRef<string | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
+    const revealed = revealRequest.current;
     if (!revealed || !servers?.some((server) => server.name === revealed)) return;
     listRef.current
       ?.querySelector(`[data-mcp-server="${CSS.escape(revealed)}"]`)
       ?.scrollIntoView({ block: 'center' });
-    setRevealed(null);
-  }, [revealed, servers]);
+    revealRequest.current = null;
+  });
   // The one destructive question open at a time, asked in the row itself.
   const [confirming, setConfirming] = useState<{
     name: string;
@@ -1224,7 +1226,7 @@ export function McpServersPanel({
   const settlingSince = useRef(new Map<string, number>());
   const [timedOut, setTimedOut] = useState<Set<string>>(() => new Set());
   const load = useCallback(
-    async (isPoll = false) => {
+    async (signal?: AbortSignal, isPoll = false) => {
       const version = ++inventoryEpoch.current;
       // A user action opens a fresh settle window; a poll only spends the open one.
       if (!isPoll) {
@@ -1233,29 +1235,37 @@ export function McpServersPanel({
         setTimedOut(new Set());
       }
       try {
-        const rows = await client.mcpServers(undefined, target);
+        const rows = await client.mcpServers(signal, target);
+        if (signal) {
+          if (signal.aborted) return;
+        }
         if (version !== inventoryEpoch.current) return;
         setServers(rows);
+        if (isPoll) {
+          const pending = new Set(rows.filter((row) => mcpServerState(row).isSettling).map((row) => row.name));
+          setTimedOut((previous) => {
+            const remaining = new Set([...previous].filter((name) => pending.has(name)));
+            return remaining.size === previous.size ? previous : remaining;
+          });
+        }
         setInventoryError(null);
       } catch (e) {
+        if (signal) {
+          if (signal.aborted) return;
+        }
         if (version === inventoryEpoch.current) setInventoryError((e as Error).message);
       }
     },
     [client, target],
   );
 
-  useEffect(() => {
-    void load();
-  }, [load]);
+  useAbortableLoad(load);
 
   useEffect(() => {
     const pending = servers?.filter((server) => mcpServerState(server).isSettling) ?? [];
     const names = new Set(pending.map((server) => server.name));
     for (const name of settlingSince.current.keys()) {
       if (!names.has(name)) settlingSince.current.delete(name);
-    }
-    if ([...timedOut].some((name) => !names.has(name))) {
-      setTimedOut((previous) => new Set([...previous].filter((name) => names.has(name))));
     }
     const now = Date.now();
     for (const { name } of pending) {
@@ -1272,7 +1282,7 @@ export function McpServersPanel({
         .map(({ name }) => name);
       if (expired.length) setTimedOut((previous) => new Set([...previous, ...expired]));
     }, Math.max(0, untilDeadline));
-    const pollTimer = window.setTimeout(() => void load(true), MCP_SETTLE_POLL_MS);
+    const pollTimer = window.setTimeout(() => void load(undefined, true), MCP_SETTLE_POLL_MS);
     return () => {
       window.clearTimeout(deadlineTimer);
       window.clearTimeout(pollTimer);
@@ -1283,7 +1293,7 @@ export function McpServersPanel({
   useEffect(() => {
     if (!iconPending) return;
     // The gateway coalesces fetches. Stop even if a stale snapshot still says pending.
-    const timers = [1200, 4000, 8000].map((delay) => window.setTimeout(() => void load(true), delay));
+    const timers = [1200, 4000, 8000].map((delay) => window.setTimeout(() => void load(undefined, true), delay));
     return () => timers.forEach((timer) => window.clearTimeout(timer));
   }, [iconPending, load]);
 
@@ -1449,7 +1459,7 @@ export function McpServersPanel({
       if (writes.dirty || saving) {
         setStatusName(serverName);
         setStatus('saved');
-        setRevealed(serverName);
+        revealRequest.current = serverName;
       }
     } : undefined);
   }

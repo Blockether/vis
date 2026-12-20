@@ -1,3 +1,4 @@
+import { useAbortableLoad } from '../../lib/use-abortable-load';
 import { useSaveStatus } from '@/components/ui/use-save-status';
 import { FormLabel } from '@/components/ui/form-label';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -144,11 +145,7 @@ export function VoicesPanel({
     [client, engine],
   );
 
-  useEffect(() => {
-    const controller = new AbortController();
-    void load(controller.signal);
-    return () => controller.abort();
-  }, [load]);
+  useAbortableLoad(load);
 
   useEffect(() => () => cancelAudition(), [cancelAudition, client, engine]);
 
@@ -961,12 +958,7 @@ export function SpeechEnginesPanel({
   );
 
   const canReadModels = !!capabilities || capabilitiesChecked;
-  useEffect(() => {
-    if (!canReadModels) return;
-    const controller = new AbortController();
-    void loadModels(controller.signal);
-    return () => controller.abort();
-  }, [canReadModels, loadModels]);
+  useAbortableLoad(loadModels, canReadModels);
 
   const movingAsr = downloadingIds(listening);
   const movingTts = downloadingIds(speaking);

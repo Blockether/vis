@@ -4,7 +4,7 @@
  * its view and saves through `draft`, `change` and `submit` actions.
  */
 
-import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, memo, useCallback, useContext, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 
 import { useAppLog } from '../hooks/useAppLog';
 import { runAppAction, SendKeys, type AppActionResult, type AppActionStatus } from '../lib/app-actions';
@@ -100,6 +100,7 @@ export function useAppView(
   sid: string | null,
   viewId: string,
   hub: SessionSubscriptionHub | null,
+  onView?: (view: LiveViewModel) => void,
 ): AppViewState {
   const [view, setView] = useVisitState<LiveViewModel | null>(
     client.base ? JSON.stringify([client.base, sid, viewId, 'acknowledged-view']) : null,
@@ -120,7 +121,8 @@ export function useAppView(
   const commit = useCallback((next: LiveViewModel | null) => {
     viewRef.current = next;
     setView(next);
-  }, [setView]);
+    if (next) onView?.(next);
+  }, [setView, onView]);
 
   // With `isFramesOnly`, the read asks for the frames that the held view missed.
   // Only a whole read brings what no patch carries: the close and the surfaces.
@@ -381,60 +383,11 @@ function AppMark({ icon, state, className }: { icon?: LiveViewModel['icon']; sta
   );
 }
 
-/**
- * The opened app: its title in a band and its nodes in the shared renderer.
- * In the transcript it opens in place of its row (`isInline`); the Artifacts
- * sheet opens it in the session dialog.
- */
-export function AppSurface({
-  client,
-  sid,
-  viewId,
-  fallbackTitle,
-  isInline = false,
-  isPane = false,
-  closeLabel,
-  backLabel,
-  onFullScreen,
-  onView,
-  onClose,
-}: {
-  client: GatewayClient;
-  /** The session of the app, or `null` for a global app, which opens over the whole shell. */
-  sid: string | null;
-  viewId: string;
-  fallbackTitle: string;
-  /** Open in the transcript, where the row was, not in a dialog. */
-  isInline?: boolean;
-  /** Fill the box that holds it: the side panel or the chat area. */
-  isPane?: boolean;
-  /** The name of the way out, when it is not "Close app <title>". */
-  closeLabel?: string;
-  /** Lead the band with a Back control of this name instead of a close at its end. */
-  backLabel?: string;
-  /** Offer a Full screen control that opens the same app in the session dialog. */
-  onFullScreen?: () => void;
-  /** Hear each new picture of the app, for example to learn its surfaces. */
-  onView?: (view: LiveViewModel) => void;
-  onClose: () => void;
-}) {
-  const hub = useContext(SessionEventsContext);
+function useAppActions(view: AppViewState['view'], act: AppViewState['act']) {
   const revealApp = useContext(AppRevealContext);
-  const { view, isMissing, act, isAway, isConnectRefused } = useAppView(client, sid, viewId, hub);
-  useEffect(() => {
-    if (view) onView?.(view);
-  }, [view, onView]);
-  const isFramed = isInline || isPane;
   const buttonKeys = useRef(new Map<string, SendKeys>());
   const [formStatus, setFormStatus] = useState<AppActionStatus>('idle');
   const [fieldErrors, setFieldErrors] = useState<Readonly<Record<string, string>>>({});
-  const [lit, setLit] = useState<string | null>(null);
-  const surface = useRef<HTMLDivElement | null>(null);
-  const memoryKey = JSON.stringify([client.base, sid, viewId]);
-  // A view id is new at each open; the app key names the same app again.
-  const prefsKey = view?.key ? JSON.stringify([client.base, sid, view.key]) : null;
-  const rememberScroll = useReviewScroll(memoryKey, surface, view !== null);
-  const keyQueue = useRef<{ tail: Promise<unknown>; waiting: number }>({ tail: Promise.resolve(), waiting: 0 });
   const isReadOnly = !view || view.is_closed === true || view.is_disconnected === true;
   // A refusal from before the outage is old news when the app takes actions again.
   const [wasReadOnly, setWasReadOnly] = useState(isReadOnly);
@@ -515,6 +468,63 @@ export function AppSurface({
     [act],
   );
 
+  return {
+    formStatus, setFormStatus, fieldErrors, isReadOnly, shortcuts,
+    actions, onChange, onSubmit, onActivate, onSelect, onReorder,
+  };
+}
+
+/**
+ * The opened app: its title in a band and its nodes in the shared renderer.
+ * In the transcript it opens in place of its row (`isInline`); the Artifacts
+ * sheet opens it in the session dialog.
+ */
+export function AppSurface({
+  client,
+  sid,
+  viewId,
+  fallbackTitle,
+  isInline = false,
+  isPane = false,
+  closeLabel,
+  backLabel,
+  onFullScreen,
+  onView,
+  onClose,
+}: {
+  client: GatewayClient;
+  /** The session of the app, or `null` for a global app, which opens over the whole shell. */
+  sid: string | null;
+  viewId: string;
+  fallbackTitle: string;
+  /** Open in the transcript, where the row was, not in a dialog. */
+  isInline?: boolean;
+  /** Fill the box that holds it: the side panel or the chat area. */
+  isPane?: boolean;
+  /** The name of the way out, when it is not "Close app <title>". */
+  closeLabel?: string;
+  /** Lead the band with a Back control of this name instead of a close at its end. */
+  backLabel?: string;
+  /** Offer a Full screen control that opens the same app in the session dialog. */
+  onFullScreen?: () => void;
+  /** Hear each new picture of the app, for example to learn its surfaces. */
+  onView?: (view: LiveViewModel) => void;
+  onClose: () => void;
+}) {
+  const hub = useContext(SessionEventsContext);
+  const { view, isMissing, act, isAway, isConnectRefused } = useAppView(client, sid, viewId, hub, onView);
+  const isFramed = isInline || isPane;
+  const {
+    formStatus, setFormStatus, fieldErrors, isReadOnly, shortcuts,
+    actions, onChange, onSubmit, onActivate, onSelect, onReorder,
+  } = useAppActions(view, act);
+  const [lit, setLit] = useState<string | null>(null);
+  const surface = useRef<HTMLDivElement | null>(null);
+  const memoryKey = JSON.stringify([client.base, sid, viewId]);
+  // A view id is new at each open; the app key names the same app again.
+  const prefsKey = view?.key ? JSON.stringify([client.base, sid, view.key]) : null;
+  const rememberScroll = useReviewScroll(memoryKey, surface, view !== null);
+  const keyQueue = useRef<{ tail: Promise<unknown>; waiting: number }>({ tail: Promise.resolve(), waiting: 0 });
   // One shortcut, pressed by its key or by its legend entry. A node shortcut
   // clicks the node itself, so a disabled or pending node ignores the key exactly
   // as it ignores a click. Owner actions wait in order: a game reads its moves in
@@ -540,7 +550,7 @@ export function AppSurface({
           queue.waiting -= 1;
         });
     },
-    [act, viewId],
+    [act, viewId, setFormStatus],
   );
 
   useEffect(() => {
@@ -569,6 +579,7 @@ export function AppSurface({
     };
   }, []);
 
+  const pressShortcut = useEffectEvent(press);
   useEffect(() => {
     if (shortcuts.length === 0) return;
     function onKey(event: KeyboardEvent) {
@@ -592,11 +603,11 @@ export function AppSurface({
       const shortcut = matchShortcut(shortcuts, event);
       if (!shortcut) return;
       event.preventDefault();
-      press(shortcut);
+      pressShortcut(shortcut);
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [shortcuts, press, isFramed]);
+  }, [shortcuts, isFramed]);
 
   const log = view?.log;
   const appLog = useAppLog(log, surface, isFramed);
@@ -766,6 +777,29 @@ export function AppSurface({
   );
 }
 
+function AppRowButton({ embedded, name, word, open, isOpenable, icon }: {
+  embedded: boolean;
+  name: string;
+  word: string;
+  open: () => void;
+  isOpenable: boolean;
+  icon?: LiveViewModel['icon'];
+}) {
+  return embedded ? (
+    <Button variant="execution" onClick={open} disabled={!isOpenable} aria-label={`Open app ${name}`}>
+      <AppIcon name={icon} className="size-4 shrink-0" />
+      <span className="min-w-0 flex-1 truncate">{name}</span>
+      {word && <span className="shrink-0 type-caption text-footer-muted">{word}</span>}
+    </Button>
+  ) : (
+    <Item onClick={open} disabled={!isOpenable} title={name} aria-label={`Open app ${name}`} className={APP_ROW_FOCUS}>
+      <AppIcon name={icon} className="size-4 shrink-0 text-accent-ink" />
+      <span className="min-w-0 flex-1 truncate face-app type-detail text-muted">{name}</span>
+      {word && <span className="shrink-0 face-app type-caption text-footer-muted">{word}</span>}
+    </Item>
+  );
+}
+
 /**
  * An app in the transcript: one row that names it and opens it in its place.
  * The row reads nothing until it opens; the title comes from the app once it is read.
@@ -823,19 +857,7 @@ export const AppAttachmentRow = memo(function AppAttachmentRow({
   const open = useCallback(() => go('open'), [go]);
   const onView = useCallback((view: LiveViewModel) => setReadInline(appSurfaces(view).inline), [setReadInline]);
   if (!viewId) return null;
-  const row = embedded ? (
-    <Button variant="execution" onClick={open} disabled={!isOpenable} aria-label={`Open app ${name}`}>
-      <AppIcon name={known?.icon} className="size-4 shrink-0" />
-      <span className="min-w-0 flex-1 truncate">{name}</span>
-      {word && <span className="shrink-0 type-caption text-footer-muted">{word}</span>}
-    </Button>
-  ) : (
-    <Item onClick={open} disabled={!isOpenable} title={name} aria-label={`Open app ${name}`} className={APP_ROW_FOCUS}>
-      <AppIcon name={known?.icon} className="size-4 shrink-0 text-accent-ink" />
-      <span className="min-w-0 flex-1 truncate face-app type-detail text-muted">{name}</span>
-      {word && <span className="shrink-0 face-app type-caption text-footer-muted">{word}</span>}
-    </Item>
-  );
+  const row = <AppRowButton {...{ embedded, name, word, open, isOpenable }} icon={known?.icon} />;
   return (
     <div ref={place} className="min-w-0">
       {frame === 'inline' ? (

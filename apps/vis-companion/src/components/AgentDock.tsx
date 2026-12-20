@@ -1,4 +1,5 @@
 import { useId, useState } from 'react';
+import { useClock } from '../lib/clock';
 import { useCommands } from '../lib/commands';
 import type { Subagent, TeamClock } from '../lib/types';
 import { TeamLine, TurnAgents, currentTurn, dockTeams, hasTimeline, longestClock, type TeamProps } from './AgentTeam';
@@ -25,6 +26,8 @@ export function AgentDock({ agents, sid, runningTurnId, leader, clocks, ...team 
   const body = useId();
   const line = useId();
   const teams = dockTeams(agents, sid, runningTurnId);
+  const times = teams.map((team) => clocks?.get(currentTurn(team[0])));
+  const now = useClock(times.length > 1 && times.some((time) => time?.busy_started_at !== undefined));
   // The timeline control and C-x b l: a folded dock opens on the timeline.
   const switchTimeline = () => {
     const isOn = !(open && isTimeline);
@@ -41,8 +44,7 @@ export function AgentDock({ agents, sid, runningTurnId, leader, clocks, ...team 
   // One table for all docked teams, so each child has one row and one key. The leader of the
   // running turn heads it only when that turn started a team.
   const members = teams.flat();
-  // Chosen at each paint: the dock paints again when a clock changes.
-  const clock = longestClock(teams.map((team) => clocks?.get(currentTurn(team[0]))), Date.now());
+  const clock = longestClock(times, now);
   const head = teams.some((team) => currentTurn(team[0]) === runningTurnId) ? leader : undefined;
   const toggle = hasTimeline(members, head) ? (
     <Button variant="team-timeline" aria-label="Timeline" title="Timeline" aria-pressed={open && isTimeline} onClick={switchTimeline}>

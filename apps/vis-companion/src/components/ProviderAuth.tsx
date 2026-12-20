@@ -1,5 +1,6 @@
+import { keyed } from '../lib/keyed';
 import { FormLabel } from '@/components/ui/form-label';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { onRouterRefresh, type GatewayClient } from '../lib/gateway';
 import type {
   AuthFlow,
@@ -197,12 +198,12 @@ export function ProviderLimitMeters({
   if (!shown.length) return null;
   return (
     <ul aria-label={`${provider.label} limits`} className={`space-y-(--layout-control) ${className}`}>
-      {shown.map(({ row, label }, index) => {
+      {keyed(shown, ({ row, label }) => row.id ?? label).map(({ item: { row, label }, key }) => {
         const left = row.presentation?.percent_left;
         const resetAt = row.window?.resets_at;
         const reset = typeof resetAt === 'number' && resetAt > now ? humanMs(resetAt - now) : null;
         return (
-          <li key={row.id ?? `${label}-${index}`} className="min-w-0">
+          <li key={key} className="min-w-0">
             <span className="flex min-w-0 items-baseline gap-(--layout-md)">
               <Text variant="meta" className="min-w-0 flex-1 truncate text-white">
                 {label}
@@ -604,15 +605,21 @@ export function useProviderAuth(
   useEffect(() => {
     clientRef.current = client;
   }, [client]);
-  useEffect(() => {
+  const [activeScope, setActiveScope] = useState(scope);
+  if (activeScope !== scope) {
+    setActiveScope(scope);
     setFlow(null);
     setRedirectUrl('');
-    setApiKey('');
-    return () => {
-      startGeneration.current += 1;
-      stopPolling();
-    };
-  }, [scope, setFlow, stopPolling]);
+    setApiKeyValue('');
+    setFieldValues({});
+  }
+  useLayoutEffect(() => {
+    fieldValuesRef.current = fieldValues;
+  }, [fieldValues]);
+  useEffect(() => () => {
+    startGeneration.current += 1;
+    stopPolling();
+  }, [scope, stopPolling]);
 
   const watchFlow = useCallback(
     (started: AuthFlow) => {
@@ -1049,10 +1056,10 @@ function apiKeyHintLine(instructions: readonly string[] | null | undefined): str
 function InstructionLine({ line }: { line: string }) {
   return (
     <Text variant="description" className="break-words">
-      {line.split(/(https?:\/\/\S+)/).map((part, i) =>
+      {keyed(line.split(/(https?:\/\/\S+)/), (part) => part).map(({ item: part, key }, i) =>
         i % 2 === 1 ? (
           <a
-            key={i}
+            key={key}
             href={part}
             target="_blank"
             rel="noopener noreferrer"

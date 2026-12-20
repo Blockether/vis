@@ -1,7 +1,7 @@
 import type { SessionMatchHit, TranscriptSearchTarget } from '../lib/gateway';
 
 import { searchTerms } from '../lib/search-highlight';
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Alert } from '@/components/ui/alert';
 import { LoadMore } from '@/components/ui/button';
@@ -441,9 +441,11 @@ export function SessionsScreen({
   const [scopePick, setScopePick] = useState<string | null>(
     () => primaryKey ?? (conns[0] ? machineKey(conns[0]) : null),
   );
-  useEffect(() => {
+  const [lastPrimary, setLastPrimary] = useState(primaryKey);
+  if (primaryKey !== lastPrimary) {
+    setLastPrimary(primaryKey);
     if (primaryKey) setScopePick(primaryKey);
-  }, [primaryKey]);
+  }
   const scope = resolveScope(machines, scopePick);
 
   // How far this run has got with the machines on screen. Everything below that has a
@@ -453,18 +455,13 @@ export function SessionsScreen({
   // Keep raw field input separate from the settled search needle; filtering, ranking
   // and network work update only once typing pauses.
   const [searchNeedle, setSearchNeedle] = useState(() => query.trim());
+  const next = query.trim();
+  if (!next && searchNeedle) setSearchNeedle('');
   useEffect(() => {
-    const next = query.trim();
-    if (next === searchNeedle) return;
-    // CLEARING IS NOT A SEARCH. An empty field asks no gateway anything, so the list
-    // comes back on the same frame as the empty box instead of a pause later.
-    if (!next) {
-      setSearchNeedle('');
-      return;
-    }
+    if (!next || next === searchNeedle) return;
     const timer = window.setTimeout(() => setSearchNeedle(next), SEARCH_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
-  }, [query, searchNeedle]);
+  }, [next, searchNeedle]);
   // Every machine's answer to ONE question, filed under the needle it answered — a
   // fleet search is several round trips that land at different times, and the
   // screen has to be able to say which of them are still out. A machine answers
@@ -625,7 +622,7 @@ export function SessionsScreen({
       machinesRef.current.find((machine) => machineKey(machine.conn) === machineKey(conn))
         ?.sessions?.find((session) => session.id === sid) ?? clientFor(conn).cachedSession(sid);
     if (row) noteOpenedRead(conn, row);
-  }, [openSession?.conn.url, openSession?.sid, noteOpenedRead]);
+  }, [openSession?.conn, openSession?.sid, noteOpenedRead]);
 
   // Closing the pane can follow another answer. Use the transcript's latest cached
   // read mark before the list is painted again; do not hide an unseen newer answer.
@@ -994,17 +991,12 @@ export function SessionsScreen({
         `${conn.url}\u0000${conn.label ?? ''}\u0000${conn.id ?? ''}\u0000${(conn.alts ?? []).join(' ')}`,
     )
     .join('|');
-  useEffect(() => {
-    setMachines((current) => hydrateMachines(connsRef.current, current));
-  }, [fleetFacts]);
-
-  // Pairing changes rebuild the fleet; machines that stayed keep their rows.
-  useEffect(() => {
-    setMachines((current) => hydrateMachines(connsRef.current, current));
-    setCreateError((held) =>
-      held && connsRef.current.some((conn) => machineKey(conn) === held.key) ? held : null,
-    );
-  }, [fleetKey]);
+  const [previousFleet, setPreviousFleet] = useState({ fleetFacts, fleetKey });
+  if (previousFleet.fleetFacts !== fleetFacts || previousFleet.fleetKey !== fleetKey) {
+    setPreviousFleet({ fleetFacts, fleetKey });
+    setMachines((current) => hydrateMachines(conns, current));
+    if (createError && !conns.some((conn) => machineKey(conn) === createError.key)) setCreateError(null);
+  }
 
   // Prime the list behind an open transcript once, using cached rows when available.
   const hasRows = machines.some((machine) => machine.sessions !== null);
@@ -1703,7 +1695,10 @@ export function SessionsScreen({
           : answered;
         return { machine, sessions: sessionOrder(rows) };
       }
-      const draftFor = (session: Session) => draftMessages[draftMessageKey(api.base, session.id)];
+      const draftMatches = (session: Session) => {
+        const draft = draftMessages[draftMessageKey(api.base, session.id)];
+        return searchFilter.includes(machine.conn, session) && draftSearchText(draft).includes(needle);
+      };
       // The one thing no gateway can match: the words and file names waiting in THIS
       // device's composer. A loaded row whose unsent draft holds the query joins the
       // answer, in the same recency order.
@@ -1712,8 +1707,7 @@ export function SessionsScreen({
         (session) =>
           !answeredIds.has(session.id) &&
           !api.isSessionDeleted(session.id) &&
-          searchFilter.includes(machine.conn, session) &&
-          draftSearchText(draftFor(session)).includes(needle),
+          draftMatches(session),
       );
       return { machine, sessions: sessionOrder([...answered, ...drafted]) };
     });
@@ -1844,15 +1838,9 @@ export function SessionsScreen({
 
       const ids = await projectSessionIds(api, project.root);
       const gone: string[] = [];
-      let failed = 0;
-      for (const sid of ids) {
-        try {
-          await api.deleteSession(sid);
-          gone.push(sid);
-        } catch {
-          failed += 1;
-        }
-      }
+      const kept: string[] = [];
+      await deleteOtherSessions(api, ids, gone, kept);
+      const failed = kept.length;
       // A partial fan-out is exactly known too: successful ids leave while refusals keep
       // their rows. Only a complete answer removes the project itself from the overview.
       forgetSessions(conn, gone, failed === 0 ? project : undefined);
@@ -2162,6 +2150,7 @@ export function SessionsScreen({
   // a dead-gateway mount loop while allowing degraded multi-machine lists.
   const loadError = fleetError(machines);
   const reportedError = useRef<string | null | undefined>(undefined);
+  const reportOutage = useEffectEvent((error: string | null) => onUnreachable?.(error));
   useEffect(() => {
     if (reportedError.current === undefined && loadError === null) {
       reportedError.current = null;
@@ -2169,8 +2158,8 @@ export function SessionsScreen({
     }
     if (reportedError.current === loadError) return;
     reportedError.current = loadError;
-    onUnreachable?.(loadError);
-  }, [loadError, onUnreachable]);
+    reportOutage(loadError);
+  }, [loadError]);
 
   // THE DESK STANDS THIS LIST IN A SIDEBAR. `App` puts it in a fixed 26rem column beside the
   // transcript — the list is always there, the conversation fills the rest — so what
@@ -2610,6 +2599,7 @@ function MachineSections({
   // One machine holds the project selection at a time; its roots follow the list order.
   const [picks, setPicks] = useState<{ machine: string; roots: string[] } | null>(null);
   const pickAnchor = useRef<string | null>(null);
+  const pickedRoots = new Set(picks?.roots);
   const pickings = new Map(
     sections.map(({ machine, groups }): [string, ProjectPicking] => {
       const key = machineKey(machine.conn);
@@ -2618,7 +2608,7 @@ function MachineSections({
         {
           roots:
             picks?.machine === key
-              ? groups.filter((group) => picks.roots.includes(group.root)).map((group) => group.root)
+              ? groups.filter((group) => pickedRoots.has(group.root)).map((group) => group.root)
               : [],
           groups,
           setRoots: (roots) => setPicks(roots.length > 0 ? { machine: key, roots } : null),
