@@ -7,6 +7,8 @@ pub mod enrollment;
 pub mod invitation;
 pub mod session;
 pub mod sse;
+#[cfg(target_os = "macos")]
+pub mod worker;
 use std::time::{Duration, Instant, SystemTime};
 use vis_crypto::{
     IdentityId,

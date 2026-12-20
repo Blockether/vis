@@ -8,6 +8,8 @@ mod restart;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod session;
 mod sse;
+#[cfg(target_os = "macos")]
+mod worker;
 use super::*;
 use crate::client_proof::credentials::{
     Approved, Credential, Exchange, client, provision, restore_approval,
