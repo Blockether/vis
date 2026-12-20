@@ -72,6 +72,9 @@ static d3_lib lib_open(const char *path) {
 #else
 #include <dirent.h>
 #include <dlfcn.h>
+#ifdef __APPLE__
+#include "llama_pin.h"
+#endif
 
 typedef void *d3_lib;
 typedef void *d3_symbol;
@@ -342,6 +345,10 @@ int d3_load_api(const char *libdir) {
     return 0;
 
 fail:
+#ifdef __APPLE__
+    pin_rejected_llama(llama);
+#else
     lib_close(llama);
+#endif
     return -1;
 }

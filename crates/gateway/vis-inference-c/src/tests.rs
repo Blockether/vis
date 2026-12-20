@@ -865,3 +865,42 @@ fn modern_bert_matches_the_reference_without_external_weights() {
     image.pop();
     assert!(BertClassifier::load(&image).is_err());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn rejected_llama_stays_loaded_across_probes() {
+    use std::{fs, process::Command};
+
+    let dir = std::env::temp_dir().join(format!("rejected-llama-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    // Like GGML, the fixture runs a constructor before the ABI check.
+    fs::write(
+        dir.join("stub.c"),
+        r#"#include <stdio.h>
+        __attribute__((constructor)) static void loaded(void) {
+            FILE *log = fopen(LOG_PATH, "a");
+            if (log) { fputc('x', log); fclose(log); }
+        }"#,
+    )
+    .unwrap();
+    let log = dir.join("loads");
+    assert!(
+        Command::new("cc")
+            .current_dir(&dir)
+            .arg(format!("-DLOG_PATH=\"{}\"", log.display()))
+            .args(["-dynamiclib", "stub.c", "-o", "libllama.dylib"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    for _ in 0..2 {
+        assert!(matches!(d1::generate::probe(&dir), Err(d1::Error::Library)));
+        assert!(matches!(
+            d3::Model::open(&dir, &log),
+            Err(d3::Error::Library)
+        ));
+    }
+    let loads = fs::read(log).unwrap();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(loads, b"x");
+}

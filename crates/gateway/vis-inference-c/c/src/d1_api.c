@@ -72,6 +72,9 @@ static d1_lib lib_open(const char *path) {
 #else
 #include <dirent.h>
 #include <dlfcn.h>
+#ifdef __APPLE__
+#include "llama_pin.h"
+#endif
 
 typedef void *d1_lib;
 typedef void *d1_symbol;
@@ -342,7 +345,11 @@ int d1_load_api(const char *libdir, bool generate) {
     return 0;
 
 fail:
+#ifdef __APPLE__
+    pin_rejected_llama(llama);
+#else
     lib_close(llama);
+#endif
     return -1;
 }
 
