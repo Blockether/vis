@@ -15,6 +15,58 @@ use vis_crypto::{
 };
 use vis_store_sqlite::spaces::{Spaces, membership::Address};
 
+/// Local host assignments only. Resolve by hosted session, never by a message
+/// field or an owner name found in a session database.
+pub(in crate::store) struct Assigned<'a> {
+    pub owner: HumanId,
+    pub members: &'a dyn Members,
+    pub store: &'a vis_store_sqlite::SqliteStore,
+    pub expires_at: u64,
+}
+
+pub(in crate::store) struct Roster(Vec<(SpaceId, String)>);
+
+impl Roster {
+    pub(in crate::store) fn load(host: &Genesis, spaces: &Spaces) -> Result<Self> {
+        Ok(Self(spaces.local_sessions(&identity(host.id()), host)?))
+    }
+
+    pub(in crate::store) fn resolve<'a, 'host: 'a>(
+        &'a self,
+        host: &Genesis,
+        spaces: &Spaces,
+        assigned: impl Fn(&str) -> Option<Assigned<'host>>,
+    ) -> Result<Vec<Ownership<'a>>> {
+        self.0
+            .iter()
+            .map(|(space, id)| {
+                let session = host.session(id).map_err(|_| denied())?;
+                let assigned = assigned(id).ok_or_else(denied)?;
+                let generation = |actor| -> Result<NonZeroU64> {
+                    let member = spaces.membership(space, &actor)?.ok_or_else(denied)?;
+                    if member.role() == vis_store_sqlite::spaces::membership::Role::Guest {
+                        return Err(denied());
+                    }
+                    NonZeroU64::new(member.generation().cast_unsigned()).ok_or_else(denied)
+                };
+                Ok(Ownership {
+                    space,
+                    session,
+                    owner: assigned.owner,
+                    store: assigned.store,
+                    members: assigned.members,
+                    expires_at: assigned.expires_at,
+                    membership: generation(Address::person(assigned.owner))?,
+                    incarnation: generation(Address::verified(
+                        Participant::Session(session),
+                        host,
+                    )?)?,
+                })
+            })
+            .collect()
+    }
+}
+
 /// The host pins both generations when it verifies the assignment. Reassignment
 /// requires removing and re-admitting the session, not editing its owner in place.
 pub(in crate::store) struct Ownership<'a> {
@@ -130,12 +182,12 @@ impl Drop for Reset<'_> {
 
 impl Archive {
     /// Authenticate first. Keep the client gate through roster checks and delivery.
-    pub(in crate::store) fn dispatch<'p, T>(
+    pub(in crate::store) fn dispatch<'p, 'a, T>(
         &mut self,
         client: Client<'_, impl Approved>,
         host: &Genesis,
         spaces: &mut Spaces,
-        owners: &[Ownership<'_>],
+        assigned: impl Fn(&str) -> Option<Assigned<'a>>,
         load_policy: impl FnOnce() -> Result<&'p Policy>,
         operation: impl FnOnce(Attachments<'_>, &Interactive<'_>) -> Result<T>,
     ) -> Result<T> {
@@ -145,7 +197,9 @@ impl Archive {
         client
             .authority
             .interactive(client.credential, client.target, client.parties, |proof| {
-                self.with_sessions(host, spaces, owners, load_policy, |attachments| {
+                let roster = Roster::load(host, spaces)?;
+                let owners = roster.resolve(host, spaces, assigned)?;
+                self.with_sessions(host, spaces, &owners, load_policy, |attachments| {
                     operation(attachments, proof)
                 })
             })

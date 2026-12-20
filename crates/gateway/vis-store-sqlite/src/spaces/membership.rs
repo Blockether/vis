@@ -66,6 +66,12 @@ impl Address {
         Self(key)
     }
 
+    fn session_prefix(host: &Genesis) -> Vec<u8> {
+        let mut prefix = vec![1];
+        prefix.extend_from_slice(host.id().as_bytes());
+        prefix
+    }
+
     pub fn verified(participant: Participant<'_>, principal: &Genesis) -> Result<Self> {
         match participant {
             Participant::Person(person) if person.id() == principal.id() => {
@@ -74,8 +80,7 @@ impl Address {
             Participant::Person(_) => Err(denied()),
             Participant::Session(session) => {
                 let local = session.local_id(principal).map_err(|_| denied())?;
-                let mut key = vec![1];
-                key.extend_from_slice(principal.id().as_bytes());
+                let mut key = Self::session_prefix(principal);
                 key.extend_from_slice(local.as_bytes());
                 Ok(Self(key))
             }
@@ -200,6 +205,28 @@ impl Spaces {
         lookup(&self.db, &self.gateway, space, actor)
     }
 
+    /// Host inventory only. Revalidate under the write lock before use.
+    pub fn local_sessions(&self, gateway: &str, host: &Genesis) -> Result<Vec<(SpaceId, String)>> {
+        if gateway != self.gateway || host.kind() != vis_crypto::genesis::Kind::Gateway {
+            return Err(denied());
+        }
+        let prefix = Address::session_prefix(host);
+        let mut query = self.db.prepare(
+            "SELECT m.space, substr(m.participant,length(?2)+1)
+             FROM space_member m JOIN space s ON s.id=m.space
+             WHERE s.gateway=?1 AND m.role IN ('owner','admin','member')
+             AND substr(m.participant,1,length(?2))=?2 ORDER BY m.space,m.participant",
+        )?;
+        let mut rows = query.query(params![gateway, prefix])?;
+        let mut sessions = Vec::new();
+        while let Some(row) = rows.next()? {
+            let id = String::from_utf8(row.get(1)?).map_err(|_| denied())?;
+            host.session(&id).map_err(|_| denied())?;
+            sessions.push((SpaceId::from_bytes(row.get(0)?), id));
+        }
+        Ok(sessions)
+    }
+
     /// Reconciliation permanently retires absent assignments. Require every active
     /// non-guest session hosted here, across all spaces, under the same write lock.
     /// Never reenter this store or wait for network I/O inside the operation.
@@ -216,8 +243,7 @@ impl Spaces {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let mut prefix = vec![1];
-        prefix.extend_from_slice(host.id().as_bytes());
+        let prefix = Address::session_prefix(host);
         let mut sessions = std::collections::BTreeSet::new();
         for member in selected {
             if member.actor.is_session()

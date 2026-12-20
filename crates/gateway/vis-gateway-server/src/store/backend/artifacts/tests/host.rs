@@ -1,5 +1,5 @@
 use super::super::{
-    host::{Ownership, Policy, identity as key},
+    host::{Assigned, Ownership, Policy, Roster, identity as key},
     message::Session,
 };
 use super::*;
@@ -122,28 +122,25 @@ fn check_clients(
         change(&mut spaces, Change::Join(&sender, Role::Member));
         change(&mut spaces, Change::Join(&target, Role::Member));
         let n = |value| NonZeroU64::new(value).unwrap();
-        let mut rows = [
-            Ownership {
-                space: &space,
-                owner,
+        let assigned = |id: &str| {
+            Some(Assigned {
+                owner: if id == from {
+                    owner
+                } else if id == to {
+                    reader
+                } else {
+                    return None;
+                },
                 members: &pins,
                 store: &store,
-                session: sending,
-                membership: n(1),
-                incarnation: n(3),
                 expires_at: u64::MAX,
-            },
-            Ownership {
-                space: &space,
-                owner: reader,
-                members: &pins,
-                store: &store,
-                session: receiving,
-                membership: n(2),
-                incarnation: n(4),
-                expires_at: u64::MAX,
-            },
-        ];
+            })
+        };
+        let roster = Roster::load(&host, &spaces).unwrap();
+        assert!(roster.resolve(&host, &spaces, |_| None).is_err());
+        let mut rows = roster.resolve(&host, &spaces, assigned).unwrap();
+        rows.sort_by_key(|row| row.incarnation);
+        assert_eq!(rows.len(), 2);
         let access = |subject, membership, allowed| Access {
             actor: Actor::User {
                 audience: &gateway,
@@ -194,7 +191,7 @@ fn check_clients(
                 clients.client(client),
                 &host,
                 spaces,
-                &rows,
+                assigned,
                 || Ok(policy),
                 |db, proof| {
                     db.attach(
@@ -247,7 +244,7 @@ fn check_clients(
                 clients.client(client),
                 &host,
                 &mut spaces,
-                &rows,
+                assigned,
                 || Ok(policy),
                 |db, proof| {
                     db.read_attachment(
@@ -307,6 +304,8 @@ fn check_clients(
         reject(&mut db, &mut spaces, &rows);
         change(&mut spaces, Change::Join(&target, Role::Member));
         reject(&mut db, &mut spaces, &rows);
+        // Dispatch resolves the new incarnation, but cannot renew the old decision.
+        assert!(send(&mut db, &mut spaces, &policy, 0).is_err());
         rows[1].incarnation = n(6);
         change(&mut spaces, Change::SetRole(&person, Role::Guest));
         rows[1].membership = n(7);
@@ -365,7 +364,7 @@ fn one_hosted_session_has_one_owner_across_spaces() {
             expires_at: u64::MAX,
         };
         let policy = Policy::default();
-        let mut rows = [assignment(&first, alice, 1), assignment(&second, bob, 1)];
+        let rows = [assignment(&first, alice, 1), assignment(&second, bob, 1)];
         assert!(
             db.with_sessions(
                 &host,
@@ -376,7 +375,22 @@ fn one_hosted_session_has_one_owner_across_spaces() {
             )
             .is_err()
         );
-        rows[1] = assignment(&second, alice, 3);
+        let roster = Roster::load(&host, &spaces).unwrap();
+        let rows = roster
+            .resolve(&host, &spaces, |id| {
+                (id == shared).then_some(Assigned {
+                    owner: alice,
+                    members: &pins,
+                    store: &store,
+                    expires_at: u64::MAX,
+                })
+            })
+            .unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(
+            rows.iter()
+                .any(|row| row.space == &second && row.membership.get() == 3)
+        );
         db.with_sessions(&host, &mut spaces, &rows, || Ok(&policy), |_| Ok(()))
             .unwrap();
         // Missing the second space must not retire its live assignment.
