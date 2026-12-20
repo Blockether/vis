@@ -122,6 +122,12 @@ const char *tstt_info(const tstt_model *m); /* human readable summary */
  * encoder frames. Any pointer may be NULL. */
 void tstt_session_bytes(const tstt_model *m, size_t *arena, size_t *pos_cache, int *pos_cache_frames);
 
+/* Read ranges on the original 16 kHz mono sample clock. Close each successful open. */
+typedef struct tstt_wav tstt_wav;
+tstt_wav *tstt_wav_open(const char *path, int *n_samples);
+int tstt_wav_read(tstt_wav *wav, int start, int count, float *out);
+void tstt_wav_close(tstt_wav *wav);
+
 /* WAV helper: reads 16 kHz PCM16 / float32 WAV (mono, or stereo averaged). Caller frees *samples.
  * Returns 0 on success, -1 on error. */
 int tstt_read_wav(const char *path, float **samples, int *n_samples);

@@ -4,6 +4,8 @@
 //! for partial text, and the final text of an utterance decodes it again with full context.
 
 mod boundary;
+mod recording;
+pub(crate) use recording::Recording;
 
 use std::{borrow::Cow, path::Path};
 
@@ -100,7 +102,7 @@ impl Model {
 
     pub(crate) fn batch(
         &mut self,
-        pcm: &[f32],
+        pcm: Recording<'_>,
         windows: &[std::ops::Range<usize>],
         context: Final<'_>,
         hint: Option<&str>,
@@ -627,7 +629,7 @@ fn decode_part(
 
 /// Decodes whole windows split at pauses, reporting percent done.
 fn decode(
-    pcm: &[f32],
+    mut pcm: Recording<'_>,
     windows: &[std::ops::Range<usize>],
     context: Final<'_>,
     mut transcribe: impl FnMut(&[f32]) -> Result<String, vis_inference_c::Error>,
@@ -636,30 +638,31 @@ fn decode(
 ) -> Result<Value, String> {
     let mut spans = Vec::new();
     for window in windows {
-        let parts = vis_inference_c::split(
-            pcm.get(window.clone()).ok_or("Invalid speech window")?,
-            f32::from(WINDOW_S),
-        )
-        .map_err(failed)?;
+        let parts = pcm.split(window.clone())?;
         let split = parts.len() > 1;
         for part in parts {
-            let boundary = (part.start != 0).then_some((window, part.start));
-            spans.push((
-                window.start.saturating_add(part.start)..window.start.saturating_add(part.end),
-                split,
-                boundary,
-            ));
+            let boundary = (part.start != window.start).then_some(window);
+            spans.push((part, split, boundary));
         }
     }
     let mut chunks: Vec<(_, _, String)> = Vec::with_capacity(spans.len());
     for (index, (span, split, boundary)) in spans.iter().enumerate() {
-        let part = &pcm[span.clone()];
+        let part = pcm.read(span.clone())?;
         let mut text = decode_part(part, *split, context, &mut transcribe, &mut stream)?;
-        if let Some((window, cut)) = boundary
+        if let Some(window) = boundary
             && let Some((_, _, left)) = chunks.last_mut()
-            && let Some(audio) = pcm.get((*window).clone())
         {
-            boundary::repair(audio, *cut, left, &mut text, context, &mut transcribe);
+            let start = span.start.saturating_sub(3000 * MS).max(window.start);
+            let end = (span.start + 3000 * MS).min(window.end);
+            let audio = pcm.read(start..end)?;
+            boundary::repair(
+                audio,
+                span.start - start,
+                left,
+                &mut text,
+                context,
+                &mut transcribe,
+            );
         }
         chunks.push((seconds(span.start, RATE), seconds(span.end, RATE), text));
         let done = index
@@ -706,7 +709,7 @@ impl Stream {
     pub(crate) fn finish(mut self, context: Final<'_>) -> Result<Value, String> {
         self.pcm.extend(self.resampler.flush());
         decode(
-            &self.pcm,
+            Recording::Pcm(&self.pcm),
             std::slice::from_ref(&(0..self.pcm.len())),
             context,
             |part| recognize(&self.model, part),
@@ -882,7 +885,7 @@ mod tests {
         {
             let mut calls = 0;
             let row = decode(
-                &vec![value; samples],
+                Recording::Pcm(&vec![value; samples]),
                 std::slice::from_ref(&(0..samples)),
                 context(),
                 |_| {
@@ -902,7 +905,7 @@ mod tests {
     fn blank_voiced_window_keeps_stream_words() {
         let pcm = vec![0.1; 4460 * MS];
         let row = decode(
-            &pcm,
+            Recording::Pcm(&pcm),
             std::slice::from_ref(&(0..pcm.len())),
             Final {
                 speech: &|_| crate::regions::Regions::from_scores(&[1.; 415]),
@@ -924,7 +927,7 @@ mod tests {
         let pcm = vec![0.1; 2 * RATE as usize];
         let mut lengths = Vec::new();
         let row = decode(
-            &pcm,
+            Recording::Pcm(&pcm),
             std::slice::from_ref(&(0..pcm.len())),
             context(),
             |part| {
@@ -953,7 +956,7 @@ mod tests {
         pcm[9 * 16_000..11 * 16_000].fill(0.0);
         let mut lengths = Vec::new();
         let row = decode(
-            &pcm,
+            Recording::Pcm(&pcm),
             std::slice::from_ref(&(0..pcm.len())),
             context(),
             |part| {
@@ -990,7 +993,7 @@ mod tests {
         ]
         .into_iter();
         let row = decode(
-            &pcm,
+            Recording::Pcm(&pcm),
             std::slice::from_ref(&(0..pcm.len())),
             Final {
                 speech: &|part| {
@@ -1058,7 +1061,7 @@ mod tests {
             ]
             .into_iter();
             let row = decode(
-                &pcm,
+                Recording::Pcm(&pcm),
                 windows,
                 Final {
                     speech: &|part| {
@@ -1085,7 +1088,7 @@ mod tests {
         let mut replies = ["Tak.", "Tak, dalej."].into_iter();
         let pcm = vec![0.0; 24 * 16_000];
         let row = decode(
-            &pcm,
+            Recording::Pcm(&pcm),
             std::slice::from_ref(&(0..pcm.len())),
             context(),
             |_| Ok(replies.next().unwrap().to_owned()),
@@ -1464,7 +1467,7 @@ mod tests {
         let live = stream.finish(context()).unwrap();
         let file = model
             .batch(
-                &pcm,
+                Recording::Pcm(&pcm),
                 std::slice::from_ref(&(0..pcm.len())),
                 context(),
                 None,

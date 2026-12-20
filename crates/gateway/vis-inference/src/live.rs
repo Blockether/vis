@@ -216,7 +216,7 @@ impl Transcriber {
 
     pub(crate) fn batch(
         &self,
-        pcm: &[f32],
+        pcm: asr::Recording<'_>,
         windows: &[std::ops::Range<usize>],
         context: asr::Final<'_>,
         hint: Option<&str>,

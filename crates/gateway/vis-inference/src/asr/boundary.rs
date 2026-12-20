@@ -1,8 +1,8 @@
 //! Repair a cut inside speech without adding a segment to the transcript clock.
-use super::{Final, MS};
+use super::Final;
 
 pub(super) fn repair(
-    pcm: &[f32],
+    audio: &[f32],
     cut: usize,
     left: &mut String,
     right: &mut String,
@@ -12,10 +12,7 @@ pub(super) fn repair(
     if left.split_whitespace().count() < 2 || right.split_whitespace().count() < 2 {
         return;
     }
-    let start = cut.saturating_sub(3000 * MS);
-    let end = cut.saturating_add(3000 * MS).min(pcm.len());
-    if let Some(audio) = pcm.get(start..end)
-        && (context.speech)(audio).active_at(cut.saturating_sub(start))
+    if (context.speech)(audio).active_at(cut)
         && let Ok(bridge) = transcribe(audio)
         && let Some((a, b)) = merge(left, right, &bridge)
     {

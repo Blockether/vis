@@ -96,13 +96,13 @@ fn transcribe(dir: &Path, inputs: &[&Path], mut emit: impl FnMut(Value)) -> Resu
             }));
         };
         progress(0);
-        let pcm = vis_inference_c::read_wav(path)
+        let wav = vis_inference_c::Wav::open(path)
             .map_err(|_| failure("invalid_wav", "Expected a 16 kHz PCM16 or float32 WAV"))?;
-        if pcm.is_empty() {
+        if wav.sample_count() == 0 {
             return Err(failure("invalid_wav", "The WAV contains no samples"));
         }
         let row = transcriber
-            .transcribe(&pcm, &mut progress)
+            .transcribe_wav(wav, &mut progress)
             .map_err(|_| failure("transcription_failed", "Could not transcribe the recording"))?;
         append_segments(&mut segments, index, &row)
             .map_err(|message| failure("invalid_transcript", message))?;

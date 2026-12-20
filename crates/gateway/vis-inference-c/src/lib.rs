@@ -86,7 +86,9 @@ unsafe extern "C" {
         cap: usize,
     ) -> c_int;
     fn tstt_stream_free(stream: *mut RawStream);
-    fn tstt_read_wav(path: *const c_char, samples: *mut *mut f32, n: *mut c_int) -> c_int;
+    fn tstt_wav_open(path: *const c_char, len: *mut c_int) -> *mut c_void;
+    fn tstt_wav_read(wav: *mut c_void, start: c_int, count: c_int, out: *mut f32) -> c_int;
+    fn tstt_wav_close(wav: *mut c_void);
     fn tstt_tts(
         model: *mut RawModel,
         text: *const c_char,
@@ -98,7 +100,6 @@ unsafe extern "C" {
         pcm: *mut *mut f32,
     ) -> c_int;
     fn tstt_pcm_free(pcm: *mut f32);
-    fn free(ptr: *mut c_void);
 }
 
 /// Sample rate of [`Model::speak`] output.
@@ -182,23 +183,67 @@ pub fn split(samples: &[f32], max_chunk_s: f32) -> Result<Vec<Range<usize>>, Err
         .collect())
 }
 
-/// Reads a 16 kHz WAV file (16-bit PCM or float32, mono or stereo) as mono samples.
-pub fn read_wav(path: &Path) -> Result<Vec<f32>, Error> {
-    let shown = path.display().to_string();
-    let c = CString::new(path.as_os_str().to_string_lossy().as_bytes())
-        .map_err(|_| Error::Load(shown.clone()))?;
-    let mut ptr = std::ptr::null_mut();
-    let mut n: c_int = 0;
-    // SAFETY: c is a valid path; on success the engine returns a malloc'd buffer of n floats.
-    if unsafe { tstt_read_wav(c.as_ptr(), &raw mut ptr, &raw mut n) } != 0 || ptr.is_null() {
-        return Err(Error::Load(shown));
+/// A seekable 16 kHz PCM16 or float32 WAV. Stereo frames are averaged to mono.
+#[derive(Debug)]
+pub struct Wav {
+    handle: NonNull<c_void>,
+    samples: usize,
+    buffer: Vec<f32>,
+}
+
+impl Wav {
+    pub fn open(path: &Path) -> Result<Self, Error> {
+        let failed = || Error::Load(path.display().to_string());
+        let path =
+            CString::new(path.as_os_str().to_string_lossy().as_bytes()).map_err(|_| failed())?;
+        let mut len = 0;
+        // SAFETY: path is NUL-terminated and len is writable. Open returns a nonnegative frame count.
+        let handle = NonNull::new(unsafe { tstt_wav_open(path.as_ptr(), &raw mut len) })
+            .ok_or_else(failed)?;
+        Ok(Self {
+            handle,
+            samples: len as usize,
+            buffer: Vec::new(),
+        })
     }
-    let len = usize::try_from(n).unwrap_or(0);
-    // SAFETY: ptr holds len floats; copied before the buffer is freed once.
-    let samples = unsafe { std::slice::from_raw_parts(ptr, len) }.to_vec();
-    // SAFETY: ptr came from malloc in tstt_read_wav.
-    unsafe { free(ptr.cast()) };
-    Ok(samples)
+
+    pub fn sample_count(&self) -> usize {
+        self.samples
+    }
+
+    /// The next read reuses the same buffer.
+    pub fn read(&mut self, range: Range<usize>) -> Result<&[f32], Error> {
+        if range.start > range.end || range.end > self.samples {
+            return Err(Error::Audio("invalid WAV range"));
+        }
+        self.buffer.resize(range.len(), 0.);
+        // SAFETY: open bounded the sample count to INT_MAX. The exclusive handle writes range.len() floats.
+        let status = unsafe {
+            tstt_wav_read(
+                self.handle.as_ptr(),
+                range.start as c_int,
+                range.len() as c_int,
+                self.buffer.as_mut_ptr(),
+            )
+        };
+        if status != 0 {
+            return Err(Error::Audio("cannot read WAV samples"));
+        }
+        Ok(&self.buffer)
+    }
+}
+
+impl Drop for Wav {
+    fn drop(&mut self) {
+        // SAFETY: this object owns the handle returned by tstt_wav_open.
+        unsafe { tstt_wav_close(self.handle.as_ptr()) };
+    }
+}
+
+pub fn read_wav(path: &Path) -> Result<Vec<f32>, Error> {
+    let mut wav = Wav::open(path)?;
+    wav.read(0..wav.sample_count())?;
+    Ok(std::mem::take(&mut wav.buffer))
 }
 
 /// One loaded speech model. Clones share the mapped weights.

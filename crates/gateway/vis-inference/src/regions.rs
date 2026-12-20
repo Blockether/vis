@@ -1,4 +1,5 @@
 //! File speech intervals on the original 16 kHz clock. Live already has an endpoint.
+use crate::asr::Recording;
 use std::ops::Range;
 use vis_inference_c::{VAD_HOP, VAD_WINDOW};
 
@@ -14,46 +15,77 @@ pub(crate) struct Regions {
 
 impl Regions {
     pub(crate) fn detect(model: &vis_inference_c::Vad, pcm: &[f32]) -> Result<Self, String> {
-        if pcm.len() > vis_inference_c::MAX_SAMPLES {
-            return Err("Audio is longer than one hour".into());
-        }
-        // Raise very quiet recordings only for detection. ASR always gets the original PCM.
-        let peak = pcm.iter().fold(0.0_f32, |v, x| v.max(x.abs()));
-        let mut stream = model.stream().map_err(|e| e.to_string())?;
-        let mut scores = Vec::new();
-        if peak > 0. && peak < 0.1 {
-            for block in pcm.chunks(1000 * MS) {
-                let raised = block.iter().map(|x| (x / peak) * 0.1).collect::<Vec<_>>();
-                scores.extend(stream.feed(&raised).map_err(|e| e.to_string())?);
-            }
-        } else {
-            scores = stream.feed(pcm).map_err(|e| e.to_string())?;
-        }
-        Ok(Self::from_scores(&scores))
+        Self::scan(model, &mut Recording::Pcm(pcm), |_| {})
     }
 
+    pub(crate) fn scan(
+        model: &vis_inference_c::Vad,
+        pcm: &mut Recording<'_>,
+        mut progress: impl FnMut(u32),
+    ) -> Result<Self, String> {
+        let len = pcm.len();
+        let file = matches!(pcm, Recording::Wav(_));
+        if !file && len > vis_inference_c::MAX_SAMPLES {
+            return Err("Audio is longer than one hour".into());
+        }
+        // Quiet files need one gain across all blocks. The decoder always sees the original audio.
+        const BLOCK: usize = 20_000 * MS;
+        let mut peak = 0.0_f32;
+        for start in (0..len).step_by(BLOCK) {
+            let block = pcm.read(start..(start + BLOCK).min(len))?;
+            peak = block.iter().fold(peak, |v, x| v.max(x.abs()));
+            if peak >= 0.1 {
+                break;
+            }
+        }
+        let mut stream = model.stream().map_err(|e| e.to_string())?;
+        let mut regions = Self::default();
+        let mut scores = Vec::new();
+        let mut offset = 0;
+        for start in (0..len).step_by(BLOCK) {
+            let end = (start + BLOCK).min(len);
+            let block = pcm.read(start..end)?;
+            if peak > 0. && peak < 0.1 {
+                let raised = block.iter().map(|x| (x / peak) * 0.1).collect::<Vec<_>>();
+                scores.extend(stream.feed(&raised).map_err(|e| e.to_string())?);
+            } else {
+                scores.extend(stream.feed(block).map_err(|e| e.to_string())?);
+            }
+            regions.append_votes(&scores, offset, !file);
+            // A vote spans five frames. Carry the last four across reads.
+            let consumed = scores.len().saturating_sub(4);
+            offset += consumed * VAD_HOP;
+            scores.drain(..consumed);
+            if file {
+                progress((end as u64 * 20 / len as u64) as u32);
+            }
+        }
+        Ok(regions)
+    }
+
+    #[cfg(test)]
     pub(crate) fn from_scores(scores: &[f32]) -> Self {
+        let mut regions = Self::default();
+        regions.append_votes(scores, 0, true);
+        regions
+    }
+
+    fn append_votes(&mut self, scores: &[f32], offset: usize, keep_activity: bool) {
         // Keep short replies. Three positive frames in 50 ms reject isolated spikes.
-        let mut spans = Vec::new();
-        let mut voiced = 0_usize;
-        let mut active = Vec::with_capacity(scores.len());
         for (i, frame) in scores.windows(5).enumerate() {
             let speech = frame.iter().filter(|&&p| p >= 0.35).count() >= 3;
-            active.push(speech);
+            if keep_activity {
+                self.active.push(speech);
+            }
             if speech {
-                voiced = voiced.saturating_add(VAD_HOP);
-                let start = i.saturating_mul(VAD_HOP);
+                self.voiced = self.voiced.saturating_add(VAD_HOP);
+                let start = offset + i * VAD_HOP;
                 extend(
-                    &mut spans,
+                    &mut self.spans,
                     start..start.saturating_add(4 * VAD_HOP + VAD_WINDOW),
                     300 * MS,
                 );
             }
-        }
-        Self {
-            spans,
-            voiced,
-            active,
         }
     }
 
@@ -159,7 +191,7 @@ mod tests {
             let mut model = crate::asr::Model::open(std::path::Path::new(&asr)).unwrap();
             let row = model
                 .batch(
-                    &pcm,
+                    crate::asr::Recording::Pcm(&pcm),
                     &windows,
                     crate::asr::Final {
                         lexicon: &crate::lexicon::Lexicon::default(),

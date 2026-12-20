@@ -82,7 +82,7 @@ impl Worker {
     ) -> Result<Value, String> {
         let hint = session.and_then(|s| self.asr.languages.hint(s));
         self.asr.transcribe_with(
-            pcm,
+            crate::asr::Recording::Pcm(pcm),
             preserve_audio,
             &self.lexicon,
             hint.as_deref(),

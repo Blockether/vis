@@ -129,19 +129,46 @@ impl Transcriber {
 
     /// Decode mono 16 kHz samples. Progress is a percentage and segment times are in seconds.
     pub fn transcribe(&self, pcm: &[f32], mut progress: impl FnMut(u32)) -> Result<Value, String> {
-        self.transcribe_with(pcm, false, &Lexicon::default(), None, &mut progress)
+        self.transcribe_with(
+            asr::Recording::Pcm(pcm),
+            false,
+            &Lexicon::default(),
+            None,
+            &mut progress,
+        )
+    }
+
+    /// Read only the WAV ranges needed for detection, decoding and boundary repair.
+    pub fn transcribe_wav(
+        &self,
+        wav: vis_inference_c::Wav,
+        mut progress: impl FnMut(u32),
+    ) -> Result<Value, String> {
+        self.transcribe_with(
+            asr::Recording::Wav(wav),
+            false,
+            &Lexicon::default(),
+            None,
+            &mut progress,
+        )
     }
 
     pub(crate) fn transcribe_with(
         &self,
-        pcm: &[f32],
+        mut pcm: asr::Recording<'_>,
         preserve_audio: bool,
         lexicon: &Lexicon,
         hint: Option<&str>,
         progress: &mut impl FnMut(u32),
     ) -> Result<Value, String> {
         let detector = self.vad_model()?;
-        let regions = Regions::detect(&detector.0.model, pcm)?;
+        let mut detected = 0;
+        let regions = Regions::scan(&detector.0.model, &mut pcm, |percent| {
+            if percent > detected {
+                detected = percent;
+                progress(percent);
+            }
+        })?;
         let windows = regions.windows(pcm.len(), preserve_audio);
         let mut row = self.batch(
             pcm,
@@ -151,7 +178,7 @@ impl Transcriber {
                 speech: &|part| Regions::detect(&detector.0.model, part).unwrap_or_default(),
             },
             hint,
-            progress,
+            &mut |percent| progress(detected + (100 - detected) * percent / 100),
         )?;
         row.as_object_mut()
             .ok_or("Invalid transcript")?
