@@ -151,18 +151,16 @@ impl NativeInference {
             }
             let samples: Vec<_> = pcm.into_iter().map(|n| f32::from(n) / 32768.).collect();
             let mut row = worker.transcribe_pcm(&samples, true, Some(&session), &mut |_| {})?;
-            if let Some(preview) = preview {
-                let text = &row.text;
-                if let Some(recovered) =
-                    asr::recover_short_final(&preview, text, &samples, |audio| {
-                        let alternative = worker
+            if let Some(preview) = preview
+                && let Some(recovered) =
+                    asr::recover_short_final(&preview, &row.text, &samples, |audio| {
+                        worker
                             .transcribe_pcm(audio, true, Some(&session), &mut |_| {})
-                            .ok()?;
-                        Some(alternative.text)
+                            .ok()
                     })
-                {
-                    row.text = recovered;
-                }
+            {
+                row.text = recovered.text;
+                row.words = recovered.words;
             }
             worker.asr.languages.observe(&session, &row.text);
             Ok(row.into_gateway())

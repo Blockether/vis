@@ -5,11 +5,14 @@
 
 mod boundary;
 mod recording;
+mod timing;
 pub(crate) use recording::Recording;
 
 use std::{borrow::Cow, path::Path};
 
-use crate::AsrResult;
+use crate::{AsrResult, TimedWord};
+
+type DecodeResult = Result<AsrResult, vis_inference_c::Error>;
 
 pub(crate) const ENGINE: &str = "gigaam-local";
 pub(crate) const ASSET: &str = "gigaam-multilingual-v2-q8";
@@ -115,34 +118,36 @@ impl Model {
             windows,
             context,
             |part| {
-                let primary = recognize(&self.0, part)?.text;
+                let primary = recognize(&self.0, part)?;
                 if std::mem::take(&mut opening)
                     && let Some(language) = hint
                     && part.len() <= 6000 * MS
                     && onset_ms(part) >= RETRY_CHUNK_MS as usize
-                    && crate::live_language::confident(&primary).is_none_or(|lang| lang == language)
+                    && crate::live_language::confident(&primary.text)
+                        .is_none_or(|lang| lang == language)
                     && let Ok(candidate) =
                         aligned_stream(&self.0, part, language, RETRY_CHUNK_MS as usize / 2)
-                    && crate::live_language::confident(&candidate).as_deref() == Some(language)
-                    && (prefer_aligned_reading(&primary, &candidate, true)
-                        || confirmed_extension(&primary, &candidate, || {
+                    && crate::live_language::confident(&candidate.text).as_deref() == Some(language)
+                    && (prefer_aligned_reading(&primary.text, &candidate.text, true)
+                        || confirmed_extension(&primary.text, &candidate.text, || {
                             aligned_stream(&self.0, part, language, RETRY_CHUNK_MS as usize * 3 / 4)
                                 .ok()
+                                .map(|r| r.text)
                         }))
                 {
                     return Ok(candidate);
                 }
                 if let Some(language) = hint
                     && part.len() <= 6000 * MS
-                    && retry_language(&primary, language)
+                    && retry_language(&primary.text, language)
                 {
                     self.0.set_language(Some(language))?;
-                    let candidate = self.0.transcribe(part, None);
+                    let candidate = recognize(&self.0, part);
                     self.0.set_language(None)?;
-                    if let Ok(text) = candidate
-                        && prefer_reading(&primary, &text, language)
+                    if let Ok(reading) = candidate
+                        && prefer_reading(&primary.text, &reading.text, language)
                     {
-                        return Ok(text);
+                        return Ok(reading);
                     }
                 }
                 Ok(primary)
@@ -152,8 +157,8 @@ impl Model {
                 if let Some(language) = hint
                     && part.len() <= 6000 * MS
                     && let Ok(candidate) = aligned_stream(&self.0, part, language, 80)
-                    && crate::live_language::confident(&candidate).as_deref() == Some(language)
-                    && prefer_aligned_reading(&auto, &candidate, false)
+                    && crate::live_language::confident(&candidate.text).as_deref() == Some(language)
+                    && prefer_aligned_reading(&auto.text, &candidate.text, false)
                 {
                     return Ok(candidate);
                 }
@@ -179,7 +184,7 @@ fn aligned_stream(
     part: &[f32],
     language: &str,
     offset: usize,
-) -> Result<String, vis_inference_c::Error> {
+) -> DecodeResult {
     let chunk = RETRY_CHUNK_MS as usize;
     let padding = (offset + chunk - onset_ms(part) % chunk) % chunk;
     let mut aligned = vec![0.; padding * MS];
@@ -187,7 +192,7 @@ fn aligned_stream(
     model.set_language(Some(language))?;
     let result = stream_reading(model, &aligned);
     model.set_language(None)?;
-    result
+    result.map(|reading| timing::unpad(reading, padding * MS, part.len()))
 }
 
 // A truncated opening has too few words for a shared suffix. Require
@@ -345,16 +350,14 @@ fn same_sound(word: &str, mut latin: &str) -> bool {
     latin.is_empty()
 }
 
-fn recognize(
-    model: &vis_inference_c::Model,
-    pcm: &[f32],
-) -> Result<vis_inference_c::Reading, vis_inference_c::Error> {
+fn recognize(model: &vis_inference_c::Model, pcm: &[f32]) -> DecodeResult {
     let (primary, alternative) = model.transcribe_auto(pcm)?;
-    Ok(if polish_reading(&primary.text, &alternative.text) {
+    let reading = if polish_reading(&primary.text, &alternative.text) {
         alternative
     } else {
         primary
-    })
+    };
+    timing::from_tokens(&reading.text, &reading.tokens, pcm.len())
 }
 
 fn words(text: &str) -> impl Iterator<Item = &str> {
@@ -394,8 +397,8 @@ pub(crate) fn recover_short_final(
     preview: &str,
     text: &str,
     pcm: &[f32],
-    mut retry: impl FnMut(&[f32]) -> Option<String>,
-) -> Option<String> {
+    mut retry: impl FnMut(&[f32]) -> Option<AsrResult>,
+) -> Option<AsrResult> {
     // A preview can stop mid-word yet still contain a whole clause that
     // precedes the final. Compare the overlap before applying the length gate.
     let tokens = |s: &str| words(s).map(str::to_lowercase).collect::<Vec<_>>();
@@ -413,8 +416,8 @@ pub(crate) fn recover_short_final(
         let margin = chunk + 416 - onset_ms(pcm) % chunk;
         let mut shifted = vec![0.; margin * MS];
         shifted.extend_from_slice(pcm);
-        let alternative = retry(&shifted)?;
-        let candidate = tokens(&alternative);
+        let alternative = timing::unpad(retry(&shifted)?, margin * MS, pcm.len());
+        let candidate = tokens(&alternative.text);
         return (candidate.len() == count + missing
             && candidate.ends_with(&complete)
             && candidate[..missing]
@@ -437,7 +440,7 @@ pub(crate) fn recover_short_final(
         if count * 350 * MS >= prefix.len()
             && !adds_repeat(preview, text)
             && let Some(candidate) = retry(prefix)
-            && adds_repeat(text, &candidate)
+            && adds_repeat(text, &candidate.text)
         {
             return Some(candidate);
         }
@@ -446,7 +449,7 @@ pub(crate) fn recover_short_final(
             let mut padded = vec![0.; 500 * MS];
             padded.extend_from_slice(prefix);
             if let Some(candidate) = retry(&padded) {
-                let restored = tokens(&candidate);
+                let restored = tokens(&candidate.text);
                 if restored.len() >= seen
                     && restored.starts_with(&live[..2])
                     && complete
@@ -455,7 +458,7 @@ pub(crate) fn recover_short_final(
                         .eq(restored.iter().filter(|w| w.contains(char::is_numeric)))
                     && live.iter().filter(|w| restored.contains(w)).count() * 3 >= seen * 2
                 {
-                    return Some(candidate);
+                    return Some(timing::unpad(candidate, 500 * MS, prefix.len()));
                 }
             }
         }
@@ -465,14 +468,14 @@ pub(crate) fn recover_short_final(
     }
     let mut shifted = vec![0.; 500 * MS];
     shifted.extend_from_slice(pcm);
-    let alternative = retry(&shifted)?;
+    let alternative = timing::unpad(retry(&shifted)?, 500 * MS, pcm.len());
     let candidate: std::collections::HashSet<_> =
-        words(&alternative).map(str::to_lowercase).collect();
+        words(&alternative.text).map(str::to_lowercase).collect();
     let shared: std::collections::HashSet<_> = words(preview)
         .map(str::to_lowercase)
         .filter(|w| candidate.contains(w))
         .collect();
-    (words(&alternative).count() >= count + 2 && shared.len() >= 2).then_some(alternative)
+    (words(&alternative.text).count() >= count + 2 && shared.len() >= 2).then_some(alternative)
 }
 
 fn recovered(original: &str, candidate: &str) -> bool {
@@ -498,8 +501,8 @@ fn recovered(original: &str, candidate: &str) -> bool {
 fn retry_sparse(
     part: &[f32],
     regions: &crate::regions::Regions,
-    transcribe: &mut impl FnMut(&[f32]) -> Result<String, vis_inference_c::Error>,
-) -> Result<String, vis_inference_c::Error> {
+    transcribe: &mut impl FnMut(&[f32]) -> DecodeResult,
+) -> DecodeResult {
     let cuts = regions.retry_cuts(part.len());
     let peak = part.iter().fold(0.0_f32, |v, x| v.max(x.abs()));
     let audio = if peak > 0. && peak < 0.1 {
@@ -511,7 +514,7 @@ fn retry_sparse(
         let room = window_samples().saturating_sub(part.len());
         let mut shifted = vec![0.; room.min(100 * MS)];
         shifted.extend_from_slice(&audio);
-        return transcribe(&shifted);
+        return transcribe(&shifted).map(|r| timing::unpad(r, room.min(100 * MS), part.len()));
     }
     let mut start = 0;
     let mut readings = Vec::new();
@@ -519,24 +522,23 @@ fn retry_sparse(
         let span = audio
             .get(start..end)
             .ok_or(vis_inference_c::Error::Audio("invalid retry window"))?;
-        readings.push(transcribe(span)?);
+        let mut reading = transcribe(span)?;
+        timing::offset(&mut reading.words, start);
+        readings.extend(reading.words);
         start = end;
     }
-    Ok(readings.join(" "))
+    Ok(AsrResult::from_words(readings, None))
 }
 
 // Full-context recognition can return only blanks even with several seconds
 // of clear speech. The streaming decoder uses a different attention window.
-fn stream_reading(
-    model: &vis_inference_c::Model,
-    part: &[f32],
-) -> Result<String, vis_inference_c::Error> {
+fn stream_reading(model: &vis_inference_c::Model, part: &[f32]) -> DecodeResult {
     let mut stream = model.stream(RETRY_CHUNK_MS, threads())?;
     for frame in part.chunks(20 * MS) {
         stream.feed(frame)?;
     }
     stream.finish()?;
-    Ok(stream.text().trim().to_owned())
+    timing::from_tokens(stream.text(), stream.tokens(), part.len())
 }
 
 // A fast repetition can collapse into one word at a particular frame boundary.
@@ -559,8 +561,8 @@ fn adds_repeat(original: &str, candidate: &str) -> bool {
 fn check_fast_phrase(
     part: &[f32],
     text: &str,
-    transcribe: &mut impl FnMut(&[f32]) -> Result<String, vis_inference_c::Error>,
-) -> Option<String> {
+    transcribe: &mut impl FnMut(&[f32]) -> DecodeResult,
+) -> Option<AsrResult> {
     // Bound the extra work to short, fast finals. Never delay a stream update.
     if !(1000 * MS..=6000 * MS).contains(&part.len()) || words(text).count() * 350 * MS < part.len()
     {
@@ -569,29 +571,31 @@ fn check_fast_phrase(
     let mut shifted = vec![0.; MARGIN];
     shifted.extend_from_slice(part);
     let candidate = transcribe(&shifted[MARGIN - 120 * MS..]).ok()?;
-    if !adds_repeat(text, &candidate) {
+    if !adds_repeat(text, &candidate.text) {
         return None;
     }
     let confirmation = transcribe(&shifted).ok()?;
-    if words(&candidate).eq(words(&confirmation)) {
-        return Some(candidate);
+    if words(&candidate.text).eq(words(&confirmation.text)) {
+        return Some(timing::unpad(candidate, 120 * MS, part.len()));
     }
     // Only break a tie if the second pass agreed with the original reading.
-    if !words(text).eq(words(&confirmation)) {
+    if !words(text).eq(words(&confirmation.text)) {
         return None;
     }
     let tie_break = transcribe(&shifted[MARGIN - 240 * MS..]).ok()?;
-    words(&candidate).eq(words(&tie_break)).then_some(candidate)
+    words(&candidate.text)
+        .eq(words(&tie_break.text))
+        .then(|| timing::unpad(candidate, 120 * MS, part.len()))
 }
 
 fn decode_part(
     part: &[f32],
     split: bool,
     context: Final<'_>,
-    transcribe: &mut impl FnMut(&[f32]) -> Result<String, vis_inference_c::Error>,
-    stream: &mut impl FnMut(&[f32]) -> Result<String, vis_inference_c::Error>,
-) -> Result<String, String> {
-    let mut text = transcribe(part).map_err(failed)?;
+    transcribe: &mut impl FnMut(&[f32]) -> DecodeResult,
+    stream: &mut impl FnMut(&[f32]) -> DecodeResult,
+) -> Result<AsrResult, String> {
+    let mut reading = transcribe(part).map_err(failed)?;
     // A tight cut can yield only blanks. Try one quiet margin on each side,
     // but never send that padding to the transcript clock or the live stream.
     let retry_limit = if split {
@@ -599,32 +603,32 @@ fn decode_part(
     } else {
         5000 * MS
     };
-    let blank = text.trim().is_empty() && part.len() <= retry_limit;
+    let blank = reading.text.trim().is_empty() && part.len() <= retry_limit;
     let sparse = |samples, text: &str| {
         samples > (1500 * MS).max(words(text).count().saturating_mul(450 * MS))
     };
-    if text.trim().is_empty() || (split && sparse(part.len(), &text)) {
+    if reading.text.trim().is_empty() || (split && sparse(part.len(), &reading.text)) {
         let regions = (context.speech)(part);
         if blank && regions.voiced > 0 {
             let mut padded = vec![0.; MARGIN];
             padded.extend_from_slice(part);
             padded.extend(std::iter::repeat_n(0., MARGIN));
-            text = transcribe(&padded).map_err(failed)?;
+            reading = timing::unpad(transcribe(&padded).map_err(failed)?, MARGIN, part.len());
         }
         if split
-            && sparse(regions.voiced, &text)
+            && sparse(regions.voiced, &reading.text)
             && let Ok(candidate) = retry_sparse(part, &regions, transcribe)
-            && recovered(&text, &candidate)
+            && recovered(&reading.text, &candidate.text)
         {
-            text = candidate;
+            reading = candidate;
         }
-        if text.trim().is_empty() && regions.voiced >= 500 * MS {
-            text = stream(part).map_err(failed)?;
+        if reading.text.trim().is_empty() && regions.voiced >= 500 * MS {
+            reading = stream(part).map_err(failed)?;
         }
-    } else if let Some(candidate) = check_fast_phrase(part, &text, transcribe) {
-        text = candidate;
+    } else if let Some(candidate) = check_fast_phrase(part, &reading.text, transcribe) {
+        reading = candidate;
     }
-    Ok(text)
+    Ok(reading)
 }
 
 /// Decodes whole windows split at pauses, reporting percent done.
@@ -632,8 +636,8 @@ fn decode(
     mut pcm: Recording<'_>,
     windows: &[std::ops::Range<usize>],
     context: Final<'_>,
-    mut transcribe: impl FnMut(&[f32]) -> Result<String, vis_inference_c::Error>,
-    mut stream: impl FnMut(&[f32]) -> Result<String, vis_inference_c::Error>,
+    mut transcribe: impl FnMut(&[f32]) -> DecodeResult,
+    mut stream: impl FnMut(&[f32]) -> DecodeResult,
     report: &mut impl FnMut(u32),
 ) -> Result<AsrResult, String> {
     let mut spans = Vec::new();
@@ -645,26 +649,28 @@ fn decode(
             spans.push((part, split, boundary));
         }
     }
-    let mut chunks: Vec<(_, _, String)> = Vec::with_capacity(spans.len());
+    let mut chunks: Vec<Vec<TimedWord>> = Vec::with_capacity(spans.len());
     for (index, (span, split, boundary)) in spans.iter().enumerate() {
         let part = pcm.read(span.clone())?;
-        let mut text = decode_part(part, *split, context, &mut transcribe, &mut stream)?;
+        let mut words = decode_part(part, *split, context, &mut transcribe, &mut stream)?.words;
+        timing::offset(&mut words, span.start);
         if let Some(window) = boundary
-            && let Some((_, _, left)) = chunks.last_mut()
+            && let Some(left) = chunks.last_mut()
         {
             let start = span.start.saturating_sub(3000 * MS).max(window.start);
             let end = (span.start + 3000 * MS).min(window.end);
             let audio = pcm.read(start..end)?;
             boundary::repair(
                 audio,
+                start,
                 span.start - start,
                 left,
-                &mut text,
+                &mut words,
                 context,
                 &mut transcribe,
             );
         }
-        chunks.push((seconds(span.start, RATE), seconds(span.end, RATE), text));
+        chunks.push(words);
         let done = index
             .saturating_add(1)
             .saturating_mul(100)
@@ -676,12 +682,10 @@ fn decode(
         );
     }
     // Match raw readings before applying learned spellings.
-    for (_, _, text) in &mut chunks {
-        if let Cow::Owned(spelling) = context.lexicon.recognized(text) {
-            *text = spelling;
-        }
+    for chunk in &mut chunks {
+        context.lexicon.correct_words(chunk);
     }
-    Ok(AsrResult::from_windows(&chunks))
+    Ok(AsrResult::from_windows(chunks))
 }
 
 impl Stream {
@@ -712,7 +716,7 @@ impl Stream {
             Recording::Pcm(&self.pcm),
             std::slice::from_ref(&(0..self.pcm.len())),
             context,
-            |part| recognize(&self.model, part).map(|reading| reading.text),
+            |part| recognize(&self.model, part),
             |part| stream_reading(&self.model, part),
             &mut |_| {},
         )
@@ -879,6 +883,20 @@ mod tests {
         }
     }
 
+    fn reading(text: &str) -> AsrResult {
+        AsrResult::from_words(
+            text.split_whitespace()
+                .map(|word| TimedWord {
+                    text: word.to_owned(),
+                    start_seconds: 0.4,
+                    end_seconds: 0.44,
+                    confidence: None,
+                })
+                .collect(),
+            None,
+        )
+    }
+
     #[test]
     fn wav_after_an_hour_keeps_the_file_clock() {
         use std::io::{Seek, SeekFrom, Write};
@@ -907,16 +925,15 @@ mod tests {
             |part| {
                 assert_eq!(part.len(), RATE as usize);
                 assert_eq!(part.last(), Some(&0.5));
-                Ok("Tak.".into())
+                Ok(reading("Tak."))
             },
             |_| panic!("unexpected retry"),
             &mut |_| {},
         )
         .unwrap();
-        assert_eq!(
-            row,
-            AsrResult::from_windows(&[(3601., 3602., "Tak.".into())])
-        );
+        assert_eq!(row.text, "Tak.");
+        assert_eq!(row.words[0].start_seconds, 3601.4);
+        assert_eq!(row.words[0].end_seconds, 3601.44);
     }
 
     #[test]
@@ -930,7 +947,7 @@ mod tests {
                 context(),
                 |_| {
                     calls += 1;
-                    Ok(reply.into())
+                    Ok(reading(reply))
                 },
                 |_| panic!("unexpected streaming retry"),
                 &mut |_| {},
@@ -951,10 +968,10 @@ mod tests {
                 speech: &|_| crate::regions::Regions::from_scores(&[1.; 415]),
                 ..context()
             },
-            |_| Ok(String::new()),
+            |_| Ok(AsrResult::default()),
             |part| {
                 assert_eq!(part.len(), pcm.len());
-                Ok("To działa tak wolno.".into())
+                Ok(reading("To działa tak wolno."))
             },
             &mut |_| {},
         )
@@ -973,9 +990,9 @@ mod tests {
             |part| {
                 lengths.push(part.len());
                 Ok(if lengths.len() == 1 {
-                    String::new()
+                    AsrResult::default()
                 } else {
-                    "Tak.".into()
+                    reading("Tak.")
                 })
             },
             |_| panic!("unexpected streaming retry"),
@@ -984,7 +1001,7 @@ mod tests {
         .unwrap();
         assert_eq!(row.text, "Tak.");
         assert_eq!(lengths, [32_000, 41_600]);
-        assert_eq!(row, AsrResult::from_windows(&[(0., 2., "Tak.".into())]));
+        assert!((row.words[0].start_seconds - 0.1).abs() < 1e-9);
     }
 
     #[test]
@@ -998,22 +1015,20 @@ mod tests {
             context(),
             |part| {
                 lengths.push(part.len());
-                Ok(match part.len() {
+                Ok(reading(match part.len() {
                     169_600 => "Tak.",
                     224_000 => "Dalej.",
                     _ => "",
-                }
-                .into())
+                }))
             },
             |_| panic!("unexpected streaming retry"),
             &mut |_| {},
         )
         .unwrap();
         assert_eq!(lengths, [160_000, 169_600, 224_000]);
-        assert_eq!(
-            row,
-            AsrResult::from_windows(&[(0., 10., "Tak.".into()), (10., 24., "Dalej.".into())])
-        );
+        assert_eq!(row.text, "Tak. Dalej.");
+        assert!((row.words[0].start_seconds - 0.1).abs() < 1e-9);
+        assert_eq!(row.words[1].start_seconds, 10.4);
     }
 
     #[test]
@@ -1039,7 +1054,7 @@ mod tests {
                 },
                 ..context()
             },
-            |_| Ok(replies.next().unwrap().into()),
+            |_| Ok(reading(replies.next().unwrap())),
             |_| panic!("unexpected streaming retry"),
             &mut |_| {},
         )
@@ -1104,7 +1119,7 @@ mod tests {
                     },
                     ..context()
                 },
-                |_| Ok(replies.next().unwrap().into()),
+                |_| Ok(reading(replies.next().unwrap())),
                 |_| panic!("unexpected streaming retry"),
                 &mut |_| {},
             )
@@ -1122,7 +1137,7 @@ mod tests {
             Recording::Pcm(&pcm),
             std::slice::from_ref(&(0..pcm.len())),
             context(),
-            |_| Ok(replies.next().unwrap().to_owned()),
+            |_| Ok(reading(replies.next().unwrap())),
             |_| panic!("unexpected streaming retry"),
             &mut |_| {},
         )
@@ -1148,16 +1163,17 @@ mod tests {
         let mut results = [repeat, text, text].into_iter();
         assert!(
             super::check_fast_phrase(&vec![0.; 16000], text, &mut |_| {
-                Ok(results.next().unwrap().to_owned())
+                Ok(reading(results.next().unwrap()))
             })
             .is_none()
         );
         assert_eq!(results.len(), 0);
         let mut tied = [repeat, text, repeat].into_iter();
         let recovered = super::check_fast_phrase(&vec![0.; 16000], text, &mut |_| {
-            Ok(tied.next().unwrap().to_owned())
+            Ok(reading(tied.next().unwrap()))
         });
-        assert_eq!(recovered.as_deref(), Some(repeat));
+        let recovered = recovered.unwrap();
+        assert_eq!(recovered.text, repeat);
     }
 
     #[test]
@@ -1166,9 +1182,9 @@ mod tests {
         let text = "Więc to nie jest tak, że to zwiększy jakoś mocno.";
         let full = "W tym raście, więc to nie jest tak, że to zwiększy jakoś mocno.";
         let retry = |candidate: &str| {
-            recover_short_final(preview, text, &[0.2; 16000], |_| Some(candidate.into()))
+            recover_short_final(preview, text, &[0.2; 16000], |_| Some(reading(candidate)))
         };
-        assert_eq!(retry(full).as_deref(), Some(full));
+        assert_eq!(retry(full).as_ref().map(|r| r.text.as_str()), Some(full));
         assert!(
             retry("Inny zupełnie tekst, więc to nie jest tak, że to zwiększy jakoś mocno.")
                 .is_none()
@@ -1238,16 +1254,16 @@ mod tests {
                 worker
                     .transcribe_pcm(audio, true, Some(&session), &mut |_| {})
                     .unwrap()
-                    .text
             };
-            let text = decode(&samples);
+            let original = decode(&samples);
             let final_text = recover_short_final(
                 "W tym razie, więc to nie jest tak, że to zwiększy jakość",
-                &text,
+                &original.text,
                 &samples,
                 |pcm| Some(decode(pcm)),
             )
-            .unwrap_or(text);
+            .unwrap_or(original)
+            .text;
             assert!(
                 final_text.to_lowercase().starts_with("w tym raście, więc")
                     && final_text.ends_with("zwiększy jakoś mocno."),
@@ -1266,10 +1282,13 @@ mod tests {
         let recover = |candidate: &str| {
             recover_short_final(text, text, &pcm, |part| {
                 assert_eq!(part, &pcm[..3140 * MS]);
-                Some(candidate.into())
+                Some(reading(candidate))
             })
         };
-        assert_eq!(recover(repeat).as_deref(), Some(repeat));
+        assert_eq!(
+            recover(repeat).as_ref().map(|r| r.text.as_str()),
+            Some(repeat)
+        );
         assert!(recover("One two three four five five six").is_none());
     }
 
@@ -1280,9 +1299,9 @@ mod tests {
         pcm.extend(vec![0.1; 300 * MS]);
         let preview = "One two three four five six seven";
         let result = recover_short_final(preview, "One too short", &pcm, |audio| {
-            (audio.len() == 3640 * MS).then(|| preview.to_owned())
+            (audio.len() == 3640 * MS).then(|| reading(preview))
         });
-        assert_eq!(result.as_deref(), Some(preview));
+        assert_eq!(result.as_ref().map(|r| r.text.as_str()), Some(preview));
     }
 
     #[test]
@@ -1291,20 +1310,23 @@ mod tests {
         let preview = "Dobro zrobić, co nie, tak";
         let result = super::recover_short_final(preview, "Dobra sobi.", &pcm, |shifted| {
             assert_eq!(shifted.get(8000..), Some(pcm.as_slice()));
-            Some("Dobra zrobić, co nie, tak że da się z.".into())
+            let mut candidate = reading("Dobra zrobić, co nie, tak że da się z.");
+            timing::offset(&mut candidate.words, 8000);
+            Some(candidate)
         })
         .unwrap();
-        assert!(super::recover_short_final(preview, &result, &pcm, |_| panic!()).is_none());
+        assert!((result.words[0].start_seconds - 0.4).abs() < 1e-9);
+        assert!(super::recover_short_final(preview, &result.text, &pcm, |_| panic!()).is_none());
         assert!(
             super::recover_short_final("Dobro zrobić, co nie,", "Dobra sobi.", &pcm, |_| Some(
-                "Dobra sobić, co nie, tak że da się z tym".into()
+                reading("Dobra sobić, co nie, tak że da się z tym")
             ))
             .is_some()
         );
         assert!(
-            super::recover_short_final(preview, "Tak", &pcm, |_| Some(
-                "To całkiem inne słowa".into()
-            ))
+            super::recover_short_final(preview, "Tak", &pcm, |_| Some(reading(
+                "To całkiem inne słowa"
+            )))
             .is_none()
         );
     }

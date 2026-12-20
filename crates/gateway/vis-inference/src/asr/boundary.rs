@@ -1,24 +1,46 @@
 //! Repair a cut inside speech without adding a segment to the transcript clock.
-use super::Final;
+use super::{DecodeResult, Final, TimedWord, timing};
+use std::ops::Range;
 
 pub(super) fn repair(
     audio: &[f32],
+    start: usize,
     cut: usize,
-    left: &mut String,
-    right: &mut String,
+    left: &mut Vec<TimedWord>,
+    right: &mut Vec<TimedWord>,
     context: Final<'_>,
-    transcribe: &mut impl FnMut(&[f32]) -> Result<String, vis_inference_c::Error>,
+    transcribe: &mut impl FnMut(&[f32]) -> DecodeResult,
 ) {
-    if left.split_whitespace().count() < 2 || right.split_whitespace().count() < 2 {
+    if left.len() < 2 || right.len() < 2 || !(context.speech)(audio).active_at(cut) {
         return;
     }
-    if (context.speech)(audio).active_at(cut)
-        && let Ok(bridge) = transcribe(audio)
-        && let Some((a, b)) = merge(left, right, &bridge)
-    {
-        *left = a;
-        *right = b;
+    let Ok(mut bridge) = transcribe(audio) else {
+        return;
+    };
+    let keys = |words: &[TimedWord]| words.iter().map(|w| key(&w.text)).collect::<Vec<_>>();
+    let Some(edit) = merge(&keys(left), &keys(right), &keys(&bridge.words)) else {
+        return;
+    };
+    // Keep both matching anchors on their original clocks. Only the gap comes from the bridge.
+    let lower = left[edit.keep - 1].end_seconds;
+    let upper = right[edit.drop_right].start_seconds;
+    if lower > upper {
+        return;
     }
+    timing::offset(&mut bridge.words, start);
+    left.truncate(edit.keep);
+    right.drain(..edit.drop_right);
+    for mut word in bridge.words.drain(edit.insert) {
+        word.start_seconds = word.start_seconds.clamp(lower, upper);
+        word.end_seconds = word.end_seconds.clamp(lower, upper);
+        left.push(word);
+    }
+}
+
+struct Edit {
+    keep: usize,
+    insert: Range<usize>,
+    drop_right: usize,
 }
 
 fn key(word: &str) -> String {
@@ -57,12 +79,7 @@ fn repeats(words: &[String]) -> bool {
     })
 }
 
-fn merge(left: &str, right: &str, bridge: &str) -> Option<(String, String)> {
-    let a: Vec<_> = left.split_whitespace().collect();
-    let b: Vec<_> = right.split_whitespace().collect();
-    let m: Vec<_> = bridge.split_whitespace().collect();
-    let keys = |v: &[&str]| v.iter().map(|w| key(w)).collect::<Vec<_>>();
-    let (ak, bk, mk) = (keys(&a), keys(&b), keys(&m));
+fn merge(ak: &[String], bk: &[String], mk: &[String]) -> Option<Edit> {
     let near: Vec<_> = ak
         .iter()
         .skip(ak.len().saturating_sub(11))
@@ -72,34 +89,41 @@ fn merge(left: &str, right: &str, bridge: &str) -> Option<(String, String)> {
     if repeats(&near) {
         return None;
     }
-    let ends = anchors(&bk, &mk, false);
+    let ends = anchors(bk, mk, false);
     let mut result = None;
-    for (drop_left, pos) in anchors(&ak, &mk, true) {
+    for (drop_left, pos) in anchors(ak, mk, true) {
         let start = pos.saturating_add(2);
         for &(drop_right, end) in &ends {
             if end < start || end.saturating_sub(start) > 4 {
                 continue;
             }
-            let keep = a.len().checked_sub(drop_left)?;
-            let insert = m.get(start..end)?;
-            let mut first = a.get(..keep)?.to_vec();
-            first.extend_from_slice(insert);
-            let last = b.get(drop_right..)?;
-            let joined = first.iter().chain(last).map(|w| key(w)).collect::<Vec<_>>();
-            if let Some((prior, _, _)) = &result {
+            let keep = ak.len().checked_sub(drop_left)?;
+            let joined = ak[..keep]
+                .iter()
+                .chain(&mk[start..end])
+                .chain(&bk[drop_right..])
+                .collect::<Vec<_>>();
+            if let Some((prior, _)) = &result {
                 if prior != &joined {
                     return None;
                 }
             } else {
-                result = Some((joined, first.join(" "), last.join(" ")));
+                result = Some((
+                    joined,
+                    Edit {
+                        keep,
+                        insert: start..end,
+                        drop_right,
+                    },
+                ));
             }
         }
     }
-    let (joined, first, last) = result?;
-    if joined.iter().eq(ak.iter().chain(&bk)) {
+    let (joined, edit) = result?;
+    if joined.into_iter().eq(ak.iter().chain(bk)) {
         return None;
     }
-    Some((first, last))
+    Some(edit)
 }
 
 #[cfg(test)]
@@ -108,13 +132,12 @@ mod tests {
 
     #[test]
     fn ambiguous_empty_and_repeated_readings_keep_the_original() {
+        let keys = |s: &str| s.split_whitespace().map(key).collect::<Vec<_>>();
+        let merge = |a, b, m| super::merge(&keys(a), &keys(b), &keys(m));
         for bridge in ["", "a b x c d a b y c d", "a b c"] {
-            assert_eq!(merge("a b", "c d", bridge), None);
+            assert!(merge("a b", "c d", bridge).is_none());
         }
-        assert_eq!(merge("a b to to", "to to c d", "a b to c d"), None);
-        assert_eq!(
-            merge("a b tak jest", "tak jest c d", "a b tak jest c d"),
-            None
-        );
+        assert!(merge("a b to to", "to to c d", "a b to c d").is_none());
+        assert!(merge("a b tak jest", "tak jest c d", "a b tak jest c d").is_none());
     }
 }

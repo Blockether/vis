@@ -63,6 +63,30 @@ fn append_clause(result: &mut String, clause: &str) {
 }
 
 impl Lexicon {
+    pub(crate) fn correct_words(&self, words: &mut Vec<crate::TimedWord>) {
+        let original = crate::transcript::text(words);
+        let Cow::Owned(corrected) = self.recognized(&original) else {
+            return;
+        };
+        let spellings = corrected.split_whitespace().collect::<Vec<_>>();
+        // A learned name can combine two spoken words, e.g. "dip sik" into "DeepSeek".
+        if spellings.len() + 1 == words.len()
+            && let Some(i) = words
+                .iter()
+                .zip(&spellings)
+                .position(|(word, spelling)| !word.text.eq_ignore_ascii_case(spelling))
+        {
+            let last = words.remove(i + 1);
+            words[i].end_seconds = last.end_seconds;
+            words[i].confidence = None;
+        }
+        if words.len() == spellings.len() {
+            for (word, spelling) in words.iter_mut().zip(spellings) {
+                spelling.clone_into(&mut word.text);
+            }
+        }
+    }
+
     /// The Polish Parakit reading recurred across independent synthetic voices.
     /// Require prior evidence of the name and a local software testing context.
     pub(crate) fn recognized<'a>(&self, text: &'a str) -> Cow<'a, str> {
