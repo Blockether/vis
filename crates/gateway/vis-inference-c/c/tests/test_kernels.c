@@ -120,11 +120,11 @@ static int q8u_same(const tstt_kernels *k, mat_t *w, const float *bias, const in
 }
 
 static void t_gemm_q8(const tstt_kernels *k) {
-    static const int Ms[] = {1, 2, 3, 4, 5, 6, 7, 9, 33}, Ns[] = {1, 3, 4, 5, 17, 21, 37}, Ks[] = {16, 32, 48, 176, 1024};
+    static const int Ms[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 33}, Ns[] = {1, 3, 4, 5, 17, 21, 37}, Ks[] = {16, 32, 48, 176, 512, 528, 1024, 3840};
     char what[160];
-    for (unsigned a = 0; a < 9; a++)
+    for (unsigned a = 0; a < sizeof Ms / sizeof *Ms; a++)
         for (unsigned b = 0; b < 7; b++)
-            for (unsigned c = 0; c < 5; c++)
+            for (unsigned c = 0; c < sizeof Ks / sizeof *Ks; c++)
                 for (int gsel = 0; gsel < 3; gsel++) {
                     const int M = Ms[a], N = Ns[b], K = Ks[c];
                     const int G = gsel == 0 ? K : gsel == 1 ? 16 : 32;

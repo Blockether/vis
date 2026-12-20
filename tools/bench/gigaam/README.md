@@ -2,6 +2,9 @@
 
 [Experiment backlog, native benchmarks and upstream review](EXPERIMENTS.md)
 
+See the [encoder profile](profile.md), [FFN exports](ffn.md) and
+[English, Polish and mixed speech comparison](compare.md).
+
 Can a change in RNN-T training move the first correct word to 300–500 ms
 after speech starts while preserving transcription quality?
 

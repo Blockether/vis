@@ -76,6 +76,15 @@ static __attribute__((noinline)) void rows_q8_p8(const int8_t *xp0, int K, const
         int32x4_t c00 = vdupq_n_s32(0), c01 = c00, c02 = c00, c03 = c00, c04 = c00, c05 = c00, c06 = c00, c07 = c00;
         int32x4_t c10 = c00, c11 = c00, c12 = c00, c13 = c00, c14 = c00, c15 = c00, c16 = c00, c17 = c00;
         for (int rem = K; rem > 0; rem -= 16, xp += 128) {
+#if defined(__APPLE__)
+            /* Keep the same four-line lead as the small row tiles. */
+            if (!(rem & 127) && rem > 512) {
+                __builtin_prefetch(w0 + 512); __builtin_prefetch(w1 + 512);
+                __builtin_prefetch(w2 + 512); __builtin_prefetch(w3 + 512);
+                __builtin_prefetch(w4 + 512); __builtin_prefetch(w5 + 512);
+                __builtin_prefetch(w6 + 512); __builtin_prefetch(w7 + 512);
+            }
+#endif
             const int8x16_t b0 = vld1q_s8(w0), b1 = vld1q_s8(w1), b2 = vld1q_s8(w2), b3 = vld1q_s8(w3);
             const int8x16_t b4 = vld1q_s8(w4), b5 = vld1q_s8(w5), b6 = vld1q_s8(w6), b7 = vld1q_s8(w7);
             w0 += 16; w1 += 16; w2 += 16; w3 += 16; w4 += 16; w5 += 16; w6 += 16; w7 += 16;
@@ -166,6 +175,12 @@ SDOT_AI void tile_q8_sdot(const int8_t *x, int K, const int8_t *w, const float *
     SDOT_UNROLL
     for (int i = 0; i < MR * NR; i++) c[i] = vdupq_n_s32(0);
     for (int k = 0; k < K; k += 16) {
+#if defined(__APPLE__)
+        /* Fetch one 128-byte cache line per weight row, four lines ahead. */
+        if (!(k & 127) && k < K - 512) {
+            for (int j = 0; j < NR; j++) __builtin_prefetch(w + (size_t)j * K + k + 512);
+        }
+#endif
         int8x16_t a[4];
         SDOT_UNROLL
         for (int i = 0; i < MR; i++) a[i] = vld1q_s8(x + (size_t)i * K + k);

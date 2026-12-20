@@ -15,3 +15,14 @@ arm64 with Python 3.12, excluding transitive dependencies.
 | tqdm | Upstream progress display | 0.22 |
 | transformers | Construct the upstream model | 49.76 |
 | ai-sage/GigaAM-Multilingual-v2 | Base checkpoint weights | 1501.81 |
+
+Optional streaming comparison only. The existing lab environment can
+install these packages separately. Model files stay outside the workspace.
+
+| Package | Use | MiB |
+| --- | --- | ---: |
+| librosa | Slaney mel filter bank for Nemotron | 1.10 |
+| onnxruntime | CPU control for external streaming exports | 79.35 |
+| pyarrow | Read LibriSpeech audio from Parquet | 124.07 |
+| Soniqo Nemotron FP16 | External ONNX reference graphs and weights | 1246.77 |
+| Soniqo Nemotron INT8 | Quantized ONNX comparison graphs and weights | 720.17 |
