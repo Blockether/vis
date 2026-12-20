@@ -15,7 +15,7 @@ pub(crate) struct Regions {
 
 impl Regions {
     pub(crate) fn detect(model: &vis_inference_c::Vad, pcm: &[f32]) -> Result<Self, String> {
-        Self::scan(model, &mut Recording::Pcm(pcm), |_| {})
+        Self::scan(model, &mut Recording::pcm(pcm), |_| {})
     }
 
     pub(crate) fn scan(
@@ -24,7 +24,7 @@ impl Regions {
         mut progress: impl FnMut(u32),
     ) -> Result<Self, String> {
         let len = pcm.len();
-        let file = matches!(pcm, Recording::Wav(_));
+        let file = pcm.is_file();
         if !file && len > vis_inference_c::MAX_SAMPLES {
             return Err("Audio is longer than one hour".into());
         }
@@ -187,7 +187,7 @@ mod tests {
             let mut model = crate::asr::Model::open(std::path::Path::new(&asr)).unwrap();
             let row = model
                 .batch(
-                    crate::asr::Recording::Pcm(&pcm),
+                    crate::asr::Recording::pcm(&pcm),
                     &windows,
                     crate::asr::Final {
                         mode: crate::TranscriptMode::Clean,

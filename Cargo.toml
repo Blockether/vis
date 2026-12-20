@@ -230,3 +230,7 @@ opt-level = 3
 # cargo shear: idn.rs includes idn_props.rs as data.
 [workspace.metadata.cargo-shear]
 ignored-paths = ["crates/wire/vis-schema/src/idn_props.rs"]
+
+[profile.ffi]
+inherits = "release"
+panic = "unwind"

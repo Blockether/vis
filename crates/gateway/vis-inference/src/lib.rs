@@ -35,6 +35,7 @@ mod regions;
 mod speech;
 mod transcriber;
 mod transcript;
+pub mod transcription;
 mod tts;
 mod vad;
 pub use transcriber::{SpeechDetector, Transcriber, TranscriptionStatus};

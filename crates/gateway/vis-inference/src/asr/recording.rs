@@ -1,26 +1,65 @@
 //! All ranges use the original recording's 16 kHz sample clock.
 use super::{WINDOW_S, window_samples};
-use std::ops::Range;
+use std::{
+    ops::Range,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
-pub(crate) enum Recording<'a> {
+#[derive(Debug)]
+pub struct Recording<'a> {
+    source: Source<'a>,
+    cancelled: Option<&'a AtomicBool>,
+}
+
+#[derive(Debug)]
+enum Source<'a> {
     Pcm(&'a [f32]),
     Wav(vis_inference_c::Wav),
 }
 
-impl Recording<'_> {
+impl<'a> Recording<'a> {
+    pub fn pcm(samples: &'a [f32]) -> Self {
+        Self {
+            source: Source::Pcm(samples),
+            cancelled: None,
+        }
+    }
+
+    pub fn wav(file: vis_inference_c::Wav) -> Self {
+        Self {
+            source: Source::Wav(file),
+            cancelled: None,
+        }
+    }
+
+    pub fn cancellable(mut self, flag: &'a AtomicBool) -> Self {
+        self.cancelled = Some(flag);
+        self
+    }
+
+    pub(crate) fn is_file(&self) -> bool {
+        matches!(self.source, Source::Wav(_))
+    }
+
     pub(crate) fn len(&self) -> usize {
-        match self {
-            Self::Pcm(samples) => samples.len(),
-            Self::Wav(file) => file.sample_count(),
+        match &self.source {
+            Source::Pcm(samples) => samples.len(),
+            Source::Wav(file) => file.sample_count(),
         }
     }
 
     pub(crate) fn read(&mut self, range: Range<usize>) -> Result<&[f32], String> {
-        match self {
-            Self::Pcm(samples) => samples
+        if self
+            .cancelled
+            .is_some_and(|flag| flag.load(Ordering::Relaxed))
+        {
+            return Err("Transcription cancelled".into());
+        }
+        match &mut self.source {
+            Source::Pcm(samples) => samples
                 .get(range)
                 .ok_or_else(|| "Invalid speech window".into()),
-            Self::Wav(file) => file.read(range).map_err(|e| e.to_string()),
+            Source::Wav(file) => file.read(range).map_err(|e| e.to_string()),
         }
     }
 
@@ -64,7 +103,7 @@ fn read_boundaries_do_not_move_pause_or_energy_cuts() {
         .map(|r| r.start + offset..r.end + offset)
         .collect::<Vec<_>>();
     assert_eq!(
-        Recording::Pcm(&pcm).split(offset..pcm.len()).unwrap(),
+        Recording::pcm(&pcm).split(offset..pcm.len()).unwrap(),
         expected
     );
 }

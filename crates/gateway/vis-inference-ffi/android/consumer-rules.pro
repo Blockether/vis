@@ -1,0 +1,3 @@
+-keep class dev.vis.transcribe.VisTranscribe { *; }
+-keep interface dev.vis.transcribe.VisTranscribe$Progress { *; }
+-keepclassmembers class * implements dev.vis.transcribe.VisTranscribe$Progress { void report(int); }

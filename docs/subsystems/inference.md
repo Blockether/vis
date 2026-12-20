@@ -36,6 +36,12 @@ GigaAM reports a `confidence` score between 0 and 1 for each word. The default `
 
 Times are relative to the start of each file. To assemble a conversation, add each track's start offset to both times on every word. Sort by adjusted start time, keep the original word order on ties, then group words by speaker and pause. Overlapping words on separate tracks can both be valid.
 
+## Mobile transcription
+
+[`vis-inference-ffi`](../../crates/gateway/vis-inference-ffi/README.md) exposes offline transcription to Swift and Kotlin. The host supplies the pinned files and a worker thread. The adapter verifies the files and calls the same [Transcriber](../../crates/gateway/vis-inference/src/transcriber.rs) as the CLI. Both callers share the [options and result format](../../crates/gateway/vis-inference/src/transcription.rs). A cancellation request stops the next audio read.
+
+The package builds the existing Rust dependencies, including gateway types. No gateway runs on the phone. [`vis-inference-c/build.rs`](../../crates/gateway/vis-inference-c/build.rs) selects speech decoders by target OS. It omits Cohere, Supertonic and TDT on iOS and Android. Desktop builds keep their default engines. The package script links only the native objects needed by the C API.
+
 ## Check with real models
 
 In a temporary home, install pinned GigaAM and Supertonic under `models` and place a short 16-bit PCM recording at `reference.wav`. Run:

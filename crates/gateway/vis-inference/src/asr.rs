@@ -6,7 +6,7 @@
 mod boundary;
 mod recording;
 mod timing;
-pub(crate) use recording::Recording;
+pub use recording::Recording;
 
 use std::{borrow::Cow, path::Path};
 
@@ -744,7 +744,7 @@ impl Stream {
     pub(crate) fn finish(mut self, context: Final<'_>) -> Result<AsrResult, String> {
         self.pcm.extend(self.resampler.flush());
         decode(
-            Recording::Pcm(&self.pcm),
+            Recording::pcm(&self.pcm),
             std::slice::from_ref(&(0..self.pcm.len())),
             self.language.as_deref(),
             context,
@@ -953,7 +953,7 @@ mod tests {
         assert_eq!(wav.sample_count(), end);
         assert_eq!(wav.read(end - 2..end).unwrap(), [0., 0.5]);
         let row = decode(
-            Recording::Wav(wav),
+            Recording::wav(wav),
             std::slice::from_ref(&(start..end)),
             None,
             context(),
@@ -977,7 +977,7 @@ mod tests {
         {
             let mut calls = 0;
             let row = decode(
-                Recording::Pcm(&vec![value; samples]),
+                Recording::pcm(&vec![value; samples]),
                 std::slice::from_ref(&(0..samples)),
                 None,
                 context(),
@@ -998,7 +998,7 @@ mod tests {
     fn blank_voiced_window_keeps_stream_words() {
         let pcm = vec![0.1; 4460 * MS];
         let row = decode(
-            Recording::Pcm(&pcm),
+            Recording::pcm(&pcm),
             std::slice::from_ref(&(0..pcm.len())),
             None,
             Final {
@@ -1021,7 +1021,7 @@ mod tests {
         let pcm = vec![0.1; 2 * RATE as usize];
         let mut lengths = Vec::new();
         let row = decode(
-            Recording::Pcm(&pcm),
+            Recording::pcm(&pcm),
             std::slice::from_ref(&(0..pcm.len())),
             None,
             context(),
@@ -1048,7 +1048,7 @@ mod tests {
         pcm[9 * 16_000..11 * 16_000].fill(0.0);
         let mut lengths = Vec::new();
         let row = decode(
-            Recording::Pcm(&pcm),
+            Recording::pcm(&pcm),
             std::slice::from_ref(&(0..pcm.len())),
             None,
             context(),
@@ -1081,7 +1081,7 @@ mod tests {
         ]
         .into_iter();
         let row = decode(
-            Recording::Pcm(&pcm),
+            Recording::pcm(&pcm),
             std::slice::from_ref(&(0..pcm.len())),
             None,
             Final {
@@ -1165,7 +1165,7 @@ mod tests {
             ]
             .into_iter();
             let row = decode(
-                Recording::Pcm(&pcm),
+                Recording::pcm(&pcm),
                 windows,
                 None,
                 Final {
@@ -1199,7 +1199,7 @@ mod tests {
         let mut replies = ["Tak.", "Tak, dalej."].into_iter();
         let pcm = vec![0.0; 24 * 16_000];
         let row = decode(
-            Recording::Pcm(&pcm),
+            Recording::pcm(&pcm),
             std::slice::from_ref(&(0..pcm.len())),
             None,
             context(),
@@ -1271,8 +1271,10 @@ mod tests {
         let mut model = Model::open(&Path::new(&home).join("models").join(ASSET)).unwrap();
         let wav = std::fs::read(Path::new(&dir).join("webkitB3.wav")).unwrap();
         let pcm: Vec<_> = wav[44..]
-            .chunks_exact(2)
-            .map(|pair| f32::from(i16::from_le_bytes([pair[0], pair[1]])) / 32768.)
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&pair| f32::from(i16::from_le_bytes(pair)) / 32768.)
             .collect();
         let text = recognize(&model.0, &pcm, ConfidenceMethod::default())
             .unwrap()
@@ -1316,8 +1318,10 @@ mod tests {
         ] {
             let wav = std::fs::read(Path::new(&dir).join(name)).unwrap();
             let samples: Vec<_> = wav[44..]
-                .chunks_exact(2)
-                .map(|p| f32::from(i16::from_le_bytes([p[0], p[1]])) / 32768.)
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&pair| f32::from(i16::from_le_bytes(pair)) / 32768.)
                 .collect();
             let decode = |audio: &[f32]| {
                 worker
@@ -1584,7 +1588,7 @@ mod tests {
         let live = stream.finish(context()).unwrap();
         let file = model
             .batch(
-                Recording::Pcm(&pcm),
+                Recording::pcm(&pcm),
                 std::slice::from_ref(&(0..pcm.len())),
                 context(),
                 None,

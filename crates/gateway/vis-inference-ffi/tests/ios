@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+src="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$src/../../.."
+dir="$PWD/target/vis-transcribe"
+for arch in ios-arm64 ios-arm64-simulator; do
+    sdk=iphoneos
+    target=arm64-apple-ios15.1
+    if [[ "$arch" == ios-arm64-simulator ]]; then
+        sdk=iphonesimulator
+        target+=-simulator
+    fi
+    lib="$dir/VisTranscribe.xcframework/$arch"
+    xcrun --sdk "$sdk" swiftc -target "$target" -sdk "$(xcrun --sdk "$sdk" --show-sdk-path)" \
+        -I "$lib/Headers" "$lib/libvis_inference_ffi.a" "$src/tests/main.swift" \
+        -o "$dir/test-$arch" -Xlinker -dead_strip
+done
+xcrun simctl spawn "${VIS_SIMULATOR:-booted}" "$dir/test-ios-arm64-simulator" "$1" "$2" | \
+    python3 "$src/tests/check.py"

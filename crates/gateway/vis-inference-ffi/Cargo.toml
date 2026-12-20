@@ -1,0 +1,18 @@
+[package]
+name = "vis-inference-ffi"
+description = "C interface for offline speech transcription"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+vis-inference = { path = "../vis-inference" }
+vis-inference-c = { path = "../vis-inference-c" }
+serde_json.workspace = true
+
+[lints]
+workspace = true

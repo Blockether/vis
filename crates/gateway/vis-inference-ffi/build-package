@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+set -euo pipefail
+src="$(cd "$(dirname "$0")" && pwd)"
+cd "$src/../../.."
+out="$PWD/target/vis-transcribe"
+mkdir -p "$out"
+python3 - "$out/models.json" <<'PY'
+import json, sys
+from pathlib import Path
+pins = json.loads(Path("crates/gateway/vis-inference/speech-manifest.json").read_text())
+models = []
+for engine in ("gigaam", "fireredvad"):
+    pin, = (p for p in pins if p["engine"] == engine)
+    source, = pin["sources"]
+    assert source["kind"] == "files"
+    assert sorted(pin["requires"]) == sorted(f["path"] for f in source["files"])
+    model = {k: pin[k] for k in ("id", "install-dir", "license", "source-url", "attribution")}
+    model["version"] = pin["source-url"].split("/tree/")[1]
+    model["files"] = source["files"]
+    models.append(model)
+Path(sys.argv[1]).write_text(json.dumps(models, indent=2) + "\n")
+PY
+
+library() {
+    tools/build --locked -p vis-inference-ffi --profile ffi --target "$1"
+    archive="$PWD/target/$1/ffi/libvis_inference_ffi.a"
+}
+
+ios() {
+    export IPHONEOS_DEPLOYMENT_TARGET=15.1
+    local args=() roots=() sdk platform dir
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    for call in status open wav pcm cancel close free; do
+        roots+=(-u "_vis_transcribe_$call" -exported_symbol "_vis_transcribe_$call")
+    done
+    for target in aarch64-apple-ios aarch64-apple-ios-sim; do
+        library "$target"
+        sdk=iphoneos
+        platform=ios
+        if [[ "$target" == *-sim ]]; then sdk=iphonesimulator; platform=ios-simulator; fi
+        # Pull only objects reachable from the C entry points out of the Rust archive.
+        dir="$work/$target"
+        mkdir -p "$dir"
+        xcrun --sdk "$sdk" ld -r -arch arm64 -syslibroot "$(xcrun --sdk "$sdk" --show-sdk-path)" \
+            -platform_version "$platform" "$IPHONEOS_DEPLOYMENT_TARGET" "$(xcrun --sdk "$sdk" --show-sdk-version)" \
+            "${roots[@]}" "$archive" -o "$dir/vis.o"
+        ZERO_AR_DATE=1 xcrun ar rcs "$dir/libvis_inference_ffi.a" "$dir/vis.o"
+        args+=(-library "$dir/libvis_inference_ffi.a" -headers "$src/include")
+    done
+    local framework="$out/VisTranscribe.xcframework"
+    rm -rf "$framework"
+    xcodebuild -create-xcframework "${args[@]}" -output "$framework"
+}
+
+android() {
+    local ndk="${ANDROID_NDK_HOME:-${ANDROID_HOME:?Set ANDROID_HOME}/ndk/29.0.14206865}"
+    local host
+    case "$(uname -s)" in
+        Darwin) host=darwin-x86_64 ;;
+        Linux) host=linux-x86_64 ;;
+        *) echo "Use a macOS or Linux NDK host" >&2; exit 1 ;;
+    esac
+    local bin="$ndk/toolchains/llvm/prebuilt/$host/bin"
+    export ANDROID_NDK_HOME="$ndk" CMAKE_TOOLCHAIN_FILE="$src/android/toolchain.cmake"
+    for abi in arm64-v8a x86_64; do
+        local target=x86_64-linux-android
+        if [[ "$abi" == arm64-v8a ]]; then target=aarch64-linux-android; fi
+        local cc="$bin/${target}24-clang"
+        export "CC_${target//-/_}=$cc" "AR_${target//-/_}=$bin/llvm-ar"
+        export "CXX_${target//-/_}=$cc++" VIS_ANDROID_ABI="$abi"
+        library "$target"
+        mkdir -p "$out/jniLibs/$abi"
+        "$cc" -std=c11 -O2 -Wall -Werror -I"$src/include" -shared "$src/android/jni.c" "$archive" \
+            -Wl,-z,defs,-z,max-page-size=16384,--gc-sections,-soname,libvis_transcribe.so \
+            -Wl,--version-script="$src/android/exports.map" -lm -ldl -llog -s \
+            -o "$out/jniLibs/$abi/libvis_transcribe.so"
+    done
+}
+case "${1:-all}" in
+    ios) ios ;;
+    android) android ;;
+    all) ios; android ;;
+    *) echo "Usage: $0 [ios|android|all]" >&2; exit 1 ;;
+esac

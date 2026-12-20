@@ -141,16 +141,9 @@ impl Transcriber {
         pcm: &[f32],
         language: Option<&str>,
         mode: TranscriptMode,
-        mut progress: impl FnMut(u32),
+        progress: impl FnMut(u32),
     ) -> Result<AsrResult, String> {
-        self.transcribe_with(
-            asr::Recording::Pcm(pcm),
-            false,
-            mode,
-            &Lexicon::default(),
-            language.map(asr::Language::Selected),
-            &mut progress,
-        )
+        self.transcribe_recording(asr::Recording::pcm(pcm), language, mode, progress)
     }
 
     /// Read only the WAV ranges needed for detection, decoding and boundary repair.
@@ -159,10 +152,21 @@ impl Transcriber {
         wav: vis_inference_c::Wav,
         language: Option<&str>,
         mode: TranscriptMode,
+        progress: impl FnMut(u32),
+    ) -> Result<AsrResult, String> {
+        self.transcribe_recording(asr::Recording::wav(wav), language, mode, progress)
+    }
+
+    /// Transcribe a WAV or PCM recording with optional cancellation between reads.
+    pub fn transcribe_recording(
+        &self,
+        recording: asr::Recording<'_>,
+        language: Option<&str>,
+        mode: TranscriptMode,
         mut progress: impl FnMut(u32),
     ) -> Result<AsrResult, String> {
         self.transcribe_with(
-            asr::Recording::Wav(wav),
+            recording,
             false,
             mode,
             &Lexicon::default(),

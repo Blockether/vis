@@ -1,0 +1,4 @@
+{
+  global: vis_transcribe_*; Java_dev_vis_transcribe_VisTranscribe_*;
+  local: *;
+};
