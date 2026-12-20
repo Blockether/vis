@@ -148,16 +148,16 @@ fn skip_tag(chars: &[(char, usize)], start: usize) -> Option<usize> {
 fn utf8_pieces_spaces_and_late_punctuation_keep_the_emission_clock() {
     let mut text = String::new();
     let mut tokens = Vec::new();
-    for (piece, time_ms) in [
-        ("[noise] Speaker 2: ", 0),
-        ("D", 120),
-        ("zie", 240),
-        ("ń", 320),
-        (" ", 400),
-        ("dobry", 520),
-        (",", 1200),
-        (" już", 1600),
-        ("!", 1600),
+    for (piece, time_ms, confidence) in [
+        ("[noise] Speaker 2: ", 0, 0.),
+        ("D", 120, 0.125),
+        ("zie", 240, 1.),
+        ("ń", 320, 1.),
+        (" ", 400, 0.),
+        ("dobry", 520, 0.8),
+        (",", 1200, 0.),
+        (" już", 1600, 0.7),
+        ("!", 1600, 0.),
     ] {
         let start = text.len();
         text.push_str(piece);
@@ -165,7 +165,7 @@ fn utf8_pieces_spaces_and_late_punctuation_keep_the_emission_clock() {
             id: 1,
             bytes: start..text.len(),
             time_ms,
-            confidence: 0.9,
+            confidence,
         });
     }
     let decode = |method| from_tokens(&text, &tokens, 1620 * super::MS, method).unwrap();
@@ -176,4 +176,33 @@ fn utf8_pieces_spaces_and_late_punctuation_keep_the_emission_clock() {
     assert_eq!(result.words[1].end_seconds, 0.56);
     assert_eq!(result.words[2].end_seconds, 1.62);
     assert_eq!(result.segments().len(), 2);
+    assert_eq!(result.words[0].confidence, Some(0.5));
+    assert_eq!(result.words[1].confidence, Some(0.8));
+    assert_eq!(result.words[2].confidence, Some(0.7));
+    let arithmetic = decode(ConfidenceMethod::Arithmetic);
+    assert_eq!(arithmetic.words[0].confidence, Some((0.125 + 1. + 1.) / 3.));
+    assert_eq!(arithmetic.segments(), result.segments());
+}
+
+#[test]
+fn separate_emissions_on_one_frame_keep_zero_scores_and_skip_punctuation() {
+    let tokens = [0., 0.8, 0.1]
+        .into_iter()
+        .enumerate()
+        .map(|(i, confidence)| TokenEmission {
+            id: 1,
+            bytes: i..i + 1,
+            time_ms: 0,
+            confidence,
+        })
+        .collect::<Vec<_>>();
+    for (method, expected) in [
+        (ConfidenceMethod::Geometric, 0.),
+        (ConfidenceMethod::Arithmetic, 0.4),
+    ] {
+        let row = from_tokens("aa!", &tokens, RATE as usize, method).unwrap();
+        assert_eq!(row.words[0].confidence, Some(expected));
+        let row = from_tokens("...", &tokens, RATE as usize, method).unwrap();
+        assert_eq!(row.words[0].confidence, None);
+    }
 }

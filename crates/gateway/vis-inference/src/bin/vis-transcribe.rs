@@ -259,6 +259,10 @@ mod tests {
             "status --models-dir models --language auto",
             "status --models-dir models --mode clean",
             "install --models-dir models --mode verbatim",
+            "install --models-dir models --confidence-method geometric",
+            "status --models-dir models --confidence-method arithmetic",
+            "transcribe --models-dir models --input a.wav --confidence-method",
+            "transcribe --models-dir models --input a.wav --confidence-method arithmetic --confidence-method geometric",
             "transcribe --models-dir models --input a.wav --mode",
             "transcribe --models-dir models --input a.wav --mode verbatim --mode clean",
             "status --models-dir models --input a.wav",
@@ -274,6 +278,16 @@ mod tests {
                 .collect::<Vec<_>>();
             assert_eq!(run(&args, |_| {}).unwrap_err()["code"], "invalid_arguments");
         }
+    }
+
+    #[test]
+    fn unsupported_confidence_method_fails_before_opening_models_or_audio() {
+        let args = "transcribe --models-dir missing --input recording.wav --confidence-method min"
+            .split_whitespace()
+            .map(OsString::from)
+            .collect::<Vec<_>>();
+        let failure = run(&args, |_| panic!("unexpected progress")).unwrap_err();
+        assert_eq!(failure["code"], "unsupported_confidence_method");
     }
 
     #[test]

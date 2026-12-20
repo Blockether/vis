@@ -194,7 +194,7 @@ mod tests {
                 text: text.to_owned(),
                 start_seconds: i as f64,
                 end_seconds: i as f64 + 0.5,
-                confidence: None,
+                confidence: Some(0.7),
             })
             .collect();
         lex.correct_words(&mut words);
@@ -205,7 +205,9 @@ mod tests {
         assert_eq!(words[1].end_seconds, 1.5);
         assert_eq!(words[2].start_seconds, 2.);
         assert_eq!(words[2].end_seconds, 3.5);
+        assert_eq!(words[2].confidence, None);
         assert_eq!(words[3].start_seconds, 4.);
+        assert_eq!(words[3].confidence, Some(0.7));
     }
 
     #[test]
@@ -219,6 +221,23 @@ mod tests {
             phrase.replace("parakit", "Parakeet")
         );
         assert_eq!(lex.spelling(phrase), phrase);
+        let mut words = phrase
+            .split_whitespace()
+            .map(|text| crate::TimedWord {
+                text: text.to_owned(),
+                start_seconds: 0.,
+                end_seconds: 1.,
+                confidence: Some(0.8),
+            })
+            .collect();
+        lex.correct_words(&mut words);
+        assert_eq!(words[5].text, "Parakeet");
+        assert_eq!(words[5].confidence, None);
+        words[5].text = "parakeet".into();
+        words[5].confidence = Some(0.9);
+        lex.correct_words(&mut words);
+        assert_eq!(words[5].text, "Parakeet");
+        assert_eq!(words[5].confidence, Some(0.9));
         for line in [
             "Wczoraj widziałem parakit w ogrodzie.",
             "The model parakit works well in English.",
