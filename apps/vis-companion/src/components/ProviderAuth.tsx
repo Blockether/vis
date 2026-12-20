@@ -778,7 +778,7 @@ function ApiKeyFields({ auth, flow }: {
           autoCapitalize="off"
           autoCorrect="off"
           spellCheck={false}
-          placeholder="sk-…"
+          placeholder="sk-••••••••••••••••••••••••"
           onChange={(event) => auth.setApiKey(event.target.value)}
         />
       </FormLabel>
@@ -814,10 +814,13 @@ function FlowActions({ flow, showManual, auth, busy }: {
   busy: boolean;
 }) {
   return (
-    <div className="flex flex-col gap-(--layout-gap) sm:flex-row">
+    <div className="flex flex-wrap items-center justify-end gap-(--layout-gap)">
+      <Button variant="ghost" size="sm" onClick={() => void auth.cancelFlow()}>
+        Cancel
+      </Button>
       {flow.kind === 'pkce' && showManual && (
         <Button
-          className="flex-1"
+          size="sm"
           disabled={!auth.redirectUrl.trim() || busy}
           onClick={() => void auth.finishPkce()}
         >
@@ -826,16 +829,13 @@ function FlowActions({ flow, showManual, auth, busy }: {
       )}
       {flow.kind === 'api-key' && (
         <Button
-          className="flex-1"
+          size="sm"
           disabled={!auth.apiKey.trim() || busy}
           onClick={() => void auth.finishApiKey()}
         >
           {busy ? 'Saving…' : 'Save key'}
         </Button>
       )}
-      <Button variant="outline" className="flex-1" onClick={() => void auth.cancelFlow()}>
-        Cancel
-      </Button>
     </div>
   );
 }
@@ -909,9 +909,12 @@ function ProviderEndpoint({auth, chosen, onBack, onClose}: {
               : `Leave it blank for ${chosen.base_url ?? 'the default'}. The gateway resolves this address.`}
           </Text>
         </div>
-        <div className="flex flex-col gap-(--layout-gap) sm:flex-row">
+        <div className="flex flex-wrap items-center justify-end gap-(--layout-gap)">
+          <Button variant="ghost" size="sm" disabled={busy} onClick={onBack}>
+            Back
+          </Button>
           <Button
-            className="flex-1"
+            size="sm"
             disabled={busy || invalid}
             onClick={() => {
               void (async () => {
@@ -927,14 +930,6 @@ function ProviderEndpoint({auth, chosen, onBack, onClose}: {
             }}
           >
             {busy ? 'Adding…' : `Add ${chosen.label}`}
-          </Button>
-          <Button
-            variant="outline"
-            className="flex-1"
-            disabled={busy}
-            onClick={onBack}
-          >
-            Back
           </Button>
         </div>
       </div>

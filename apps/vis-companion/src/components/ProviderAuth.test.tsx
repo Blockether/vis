@@ -720,3 +720,18 @@ it('keeps the masked API key field visible before typing and on focus', () => {
   expect(key).toHaveAttribute('type', 'password');
   expect(key).toHaveClass('border', 'border-dialog-hint/65', 'focus:border-accent-ink');
 });
+
+it('saves a long masked key only on confirmation', () => {
+  const finishApiKey = vi.fn(async () => {});
+  const apiKey = 'example-'.repeat(5);
+  render(<ProviderNotice auth={state({ flow: apiKeyFlow('my-gateway'), apiKey, finishApiKey })} provider={provider('my-gateway')} />);
+  const key = screen.getByLabelText('API key');
+  expect(key).toHaveValue(apiKey);
+  fireEvent.focus(key);
+  fireEvent.blur(key);
+  expect(finishApiKey).not.toHaveBeenCalled();
+  const save = screen.getByRole('button', { name: 'Save key' });
+  expect(save).not.toHaveClass('flex-1');
+  fireEvent.click(save);
+  expect(finishApiKey).toHaveBeenCalledOnce();
+});
