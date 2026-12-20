@@ -12,11 +12,11 @@ use vis_testkit::assert_schema;
 
 #[test]
 fn picker_and_model_metadata_have_contract_shape() {
-    assert_eq!(PRESETS.len(), 15);
+    assert_eq!(PRESETS.len(), 37);
     let rows = picker(&["openai"], &["github-copilot"]);
     assert_schema("gateway", "provider_presets", &rows);
     let rows = rows["presets"].as_array().unwrap();
-    assert_eq!(rows.len(), 13);
+    assert_eq!(rows.len(), PRESETS.len() - 2);
     assert_eq!(rows[0]["id"], "anthropic");
     assert_eq!(rows[11]["id"], "mistral");
     assert_eq!(rows[12]["id"], "opencode-go");
@@ -839,4 +839,27 @@ fn a_model_block_holds_one_model_of_the_account() {
     // Forgetting an account forgets its models.
     h.forget("p@a");
     assert!(h.blocked(20_000).is_empty());
+}
+
+#[test]
+fn api_presets_have_model_metadata_and_send_the_selected_key() {
+    let catalog = Catalog::default();
+    for p in PRESETS.iter().skip_while(|p| p.id != "deepseek") {
+        let facts = p.facts(None, p.style, Some("sample"), None);
+        let (header, value) = match (p.id, p.style) {
+            ("cloudflare-ai-gateway", _) => ("cf-aig-authorization", "Bearer sample"),
+            (_, ApiStyle::Messages) => ("x-api-key", "sample"),
+            _ => ("authorization", "Bearer sample"),
+        };
+        assert_eq!(facts.headers[header], value, "{}", p.id);
+        for name in p.defaults {
+            let model = catalog.lookup(*p, name);
+            assert!(
+                model.context.is_some() && model.visible(*p),
+                "{}/{name}",
+                p.id
+            );
+            assert_eq!(model.tool_call, Some(true), "{}/{name}", p.id);
+        }
+    }
 }

@@ -3938,10 +3938,12 @@ export class GatewayClient {
    * LOCAL preset, whose address the user owns. The answer IS the new fleet, so
    * the caller repaints from it instead of racing a second read.
    */
-  async addProvider(providerId: string, baseUrl?: string): Promise<RouterProvider[]> {
+  async addProvider(providerId: string, baseUrl?: string, custom?: Pick<ProviderPreset, 'models' | 'api_style'>): Promise<RouterProvider[]> {
     const response = await this.request<{ providers: RouterProvider[] }>('POST', '/v1/providers', {
       id: providerId,
       base_url: baseUrl,
+      api_style: custom?.api_style,
+      models: custom?.models,
     });
     this.invalidateRouter();
     return response.providers;

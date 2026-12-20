@@ -621,13 +621,7 @@ impl Routes {
     async fn add(&self, input: &Value) -> Result<Value, ApiError> {
         let id = text(&input["id"])
             .ok_or_else(|| sdk_error("invalid-request", "id must be a non-blank provider id"))?;
-        let p = preset(id).ok_or_else(|| {
-            ApiError::new(
-                404,
-                "unknown-provider",
-                format!("no such provider preset: {id}"),
-            )
-        })?;
+        let entry = provider_entry(id, input)?;
         let _guard = self.mutation.lock().await;
         let mut config = self.current();
         if config.providers.iter().any(|p| p.id == id) {
@@ -637,13 +631,6 @@ impl Routes {
                 format!("{id} is already configured"),
             ));
         }
-        let entry = ConfiguredProvider {
-            id: id.into(),
-            base_url: text(&input["base_url"])
-                .map(str::to_owned)
-                .or_else(|| Some(p.base_url.into())),
-            ..ConfiguredProvider::default()
-        };
         self.hooks.change(ConfigChange::Add(entry.clone())).await?;
         config.suppressed.retain(|p| p != id);
         config.providers.push(entry);
@@ -1128,4 +1115,100 @@ impl Routing for Routes {
             }
         })
     }
+}
+
+fn provider_entry(id: &str, input: &Value) -> Result<ConfiguredProvider, ApiError> {
+    let mut entry = ConfiguredProvider {
+        id: id.into(),
+        base_url: text(&input["base_url"]).map(str::to_owned),
+        ..ConfiguredProvider::default()
+    };
+    if let Some(p) = preset(id) {
+        if id == "cloudflare-ai-gateway" {
+            let parts = entry
+                .base_url
+                .as_deref()
+                .unwrap_or_default()
+                .trim_end_matches('/')
+                .split('/')
+                .collect::<Vec<_>>();
+            if !matches!(parts.as_slice(),["https:", "", "gateway.ai.cloudflare.com","v1",account,gateway,"compat"] if [account,gateway].iter().all(|s| !s.is_empty() && s.bytes().all(|c|c.is_ascii_alphanumeric() || matches!(c,b'-'|b'_'))))
+            {
+                return Err(sdk_error(
+                    "invalid-request",
+                    "Enter the Cloudflare gateway URL ending in /compat.",
+                ));
+            }
+        }
+        entry.base_url.get_or_insert_with(|| p.base_url.into());
+        return Ok(entry);
+    }
+    let Some(style) = text(&input["api_style"]) else {
+        return Err(ApiError::new(
+            404,
+            "unknown-provider",
+            format!("no such provider preset: {id}"),
+        ));
+    };
+    if id.len() > 64
+        || !id.starts_with(|c: char| c.is_ascii_lowercase())
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        || !matches!(
+            style,
+            "openai-compatible-chat" | "openai-compatible-responses" | "anthropic"
+        )
+    {
+        return Err(sdk_error(
+            "invalid-request",
+            "Invalid provider ID or API style.",
+        ));
+    }
+    if !entry
+        .base_url
+        .as_deref()
+        .and_then(|url| url.parse::<http::Uri>().ok())
+        .is_some_and(|uri| {
+            matches!(uri.scheme_str(), Some("https" | "http"))
+                && uri
+                    .authority()
+                    .is_some_and(|a| !a.as_str().contains('@') && !a.host().is_empty())
+                && uri.query().is_none()
+        })
+    {
+        return Err(sdk_error(
+            "invalid-request",
+            "Enter an HTTP or HTTPS base URL without credentials or a query.",
+        ));
+    }
+    entry.api_style = Some(style.into());
+    let invalid = || sdk_error("invalid-request", "Enter at least one model ID.");
+    for model in input["models"]
+        .as_array()
+        .filter(|a| !a.is_empty())
+        .ok_or_else(invalid)?
+    {
+        let name = text(model)
+            .filter(|s| !s.contains(char::is_whitespace))
+            .ok_or_else(invalid)?;
+        entry.models.push(super::host::ConfiguredModel {
+            name: name.into(),
+            ..Default::default()
+        });
+    }
+    Ok(entry)
+}
+
+#[test]
+fn custom_provider_requires_an_endpoint_and_explicit_models() {
+    let mut input =
+        json!({"api_style":"anthropic","models":["org/model"],"base_url":"https://example.org/v1"});
+    let entry = provider_entry("my-host", &input).unwrap();
+    assert_eq!(entry.models[0].name, "org/model");
+    assert_eq!(entry.definition().style, Some(presets::ApiStyle::Messages));
+    assert!(provider_entry("../bad", &input).is_err());
+    assert!(provider_entry("cloudflare-ai-gateway", &input).is_err());
+    input["models"] = json!([]);
+    assert!(provider_entry("my-host", &input).is_err());
 }

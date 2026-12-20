@@ -115,10 +115,10 @@ function AddProviderBand({ state }: { state: ProviderAuth }) {
 }
 
 describe('AddProviderButton', () => {
-  it('offers nothing when every provider this machine knows is already configured', () => {
+  it('keeps custom providers available after all presets are configured', () => {
     expect(
       renderToStaticMarkup(<AddProviderButton auth={auth([])} isOpen={false} onToggle={() => {}} />),
-    ).toBe('');
+    ).toContain('More providers');
   });
 
 });
@@ -390,7 +390,9 @@ describe('ProviderRows', () => {
       </>,
     );
     const marks = Array.from(container.querySelectorAll('img'));
-    expect(marks.map((mark) => mark.getAttribute('src'))).toEqual([zai, openrouter, zai, ollama, mistralColor]);
+    expect(marks.map((mark) => mark.getAttribute('src'))).toEqual([openrouter, mistralColor]);
+    const masks = Array.from(container.querySelectorAll<HTMLElement>('.bg-current'), mark => mark.style.maskImage);
+    expect(masks).toEqual([zai, zai, ollama].map(url => expect.stringContaining(url)));
     for (const mark of marks) {
       expect(mark.style.backgroundColor).toBe('');
       expect(mark.style.mask).toBe('');
@@ -680,4 +682,26 @@ describe('providerLimitsLine', () => {
     render(<ProviderRows auth={state({ providers: [copilot()] })} />);
     expect(screen.getByText('20%')).toBeVisible();
   });
+});
+
+it('draws OpenCode Go with the theme ink and no outline', () => {
+  const {container} = render(<AddProviderPicker auth={state({presets:[preset('opencode-go')]})} onClose={() => {}} />);
+  expect(container.querySelector('.bg-current')?.getAttribute('style')).toContain('mask-image');
+});
+
+it('accepts custom models when no presets remain', async () => {
+  const addProvider = vi.fn(async () => {});
+  render(<AddProviderPicker auth={state({ presets: [], addProvider })} onClose={() => {}} />);
+  fireEvent.click(screen.getByText('Custom provider'));
+  const enter = (placeholder: string, value: string) =>
+    fireEvent.change(screen.getByPlaceholderText(placeholder), { target: { value } });
+  enter('my-provider', 'local-test');
+  enter('org/model, another-model', 'org/model, alpha, alpha');
+  enter('http://localhost:1234/v1', 'https://example.org/v1');
+  fireEvent.click(screen.getByText('OpenAI Chat Completions'));
+  fireEvent.click(await screen.findByText('Anthropic Messages'));
+  fireEvent.click(screen.getByText('Add custom provider'));
+  expect(addProvider).toHaveBeenCalledWith(expect.objectContaining({
+    id: 'local-test', models: ['org/model', 'alpha'], api_style: 'anthropic',
+  }), 'https://example.org/v1', {api_style: 'anthropic', models: ['org/model', 'alpha']});
 });

@@ -1313,8 +1313,9 @@ async fn provider_metadata_keeps_the_registry_and_picker_orders_separate() {
     let providers = catalog["providers"].as_array().unwrap();
     assert_eq!(providers.len(), PRESETS.len());
     assert_eq!(providers[0], json!({"id":"openai-codex","doc":null}));
-    assert_eq!(providers[1]["id"], "opencode-go");
-    assert_eq!(providers[2]["id"], "alibaba-coding-plan");
+    assert_eq!(providers[1]["id"], "minimax-coding-plan");
+    assert_eq!(providers[2]["id"], "opencode-go");
+    assert_eq!(providers[3]["id"], "alibaba-coding-plan");
     assert_eq!(catalog["models"], json!([]));
 
     let presets = get(ProviderOp::Presets, None).await.unwrap();

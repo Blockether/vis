@@ -232,7 +232,7 @@ fn fleet_routes_dispatch_and_write_contract_values() {
         (
             "POST",
             "/v1/providers",
-            json!({"id":" p ","base_url":"http://localhost/","api_key":"ignored"}),
+            json!({"id":" p ","base_url":"http://localhost/","api_key":"ignored","api_style":"anthropic","models":["a/b"]}),
             "router_fleet",
         ),
         ("DELETE", "/v1/providers/p", Value::Null, "router_fleet"),
@@ -317,7 +317,7 @@ fn fleet_routes_dispatch_and_write_contract_values() {
         calls[1],
         (
             ProviderOp::Add,
-            json!({"id":"p","base_url":"http://localhost"})
+            json!({"id":"p","base_url":"http://localhost","api_style":"anthropic","models":["a/b"]})
         )
     );
     assert_eq!(

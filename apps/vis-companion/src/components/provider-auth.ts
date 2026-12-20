@@ -223,7 +223,7 @@ export interface ProviderAuth extends ProviderFleet {
    */
   presets: ProviderPreset[] | null;
   loadPresets: () => Promise<void>;
-  addProvider: (preset: ProviderPreset, baseUrl?: string) => Promise<void>;
+  addProvider: (preset: ProviderPreset, baseUrl?: string, custom?: Pick<ProviderPreset, 'api_style' | 'models'>) => Promise<void>;
   removeProvider: (provider: RouterProvider) => Promise<void>;
   /**
    * Whether the gateway uses simplified thinking modes. It chooses the list of the
@@ -752,12 +752,12 @@ export function useProviderAuth(
    * exists.
    */
   const addProvider = useCallback(
-    async (preset: ProviderPreset, baseUrl?: string) => {
+    async (preset: ProviderPreset, baseUrl?: string, custom?: Pick<ProviderPreset, 'api_style' | 'models'>) => {
       setPending(`add:${preset.id}`);
       setErr(null);
       setNote(null);
       try {
-        const rows = await client.addProvider(preset.id, baseUrl);
+        const rows = await client.addProvider(preset.id, baseUrl, custom);
         setProviders(() => rows);
         setPresets((current) => current?.filter((row) => row.id !== preset.id) ?? null);
         setNote(`Added ${preset.label}.`, preset.id);

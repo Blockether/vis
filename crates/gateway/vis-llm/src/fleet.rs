@@ -147,7 +147,7 @@ impl Definition {
                 label: "Custom",
                 rank: None,
                 base_url: "",
-                style: ApiStyle::Chat,
+                style: self.style.unwrap_or(ApiStyle::Chat),
                 auth: AuthKind::ApiKey,
                 env: &[],
                 defaults: &[],

@@ -1,3 +1,22 @@
+import perplexity from '@lobehub/icons-static-svg/icons/perplexity-color.svg';
+import siliconcloud from '@lobehub/icons-static-svg/icons/siliconcloud-color.svg';
+import deepinfra from '@lobehub/icons-static-svg/icons/deepinfra-color.svg';
+import cohere from '@lobehub/icons-static-svg/icons/cohere-color.svg';
+import cloudflare from '@lobehub/icons-static-svg/icons/cloudflare-color.svg';
+import nvidia from '@lobehub/icons-static-svg/icons/nvidia-color.svg';
+import huggingface from '@lobehub/icons-static-svg/icons/huggingface-color.svg';
+import vercel from '@lobehub/icons-static-svg/icons/vercel.svg';
+import sambanova from '@lobehub/icons-static-svg/icons/sambanova-color.svg';
+import together from '@lobehub/icons-static-svg/icons/together-color.svg';
+import fireworks from '@lobehub/icons-static-svg/icons/fireworks-color.svg';
+import cerebras from '@lobehub/icons-static-svg/icons/cerebras-color.svg';
+import groq from '@lobehub/icons-static-svg/icons/groq.svg';
+import xiaomimimo from '@lobehub/icons-static-svg/icons/xiaomimimo.svg';
+import xai from '@lobehub/icons-static-svg/icons/xai.svg';
+import kimi from '@lobehub/icons-static-svg/icons/kimi.svg';
+import moonshot from '@lobehub/icons-static-svg/icons/moonshot.svg';
+import minimax from '@lobehub/icons-static-svg/icons/minimax-color.svg';
+import deepseek from '@lobehub/icons-static-svg/icons/deepseek-color.svg';
 import alibaba from '@lobehub/icons-static-svg/icons/alibabacloud-color.svg';
 import antigravity from '@lobehub/icons-static-svg/icons/antigravity-color.svg';
 import claude from '@lobehub/icons-static-svg/icons/claude-color.svg';
@@ -12,6 +31,28 @@ import zai from '@lobehub/icons-static-svg/icons/zai.svg';
 import type { RouterProvider } from '../lib/types';
 
 const logos = new Map([
+  ['deepseek', deepseek],
+  ['minimax', minimax],
+  ['moonshotai', moonshot],
+  ['kimi-code-plan-global', kimi],
+  ['xai', xai],
+  ['opencode', opencode],
+  ['minimax-coding-plan', minimax],
+  ['xiaomi', xiaomimimo],
+  ['alibaba', alibaba],
+  ['groq', groq],
+  ['cerebras', cerebras],
+  ['fireworks-ai', fireworks],
+  ['togetherai', together],
+  ['sambanova', sambanova],
+  ['vercel', vercel],
+  ['huggingface', huggingface],
+  ['nvidia', nvidia],
+  ['cloudflare-ai-gateway', cloudflare],
+  ['cohere', cohere],
+  ['deepinfra', deepinfra],
+  ['siliconflow', siliconcloud],
+  ['perplexity-agent', perplexity],
   ['openai-codex', openai], ['openai', openai], ['codex', openai],
   ['github-copilot', copilot], ['copilot', copilot],
   ['anthropic-coding-plan', claude], ['anthropic', claude], ['claude', claude],
@@ -20,20 +61,16 @@ const logos = new Map([
   ['alibaba-coding-plan', alibaba], ['alibaba-token-plan', alibaba], ['antigravity', antigravity],
 ]);
 
-// A fixed light edge keeps black SVGs readable on dark surfaces without recoloring them.
-const monochrome = new Set([copilot, zai, opencode, ollama, lmstudio]);
-const keyline = {
-  filter: 'drop-shadow(0.7px 0 0 white) drop-shadow(-0.7px 0 0 white) drop-shadow(0 0.7px 0 white) drop-shadow(0 -0.7px 0 white)',
-};
+const monochrome = new Set([openai, copilot, zai, ollama, lmstudio, opencode, moonshot, kimi, xai, xiaomimimo, groq, vercel]);
 
 /** The provider's logo, or its first letter. */
 export function ProviderMark({ provider, className = 'size-4' }: { provider: Pick<RouterProvider, 'id' | 'label'>; className?: string }) {
   const logo = logos.get(provider.id);
   const size = `${className} shrink-0`;
   if (!logo) return <span aria-hidden="true" className={`${size} grid place-items-center`}>{provider.label.slice(0, 1)}</span>;
-  if (logo === openai) {
+  if (monochrome.has(logo)) {
     return <span aria-hidden="true" className={`${size} inline-block bg-current`}
       style={{ maskImage: `url("${logo}")`, maskSize: 'contain', maskRepeat: 'no-repeat', maskPosition: 'center' }} />;
   }
-  return <img alt="" src={logo} className={size} style={monochrome.has(logo) ? keyline : undefined} />;
+  return <img alt="" src={logo} className={size} />;
 }

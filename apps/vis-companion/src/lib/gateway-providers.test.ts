@@ -190,3 +190,10 @@ describe('provider reads with a session context', () => {
     expect(calls).toHaveLength(4);
   });
 });
+
+it('sends the API format and models for a custom provider', async () => {
+  answerWith({ providers: [] });
+  const config = { api_style: 'anthropic', models: ['org/model'] };
+  await new GatewayClient(CONN).addProvider('my-host', 'https://example.org/v1', config);
+  expect(calls[0].body).toEqual({ id: 'my-host', base_url: 'https://example.org/v1', ...config });
+});

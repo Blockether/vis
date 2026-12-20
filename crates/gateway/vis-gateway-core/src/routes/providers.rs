@@ -126,7 +126,13 @@ fn dispatch<'a>(
                 let base = nonblank(&body["base_url"])
                     .map(|url| url.trim_end_matches('/'))
                     .filter(|url| !url.is_empty());
-                json!({"id": id, "base_url": base})
+                let mut entry = json!({"id": id, "base_url": base});
+                for key in ["api_style", "models"] {
+                    if let Some(value) = body.get(key) {
+                        entry[key] = value.clone();
+                    }
+                }
+                entry
             }
             ProviderOp::AuthComplete | ProviderOp::AuthPoll | ProviderOp::AuthCancel => {
                 auth_input(req, op == ProviderOp::AuthComplete).await?

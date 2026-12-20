@@ -499,6 +499,13 @@ fn update(state: &mut Value, raw: &Value, change: ConfigChange) {
             if let Some(base) = entry.base_url {
                 item["base_url"] = json!(base);
             }
+            if let Some(style) = entry.api_style {
+                item["api_style"] = json!(style);
+            }
+            if !entry.models.is_empty() {
+                item["models"] =
+                    json!(entry.models.into_iter().map(|m| m.name).collect::<Vec<_>>());
+            }
             providers.push(item);
         }
         ConfigChange::Remove(id) => {

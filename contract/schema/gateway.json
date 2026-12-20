@@ -11853,6 +11853,14 @@
         "id": {
           "type": "string"
         },
+        "api_style": {
+          "type": "string",
+          "enum": ["openai-compatible-chat", "openai-compatible-responses", "anthropic"]
+        },
+        "models": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
         "base_url": {
           "type": "string"
         }

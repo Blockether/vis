@@ -211,6 +211,29 @@ const CLAUDE_MODELS: &[&str] = &[
     "claude-haiku-5-5",
 ];
 
+const fn api(
+    id: &'static str,
+    label: &'static str,
+    base_url: &'static str,
+    style: ApiStyle,
+    env: &'static [&'static str],
+    defaults: &'static [&'static str],
+) -> Preset {
+    Preset {
+        id,
+        label,
+        base_url,
+        style,
+        env,
+        defaults,
+        rank: None,
+        auth: AuthKind::ApiKey,
+        catalog: CatalogSource::ModelsDev(id),
+        responses_path: None,
+        headers: &[],
+    }
+}
+
 pub const PRESETS: &[Preset] = &[
     Preset {
         id: "openai",
@@ -489,6 +512,188 @@ pub const PRESETS: &[Preset] = &[
         responses_path: None,
         headers: &[],
     },
+    api(
+        "deepseek",
+        "DeepSeek",
+        "https://api.deepseek.com",
+        ApiStyle::Chat,
+        &["DEEPSEEK_API_KEY"],
+        &["deepseek-v4-pro", "deepseek-flash"],
+    ),
+    api(
+        "minimax",
+        "MiniMax",
+        "https://api.minimax.io/anthropic/v1",
+        ApiStyle::Messages,
+        &["MINIMAX_API_KEY"],
+        &["MiniMax-M4", "MiniMax-M3.1-Flash"],
+    ),
+    api(
+        "moonshotai",
+        "Moonshot AI",
+        "https://api.moonshot.ai/v1",
+        ApiStyle::Chat,
+        &["MOONSHOT_API_KEY"],
+        &["kimi-k3.1-pro", "kimi-k3"],
+    ),
+    api(
+        "kimi-code-plan-global",
+        "Kimi Code",
+        "https://api.kimi.ai/coding/v1",
+        ApiStyle::Chat,
+        &["KIMI_API_KEY"],
+        &["kimi-for-coding", "k3.1-pro"],
+    ),
+    api(
+        "xai",
+        "xAI",
+        "https://api.x.ai/v1",
+        ApiStyle::Chat,
+        &["XAI_API_KEY"],
+        &["grok-4.7", "grok-4.6"],
+    ),
+    api(
+        "opencode",
+        "OpenCode Zen",
+        "https://opencode.ai/inference/openai/v1",
+        ApiStyle::Chat,
+        &["OPENCODE_ZEN_API_KEY"],
+        &["deepseek-v4-pro", "qwen3.8-max"],
+    ),
+    api(
+        "minimax-coding-plan",
+        "MiniMax Coding Plan",
+        "https://api.minimax.io/anthropic/v1",
+        ApiStyle::Messages,
+        &["MINIMAX_CODING_PLAN_API_KEY"],
+        &["MiniMax-M4", "MiniMax-M3.1-Flash"],
+    ),
+    api(
+        "xiaomi",
+        "Xiaomi MiMo",
+        "https://api.xiaomimimo.com/v1",
+        ApiStyle::Chat,
+        &["XIAOMI_API_KEY"],
+        &["mimo-v2.6-pro", "mimo-v2.6-flash"],
+    ),
+    api(
+        "alibaba",
+        "Alibaba Cloud (Qwen)",
+        "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+        ApiStyle::Chat,
+        &["DASHSCOPE_API_KEY"],
+        &["qwen4-max", "qwen4-35b-a3b"],
+    ),
+    api(
+        "groq",
+        "Groq",
+        "https://api.groq.com/openai/v1",
+        ApiStyle::Chat,
+        &["GROQ_API_KEY"],
+        &["openai/gpt-oss-120b", "openai/gpt-oss-20b"],
+    ),
+    api(
+        "cerebras",
+        "Cerebras",
+        "https://api.cerebras.ai/v1",
+        ApiStyle::Chat,
+        &["CEREBRAS_API_KEY"],
+        &["gpt-oss-120b", "qwen-3.8-27b"],
+    ),
+    api(
+        "fireworks-ai",
+        "Fireworks AI",
+        "https://api.fireworks.ai/inference/v1",
+        ApiStyle::Chat,
+        &["FIREWORKS_API_KEY"],
+        &[
+            "accounts/fireworks/models/kimi-k3p1-pro",
+            "accounts/fireworks/models/kimi-k3",
+        ],
+    ),
+    api(
+        "togetherai",
+        "Together AI",
+        "https://api.together.xyz/v1",
+        ApiStyle::Chat,
+        &["TOGETHER_API_KEY"],
+        &["moonshotai/Kimi-K3.1-Pro", "moonshotai/Kimi-K3"],
+    ),
+    api(
+        "sambanova",
+        "SambaNova",
+        "https://api.sambanova.ai/v1",
+        ApiStyle::Chat,
+        &["SAMBANOVA_API_KEY"],
+        &["GLM-5.3", "gpt-oss-120b"],
+    ),
+    api(
+        "vercel",
+        "Vercel AI Gateway",
+        "https://ai-gateway.vercel.sh/v1",
+        ApiStyle::Chat,
+        &["AI_GATEWAY_API_KEY"],
+        &["moonshotai/kimi-k3.1-pro", "moonshotai/kimi-k3"],
+    ),
+    api(
+        "huggingface",
+        "Hugging Face Inference Providers",
+        "https://router.huggingface.co/v1",
+        ApiStyle::Chat,
+        &["HF_TOKEN"],
+        &["deepseek-ai/DeepSeek-V4-Pro", "openai/gpt-oss-120b"],
+    ),
+    api(
+        "nvidia",
+        "NVIDIA NIM",
+        "https://integrate.api.nvidia.com/v1",
+        ApiStyle::Chat,
+        &["NVIDIA_API_KEY"],
+        &["moonshotai/kimi-k3.1-pro", "qwen/qwen4-35b-a3b"],
+    ),
+    api(
+        "cloudflare-ai-gateway",
+        "Cloudflare AI Gateway",
+        "https://gateway.ai.cloudflare.com/v1/{account}/{gateway}/compat",
+        ApiStyle::Chat,
+        &[],
+        &["deepseek/deepseek-v4-pro", "moonshotai/kimi-k3"],
+    ),
+    api(
+        "cohere",
+        "Cohere",
+        "https://api.cohere.ai/compatibility/v1",
+        ApiStyle::Chat,
+        &["COHERE_API_KEY"],
+        &["command-a-plus-05-2026", "command-a-03-2025"],
+    ),
+    api(
+        "deepinfra",
+        "DeepInfra",
+        "https://api.deepinfra.com/v1/openai",
+        ApiStyle::Chat,
+        &["DEEPINFRA_API_KEY"],
+        &["deepseek-ai/DeepSeek-V4-Pro", "openai/gpt-oss-120b"],
+    ),
+    api(
+        "siliconflow",
+        "SiliconFlow",
+        "https://api.siliconflow.com/v1",
+        ApiStyle::Chat,
+        &["SILICONFLOW_API_KEY"],
+        &["zai-org/GLM-5.3", "deepseek-ai/DeepSeek-V4-Pro-0813"],
+    ),
+    Preset {
+        responses_path: Some("/agent"),
+        ..api(
+            "perplexity-agent",
+            "Perplexity Agent",
+            "https://api.perplexity.ai/v1",
+            ApiStyle::Responses,
+            &["PERPLEXITY_API_KEY"],
+            &["xai/grok-4.7", "anthropic/claude-sonnet-5-5"],
+        )
+    },
 ];
 
 pub fn preset(id: &str) -> Option<&'static Preset> {
@@ -557,7 +762,9 @@ impl Preset {
             .filter(|s| !s.trim().is_empty())
             .or_else(|| (self.auth == AuthKind::Local).then_some(self.id))
         {
-            if self.auth != AuthKind::OAuth && style == ApiStyle::Messages {
+            if self.id == "cloudflare-ai-gateway" {
+                headers.insert("cf-aig-authorization".into(), format!("Bearer {key}"));
+            } else if self.auth != AuthKind::OAuth && style == ApiStyle::Messages {
                 headers.insert("x-api-key".into(), key.into());
             } else if style == ApiStyle::Gemini && self.auth != AuthKind::OAuth {
                 headers.insert("x-goog-api-key".into(), key.into());
