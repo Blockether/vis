@@ -38,6 +38,7 @@ pub(in crate::store) enum Action {
 /// One trusted, attenuated resource row. For publication the source is the
 /// selected snapshot. For list/fetch it is the published immutable revision,
 /// never its author's original file. Never merge partial grants across rows.
+#[derive(Clone)]
 pub(in crate::store) struct Grant {
     pub subject: String,
     pub scope: String,

@@ -92,7 +92,7 @@ impl Archive {
         Ok(())
     }
 
-    fn bind(&self, session: &mut Session<'_>) -> Result<NonZeroU64> {
+    pub(super) fn bind(&self, session: &mut Session<'_>) -> Result<NonZeroU64> {
         let request = &mut session.request;
         let mut rows = self.bindings.iter().filter(|row| {
             row.gateway == self.gateway && row.scope == request.scope && row.id == session.id
@@ -112,16 +112,15 @@ impl Archive {
         Ok(row.incarnation)
     }
 
-    pub(in crate::store) fn attach(
+    pub(super) fn prepare(
         &self,
-        council: &vis_store_sqlite::SqliteStore,
-        mut author: Session<'_>,
-        mut recipient: Session<'_>,
-        mut message: NewCouncilEntry,
+        author: &mut Session<'_>,
+        recipient: &mut Session<'_>,
+        message: &mut NewCouncilEntry,
         descriptor: &Descriptor,
-    ) -> Result<i64> {
-        let sender = self.bind(&mut author)?;
-        let receiver = self.bind(&mut recipient)?;
+    ) -> Result<u64> {
+        let sender = self.bind(author)?;
+        let receiver = self.bind(recipient)?;
         let publish = self.deadline(&author.request, Action::Publish, descriptor)?;
         let fetch = self.deadline(&recipient.request, Action::Fetch, descriptor)?;
         let scope = &author.request.scope;
@@ -136,19 +135,34 @@ impl Archive {
             || message.source_ref.is_some()
             || message.thread_id.is_some()
             || message.reply_to.is_some()
-            || !self.db.contains(revision(scope, descriptor))?
         {
             return Err(denied());
         }
         let sender = format!("{}.{sender}", author.request.membership);
-        let binding = message_hash(&message, &sender, receiver, &recipient)?;
+        let binding = message_hash(message, &sender, receiver, recipient)?;
         message.fingerprint = fingerprint(&sender, &binding, descriptor)?;
+        Ok(publish.min(fetch))
+    }
+
+    pub(in crate::store) fn attach(
+        &self,
+        council: &vis_store_sqlite::SqliteStore,
+        mut author: Session<'_>,
+        mut recipient: Session<'_>,
+        mut message: NewCouncilEntry,
+        descriptor: &Descriptor,
+    ) -> Result<i64> {
+        let deadline = self.prepare(&mut author, &mut recipient, &mut message, descriptor)?;
         let recipients = [recipient.id.to_owned()];
-        if !live(publish.min(fetch)) {
+        if !self
+            .db
+            .contains(revision(&author.request.scope, descriptor))?
+            || !live(deadline)
+        {
             return Err(denied());
         }
-        let stored = council
-            .council_insert_guarded(&message, &recipients, false, || live(publish.min(fetch)))?;
+        let stored =
+            council.council_insert_guarded(&message, &recipients, false, || live(deadline))?;
         if stored.fingerprint != message.fingerprint
             || stored.entry.ping != recipients
             || stored.entry.group_id != message.group_id

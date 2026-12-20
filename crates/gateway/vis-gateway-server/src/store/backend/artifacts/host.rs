@@ -1,7 +1,9 @@
 //! Private, synchronous host adapter. A client proof authenticates a key, not
 //! a session owner. Only the host can supply the reviewed ownership records.
+mod policy;
 use super::{message::Binding, *};
 use crate::client_proof::session::{Members, label};
+pub(in crate::store) use policy::Policy;
 use vis_codec::id::SpaceId;
 use vis_crypto::{
     IdentityId,
@@ -32,42 +34,60 @@ pub(in crate::store) fn identity(id: IdentityId) -> String {
 }
 
 /// No raw archive, grant, or general fetch may escape the roster check.
-pub(in crate::store) struct Attachments<'a>(&'a Archive);
+pub(in crate::store) struct Attachments<'a>(&'a mut Archive, &'a Policy);
 
 impl Attachments<'_> {
-    fn admit<'a>(&self, (id, access): (&'a str, Access<'_>)) -> Result<message::Session<'a>> {
-        Ok(message::Session {
+    fn admit<'a>(&mut self, (id, access): (&'a str, Access<'_>)) -> Result<message::Session<'a>> {
+        let mut session = message::Session {
             id,
             request: self.0.admit(access)?,
-        })
+        };
+        let incarnation = self.0.bind(&mut session)?;
+        self.0.grants.extend(self.1.select(&session, incarnation));
+        Ok(session)
     }
 
     pub(in crate::store) fn attach(
-        self,
+        mut self,
         council: &vis_store_sqlite::SqliteStore,
         author: (&str, Access<'_>),
         recipient: (&str, Access<'_>),
-        entry: vis_store::NewCouncilEntry,
-        descriptor: &Descriptor,
+        mut entry: vis_store::NewCouncilEntry,
+        snapshot: &Snapshot,
     ) -> Result<i64> {
-        self.0.attach(
-            council,
-            self.admit(author)?,
-            self.admit(recipient)?,
-            entry,
-            descriptor,
-        )
+        use vis_store::CouncilStore;
+        let mut author = self.admit(author)?;
+        let mut recipient = self.admit(recipient)?;
+        let descriptor = snapshot.descriptor();
+        let deadline = self
+            .0
+            .prepare(&mut author, &mut recipient, &mut entry, descriptor)?;
+        let revision = revision(&author.request.scope, descriptor);
+        if !self.0.db.contains(revision)? {
+            if council
+                .council_replay(author.id, &entry.idempotency_key)?
+                .is_some()
+            {
+                return Err(denied());
+            }
+            // Separate stores: a retry can reuse a staged revision. Never publish a
+            // Council reference before the immutable content is durable.
+            self.0
+                .db
+                .insert(revision, snapshot.bytes(), || live(deadline))?;
+        }
+        self.0.attach(council, author, recipient, entry, descriptor)
     }
 
     pub(in crate::store) fn read_attachment(
-        self,
+        mut self,
         council: &vis_store_sqlite::SqliteStore,
         reader: (&str, Access<'_>),
         entry: i64,
         deliver: impl FnOnce(Vec<u8>),
     ) -> Result<()> {
-        self.0
-            .read_attachment(council, self.admit(reader)?, entry, deliver)
+        let reader = self.admit(reader)?;
+        self.0.read_attachment(council, reader, entry, deliver)
     }
 }
 
@@ -82,12 +102,12 @@ impl Drop for Reset<'_> {
 impl Archive {
     /// Under the host authority lock, use a complete gateway snapshot for one
     /// operation. Do not retain authority after returning or unwinding.
-    pub(in crate::store) fn with_sessions<T>(
+    pub(in crate::store) fn with_sessions<'p, T>(
         &mut self,
         host: &Genesis,
         spaces: &mut Spaces,
         owners: &[Ownership<'_>],
-        load_grants: impl FnOnce() -> Result<Vec<Grant>>,
+        load_policy: impl FnOnce() -> Result<&'p Policy>,
         operation: impl FnOnce(Attachments<'_>) -> Result<T>,
     ) -> Result<T> {
         self.replace(Vec::new());
@@ -142,9 +162,10 @@ impl Archive {
         }
         spaces.with_memberships(&gateway, &selected, || {
             // Read local policy only after the roster is locked. Never reuse prior grants.
-            self.replace_bound(load_grants()?, bindings)?;
+            let policy = load_policy()?;
+            self.replace_bound(Vec::new(), bindings)?;
             let active = Reset(self);
-            operation(Attachments(active.0))
+            operation(Attachments(active.0, policy))
         })?
     }
 }

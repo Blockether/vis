@@ -1,5 +1,5 @@
 use super::super::{
-    host::{Ownership, identity as key},
+    host::{Ownership, Policy, identity as key},
     message::Session,
 };
 use super::*;
@@ -152,21 +152,23 @@ fn host_requires_current_person_and_session_in_the_same_space() {
         let snapshot =
             Snapshot::first(&gateway, publish.actor, "notes", "text/plain", b"shared").unwrap();
         let d = snapshot.descriptor();
-        let grants = || {
-            Ok(vec![
-                Grant {
-                    scope: scope.into(),
-                    ..grant(&author, Publish, d)
-                },
-                Grant {
-                    scope: scope.into(),
-                    membership: n(2),
-                    ..grant(&recipient, Fetch, d)
-                },
-            ])
+        let sender_grant = || Grant {
+            scope: scope.into(),
+            ..grant(&author, Publish, d)
         };
-        db.replace(grants().unwrap());
-        db.publish(db.admit(publish).unwrap(), &snapshot).unwrap();
+        let reader_grant = || Grant {
+            scope: scope.into(),
+            membership: n(2),
+            ..grant(&recipient, Fetch, d)
+        };
+        let mut policy = Policy::default();
+        policy
+            .replace(
+                &host,
+                [(&rows[0], sender_grant()), (&rows[1], reader_grant())],
+            )
+            .unwrap();
+        let grants = || Ok(&policy);
         let receiver = |db: &Archive| Session {
             id: to.as_str(),
             request: db.admit(access(&recipient, 2, Fetch)).unwrap(),
@@ -180,26 +182,52 @@ fn host_requires_current_person_and_session_in_the_same_space() {
         );
         rows[1].owner = reader;
         rows[1].membership = n(2);
-        let id = db
-            .with_sessions(&host, &mut spaces, &rows, grants, |db| {
-                db.attach(
-                    &council,
-                    (from.as_str(), access(&author, 1, Publish)),
-                    (to.as_str(), access(&recipient, 2, Fetch)),
-                    NewCouncilEntry {
-                        group_id: Some(scope.into()),
-                        author_session_id: from.clone(),
-                        activation_id: "active".into(),
-                        source: "host".into(),
-                        idempotency_key: "once".into(),
-                        title: Some("Review".into()),
-                        content: "review".into(),
-                        ..Default::default()
-                    },
-                    d,
-                )
-            })
+        let send = |db: &mut Archive, spaces: &mut Spaces, policy: &Policy| {
+            db.with_sessions(
+                &host,
+                spaces,
+                &rows,
+                || Ok(policy),
+                |db| {
+                    db.attach(
+                        &council,
+                        (from.as_str(), access(&author, 1, Publish)),
+                        (to.as_str(), access(&recipient, 2, Fetch)),
+                        NewCouncilEntry {
+                            group_id: Some(scope.into()),
+                            author_session_id: from.clone(),
+                            activation_id: "active".into(),
+                            source: "host".into(),
+                            idempotency_key: "once".into(),
+                            title: Some("Review".into()),
+                            content: "review".into(),
+                            ..Default::default()
+                        },
+                        &snapshot,
+                    )
+                },
+            )
+        };
+        let mut stale = Policy::default();
+        let previous = Ownership {
+            incarnation: n(1),
+            ..rows[1]
+        };
+        stale
+            .replace(
+                &host,
+                [(&rows[0], sender_grant()), (&previous, reader_grant())],
+            )
             .unwrap();
+        assert!(send(&mut db, &mut spaces, &stale).is_err());
+        let mut sender_only = Policy::default();
+        sender_only
+            .replace(&host, [(&rows[0], sender_grant())])
+            .unwrap();
+        assert!(send(&mut db, &mut spaces, &sender_only).is_err());
+        assert!(!db.db.contains(revision(scope, d)).unwrap());
+        let id = send(&mut db, &mut spaces, &policy).unwrap();
+        assert_eq!(send(&mut db, &mut spaces, &policy).unwrap(), id);
         assert!(
             db.read_attachment(&council, receiver(&db), id, |_| panic!("retained access"))
                 .is_err()
@@ -226,7 +254,19 @@ fn host_requires_current_person_and_session_in_the_same_space() {
         })
         .unwrap();
         assert_eq!(out.as_deref(), Some(snapshot.bytes()));
-        let revoked = || Ok(vec![grants()?.remove(0)]);
+        let mut restricted = Policy::default();
+        restricted
+            .replace(&host, [(&rows[1], reader_grant())])
+            .unwrap();
+        assert!(
+            restricted
+                .replace(
+                    &host,
+                    [(&rows[1], reader_grant()), (&rows[0], reader_grant())]
+                )
+                .is_err()
+        );
+        let revoked = || Ok(&restricted);
         assert!(
             db.with_sessions(&host, &mut spaces, &rows, revoked, |db| {
                 db.read_attachment(&council, (&to, access(&recipient, 2, Fetch)), id, |_| {
@@ -317,19 +357,20 @@ fn one_hosted_session_has_one_owner_across_spaces() {
             incarnation: NonZeroU64::new(2).unwrap(),
             expires_at: u64::MAX,
         };
+        let policy = Policy::default();
         let mut rows = [assignment(&first, alice, 1), assignment(&second, bob, 1)];
         assert!(
             db.with_sessions(
                 &host,
                 &mut spaces,
                 &rows,
-                || Ok(vec![]),
+                || Ok(&policy),
                 |_| -> Result<()> { panic!("conflicting owners admitted") }
             )
             .is_err()
         );
         rows[1] = assignment(&second, alice, 3);
-        db.with_sessions(&host, &mut spaces, &rows, || Ok(vec![]), |_| Ok(()))
+        db.with_sessions(&host, &mut spaces, &rows, || Ok(&policy), |_| Ok(()))
             .unwrap();
     });
 }
