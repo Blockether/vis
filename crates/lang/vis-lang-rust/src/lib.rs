@@ -2,9 +2,12 @@
 mod affected;
 mod cargo_tools;
 mod checks;
+#[cfg(not(all(target_os = "macos", feature = "live-repl")))]
 mod driver;
 mod errors;
 mod ipc;
+#[cfg(all(target_os = "macos", feature = "live-repl"))]
+mod live;
 mod repl;
 mod tools;
 pub mod wire;
@@ -50,14 +53,18 @@ pub fn declaration() -> serde_json::Value {
         "version": env!("CARGO_PKG_VERSION"),
         "description": "Workspace-aware Rust REPL, Cargo checks, tests, builds, rustfmt and Clippy.",
         "category": "tools", "alias": "rs",
-        "permissions": {"files":[{"path":"${workspace}", "mode":"read_write", "reason":"Run Rust code in the project directory."}]},
+        "permissions": {"env":["VIS_LANG_IDLE_S"],"files":[{"path":"${workspace}", "mode":"read_write", "reason":"Run Rust code in the project directory."}]},
         "skills": [], "hooks": [{"id":"before_block", "handler":"before_block", "phase":"before", "ops":["py3"]}],
     });
     vis_extension::manifest::declaration(&extension(), metadata).expect("valid Rust tools")
 }
 pub fn runtime_hook() {
+    #[cfg(not(all(target_os = "macos", feature = "live-repl")))]
     evcxr::runtime_hook();
 }
 pub fn driver() -> anyhow::Result<()> {
-    driver::run()
+    #[cfg(not(all(target_os = "macos", feature = "live-repl")))]
+    return driver::run();
+    #[cfg(all(target_os = "macos", feature = "live-repl"))]
+    Ok(live::serve(ipc::connect()?)?)
 }

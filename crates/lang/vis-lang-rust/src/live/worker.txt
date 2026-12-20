@@ -1,0 +1,55 @@
+// Compiled by exactly the same rustc and target as every cell. Not a stable ABI.
+use std::{
+    any::Any,
+    collections::BTreeMap,
+    ffi::{CStr, CString, c_char, c_void},
+    fs,
+    io::{self, BufRead, Write},
+};
+unsafe extern "C" {
+    fn dlopen(name: *const c_char, flags: i32) -> *mut c_void;
+    fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
+    fn dlerror() -> *const c_char;
+}
+type Store = BTreeMap<String, (String, Box<dyn Any>)>;
+type Run = fn(&mut Store) -> Result<String, String>;
+
+fn load(path: &str) -> Result<Run, String> {
+    let file = CString::new(path).unwrap();
+    // Only the session's own dylibs are loaded. Keep them mapped for the lifetime
+    // of values, drop glue, vtables and callbacks held by this process.
+    unsafe {
+        let handle = dlopen(file.as_ptr(), 2);
+        if handle.is_null() {
+            return Err(CStr::from_ptr(dlerror()).to_string_lossy().into_owned());
+        }
+        let symbol = dlsym(handle, c"vis_live_cell".as_ptr());
+        if symbol.is_null() {
+            return Err(CStr::from_ptr(dlerror()).to_string_lossy().into_owned());
+        }
+        Ok(std::mem::transmute::<*mut c_void, Run>(symbol))
+    }
+}
+fn main() -> io::Result<()> {
+    let dir = std::path::PathBuf::from(std::env::args_os().nth(1).unwrap());
+    let mut store = Store::new();
+    for line in io::stdin().lock().lines() {
+        let id = line?;
+        let path = dir.join(format!("libcell_{id}.dylib"));
+        let result = load(path.to_str().unwrap()).and_then(|run| run(&mut store));
+        io::stdout().flush()?;
+        io::stderr().flush()?;
+        let names = store
+            .iter()
+            .map(|(k, (ty, _))| format!("{k}\t{ty}\n"))
+            .collect::<String>();
+        fs::write(dir.join("types"), names)?;
+        let answer = match result {
+            Ok(v) => format!("+{v}"),
+            Err(e) => format!("-{e}"),
+        };
+        fs::write(dir.join("reply.tmp"), answer)?;
+        fs::rename(dir.join("reply.tmp"), dir.join(format!("reply-{id}")))?;
+    }
+    Ok(())
+}

@@ -1,0 +1,24 @@
+type __Store = std::collections::BTreeMap<String, (String, Box<dyn std::any::Any>)>;
+fn __put<T: 'static>(s: &mut __Store, name: &str, v: T) {
+    s.insert(
+        name.to_owned(),
+        (std::any::type_name::<T>().to_string(), Box::new(v)),
+    );
+}
+fn __get<T: 'static>(s: &mut __Store, name: &str, _: Option<T>) -> T {
+    *s.remove(name).unwrap().1.downcast::<T>().unwrap()
+}
+fn __matches<T: 'static>(s: &__Store, name: &str, _: &Option<T>) -> bool {
+    s.get(name).is_some_and(|(_, v)| v.is::<T>())
+}
+fn __hint<T, F: FnOnce() -> Result<T, Box<dyn std::error::Error>>>(_: F, empty: T) -> T {
+    empty
+}
+fn __check<T>(name: &str, _: &T) -> Result<(), String> {
+    if std::any::type_name::<T>().contains("{{closure}}") {
+        return Err(format!(
+            "Cannot persist closure {name}. Use a function pointer or Box<dyn Fn>."
+        ));
+    }
+    Ok(())
+}

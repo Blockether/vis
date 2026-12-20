@@ -1,0 +1,566 @@
+//! Experimental persistent macOS driver. Only for local trusted-code tests.
+use crate::wire::{Reply, Request};
+use ra_ap_rustc_lexer::{FrontmatterAllowed, TokenKind, tokenize};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    io::{self, Read, Seek, Write},
+    net::TcpStream,
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
+    thread,
+    time::Duration,
+};
+type Names = BTreeMap<String, bool>;
+#[derive(Default)]
+struct Cell {
+    items: String,
+    imports: String,
+    statements: String,
+    tail: String,
+    names: Names,
+}
+fn parse(code: &str) -> Cell {
+    let mut c = Cell::default();
+    let mut offset = 0;
+    let mut start = 0;
+    let mut depth = 0;
+    let mut words = vec![];
+    for token in tokenize(code, FrontmatterAllowed::No) {
+        let before = offset;
+        offset += token.len as usize;
+        if matches!(
+            token.kind,
+            TokenKind::Whitespace | TokenKind::LineComment { .. } | TokenKind::BlockComment { .. }
+        ) {
+            continue;
+        }
+        let word = &code[before..offset];
+        words.push(word);
+        match word {
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" => depth -= 1,
+            _ => {}
+        }
+        if depth != 0 {
+            continue;
+        }
+        let head = words[0];
+        let item = matches!(
+            head,
+            "fn" | "struct" | "enum" | "impl" | "type" | "trait" | "mod" | "const" | "pub" | "#"
+        );
+        if word != ";" && !(word == "}" && item) {
+            continue;
+        }
+        let chunk = &code[start..offset];
+        if item {
+            if !matches!(head, "impl" | "pub" | "#") {
+                c.items.push_str("pub ");
+            }
+            // Each cell is a crate. Expose fields of structs declared at REPL scope.
+            if head == "struct" && matches!(words.get(2), Some(&("(" | "{"))) {
+                let mut at = 0;
+                let mut nest = 0;
+                let mut field = false;
+                for &w in &words {
+                    let pos = w.as_ptr() as usize - chunk.as_ptr() as usize;
+                    if field && !matches!(w, ")" | "}" | "," | "#") {
+                        if w != "pub" {
+                            c.items.push_str(&chunk[at..pos]);
+                            c.items.push_str("pub ");
+                            at = pos;
+                        }
+                        field = false;
+                    }
+                    match w {
+                        "(" | "{" | "[" | "<" => nest += 1,
+                        ")" | "}" | "]" | ">" => nest -= 1,
+                        _ => {}
+                    }
+                    if nest == 1 && matches!(w, "(" | "{" | ",") {
+                        field = true;
+                    }
+                }
+                c.items.push_str(&chunk[at..]);
+            } else {
+                c.items.push_str(chunk);
+            }
+            c.items.push('\n');
+        } else if head == "use" {
+            c.imports.push_str(chunk);
+            c.imports.push('\n');
+        } else {
+            if head == "let" {
+                let mut mutable = false;
+                for w in words.iter().skip(1).copied() {
+                    if matches!(w, "=" | ":" | ";") {
+                        break;
+                    }
+                    if w == "mut" {
+                        mutable = true;
+                        continue;
+                    }
+                    if w != "_"
+                        && w != "ref"
+                        && w.starts_with(|ch: char| ch.is_lowercase() || ch == '_')
+                    {
+                        c.names.insert(w.into(), mutable);
+                        mutable = false;
+                    }
+                }
+            }
+            c.statements.push_str(chunk);
+            c.statements.push('\n');
+        }
+        words.clear();
+        start = offset;
+    }
+    if !words.is_empty() {
+        c.tail = code[start..].trim().to_owned();
+    }
+    c
+}
+#[derive(Default)]
+struct Engine {
+    history: String,
+    search: BTreeSet<PathBuf>,
+    dir: PathBuf,
+    child: Option<Child>,
+    types: BTreeMap<String, String>,
+    mutable: Names,
+    imports: String,
+    items: Vec<String>,
+    deps: BTreeMap<String, String>,
+    seq: u64,
+    stdout: u64,
+    stderr: u64,
+}
+impl Drop for Engine {
+    fn drop(&mut self) {
+        self.halt();
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+impl Engine {
+    fn halt(&mut self) {
+        if let Some(mut c) = self.child.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        self.types.clear();
+        self.history.clear();
+        self.mutable.clear();
+        self.stdout = 0;
+        self.stderr = 0;
+    }
+    fn compiler(&self) -> Command {
+        let mut cmd = Command::new("rustc");
+        cmd.current_dir(&self.dir).args([
+            "--edition=2024",
+            "-A",
+            "warnings",
+            "-Cprefer-dynamic",
+            "-Crpath",
+        ]);
+        cmd
+    }
+    fn boot(&mut self) -> io::Result<()> {
+        if self.child.is_some() {
+            return Ok(());
+        }
+        let exe = self.dir.join("worker");
+        if !exe.exists() {
+            fs::write(self.dir.join("worker.rs"), include_str!("worker.txt"))?;
+            let out = self
+                .compiler()
+                .args(["worker.rs", "-o", "worker"])
+                .output()?;
+            if !out.status.success() {
+                return Err(io::Error::other(
+                    String::from_utf8_lossy(&out.stderr).into_owned(),
+                ));
+            }
+        }
+        self.child = Some(
+            Command::new(exe)
+                .arg(&self.dir)
+                .stdin(Stdio::piped())
+                .stdout(fs::File::create(self.dir.join("out"))?)
+                .stderr(fs::File::create(self.dir.join("err"))?)
+                .spawn()?,
+        );
+        Ok(())
+    }
+    fn dependency(&mut self, code: &str) -> io::Result<Reply> {
+        let mut next = self.deps.clone();
+        for line in code
+            .lines()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != "()")
+        {
+            let Some((name, def)) = line.strip_prefix(":dep ").and_then(|s| s.split_once('='))
+            else {
+                return Ok(Reply::failed("Expected :dep name = spec".into()));
+            };
+            let key = name.trim();
+            if !key
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+            {
+                return Ok(Reply::failed("Invalid crate name".into()));
+            }
+            let mut doc = match format!("dep={def}").parse::<toml::Table>() {
+                Ok(v) => v,
+                Err(e) => return Ok(Reply::failed(e.to_string())),
+            };
+            if doc.len() != 1 {
+                return Ok(Reply::failed("Expected one dependency".into()));
+            }
+            if let Some(path) = doc.get_mut("dep").and_then(|t| t.get_mut("path"))
+                && let Some(s) = path.as_str()
+            {
+                *path = toml::Value::String(
+                    std::env::current_dir()?
+                        .join(s)
+                        .canonicalize()?
+                        .to_string_lossy()
+                        .to_string(),
+                );
+            }
+            next.insert(key.to_string(), doc["dep"].to_string());
+        }
+        if next == self.deps {
+            return Ok(Reply::default());
+        }
+        let deps = next
+            .iter()
+            .map(|(k, v)| format!("{k} = {v}\n"))
+            .collect::<String>();
+        let imports = next
+            .keys()
+            .map(|k| format!("pub extern crate {};\n", k.replace('-', "_")))
+            .collect::<String>();
+        fs::write(
+            self.dir.join("Cargo.toml"),
+            format!(
+                "[workspace]\n[package]\nname='live_deps'\nversion='0.1.0'\nedition='2024'\n[lib]\npath='deps.rs'\n[dependencies]\n{deps}"
+            ),
+        )?;
+        fs::write(self.dir.join("deps.rs"), imports)?;
+        let out = Command::new("cargo")
+            .current_dir(&self.dir)
+            .args(["build", "--lib", "--message-format=json-render-diagnostics"])
+            .env("CARGO_TARGET_DIR", self.dir.join("target"))
+            .env_remove("CARGO_BUILD_BUILD_DIR")
+            .env_remove("CARGO_ENCODED_RUSTFLAGS")
+            .env("RUSTFLAGS", "-Cprefer-dynamic")
+            .output()?;
+        if !out.status.success() {
+            return Ok(Reply::failed(
+                String::from_utf8_lossy(&out.stderr).into_owned(),
+            ));
+        }
+        let mut search = BTreeSet::new();
+        for row in String::from_utf8_lossy(&out.stdout).lines() {
+            let Ok(msg) = serde_json::from_str::<serde_json::Value>(row) else {
+                continue;
+            };
+            for file in msg["filenames"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|s| s.as_str())
+            {
+                if let Some(dir) = Path::new(file).parent() {
+                    search.insert(dir.to_path_buf());
+                }
+            }
+        }
+        self.search = search;
+        self.deps = next;
+        Ok(Reply::default())
+    }
+    fn source(&self, c: &Cell, skip: &BTreeSet<String>) -> String {
+        let mut code = String::from("extern crate alloc;\n");
+        for name in &self.items {
+            code += &format!("use {name}::*;\n");
+        }
+        if !self.deps.is_empty() {
+            code += "use live_deps::*;\n";
+        }
+        code += &self.imports;
+        code += &c.imports;
+        code += &c.items;
+        code += include_str!("support.txt");
+        code += "\n#[unsafe(no_mangle)] pub fn vis_live_cell(__s:&mut __Store)->Result<String,String>{\n";
+        // rustc infers even private types in a closure which is never called.
+        // Match every dynamic value before taking ownership of any binding.
+        if !self.types.is_empty() {
+            let mut pattern = String::new();
+            let mut tuple = String::new();
+            let mut empty = String::new();
+            for name in self.types.keys() {
+                pattern += &format!("{name},");
+                tuple += &format!("Some({name}),");
+                empty += "None,";
+            }
+            code += &format!(
+                "let ({pattern})=__hint(||{{\n{}\nOk(({tuple}))}},({empty}));\n",
+                self.history
+            );
+            for name in self.types.keys() {
+                code += &format!(
+                    "if !__matches(__s,{name:?},&{name}){{return Err(String::from(\"incompatible binding: {name}\"))}}\n"
+                );
+            }
+            for name in self.types.keys() {
+                let prefix = if self.mutable.get(name) == Some(&true) {
+                    "mut "
+                } else {
+                    ""
+                };
+                code += &format!("let {prefix}{name}=__get(__s,{name:?},{name});\n");
+            }
+        }
+        code += "let __r=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||->Result<String,Box<dyn std::error::Error>>{\n";
+        code += &c.statements;
+        if c.tail.is_empty() {
+            code += "let __text=String::new();\n";
+        } else {
+            code += &format!(
+                "let __v=&({}\n);let __text=if std::any::type_name_of_val(__v)==\"()\"{{String::new()}}else{{format!(\"{{:?}}\",__v)}};\n",
+                c.tail
+            );
+        }
+        for name in c.names.keys().filter(|n| !skip.contains(*n)) {
+            code += &format!("__check({name:?},&{name})?;\n");
+        }
+        for name in c.names.keys().filter(|n| !skip.contains(*n)) {
+            code += &format!("__put(__s,{name:?},{name});\n");
+        }
+        code += "Ok(__text)}));\n";
+        for name in self
+            .types
+            .keys()
+            .filter(|n| !skip.contains(*n) && !c.names.contains_key(*n))
+        {
+            code += &format!("__put(__s,{name:?},{name});\n");
+        }
+        code +=
+            "match __r{Ok(r)=>r.map_err(|e|e.to_string()),Err(_)=>Err(String::from(\"panic\"))}}";
+        code
+    }
+    fn eval(&mut self, code: &str, cancel: &AtomicU64, id: u64) -> io::Result<Reply> {
+        if code.trim() == ":clear" {
+            self.halt();
+            self.imports.clear();
+            self.items.clear();
+            self.deps.clear();
+            return Ok(Reply::default());
+        }
+        if code.trim_start().starts_with(":dep ") {
+            return self.dependency(code);
+        }
+        self.boot()?;
+        self.seq += 1;
+        let c = parse(code);
+        let name = format!("cell_{}", self.seq);
+        let mut skip = BTreeSet::new();
+        loop {
+            let src = self.source(&c, &skip);
+            fs::write(self.dir.join("cell.rs"), src)?;
+            let mut cmd = self.compiler();
+            cmd.args([
+                "--crate-type=dylib",
+                "--crate-name",
+                &name,
+                "cell.rs",
+                "--error-format=json",
+                "-L",
+                ".",
+            ]);
+            for n in &self.items {
+                cmd.arg("--extern").arg(format!("{n}=lib{n}.dylib"));
+            }
+            for dir in &self.search {
+                cmd.arg("-L").arg(format!("dependency={}", dir.display()));
+            }
+            if !self.deps.is_empty() {
+                cmd.args([
+                    "--extern",
+                    "live_deps=target/debug/liblive_deps.rlib",
+                    "-L",
+                    "dependency=target/debug/deps",
+                ]);
+            }
+            let out = cmd.output()?;
+            if cancel.load(Ordering::Acquire) == id {
+                return Ok(Reply::failed("interrupted".into()));
+            }
+            if out.status.success() {
+                break;
+            }
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let mut retry = false;
+            let mut text = String::new();
+            for line in stderr.lines() {
+                let Ok(msg) = serde_json::from_str::<serde_json::Value>(line) else {
+                    continue;
+                };
+                text += msg["rendered"].as_str().unwrap_or("");
+                if msg["code"]["code"] == "E0382" {
+                    for span in msg["spans"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter(|s| s["is_primary"] == true)
+                    {
+                        if let Some(n) = span["text"][0]["text"]
+                            .as_str()
+                            .and_then(|s| {
+                                s.strip_prefix("__put(__s,\"")
+                                    .or_else(|| s.strip_prefix("__check(\""))
+                            })
+                            .and_then(|s| s.split('"').next())
+                        {
+                            retry |= skip.insert(n.to_string());
+                        }
+                    }
+                }
+            }
+            if !retry {
+                return Ok(Reply::failed(if text.is_empty() {
+                    stderr.into_owned()
+                } else {
+                    text
+                }));
+            }
+        }
+        let proc = self.child.as_mut().unwrap();
+        writeln!(proc.stdin.as_mut().unwrap(), "{}", self.seq)?;
+        let path = self.dir.join(format!("reply-{}", self.seq));
+        while !path.exists() {
+            if cancel.load(Ordering::Acquire) == id || proc.try_wait()?.is_some() {
+                self.halt();
+                return Ok(Reply::failed("worker stopped; live values dropped".into()));
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        let result = fs::read_to_string(path)?;
+        self.types = fs::read_to_string(self.dir.join("types"))?
+            .lines()
+            .filter_map(|s| s.split_once('\t'))
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect();
+        if result.starts_with('+') {
+            self.history += &c.statements;
+            self.mutable.extend(c.names);
+        }
+        if self.types.is_empty() {
+            self.history.clear();
+        }
+
+        if !c.items.is_empty() {
+            self.items.push(name)
+        }
+        self.imports += &c.imports;
+        let mut reply = Reply {
+            out: read_new(&self.dir.join("out"), &mut self.stdout)?,
+            err: read_new(&self.dir.join("err"), &mut self.stderr)?,
+            ..Reply::default()
+        };
+        if let Some(value) = result.strip_prefix('+') {
+            reply.value = value.into()
+        } else {
+            reply.error = result[1..].into()
+        }
+        Ok(reply)
+    }
+}
+fn read_new(path: &Path, pos: &mut u64) -> io::Result<String> {
+    let mut file = fs::File::open(path)?;
+    file.seek(io::SeekFrom::Start(*pos))?;
+    let mut data = vec![];
+    let end = file.metadata()?.len();
+    let size = end.saturating_sub(*pos);
+    let limit = 4 * 1024 * 1024;
+    file.take(size.min(limit)).read_to_end(&mut data)?;
+    if size > limit {
+        data.extend_from_slice(b"\n[output truncated]\n");
+    }
+    *pos = end;
+    Ok(String::from_utf8_lossy(&data).into_owned())
+}
+pub fn serve(stream: TcpStream) -> io::Result<()> {
+    let base = std::env::var_os("EVCXR_TMPDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    fs::create_dir_all(&base)?;
+    let dir = base.join(format!("live-{}", std::process::id()));
+    fs::create_dir(&dir)?;
+    let mut engine = Engine::default();
+    engine.dir = dir;
+    let reader = stream.try_clone()?;
+    let (tx, rx) = mpsc::sync_channel(8);
+    let cancel = Arc::new(AtomicU64::new(u64::MAX));
+    let signal = cancel.clone();
+    thread::spawn(move || {
+        let mut active = u64::MAX;
+        while let Ok((id, op)) = Request::read(&reader) {
+            if op == Request::Interrupt {
+                signal.store(id, Ordering::Release)
+            } else {
+                active = id;
+                if tx.send((id, op)).is_err() {
+                    break;
+                }
+            }
+        }
+        signal.store(active, Ordering::Release);
+    });
+    if let Some(marker) = std::env::var_os("VIS_RS_WARMED").filter(|p| !p.is_empty()) {
+        engine.boot()?;
+        fs::File::create_new(marker)?;
+    }
+    let idle = std::env::var("VIS_LANG_IDLE_S")
+        .ok()
+        .and_then(|s| s.parse::<f64>().ok())
+        .filter(|s| s.is_finite() && *s >= 0.0)
+        .unwrap_or(900.0);
+    loop {
+        let request = if idle == 0.0 {
+            rx.recv().ok()
+        } else {
+            rx.recv_timeout(Duration::from_secs_f64(idle.min(86400.0)))
+                .ok()
+        };
+        let Some((id, op)) = request else { break };
+
+        let reply = match op {
+            Request::Eval(src) => engine
+                .eval(&src, &cancel, id)
+                .unwrap_or_else(|e| Reply::failed(e.to_string())),
+            _ => Reply::default(),
+        };
+        reply.send(&stream, id)?;
+    }
+    if let Some(child) = engine.child.as_mut() {
+        drop(child.stdin.take());
+        for _ in 0..50 {
+            if child.try_wait()?.is_some() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

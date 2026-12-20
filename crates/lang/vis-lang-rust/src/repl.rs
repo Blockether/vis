@@ -51,19 +51,26 @@ struct Session {
     revision: Option<String>,
 }
 
+// Short display IDs are never lookup keys. Keep the original OS path.
+type Key = (String, PathBuf);
+
+fn key(owner: &str, dir: &Path) -> Key {
+    (owner.to_owned(), dir.to_owned())
+}
+
 thread_local! {
-    static SESSIONS: RefCell<BTreeMap<String, Session>> = const { RefCell::new(BTreeMap::new()) };
-    static IN_USE: RefCell<std::collections::BTreeSet<String>> = const { RefCell::new(std::collections::BTreeSet::new()) };
+    static SESSIONS: RefCell<BTreeMap<Key, Session>> = const { RefCell::new(BTreeMap::new()) };
+    static IN_USE: RefCell<std::collections::BTreeSet<Key>> = const { RefCell::new(std::collections::BTreeSet::new()) };
 }
 
 /// The session is out of the map across awaits. Never launch another driver for its key.
-struct Lease(String);
+struct Lease(Key);
 impl Lease {
-    fn acquire(id: &str) -> Result<Self, Error> {
-        if !IN_USE.with(|keys| keys.borrow_mut().insert(id.into())) {
+    fn acquire(id: &Key) -> Result<Self, Error> {
+        if !IN_USE.with(|keys| keys.borrow_mut().insert(id.clone())) {
             return Err(errors::failed(BUSY));
         }
-        Ok(Self(id.into()))
+        Ok(Self(id.clone()))
     }
 }
 impl Drop for Lease {
@@ -72,7 +79,7 @@ impl Drop for Lease {
     }
 }
 
-fn take_live(id: &str, cx: &CallContext) -> Option<Session> {
+fn take_live(id: &Key, cx: &CallContext) -> Option<Session> {
     let mut existing = SESSIONS.with(|sessions| sessions.borrow_mut().remove(id));
     if existing
         .as_mut()
@@ -288,8 +295,8 @@ pub async fn warm(cx: &CallContext) -> Result<(), Error> {
     if !dir.join("Cargo.toml").is_file() {
         return Ok(());
     }
-    let id = id_of(&owner, &dir);
-    thread_local! {static ATTEMPTED:RefCell<std::collections::BTreeSet<String>>=const{RefCell::new(std::collections::BTreeSet::new())};}
+    let id = key(&owner, &dir);
+    thread_local! {static ATTEMPTED:RefCell<std::collections::BTreeSet<Key>>=const{RefCell::new(std::collections::BTreeSet::new())};}
     if ATTEMPTED.with(|ids| ids.borrow_mut().insert(id.clone()))
         && !SESSIONS.with(|s| s.borrow().contains_key(&id))
     {
@@ -300,7 +307,7 @@ pub async fn warm(cx: &CallContext) -> Result<(), Error> {
 
 // A detached preheat may finish between calls. Poll only drivers that have
 // not yet accepted code; a cancelled poll must never discard user bindings.
-async fn poll_preheat(cx: &CallContext, id: &str) -> Result<(), Error> {
+async fn poll_preheat(cx: &CallContext, id: &Key) -> Result<(), Error> {
     let warming = SESSIONS.with(|sessions| {
         sessions
             .borrow()
@@ -326,7 +333,7 @@ async fn poll_preheat(cx: &CallContext, id: &str) -> Result<(), Error> {
 /// This binary cannot be found, or the driver failed to come up.
 pub async fn start(cx: &CallContext, cwd: &str, background: bool) -> Result<ReplSession, Error> {
     let (owner, dir) = directories(cx, cwd).await?;
-    let id = id_of(&owner, &dir);
+    let id = key(&owner, &dir);
     let _lease = Lease::acquire(&id)?;
     if background {
         poll_preheat(cx, &id).await?;
@@ -389,7 +396,8 @@ async fn launch(
     })?;
     let exe = exe.to_string_lossy().into_owned();
     let scratch = place.join("scratch").to_string_lossy().into_owned();
-    let limit = idle_limit();
+    let idle: Option<String> = cx.host_call("host-env", "VIS_LANG_IDLE_S").await?;
+    let limit = idle_limit(idle.as_deref());
     #[cfg(windows)]
     let shell = cx.powershell("&");
     #[cfg(not(windows))]
@@ -445,11 +453,11 @@ async fn launch(
 }
 
 /// How long the REPL may stay idle.
-fn idle_limit() -> u64 {
-    std::env::var("VIS_LANG_IDLE_S")
-        .ok()
-        .and_then(|value| value.trim().parse::<f64>().ok())
-        .map_or(DEFAULT_IDLE_S, |value| value.max(0.0) as u64)
+fn idle_limit(value: Option<&str>) -> u64 {
+    value
+        .and_then(|v| v.trim().parse::<f64>().ok())
+        .filter(|seconds| seconds.is_finite() && *seconds >= 0.0)
+        .map_or(DEFAULT_IDLE_S, |seconds| seconds.ceil() as u64)
 }
 
 /// Wait for the driver's answer to its startup ping.
@@ -487,7 +495,7 @@ fn idle_session(owner: &str, dir: &Path, detail: &str) -> ReplSession {
 /// The host refused a step.
 pub async fn status(cx: &CallContext, cwd: &str) -> Result<ReplSession, Error> {
     let (owner, dir) = directories(cx, cwd).await?;
-    let id = id_of(&owner, &dir);
+    let id = key(&owner, &dir);
     let Ok(_lease) = Lease::acquire(&id) else {
         return Ok(ReplSession {
             state: "busy".into(),
@@ -528,7 +536,7 @@ pub async fn status(cx: &CallContext, cwd: &str) -> Result<ReplSession, Error> {
 /// The host refused the stop.
 pub async fn stop(cx: &CallContext, cwd: &str) -> Result<ReplSession, Error> {
     let (owner, dir) = directories(cx, cwd).await?;
-    let id = id_of(&owner, &dir);
+    let id = key(&owner, &dir);
     let _lease = Lease::acquire(&id)?;
     let found = SESSIONS.with(|sessions| sessions.borrow_mut().remove(&id));
     let Some(session) = found else {
@@ -584,7 +592,7 @@ async fn checkout(cx: &CallContext, previous: Option<&str>) -> Result<vis_lang::
 
 pub async fn refresh(cx: &CallContext, cwd: &str, restart: bool) -> Result<RefreshResult, Error> {
     let (owner, dir) = directories(cx, cwd).await?;
-    let id = id_of(&owner, &dir);
+    let id = key(&owner, &dir);
     let _lease = Lease::acquire(&id)?;
     poll_preheat(cx, &id).await?;
     // Leave bindings in the map while waiting for admission.
@@ -641,7 +649,7 @@ pub async fn eval(
     limit: Duration,
 ) -> Result<ReplResult, Error> {
     let (owner, dir) = directories(cx, cwd).await?;
-    let id = id_of(&owner, &dir);
+    let id = key(&owner, &dir);
     let _lease = Lease::acquire(&id)?;
     // Keep an existing session in the map until the queue admits this call.
     vis_lang::acquire_build(cx, true).await?;
@@ -778,6 +786,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_explicit_zero_disables_idle_shutdown() {
+        for value in [None, Some("NaN"), Some("-1"), Some("inf"), Some("")] {
+            assert_eq!(idle_limit(value), DEFAULT_IDLE_S);
+        }
+        assert_eq!(idle_limit(Some("0")), 0);
+        assert_eq!(idle_limit(Some("0.1")), 1);
+        assert_eq!(idle_limit(Some(" 2 ")), 2);
+    }
+
+    #[test]
+    fn lease_separates_owner_and_directory_even_when_their_concatenation_matches() {
+        let a = key("agent", Path::new("/sub/project"));
+        let b = key("agent/sub", Path::new("/project"));
+        let first = Lease::acquire(&a).unwrap();
+        assert!(Lease::acquire(&a).is_err());
+        let other = Lease::acquire(&b).unwrap();
+        drop(first);
+        assert!(Lease::acquire(&a).is_ok());
+        assert!(Lease::acquire(&b).is_err());
+        drop(other);
+    }
+
+    #[test]
     fn lease_only_covers_dependency_commands() {
         let deps = "\n:dep a = \"1\"\n:dep b = \"2\"\n";
         let body = "loop {}\n:dep c";
@@ -813,11 +844,11 @@ mod tests {
 
     #[test]
     fn concurrent_calls_do_not_replace_the_driver() {
-        let a = Lease::acquire("a").unwrap();
-        assert!(Lease::acquire("a").is_err());
-        assert!(Lease::acquire("b").is_ok());
+        let a = Lease::acquire(&key("a", Path::new("/project"))).unwrap();
+        assert!(Lease::acquire(&key("a", Path::new("/project"))).is_err());
+        assert!(Lease::acquire(&key("b", Path::new("/project"))).is_ok());
         drop(a);
-        assert!(Lease::acquire("a").is_ok());
+        assert!(Lease::acquire(&key("a", Path::new("/project"))).is_ok());
     }
 
     #[test]

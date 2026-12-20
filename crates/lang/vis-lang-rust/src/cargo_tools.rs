@@ -440,7 +440,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_arguments_are_flat_and_scope_the_run() {
+    fn arguments_are_flat_and_scope_the_run() {
         let args: TestArgs = vis_extension::decode_args(json!({
             "cwd": "member", "package": "member", "workspace": true,
             "features": ["member/serde", "cli"], "no_default_features": true,
