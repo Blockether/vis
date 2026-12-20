@@ -17,6 +17,11 @@ import { ButtonBase } from './button';
 import { ChevronIcon } from '../icons';
 import { collapsibleTriggerVariants } from './collapsible-variants';
 
+// Only the button state changes. Keep the SVG and its path out of toggle renders.
+const chevronClass = `${iconSize.sm} shrink-0 [[aria-expanded=true]>&>path]:rotate-90`;
+const leadingChevron = <ChevronIcon className={`${chevronClass} opacity-70`} />;
+const trailingMark = <ChevronIcon className={chevronClass} />;
+
 /**
  * The transcript uses `data-disclosure-toggle` to hold scroll position when a row opens.
  * Execution and thinking put the chevron after the name and before the tally.
@@ -71,9 +76,9 @@ export const CollapsibleTrigger = forwardRef<HTMLButtonElement, ButtonHTMLAttrib
       }}
       {...props}
     >
-      {!trailingChevron && <ChevronIcon open={open} className={`${iconSize.sm} shrink-0 opacity-70`} />}
+      {!trailingChevron && leadingChevron}
       {asChild ? <Slottable>{children}</Slottable> : children}
-      {trailingChevron && <ChevronIcon open={open} className={`${iconSize.sm} shrink-0`} />}
+      {trailingChevron && trailingMark}
       {tally}
     </ButtonBase>
   );
@@ -105,6 +110,7 @@ export const CollapsibleContent = forwardRef<HTMLDivElement, Omit<HTMLAttributes
   const bodyRef = useRef<HTMLDivElement>(null);
   const motion = useRef<Animation | null>(null);
   const wasOpen = useRef(open);
+  const openingHeight = useRef<number | undefined>(undefined);
   const [isMounted, setMounted] = useState(open);
   if (open && !isMounted) setMounted(true);
   // The latest callback, so a new one each render does not restart the motion or its window.
@@ -147,6 +153,7 @@ export const CollapsibleContent = forwardRef<HTMLDivElement, Omit<HTMLAttributes
     if (!fold || !body || wasOpen.current === open) return;
     wasOpen.current = open;
     const full = body.getBoundingClientRect().height;
+    openingHeight.current = open ? full : undefined;
     // A running motion holds the height on screen; without one, the fold was at rest.
     const from = motion.current ? fold.getBoundingClientRect().height : open ? 0 : full;
     if (!move(from, open ? full : 0, open)) {
@@ -159,13 +166,14 @@ export const CollapsibleContent = forwardRef<HTMLDivElement, Omit<HTMLAttributes
     const body = bodyRef.current;
     if (!open || !fold || !body || typeof ResizeObserver === 'undefined') return;
     const openedAt = performance.now();
-    let height = body.getBoundingClientRect().height;
+    // A group mounted open has no transition. Its first resize report supplies the baseline.
+    let height = openingHeight.current;
     // Changing the fold during delivery resizes an already measured transcript row.
     // Read the latest target once per frame, before the next layout.
     let frame: number | undefined;
     const retarget = () => {
       frame = undefined;
-      if (fold.inert || !fold.isConnected) return;
+      if (height === undefined || fold.inert || !fold.isConnected) return;
       const from = fold.getBoundingClientRect().height;
       if (Math.abs(height - from) < 1 && !motion.current) return;
       const wasMoving = !!motion.current;
@@ -174,7 +182,7 @@ export const CollapsibleContent = forwardRef<HTMLDivElement, Omit<HTMLAttributes
     const observer = new ResizeObserver(([entry]) => {
       const next = entry.borderBoxSize?.[0]?.blockSize ?? body.getBoundingClientRect().height;
       const isSettling = performance.now() - openedAt < FOLD_SETTLE_MS;
-      if (Math.abs(next - height) >= 1 && (motion.current || (isSettling && next > height))) {
+      if (height !== undefined && Math.abs(next - height) >= 1 && (motion.current || (isSettling && next > height))) {
         if (frame === undefined) frame = requestAnimationFrame(retarget);
       }
       height = next;

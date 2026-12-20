@@ -62,3 +62,21 @@ it('retargets an opening fold outside resize delivery and cancels pending work o
     vi.unstubAllGlobals();
   }
 });
+
+it('uses the opening measurement until the observer delivers a new size', () => {
+  vi.stubGlobal('ResizeObserver', class {
+    observe() {}
+    disconnect() {}
+  });
+  try {
+    const view = render(<CollapsibleContent open={false}>Output</CollapsibleContent>);
+    const fold = view.container.firstElementChild as HTMLElement;
+    const body = fold.firstElementChild!;
+    body.getBoundingClientRect = vi.fn(() => new DOMRect(0, 0, 300, 60));
+    fold.animate = vi.fn(() => new EventTarget() as Animation);
+    view.rerender(<CollapsibleContent open>Output</CollapsibleContent>);
+    expect(body.getBoundingClientRect).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
