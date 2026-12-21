@@ -1,15 +1,12 @@
-//! Python formatting, lint, tests, project selection, a managed REPL and the edit
-//! hooks that keep the workspace parseable.
+//! Python formatting, lint, tests and a managed project REPL.
 
 pub mod coverage;
 pub mod environment;
 pub mod errors;
-pub mod hooks;
 pub mod interpreter;
 pub mod junit;
 pub mod policy;
 pub mod project;
-pub mod prompt;
 pub mod provision;
 pub mod pytest;
 pub mod repair;
@@ -17,7 +14,6 @@ pub mod repl;
 pub mod ruff;
 pub mod scanner;
 pub mod shell;
-pub mod syntax;
 pub mod tools;
 mod typecheck;
 
@@ -46,7 +42,7 @@ fn metadata() -> Value {
             "files": [{
                 "path": "${workspace}",
                 "mode": "read_write",
-                "reason": "Check and repair Python source files."
+                "reason": "Check and format Python source files."
             }, {
                 "path": "~/.local",
                 "mode": "read_write",
@@ -68,19 +64,14 @@ fn metadata() -> Value {
                 "UV_OFFLINE"
             ]
         },
-        "skills": [],
-        "hooks": [
-            {"id": "before_block", "handler": "before_block", "phase": "before", "ops": ["py3"]},
-            {"id": "after_edit", "handler": "after_edit", "phase": "after", "ops": ["py3"]}
-        ]
+        "skills": []
     })
 }
 
-/// The Python worker: its tools, the two edit hooks, the prompt and context.
+/// Python tools with the shared language prompt.
 pub fn extension() -> Extension {
     Extension::new()
         .prompt(vis_lang::PROMPT)
-        .context(|cx, facts| Box::pin(prompt::report(cx, facts)))
         .tool(FormatTool)
         .tool(CheckTool)
         .tool(RunTestsTool)
@@ -90,22 +81,9 @@ pub fn extension() -> Extension {
         .tool(ReplStatusTool)
         .tool(ReplStopTool)
         .tool(ReplEvalTool)
-        .hook("before_block", |cx, payload| {
-            Box::pin(async move {
-                hooks::before_block(cx, &payload).await?;
-                Ok(json!(null))
-            })
-        })
-        .hook("after_edit", |cx, _payload| {
-            Box::pin(async move {
-                hooks::after_edit(cx).await?;
-                Ok(json!(null))
-            })
-        })
 }
 
-/// The package declaration: metadata plus the SDK's tool rows, prompt and
-/// context. The host adds `implementations`.
+/// Package metadata and tool declarations. The host adds `implementations`.
 pub fn declaration() -> Value {
     vis_extension::manifest::declaration(&extension(), metadata())
         .expect("the Python worker declaration is valid")

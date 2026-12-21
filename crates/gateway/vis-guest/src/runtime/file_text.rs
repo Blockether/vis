@@ -17,28 +17,38 @@ impl FileFault {
     }
 }
 
-/// Iterate over display lines and their first byte offsets.
-pub fn lines(mut text: &str) -> impl Iterator<Item = (usize, &str)> {
-    let mut at = 0_usize;
+/// Keep the original line endings for unified diffs, including standalone CR.
+pub fn lines_inclusive(mut text: &str) -> impl Iterator<Item = &str> {
+    // A single delimiter lets str search by byte on the common LF-only path.
+    let mixed = text.contains('\r');
     std::iter::from_fn(move || {
         if text.is_empty() {
             return None;
         }
-        let stop = text.find(['\n', '\r']).unwrap_or(text.len());
-        let end = if stop == text.len() {
-            stop
-        } else if text
-            .get(stop..)
-            .is_some_and(|rest| rest.starts_with("\r\n"))
-        {
-            stop.checked_add(2)?
+        let stop = if mixed {
+            text.find(['\n', '\r'])
         } else {
-            stop.checked_add(1)?
+            text.find('\n')
         };
-        let row = (at, text.get(..stop)?);
-        text = text.get(end..)?;
-        at = at.saturating_add(end);
+        let end = match stop {
+            Some(i) if mixed && text.get(i..)?.starts_with("\r\n") => i.checked_add(2)?,
+            Some(i) => i.checked_add(1)?,
+            None => text.len(),
+        };
+        let (row, rest) = text.split_at_checked(end)?;
+        text = rest;
         Some(row)
+    })
+}
+
+/// Iterate over display lines and their first byte offsets.
+pub fn lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    let mut at = 0;
+    lines_inclusive(text).map(move |line| {
+        let start = at;
+        at += line.len();
+        let row = line.strip_suffix('\n').unwrap_or(line);
+        (start, row.strip_suffix('\r').unwrap_or(row))
     })
 }
 
@@ -114,7 +124,7 @@ pub fn edit_text(before: &str, changes: &[Value]) -> Result<String, FileFault> {
             ));
         }
     }
-    let mut after = String::new();
+    let mut after = String::with_capacity(before.len());
     let mut at = 0;
     for span in spans {
         after.push_str(before.get(at..span.start).ok_or_else(invalid_span)?);
@@ -135,6 +145,19 @@ mod tests {
         assert_eq!(
             lines("é\r\n\rβ\n終\r").collect::<Vec<_>>(),
             [(0, "é"), (4, ""), (5, "β"), (8, "終")]
+        );
+    }
+
+    #[test]
+    fn diff_lines_keep_endings_without_a_phantom_last_row() {
+        assert_eq!(lines_inclusive("").next(), None);
+        assert_eq!(
+            lines_inclusive("a\n\nb").collect::<Vec<_>>(),
+            ["a\n", "\n", "b"]
+        );
+        assert_eq!(
+            lines_inclusive("é\r\n\rβ\n終\r").collect::<Vec<_>>(),
+            ["é\r\n", "\r", "β\n", "終\r"]
         );
     }
 

@@ -2,7 +2,6 @@
 
 pub mod bridge;
 pub mod declaration;
-pub mod hooks;
 pub mod jvm;
 pub mod map;
 pub mod request;
@@ -44,24 +43,14 @@ impl Tool for CljTool {
     }
 }
 
-/// All declared tools and edit hooks.
+/// All declared Clojure tools.
 pub fn extension() -> Extension {
     declaration::ROWS
         .iter()
         .fold(Extension::new(), |extension, row| {
             extension.tool(CljTool { row })
         })
-        .hook("before_block", |cx, _args| {
-            Box::pin(async move { hooks::before_block(cx).await })
-        })
-        .hook("after_edit", |cx, args| {
-            Box::pin(async move {
-                let _ = &args;
-                hooks::after_edit(cx).await
-            })
-        })
         .prompt(vis_lang::PROMPT)
-        .context(|cx, _facts| Box::pin(async move { hooks::context(cx).await }))
 }
 
 pub fn declaration() -> Value {

@@ -239,10 +239,25 @@ fn edit_preview(path: &str, before: &str, after: &str, verbose: bool) -> (String
     if before == after {
         return ("No changes.".into(), None);
     }
+    let lines = vis_guest::runtime::file_text::lines_inclusive;
+    let old: Vec<_> = lines(before).collect();
+    let new: Vec<_> = lines(after).collect();
+    if !verbose && let Some((text, activity)) = single_line_preview(path, &old, &new) {
+        return (text, Some(activity));
+    }
     let diff = TextDiff::configure()
+        .newline_terminated(true)
         .timeout(std::time::Duration::from_millis(250))
-        .diff_lines(before, after);
-    let (added, removed) = change_counts(&diff);
+        .diff_slices(&old, &new);
+    render_preview(path, &diff, verbose)
+}
+
+fn render_preview<'a>(
+    path: &str,
+    diff: &'a similar::TextDiff<'a, 'a, 'a, str>,
+    verbose: bool,
+) -> (String, Option<Value>) {
+    let (added, removed) = change_counts(diff);
     let mut unified = diff.unified_diff();
     unified.context_radius(3);
     let preview = if verbose {
@@ -265,7 +280,47 @@ fn edit_preview(path: &str, before: &str, after: &str, verbose: bool) -> (String
         }
         summary
     };
-    (preview, Some(activity_preview(path, &diff, added, removed)))
+    (preview, Some(activity_preview(path, diff, added, removed)))
+}
+
+/// A single replacement has exactly one hunk. Avoid hashing every line for it.
+fn single_line_preview(path: &str, old: &[&str], new: &[&str]) -> Option<(String, Value)> {
+    if old.len() != new.len() {
+        return None;
+    }
+    let mut changes = old.iter().zip(new).enumerate().filter(|(_, (a, b))| a != b);
+    let (index, (removed, added)) = changes.next()?;
+    // Repeated lines can move a hunk. Let the full diff choose its placement.
+    if changes.next().is_some() || old.contains(added) || new.contains(removed) {
+        return None;
+    }
+    let start = index.saturating_sub(3);
+    let len = old.len().min(index.saturating_add(4)) - start;
+    let header = similar::udiff::UnifiedHunkHeader::new(&[similar::DiffOp::Replace {
+        old_index: start,
+        new_index: start,
+        old_len: len,
+        new_len: len,
+    }])
+    .to_string();
+    let mut truncated = false;
+    let lines = vec![
+        json!({"kind":"hunk","text":header}),
+        activity_line("deletion", removed, &mut truncated),
+        activity_line("addition", added, &mut truncated),
+    ];
+    let preview = format!("{}\n{header}", diffstat(path, 1, 1));
+    Some((preview, activity_diff(path, lines, 1, 1, truncated)))
+}
+
+fn activity_line(kind: &str, text: &str, truncated: &mut bool) -> Value {
+    let text = text.trim_end_matches(['\r', '\n']);
+    let mut line: String = text.chars().take(ACTIVITY_COLUMNS).collect();
+    if line.len() < text.len() {
+        line.push('…');
+        *truncated = true;
+    }
+    json!({"kind":kind, "text":line})
 }
 
 fn activity_preview<'a>(
@@ -286,20 +341,61 @@ fn activity_preview<'a>(
                 ChangeTag::Insert => "addition",
                 ChangeTag::Delete => "deletion",
             };
-            let text = change.value().trim_end_matches(['\r', '\n']);
-            let mut line: String = text.chars().take(ACTIVITY_COLUMNS).collect();
-            if line.len() < text.len() {
-                line.push('…');
-                truncated = true;
-            }
-            lines.push(json!({"kind":kind, "text":line}));
+            lines.push(activity_line(kind, change.value(), &mut truncated));
             shown = shown.saturating_add(1);
             if shown == ACTIVITY_CHANGES {
                 break 'hunks;
             }
         }
     }
+    activity_diff(
+        path,
+        lines,
+        added,
+        removed,
+        truncated || shown < added.saturating_add(removed),
+    )
+}
+
+fn activity_diff(
+    path: &str,
+    lines: Vec<Value>,
+    added: usize,
+    removed: usize,
+    truncated: bool,
+) -> Value {
     json!({"kind":"diff", "text":path, "lines":lines,
         "additions":added,"deletions":removed,"modifications":0,
-        "is_truncated":truncated || shown < added.saturating_add(removed),"is_redacted":false})
+        "is_truncated":truncated,"is_redacted":false})
+}
+
+#[test]
+fn edit_preview_matches_the_full_diff_across_line_endings_and_context_boundaries() {
+    let wide = "é".repeat(ACTIVITY_COLUMNS + 1);
+    for size in [1, 2, 6, 8, 151] {
+        for index in 0..size {
+            let mut rows = vec!["same\n"; size];
+            rows[index] = "old\r\n";
+            let before = rows.concat();
+            for new in [
+                "new\r\n",
+                "same\n",
+                "different\r",
+                "one\ntwo\n",
+                "last without newline",
+                &wide,
+                "",
+            ] {
+                rows[index] = new;
+                let after = rows.concat();
+                let full = similar::TextDiff::from_lines(&before, &after);
+                for verbose in [false, true] {
+                    assert_eq!(
+                        edit_preview("src", &before, &after, verbose),
+                        render_preview("src", &full, verbose)
+                    );
+                }
+            }
+        }
+    }
 }

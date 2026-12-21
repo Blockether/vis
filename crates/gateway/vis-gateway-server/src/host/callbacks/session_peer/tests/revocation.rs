@@ -36,7 +36,7 @@ async fn replay(trace: Trace, cancel: bool) {
     scope.set(Some(EvalScope {
         ticket: TICKET,
         block: CallId("block".into()),
-        catalog: Rc::new(catalog),
+        catalog,
         current: Rc::new(|| true),
     }));
     let (tx, mut rx) = mpsc::unbounded_channel();

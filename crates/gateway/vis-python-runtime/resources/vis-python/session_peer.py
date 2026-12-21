@@ -521,12 +521,26 @@ class Wire:
                     EXIT(1)
 
     def send_bulk(self, ident, chunks, remaining):
+        # The checkpoint encoder yields small JSON tokens. Keep one partial frame.
+        pending = bytearray()
         for chunk in chunks:
             remaining -= len(chunk)
             if remaining < 0:
                 raise ValueError("State exceeds the capture limit.")
-            for i in range(0, len(chunk), BULK_BYTES):
-                self.send_chunk(ident, chunk[i : i + BULK_BYTES])
+            start = 0
+            if pending:
+                start = BULK_BYTES - len(pending)
+                pending.extend(chunk[:start])
+                if len(pending) < BULK_BYTES:
+                    continue
+                self.send_chunk(ident, pending)
+                pending = bytearray()
+            while start + BULK_BYTES <= len(chunk):
+                self.send_chunk(ident, chunk[start : start + BULK_BYTES])
+                start += BULK_BYTES
+            pending.extend(chunk[start:])
+        if pending:
+            self.send_chunk(ident, pending)
         self.send_chunk(ident, b"")
 
     def send_chunk(self, ident, payload):

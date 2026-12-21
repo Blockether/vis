@@ -259,3 +259,24 @@ mod configure {
         assert!(count >= 300);
     }
 }
+
+#[test]
+fn configure_byte_budget_includes_the_request_envelope() {
+    use super::super::wire::encode;
+    let frame = serde_json::json!({"op":"configure","id":9,"revision":2,"tools":[],"context":{"value":"é"}});
+    let size = serde_json::to_vec(&frame).unwrap().len();
+    let mut limits = Limits {
+        configure_bytes: size,
+        ..Limits::default()
+    };
+    assert_eq!(encode(&frame, limits).unwrap().len(), size + 1);
+    limits.configure_bytes -= 1;
+    assert!(encode(&frame, limits).is_err());
+    assert!(
+        encode(
+            &serde_json::json!({"op":"eval","source":"a".repeat(size)}),
+            limits
+        )
+        .is_ok()
+    );
+}

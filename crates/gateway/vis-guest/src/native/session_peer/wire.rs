@@ -315,7 +315,12 @@ pub(super) fn encode_payload(value: &Value, cap: usize, depth: usize) -> io::Res
 }
 
 pub(crate) fn encode(value: &Value, limits: Limits) -> io::Result<Vec<u8>> {
-    let mut bytes = encode_payload(value, limits.frame_bytes.saturating_sub(1), limits.depth)?;
+    // configure_bytes covers the JSON envelope. Only frame_bytes counts the LF.
+    let mut cap = limits.frame_bytes.saturating_sub(1);
+    if value.get("op").is_some_and(|op| op == "configure") {
+        cap = cap.min(limits.configure_bytes);
+    }
+    let mut bytes = encode_payload(value, cap, limits.depth)?;
     bytes.push(b'\n');
     Ok(bytes)
 }

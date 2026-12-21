@@ -218,7 +218,7 @@ async fn supervisor_routes_replies_and_cancels_a_parked_input() {
             scope.set(Some(EvalScope {
                 ticket: install.await.unwrap().into(),
                 block: CallId("block".into()),
-                catalog: Rc::new(catalog),
+                catalog,
                 current: Rc::new(|| true),
             }));
             installed.send(()).unwrap();

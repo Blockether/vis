@@ -249,6 +249,51 @@ class IdlePeer(unittest.TestCase):
                 wire.write()
         self.assertTrue(wire.released)
 
+    def test_bulk_packs_fragments_and_streams_full_frames(self):
+        wire = self.peer.Wire(None, None)
+        frames = []
+        wire.send_chunk = lambda ident, data: frames.append((ident, bytes(data)))
+
+        def chunks():
+            yield b"a"
+            yield b"b" * (BULK_BYTES - 1)
+            self.assertEqual(len(frames), 1)
+            yield b""
+            yield b"c"
+            yield b"d" * (2 * BULK_BYTES)
+            self.assertEqual(len(frames), 3)
+            yield b"e"
+
+        wire.send_bulk(7, chunks(), 3 * BULK_BYTES + 2)
+        self.assertEqual(
+            frames,
+            [
+                (7, b"a" + b"b" * (BULK_BYTES - 1)),
+                (7, b"c" + b"d" * (BULK_BYTES - 1)),
+                (7, b"d" * BULK_BYTES),
+                (7, b"de"),
+                (7, b""),
+            ],
+        )
+
+    def test_bulk_rejects_an_oversized_fragment_without_ending_the_stream(self):
+        wire = self.peer.Wire(None, None)
+        with patch.object(wire, "send_chunk") as send:
+            with self.assertRaisesRegex(ValueError, "capture limit"):
+                wire.send_bulk(7, [b"x" * BULK_BYTES, b"ab"], BULK_BYTES + 1)
+            send.assert_called_once_with(7, b"x" * BULK_BYTES)
+
+    def test_bulk_ends_empty_small_and_exact_frames_once(self):
+        wire = self.peer.Wire(None, None)
+        frames = []
+        wire.send_chunk = lambda ident, chunk: frames.append(bytes(chunk))
+        for size in (0, 5, BULK_BYTES):
+            with self.subTest(size=size):
+                data = b"x" * size
+                frames.clear()
+                wire.send_bulk(7, (data[:2], data[2:]), BULK_BYTES)
+                self.assertEqual(frames, [data, b""] if data else [b""])
+
     def test_inline_args_match_single_frame_encoding_and_limits(self):
         wire = self.peer.Wire(None, None)
         frame = {"id": 5, "op": "invoke", "eval": 1, "revision": 1, "tool": "echo"}
@@ -2172,6 +2217,21 @@ class SessionStateRestore(unittest.TestCase):
         host = self.host()
         self.assertEqual(self.restore(host, 3, data), {"id": 3, "value": {}})
         return host
+
+    def test_capture_packs_json_tokens_and_restores_split_utf8(self):
+        host = self.host()
+        self.evaluate(host, 3, "a = '€' * 50000\nb = list(range(100))")
+        self.assertEqual(self.terminal(host, 3)[0]["status"], "ok")
+        host.send({"id": 4, "op": "capture", "sink": {"max_bytes": 3 * BULK_BYTES}})
+        frames = [host.next_frame() for _ in range(3)]
+        self.assertEqual([ident for ident, _ in frames], [4, 4, 4])
+        self.assertEqual([len(data) for _, data in frames[:2]], [BULK_BYTES] * 2)
+        self.assertTrue(0 < len(frames[2][1]) < BULK_BYTES)
+        self.assertEqual(host.next_frame(), (4, b""))
+        self.assertEqual(host.read(), {"id": 4, "value": {"omissions": []}})
+        restored = self.fresh(b"".join(data for _, data in frames))
+        self.evaluate(restored, 4, "print(a == '€' * 50000, b == list(range(100)))")
+        self.assertEqual(self.terminal(restored, 4)[1], "True True\n")
 
     def test_new_tool_takes_its_name_without_losing_other_state(self):
         for saved in (

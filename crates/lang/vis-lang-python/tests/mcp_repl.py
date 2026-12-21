@@ -57,6 +57,7 @@ assert (await lang.read_coverage(language='python', report=r['coverage']['report
 Path('test_other.py').write_text('def test_other(): assert __import__("refresh_sample").answer() == 1')
 r = await lang.run_tests(language='python')
 assert r['passed'] == 2 and r['is_passed'], r
+assert (await lang.repl_status(language='python'))['state'] == 'stopped'
 print('explicit pytest scope and default discovery')""")
 
 
@@ -64,13 +65,15 @@ def probe(client, peer, project):
     run, run_peer = session(client), session(peer)
     fixtures = Path(__file__).parent / "fixtures" / "parity.json"
     run("assert (await lang.repl_status(language='python'))['state'] == 'stopped'")
-    run("assert (await lang.repl_eval(language='python', code='1 + 1'))['value'] == '2'")
     for case in json.loads(fixtures.read_text(encoding="utf-8")):
         run(f"""actual = await lang.{case["tool"]}(language='python', **{case["options"]!r})
 expected = {case["result"]!r}
 assert all(actual[key] == value for key, value in expected.items()), actual
 assert isinstance(actual["text"], str) and actual["text"], actual
 print(actual["text"])""")
+    run("""assert (await lang.repl_status(language='python'))['state'] == 'stopped'
+assert (await lang.repl_eval(language='python', code='1 + 1'))['value'] == '2'
+assert (await lang.repl_status(language='python'))['state'] == 'ready'""")
     run(r'''from pathlib import Path
 sample = Path('format file.py')
 ignored = Path('ignored.py')
@@ -167,20 +170,15 @@ print('pytest failure, pass, coverage and default discovery')""")
         assert 'Unknown or expired' in str(exc), exc
     else:
         raise AssertionError('foreign or arbitrary report was readable')""")
-    reports = Path(os.environ["VIS_HOME"]) / "extension-state"
-    previous = set(reports.rglob("syntax-*.txt"))
     run("""from pathlib import Path
 edited = Path('repair_me.py')
 edited.write_text('x = (1 + 2')""")
-    run("""assert edited.read_text() == 'x = (1 + 2)'
-edited.write_text('x = *')""")
-    (report,) = [
-        path
-        for path in reports.rglob("syntax-*.txt")
-        if path not in previous and "repair_me.py" in path.read_text(encoding="utf-8")
-    ]
-    run("edited.unlink()")
-    assert not report.exists(), "report survived removal of the broken file"
+    run("""assert edited.read_text() == 'x = (1 + 2'
+checked = await lang.check(language='python', paths=str(edited))
+assert checked['errors'] and not checked['is_clean'], checked
+assert edited.read_text() == 'x = (1 + 2'
+edited.unlink()
+print('explicit syntax check leaves the edit intact')""")
     run(f"""s = await lang.repl_start(language='python')
 assert s['is_running'] and s['state'] == 'ready' and s['directory'].endswith({project.name!r}), s
 await lang.repl_eval(language='python', code='kept = 40')
@@ -237,6 +235,12 @@ assert not s['is_running'] and s['state'] == 'stopped'
 assert (await lang.repl_status(language='python'))['state'] == 'stopped'
 await lang.check(language='python', source='value = 1')
 assert (await lang.repl_status(language='python'))['state'] == 'stopped'
+try:
+    await lang.repl_eval(language='python', code='1 + 1')
+except Exception as exc:
+    assert 'not running' in str(exc), exc
+else:
+    raise AssertionError('eval replaced a stopped interpreter')
 try:
     await lang.repl_start(language='python', upgrade=True)
 except Exception as exc:

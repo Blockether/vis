@@ -4,6 +4,7 @@ use super::bindings;
 use crate::host::callbacks::Bindings;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 use vis_gateway_core::ApiError;
 use vis_guest::runtime::{Object, ToolBinding};
 
@@ -28,20 +29,57 @@ struct Tool {
 #[derive(Debug)]
 pub(in crate::host) struct Catalog(BTreeMap<String, Tool>);
 
-impl Catalog {
-    /// Freeze one admitted set for stubs, documentation and invoke checks.
-    pub(in crate::host) fn for_bindings(
+/// Keep only the most recent catalog. A new activation always binds fresh callbacks.
+#[derive(Default)]
+pub(in crate::host) struct CatalogCache(Option<(Inputs, Rc<Catalog>)>);
+
+#[derive(PartialEq)]
+struct Inputs {
+    declarations: Vec<ToolBinding>,
+    // A client tool may shadow a language tool with the same declaration.
+    languages: BTreeMap<String, &'static str>,
+    shell: bool,
+    subagents: bool,
+}
+
+impl CatalogCache {
+    pub(in crate::host) fn resolve(
+        &mut self,
         bindings: &Bindings,
         shell: bool,
-    ) -> Result<Self, ApiError> {
-        let rows = bindings::with_session_services(bindings.declarations(), shell);
-        Self::compile(
+    ) -> Result<Rc<Catalog>, ApiError> {
+        let declarations = bindings.declarations();
+        let languages = declarations
+            .iter()
+            .filter_map(|row| {
+                bindings
+                    .project_language(&row.tool)
+                    .map(|language| (row.tool.clone(), language))
+            })
+            .collect();
+        let inputs = Inputs {
+            declarations,
+            languages,
+            shell,
+            subagents: bindings.subagents,
+        };
+        if let Some((saved, catalog)) = &self.0
+            && *saved == inputs
+        {
+            return Ok(Rc::clone(catalog));
+        }
+        let rows = bindings::with_session_services(inputs.declarations.clone(), shell);
+        let catalog = Rc::new(Catalog::compile(
             rows.into_iter()
-                .chain(bindings::session_services(bindings.subagents)),
-            |id| bindings.project_language(id),
-        )
+                .chain(bindings::session_services(inputs.subagents)),
+            |id| inputs.languages.get(id).copied(),
+        )?);
+        self.0 = Some((inputs, Rc::clone(&catalog)));
+        Ok(catalog)
     }
+}
 
+impl Catalog {
     #[cfg(test)]
     pub(in crate::host) fn new(
         rows: impl IntoIterator<Item = ToolBinding>,

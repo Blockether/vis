@@ -1,7 +1,7 @@
 # vis-lang-python
 
 Use `lang` with `language="python"` for Ruff formatting and checks, pytest,
-coverage and a managed REPL per project. Edit hooks check Python syntax.
+coverage and a managed REPL per project. Run `lang.check(language="python")` after edits.
 
 Use `lang.run_tests(language="python", paths="test_one.py", keyword="adds")`
 to select tests by file and name. Omit both filters for pytest discovery.

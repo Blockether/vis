@@ -138,7 +138,6 @@ pub struct Scanner {
     stack: Vec<usize>,
     frames: Vec<Frame>,
     stmt_indent: usize,
-    python_tool: bool,
 }
 
 impl fmt::Debug for Scanner {
@@ -177,7 +176,6 @@ impl Scanner {
             stack: Vec::new(),
             frames: Vec::new(),
             stmt_indent: 0,
-            python_tool: false,
         }
     }
 
@@ -220,43 +218,6 @@ impl Scanner {
             self.add(Kind::Unclosed, pos, None, Vec::new());
         }
         self
-    }
-
-    pub(crate) fn uses_python_tools(source: &str) -> bool {
-        source.contains("python") && Self::new(source).scan().python_tool
-    }
-
-    /// Warm only a direct language call with a literal Python selector.
-    fn python_call(&self, end: usize) -> bool {
-        let Some(&open) = self.stack.last() else {
-            return false;
-        };
-        let mut next = self.s[end..].iter().copied();
-        if self.s[open] != '(' || next.find(|c| !c.is_whitespace()) != Some('=') {
-            return false;
-        }
-        let Some(quote @ ('\'' | '"')) = next.find(|c| !c.is_whitespace()) else {
-            return false;
-        };
-        if !next.by_ref().take(6).eq("python".chars())
-            || next.next() != Some(quote)
-            || !matches!(next.find(|c| !c.is_whitespace()), Some(',' | ')'))
-        {
-            return false;
-        }
-        let call = self.slice_text(0, open);
-        let Some((object, method)) = call.rsplit_once('.') else {
-            return false;
-        };
-        matches!(
-            method.trim(),
-            "format" | "check" | "run_tests" | "repl_eval"
-        ) && object
-            .trim_end()
-            .strip_suffix("lang")
-            .is_some_and(|prefix| {
-                !prefix.ends_with(ident_part) && !prefix.trim_end().ends_with('.')
-            })
     }
 
     /// The problems in the order the scan found them.
@@ -463,9 +424,6 @@ impl Scanner {
                 j += 1;
             }
             let word: String = self.s[i..j].iter().collect();
-            if word == "language" && !self.python_tool {
-                self.python_tool = self.python_call(j);
-            }
             if char == 'n'
                 && self.frames.is_empty()
                 && self.stack.is_empty()

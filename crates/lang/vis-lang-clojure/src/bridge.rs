@@ -8,7 +8,7 @@
 //! one of its tasks.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     path::{Path, PathBuf},
     sync::{
         LazyLock, Mutex as SyncMutex,
@@ -68,30 +68,8 @@ static MAIN: LazyLock<Mutex<BTreeMap<String, Process>>> =
 static CHECK: LazyLock<Mutex<BTreeMap<String, Process>>> =
     LazyLock::new(|| Mutex::new(BTreeMap::new()));
 static COUNTER: AtomicU64 = AtomicU64::new(0);
-static WARMED: LazyLock<SyncMutex<BTreeSet<String>>> =
-    LazyLock::new(|| SyncMutex::new(BTreeSet::new()));
 static REPLS: LazyLock<SyncMutex<BTreeMap<String, Value>>> =
     LazyLock::new(|| SyncMutex::new(BTreeMap::new()));
-
-/// Start only the bridge, with a classpath resolved by an earlier explicit call.
-/// The gateway starts the shell now; the JVM boots while the block runs.
-pub async fn warm(cx: &CallContext, root: &Path) -> Result<()> {
-    let key = root.to_string_lossy().into_owned();
-    if !WARMED.lock().unwrap().insert(key.clone()) {
-        return Ok(());
-    }
-    let Ok(mut processes) = MAIN.try_lock() else {
-        return Ok(());
-    };
-    if processes.contains_key(&key) {
-        return Ok(());
-    }
-    let boot = jvm::boot(cx).await?;
-    if let Some(launch) = jvm::warm_launch(cx, &boot, root).await? {
-        processes.insert(key, spawn(cx, &boot, &launch).await?);
-    }
-    Ok(())
-}
 
 /// Status must not start a JVM, or queue behind work in the REPL lane.
 pub async fn repl_status(cx: &CallContext, root: &Path) -> Result<Value> {
@@ -165,29 +143,6 @@ pub async fn call(
     op: &str,
     timeout: Duration,
 ) -> Result<Value> {
-    call_inner(cx, root, (verb, op), arg, timeout, false)
-        .await?
-        .ok_or(Error::InvalidResult)
-}
-
-/// The edit hook may read source but must not resolve a library on its own.
-pub async fn read_cached(
-    cx: &CallContext,
-    root: &Path,
-    arg: Value,
-    timeout: Duration,
-) -> Result<Option<Value>> {
-    call_inner(cx, root, ("repl-check", ""), arg, timeout, true).await
-}
-
-async fn call_inner(
-    cx: &CallContext,
-    root: &Path,
-    (verb, op): (&str, &str),
-    arg: Value,
-    timeout: Duration,
-    cache_only: bool,
-) -> Result<Option<Value>> {
     let key = root.to_string_lossy().into_owned();
     // One JVM per lane, so the lanes never wait for each other.
     let mut processes = match Lane::of(verb) {
@@ -216,13 +171,6 @@ async fn call_inner(
     }
     let mut process = match held {
         Some(process) => process,
-        None if cache_only => {
-            let boot = jvm::boot(cx).await?;
-            let Some(launch) = jvm::warm_launch(cx, &boot, root).await? else {
-                return Ok(None);
-            };
-            spawn(cx, &boot, &launch).await?
-        }
         None => start(cx, root).await?,
     };
     // One attempt: a failure carries its cause and is never repeated.
@@ -242,7 +190,7 @@ async fn call_inner(
     if running {
         processes.insert(key, process);
     }
-    answer.map(Some)
+    answer
 }
 
 /// The projects of this session that keep a JVM. Cheap to ask, no I/O.
@@ -260,7 +208,6 @@ pub async fn served() -> Vec<String> {
 pub async fn forget() {
     MAIN.lock().await.clear();
     CHECK.lock().await.clear();
-    WARMED.lock().unwrap().clear();
     REPLS.lock().unwrap().clear();
 }
 
@@ -268,20 +215,15 @@ pub async fn forget() {
 async fn start(cx: &CallContext, root: &Path) -> Result<Process> {
     let boot = jvm::boot(cx).await?;
     let launch = jvm::launch(cx, &boot, root).await?;
-    let mut process = spawn(cx, &boot, &launch).await?;
-    request(cx, &mut process, root, "ping", json!({}), "", BOOT_TIMEOUT).await?;
-    Ok(process)
-}
-
-/// Start the shell without waiting for the JVM's first response.
-async fn spawn(cx: &CallContext, boot: &Path, launch: &jvm::Launch) -> Result<Process> {
     let session = session(cx).await?;
-    let task = jvm::shell(cx, launch).wait(Some(Duration::ZERO)).await?;
-    Ok(Process {
+    let task = jvm::shell(cx, &launch).wait(Some(Duration::ZERO)).await?;
+    let mut process = Process {
         handle: Some(task.detach()),
         session,
-        launcher: jvm::launcher(boot),
-    })
+        launcher: jvm::launcher(&boot),
+    };
+    request(cx, &mut process, root, "ping", json!({}), "", BOOT_TIMEOUT).await?;
+    Ok(process)
 }
 
 /// Send one request and wait for its answer.

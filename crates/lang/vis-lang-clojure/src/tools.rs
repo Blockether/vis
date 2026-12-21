@@ -23,7 +23,7 @@ use crate::{
 };
 
 /// Files that name a Clojure project. A Git root is a fallback for explicit tools.
-pub(crate) const MARKERS: [&str; 6] = [
+const MARKERS: [&str; 6] = [
     "deps.edn",
     "project.clj",
     "shadow-cljs.edn",

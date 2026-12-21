@@ -401,8 +401,8 @@ impl Core {
         fields["id"] = id.into();
         let limits = state.limits;
         drop(state);
-        wire::validate(op, &fields)?;
         let bytes = wire::encode(&fields, limits)?;
+        wire::validate(op, &fields)?;
         let mut state = self.state();
         state.check_open()?;
         admit(&mut state, id);
@@ -569,17 +569,14 @@ impl Session {
         deadline: Instant,
     ) -> Result<()> {
         let _op = self.operation()?;
-        let limits = self.core.state().limits;
+        if revision <= self.core.state().revision {
+            return Err(wire::invalid("invalid configure revision").into());
+        }
         let fields = Value::Object(Map::from_iter([
             ("revision".into(), revision.into()),
             ("context".into(), context),
             ("tools".into(), tools),
         ]));
-        if revision <= self.core.state().revision
-            || !wire::fits(&fields, limits.configure_bytes, limits.depth)
-        {
-            return Err(wire::invalid("invalid configure revision or metadata size").into());
-        }
         let id = self.core.enqueue("configure", "ack", fields)?;
         self.core.wait_reply(id, deadline)?;
         let mut state = self.core.state();

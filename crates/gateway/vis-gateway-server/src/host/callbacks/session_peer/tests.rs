@@ -209,9 +209,11 @@ impl HostCalls for Echo {
     }
 }
 
-fn setup(gw: &Rc<Gateway>, native: Arc<dyn HostCalls>) -> (Bridge, ScopeControl, Catalog) {
+fn setup(gw: &Rc<Gateway>, native: Arc<dyn HostCalls>) -> (Bridge, ScopeControl, Rc<Catalog>) {
     let bindings = Bindings::from_client(gw, "session");
-    let catalog = Catalog::for_bindings(&bindings, true).unwrap();
+    let catalog = crate::host::runtime::catalog::CatalogCache::default()
+        .resolve(&bindings, true)
+        .unwrap();
     let (bridge, scope) = start(super::Ports {
         gateway: Rc::downgrade(gw),
         session: "session".into(),
@@ -229,7 +231,7 @@ fn worker(gw: &Rc<Gateway>, native: Arc<dyn HostCalls>, active: Rc<Cell<bool>>) 
     scope.set(Some(EvalScope {
         ticket: TICKET,
         block: CallId("block".into()),
-        catalog: Rc::new(catalog),
+        catalog,
         current: Rc::new(move || active.get()),
     }));
     bridge
@@ -385,7 +387,6 @@ async fn replacing_eval_scope_does_not_adopt_an_in_flight_result() {
                     started,
                 }),
             );
-            let catalog = Rc::new(catalog);
             let install = |block: &str| {
                 scope.set(Some(EvalScope {
                     ticket: TICKET,

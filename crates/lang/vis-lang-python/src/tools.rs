@@ -25,7 +25,7 @@ const REFRESH_DOC: &str = "Reload Python source modules in the live interpreter 
 const START_DOC: &str = "Start a persistent interpreter for this directory, or keep the live one.\n\nIts globals live between calls. A live REPL is never replaced, because its globals are the work.\n\nWith sync_dependencies enabled, uv or Poetry installs dependencies when project files change. An upgrade installs the newest versions those files allow: a pinned version stays. A live REPL refuses upgrade; stop it first.";
 const STATUS_DOC: &str = "Whether this directory has a live interpreter, and what launched it.";
 const STOP_DOC: &str = "Stop this directory's interpreter and discard its globals. Confirm before using this to restart a live REPL. Safe when none is running.";
-const EVAL_DOC: &str = "Evaluate code in the live interpreter, keeping globals between calls.\n\nThe value of a trailing expression comes back as its repr. The result also carries anything the code printed. Start the REPL first.";
+const EVAL_DOC: &str = "Evaluate code in the live interpreter, keeping globals between calls.\n\nThe value of a trailing expression comes back as its repr. The result also carries anything the code printed. The first eval in a recognized Python project starts the REPL without installing dependencies. Elsewhere or after a stop, call lang.repl_start(language='python') first.";
 
 /// How long an eval waits for its answer by default.
 pub const DEFAULT_EVAL_TIMEOUT: Duration = Duration::from_secs(30);

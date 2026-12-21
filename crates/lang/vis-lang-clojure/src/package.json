@@ -2,26 +2,7 @@
   "alias": "clj",
   "category": "tools",
   "contract_version": 2,
-  "description": "Clojure tools: zprint and cljfmt formatting, clj-kondo and compiler checks, reader syntax checks, test runs and an nREPL.",
-  "hooks": [
-    {
-      "handler": "before_block",
-      "id": "before_block",
-      "ops": [
-        "py3"
-      ],
-      "phase": "before"
-    },
-    {
-      "handler": "after_edit",
-      "id": "after_edit",
-      "is_async": true,
-      "ops": [
-        "py3"
-      ],
-      "phase": "after"
-    }
-  ],
+  "description": "Clojure tools for zprint and cljfmt formatting, clj-kondo and compiler checks, test runs and an nREPL.",
   "name": "vis-lang-clojure",
   "permissions": {
     "env": [
@@ -47,7 +28,7 @@
       {
         "mode": "read_write",
         "path": "${root}",
-        "reason": "Check and repair Clojure source files."
+        "reason": "Check and format Clojure source files."
       },
       {
         "mode": "read_write",

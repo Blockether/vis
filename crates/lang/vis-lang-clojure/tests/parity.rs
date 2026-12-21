@@ -104,6 +104,17 @@ fn every_case_sends_the_request_the_other_implementations_send() {
 }
 
 #[test]
+fn clojure_tools_only_run_on_request() {
+    let package = vis_lang_clojure::declaration();
+    assert!(package.get("hooks").is_none());
+    assert!(package.get("context").is_none());
+    let methods = package["groups"][0]["methods"].as_array().unwrap();
+    for id in ["check", "format", "run_tests", "repl_eval", "repl_refresh"] {
+        assert!(methods.iter().any(|method| method["id"] == id), "{id}");
+    }
+}
+
+#[test]
 fn the_verb_of_every_tool_is_the_one_the_library_answers() {
     let mut verbs = Vec::new();
     for entry in fixtures() {

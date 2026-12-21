@@ -2,7 +2,7 @@
 
 use super::super::{LazyWorker, Package, Scope, checkpoint::ledger, session_prompt};
 use crate::host::callbacks::{Bindings, session_peer as callbacks};
-use crate::host::runtime::catalog::Catalog;
+use crate::host::runtime::catalog::{Catalog, CatalogCache};
 use serde_json::{Value, json};
 use std::{
     cell::{Cell, RefCell},
@@ -160,6 +160,7 @@ impl Runtime for RuntimeStart {
                 revision: Cell::new(0),
                 interrupt_requested: Cell::new(false),
                 binding: RefCell::new(None),
+                catalogs: RefCell::default(),
                 generation,
             });
             self.slot.replace(Some(peer.clone()));
@@ -219,6 +220,7 @@ pub(in super::super) struct Peer {
     revision: Cell<u64>,
     interrupt_requested: Cell<bool>,
     binding: RefCell<Option<Binding>>,
+    catalogs: RefCell<CatalogCache>,
     generation: u64,
 }
 
@@ -245,10 +247,11 @@ impl Peer {
         bindings: Bindings,
         shell: bool,
     ) -> io::Result<()> {
-        let catalog = Rc::new(
-            Catalog::for_bindings(&bindings, shell)
-                .map_err(|error| io::Error::other(error.envelope().to_string()))?,
-        );
+        let catalog = self
+            .catalogs
+            .borrow_mut()
+            .resolve(&bindings, shell)
+            .map_err(|error| io::Error::other(error.envelope().to_string()))?;
         let lease = host.lease.clone();
         let (bridge, scope) = callbacks::start(callbacks::Ports {
             gateway: host.gateway.clone(),

@@ -21,9 +21,9 @@ line.
 
 ### File edits and formatting
 
-Language extensions use Python to check and repair files after each block, even on exceptions. The
-agent sees fixes in its next context. Writes take effect immediately without rollback. Formatters
-change layout only.
+Writes take effect immediately, even if the block later fails. Vis leaves Python and Clojure
+files as written. Call `lang.check` with the project language to check them. Use `lang.format`
+to change layout.
 
 ### Project language tools
 
@@ -46,7 +46,9 @@ target root such as `src/lib.rs` or `tests/parser.rs` from the `test_paths` in
 package. A keyword alone still lets Cargo build the package's default test targets.
 `is_passed` reports the test verdict. Vis does not track file changes during the run.
 
-In a live REPL, use `await lang.repl_eval(language="python", code="import parser")` to run project code.
+At a Python project root, the first `await lang.repl_eval(language="python", code="import parser")`
+starts the REPL without installing packages. After stopping it, call
+`await lang.repl_start(language="python")` to start it again.
 After editing a loaded Python module, call `await lang.repl_refresh(language="python", modules="parser")`.
 For Clojure, pass `language="clojure"` and `namespaces=["app.parser"]`.
 List dependencies first. The REPL keeps its state, so existing bindings may still

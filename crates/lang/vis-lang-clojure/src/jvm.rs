@@ -137,17 +137,6 @@ pub async fn launch(cx: &CallContext, boot: &Path, root: &Path) -> Result<Launch
     java_launch(boot, root, env, classpath)
 }
 
-/// The warm-up path never calls the dependency resolver or a custom command.
-pub async fn warm_launch(cx: &CallContext, boot: &Path, root: &Path) -> Result<Option<Launch>> {
-    if std::env::var_os("VIS_LANG_CLOJURE_COMMAND").is_some() {
-        return Ok(None);
-    }
-    let Some(classpath) = cached_classpath(cx, boot).await else {
-        return Ok(None);
-    };
-    java_launch(boot, root, environment(boot), classpath).map(Some)
-}
-
 fn java_launch(
     boot: &Path,
     root: &Path,
@@ -488,7 +477,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn warmup_can_reuse_only_an_existing_classpath() {
+    fn a_cached_classpath_requires_all_its_entries() {
         let root = std::env::temp_dir().join(format!("vis-clj-cache-{}", std::process::id()));
         fs::create_dir_all(&root).expect("cache directory");
         let cache = classpath_file(&root);

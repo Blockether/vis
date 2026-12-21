@@ -3,8 +3,7 @@
 
    Each one takes the call context `env` — `{:workspace/root <dir> :session-id <id>}` —
    plus the call's own argument, and answers the `{:result :success? :error}` envelope
-   `cli` serializes. Formatting changes layout only. The Python extension owns
-   structural repair and the edit hooks that request it."
+   `cli` serializes. Formatting changes layout only."
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str]

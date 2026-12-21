@@ -74,7 +74,8 @@ struct Session {
 thread_local! {
     static SESSIONS: RefCell<BTreeMap<String, Session>> = const { RefCell::new(BTreeMap::new()) };
     static ACTIVE: RefCell<BTreeMap<String, &'static str>> = const { RefCell::new(BTreeMap::new()) };
-    static WARMED: RefCell<BTreeSet<String>> = const { RefCell::new(BTreeSet::new()) };
+    // Once started, only an explicit start may replace a stopped interpreter.
+    static STARTED: RefCell<BTreeSet<String>> = const { RefCell::new(BTreeSet::new()) };
 }
 
 /// Keep a directory reserved while a call has its interpreter checked out.
@@ -333,21 +334,6 @@ fn session_of(dir: &Path, session: Option<&Session>, state: &str, detail: &str) 
     }
 }
 
-/// Start once on the first relevant block. This path never runs an installer.
-pub(crate) async fn warm(cx: &CallContext, dir: &Path) -> Result<(), Error> {
-    let dir = vis_lang::real_path(dir)?;
-    if !WARMED.with(|seen| seen.borrow_mut().insert(id_of(&dir))) {
-        return Ok(());
-    }
-    let Ok(mut lease) = Lease::take(&dir, "warming") else {
-        return Ok(());
-    };
-    if lease.session.is_none() {
-        lease.session = Some(launch(cx, &dir, false, None).await?);
-    }
-    Ok(())
-}
-
 fn live_upgrade() -> Error {
     Error::fault(
         "repl-live",
@@ -391,7 +377,7 @@ pub async fn start(cx: &CallContext, cwd: &str, upgrade: bool) -> Result<ReplSes
     }
     let sync = crate::environment::sync(cx, &dir, can_sync, upgrade).await?;
     lease.session = Some(launch(cx, &dir, can_sync, Some(sync)).await?);
-    WARMED.with(|seen| seen.borrow_mut().insert(lease.id.clone()));
+    STARTED.with(|seen| seen.borrow_mut().insert(lease.id.clone()));
     let session = lease.session.as_mut().unwrap();
     await_startup(cx, session).await?;
     Ok(session_of(&dir, Some(session), "ready", "running"))
@@ -566,7 +552,7 @@ pub async fn stop(cx: &CallContext, cwd: &str) -> Result<ReplSession, Error> {
     Ok(answer)
 }
 
-/// Evaluate `code` in the live interpreter, keeping globals between calls.
+/// Evaluate `code` in the project REPL. Start it on first use without installing packages.
 ///
 /// # Errors
 /// No interpreter runs in that directory, the eval passed `timeout`, or the
@@ -578,7 +564,15 @@ pub async fn eval(
     timeout: Duration,
 ) -> Result<ReplResult, Error> {
     let dir = directory(cx, cwd).await?;
-    run_request(cx, &dir, code, json!({"code": code}), timeout).await
+    let mut lease = Lease::take(&dir, "busy").map_err(|_| errors::failed(BUSY))?;
+    if lease.session.is_none()
+        && !STARTED.with(|seen| seen.borrow().contains(&lease.id))
+        && crate::project::recognized(&dir).as_ref() == Some(&dir)
+    {
+        lease.session = Some(launch(cx, &dir, false, None).await?);
+        STARTED.with(|seen| seen.borrow_mut().insert(lease.id.clone()));
+    }
+    run_request(cx, lease, code, json!({"code": code}), timeout).await
 }
 
 /// Reload loaded Python source modules without replacing the interpreter.
@@ -597,17 +591,17 @@ pub async fn refresh(
         .await?
         .ok_or_else(|| errors::failed("the session has no working directory"))?;
     let request = json!({"op": "refresh", "root": root, "modules": modules});
-    run_request(cx, &dir, "", request, timeout).await
+    let lease = Lease::take(&dir, "busy").map_err(|_| errors::failed(BUSY))?;
+    run_request(cx, lease, "", request, timeout).await
 }
 
 async fn run_request(
     cx: &CallContext,
-    dir: &Path,
+    mut lease: Lease,
     code: &str,
     mut request: Value,
     timeout: Duration,
 ) -> Result<ReplResult, Error> {
-    let mut lease = Lease::take(dir, "busy").map_err(|_| errors::failed(BUSY))?;
     let session = lease.session.as_mut().ok_or_else(gone)?;
     if !session.is_alive(cx) {
         return Err(gone());

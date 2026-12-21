@@ -180,3 +180,20 @@ fn language_calls_bind_once_and_validate_only_the_selected_runner() {
     let frame = json!({"id":7,"op":"configure","revision":3,"context":vis_testkit::load_fixture("session-context"),"tools":tools});
     vis_testkit::validate_schema("runtime-session", "configure", &frame).unwrap();
 }
+
+#[test]
+fn reuse_requires_the_same_tool_surface() {
+    let mut cache = CatalogCache::default();
+    let mut bindings = Bindings::default();
+    let a = cache.resolve(&bindings, true).unwrap();
+    assert!(Rc::ptr_eq(&a, &cache.resolve(&bindings, true).unwrap()));
+    let b = cache.resolve(&bindings, false).unwrap();
+    assert_ne!(a.tools(), b.tools());
+    bindings.subagents = true;
+    let c = cache.resolve(&bindings, false).unwrap();
+    assert_ne!(b.tools(), c.tools());
+    bindings.goal = true;
+    let d = cache.resolve(&bindings, false).unwrap();
+    assert_ne!(c.tools(), d.tools());
+    assert!(Rc::ptr_eq(&d, &cache.resolve(&bindings, false).unwrap()));
+}

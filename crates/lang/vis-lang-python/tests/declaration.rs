@@ -17,6 +17,13 @@ fn the_declaration_matches_the_last_published_manifest() {
 }
 
 #[test]
+fn python_tools_do_not_observe_session_blocks() {
+    let declaration = vis_lang_python::declaration();
+    assert!(declaration.get("hooks").is_none());
+    assert!(declaration.get("context").is_none());
+}
+
+#[test]
 fn every_declared_tool_is_served() {
     let declaration = vis_lang_python::declaration();
     let tools = declaration["tools"].as_array().map_or(0, Vec::len)

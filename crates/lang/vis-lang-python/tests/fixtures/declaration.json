@@ -306,9 +306,6 @@
   },
   "alias": "py",
   "category": "tools",
-  "context": {
-    "handler": "context"
-  },
   "contract_version": 2,
   "description": "Python tools: ruff formatting and lint, pytest runs and a managed project REPL.",
   "groups": [
@@ -571,7 +568,7 @@
             "label": "Evaluate in Python REPL",
             "presenter": "repl"
           },
-          "doc": "Evaluate code in the live interpreter, keeping globals between calls.\n\nThe value of a trailing expression comes back as its repr. The result also carries anything the code printed. Start the REPL first.",
+          "doc": "Evaluate code in the live interpreter, keeping globals between calls.\n\nThe value of a trailing expression comes back as its repr. The result also carries anything the code printed. The first eval in a recognized Python project starts the REPL without installing dependencies. Elsewhere or after a stop, call lang.repl_start(language='python') first.",
           "id": "repl_eval",
           "parameters": [
             {
@@ -1097,24 +1094,6 @@
       "namespace": "py"
     }
   ],
-  "hooks": [
-    {
-      "handler": "before_block",
-      "id": "before_block",
-      "ops": [
-        "py3"
-      ],
-      "phase": "before"
-    },
-    {
-      "handler": "after_edit",
-      "id": "after_edit",
-      "ops": [
-        "py3"
-      ],
-      "phase": "after"
-    }
-  ],
   "implementations": {
     "native": {
       "entry": "bin/vis-lang-python",
@@ -1137,7 +1116,7 @@
       {
         "mode": "read_write",
         "path": "${workspace}",
-        "reason": "Check and repair Python source files."
+        "reason": "Check and format Python source files."
       },
       {
         "mode": "read_write",

@@ -12,6 +12,13 @@ fn parses_clean(source: &str) -> bool {
 }
 
 #[test]
+fn repairs_ignore_comments_and_string_literals() {
+    for source in ["f(1)\n", "x = '('\n", "# ( [ {\n", "x = 1  # )\n"] {
+        assert!(!repair(source).changed);
+    }
+}
+
+#[test]
 fn a_clean_source_gets_no_proposal() {
     let source = "x = 1\n";
     assert!(repair_source(source, &[(0, source.len())], &parses_clean).is_none());
