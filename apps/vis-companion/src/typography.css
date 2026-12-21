@@ -255,6 +255,7 @@
   --preview-badge-line: 1;
 }
 
+[data-font='braille-mono'],
 [data-font='geist-mono'],
 [data-font='plex-mono'],
 [data-font='dm-mono'],
@@ -263,6 +264,9 @@
 }
 [data-font='braille'] {
   --font-sans: 'Atkinson Hyperlegible Next Variable', 'Inter Variable', system-ui, sans-serif;
+}
+[data-font='braille'],
+[data-font='braille-mono'] {
   --font-mono: 'Atkinson Hyperlegible Mono Variable', 'JetBrains Mono Variable', monospace;
 }
 [data-font='jetbrains-fira'] {

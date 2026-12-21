@@ -49,11 +49,12 @@ it('marks text spacing in the preset menu and finds fonts by family', async () =
   const picker = screen.getByRole('combobox', { name: 'Fonts' });
   expect(picker.textContent).toBe('Main');
   await user.click(picker);
-  expect(screen.getAllByRole('option')).toHaveLength(15);
+  expect(screen.getAllByRole('option')).toHaveLength(16);
+  expect(screen.getAllByRole('option')[1]).toHaveAccessibleName(/^Braille Mono\s*\(Mono\)$/);
   expect(screen.getByRole('option', { name: /Geist.*Sans/ })).toBeVisible();
   expect(appearanceMatches('geist sans', false).font).toBe(true);
   expect(screen.getByRole('option', { name: /Main.*Mono/, selected: true })).toBeVisible();
-  expect(screen.getAllByRole('option', { name: /\(Mono\)$/ })).toHaveLength(5);
+  expect(screen.getAllByRole('option', { name: /\(Mono\)$/ })).toHaveLength(6);
   expect(screen.getByRole('option', { name: /Ember.*Sans/ })).toBeVisible();
   expect(screen.getByRole('option', { name: /Braille.*Sans/ })).toBeVisible();
   expect(appearanceMatches('atkinson hyperlegible', false).font).toBe(true);

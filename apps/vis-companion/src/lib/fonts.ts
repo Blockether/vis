@@ -4,6 +4,7 @@ function pair(value: string, label: string, text: string, code: string, spacing:
 
 export const FONT_PAIRS = [
   pair('jetbrains-fira', 'Main', 'JetBrains Mono', 'Fira Code', 'Mono'),
+  pair('braille-mono', 'Braille Mono', 'Atkinson Hyperlegible Mono', 'Atkinson Hyperlegible Mono', 'Mono'),
   pair('geist-mono', 'Vector', 'Geist Mono', 'Geist Mono', 'Mono'),
   pair('plex-mono', 'Relay', 'IBM Plex Mono', 'IBM Plex Mono', 'Mono'),
   pair('dm-mono', 'Signal', 'DM Mono', 'DM Mono', 'Mono'),
