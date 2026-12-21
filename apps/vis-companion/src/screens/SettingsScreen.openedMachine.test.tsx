@@ -288,19 +288,18 @@ describe('machine settings disclosures', () => {
     expect(screen.queryByText('Manage')).toBeNull();
   });
 
-  it('offers local name and address in General even when the machine is offline', async () => {
+  it('hides offline machine General and keeps application General available', async () => {
     const laptop = { url: 'http://10.0.0.9:7891', label: 'laptop', alts: [URL_B] };
     globalThis.fetch = vi.fn<typeof fetch>().mockRejectedValue(new TypeError('Load failed'));
-    render(<SettingsDialog gateways={[laptop]} onRename={vi.fn()} onSelectAddress={vi.fn()} onAddMachine={async () => {}} />);
+    render(<SettingsDialog gateways={[laptop]} machineUrl={laptop.url}
+      onRename={vi.fn()} onSelectAddress={vi.fn()} onAddMachine={async () => {}} />);
     const nav = within(screen.getByRole('navigation'));
     await nav.findByRole('button', { name: 'Retry connection to laptop' });
-    expect(nav.queryByRole('button', { name: /Bind to another address|Rename/ })).toBeNull();
-    fireEvent.click(nav.getByRole('button', { name: 'laptop' }));
-    fireEvent.click(within(nav.getByRole('group', { name: 'Machines' })).getByText('General'));
-    const main = within(screen.getByRole('main'));
-    expect(main.getByRole('button', { name: 'Rename laptop' })).toBeVisible();
-    fireEvent.click(main.getByRole('button', { name: 'Bind to another address' }));
-    expect(await screen.findByText('10.0.0.6:7890')).toBeVisible();
+    expect(nav.queryByRole('button', { name: 'laptop' })).toBeNull();
+    expect(within(nav.getByRole('group', { name: 'Machines' })).queryByText('General')).toBeNull();
+    expect(nav.getByRole('button', { name: 'General' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.queryByRole('button', { name: 'Rename laptop' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Bind to another address' })).toBeNull();
   });
 
   it('retries an offline machine without fetching or expanding its settings', async () => {

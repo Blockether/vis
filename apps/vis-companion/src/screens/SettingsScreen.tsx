@@ -357,7 +357,7 @@ function useSettingsDialog({
   // Opening a machine in the list never changes the page beside it.
   const [expandedId, setExpandedId] = useState(providerMachineUrl || machineUrl ? selectedId : undefined);
   const expanded = gateways.find((conn) => machineId(conn) === expandedId);
-  const [page, setPage] = useState<Page>(() =>
+  const [requestedPage, setPage] = useState<Page>(() =>
     providerMachineUrl ? 'models' : gateways.length > 0 ? 'general' : 'app:general');
   const [isPageShown, setIsPageShown] = useState(Boolean(providerMachineUrl || machineUrl));
   useEffect(() => {
@@ -384,6 +384,9 @@ function useSettingsDialog({
     setMachineGroups, sections, expandedGroups, failedUrl, setFailedUrl,
     health, retry, hiddenMachines, shownMachines,
   } = useMachineCatalogs({ gateways, recovery, contextSession }, selected, expanded, search, needle);
+
+  const offline = selected && health[selected.url]?.state === 'offline' && !requestedPage.startsWith('app:');
+  const page = offline ? 'app:general' : requestedPage;
 
   const { thinkingSave, appRows } = useThinkingPreferences(gateways, primaryUrl, health, hit, setErr);
   const isEngineShown = hit('Vis on this computer', 'update');
@@ -434,10 +437,11 @@ function useSettingsDialog({
     local, appearance, setAppearance, pref, speechPrefs, themeSave, fontSave,
     err, setErr, isAdding, setIsAdding, addRef, search, setSearch, searchInput, needle,
     clearSearch, clearSearchText, chooseTheme, changeSpeech, selected, expandedId, setExpandedId,
-    page, isPageShown, setIsPageShown, setMachineGroups, expandedGroups, failedUrl, setFailedUrl,
+    page, isPageShown: isPageShown && !offline, setIsPageShown, setMachineGroups, expandedGroups, failedUrl, setFailedUrl,
     diagOpen, setDiagOpen, health, retry, hiddenMachines, shownMachines, thinkingSave, appRows,
     isEngineShown, shown, hasAppearance, isDiagnosticsShown, isAppEmpty, sectionTitle, navItem,
     hasIdentity,
+    connectInNav: startOnMachines && !needle && !isLocalPaired(gateways, local.gatewayId),
   };
 }
 
@@ -445,7 +449,7 @@ type SettingsDialogModel = ReturnType<typeof useSettingsDialog>;
 
 function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; showPage: boolean }) {
   const {
-    gateways, startOnMachines, onAddMachine, local, isAdding,
+    gateways, connectInNav, onAddMachine, local, isAdding,
     setIsAdding, addRef, search, setSearch, searchInput, needle, clearSearch, clearSearchText,
     expandedId, setExpandedId, expandedGroups, failedUrl, setFailedUrl, health, retry, navItem,
     hasIdentity,
@@ -458,11 +462,12 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
     const problem = state === 'auth' ? 'Token required' : state === 'offline' ? 'Offline'
       : failedUrl === conn.url ? 'Settings unavailable' : undefined;
     const unavailable = Boolean(problem || checking);
-    const open = expandedId === id && (!unavailable || hasIdentity);
+    const canExpand = !unavailable || (hasIdentity && state !== 'offline');
+    const open = expandedId === id && canExpand;
     return (
       <>
         <div className="flex project-row-height items-center gap-(--layout-md) px-(--layout-control) sm:px-(--layout-gutter)">
-          {(!unavailable || hasIdentity) && (
+          {canExpand && (
             <Button variant="plain" nativeClick aria-label={label} title={label} aria-expanded={open}
               onClick={() => setExpandedId(open ? undefined : id)}
               className="flex project-row-height min-w-0 flex-1 items-center gap-(--layout-gap) text-left type-navigation-detail emphasis-heading text-dialog-hint hover:text-foreground focus-visible:underline focus-visible:outline-none aria-expanded:text-foreground">
@@ -482,8 +487,8 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
                 else setExpandedId(id);
               }}
               className={cn('flex project-row-height min-w-0 items-center gap-(--layout-gap) type-navigation-detail emphasis-label text-dialog-hint hover:text-foreground',
-                hasIdentity ? 'max-w-[40%] gap-(--layout-xs)' : 'flex-1')}>
-              {!hasIdentity && <span className="truncate">{label}</span>}
+                canExpand ? 'max-w-[40%] gap-(--layout-xs)' : 'flex-1')}>
+              {!canExpand && <span className="truncate">{label}</span>}
               {problem && <Text variant="meta" className="truncate">{problem}</Text>}
               <RefreshIcon isBusy={checking} className="size-(--layout-icon) shrink-0" />
             </Button>
@@ -511,7 +516,7 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
   );
   const machineList = (
     <>
-      {startOnMachines && !needle && local.engine && !isLocalPaired(gateways, local.gatewayId) && (
+      {connectInNav && local.engine && (
         <div className="px-(--layout-gutter) py-(--layout-md)">
           <ThisComputer engine={local.engine} isUpdateShown={false} {...ENGINE_VERBS}
             onConnect={local.isGatewayOpen ? connectEngine : undefined} />
@@ -624,7 +629,7 @@ function GeneralPreferences({ model }: { model: SettingsDialogModel }) {
               isCheckFailed={local.isCheckFailed}
               {...ENGINE_VERBS}
               onConnect={
-                local.isGatewayOpen && !isLocalPaired(gateways, local.gatewayId)
+                local.isGatewayOpen && !model.connectInNav && !isLocalPaired(gateways, local.gatewayId)
                   ? connectEngine
                   : undefined
               }
