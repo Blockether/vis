@@ -39,6 +39,12 @@ impl Anchor for Slot {
 }
 
 fn with_store(run: impl FnOnce(&Parties<'_>, &mut Host, &dyn Fn() -> Ledger)) {
+    with_store_dir(|p, db, open, _, _| run(p, db, open));
+}
+
+fn with_store_dir(
+    run: impl FnOnce(&Parties<'_>, &mut Host, &dyn Fn() -> Ledger, &std::path::Path, &Slot),
+) {
     fixture(|p, db| {
         let owner = history(Kind::Human, 7, 8).id();
         db.member = Some(owner);
@@ -48,7 +54,13 @@ fn with_store(run: impl FnOnce(&Parties<'_>, &mut Host, &dyn Fn() -> Ledger)) {
         };
         let slot = Slot(Arc::new(Mutex::new(scope.empty_seal())));
         let (_, dir) = crate::host::runtime::scratch::create("vis-admit-").unwrap();
-        run(p, db, &|| Ledger::open(&dir, scope, slot.clone()).unwrap());
+        run(
+            p,
+            db,
+            &|| Ledger::open(&dir, scope, slot.clone()).unwrap(),
+            &dir,
+            &slot,
+        );
         std::fs::remove_dir_all(dir).unwrap();
     });
 }

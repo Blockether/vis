@@ -1,5 +1,6 @@
 //! Pipes control the QR rehearsal. The ignored browser test joins via loopback.
 mod preview;
+mod process;
 mod reconnect;
 mod transport;
 use super::*;
@@ -40,19 +41,29 @@ fn browser_requires_unpinned_person_and_exact_scan() {
 #[ignore = "requires browser_join WASM, Companion dependencies, Chromium and WebKit"]
 fn companion_private_gateway() {
     let transport = transport::Transport::bind();
-    let mut child = Command::new("node")
-        .current_dir(workspace())
-        .arg("apps/vis-companion/scripts/browser-gateway.mjs")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut input = child.stdin.take().unwrap();
+    use std::{
+        os::{fd::OwnedFd, unix::net::UnixStream},
+        time::Duration,
+    };
+    let (mut input, stdin) = UnixStream::pair().unwrap();
+    let (output, stdout) = UnixStream::pair().unwrap();
+    let timeout = Some(Duration::from_secs(60));
+    input.set_write_timeout(timeout).unwrap();
+    output.set_read_timeout(timeout).unwrap();
+    let child = process::Guard(
+        Command::new("node")
+            .current_dir(workspace())
+            .arg("apps/vis-companion/scripts/browser-gateway.mjs")
+            .stdin(Stdio::from(OwnedFd::from(stdin)))
+            .stdout(Stdio::from(OwnedFd::from(stdout)))
+            .spawn()
+            .unwrap(),
+    );
     writeln!(input, "{}", json!(transport.origin())).unwrap();
-    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut lines = BufReader::new(output).lines();
     let mut receive = || lines.next().unwrap().unwrap();
     for _engine in 0..2 {
-        with_store(|p, db, open| {
+        with_store_dir(|p, db, open, admission_dir, anchor| {
             let gateway = p.gateway;
             let mut first = None;
             let mut approved = None;
@@ -95,7 +106,7 @@ fn companion_private_gateway() {
                     ])
                 )
                 .unwrap();
-                let (challenge, keys) = transport.post(&start, |body| {
+                let (challenge, keys, evidence) = transport.post(&start, |body| {
                     let (scan, human, client, nonce): (String, String, String, [u8; 32]) =
                         serde_json::from_slice(body).unwrap();
                     let keys = [sha256(human.as_bytes()), sha256(client.as_bytes())];
@@ -111,7 +122,7 @@ fn companion_private_gateway() {
                         .unwrap();
                     let doc = std::str::from_utf8(challenge.document().unwrap()).unwrap();
                     let reply = (case != "disconnect").then(|| json!([doc, next]));
-                    ((challenge, keys), reply)
+                    ((challenge, keys, [human, client]), reply)
                 });
                 let original = first.get_or_insert(keys);
                 if case == "new-pair" {
@@ -199,19 +210,39 @@ fn companion_private_gateway() {
                 let reopened = open();
                 let registration = reopened.registration(saved.client).unwrap();
                 if expected == Outcome::Member {
+                    let seal = *anchor.0.lock().unwrap();
+                    let input = std::cell::RefCell::new(&mut input);
                     reconnect::exercise(
                         &review,
                         &reopened,
                         &parties,
-                        |authority, target, pending| {
-                            let doc = pending.document().unwrap();
+                        process::Restart {
+                            admission: admission_dir.canonicalize().unwrap(),
+                            seal,
+                            evidence,
+                            member: saved.human,
+                        },
+                        &transport,
+                        |doc, key| {
+                            writeln!(
+                                input.borrow_mut(),
+                                "{}",
+                                json!([std::str::from_utf8(doc).unwrap(), key])
+                            )
+                            .unwrap();
+                            assert_eq!(receive(), "true");
+                        },
+                        |doc, verify| {
                             let key = transport::ticket();
-                            writeln!(input, "{}", json!([std::str::from_utf8(doc).unwrap(), key]))
-                                .unwrap();
+                            writeln!(
+                                input.borrow_mut(),
+                                "{}",
+                                json!([std::str::from_utf8(doc).unwrap(), key])
+                            )
+                            .unwrap();
                             transport.post(&key, |body| {
-                                let credential =
-                                    authority.finish(pending, target, &parties, body).unwrap();
-                                ((credential, body.to_vec()), Some(json!(true)))
+                                verify(body);
+                                ((), Some(json!(true)))
                             })
                         },
                     );
@@ -244,5 +275,5 @@ fn companion_private_gateway() {
         });
     }
     drop(input);
-    assert!(child.wait().unwrap().success());
+    child.finish();
 }

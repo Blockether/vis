@@ -6,11 +6,33 @@ use crate::client_proof::{
 };
 use vis_store_sqlite::credentials::{Credentials, empty_seal};
 
+pub(super) type ExchangeProof<'a> = dyn FnMut(&[u8], &mut dyn FnMut(&[u8])) + 'a;
+
+fn login(
+    a: &Authority<Host>,
+    t: Target,
+    p: &Parties<'_>,
+    pending: Exchange,
+    exchange: &mut ExchangeProof<'_>,
+) -> (Credential, Vec<u8>) {
+    let doc = pending.document().unwrap().to_vec();
+    let mut pending = Some(pending);
+    let mut result = None;
+    exchange(&doc, &mut |body| {
+        let credential = a.finish(pending.take().unwrap(), t, p, body).unwrap();
+        result = Some((credential, body.to_vec()));
+    });
+    result.unwrap()
+}
+
 pub(super) fn exercise(
     review: &Review,
     ledger: &Ledger,
     p: &Parties<'_>,
-    mut authenticate: impl FnMut(&Authority<Host>, Target, Exchange) -> (Credential, Vec<u8>),
+    process: process::Restart,
+    transport: &transport::Transport,
+    mut reconnect: impl FnMut(&[u8], &str),
+    mut exchange: impl FnMut(&[u8], &mut dyn FnMut(&[u8])),
 ) {
     let (_, dir) = crate::host::runtime::scratch::create("vis-login-").unwrap();
     let slot = Slot(Arc::new(Mutex::new(empty_seal())));
@@ -46,7 +68,7 @@ pub(super) fn exercise(
     };
     let (a, t) = restart();
     let pending = a.issue(t, p, None).unwrap();
-    let (credential, proof) = authenticate(&a, t, pending);
+    let (credential, proof) = login(&a, t, p, pending, &mut exchange);
     let ticket = *credential.ticket();
     drop(credential);
     drop(a);
@@ -55,11 +77,19 @@ pub(super) fn exercise(
     let retry = a.issue(t, p, None).unwrap();
     assert!(a.finish(retry, t, p, &proof).is_err());
     let fresh = a.issue(t, p, None).unwrap();
-    let (credential, _) = authenticate(&a, t, fresh);
+    let (credential, last_proof) = login(&a, t, p, fresh, &mut exchange);
     assert!(a.resume(t, p, &ticket).is_err());
-    a.revoke(t).unwrap();
-    assert!(a.resume(t, p, credential.ticket()).is_err());
     drop(a);
+    let port = transport.handoff();
+    process.run(
+        &dir,
+        &slot,
+        credential.ticket(),
+        last_proof,
+        port,
+        &mut reconnect,
+    );
+    transport.reclaim();
     assert!(restore_browser(ledger, &open(), p, &mut member()).is_err());
     assert!(
         review

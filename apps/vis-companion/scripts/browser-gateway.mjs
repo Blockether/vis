@@ -170,13 +170,14 @@ async function run(engine) {
       assert.equal(denied, name === 'approve' ? 2 : 0);
       assert.equal(dropped, ['disconnect', 'lost-reply'].includes(name) ? 1 : 0, engine.name() + ':' + name);
       if (name === 'approve') {
-        for (let i = 0; i < 2; i++) {
+        for (let i = 0; i < 4; i++) {
           const [doc, key] = await receive();
           await page.goto(origin);
           await page.addScriptTag({ content: script, type: 'module' });
           await page.evaluate(data => window.login(data), { id, epoch, doc, key });
+          if (i >= 2) send(true);
         }
-        assert.equal(calls, 6);
+        assert.equal(calls, 8);
       }
       assert.equal(unexpected, false);
     }

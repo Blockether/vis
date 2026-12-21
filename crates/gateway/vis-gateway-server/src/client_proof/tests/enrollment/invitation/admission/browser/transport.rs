@@ -10,7 +10,7 @@ use tokio::{net::TcpListener, runtime::Runtime};
 
 pub(super) struct Transport {
     runtime: Runtime,
-    listener: TcpListener,
+    listener: RefCell<Option<std::rc::Rc<TcpListener>>>,
     host: String,
 }
 
@@ -20,14 +20,19 @@ pub(super) fn ticket() -> String {
     vis_codec::etag::sha256_hex(&random)
 }
 
-fn accepts<B>(request: &Request<B>, host: &str, ticket: &str) -> bool {
+pub(super) fn accepts<B>(request: &Request<B>, host: &str, ticket: &str) -> bool {
     let one = |key: &str, expected: &str| {
         let values = request.headers().get_all(key);
         let mut iter = values.iter();
         iter.next().is_some_and(|v| v == expected) && iter.next().is_none()
     };
     request.method() == Method::POST
-        && request.uri().to_string() == "/exchange"
+        && request.uri().scheme().is_none()
+        && request.uri().authority().is_none()
+        && request
+            .uri()
+            .path_and_query()
+            .is_some_and(|p| p.as_str() == "/exchange")
         && one("host", host)
         && one("origin", &format!("http://{host}"))
         && one("content-type", "application/json")
@@ -46,9 +51,26 @@ impl Transport {
         let host = listener.local_addr().unwrap().to_string();
         Self {
             runtime,
-            listener,
+            listener: RefCell::new(Some(std::rc::Rc::new(listener))),
             host,
         }
+    }
+
+    pub(super) fn handoff(&self) -> u16 {
+        let listener = self.listener.take().unwrap();
+        listener.local_addr().unwrap().port()
+    }
+
+    pub(super) fn reclaim(&self) {
+        let listener = self
+            .runtime
+            .block_on(TcpListener::bind(&self.host))
+            .unwrap();
+        assert!(
+            self.listener
+                .replace(Some(std::rc::Rc::new(listener)))
+                .is_none()
+        );
     }
 
     pub(super) fn origin(&self) -> String {
@@ -62,12 +84,13 @@ impl Transport {
         ticket: &str,
         handle: impl FnOnce(&[u8]) -> (T, Option<serde_json::Value>),
     ) -> T {
+        let listener = self.listener.borrow().clone().unwrap();
         let pending = RefCell::new(Some(handle));
         let result = RefCell::new(None);
         self.runtime.block_on(async {
             tokio::time::timeout(Duration::from_secs(60), async {
                 loop {
-                    let (socket, _) = self.listener.accept().await.unwrap();
+                    let (socket, _) = listener.accept().await.unwrap();
                     let service = service_fn(|request| async {
                         let deny = || {
                             Response::builder()

@@ -1,0 +1,254 @@
+//! A supervisor keeps the browser origin, public evidence and test anchors.
+//! The browser posts to each restarted gateway on the original port. The
+//! inherited socket carries fixture control and previous credentials only.
+use super::*;
+use crate::client_proof::{authority::Authority, invitation::admission::restore_browser};
+use std::{
+    env,
+    io::{self, Read},
+    os::{
+        fd::{AsFd, OwnedFd},
+        unix::net::UnixStream,
+    },
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use vis_crypto::genesis::Genesis;
+use vis_store_sqlite::credentials::Credentials;
+use zeroize::Zeroizing;
+
+const CHILD: &str = "VIS_TEST_BROWSER_RESTART";
+const TEST: &str =
+    "client_proof::tests::enrollment::invitation::admission::browser::process::gateway_child";
+const WAIT: Duration = Duration::from_secs(60);
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(super) struct Restart {
+    pub admission: PathBuf,
+    pub seal: Head,
+    pub evidence: [String; 2],
+    pub member: Head,
+}
+
+pub(super) struct Guard(pub std::process::Child);
+impl Guard {
+    pub(super) fn finish(mut self) {
+        let deadline = std::time::Instant::now() + WAIT;
+        loop {
+            if let Some(status) = self.0.try_wait().unwrap() {
+                assert!(status.success());
+                return;
+            }
+            assert!(std::time::Instant::now() < deadline, "child exit timed out");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+impl Drop for Guard {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn send(pipe: &mut UnixStream, bytes: &[u8]) {
+    pipe.write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+        .unwrap();
+    pipe.write_all(bytes).unwrap();
+}
+fn read(pipe: &mut UnixStream) -> Vec<u8> {
+    let mut len = [0; 4];
+    pipe.read_exact(&mut len).unwrap();
+    let size = usize::try_from(u32::from_be_bytes(len)).unwrap();
+    assert!(size <= 512 * 1024);
+    let mut bytes = vec![0; size];
+    pipe.read_exact(&mut bytes).unwrap();
+    bytes
+}
+
+fn launch(home: &Path, port: u16) -> (Guard, UnixStream) {
+    let (parent, child) = UnixStream::pair().unwrap();
+    parent.set_read_timeout(Some(WAIT)).unwrap();
+    parent.set_write_timeout(Some(WAIT)).unwrap();
+    let mut gateway = Guard(
+        Command::new(env::current_exe().unwrap())
+            .args(["--exact", TEST, "--ignored", "--nocapture"])
+            .env_clear()
+            .current_dir(home)
+            .env("HOME", home)
+            .env("VIS_HOME", home)
+            .env("TMPDIR", home)
+            .env(CHILD, port.to_string())
+            .stdin(Stdio::from(OwnedFd::from(child)))
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let stdout = gateway.0.stdout.take().unwrap();
+    let (ready, wait) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if line.contains("vis-agent gateway listening on ") {
+                let _ = ready.send(());
+            }
+        }
+    });
+    wait.recv_timeout(WAIT).unwrap();
+    (gateway, parent)
+}
+
+impl Restart {
+    pub(super) fn run(
+        self,
+        dir: &Path,
+        slot: &Slot,
+        prior: &[u8; 64],
+        mut proof: Vec<u8>,
+        port: u16,
+        exchange: &mut dyn FnMut(&[u8], &str),
+    ) {
+        let (_, home) = crate::host::runtime::scratch::create("vis-login-home-").unwrap();
+        let home = home.canonicalize().unwrap();
+        // One active membership fixture, not a grant derived from a login.
+        std::fs::write(
+            home.join("fixture.json"),
+            serde_json::to_vec(&(self, dir.canonicalize().unwrap())).unwrap(),
+        )
+        .unwrap();
+        let mut ticket = Zeroizing::new(*prior);
+        for phase in 0..3 {
+            let (child, mut pipe) = launch(&home, port);
+            let config = serde_json::to_vec(&(phase, *slot.0.lock().unwrap())).unwrap();
+            send(&mut pipe, &config);
+            if phase < 2 {
+                pipe.write_all(&*ticket).unwrap();
+                send(&mut pipe, &proof);
+                let doc = read(&mut pipe);
+                let key = String::from_utf8(read(&mut pipe)).unwrap();
+                exchange(&doc, &key);
+                pipe.write_all(&[1]).unwrap();
+                pipe.read_exact(&mut *ticket).unwrap();
+                proof = read(&mut pipe);
+            }
+            let mut next = [0; 32];
+            pipe.read_exact(&mut next).unwrap();
+            child.finish();
+            let mut anchor = slot.0.lock().unwrap();
+            assert_eq!(next == *anchor, phase == 2);
+            *anchor = next;
+        }
+        std::fs::remove_dir_all(home).unwrap();
+    }
+}
+
+fn restore(raw: &str, kind: Kind, live: &Host) -> History {
+    let [doc, proof, recovery]: [String; 3] = serde_json::from_str(raw).unwrap();
+    let id = IdentityId::from_genesis(doc.as_bytes()).unwrap();
+    let genesis = Genesis::verify(
+        kind,
+        id,
+        doc.as_bytes(),
+        proof.as_bytes(),
+        recovery.as_bytes(),
+    )
+    .unwrap();
+    History::restore(genesis, [], live).unwrap()
+}
+
+fn serve_login(
+    mut pipe: UnixStream,
+    key: String,
+    post: std::sync::mpsc::Receiver<crate::server::test_login::Post>,
+) {
+    pipe.set_read_timeout(Some(WAIT)).unwrap();
+    let (state, dir): (Restart, PathBuf) =
+        serde_json::from_slice(&std::fs::read("fixture.json").unwrap()).unwrap();
+    let (phase, anchor): (u8, Head) = serde_json::from_slice(&read(&mut pipe)).unwrap();
+    let gateway = history(Kind::Gateway, 1, 2);
+    let scope = Scope {
+        gateway: *gateway.id().as_bytes(),
+        owner: *history(Kind::Human, 7, 8).id().as_bytes(),
+    };
+    let ledger = Ledger::open(
+        &state.admission,
+        scope,
+        Slot(Arc::new(Mutex::new(state.seal))),
+    )
+    .unwrap();
+    let slot = Slot(Arc::new(Mutex::new(anchor)));
+    let db = Credentials::open(&dir, slot.clone()).unwrap();
+    let mut live = host(&gateway);
+    let human = restore(&state.evidence[0], Kind::Human, &live);
+    let client = restore(&state.evidence[1], Kind::Client, &live);
+    assert_eq!(*human.id().as_bytes(), state.member);
+    live.member = Some(human.id());
+    let p = Parties {
+        gateway: &gateway,
+        human: &human,
+        client: &client,
+    };
+    let restored = restore_browser(&ledger, &db, &p, &mut live);
+    if phase == 2 {
+        assert!(restored.is_err());
+        assert!(live.rows.is_empty());
+    } else {
+        let target = restored.unwrap();
+        let a = Authority::new(db, live);
+        let mut prior = Zeroizing::new([0; 64]);
+        pipe.read_exact(&mut *prior).unwrap();
+        assert!(a.resume(target, &p, &prior).is_ok());
+        let replay = a.issue(target, &p, None).unwrap();
+        assert!(a.finish(replay, target, &p, &read(&mut pipe)).is_err());
+        let login = a.issue(target, &p, None).unwrap();
+        send(&mut pipe, login.document().unwrap());
+        send(&mut pipe, key.as_bytes());
+        let post = post.recv_timeout(WAIT).unwrap();
+        let current = a.finish(login, target, &p, &post.proof).unwrap();
+        assert!(a.resume(target, &p, &prior).is_err());
+        assert!(a.resume(target, &p, current.ticket()).is_ok());
+        post.accepted.send(()).unwrap();
+        let mut ack = [0];
+        pipe.read_exact(&mut ack).unwrap();
+        assert_eq!(ack, [1]);
+        pipe.write_all(current.ticket()).unwrap();
+        send(&mut pipe, &post.proof);
+        if phase == 1 {
+            a.revoke(target).unwrap();
+            assert!(a.resume(target, &p, current.ticket()).is_err());
+        }
+    }
+    pipe.write_all(&*slot.0.lock().unwrap()).unwrap();
+}
+
+#[test]
+#[ignore = "spawned only by the private browser rehearsal"]
+fn gateway_child() {
+    if env::var_os(CHILD).is_none() {
+        return;
+    }
+    let pipe = UnixStream::from(io::stdin().as_fd().try_clone_to_owned().unwrap());
+    pipe.peer_addr().unwrap();
+    let mut options = crate::Options::new(&Default::default(), &Default::default()).unwrap();
+    assert_eq!(options.home, env::current_dir().unwrap());
+    let port: u16 = env::var(CHILD).unwrap().parse().unwrap();
+    assert_ne!(port, 0);
+    options.port = port;
+    options.force_token = true;
+    options.host = "127.0.0.1".into();
+    let rt = crate::gateway_runtime().unwrap();
+    tokio::task::LocalSet::new().block_on(&rt, async move {
+        let key = transport::ticket();
+        let expected = key.clone();
+        let host = format!("127.0.0.1:{port}");
+        let (ready, post) = crate::server::test_login::install(move |request| {
+            transport::accepts(request, &host, &expected)
+        });
+        tokio::select! {
+            result = crate::server::serve(options) => panic!("early shutdown: {result:?}"),
+            result = async move {
+                ready.await.unwrap();
+                tokio::task::spawn_blocking(move || serve_login(pipe,key,post)).await
+            } => result.unwrap(),
+        }
+    });
+}

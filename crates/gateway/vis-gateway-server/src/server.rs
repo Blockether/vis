@@ -959,6 +959,8 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
                         let fleet = events.clone();
                         event_tasks.spawn_local(async move { fleet.fleet_loop().await });
                         gateway.set_readiness(Readiness::Ready);
+                        #[cfg(test)]
+                        test_login::ready();
                         if gateway.services().automation_io.is_some() {
                             let callbacks=gateway.clone();
                             event_tasks.spawn_local(async move {
@@ -1145,6 +1147,9 @@ fn ambiguous_credentials(headers: &hyper::HeaderMap) -> bool {
         })
 }
 
+#[cfg(test)]
+pub(crate) mod test_login;
+
 async fn answer(
     raw: HttpRequest<Incoming>,
     peer: Peer,
@@ -1165,6 +1170,10 @@ async fn answer(
                 .closing()
                 .response(),
         ));
+    }
+    #[cfg(test)]
+    if peer.loopback && !peer.jailed && test_login::accepts(&raw) {
+        return Ok(test_login::answer(raw).await);
     }
     let (raw, upgrade) = {
         let mut raw = raw;
