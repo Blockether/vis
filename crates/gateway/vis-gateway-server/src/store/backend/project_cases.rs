@@ -33,7 +33,7 @@ fn delegated_rights_match_the_mandate_in_both_directions() {
             let mut projects = Projects::new(&gateway);
             for held in 0..32 {
                 let mandate = proposal(held);
-                projects.replace(people[actor], PROJECT, &mandate).unwrap();
+                let offer = projects.replace(people[actor], PROJECT, &mandate).unwrap();
                 // No delegated row survives a new mandate, even a renewal.
                 let absent = |projects: &Projects| {
                     recipient
@@ -54,6 +54,9 @@ fn delegated_rights_match_the_mandate_in_both_directions() {
                         manager.target,
                         manager.parties,
                         |proof| {
+                            if held & MANAGE != 0 {
+                                projects.accept(proof, PROJECT, &offer).unwrap();
+                            }
                             // A nonempty proposal needs both powers. Manage cannot pass on.
                             for requested in 1..32 {
                                 let expected = held & (MANAGE | SHARE) == (MANAGE | SHARE)
@@ -106,11 +109,17 @@ fn replacing_one_assignment_preserves_the_other_clients_rights() {
                     .map(|(bit, &right)| (right, u64::MAX - bit as u64))
                     .collect();
                 let first = projects.replace(people[actor], PROJECT, &grants).unwrap();
-                let current = projects.replace(people[actor], PROJECT, &grants).unwrap();
+                let mut current = projects.replace(people[actor], PROJECT, &grants).unwrap();
                 let client = clients.client(actor);
                 client
                     .authority
                     .interactive(client.credential, client.target, client.parties, |proof| {
+                        if grants.iter().any(|&(right, _)| right == Right::Manage) {
+                            assert!(projects.resolve(proof, PROJECT).is_err());
+                            let offer = current.clone();
+                            current = projects.accept(proof, PROJECT, &offer).unwrap();
+                            assert!(!projects.resolve(proof, PROJECT).unwrap().current(&offer));
+                        }
                         let result = projects.resolve(proof, PROJECT);
                         if mask == 0 {
                             assert!(result.is_err(), "{case}");

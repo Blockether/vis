@@ -144,6 +144,21 @@ impl Archive {
         self.projects.replace(human, project, rights)
     }
 
+    /// A host decision containing Manage is inert until the named client accepts.
+    pub(in crate::store) fn accept_project(
+        &mut self,
+        client: Client<'_, impl Approved>,
+        project: &str,
+        offer: &super::super::project::Pin,
+    ) -> Result<super::super::project::Pin> {
+        client
+            .authority
+            .interactive(client.credential, client.target, client.parties, |proof| {
+                self.projects.accept(proof, project, offer)
+            })
+            .map_err(|_| denied())?
+    }
+
     /// Apply a host-reviewed decision under the manager's live client gate.
     /// Replace the full set; an empty set withdraws the manager's grant.
     pub(in crate::store) fn manage_project(

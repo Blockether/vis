@@ -98,6 +98,12 @@ fn project_permissions_are_independent_and_bound_to_the_current_actor() {
                 assert!(projects.resolve(proof, id).is_err());
                 for granted in all {
                     let pin = projects.replace(owner, id, &[(granted, u64::MAX)]).unwrap();
+                    let pin = if granted == Manage {
+                        assert!(projects.resolve(proof, id).is_err());
+                        projects.accept(proof, id, &pin).unwrap()
+                    } else {
+                        pin
+                    };
                     let row = projects.resolve(proof, id).unwrap();
                     for requested in all {
                         assert_eq!(row.deadline(&pin, requested).is_ok(), granted == requested);
@@ -191,16 +197,34 @@ fn managers_can_only_replace_their_own_bounded_grants() {
             for missing in 0..3 {
                 let mut limited = mandate;
                 limited[missing].1 = 0;
-                db.replace_project(manager, id, &limited).unwrap();
+                let offer = db.replace_project(manager, id, &limited).unwrap();
+                assert_eq!(
+                    db.accept_project(clients.client(0), id, &offer).is_ok(),
+                    missing != 0
+                );
                 assert!(change(&mut db, 0, reader, &rights).is_err());
                 // Each of Manage, Share and the requested right bounds Read.
                 limited[missing].1 = until - 1;
-                db.replace_project(manager, id, &limited).unwrap();
+                let offer = db.replace_project(manager, id, &limited).unwrap();
+                db.accept_project(clients.client(0), id, &offer).unwrap();
                 assert!(change(&mut db, 0, reader, &[(Read, until)]).is_err());
                 change(&mut db, 0, reader, &[(Read, until - 1)]).unwrap();
             }
-            db.replace_project(manager, id, &mandate).unwrap();
-            db.replace_project(peer, id, &mandate).unwrap();
+            let pending = db.replace_project(manager, id, &mandate).unwrap();
+            assert!(change(&mut db, 0, reader, &rights).is_err());
+            assert!(db.accept_project(clients.client(1), id, &pending).is_err());
+            assert!(
+                db.accept_project(clients.client(0), other, &pending)
+                    .is_err()
+            );
+            db.replace_project(manager, id, &[]).unwrap();
+            let next = db.replace_project(manager, id, &mandate).unwrap();
+            assert!(db.accept_project(clients.client(0), id, &pending).is_err());
+            assert!(change(&mut db, 0, reader, &rights).is_err());
+            db.accept_project(clients.client(0), id, &next).unwrap();
+            assert!(db.accept_project(clients.client(0), id, &next).is_err());
+            let peer_pin = db.replace_project(peer, id, &mandate).unwrap();
+            db.accept_project(clients.client(2), id, &peer_pin).unwrap();
             assert!(change(&mut db, 0, manager, &[]).is_err());
             assert!(change(&mut db, 0, peer, &rights).is_err());
             let first = change(&mut db, 0, reader, &rights).unwrap();
@@ -221,9 +245,15 @@ fn managers_can_only_replace_their_own_bounded_grants() {
             db.replace_project(manager, &id.to_ascii_uppercase(), &[])
                 .unwrap();
             assert!(!can_publish(&db, &second));
-            db.replace_project(manager, id, &mandate).unwrap();
+            let offer = db.replace_project(manager, id, &mandate).unwrap();
+            db.accept_project(clients.client(0), id, &offer).unwrap();
             assert!(!can_publish(&db, &second));
+            let other_offer = db.replace_project(manager, other, &mandate).unwrap();
             clients.logout(0);
+            assert!(
+                db.accept_project(clients.client(0), other, &other_offer)
+                    .is_err()
+            );
             assert!(change(&mut db, 0, reader, &rights).is_err());
         });
     });
@@ -465,12 +495,15 @@ fn check_clients<const N: usize>(
         db.replace_project(owner, project_id, &[]).unwrap();
         let pin = if matches!(scenario, Scenario::SeparateShares) {
             let manager = identity(Kind::Human, 11).human_id().unwrap();
-            db.replace_project(
-                manager,
-                project_id,
-                &[rights[0], rights[1], (Right::Manage, u64::MAX)],
-            )
-            .unwrap();
+            let offer = db
+                .replace_project(
+                    manager,
+                    project_id,
+                    &[rights[0], rights[1], (Right::Manage, u64::MAX)],
+                )
+                .unwrap();
+            db.accept_project(clients.client(2), project_id, &offer)
+                .unwrap();
             db.manage_project(clients.client(2), owner, project_id, &rights)
                 .unwrap()
         } else {

@@ -73,6 +73,7 @@ impl Projects {
             self.rows.insert(
                 key,
                 Project {
+                    pending: next.contains_key(&Right::Manage),
                     issuer: None,
                     generation: generation.clone(),
                     rights: next,
@@ -80,6 +81,36 @@ impl Projects {
             );
         }
         Ok(generation)
+    }
+
+    /// Only the designated human can activate this exact host decision.
+    /// Rotate the pin so reviews made before acceptance cannot authorize use.
+    pub(in crate::store) fn accept(
+        &mut self,
+        proof: &Interactive<'_>,
+        project: &str,
+        offer: &Pin,
+    ) -> Result<Pin> {
+        let target = proof.target();
+        if super::council::identity(target.gateway) != self.gateway {
+            return Err(denied());
+        }
+        let row = self
+            .rows
+            .get_mut(&(target.human, project.to_owned()))
+            .ok_or_else(denied)?;
+        let now = crate::server::wall_ms();
+        if !row.pending
+            || !Arc::ptr_eq(&row.generation.0, &offer.0)
+            || now == 0
+            || !row.rights.get(&Right::Manage).is_some_and(|&end| now < end)
+            || !proof.current()
+        {
+            return Err(denied());
+        }
+        row.generation = Pin(Arc::new(()));
+        row.pending = false;
+        Ok(row.generation.clone())
     }
 
     /// Only direct host assignments can delegate. A manager may withdraw an
@@ -129,6 +160,7 @@ impl Projects {
             self.rows.insert(
                 key,
                 Project {
+                    pending: false,
                     issuer: Some(actor),
                     generation: generation.clone(),
                     rights: next,
@@ -154,12 +186,14 @@ impl Projects {
         let row = self
             .rows
             .get(&(target.human, project.to_owned()))
+            .filter(|row| !row.pending)
             .ok_or_else(denied)?;
         Ok(Assignment { proof, row })
     }
 }
 
 struct Project {
+    pending: bool,
     issuer: Option<IdentityId>,
     generation: Pin,
     rights: BTreeMap<Right, u64>,
