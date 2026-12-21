@@ -1,3 +1,4 @@
+import { IconText } from './ui/icon-text';
 import { cn } from '@/lib/utils';
 import { CircleCheckIcon, CircleSlashIcon, CircleXIcon } from './icons';
 import { tallySum } from '../lib/view-detail';
@@ -80,7 +81,7 @@ function activityStepHeadline(row: ActivityRow): string {
 const tallyMarks = { observation: 'files', verification: 'checklist', command: 'terminal', external: 'globe' } as const;
 
 // Activity and test counts share the same right-aligned columns.
-const countPair = 'inline-flex items-center gap-(--layout-hairline) type-compact-control emphasis-regular spacing-default figures-table';
+const countPair = 'type-compact-control emphasis-regular spacing-default';
 function CountNumber({ value }: { value: string }) {
   return <span data-count-digits={value.length} className="text-left">{value}</span>;
 }
@@ -100,7 +101,7 @@ export function ActivityTally({
           return (
             <Fragment key={part.text}>
               {index > 0 && <span className="sr-only"> · </span>}
-              <span
+              <IconText
                 data-count-pair
                 title={part.text}
                 className={`${countPair} align-middle ${index ? 'ml-(--layout-gap)' : ''} ${part.tone}`}
@@ -112,7 +113,7 @@ export function ActivityTally({
                     : <AppIcon name={tallyMarks[part.icon]} />}
                 <CountNumber value={part.text.slice(0, split)} />
                 <span className="sr-only">{part.text.slice(split)}</span>
-              </span>
+              </IconText>
             </Fragment>
           );
         }
@@ -923,11 +924,11 @@ const testMarks = {
 
 function ActivityDuration({ duration, className }: { duration: string; className?: string }) {
   return (
-    <time aria-label={`Duration ${duration}`}
-      className={cn('inline-flex shrink-0 items-center gap-(--layout-xs) emphasis-regular figures-table text-code-duration', className)}>
+    <IconText as="time" aria-label={`Duration ${duration}`}
+      className={cn('emphasis-regular text-code-duration', className)}>
       <AppIcon name="clock" />
       {duration}
-    </time>
+    </IconText>
   );
 }
 
@@ -948,12 +949,12 @@ function TestCounts({ rows }: { rows: readonly ActivityRow[] }) {
       {[...totals.values()].map(({ label, count, tone }, index) => {
         const Icon = Object.hasOwn(testMarks, label) ? testMarks[label as keyof typeof testMarks] : null;
         return (
-          <span key={label} data-count-pair title={label} className={countPair}>
+          <IconText key={label} data-count-pair title={label} className={countPair}>
             {index > 0 && <span className="sr-only"> · </span>}
             {Icon && <Icon className={MARK_INK[tone]} />}
             <CountNumber value={String(count)} />
             <span className={Icon ? 'sr-only' : undefined}> {label}</span>
-          </span>
+          </IconText>
         );
       })}
       {duration && <ActivityDuration duration={duration} />}

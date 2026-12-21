@@ -1,3 +1,4 @@
+import { IconText } from './ui/icon-text';
 import { Dialog, DialogContent } from './ui/dialog';
 import { useStepDisclosure } from '../lib/step-disclosure';
 import { createTimer } from '../lib/timers';
@@ -3313,10 +3314,10 @@ function StepDigest({
       {children}
       {/* The live control continues the counts, so only the time stands at the right. */}
       {duration && (
-        <span className="ml-auto inline-flex shrink-0 items-center gap-(--layout-xs) border-l border-code-duration/40 pl-(--layout-sm) face-app type-digest-time figures-table text-code-duration">
+        <IconText className="ml-auto border-l border-code-duration/40 pl-(--layout-sm) face-app type-digest-time text-code-duration">
           <AppIcon name="clock" />
           {duration}
-        </span>
+        </IconText>
       )}
     </div>
   );

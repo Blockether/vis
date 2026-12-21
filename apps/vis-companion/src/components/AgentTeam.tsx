@@ -1,6 +1,7 @@
+import { IconText } from './ui/icon-text';
 import { TeamArrows, TeamView } from './team-view';
 import { Ban, Check, CircleX, Clock, Hourglass, LoaderCircle, Lock, Users } from 'lucide-react';
-import { type CSSProperties, type ReactNode, useContext, useId } from 'react';
+import { type CSSProperties, type ReactNode, useContext, useEffect, useRef, useId } from 'react';
 import type { Subagent, TeamClock } from '../lib/types';
 import { councilMarkdown } from '../lib/council-markdown';
 import { useChunkDisclosure } from '../lib/chunk-hold';
@@ -94,10 +95,12 @@ function TeamProgress({ agents }: { agents: readonly Subagent[] }) {
   </span>;
 }
 
+const stateIcons: Record<string, typeof Check> = {
+  done: Check, running: LoaderCircle, failed: CircleX, cancelled: Ban, blocked: Lock, queued: Clock,
+};
+
 function StateIcon({ state }: { state: string }) {
-  const Icon = state === 'done' ? Check : state === 'running' ? LoaderCircle :
-    state === 'failed' ? CircleX : state === 'cancelled' ? Ban :
-    state === 'blocked' ? Lock : state === 'queued' ? Clock : Hourglass;
+  const Icon = stateIcons[state] ?? Hourglass;
   return <Icon aria-hidden="true" className={state === 'running' ? 'size-3.5 motion-safe:animate-spin' : 'size-3.5'} />;
 }
 
@@ -106,11 +109,11 @@ function MixProgress({ agents }: { agents: readonly Subagent[] }) {
   return (
     <span className="flex items-center gap-(--layout-md) figures-table">
       {[...new Map(states.map(status => [status.text, status])).values()].map(({ text, ink }) => (
-        <span key={text} data-count-pair title={text} className={`inline-flex items-center gap-(--layout-xs) ${ink}`}>
+        <IconText key={text} data-count-pair title={text} className={ink}>
           <StateIcon state={text} />
           {states.filter(status => status.text === text).length}
           <span className="sr-only"> {text}</span>
-        </span>
+        </IconText>
       ))}
     </span>
   );
@@ -127,18 +130,18 @@ export function TeamDigest({ agents, open, body, onToggle, dock, clock }: {
   const now = useClock(clock?.busy_started_at !== undefined);
   const time = teamClockTime(clock, now);
   return (
-    <div data-digest-row data-team-line className={`isolate flex ${dock ? '-mx-(--layout-md) px-(--layout-md) box-content h-[calc(var(--layout-header)-2*var(--layout-pixel))]' : 'h-(--layout-header)'} min-w-0 items-center gap-x-(--layout-gap) ${open ? 'border-b border-edge-strong' : ''}`}>
+    <div data-digest-row data-team-line className={`isolate flex ${dock ? '-mx-(--layout-md) px-(--layout-md) box-content h-[calc(var(--layout-header)-2*var(--layout-pixel))]' : 'h-(--layout-header)'} min-w-0 items-center gap-x-(--layout-gap) ${open ? 'border-b border-edge-strong' : dock ? '' : 'border-b border-transparent'}`}>
       <CollapsibleTrigger variant="chronology" size="lg" open={open} inlineChevron
         aria-controls={body} onClick={onToggle} data-step-digest
         className="relative min-h-6 flex-1 rhythm-trace"
-        tally={<span className="ml-auto flex items-center gap-(--layout-md) pl-(--layout-sm)">
+        tally={<span className="ml-auto flex items-center gap-(--layout-gap) pl-(--layout-sm)">
           {!open && <MixProgress agents={agents} />}
-          {time !== undefined && <span data-team-time className="inline-flex items-center gap-(--layout-xs) whitespace-nowrap text-code-duration figures-table">
+          {time !== undefined && <IconText data-team-time className={`text-code-duration ${open ? '' : 'border-l border-code-duration/40 pl-(--layout-sm)'}`}>
             <Clock aria-hidden="true" className="size-3.5" />
             {formatAgentTime(time)}
-          </span>}
+          </IconText>}
         </span>}>
-        <Users className="size-3.5 shrink-0 text-code-duration" />
+        <Users className="size-3.5 shrink-0 text-white" />
         <span className="text-code-duration">Team</span>
       </CollapsibleTrigger>
     </div>
@@ -792,6 +795,45 @@ export interface TeamProps {
   clock?: TeamClock;
 }
 
+const heldFeeds = new WeakMap<HTMLElement, () => void>();
+
+// A shorter feed clamps scrollTop at the bottom. Keep just the space below
+// the answer that the reader needs, and give it back as they scroll up.
+function holdTeamPosition(body: HTMLElement) {
+  const feed = body.closest<HTMLElement>('[role="feed"]');
+  const viewport = feed?.closest<HTMLElement>('[data-keeps-reading-position]');
+  if (!feed || !viewport) return;
+  heldFeeds.get(feed)?.();
+  const below = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+  const height = body.getBoundingClientRect().height;
+  if (below >= height) return;
+  const minimum = feed.getBoundingClientRect().height - below;
+  const start = viewport.scrollTop;
+  let trimmed = 0;
+  const release = () => {
+    if (heldFeeds.get(feed) !== release) return;
+    heldFeeds.delete(feed);
+    viewport.removeEventListener('scroll', trim);
+    delete feed.dataset.teamFold;
+    feed.style.removeProperty('--team-fold-min');
+    feed.style.removeProperty('--team-fold-space');
+  };
+  const trim = () => {
+    const moved = start - viewport.scrollTop;
+    if (moved >= height - below) release();
+    else if (moved > trimmed) {
+      trimmed = moved;
+      feed.style.setProperty('--team-fold-min', `${minimum - moved}px`);
+    }
+  };
+  heldFeeds.set(feed, release);
+  feed.dataset.teamFold = '';
+  feed.style.setProperty('--team-fold-min', `${minimum}px`);
+  feed.style.setProperty('--team-fold-space', `${height}px`);
+  viewport.addEventListener('scroll', trim);
+  return release;
+}
+
 /**
  * The subagents of one turn: the team line with its time, then the row of the leader when it has a note, then one row for each agent in spawn order. An agent
  * row opens the session of its agent; the leader row opens nothing. The dock shows the table without the line. A subagent never asks a person: its
@@ -810,6 +852,16 @@ export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcr
   const [isOwnTimeline, setOwnTimeline] = useChunkDisclosure('team-timeline');
   const [isOpen, setOpen] = useChunkDisclosure('team-open');
   const body = useId();
+  const fold = useRef<HTMLDivElement>(null);
+  const release = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => () => release.current?.(), []);
+  function toggleTeam() {
+    if (isOpen && fold.current) {
+      release.current?.();
+      release.current = holdTeamPosition(fold.current);
+    }
+    setOpen(value => !value);
+  }
   const line = useId();
   const now = useClock(teamRunning(agents, leader));
   if (agents.length === 0) return null;
@@ -842,7 +894,7 @@ export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcr
     >
       {/* The fold control lies under the whole line, so the timeline control can stand inside it. */}
       {mix ? (
-        <TeamDigest clock={clock} agents={rows} open={isOpen} body={body} onToggle={() => setOpen(value => !value)} />
+        <TeamDigest clock={clock} agents={rows} open={isOpen} body={body} onToggle={toggleTeam} />
       ) : (
         <div className={`relative flex min-w-0 items-baseline gap-(--layout-gap) py-(--layout-xs) ${framed ? "px-(--layout-md)" : ""}`}>
           <Button
@@ -861,7 +913,7 @@ export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcr
       )}
       {/* Rows start under `TEAM`: past the chevron and its gap, less the own inset of a wide row. A phone
           chart cancels the inset on the left only; on the right it ends with the line. */}
-      <CollapsibleContent id={body} open={isOpen} className={layout.body}>
+      <CollapsibleContent ref={fold} id={body} open={isOpen} className={layout.body} onOpened={() => release.current?.()}>
         {table}
       </CollapsibleContent>
     </section>

@@ -358,6 +358,16 @@
   padding-right: var(--layout-safe-right-wide);
 }
 
+/* Take up free space below a folded team instead of moving the whole feed down. */
+.transcript-column[data-team-fold] {
+  min-height: max(100%, var(--team-fold-min));
+}
+.transcript-column[data-team-fold]::after {
+  content: "";
+  flex: 1 0 0;
+  max-height: var(--team-fold-space);
+}
+
 @media (width >= 40rem) {
   .transcript-column {
     padding-left: var(--layout-safe-left-xxl);

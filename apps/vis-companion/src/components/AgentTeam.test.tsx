@@ -71,6 +71,36 @@ it('joins the fork below A3 to the line from A1 and A2', () => {
   expect(elbow.style.top).not.toBe(incoming.style.top);
 });
 
+it('holds the team header at the end of the transcript and separates counts from time', () => {
+  const { container } = render(
+    <div data-keeps-reading-position><div role="feed">
+      <TeamViewContext.Provider value="mix">
+        <TurnAgents {...props} agents={[child]} clock={{ turn_id: 'turn-1', worked_ms: 5000 }} />
+      </TeamViewContext.Provider>
+    </div></div>
+  );
+  const toggle = screen.getByRole('button', { name: /Team/ });
+  const feed = screen.getByRole('feed');
+  const viewport = feed.parentElement!;
+  Object.defineProperties(viewport, { clientHeight: { value: 500 }, scrollHeight: { value: 700 } });
+  viewport.scrollTop = 200;
+  fireEvent.click(toggle);
+  const body = document.getElementById(toggle.getAttribute('aria-controls')!)!;
+  vi.spyOn(body, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 300, 120));
+  vi.spyOn(feed, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, -200, 300, 700));
+  fireEvent.click(toggle);
+  expect(feed.style.getPropertyValue('--team-fold-min')).toBe('700px');
+  viewport.scrollTop = 150;
+  fireEvent.scroll(viewport);
+  expect(feed.style.getPropertyValue('--team-fold-min')).toBe('650px');
+  viewport.scrollTop = 80;
+  fireEvent.scroll(viewport);
+  expect(feed).not.toHaveAttribute('data-team-fold');
+  expect(container.querySelector('[data-count-pair]')).toHaveClass('gap-(--layout-xs)');
+  expect(container.querySelector('[data-team-time]')).toHaveClass('border-l');
+  expect(toggle.querySelector('svg')).toHaveClass('text-white');
+});
+
 it('shows the live leader note and leaves the final answer to the transcript', () => {
   const team = (end?: number) => (
     <TeamViewContext.Provider value="mix">
