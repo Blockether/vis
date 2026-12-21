@@ -222,8 +222,12 @@ opt-level = 3
 [profile.dev.package.fff-search]
 opt-level = 2
 
-# Session replies encode JSON on the gateway event loop.
+# Session peers encode and validate JSON on every call.
 [profile.dev.package.vis-guest]
+opt-level = 2
+
+# Large session replies use SHA-256 to verify the transfer.
+[profile.dev.package."sha2@0.10.9"]
 opt-level = 2
 
 # The secret scanner runs on every tool result: speed over size, still under 1 MB.

@@ -32,7 +32,7 @@ mod peer;
 #[cfg(test)]
 mod tests;
 mod transfer;
-pub use calls::{Call, CallHandler, CallReply};
+pub use calls::{Call, CallHandler, CallReply, PreparedReply, ReplyEncoder};
 
 /// A configure frame may retain the last acknowledged tool declarations.
 pub const REUSE_TOOLS: &str = "reuse-tools";

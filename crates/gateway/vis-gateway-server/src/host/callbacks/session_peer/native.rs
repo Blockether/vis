@@ -43,8 +43,16 @@ impl Reply for CallReply {
         self.set_waiting(waiting);
     }
 
-    fn finish(self: Box<Self>, result: Answer) {
-        (*self).finish(result.map_err(|error| peer_error(&error)));
+    fn encoder(&self) -> Option<ReplyEncoder> {
+        CallReply::encoder(self)
+    }
+
+    fn finish(self: Box<Self>, result: Result<Output, ApiError>) {
+        match result {
+            Ok(Output::Prepared(encoded)) => (*self).send(encoded),
+            Ok(Output::Value(value)) => (*self).finish(Ok(value)),
+            Err(error) => (*self).finish(Err(peer_error(&error))),
+        };
     }
 }
 

@@ -15,19 +15,21 @@ impl Services {
         gw: &Rc<Gateway>,
         reply: &dyn Reply,
         cancel: &Cancellation,
-    ) -> Answer {
+    ) -> Result<Output, ApiError> {
         let Invoke {
-            id, tool, mut args, ..
+            id,
+            tool: requested,
+            mut args,
+            ..
         } = call;
-        let target = scope.catalog.admit(&tool, &args)?;
-        if target != tool {
+        let tool = scope.catalog.admit(&requested, &args)?;
+        if tool != requested {
             args.remove("language");
         }
-        let tool = target.to_owned();
         if !reply.live() || cancel.flag.is_cancelled() {
             return Err(stale());
         }
-        if crate::host::input::claims(&tool) {
+        if crate::host::input::claims(tool) {
             let body = crate::host::input::package_request(named(args))?;
             return gw
                 .views()
@@ -39,86 +41,74 @@ impl Services {
                     Box::pin(cancel.wait()),
                     Box::new(|waiting| reply.waiting(waiting)),
                 )
-                .await;
+                .await
+                .map(Output::Value);
         }
-        let service = Request {
+        let request = Request {
             scope,
             gw,
             id,
             cancel,
             reply,
         };
-        // Keep native blocking operations accounted for until their actor
-        // returns. Cancelling an invoke is not permission to spawn more work.
-        if !is_gateway(&tool, &self.dispatch.bindings)
-            && !self
-                .dispatch
-                .bindings
-                .tools
-                .iter()
-                .any(|row| row.tool == tool)
-            && !matches!(
-                tool.as_str(),
-                "session.task_wait"
-                    | "session.task_operation"
-                    | "session.app_open"
-                    | "session.app_operation"
-            )
-        {
-            return self.route(service, &tool, args).await;
-        }
-        let pending = self.route(service, &tool, args);
-        tokio::select! {
-            biased;
-            () = cancel.wait() => Err(stale()),
-            result = pending => result,
-        }
-    }
-
-    async fn route(&self, request: Request<'_>, tool: &str, args: Object) -> Answer {
-        let sid = &self.dispatch.sid;
-        let activation = &self.dispatch.activation;
-        let bindings = &self.dispatch.bindings;
-        match tool {
+        let Dispatch {
+            sid,
+            activation,
+            bindings,
+            ..
+        } = &self.dispatch;
+        // Box the larger service futures so file calls need only their own state.
+        // Native work keeps its admission until the blocking call returns.
+        let result = match tool {
+            "session.list_attachments" => Box::pin(self.list_attachments(&request, args)).await,
+            "session.get_attachment" => Box::pin(self.get_attachment(&request, args)).await,
+            "session.read_attachment" => Box::pin(self.read_attachment(&request, args)).await,
+            "session.view_media" => Box::pin(self.view_media(&request, Value::Object(args))).await,
+            "session.shell_wait" => Box::pin(self.shell_wait(&request, args)).await,
             "session.task_wait" => {
-                return wait_tasks(request, sid, activation, &bindings.handles, args).await;
+                interruptible(
+                    cancel,
+                    wait_tasks(request, sid, activation, &bindings.handles, args),
+                )
+                .await
             }
             "session.task_operation" => {
-                return task_operation(request, sid, activation, &bindings.handles, args).await;
+                interruptible(
+                    cancel,
+                    task_operation(request, sid, activation, &bindings.handles, args),
+                )
+                .await
             }
             "session.app_open" | "session.app_operation" => {
-                return self.app(request, tool, args).await;
+                interruptible(cancel, self.app(request, tool, args)).await
             }
-            "session.list_attachments" => return self.list_attachments(&request, args).await,
-            "session.get_attachment" => return self.get_attachment(&request, args).await,
-            "session.read_attachment" => return self.read_attachment(&request, args).await,
-            "session.view_media" => return self.view_media(&request, Value::Object(args)).await,
-            "session.shell_wait" => return self.shell_wait(&request, args).await,
-            _ => {}
-        }
-        if bindings.tools.iter().any(|row| row.tool == tool) {
-            if !request
-                .gw
-                .services()
-                .turns
-                .active_activation(sid, activation)
-            {
-                return Err(stale());
+            _ if bindings.tools.iter().any(|row| row.tool == tool) => {
+                if !gw.services().turns.active_activation(sid, activation) {
+                    return Err(stale());
+                }
+                // The client registry cancels a dropped call.
+                interruptible(
+                    cancel,
+                    crate::host::extensions::call_observed(
+                        gw,
+                        bindings.client.as_ref(),
+                        tool,
+                        named(args),
+                        &|waiting| reply.waiting(waiting),
+                    ),
+                )
+                .await
             }
-            // Client waits are independent and the registry cancels a dropped call.
-            return crate::host::extensions::call_observed(
-                request.gw,
-                bindings.client.as_ref(),
-                tool,
-                named(args),
-                &|waiting| request.reply.waiting(waiting),
-            )
-            .await;
-        }
-        if is_gateway(tool, bindings) {
-            return self.gateway_call(&request, tool, args).await;
-        }
-        self.native_call(&request, tool, args).await
+            _ if is_gateway(tool, bindings) => {
+                interruptible(cancel, self.gateway_call(&request, tool, args)).await
+            }
+            _ => {
+                return self
+                    .native_with(&request, tool, args, native_output(reply))
+                    .await;
+            }
+        };
+        result.map(Output::Value)
     }
 
     /// The session's attachments, then the resources of its MCP servers.
@@ -284,6 +274,16 @@ impl Services {
     }
 
     async fn native_call(&self, request: &Request<'_>, tool: &str, args: Object) -> Answer {
+        self.native_with(request, tool, args, Ok).await
+    }
+
+    async fn native_with<T: Send + 'static>(
+        &self,
+        request: &Request<'_>,
+        tool: &str,
+        args: Object,
+        finish: impl FnOnce(Value) -> Result<T, ApiError> + Send + 'static,
+    ) -> Result<T, ApiError> {
         let _ordered = match tool {
             "session.shell" | "session.shell_operation" | "session.shell_wait" => {
                 Some(self.shell_ops.lock().await)
@@ -322,11 +322,12 @@ impl Services {
         };
         let native = self.native.clone();
         let cancel = request.cancel.flag.clone();
-        let result = tokio::task::spawn_blocking(move || native.call(req, cancel))
-            .await
-            .map_err(|_| failed())?
-            .map_err(|_| failed())?;
-        native_answer(name, result)
+        tokio::task::spawn_blocking(move || {
+            let result = native.call(req, cancel).map_err(|_| failed())?;
+            finish(native_answer(name, result)?)
+        })
+        .await
+        .map_err(|_| failed())?
     }
 
     async fn shell_wait(&self, request: &Request<'_>, mut args: Object) -> Answer {
@@ -476,6 +477,19 @@ impl Services {
         };
         response_shape(definition, result)
     }
+}
+
+fn interruptible<'a>(
+    cancel: &'a Cancellation,
+    pending: impl Future<Output = Answer> + 'a,
+) -> vis_gateway_core::ports::LocalBoxFuture<'a, Answer> {
+    Box::pin(async move {
+        tokio::select! {
+            biased;
+            () = cancel.wait() => Err(stale()),
+            result = pending => result,
+        }
+    })
 }
 
 struct Request<'a> {

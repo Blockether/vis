@@ -11,6 +11,8 @@ use std::{
     sync::{Mutex as SyncMutex, PoisonError},
 };
 use tokio::sync::Notify;
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+use vis_guest::native::session_peer::supervise::{PreparedReply, ReplyEncoder};
 use vis_guest::{CallId, Namespace, runtime::Object};
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -25,10 +27,37 @@ const IN_FLIGHT: usize = 16;
 type Key = (Ticket, u64);
 type Answer = Result<Value, ApiError>;
 
+pub(in crate::host) enum Output {
+    Value(Value),
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    Prepared(PreparedReply),
+}
+
 pub(in crate::host) trait Reply: Send {
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    fn encoder(&self) -> Option<ReplyEncoder> {
+        None
+    }
     fn live(&self) -> bool;
     fn waiting(&self, waiting: bool);
-    fn finish(self: Box<Self>, result: Answer);
+    fn finish(self: Box<Self>, result: Result<Output, ApiError>);
+}
+
+// Reuse the native worker for JSON and the bulk digest. Only the local
+// service may send the prepared bytes after checking the scope again.
+fn native_output(reply: &dyn Reply) -> impl FnOnce(Value) -> Result<Output, ApiError> + use<> {
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    let encoder = reply.encoder();
+    move |value| {
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+        if let Some(encoder) = encoder {
+            return encoder
+                .encode(value)
+                .map(Output::Prepared)
+                .ok_or_else(stale);
+        }
+        Ok(Output::Value(value))
+    }
 }
 
 pub(in crate::host) struct Invoke {

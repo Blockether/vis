@@ -139,7 +139,12 @@ impl Reply for FakeReply {
     fn waiting(&self, waiting: bool) {
         let _ = self.1.send(Event::Park(self.0, waiting));
     }
-    fn finish(self: Box<Self>, result: Answer) {
+    fn finish(self: Box<Self>, result: Result<Output, ApiError>) {
+        let result = result.map(|value| match value {
+            Output::Value(value) => value,
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+            Output::Prepared(_) => unreachable!(),
+        });
         let _ = self.1.send(Event::End(self.0, result));
     }
 }

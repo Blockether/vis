@@ -223,6 +223,35 @@ fn reader_admits_independent_invokes_and_fences_retained_output() {
 }
 
 #[test]
+fn prepared_reply_belongs_to_one_call() {
+    let (tx, rx) = mpsc::channel();
+    let (session, fake) = make_session(Arc::new(Calls(tx)), |mut peer| {
+        peer.hello(|_| {});
+        peer.configure();
+        let eval = peer.recv("eval")["id"].clone();
+        peer.invoke(&eval, 1);
+        peer.invoke(&eval, 2);
+        let dropped = peer.frame();
+        assert_eq!(dropped["id"], 2);
+        assert!(dropped.get("error").is_some());
+        assert_eq!(peer.frame(), json!({"id":1,"value":"allowed"}));
+        peer.terminal(&eval, 0);
+        let _ = peer.recv("shutdown");
+    });
+    thread::scope(|scope| {
+        let eval = scope.spawn(|| session.eval("", None, FOREGROUND).unwrap());
+        let (_, first) = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let (_, second) = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let prepared = first.encoder().unwrap().encode("private".into()).unwrap();
+        assert!(!second.send(prepared));
+        assert!(first.finish(Ok("allowed".into())));
+        assert!(eval.join().unwrap().reusable);
+    });
+    session.core.enqueue("shutdown", "ack", json!({})).unwrap();
+    fake.join().unwrap();
+}
+
+#[test]
 fn invalid_frame_keeps_output_prefix_and_retires() {
     let (tx, _) = mpsc::channel();
     let (session, fake) = make_session(Arc::new(Calls(tx)), |mut peer| {
@@ -286,10 +315,11 @@ fn cancel_during_wait_fences_old_reply_and_requires_interrupt_settlement() {
         let eval = scope.spawn(|| session.eval("", None, FOREGROUND).unwrap());
         let (_, reply) = rx.recv_timeout(Duration::from_secs(2)).unwrap();
         assert!(reply.set_waiting(true));
+        let prepared = reply.encoder().unwrap().encode("stale".into()).unwrap();
         assert!(session.interrupt(InterruptReason::User).unwrap());
         let report = eval.join().unwrap();
         assert!(report.reusable && report.result.is_err());
-        assert!(!reply.finish(Ok("stale".into())));
+        assert!(!reply.send(prepared));
     });
     assert!(session.eval("", None, FOREGROUND).unwrap().result.is_ok());
     let _ = session.core.enqueue("shutdown", "ack", json!({})).unwrap();
@@ -481,7 +511,12 @@ fn a_reverse_invoke_stream_keeps_control_live_and_returns_a_blob() {
         let eval = scope.spawn(|| session.eval("", None, FOREGROUND).unwrap());
         let (call, reply) = rx.recv_timeout(Duration::from_secs(2)).unwrap();
         assert_eq!(call.args["text"], "a".repeat(70_000));
-        assert!(reply.finish(Ok(json!("b".repeat(70_000)))));
+        let prepared = reply
+            .encoder()
+            .unwrap()
+            .encode(json!("b".repeat(70_000)))
+            .unwrap();
+        assert!(reply.send(prepared));
         let report = eval.join().unwrap();
         assert!(report.reusable);
         assert_eq!(report.output[0].text, "routed between chunks");

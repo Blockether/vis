@@ -36,7 +36,46 @@ impl Drop for Lease {
 pub struct CallReply {
     lease: Option<Arc<Lease>>,
 }
+
+/// Prepares a reply on a worker without granting it permission to send.
+#[derive(Debug)]
+pub struct ReplyEncoder(Weak<Lease>);
+
+pub struct PreparedReply {
+    lease: Weak<Lease>,
+    encoded: io::Result<CallResult>,
+}
+
+impl fmt::Debug for PreparedReply {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.debug_struct("PreparedReply").finish_non_exhaustive()
+    }
+}
+
+impl ReplyEncoder {
+    pub fn encode(self, value: Value) -> Option<PreparedReply> {
+        let lease = self.0.upgrade()?;
+        prepare(&lease, Ok(value))
+    }
+}
+
 impl CallReply {
+    pub fn encoder(&self) -> Option<ReplyEncoder> {
+        self.lease
+            .as_ref()
+            .map(|lease| ReplyEncoder(Arc::downgrade(lease)))
+    }
+
+    /// The host has checked its grants again. Check the call again too.
+    pub fn send(mut self, prepared: PreparedReply) -> bool {
+        if self.lease.as_ref().map(Arc::as_ptr) != Some(prepared.lease.as_ptr()) {
+            return false;
+        }
+        self.lease
+            .take()
+            .is_some_and(|lease| publish(&lease, prepared.encoded))
+    }
+
     pub fn is_cancelled(&self) -> bool {
         self.lease.as_ref().is_none_or(|lease| {
             lease.cancelled.load(Ordering::Acquire) || lease.core.strong_count() == 0
@@ -94,14 +133,16 @@ fn current(state: &State, lease: &Arc<Lease>) -> bool {
 }
 
 fn finish(lease: &Arc<Lease>, result: Reply) -> bool {
-    let Some(core) = lease.core.upgrade() else {
-        return false;
-    };
+    prepare(lease, result).is_some_and(|reply| publish(lease, reply.encoded))
+}
+
+fn prepare(lease: &Arc<Lease>, result: Reply) -> Option<PreparedReply> {
+    let core = lease.core.upgrade()?;
     let id = lease.id;
     let limits = {
         let state = core.state();
         if !current(&state, lease) {
-            return false;
+            return None;
         }
         state.limits
     };
@@ -115,6 +156,17 @@ fn finish(lease: &Arc<Lease>, result: Reply) -> bool {
             limits,
         )
     });
+    Some(PreparedReply {
+        lease: Arc::downgrade(lease),
+        encoded,
+    })
+}
+
+fn publish(lease: &Arc<Lease>, encoded: io::Result<CallResult>) -> bool {
+    let Some(core) = lease.core.upgrade() else {
+        return false;
+    };
+    let id = lease.id;
     let mut state = core.state();
     if !current(&state, lease) || !end_wait(&mut state, id) {
         return false;
