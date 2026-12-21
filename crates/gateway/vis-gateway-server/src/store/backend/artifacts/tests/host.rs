@@ -874,8 +874,22 @@ fn check_clients<const N: usize>(
                 )
                 .unwrap();
             assert!(publish_copy(&mut db, &mut spaces, &policy, 0, "edit", &next).is_err());
+            let next_revision = || revision(scope, next.descriptor());
+            assert!(!db.db.contains(next_revision()).unwrap());
+            // Even an approved edit cannot reuse the first message's key to stage bytes.
+            assert!(publish_copy(&mut db, &mut spaces, &successor, 0, "once", &next).is_err());
+            assert!(!db.db.contains(next_revision()).unwrap());
             let edited = publish_copy(&mut db, &mut spaces, &successor, 0, "edit", &next).unwrap();
             assert_ne!(id, edited);
+            assert!(db.db.contains(next_revision()).unwrap());
+            // The same conflict must fail when both revisions are already durable.
+            assert!(publish_copy(&mut db, &mut spaces, &successor, 0, "once", &next).is_err());
+            assert!(publish_copy(&mut db, &mut spaces, &policy, 0, "edit", &snapshot).is_err());
+            assert_eq!(send(&mut db, &mut spaces, &policy, 0).unwrap(), id);
+            assert_eq!(
+                publish_copy(&mut db, &mut spaces, &successor, 0, "edit", &next).unwrap(),
+                edited
+            );
             drop((db, spaces, council, policy, successor));
             let mut db = Archive::open(dir, &gateway).unwrap();
             let mut spaces = Spaces::open(dir, &gateway).unwrap();
