@@ -9,6 +9,8 @@ use zeroize::Zeroizing;
 pub(crate) mod host;
 #[cfg(target_os = "macos")]
 mod keychain;
+#[cfg(all(feature = "identity-bootstrap", any(target_os = "linux", test)))]
+pub mod linux;
 #[cfg(feature = "identity-bootstrap")]
 mod passphrase;
 #[cfg(feature = "identity-bootstrap")]
