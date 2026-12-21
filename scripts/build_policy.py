@@ -113,9 +113,7 @@ def check_object(path, info, handle, control, deadline):
     require(not busy([(path, key)], control, deadline, pin=pin), "object now open")
 
 
-@contextmanager
-def announced(plan, selected, publish, report):
-    """The host supplies Council publication. A receipt is not a user ACK."""
+def announcement(plan, selected):
     rows = {row["path"]: row for row in plan["files"]}
     require(
         selected
@@ -124,16 +122,29 @@ def announced(plan, selected, publish, report):
         "invalid selection",
     )
     scope = [rows[name] for name in selected]
-    digest = hashlib.sha256(json.dumps(scope, sort_keys=True).encode()).hexdigest()
+    binding = [plan["target"], plan["inventory_sha256"], scope]
+    digest = hashlib.sha256(json.dumps(binding, sort_keys=True).encode()).hexdigest()
     notice = (
         f"Cargo cleanup in {plan['target']}: {len(scope)} vis-gateway-server test objects "
         f"older than 2 hours, estimated {sum(row['allocated'] for row in scope)} bytes, "
         f"manifest SHA256 {digest}. Start immediately after publication and revalidation."
     )
+    return digest, notice
+
+
+@contextmanager
+def announced(plan, selected, publish, report):
+    """The host supplies Council publication. A receipt is not a user ACK."""
+    digest, notice = announcement(plan, selected)
+    rows = {row["path"]: row for row in plan["files"]}
     report.clear()
     report.update(
+        manifest=digest,
         removed=[],
-        skipped=dict(plan["skipped"]),
+        skipped={
+            **plan["skipped"],
+            **dict.fromkeys(rows.keys() - set(selected), "outside batch"),
+        },
         failure=None,
         estimated_removed_bytes=0,
         measured_reclaimed_bytes=None,

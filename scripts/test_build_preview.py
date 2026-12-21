@@ -4,10 +4,11 @@ import os
 import time
 from contextlib import ExitStack, contextmanager
 
+import build_cleanup
 import build_policy
 import build_preview
 import pytest
-from build_preview import LOCKS, locked_manifest, opened, preview, require
+from build_preview import LOCKS, locked_manifest, preview, require
 
 
 @pytest.fixture
@@ -37,6 +38,7 @@ def put(path):
 @pytest.fixture
 def candidate(tree, monkeypatch):
     if build_policy.sys.platform != "darwin":
+        monkeypatch.setattr(build_cleanup, "move", os.rename)
         # Portable fixture tests simulate closed files. No such fallback in the CLI.
         monkeypatch.setattr(build_policy, "busy", lambda *args, **kwargs: set())
     root, _, out = tree
@@ -75,159 +77,79 @@ def snapshot(root):
 
 @pytest.fixture
 def removal_trial(candidate):
-    """One-shot experiment. Only unlink files created here, never a caller's paths."""
     root, retained = candidate
     out = retained.parent
-    stage = root / "private-stage"
-    stage.mkdir(mode=0o700)
     removed = []
-    with ExitStack() as stack:
-        # Retain the actual inodes until the trial ends, even after unlink.
-        owned = {}
-        for suffix in ("one", "two"):
-            path = out / retained.name.replace(".abc.", f".{suffix}.")
-            with path.open("xb") as handle:
-                handle.write(os.urandom(4096))
-            os.utime(path, ns=(1, 1))
-            owned[path.name] = None
-        plan = locked_manifest(root)
-        for name in owned:
-            owned[name] = stack.enter_context((out / name).open("rb")).fileno()
-        key = out.parent.name
-        expected = {
-            name: build_preview.identity(os.fstat(fd)) for name, fd in owned.items()
-        }
-        selected = tuple(
-            str((out / name).relative_to(root / "target")) for name in owned
-        )
-        require(
-            set(selected) <= {row["path"] for row in plan["files"]}, "missing candidate"
-        )
-        stage_fd = stack.enter_context(opened(None, stage, ancestor=True))
-        output = stack.enter_context(opened(None, out, ancestor=True))
-        spent = False
+    paths = [
+        out / retained.name.replace(".abc.", f".{suffix}.") for suffix in ("one", "two")
+    ]
+    for path in paths:
+        put(path)
+    plan = locked_manifest(root)
+    selected = tuple(str(p.relative_to(root / "target")) for p in paths)
+    spent = False
 
-        def fake_publish(notice, *, ping):
-            assert ping == "all" and "2 vis-gateway-server" in notice
-            return 42
+    def fake_publish(notice, *, ping):
+        assert ping == "all" and "2 vis-gateway-server" in notice
+        return 42
 
-        def apply(selection, publish=fake_publish):
-            nonlocal spent
-            require(not spent and selection == selected, "changed or spent selection")
-            spent = True
-            try:
-                with build_policy.announced(
-                    plan, selection, publish, apply.report
-                ) as deleted:
-                    execute(deleted)
-            finally:
-                removed.extend(os.path.basename(p) for p in apply.report["removed"])
+    def apply(selection, publish=fake_publish):
+        nonlocal spent
+        require(not spent and selection == selected, "changed or spent selection")
+        spent = True
+        try:
+            build_cleanup.execute(root, plan, selection, publish, apply.report)
+        finally:
+            removed.extend(os.path.basename(p) for p in apply.report["removed"])
 
-        apply.report = {}
+    apply.report = {}
+    return root, out, root / build_cleanup.STAGE, selected, apply, removed
 
-        def execute(deleted):
-            with (
-                build_preview.profile(root) as debug,
-                build_preview.cargo_locks(debug) as verify,
-            ):
-                with (
-                    opened(debug, "build") as build,
-                    opened(build, build_preview.SERVER) as server,
-                ):
-                    run(server, verify, deleted)
 
-        def run(server, verify, deleted):
-            deadline = time.monotonic() + 10
-            before, _ = build_preview.inventory(server, deadline)
-            require(
-                build_preview.inventory_digest(before) == plan["inventory_sha256"],
-                "stale plan",
-            )
-            with (
-                opened(server, key) as unit,
-                opened(unit, "out", ancestor=True) as current,
-            ):
-                require(
-                    os.path.samestat(os.fstat(output), os.fstat(current)),
-                    "changed output",
-                )
-                for name, fd in owned.items():
-                    # Intentionally rescan for each of the two synthetic files.
-                    require(
-                        build_preview.inventory(server, deadline)[0] == before,
-                        "changed inventory",
-                    )
-                    require(not os.listdir(stage_fd), "occupied stage")
-                    source = os.stat(name, dir_fd=output, follow_symlinks=False)
-                    require(
-                        build_preview.identity(source) == expected[name],
-                        "changed source",
-                    )
-                    lock, lock_fd = verify()
-                    control = root / "target/debug" / lock, lock_fd
-                    build_policy.check_object(out / name, source, fd, control, deadline)
-                    require(
-                        build_preview.identity(
-                            os.stat(name, dir_fd=output, follow_symlinks=False)
-                        )
-                        == expected[name],
-                        "changed during probe",
-                    )
-                    verify()
-                    relative = str((out / name).relative_to(root / "target"))
-                    try:
-                        os.rename(name, name, src_dir_fd=output, dst_dir_fd=stage_fd)
-                        staged = os.stat(name, dir_fd=stage_fd, follow_symlinks=False)
-                        require(
-                            os.path.samestat(staged, os.fstat(fd)), "wrong staged inode"
-                        )
-                        require(
-                            build_preview.identity(staged)[3:] == expected[name][3:],
-                            "changed staged file",
-                        )
-                        build_policy.check_object(
-                            stage / name, staged, fd, control, deadline
-                        )
-                        require(
-                            build_preview.identity(
-                                os.stat(name, dir_fd=stage_fd, follow_symlinks=False)
-                            )
-                            == build_preview.identity(staged),
-                            "changed during probe",
-                        )
-                        verify()
-                        os.unlink(name, dir_fd=stage_fd)
-                        deleted.append(relative)
-                    except BaseException:
-                        if not os.listdir(stage_fd):
-                            # Interrupted after unlink or before rename.
-                            if os.fstat(fd).st_nlink == 0 and relative not in deleted:
-                                deleted.append(relative)
-                            raise
-                        apply.report["stage"] = name
-                        # Restore without replacing a concurrent writer's entry.
-                        # A failed restore leaves the object in private staging.
-                        try:
-                            os.link(
-                                name,
-                                name,
-                                src_dir_fd=stage_fd,
-                                dst_dir_fd=output,
-                                follow_symlinks=False,
-                            )
-                        except OSError as error:
-                            raise OSError(f"{name} retained in stage") from error
-                        # Never unlink a second time on the error path.
-                        raise
-                    require(os.fstat(fd).st_nlink == 0, "unexpected surviving link")
-                    del before[key, "out", name]
-                    before[key, "out"] = build_preview.identity(os.fstat(output))
-                require(
-                    build_preview.inventory(server, deadline)[0] == before,
-                    "unexpected change",
-                )
+def test_cleanup_preview_and_apply(candidate):
+    root, path = candidate
+    before = snapshot(root)
+    plan = {}
+    build_cleanup.run(root, plan)
+    assert before == snapshot(root) and not plan["allowed"]
+    assert plan["manifest"] in plan["notice"]
+    for digest, entry in (
+        (None, 1),
+        (plan["manifest"], None),
+        (plan["manifest"], 0),
+        ("bad", 1),
+    ):
+        with pytest.raises(OSError):
+            build_cleanup.run(root, {}, apply=digest, entry=entry)
+        assert before == snapshot(root)
+    result = {}
+    build_cleanup.run(root, result, apply=plan["manifest"], entry=11)
+    assert not path.exists() and result["removed"] == [plan["files"][0]["path"]]
+    assert result["estimated_removed_bytes"] == plan["files"][0]["allocated"]
+    with pytest.raises(OSError):
+        build_cleanup.run(root, {}, apply=plan["manifest"], entry=11)
 
-        yield root, out, stage, selected, apply, removed
+
+def test_announcement_binds_unselected_outputs(candidate):
+    root, path = candidate
+    plan = {}
+    build_cleanup.run(root, plan)
+    put(path.parent / "foreign")
+    with pytest.raises(OSError, match="mismatch"):
+        build_cleanup.run(root, {}, apply=plan["manifest"], entry=1)
+    assert path.exists()
+
+
+def test_move_never_replaces(candidate):
+    root, path = candidate
+    if build_policy.sys.platform != "darwin":
+        pytest.skip("Darwin exclusive rename")
+    dest = path.parent / "occupied"
+    put(dest)
+    before = snapshot(root)
+    with build_preview.opened(None, path.parent) as fd, pytest.raises(FileExistsError):
+        build_cleanup.move(path.name, dest.name, src_dir_fd=fd, dst_dir_fd=fd)
+    assert snapshot(root) == before
 
 
 @pytest.mark.parametrize("receipt", [None, False, True, 0, -1])
@@ -313,11 +235,13 @@ def test_selective_trial(removal_trial):
     before = snapshot(root)
     apply(selected)
     assert removed == [os.path.basename(name) for name in selected]
-    assert apply.report["entry"] == 42 and not apply.report["skipped"]
+    assert apply.report["entry"] == 42 and list(apply.report["skipped"].values()) == [
+        "outside batch"
+    ]
     assert apply.report["measured_reclaimed_bytes"] is None
     after = snapshot(root)
     assert before.keys() - after.keys() == {root / "target" / name for name in selected}
-    assert not list(stage.iterdir())
+    assert not stage.exists()
     assert all(
         value == before[path]
         for path, value in after.items()
@@ -348,6 +272,7 @@ def test_trial_rejects_before_removal(removal_trial, change):
             debug = stack.enter_context(build_preview.profile(root))
             stack.enter_context(build_preview.cargo_locks(debug))
         elif change == "stage":
+            stage.mkdir()
             put(stage / "unexpected")
         else:
             (root / "target/CACHEDIR.TAG").write_bytes(b"invalid")
@@ -360,17 +285,17 @@ def test_trial_rejects_before_removal(removal_trial, change):
 @pytest.mark.parametrize("collision", [False, True])
 def test_trial_source_swap(removal_trial, monkeypatch, collision):
     root, out, stage, selected, apply, removed = removal_trial
-    original = os.rename
+    original = build_cleanup.move
 
     def swap(name, *args, **kwargs):
-        original(out / name, root / "saved")
+        os.rename(out / name, root / "saved")
         (out / name).write_bytes(b"replacement")
         original(name, *args, **kwargs)
         if collision:
             (out / name).write_bytes(b"newer")
 
     with monkeypatch.context() as patch:
-        patch.setattr(os, "rename", swap)
+        patch.setattr(build_cleanup, "move", swap)
         reason = "retained in stage" if collision else "wrong staged inode"
         with pytest.raises(OSError, match=reason):
             apply(selected)
@@ -416,14 +341,15 @@ def test_interrupted_accounting(removal_trial, monkeypatch, recorded):
 @pytest.mark.parametrize("after", ["rename", "unlink"])
 def test_interrupt_after_move(removal_trial, monkeypatch, after):
     root, _, stage, selected, apply, removed = removal_trial
-    original = getattr(os, after)
+    owner, attr = (build_cleanup, "move") if after == "rename" else (os, after)
+    original = getattr(owner, attr)
 
     def interrupt(*args, **kwargs):
         original(*args, **kwargs)
         raise KeyboardInterrupt
 
     with monkeypatch.context() as patch:
-        patch.setattr(os, after, interrupt)
+        patch.setattr(owner, attr, interrupt)
         with pytest.raises(KeyboardInterrupt):
             apply(selected)
     assert apply.report["failure"] == "KeyboardInterrupt"
@@ -456,6 +382,21 @@ def test_rollback_does_not_unlink_replacement(removal_trial, monkeypatch):
     name = os.path.basename(selected[0])
     assert (stage / name).read_bytes() == b"new"
     assert (out / name).samefile(stage / "saved")
+
+
+def test_changed_during_stage_probe(removal_trial, monkeypatch):
+    root, _, stage, selected, apply, removed = removal_trial
+    probe = build_policy.check_object
+
+    def change(path, *args):
+        probe(path, *args)
+        if path.parent == stage:
+            (root / "target" / selected[1]).write_bytes(b"new output")
+
+    monkeypatch.setattr(build_policy, "check_object", change)
+    with pytest.raises(OSError):
+        apply(selected)
+    assert not removed and (root / "target" / selected[0]).exists()
 
 
 def test_trial_partial_failure(removal_trial, monkeypatch):
