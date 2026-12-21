@@ -938,34 +938,19 @@
     },
     "runtimeSettings": {
       "type": "object",
-      "description": "Settings by runtime ID. Each runtime owns the keys in its settings object.",
-      "properties": {
-        "python": {
-          "type": "object",
-          "properties": {
-            "interpreter": {
-              "type": "string",
-              "minLength": 1,
-              "description": "Absolute path to the Python executable. The gateway reads this key from the machine config only."
-            }
-          }
-        },
-        "bb": {
-          "type": "object",
-          "properties": {
-            "interpreter": {
-              "type": "string",
-              "minLength": 1,
-              "description": "Absolute path to the Babashka executable. The gateway reads this key from the machine config only."
-            }
-          }
-        }
-      },
+      "description": "Settings by runtime ID. Interpreter paths come from machine config only. Use the interpreter token for a shipped runtime and the runtime ID for a local one.",
       "propertyNames": {
         "$ref": "runtime-package.json#/$defs/runtime_id"
       },
       "additionalProperties": {
-        "type": "object"
+        "type": "object",
+        "properties": {
+          "interpreter": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Absolute path to the system interpreter."
+          }
+        }
       }
     },
     "mcpAuth": {

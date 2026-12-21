@@ -27,12 +27,22 @@
       "additionalProperties": false,
       "required": ["token", "min_version"],
       "properties": {
-        "token": {"enum": ["python", "bb"]},
-        "min_version": {"type": "string"}
+        "token": {"$ref": "#/$defs/runtime_id", "description": "Executable basename and command placeholder."},
+        "min_version": {"type": "string"},
+        "version_prefix": {
+          "description": "Literal text before the three-part version in the output of --version.",
+          "type": "string", "pattern": "^[ -~]{1,128}$(?![\\s\\S])"
+        }
       },
-      "if": {"properties": {"token": {"const": "bb"}}},
-      "then": {"properties": {"min_version": {"pattern": "^[0-9]{1,9}\\.[0-9]{1,9}\\.[0-9]{1,9}$(?![\\s\\S])"}}},
-      "else": {"properties": {"min_version": {"pattern": "^[0-9]{1,9}\\.[0-9]{1,9}$(?![\\s\\S])"}}}
+      "if": {"properties": {"token": {"const": "python"}}},
+      "then": {
+        "not": {"required": ["version_prefix"]},
+        "properties": {"min_version": {"pattern": "^[0-9]{1,9}\\.[0-9]{1,9}$(?![\\s\\S])"}}
+      },
+      "else": {
+        "required": ["version_prefix"],
+        "properties": {"min_version": {"pattern": "^[0-9]{1,9}\\.[0-9]{1,9}\\.[0-9]{1,9}$(?![\\s\\S])"}}
+      }
     },
     "browser": {"$ref": "#/$defs/browser"},
     "platforms": {
@@ -363,11 +373,23 @@
       "uniqueItems": true,
       "items": {"$ref": "#/$defs/runtime_id"}
     },
+    "binding_names": {
+      "type": "array", "uniqueItems": true, "maxItems": 512,
+      "items": {"type": "string", "maxLength": 64, "pattern": "^[A-Za-z_][A-Za-z0-9_]*$(?![\\s\\S])"}
+    },
     "session": {
       "type": "object",
       "additionalProperties": false,
-      "maxProperties": 5,
+      "maxProperties": 7,
       "properties": {
+        "reserved_names": {
+          "description": "Root names owned by this runtime. Choose other aliases for MCP servers.",
+          "$ref": "#/$defs/binding_names"
+        },
+        "keywords": {
+          "description": "Names unavailable as MCP servers, tools or parameters in this language.",
+          "$ref": "#/$defs/binding_names"
+        },
         "required_features": {
           "description": "Session peer features that the peer must confirm in hello.",
           "$ref": "#/$defs/session_features"
@@ -445,8 +467,19 @@
         "guides": {
           "type": "object",
           "additionalProperties": false,
-          "maxProperties": 8,
+          "maxProperties": 9,
           "properties": {
+            "project": {
+              "description": "Separator and usage for project tools. The host replaces {name} in the example with a status method that accepts cwd.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["separator", "example", "usage"],
+              "properties": {
+                "separator": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 256},
+                "example": {"type": "string", "maxLength": 256, "pattern": "\\{name\\}"},
+                "usage": {"$ref": "#/$defs/session_guide"}
+              }
+            },
             "council_lead": {"description": "How to lead child sessions.", "$ref": "#/$defs/session_guide"},
             "council_child": {"description": "How to work in a child session.", "$ref": "#/$defs/session_guide"},
             "parent_history_hint": {"description": "The first line of the parent conversation excerpt.", "$ref": "#/$defs/session_guide"},
