@@ -18,7 +18,7 @@ it('groups theme and fonts in General and restores them on launch', async () => 
   const user = userEvent.setup();
   render(<SettingsDialog gateways={[]} onAddMachine={async () => {}} onClose={() => {}} />);
   expect(screen.queryByRole('group', { name: 'Accent color' })).toBeNull();
-  await user.click(screen.getByRole('button', { name: /Customize/ }));
+  await user.click(screen.getByRole('button', { name: /customize/ }));
   await user.click(screen.getByRole('combobox', { name: 'Theme' }));
   await user.click(await screen.findByRole('option', { name: 'Tokyo Night' }));
   expect(await screen.findByRole('status', { name: 'Theme: Saved' })).toBeVisible();
@@ -45,7 +45,7 @@ it('uses Main by default and ignores the accent from old settings', () => {
 it('marks text spacing in the preset menu and finds fonts by family', async () => {
   const user = userEvent.setup();
   render(<SettingsDialog gateways={[]} onAddMachine={async () => {}} onClose={() => {}} />);
-  await user.click(screen.getByRole('button', { name: /Customize/ }));
+  await user.click(screen.getByRole('button', { name: /customize/ }));
   const picker = screen.getByRole('combobox', { name: 'Fonts' });
   await user.click(picker);
   expect(screen.getAllByRole('option')).toHaveLength(10);
@@ -64,12 +64,12 @@ it('marks text spacing in the preset menu and finds fonts by family', async () =
 it('updates the inline transcript and keeps the selected font when collapsed', async () => {
   const user = userEvent.setup();
   render(<SettingsDialog gateways={[]} onAddMachine={async () => {}} onClose={() => {}} />);
-  const toggle = screen.getByRole('button', { name: /Customize/ });
+  const toggle = screen.getByRole('button', { name: /customize/ });
   expect(screen.queryByRole('feed')).toBeNull();
   expect(toggle).toHaveClass('type-appearance');
   await user.click(toggle);
-  const preview = screen.getByRole('region', { name: '* Sample conversation' });
-  expect(screen.getByText('* Sample conversation')).toBeVisible();
+  const preview = screen.getByRole('region', { name: '* sample conversation' });
+  expect(screen.getByText('* sample conversation')).toHaveClass('border', 'border-edge-strong');
   const feed = screen.getByRole('feed', { name: 'Session turns' });
   expect(preview).toContainElement(feed);
   expect(feed.querySelector('[data-turn-id] .type-request')).toBeInTheDocument();
