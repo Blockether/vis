@@ -396,16 +396,19 @@ function DependencyLines({ tracks, index, rows }: {
     if (index < first || index > last) return null;
     const end = index === target;
     const arrow = mode === 'flow' ? end : index === source;
-    const branch = mode === 'fork' ? tracks.find(track => track.target === target)!.lane : lane;
+    const branch = mode === 'fork' ? tracks.find(track => track.target === target)?.lane ?? lane : lane;
     const elbow = mode === 'fork' && arrow && !!rows[source].after?.length;
     const startOffset = elbow ? 16 : rows[source].after?.length ? 13 : 0;
-    const joint = `calc(var(--layout-compact) + 0.625rem + ${end ? (mode === 'fork' ? 0 : offset) : startOffset}px)`;
+    const at = (delta: number) => `calc(var(--layout-compact) + 0.625rem + ${delta}px)`;
+    const joint = at(end ? (mode === 'fork' ? 0 : offset) : startOffset);
+    // The arrow sits below the label, but the shared stem starts at the incoming branch.
+    const stem = elbow && tracks.find(track => track.target === source)?.lane === branch ? at(0) : joint;
     const edge = `${rows[source].id}-${rows[target].id}`;
     return (
       <span key={edge} aria-hidden="true" className="pointer-events-none absolute inset-y-0 text-dialog-hint"
         style={{ left: branch * 10, right: elbow ? `-${agentKey(rows[source], source).length / 2}ch` : 6 }}>
         <span className="absolute left-0 border-l border-current"
-          style={{ top: index === first ? joint : 0, bottom: index === last ? `calc(100% - ${joint})` : 0 }} />
+          style={{ top: index === first ? stem : 0, bottom: index === last ? `calc(100% - ${joint})` : 0 }} />
         {(end || source === index) && (
           <span className="absolute inset-x-0 border-t border-current" style={{ top: joint }}>
             {elbow ? (

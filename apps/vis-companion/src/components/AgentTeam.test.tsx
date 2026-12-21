@@ -55,6 +55,22 @@ const rowTexts = () => screen.getAllByRole('button').filter((row) => row.hasAttr
 
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
+it('joins the fork below A3 to the line from A1 and A2', () => {
+  const agents = [[], [], ['a1', 'a2'], [], ['a3', 'a4']].map((after, index) => ({
+    ...child, session_id: String(index), id: 'a' + (index + 1), after, created_at: T0 + index,
+  }));
+  const { container } = renderOpen(
+    <TeamViewContext.Provider value="mix">
+      <TurnAgents {...props} agents={agents} />
+    </TeamViewContext.Provider>
+  );
+  const elbow = container.querySelector('[data-edge="a5-a3"]')!.parentElement!;
+  const stem = elbow.previousElementSibling as HTMLElement;
+  const incoming = elbow.closest('li')!.querySelector<HTMLElement>('.border-t')!;
+  expect(stem.style.top).toBe(incoming.style.top);
+  expect(elbow.style.top).not.toBe(incoming.style.top);
+});
+
 it('shows the live leader note and leaves the final answer to the transcript', () => {
   const team = (end?: number) => (
     <TeamViewContext.Provider value="mix">
