@@ -105,14 +105,29 @@ describe('the composer under an open artifacts sheet', () => {
 
 // User request: only the leader gives a subagent work.
 describe('a subagent session', () => {
-  it('has no composer, and its header shows only the session title', async () => {
+  it('has no composer, and its header shows the path from the leader', async () => {
     renderSessionScreen({
       session: sessionFixture({ title: 'Fix the parser', agent: { role: 'subagent', parent_id: 'lead', leader_id: 'lead' } }),
       client: {},
     });
-    expect(await screen.findByRole('heading', { name: 'Fix the parser' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'leader → Fix the parser' })).toBeInTheDocument();
     expect(screen.queryByRole('textbox', { name: 'Message Vis' })).toBeNull();
     expect(screen.queryByRole('button', { name: /^(Send|Queue) message$/ })).toBeNull();
+  });
+
+  it('shows both role colors and opens actions from the title', async () => {
+    const session = sessionFixture({ title: 'Review', agent: { role: 'subagent', parent_id: 'lead', leader_id: 'lead' } });
+    renderSessionScreen({
+      session,
+      client: { cachedAgents: () => [{ session_id: session.id, parent_id: 'lead', leader_id: 'lead',
+        team_id: 't', title: 'Review', role: 'research', task: 'Review', status: 'completed',
+        iteration_budget: 4, iterations_used: 1 }] },
+    });
+    const title = await screen.findByRole('button', { name: 'leader → research · Review' });
+    expect(title.querySelector('.text-role-leader')).toHaveTextContent('leader');
+    expect(title.querySelector('.text-role-research')).toHaveTextContent('research');
+    fireEvent.click(title);
+    expect(screen.getByRole('dialog', { name: 'Session actions' })).toBeVisible();
   });
 
   it('opens the parent with ←', async () => {
@@ -122,8 +137,8 @@ describe('a subagent session', () => {
       client: {},
       onOpenSession: (sid) => void opened.push(sid),
     });
-    await screen.findByRole('heading', { name: 'Fix the parser' });
-    expect(screen.getByRole('button', { name: 'Fix the parser' })).toHaveAttribute('aria-haspopup', 'dialog');
+    await screen.findByRole('heading', { name: 'leader → Fix the parser' });
+    expect(screen.getByRole('button', { name: 'leader → Fix the parser' })).toHaveAttribute('aria-haspopup', 'dialog');
     fireEvent.keyDown(document.body, { key: 'ArrowLeft' });
     expect(opened).toEqual(['lead']);
     expect(screen.queryByRole('button', { name: 'Back to sessions' })).toBeNull();

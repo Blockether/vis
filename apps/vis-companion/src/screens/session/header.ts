@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent, useRef } from 'react';
+import { agentStep, LEADER_STEP } from '../../components/agent-path';
 import { waitLine } from '../../components/agent-team';
 import type { SessionHeaderCommands, SessionHeaderModel } from '../../components/SessionHeader';
 import { agentHop, arrowsTaken } from '../../components/agent-navigation';
@@ -26,7 +27,15 @@ export function buildHeaderModel({
   // A subagent task with `after` starts when those tasks complete. Until then, its screen says which.
   const selfAgent = isSubagent ? team.agents.find((agent) => agent.session_id === sid) : undefined;
   const waitNote = selfAgent ? waitLine(selfAgent, team.agents) : undefined;
+  const parentId = isSubagent ? session?.agent?.parent_id : undefined;
+  const parent = parentId && parentId !== session?.agent?.leader_id
+    ? team.agents.find(agent => agent.session_id === parentId)
+    : undefined;
   const headerModel: SessionHeaderModel = {
+    agentPath: parentId ? {
+      parent: parent ? agentStep(parent, team.agents) : LEADER_STEP,
+      self: selfAgent ? agentStep(selfAgent, team.agents) : { label: title },
+    } : undefined,
     title,
     sessionId: sid,
     connected,

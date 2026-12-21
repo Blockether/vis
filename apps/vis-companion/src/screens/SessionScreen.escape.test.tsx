@@ -115,7 +115,7 @@ describe('Escape over a running turn', () => {
       session: sessionFixture({ title: 'Fix the parser', agent: { role: 'subagent', parent_id: 'lead', leader_id: 'lead' } }),
       client: { cachedRunningTurn: runningTurn, cancelTurn, cachedAgents: () => [row] },
     });
-    await screen.findByRole('heading', { name: 'Fix the parser' });
+    await screen.findByRole('heading', { name: /^leader →/ });
     expect(screen.queryByRole('button', { name: /stop/i })).toBeNull();
 
     const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
