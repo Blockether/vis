@@ -749,7 +749,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                 }
             }
             turn.input.turn_features.get_or_insert_with(Default::default)
-                .entry("thinking_display").or_insert_with(|| json!(if updates && summaries { "updates" } else { "omitted" }));
+                .entry("thinking_display").or_insert_with(|| json!(thinking_display(summaries)));
             let base = std::sync::Arc::new(base);
             let (cache_state, cache) = if let Some(position) = turn.position
                 && let Some(baseline) = standing_fields
@@ -3281,8 +3281,19 @@ pub(crate) async fn council_group(gw: &Gateway, facts: &SessionFacts) -> Option<
     council::group(gw, &facts.session.id, None).await.ok()
 }
 
+// Anthropic selects one display mode. Tool titles are independent of summaries.
+fn thinking_display(summaries: bool) -> &'static str {
+    if summaries { "summarized" } else { "omitted" }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn thinking_summary_selects_summaries_instead_of_progress_notes() {
+        assert_eq!(super::thinking_display(true), "summarized");
+        assert_eq!(super::thinking_display(false), "omitted");
+    }
+
     #[test]
     fn native_recordings_are_opt_in() {
         let mut user = text_message(Role::User, "listen");
