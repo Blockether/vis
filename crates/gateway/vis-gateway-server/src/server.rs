@@ -761,6 +761,16 @@ pub(crate) async fn build_gateway(
     Ok((gateway, events, store))
 }
 
+// Recovery can leave large empty regions in the macOS allocator.
+#[cfg(target_os = "macos")]
+fn release_recovery_memory() {
+    unsafe extern "C" {
+        fn malloc_zone_pressure_relief(zone: *mut libc::c_void, goal: usize) -> usize;
+    }
+    // SAFETY: libmalloc accepts null for all zones and zero for all free pages.
+    unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
+}
+
 pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
     let settings =
         crate::config::read_config(&options.home, None, vis_config::ConfigSources::default()).await;
@@ -917,6 +927,8 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
                             }
                         });
                         events.recover().await;
+                        #[cfg(target_os = "macos")]
+                        release_recovery_memory();
                         // Log maintenance: delete old logs by age and total size.
                         let logs = crate::runtime_dir::logs(&options.home);
                         let outputs = options.home.join(crate::log_retention::OUTPUT_DIR);

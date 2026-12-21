@@ -4,6 +4,7 @@ use vis_gateway_core::ports::{DictationSession, LiveReadiness, LiveUpdate, LiveW
 
 use crate::{AsrResult, Transcriber, asr, assets::Assets, speech::Worker};
 
+const DECODER_PRESSURE_GRACE: Duration = Duration::from_secs(30 * 60);
 const MAX_SAMPLES: usize = 720_000;
 
 #[derive(Default)]
@@ -128,9 +129,11 @@ impl Transcriber {
         state.expire_previews(now);
         if state.active.is_none()
             && state.previews.is_empty()
-            && state
-                .used
-                .is_some_and(|used| crate::resident::expired(now, used, limit, pressure))
+            && state.used.is_some_and(|used| {
+                let idle = now.saturating_duration_since(used);
+                (pressure && idle >= DECODER_PRESSURE_GRACE)
+                    || limit.is_some_and(|timeout| idle >= timeout)
+            })
         {
             state.model = None;
             state.used = None;
@@ -444,4 +447,16 @@ fn preview_aligns_the_first_attack_without_losing_soft_samples() {
         assert!(actual.ends_with(&input));
         assert_eq!(align.push(&[11, 12]), [11, 12]);
     }
+}
+
+#[test]
+fn pressure_keeps_a_warm_decoder_for_half_an_hour() {
+    let decoder = Transcriber::new(std::sync::Arc::new(Assets::new(std::path::Path::new("."))));
+    let used = Instant::now();
+    decoder.state.lock().unwrap().used = Some(used);
+    let hour = Some(Duration::from_secs(3600));
+    decoder.sweep_decoder(used + Duration::from_secs(1799), hour, true);
+    assert_eq!(decoder.state.lock().unwrap().used, Some(used));
+    decoder.sweep_decoder(used + Duration::from_secs(1800), hour, true);
+    assert!(decoder.state.lock().unwrap().used.is_none());
 }
