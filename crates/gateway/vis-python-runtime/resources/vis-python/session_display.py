@@ -16,6 +16,7 @@ import json
 SEPARATOR = " · "
 MAX_LINES = 20
 MAX_LINE = 200
+PREVIEW_LIMIT = 120
 
 
 class LanguageResult(dict):
@@ -50,7 +51,9 @@ class Printed(dict):
     def __repr__(self):
         return summary(self, self._tool)
 
-    __str__ = __repr__
+    def __str__(self):
+        # A standalone print has room for details. Containers use the short repr.
+        return summary(self, DETAILS.get(self._tool, self._tool))
 
     def __reduce__(self):
         return Printed, (dict(self), self._tool)
@@ -114,7 +117,11 @@ def render(tool, value):
     known by its `op`, so a server tool named like a Vis verb keeps its print.
     """
     op = value.get("op") if isinstance(value, dict) else None
-    renderer = OPS.get(op) if op in OPS else RENDERERS.get(name(tool))
+    renderer = (
+        EXACT.get(tool)
+        or (OPS.get(op) if isinstance(op, str) else None)
+        or RENDERERS.get(name(tool))
+    )
     if renderer is None:
         return None
     try:
@@ -175,7 +182,7 @@ def result(tool, value):
         return LanguageResult(value)
     if render(tool, value) is None:
         return value
-    return Printed(value, tool) if isinstance(value, dict) else Rows(value, tool)
+    return wrap_result(tool, value)
 
 
 def count(value):
@@ -442,7 +449,7 @@ def apropos(value):
 
 def member(value):
     return line_of(
-        text_of(value.get("session_id")),
+        short_id(value.get("session_id")),
         text_of(value.get("state")),
         text_of(value.get("title")),
     )
@@ -506,13 +513,133 @@ def published(value):
     return "\n".join(lines)
 
 
-def task_line(index, outcome):
+def short_id(value):
+    key = text_of(value)
+    if len(key) == 36 and key.count("-") == 4:
+        return key[:8]
+    return key
+
+
+def agent_id(value):
+    key = text_of(value.get("id"))
+    return key.upper() if key.startswith("a") and key[1:].isdigit() else short_id(key)
+
+
+def preview(text):
+    first, _, tail = text_of(text).strip().partition("\n")
+    first = first.strip().removeprefix("- ")
+    if len(first) <= PREVIEW_LIMIT and not tail:
+        return first
+    if len(first) >= PREVIEW_LIMIT:
+        prefix = first[:PREVIEW_LIMIT]
+        end = prefix.rfind(". ")
+        if end >= PREVIEW_LIMIT // 3:
+            return prefix[:end] + "…"
+        first = prefix.rpartition(" ")[0] or prefix[:-1]
+    return first.rstrip() + "…"
+
+
+def agent_summary(value, detailed=False):
+    state = text_of(value.get("status"))
+    label = agent_id(value) or short_id(value.get("session_id"))
+    mark = {"completed": "✓", "failed": "✗", "cancelled": "×"}.get(state)
+    head = f"{mark} {label}" if mark else label
+    note = (
+        reason(value.get("error"))
+        or text_of(value.get("question"))
+        or text_of(value.get("answer"))
+        or text_of(value.get("result"))
+        or reason(value.get("warning"))
+        or text_of(value.get("title"))
+    )
+    if not detailed:
+        return line_of(head, "" if state == "completed" else state, preview(note))
+    used = count(value.get("iterations_used"))
+    heading = line_of(
+        head, state, noun(used, "iteration", "iterations") if used is not None else ""
+    )
+    return clipped(heading + ("\n" + note.strip() if note else ""))
+
+
+def is_agent(value):
+    return (
+        isinstance(value, dict)
+        and isinstance(value.get("status"), str)
+        and ("session_id" in value or agent_id(value).removeprefix("A").isdigit())
+    )
+
+
+def task_line(index, outcome, detailed=False):
     state = text_of(outcome.get("state")) or "done"
     held = outcome.get("value")
-    detail = one_line(outcome.get("message")) or (
-        shown(held) if held is not None else ""
+    if held is None:
+        held = outcome.get("snapshot")
+    message = one_line(outcome.get("message")) or reason(outcome.get("error"))
+    if is_agent(held) and not message and state in ("done", "running"):
+        return agent_summary(held, detailed)
+    head = f"#{index} {state}" if index is not None else state
+    return line_of(head, message or (shown(held) if held is not None else ""))
+
+
+def council_entry(row):
+    author = short_id(row.get("author_session_id"))
+    if "entry_id" not in row:
+        return line_of(f"Thread {row['thread_id']}", preview(row.get("title")), author)
+    return line_of(
+        f"#{row['entry_id']}",
+        author,
+        preview(row.get("title")),
+        preview(row.get("content")),
     )
-    return line_of(f"#{index} {state}", detail)
+
+
+def council_page(value):
+    rows = rows_of(value["entries"])
+    text = listing([council_entry(row) for row in rows], "entries") or "No entries"
+    if value.get("has_more"):
+        text += f"\n… more with after={value['after']}"
+    return text
+
+
+def wrapped_rows(rows, tool, item_tool):
+    return Rows(
+        [Printed(row, item_tool) if isinstance(row, dict) else row for row in rows],
+        tool,
+    )
+
+
+def outcome_row(row):
+    if not isinstance(row, dict):
+        return row
+    result = Printed(row, "session.task_operation")
+    for field in ("value", "snapshot"):
+        if is_agent(row.get(field)):
+            result[field] = Printed(row[field], "agent_result")
+    return result
+
+
+def wrap_result(tool, value):
+    # A list comprehension keeps the rows but discards the outer list's renderer.
+    if tool == "session.task_operation":
+        return outcome_row(value)
+    if tool in ("council.run", "council.members") and isinstance(value, list):
+        return wrapped_rows(
+            value, tool, "child_handle" if tool == "council.run" else "member_row"
+        )
+    if isinstance(value, list):
+        return Rows(value, tool)
+    result = Printed(value, tool)
+    if tool == "session.task_wait" and isinstance(value.get("outcomes"), list):
+        result["outcomes"] = Rows(
+            [outcome_row(row) for row in value["outcomes"]], "outcome_rows"
+        )
+    if tool in ("council.read", "council.threads") and isinstance(
+        value.get("entries"), list
+    ):
+        result["entries"] = wrapped_rows(value["entries"], "entry_rows", "council.get")
+    if tool == "council.publish" and isinstance(value.get("tasks"), list):
+        result["tasks"] = wrapped_rows(value["tasks"], "council.run", "child_handle")
+    return result
 
 
 def waited(value):
@@ -727,6 +854,29 @@ def mcp_prompt(value):
 
 
 OPS = {"mcp/call": mcp_call, "mcp/prompt": mcp_prompt}
+
+
+DETAILS = {"session.task_operation": "task_detail", "agent_result": "agent_detail"}
+
+
+# Match full IDs so unrelated tools called run, read or get keep their own output.
+EXACT = {
+    "session.task_operation": lambda row: task_line(None, row),
+    "task_detail": lambda row: task_line(None, row, detailed=True),
+    "agent_result": agent_summary,
+    "agent_detail": lambda row: agent_summary(row, detailed=True),
+    "council.run": lambda rows: (
+        line_of(*(agent_id(row) for row in rows)) or "No agents"
+    ),
+    "council.changed": lambda _: "Watching Council",
+    "council.read": council_page,
+    "council.threads": council_page,
+    "council.get": council_entry,
+    "child_handle": lambda row: agent_id(row) or "Task",
+    "member_row": member,
+    "entry_rows": lambda rows: listing([council_entry(row) for row in rows], "entries"),
+    "outcome_rows": lambda rows: listing([repr(row) for row in rows], "outcomes"),
+}
 
 
 RENDERERS = {

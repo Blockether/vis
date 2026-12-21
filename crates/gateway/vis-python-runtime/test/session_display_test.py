@@ -487,6 +487,87 @@ class ToolSummaryTest(unittest.TestCase):
             repr(result).splitlines(),
         )
 
+    def test_wait_keeps_short_rows_after_list_comprehension(self):
+        agent = {
+            "id": "a1",
+            "session_id": "dbd18112-70a2-45fd-bdfe-ff9c6061a8cc",
+            "status": "completed",
+            "iterations_used": 7,
+            "answer": "First line\nSecond line",
+            "result": "First line",
+            "error": None,
+        }
+        raw = {
+            "done": [0],
+            "pending": [1],
+            "outcomes": [{"state": "done", "value": agent}],
+        }
+        wait = session_bindings.result("session.task_wait", raw)
+        row = wait["outcomes"][0]
+        self.assertIn("✓ A1 · First line…", str(wait))
+        self.assertIn("#1 running", str(wait))
+        self.assertEqual("[✓ A1 · First line…]", str(list(wait["outcomes"])))
+        self.assertIn("7 iterations", str(row))
+        self.assertNotIn("session_id", str(row["value"]))
+        self.assertEqual(raw, json.loads(json.dumps(wait)))
+        self.assertEqual(
+            raw, session_state.decode(session_state.encode(wait, Budget()), Budget())
+        )
+        self.assertEqual(str(wait), str(pickle.loads(pickle.dumps(wait))))
+        row["value"]["answer"] = "x" * 800
+        self.assertEqual(120, len(repr(row).split(" · ")[1]))
+        self.assertEqual(800, len(row["value"]["answer"]))
+
+    def test_task_operations_preserve_failure_and_snapshot(self):
+        result = session_bindings.result
+        self.assertIs(result("session.task_operation", True), True)
+        bad = result(
+            "session.task_operation", {"state": "failed", "error": {"message": "boom"}}
+        )
+        self.assertIn("failed · boom", str(bad))
+        live = result(
+            "session.task_operation",
+            {
+                "state": "running",
+                "snapshot": {"id": "a4", "status": "running", "title": "Review"},
+            },
+        )
+        self.assertIn("A4 · running", str(live))
+        self.assertIn("Review", repr(live))
+
+    def test_council_handles_and_pages_hide_transport_fields(self):
+        result = session_bindings.result
+        handles = [{"id": "a1", "token": "private"}, {"id": "a2", "token": "private"}]
+        kids = result("council.run", handles)
+        self.assertEqual("A1 · A2", str(kids))
+        self.assertEqual("[A1, A2]", repr(list(kids)))
+        self.assertEqual(handles, json.loads(json.dumps(kids)))
+        self.assertEqual("Watching Council", str(result("council.changed", handles[0])))
+        self.assertIs(result("other.run", handles), handles)
+        sid = "dbd18112-70a2-45fd-bdfe-ff9c6061a8cc"
+        entry = {
+            "author_session_id": sid,
+            "entry_id": 13,
+            "thread_id": 7,
+            "content": "Answer",
+        }
+        page = result(
+            "council.read", {"entries": [entry], "after": 13, "has_more": True}
+        )
+        self.assertIn("#13 · dbd18112 · Answer", str(page))
+        self.assertIn("after=13", str(page))
+        self.assertNotIn(sid, repr(list(page["entries"])))
+        self.assertIn("Answer", str(result("council.get", entry)))
+        threads = result(
+            "council.threads", {"entries": [{"thread_id": 7, "title": "Review"}]}
+        )
+        self.assertIn("Thread 7 · Review", str(threads))
+        members = result(
+            "council.members",
+            [{"session_id": sid, "title": "Review", "state": "running"}],
+        )
+        self.assertEqual("dbd18112 · running · Review", repr(members[0]))
+
     def test_a_task_wait_says_what_ended_and_what_runs(self):
         value = {
             "done": [0, 1],
