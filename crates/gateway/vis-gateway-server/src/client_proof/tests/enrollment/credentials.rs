@@ -20,6 +20,7 @@ use vis_store_sqlite::credentials::{Anchor, Credentials, empty_seal};
 pub(crate) mod council {
     use super::*;
     use crate::client_proof::authority::{Authority, Client};
+    use crate::client_proof::tests::verified_genesis;
 
     pub(crate) struct Clients<'a, const N: usize = 2> {
         auth: Authority<Host>,
@@ -39,6 +40,20 @@ pub(crate) mod council {
         pub(crate) fn logout(&self, index: usize) {
             self.auth.logout(&self.clients[index].0).unwrap();
         }
+    }
+
+    pub(crate) fn with_people(test: impl FnOnce(Clients<'_>, [vis_crypto::genesis::HumanId; 2])) {
+        with_clients(|clients| {
+            let people = [3, 7].map(|seed| {
+                verified_genesis(Kind::Human, pair(seed), pair(seed + 1))
+                    .human_id()
+                    .unwrap()
+            });
+            for (index, person) in people.iter().enumerate() {
+                assert_eq!(person.id(), clients.client(index).target.human);
+            }
+            test(clients, people);
+        });
     }
 
     pub(crate) fn with_clients(test: impl FnOnce(Clients<'_>)) {

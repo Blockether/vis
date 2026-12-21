@@ -1,0 +1,79 @@
+//! Project assignments only. No path, transport or runtime decisions.
+use super::project::{Projects, Right};
+use crate::client_proof::tests::enrollment::credentials::council::with_people;
+
+const PROJECT: &str = "12345678-1234-1234-1234-123456789abc";
+const RIGHTS: [Right; 5] = [
+    Right::Read,
+    Right::Write,
+    Right::Execute,
+    Right::Manage,
+    Right::Share,
+];
+
+#[test]
+fn replacing_one_assignment_preserves_the_other_clients_rights() {
+    with_people(|clients, people| {
+        let gateway = super::council::identity(clients.client(0).target.gateway);
+        for actor in 0..2 {
+            let peer = 1 - actor;
+            let mut projects = Projects::new(&gateway);
+            let stable = projects
+                .replace(people[peer], PROJECT, &[(Right::Read, u64::MAX)])
+                .unwrap();
+            // End with withdrawal after the full grant.
+            for mask in (1..32).chain([0]) {
+                let case = format!("actor={actor} rights={mask:05b}");
+                let grants: Vec<_> = RIGHTS
+                    .iter()
+                    .enumerate()
+                    .filter(|(bit, _)| mask & (1 << bit) != 0)
+                    .map(|(bit, &right)| (right, u64::MAX - bit as u64))
+                    .collect();
+                let first = projects.replace(people[actor], PROJECT, &grants).unwrap();
+                let current = projects.replace(people[actor], PROJECT, &grants).unwrap();
+                let client = clients.client(actor);
+                client
+                    .authority
+                    .interactive(client.credential, client.target, client.parties, |proof| {
+                        let result = projects.resolve(proof, PROJECT);
+                        if mask == 0 {
+                            assert!(result.is_err(), "{case}");
+                            return;
+                        }
+                        let row = result.unwrap();
+                        assert!(!row.current(&first), "{case}");
+                        assert!(!row.current(&stable), "{case}");
+                        for (bit, right) in RIGHTS.into_iter().enumerate() {
+                            let expected =
+                                (mask & (1 << bit) != 0).then_some(u64::MAX - bit as u64);
+                            assert_eq!(
+                                row.deadline(&current, right).ok(),
+                                expected,
+                                "{case} bit={bit}"
+                            );
+                            assert!(row.deadline(&first, right).is_err(), "{case}");
+                        }
+                        // Read and Share are both required. Share expires first.
+                        let expected = (mask & 0b10001 == 0b10001).then_some(u64::MAX - 4);
+                        assert_eq!(row.publication(&current).ok(), expected, "{case}");
+                    })
+                    .unwrap();
+                let other = clients.client(peer);
+                other
+                    .authority
+                    .interactive(other.credential, other.target, other.parties, |proof| {
+                        let row = projects.resolve(proof, PROJECT).unwrap();
+                        assert_eq!(
+                            row.deadline(&stable, Right::Read).unwrap(),
+                            u64::MAX,
+                            "{case}"
+                        );
+                        assert!(row.deadline(&current, Right::Read).is_err(), "{case}");
+                        assert!(row.publication(&stable).is_err(), "{case}");
+                    })
+                    .unwrap();
+            }
+        }
+    });
+}

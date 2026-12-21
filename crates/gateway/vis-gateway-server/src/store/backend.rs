@@ -31,6 +31,13 @@ pub(super) mod council;
 )]
 pub(super) mod project;
 
+#[cfg(all(
+    test,
+    feature = "identity-bootstrap",
+    any(target_os = "macos", target_os = "linux")
+))]
+mod project_cases;
+
 use std::io;
 use vis_store as db;
 
