@@ -61,16 +61,16 @@ it('previews a finished reply without opening its session and skips empty result
   renderOpen(<TeamViewContext.Provider value="mix">
     <TurnAgents agents={[agent, { ...child, id: 'a2', session_id: 'second' }]} onOpen={onOpen} />
   </TeamViewContext.Provider>);
-  const toggle = screen.getByRole('button', { name: 'Preview response from A1' });
-  expect(screen.queryByRole('button', { name: 'Preview response from A2' })).toBeNull();
+  const toggle = screen.getByRole('button', { name: /A1\s*Review/ });
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
   expect(screen.queryByText('passed')).toBeNull();
   fireEvent.click(toggle);
   expect(screen.getByText('passed')).toBeVisible();
-  expect(document.getElementById(toggle.getAttribute('aria-controls')!)!.parentElement).toHaveClass('col-start-2');
+  expect(screen.getByText('passed').closest('p')).toHaveClass('type-trace-detail', 'text-justify');
   expect(onOpen).not.toHaveBeenCalled();
   fireEvent.click(toggle);
   expect(screen.queryByText('passed')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: /A1\s*Review/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Open session for A1' }));
   expect(onOpen).toHaveBeenCalledWith('child');
 });
 
