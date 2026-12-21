@@ -13,8 +13,8 @@ pub mod headless;
 mod registry;
 pub use registry::personal;
 pub use registry::{
-    Activation, ActivationHost, ClientLog, CredentialAnchor, Invitation, Migration, SessionPins,
-    Startup, StoragePlan,
+    Activation, ActivationHost, ClientLog, CredentialAnchor, Invitation, Migration, Permission,
+    ProtectionChange, ProtectionGrant, ProtectionHost, SessionPins, Startup, StoragePlan,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

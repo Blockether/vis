@@ -11,7 +11,7 @@ use std::ffi::CStr;
 pub(super) const PENDING: &CStr = c"activation.pending";
 // Distinct from all bootstrap modes. Ordinary Startup::open cannot consume
 // these pins without verifying the exact migration snapshot first.
-const ACTIVATED: u8 = 3;
+pub(super) const ACTIVATED: u8 = 3;
 
 /// The host displays this plan before any provider lookup. Each custodian gets
 /// a separate ML-DSA-65 + Ed25519 pair. The store protects the wrapping keys.
@@ -59,7 +59,7 @@ pub struct Activation {
     pub migration: [u8; 32],
 }
 
-fn binding(
+pub(super) fn binding(
     home: &Path,
     pair: Installation,
     migration: Option<&[u8; 32]>,
@@ -165,11 +165,11 @@ impl Startup<'_> {
         Ok(pair)
     }
 
-    fn committed(
+    pub(super) fn committed(
         &self,
         dir: &File,
         store: KeyStore,
-        host: &impl ActivationHost,
+        host: &dyn ActivationHost,
     ) -> Result<Activation, StoreError> {
         let pins = read_record(dir, PINS)?.ok_or(Corrupt)?;
         let (tag, data) = pins.split_first().ok_or(Corrupt)?;

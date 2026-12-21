@@ -94,6 +94,202 @@ impl Vault for Fake {
     }
 }
 
+#[cfg(feature = "identity-bootstrap")]
+#[test]
+fn supervisor_restart_pins_generation_and_retires_access_outside_registry() {
+    use crate::{
+        KeyStore,
+        identity_files::{
+            LocalFiles,
+            bootstrap::{ProtectionChange, ProtectionGrant, Slot as HostSlot, Startup},
+        },
+    };
+    use Custodian::Gateway;
+    use std::fs;
+    let scratch = || {
+        crate::host::runtime::scratch::create("vis-protection-")
+            .unwrap()
+            .1
+    };
+    let home = scratch();
+    let root = scratch();
+    let files = LocalFiles::open(&home, Gateway).unwrap();
+    let source = [1; 32];
+    let before = {
+        let key = WrappingKey::import(vec![7; 32]).unwrap();
+        let secrets = Secrets::headless(Gateway, source, Policy::both(Software), &key).unwrap();
+        Startup {
+            home: &home,
+            allow_first_use: true,
+            gateway: HostSlot {
+                files: &files,
+                secrets: &secrets,
+            },
+            local: None,
+        }
+        .open(&home, KeyStore::External)
+        .unwrap()
+    };
+    let backup = [
+        "installation.intent",
+        "identity.sealed",
+        "installation.pins",
+    ]
+    .map(|name| (home.join(name), fs::read(home.join(name)).unwrap()));
+    let vault = Fake::default();
+    let bind = || {
+        Secrets::bind(
+            Slot {
+                owner: Gateway,
+                id: [2; 32],
+            },
+            OS,
+            &vault,
+        )
+        .unwrap()
+    };
+    let launch = |secrets| Startup {
+        home: &home,
+        allow_first_use: false,
+        gateway: HostSlot {
+            files: &files,
+            secrets,
+        },
+        local: None,
+    };
+    let plan = {
+        let secrets = bind();
+        secrets.provision().unwrap();
+        let target = Startup {
+            home: &home,
+            allow_first_use: false,
+            gateway: HostSlot {
+                files: &files,
+                secrets: &secrets,
+            },
+            local: None,
+        };
+        ProtectionChange {
+            home: &home,
+            previous: before,
+            from: KeyStore::External,
+            to: KeyStore::Platform,
+            migration: None,
+            target: target.protection_pins(KeyStore::Platform).unwrap(),
+            generations: target.protection_generations(KeyStore::Platform).unwrap(),
+        }
+    };
+    let supervisor = WrappingKey::import(vec![9; 32]).unwrap();
+    let grant = || ProtectionGrant::open(&root).unwrap();
+    let alias = ProtectionGrant::open(&home).unwrap();
+    assert_eq!(
+        alias.approve(&plan, &supervisor, vec![7; 32], &files),
+        Err(StoreError::Conflict)
+    );
+    assert!(!home.join("protection.grant").exists());
+    grant()
+        .approve(&plan, &supervisor, vec![7; 32], &files)
+        .unwrap();
+    let secrets = bind();
+    let target = launch(&secrets);
+    assert_eq!(
+        alias.migrate(&plan, &target, source, &supervisor),
+        Err(StoreError::Conflict)
+    );
+    assert_eq!(alias.current(&plan, &target), Err(StoreError::Conflict));
+    vault.revision.set(2);
+    assert_eq!(
+        grant().migrate(&plan, &target, source, &supervisor),
+        Err(StoreError::Conflict)
+    );
+    assert!(!home.join("identity.next").exists());
+    vault.revision.set(1);
+    // Interrupt staging, cutover, then replacement of the supervisor credential.
+    for index in [1, 3, 2] {
+        let resumed = bind();
+        let target = Startup {
+            home: &home,
+            allow_first_use: false,
+            gateway: HostSlot {
+                files: &files,
+                secrets: &resumed,
+            },
+            local: None,
+        };
+        ProtectionGrant::interrupt_after(index);
+        assert_eq!(
+            grant().migrate(&plan, &target, source, &supervisor),
+            Err(StoreError::Unreadable)
+        );
+        assert!(grant().current(&plan, &target).is_err());
+    }
+    let installed = grant()
+        .migrate(&plan, &target, source, &supervisor)
+        .unwrap();
+    assert_eq!(installed.gateway, before.gateway);
+    assert_eq!(
+        grant().migrate(&plan, &target, source, &supervisor),
+        Ok(installed)
+    );
+    assert_eq!(grant().current(&plan, &target), Ok(installed));
+    // Consent to a provider change alone is not consent to weaker protection.
+    {
+        use crate::identity_files::bootstrap::{Permission, ProtectionHost};
+        struct Ordinary;
+        impl ProtectionHost for Ordinary {
+            fn authorize(&mut self, _: &ProtectionChange<'_>) -> Result<Permission, StoreError> {
+                Ok(Permission::Change)
+            }
+            fn retire(&mut self, _: &ProtectionChange<'_>) -> Result<(), StoreError> {
+                panic!("a denied downgrade must not retire the platform item")
+            }
+        }
+        let key = WrappingKey::import(vec![5; 32]).unwrap();
+        let weaker = Secrets::headless(Gateway, [5; 32], Policy::both(Software), &key).unwrap();
+        let weaker = Startup {
+            home: &home,
+            allow_first_use: false,
+            gateway: HostSlot {
+                files: &files,
+                secrets: &weaker,
+            },
+            local: None,
+        };
+        let downgrade = ProtectionChange {
+            home: &home,
+            previous: installed,
+            from: KeyStore::Platform,
+            to: KeyStore::External,
+            migration: None,
+            target: weaker.protection_pins(KeyStore::External).unwrap(),
+            generations: weaker.protection_generations(KeyStore::External).unwrap(),
+        };
+        assert_eq!(
+            weaker.change_protection(&downgrade, Some(&target), &mut Ordinary),
+            Err(StoreError::Conflict)
+        );
+        assert_eq!(grant().current(&plan, &target), Ok(installed));
+    }
+    assert_eq!(fs::read(root.join("protection.grant")).unwrap().len(), 32);
+    for (path, data) in backup {
+        fs::write(path, data).unwrap();
+    }
+    assert!(grant().current(&plan, &target).is_err());
+    assert!(
+        grant()
+            .migrate(&plan, &target, source, &supervisor)
+            .is_err()
+    );
+    assert!(
+        grant()
+            .approve(&plan, &supervisor, vec![7; 32], &files)
+            .is_err()
+    );
+    for dir in [home, root] {
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
+
 #[test]
 fn both_algorithms_must_match_the_selected_backend() {
     let platform = Platform::private_group("A123456789.org.example.vis").unwrap();

@@ -227,12 +227,10 @@ impl LocalFiles {
     }
 }
 
-impl IdentityFiles for LocalFiles {
-    type Envelope = Sealed;
-    type Prepared = Prepared;
-    fn load(&self) -> Result<Option<Sealed>, StoreError> {
+impl LocalFiles {
+    fn load_named(&self, name: &CStr) -> Result<Option<Sealed>, StoreError> {
         private(&self.dir, true)?;
-        let file = match open_at(self.dir.as_raw_fd(), FILE, READ) {
+        let file = match open_at(self.dir.as_raw_fd(), name, READ) {
             Ok(file) => file,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(_) => return Err(Unreadable),
@@ -253,10 +251,24 @@ impl IdentityFiles for LocalFiles {
         }
         Sealed::from_ciphertext(data.to_vec()).map(Some)
     }
+}
+
+impl IdentityFiles for LocalFiles {
+    type Envelope = Sealed;
+    type Prepared = Prepared;
+    fn load(&self) -> Result<Option<Sealed>, StoreError> {
+        self.load_named(FILE)
+    }
     fn create(&self, envelope: &Prepared) -> Result<(), StoreError> {
+        self.install_named(FILE, envelope)
+    }
+}
+
+impl LocalFiles {
+    fn install_named(&self, name: &CStr, envelope: &Prepared) -> Result<(), StoreError> {
         let data = envelope.for_owner(self.owner)?.ciphertext();
         let size = u32::try_from(data.len()).map_err(|_| Corrupt)?;
-        self.install(FILE, &[self.owner.tag(), &size.to_be_bytes(), data])
+        self.install(name, &[self.owner.tag(), &size.to_be_bytes(), data])
     }
 }
 

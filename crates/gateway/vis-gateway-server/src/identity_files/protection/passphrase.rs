@@ -57,6 +57,34 @@ impl Passphrase {
         Self::derive(Slot { owner, id }, password, salt, State::Vacant)
     }
 
+    /// Save this public salt with the trusted migration approval before staging.
+    /// It is not a credential and does not authorize an unlock.
+    pub fn change_salt(&self) -> Result<[u8; SALT], StoreError> {
+        if self.state.get() != State::Ready {
+            return Err(Locked);
+        }
+        Ok(self.salt)
+    }
+
+    /// Only for an approved, not yet staged record. If staging completed, use
+    /// `unlock` on that record instead. Never generate a new salt on retry.
+    pub fn resume_change(
+        owner: Custodian,
+        id: [u8; 32],
+        password: &mut [u8],
+        salt: [u8; SALT],
+        approved: &[u8; 32],
+    ) -> Result<Self, StoreError> {
+        use vis_gateway_core::ports::identity::IdentitySecrets;
+        let provider = Self::derive(Slot { owner, id }, Input(password), salt, State::Ready)?;
+        let secrets = provider.secrets(Policy::both(Protection::Software))?;
+        let pin = secrets.pin(crate::KeyStore::Passphrase)?;
+        if secrets.lookup()?.ok_or(Locked)?.commitment(&pin).as_ref() != approved {
+            return Err(Locked);
+        }
+        Ok(provider)
+    }
+
     /// Authenticate before returning a read-only provider. Never create on error.
     pub fn unlock(
         owner: Custodian,
