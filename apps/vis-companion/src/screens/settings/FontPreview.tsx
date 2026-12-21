@@ -1,4 +1,3 @@
-import { useId } from 'react';
 import { StoredTurnRow } from '@/components/TranscriptRows';
 import { transcriptColumnClass } from '@/components/transcript-column';
 import { TRANSCRIPT_SCROLLER_CLASS } from '@/components/transcript-layout';
@@ -49,14 +48,10 @@ const turn: TranscriptTurn = {
 };
 
 export function FontPreview({ font }: { font: string }) {
-  const caption = useId();
   return (
-    <div data-transcript-preview data-font={font} className={`${TRANSCRIPT_SCROLLER_CLASS} mb-(--layout-sm) [&_.bg-answer]:bg-transparent face-app`} role="region" aria-labelledby={caption}>
+    <div data-transcript-preview data-font={font} className={`${TRANSCRIPT_SCROLLER_CLASS} mb-(--layout-sm) [&_.bg-answer]:bg-transparent face-app`} role="region" aria-label="Transcript preview">
       <div className={transcriptColumnClass({ empty: false })} role="feed" aria-label="Session turns">
         <StoredTurnRow turn={turn} feedPosition={1} feedSize={1} settled whole />
-      </div>
-      <div className="transcript-column mx-auto max-w-3xl pb-(--layout-sm) text-right type-navigation-caption slant-aside text-dialog-hint mouse:max-w-6xl">
-        <span id={caption}>* sample conversation</span>
       </div>
     </div>
   );

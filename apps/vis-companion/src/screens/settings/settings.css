@@ -41,3 +41,13 @@
 .settings-view .settings-expanded :where(section, div).bg-panel:not(.settings-expanded, .sticky, [data-transcript-preview] *) {
   background-color: transparent;
 }
+
+/* The group supplies the outer spacing normally owned by the session. */
+[data-transcript-preview] .transcript-column {
+  padding-inline: var(--layout-gutter);
+  padding-bottom: 0;
+}
+
+[data-transcript-preview] [data-transcript-message][data-search-side="request"] {
+  margin: 0;
+}
