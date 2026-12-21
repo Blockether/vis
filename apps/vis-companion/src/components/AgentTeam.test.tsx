@@ -68,6 +68,7 @@ it('shows the live leader note and leaves the final answer to the transcript', (
   expect(screen.queryByText('Review complete.')).toBeNull();
   expect(screen.getByRole('list')).toBeInTheDocument();
   expect(screen.getByRole('region', { name: 'Subagents' })).not.toHaveClass('border');
+  expect(screen.getByRole('region', { name: 'Subagents' })).not.toHaveClass('px-(--layout-md)');
   expect(view.container.querySelector('[data-team-line]')).toHaveClass('h-(--layout-header)');
 });
 

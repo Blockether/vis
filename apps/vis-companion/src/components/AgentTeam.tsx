@@ -124,7 +124,7 @@ export function TeamDigest({ agents, open, body, onToggle, dock }: {
   onToggle: () => void;
 }) {
   return (
-    <div data-digest-row data-team-line className={`isolate -mx-(--layout-md) flex ${dock ? 'box-content h-[calc(var(--layout-header)-2*var(--layout-pixel))]' : 'h-(--layout-header)'} min-w-0 items-center gap-x-(--layout-gap) px-(--layout-md) ${open ? 'border-b border-edge-strong' : ''}`}>
+    <div data-digest-row data-team-line className={`isolate flex ${dock ? '-mx-(--layout-md) px-(--layout-md) box-content h-[calc(var(--layout-header)-2*var(--layout-pixel))]' : 'h-(--layout-header)'} min-w-0 items-center gap-x-(--layout-gap) ${open ? 'border-b border-edge-strong' : ''}`}>
       <CollapsibleTrigger variant="chronology" size="lg" open={open} inlineChevron
         aria-controls={body} onClick={onToggle} data-step-digest
         className="relative min-h-6 flex-1 rhythm-trace"
@@ -504,7 +504,7 @@ function TeamTree({ rows, leader, now, onSelect }: TableProps) {
                     ))}
                   </span>
                   <span className={`min-w-[7ch] text-right ${running ? status.ink : 'text-dialog-hint'}`}>{time !== undefined && formatAgentTime(time)}</span>
-                  <span title={status.text} className={`flex h-5 w-4 items-center ${status.ink}`} aria-hidden="true">
+                  <span title={status.text} className={`flex h-5 w-4 items-center justify-end ${status.ink}`} aria-hidden="true">
                     <StateIcon state={status.text} />
                   </span>
                 </span>
@@ -862,7 +862,7 @@ export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcr
 
 function teamLayout(mix: boolean, framed: boolean) {
   return {
-    section: mix ? "w-full px-(--layout-md) face-app type-team text-white" : framed ? "border border-edge-strong bg-panel face-app type-team text-white" : "my-(--layout-lg) face-app type-team text-white",
+    section: mix ? "w-full face-app type-team text-white" : framed ? "border border-edge-strong bg-panel face-app type-team text-white" : "my-(--layout-lg) face-app type-team text-white",
     body: mix ? "" : framed ? "border-t border-edge-strong px-(--layout-md) sm:px-0" : "pl-(--layout-indent) [&_[data-team-chart]]:mr-0",
   };
 }
