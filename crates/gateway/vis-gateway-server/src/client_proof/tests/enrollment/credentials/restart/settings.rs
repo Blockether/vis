@@ -21,6 +21,7 @@ struct Project {
     gateway: IdentityId,
     members: [(IdentityId, String, String); 2],
     defaults: Features,
+    revoked: std::cell::Cell<Option<IdentityId>>,
 }
 impl Members for Project {
     fn owner(&self, gateway: IdentityId, human: IdentityId) -> Result<String, Invalid> {
@@ -44,6 +45,9 @@ impl Policy for Project {
         _: bool,
     ) -> Result<Bounds, Invalid> {
         self.owner(actor.gateway, actor.human)?;
+        if self.revoked.get() == Some(actor.human) {
+            return Err(Invalid);
+        }
         // Both have the same project grant. The storage boundary, not
         // this grant, must reject the other member's private session.
         if project.is_some()
@@ -71,8 +75,8 @@ impl Policy for Project {
     }
 }
 
-fn defaults(dir: &Path, root: &Path) -> Features {
-    let config = tokio::runtime::Handle::current()
+fn load(dir: &Path, root: &Path) -> Option<Config> {
+    tokio::runtime::Handle::current()
         .block_on(Config::read(
             std::rc::Rc::new(crate::config::NativeConfigFiles::default()),
             ConfigPaths {
@@ -81,12 +85,16 @@ fn defaults(dir: &Path, root: &Path) -> Features {
             },
             Default::default(),
         ))
-        .unwrap();
+        .ok()
+}
+
+fn defaults(dir: &Path, root: &Path) -> Option<Features> {
+    let config = load(dir, root)?;
     let toggles = &config.layer(Tier::ProjectYaml)["toggles"];
-    Features {
-        bash: toggles["bash"].as_bool().unwrap(),
-        audio_transcribe_attachments: toggles["audio_transcribe_attachments"].as_bool().unwrap(),
-    }
+    Some(Features {
+        bash: toggles["bash"].as_bool()?,
+        audio_transcribe_attachments: toggles["audio_transcribe_attachments"].as_bool()?,
+    })
 }
 
 pub(super) fn check(dir: &Path, create: bool, tickets: &mut [Ticket; 2]) {
@@ -146,7 +154,8 @@ pub(super) fn check(dir: &Path, create: bool, tickets: &mut [Ticket; 2]) {
     let pins = dir.join("fixture-pins");
     let mut project = Project {
         gateway: gateway.id(),
-        defaults: defaults(dir, &root),
+        defaults: defaults(dir, &root).unwrap(),
+        revoked: std::cell::Cell::new(None),
         members: if create {
             targets.map(|t| {
                 (
@@ -253,6 +262,51 @@ pub(super) fn check(dir: &Path, create: bool, tickets: &mut [Ticket; 2]) {
     }
     if !create {
         assert!(call(0, 0, Request::Edit(&reset)).unwrap().bash);
+    }
+    // Same live objects and same preference snapshot, before and after restart.
+    let saved = || {
+        store
+            .scoped_settings(SettingScope::Session, &project.members[1].2)
+            .unwrap()
+    };
+    let before = saved();
+    let allowed = call(1, 1, Request::Effective(&empty)).unwrap();
+    assert!(allowed.bash);
+    project.revoked.set(Some(targets[1].human));
+    let denied = || {
+        for request in [
+            Request::Effective(&empty),
+            Request::Edit(&off),
+            Request::Edit(&reset),
+        ] {
+            assert!(call(1, 1, request).is_err());
+        }
+        assert_eq!(saved(), before);
+        assert!(call(0, 0, Request::Effective(&empty)).is_ok());
+    };
+    denied();
+    // An editor has changed the file since the last valid snapshot. A stale
+    // write must not overwrite the edit, even when it fails to parse.
+    let snapshot = load(dir, &root).unwrap();
+    let invalid = "toggles: [unterminated";
+    fs::write(&yaml, invalid).unwrap();
+    assert!(defaults(dir, &root).is_none());
+    denied();
+    let result =
+        tokio::runtime::Handle::current().block_on(snapshot.update(Tier::Overlay, |raw| {
+            raw["toggles"] = serde_json::json!({"bash":true});
+        }));
+    assert!(matches!(result, Err(vis_config::ConfigError::Conflict)));
+    assert_eq!(fs::read_to_string(&yaml).unwrap(), invalid);
+    assert!(!root.join(".vis/config.yml").exists());
+    fs::write(&yaml, YAML).unwrap();
+    assert_eq!(defaults(dir, &root), Some(project.defaults));
+    denied();
+    if !create {
+        auth.revoke(targets[1]).unwrap();
+        project.revoked.set(None);
+        denied();
+        assert!(auth.resume(targets[1], &parties[1], &tickets[1]).is_err());
     }
     assert_eq!(fs::read(&yaml).unwrap(), YAML.as_bytes());
     assert_eq!(fs::read_dir(root).unwrap().count(), 1);

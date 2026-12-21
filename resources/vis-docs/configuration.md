@@ -1032,7 +1032,16 @@ Omit `env` or `headers` to keep their saved values.
 
 ## Feature toggles
 
-Run `/reload` after editing `toggles`.
+Run `/reload` after editing `toggles`. For example, after saving `bash: false`
+below, reload to remove `bash(...)` from the sandbox. A toggle is a preference,
+not a grant. Turning it back on cannot restore revoked access.
+
+| Change | When it takes effect |
+| --- | --- |
+| [Tools in a busy session](#change-the-tools-of-a-saved-session) | At the next step. No restart needed. |
+| Access revoked by the host | The next protected operation must pass a fresh check, even with a saved handle. Do not wait for `/reload`. |
+| [Python interpreter](#python-interpreter) replaced after discovery | Restart the gateway. |
+| [Python TLS validation](#python-tls-validation) | Reload workers. Restart Vis if the gateway has a registration worker. Existing connections keep their settings. |
 
 ```yaml
 toggles:

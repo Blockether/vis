@@ -32,6 +32,7 @@ struct HostPolicy {
     owners: [(IdentityId, String); 2],
     entry: PathBuf,
     active: Cell<bool>,
+    revoke_after: Cell<Option<u8>>,
     revision: Cell<u8>,
     moved: Cell<bool>,
 }
@@ -49,6 +50,14 @@ impl Members for HostPolicy {
 }
 impl Policy for HostPolicy {
     fn execution(&self, t: Target, _: &str, source: Source) -> Result<Grant, Invalid> {
+        if let Some(remaining) = self.revoke_after.get() {
+            if remaining == 0 {
+                self.active.set(false);
+                self.revoke_after.set(None);
+            } else {
+                self.revoke_after.set(Some(remaining - 1));
+            }
+        }
         if !self.active.get() {
             return Err(Invalid);
         }
@@ -154,6 +163,7 @@ fn exercise(resources: Option<PathBuf>) {
         owners: [a, b].map(|t| (t.human, owner_row(&store, t.gateway, t.human).unwrap())),
         entry: dir.join("probe"),
         active: Cell::new(false),
+        revoke_after: Cell::new(None),
         revision: Cell::new(1),
         moved: Cell::new(false),
     };
@@ -219,6 +229,17 @@ fn exercise(resources: Option<PathBuf>) {
     let cc = call(child.binding(&agent).unwrap().tool);
     assert_ne!(ac.target, bc.target);
     assert_ne!(ac.target, cc.target);
+    // Existing handles, including the agent's, must recheck the grant
+    // without an extension reload or a fresh client login.
+    policy.active.set(false);
+    assert!(l.binding(&left).is_err());
+    assert!(child.binding(&agent).is_err());
+    policy.active.set(true);
+    policy.revision.set(2);
+    assert!(l.binding(&left).is_err());
+    assert!(child.binding(&agent).is_err());
+    // Restore the original fixture for the independent jail checks below.
+    policy.revision.set(1);
     assert!(Jail::load(&dir, &dir).is_err());
     if let Some(resources) = resources {
         probe(&dir, &policy.entry);
@@ -246,6 +267,12 @@ fn exercise(resources: Option<PathBuf>) {
         ] {
             assert!(l.invoke(&bad, &left, &jail).is_err());
         }
+        // Permit load, scratch, launch and input. Revoke before publish.
+        // The next successful invocation must still see an empty checkpoint.
+        policy.revoke_after.set(Some(4));
+        assert!(l.invoke(&ac, &left, &jail).is_err());
+        assert!(!policy.active.get());
+        policy.active.set(true);
         assert_eq!(&**l.invoke(&ac, &left, &jail).unwrap(), b"x");
         assert!(l.invoke(&ac, &right, &jail).is_err());
         assert!(r.invoke(&bc, &left, &jail).is_err());

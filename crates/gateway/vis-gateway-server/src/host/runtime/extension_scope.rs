@@ -893,7 +893,14 @@ mod tests {
         let host = Installed {
             store: store.clone(),
             home: home.clone(),
-            configuration: Default::default(),
+            configuration: vis_gateway_core::services::Configuration {
+                files: Rc::new(crate::config::NativeConfigFiles::default()),
+                paths: vis_config::ConfigPaths {
+                    home: home.to_str().unwrap().into(),
+                    root: None,
+                },
+                ..Default::default()
+            },
             packages: Vec::new(),
             _runtime_store: None,
             resources: None,
@@ -923,6 +930,16 @@ mod tests {
             &host.extension_scopes.rows.borrow()[0].catalog,
             &catalog
         ));
+        let config = home.join("config.yml");
+        let invalid = "runtime: []\ntoggles: {bash: true}\n";
+        fs::write(&config, invalid).unwrap();
+        assert!(host.reload_extensions(None, true).await.is_err());
+        assert_eq!(fs::read_to_string(&config).unwrap(), invalid);
+        assert!(Rc::ptr_eq(
+            &host.extension_scopes.rows.borrow()[0].catalog,
+            &catalog
+        ));
+        fs::remove_file(config).unwrap();
         host.reload_extensions(None, true).await.unwrap();
         assert!(host.extension_scopes.rows.borrow().is_empty());
         drop(host);

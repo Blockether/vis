@@ -3,6 +3,81 @@ use vis_store::*;
 use vis_store_sqlite::SqliteStore;
 
 #[test]
+fn claimed_callback_cannot_use_a_removed_or_replaced_registration() {
+    let db = SqliteStore::memory().unwrap();
+    let owner = AutomationOwner {
+        extension: "clock".into(),
+        key: "work".into(),
+        root: "/work".into(),
+    };
+    let register = |id: &str, registration: &AutomationOwner| {
+        db.automation_upsert_owned(
+            &Automation {
+                id: id.into(),
+                name: "Work".into(),
+                enabled: true,
+                definition: json!({"enabled":true}),
+                ..Default::default()
+            },
+            registration,
+        )
+        .unwrap()
+        .unwrap()
+    };
+    let claim = |id: &str, registration: &str| {
+        db.automation_claim_run(&AutomationRun {
+            id: id.into(),
+            automation_id: registration.into(),
+            trigger_kind: "manual".into(),
+            trigger_key: id.into(),
+            status: "running".into(),
+            owner_pid: Some(42),
+            ..Default::default()
+        })
+        .unwrap()
+        .unwrap();
+    };
+    let input = NewTurn {
+        session_id: db
+            .session_create(&NewSession {
+                root: owner.root.clone(),
+                ..Default::default()
+            })
+            .unwrap(),
+        user_request: Some("fixture".into()),
+        ..Default::default()
+    };
+    let begin = |id| db.automation_callback_turn(id, &owner, 42, &input).unwrap();
+    let first = register("original", &owner);
+    claim("stale", &first.id);
+    let other = AutomationOwner {
+        extension: "other".into(),
+        ..owner.clone()
+    };
+    let alternate = register("alternate", &other);
+    assert_ne!(alternate.id, first.id);
+    assert!(
+        db.automation_callback_turn("stale", &other, 42, &input)
+            .unwrap()
+            .is_none()
+    );
+    let running = db.automation_run("stale").unwrap().unwrap();
+    assert_eq!(running.status, "running");
+    assert_eq!(running.automation_id, first.id);
+    assert_eq!(
+        db.automation_delete_owned(&owner.extension, &owner.root, &[])
+            .unwrap(),
+        1
+    );
+    assert!(begin("stale").is_none());
+    let replacement = register("replacement", &owner);
+    assert_ne!(replacement.id, first.id);
+    assert!(begin("stale").is_none());
+    claim("current", &replacement.id);
+    assert!(begin("current").unwrap().attempt_id.is_some());
+}
+
+#[test]
 fn owner_reload_keeps_pause_and_timestamp_when_unchanged() {
     let db = SqliteStore::memory().unwrap();
     let owner = AutomationOwner {
