@@ -97,7 +97,7 @@ impl Requests<'_> {
     /// the credential gate. Never wait for a peer or return a reusable permit.
     pub(crate) fn perform(
         &mut self,
-        client: Client<'_, impl Approved>,
+        client: &Client<'_, impl Approved>,
         project: &str,
         pin: &Pin,
         action: Action,

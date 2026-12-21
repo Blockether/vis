@@ -389,13 +389,13 @@ async fn direct_project_grants_do_not_share_same_root_histories() {
                 // The host chooses the file. No request supplies a host path.
                 let file = root.join("note");
                 requests
-                    .perform(clients.client(1), id, &write, Action::Write, || {
+                    .perform(&clients.client(1), id, &write, Action::Write, || {
                         std::fs::write(&file, b"shared")?;
                         Ok(())
                     })
                     .unwrap();
                 requests
-                    .perform(clients.client(0), id, &read, Action::Read, || {
+                    .perform(&clients.client(0), id, &read, Action::Read, || {
                         assert_eq!(std::fs::read(&file)?, b"shared");
                         Ok(())
                     })
@@ -411,20 +411,38 @@ async fn direct_project_grants_do_not_share_same_root_histories() {
                     (0, id, &read, r"a\note"),
                 ] {
                     assert!(matches!(
-                        requests.file_size(
-                            clients.client(actor),
-                            project,
-                            pin,
-                            path,
-                            |_, _| panic!()
-                        ),
+                        requests.file_size(clients.client(actor), project, pin, path, |_| panic!()),
                         Err(vis_store::Error::Closed)
                     ));
                 }
-                let lookup = |project: &str, relative: &str| {
-                    assert_eq!((project, relative), (id, "note"));
-                    std::fs::File::open(&file)
+                let pinned = std::fs::File::open(&root).unwrap();
+                let lookup = |project: &str| {
+                    assert_eq!(project, id);
+                    pinned.try_clone()
                 };
+                let nested = root.join("nested");
+                std::fs::create_dir(&nested).unwrap();
+                std::fs::write(nested.join("note"), b"ok").unwrap();
+                std::os::unix::fs::symlink(&nested, root.join("alias")).unwrap();
+                std::os::unix::fs::symlink(&file, root.join("link")).unwrap();
+                std::fs::hard_link(&file, root.join("copy")).unwrap();
+                for path in ["missing", "nested", "alias/note", "link", "copy", "note"] {
+                    assert!(matches!(
+                        requests.file_size(clients.client(0), id, &read, path, lookup),
+                        Err(vis_store::Error::Closed)
+                    ));
+                }
+                std::fs::remove_file(root.join("copy")).unwrap();
+                let nested_size = requests
+                    .file_size(clients.client(0), id, &read, "nested/note", lookup)
+                    .unwrap();
+                std::fs::rename(&nested, root.join("original")).unwrap();
+                std::os::unix::fs::symlink(root.join("original"), &nested).unwrap();
+                assert!(
+                    nested_size
+                        .publish(&mut requests, clients.client(0), |_| panic!())
+                        .is_err()
+                );
                 for actor in [0, 1] {
                     let size = requests
                         .file_size(clients.client(0), id, &read, "note", lookup)
@@ -436,6 +454,29 @@ async fn direct_project_grants_do_not_share_same_root_histories() {
                     assert_eq!(result.is_ok(), actor == 0);
                     assert_eq!(published, (actor == 0).then_some(6));
                 }
+                let stale = requests
+                    .file_size(clients.client(0), id, &read, "note", lookup)
+                    .unwrap();
+                let replacement = root.join("replacement");
+                std::fs::write(&replacement, b"equal!").unwrap();
+                std::fs::rename(replacement, &file).unwrap();
+                assert!(
+                    stale
+                        .publish(&mut requests, clients.client(0), |_| panic!(
+                            "replaced file"
+                        ))
+                        .is_err()
+                );
+                let stale = requests
+                    .file_size(clients.client(0), id, &read, "note", lookup)
+                    .unwrap();
+                std::fs::write(&file, b"changed").unwrap();
+                assert!(
+                    stale
+                        .publish(&mut requests, clients.client(0), |_| panic!("stale size"))
+                        .is_err()
+                );
+                std::fs::write(&file, b"shared").unwrap();
                 pending = Some(
                     requests
                         .file_size(clients.client(0), id, &read, "note", lookup)
@@ -465,7 +506,7 @@ async fn direct_project_grants_do_not_share_same_root_histories() {
                         assert!(
                             requests
                                 .perform(
-                                    clients.client(actor),
+                                    &clients.client(actor),
                                     project,
                                     generation,
                                     action,
@@ -550,7 +591,7 @@ async fn direct_project_grants_do_not_share_same_root_histories() {
                 );
                 assert!(
                     requests
-                        .perform(clients.client(1), id, &queued, Action::Write, || panic!())
+                        .perform(&clients.client(1), id, &queued, Action::Write, || panic!())
                         .is_err()
                 );
             });
@@ -627,7 +668,7 @@ async fn host_admin_controls_the_live_worker_and_restart_starts_empty() {
                         ] {
                             let mut committed = false;
                             let result =
-                                requests.perform(clients.client(1), id, &pin, action, || {
+                                requests.perform(&clients.client(1), id, &pin, action, || {
                                     committed = true;
                                     Ok(())
                                 });
@@ -636,7 +677,7 @@ async fn host_admin_controls_the_live_worker_and_restart_starts_empty() {
                         }
                         assert!(
                             requests
-                                .perform(clients.client(0), id, &pin, Action::Read, || panic!())
+                                .perform(&clients.client(0), id, &pin, Action::Read, || panic!())
                                 .is_err()
                         );
                         last = Some((pin, mandate.clone()));
@@ -655,7 +696,7 @@ async fn host_admin_controls_the_live_worker_and_restart_starts_empty() {
                     assert!(
                         requests
                             .perform(
-                                clients.client(1),
+                                &clients.client(1),
                                 id,
                                 &last.as_ref().unwrap().0,
                                 Action::Read,
@@ -714,7 +755,7 @@ async fn host_admin_controls_the_live_worker_and_restart_starts_empty() {
                 let mut committed = false;
                 with_clients(|clients| {
                     let result =
-                        requests.perform(clients.client(1), id, &pin, Action::Read, || {
+                        requests.perform(&clients.client(1), id, &pin, Action::Read, || {
                             committed = true;
                             Ok(())
                         });
