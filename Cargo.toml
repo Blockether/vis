@@ -10,7 +10,7 @@ members = [
     "crates/tools/vis-dev",
 ]
 # The desktop Companion build unpacks a Tauri project here. It is not a member.
-exclude = ["apps/vis-companion/build"]
+exclude = ["apps/vis-companion/build", "vendor/neo_frizbee"]
 
 [workspace.package]
 version = "1.10.0"
@@ -229,3 +229,6 @@ ignored-paths = ["crates/wire/vis-schema/src/idn_props.rs"]
 [profile.ffi]
 inherits = "release"
 panic = "unwind"
+
+[patch.crates-io]
+neo_frizbee = { path = "vendor/neo_frizbee" }

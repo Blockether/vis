@@ -1,0 +1,21 @@
+[package]
+name = "neo_frizbee"
+version = "0.13.3"
+edition = "2024"
+license = "MIT"
+publish = false
+repository = "https://github.com/saghen/frizbee"
+
+[dependencies]
+serde = { version = "=1.0.230", default-features = false, features = ["derive", "alloc"], optional = true }
+
+[dev-dependencies]
+proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
+rand = "=0.10.4"
+
+[features]
+default = ["std"]
+std = ["serde?/std"]
+serde = ["dep:serde"]
+match_end_col = []
+safe_read = []
