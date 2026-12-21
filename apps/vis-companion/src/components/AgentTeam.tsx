@@ -157,7 +157,7 @@ export function TeamDigest({ agents, open, body, onToggle, dock, clock, stages }
       {hasGraph && (
         <Button type="button" variant="plain" aria-label="Graph"
           data-disclosure-toggle aria-expanded={expanded} aria-controls={expanded ? stages.id : body}
-          className="relative ml-auto inline-flex items-center gap-(--layout-xs) type-control-detail text-dialog-hint hover:text-white aria-expanded:text-accent-ink"
+          className="relative ml-auto inline-flex items-center gap-(--layout-xs) type-control-detail text-code-syntax-keyword hover:text-white aria-expanded:text-accent-ink"
           onClick={() => {
             stages.setOpen(!expanded);
             if (!open) onToggle();
