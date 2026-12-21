@@ -277,6 +277,7 @@ function taskNote(task: string): ReactNode {
 }
 
 interface TableProps {
+  dock?: boolean;
   rows: readonly Subagent[];
   now: number;
   onSelect: (sid: string) => void;
@@ -439,6 +440,40 @@ function DependencyLines({ tracks, index, rows }: {
   });
 }
 
+function dependencyLayout(rows: readonly Subagent[], tracks: ReturnType<typeof dependencyTracks>, vertical: boolean) {
+  // Rank from prerequisites so appending a dependent never moves earlier columns.
+  const levels = rows.map(() => 0);
+  for (let pass = 0; pass < rows.length; pass++) {
+    let changed = false;
+    for (const { source, target } of tracks) {
+      if (levels[target] <= levels[source]) {
+        levels[target] = levels[source] + 1;
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
+  const depth = Math.max(...levels, 0);
+  const slots = rows.map(() => 0);
+  for (let level = 0; level <= depth; level++) {
+    let next = 0;
+    for (const [i, rank] of levels.entries()) {
+      if (rank !== level) continue;
+      const inputs = tracks.filter(edge => edge.target === i).map(edge => slots[edge.source]);
+      const middle = inputs.length ? (Math.min(...inputs) + Math.max(...inputs)) / 2 : 0;
+      slots[i] = Math.max(next, middle);
+      next = slots[i] + 1;
+    }
+  }
+  const breadth = Math.max(...slots, 0);
+  const width = Math.max(300, vertical ? breadth * 82 + 60 : depth * 120 + 60);
+  const height = vertical ? depth * 55 + 42 : breadth * 38 + 48;
+  const points = rows.map((_, i) => vertical
+    ? { x: 30 + slots[i] * 82, y: 21 + levels[i] * 55 }
+    : { x: 30 + levels[i] * 120, y: 24 + slots[i] * 38 });
+  return { width, height, points };
+}
+
 function DependencyMap({ rows, tracks, vertical }: {
   rows: readonly Subagent[];
   tracks: ReturnType<typeof dependencyTracks>;
@@ -446,29 +481,7 @@ function DependencyMap({ rows, tracks, vertical }: {
 }) {
   const [open, toggle] = useChunkDisclosure('team-dependencies');
   const body = useId();
-  // Start at the final tasks and follow each edge back to its prerequisites.
-  const levels = rows.map(() => 0);
-  for (let pass = 0; pass < rows.length; pass++) {
-    let changed = false;
-    for (const { source, target } of tracks) {
-      if (levels[source] <= levels[target]) {
-        levels[source] = levels[target] + 1;
-        changed = true;
-      }
-    }
-    if (!changed) break;
-  }
-  const groups = levels.map(level => levels.flatMap((value, i) => value === level ? [i] : []));
-  const depth = Math.max(...levels, 0);
-  const breadth = Math.max(...groups.map(group => group.length), 1);
-  const width = Math.max(300, vertical ? breadth * 82 : depth * 92 + 60);
-  const height = vertical ? depth * 55 + 42 : breadth * 38 + 12;
-  const points = groups.map((group, i) => {
-    const along = (depth - levels[i]) / Math.max(1, depth);
-    const across = (group.indexOf(i) + 0.5) / group.length;
-    return vertical ? { x: across * width, y: 21 + along * (height - 42) } :
-      { x: 30 + along * (width - 60), y: 6 + across * (height - 12) };
-  });
+  const { width, height, points } = dependencyLayout(rows, tracks, vertical);
   return (
     <div className="border-t border-edge">
       <CollapsibleTrigger variant="chronology" inlineChevron open={open} aria-controls={body}
@@ -476,22 +489,22 @@ function DependencyMap({ rows, tracks, vertical }: {
         Dependencies
       </CollapsibleTrigger>
       <CollapsibleContent id={body} open={open}>
-      <div className="overflow-x-auto">
+      <div className="max-h-36 overflow-auto">
       <svg data-graph aria-hidden="true" className="mx-auto block text-dialog-hint" width={width} height={height}>
         {tracks.map(({ source, target }) => {
-          const a = points[source];
-          const b = points[target];
-          const x = b.x - (vertical ? 0 : 17);
-          const y = b.y - (vertical ? 13 : 0);
+          const a = points[target];
+          const b = points[source];
+          const x = b.x + (vertical ? 0 : 17);
+          const y = b.y + (vertical ? 13 : 0);
           const mid = vertical ? (a.y + b.y) / 2 : (a.x + b.x) / 2;
           const path = vertical
-            ? `M${a.x} ${a.y + 11} C${a.x} ${mid} ${x} ${mid} ${x} ${y} m -4 -5 l4 5 4 -5`
-            : `M${a.x + 16} ${a.y} C${mid} ${a.y} ${mid} ${y} ${x} ${y} m -5 -4 l5 4 -5 4`;
-          return <path key={target + '-' + source} data-link={source + '-' + target} d={path} fill="none" stroke="currentColor" strokeWidth="1.25" />;
+            ? `M${a.x} ${a.y - 11} C${a.x} ${mid} ${x} ${mid} ${x} ${y} m -4 5 l4 -5 4 5`
+            : `M${a.x - 16} ${a.y} C${mid} ${a.y} ${mid} ${y} ${x} ${y} m 5 -4 l-5 4 5 4`;
+          return <path key={target + '-' + source} data-link={target + '-' + source} d={path} fill="none" stroke="currentColor" strokeWidth="1.25" />;
         })}
         {rows.map((agent, i) => (
           <text key={agent.session_id} x={points[i].x} y={points[i].y} textAnchor="middle" dominantBaseline="central"
-            fill="currentColor" className="face-app type-detail emphasis-strong text-white">
+            fill="currentColor" className={`face-app type-detail emphasis-strong ${agentStatus(agent).ink}`}>
             {agentKey(agent, i)}
           </text>
         ))}
@@ -502,11 +515,12 @@ function DependencyMap({ rows, tracks, vertical }: {
   );
 }
 
-function TeamTree({ rows, leader, now, onSelect }: TableProps) {
+function TeamTree({ rows, leader, now, onSelect, dock }: TableProps) {
   const mode = useContext(TeamArrows);
   const map = mode === 'horizontal' || mode === 'vertical';
   const lines = !map && mode !== 'inline';
   const tracks = dependencyTracks(rows, mode === 'fork');
+  const graph = map && tracks.length > 0 && <DependencyMap rows={rows} tracks={tracks} vertical={mode === 'vertical'} />;
   const gutter = 26 + Math.max(0, ...tracks.map(track => track.lane)) * 10;
   const bars = agentBars(rows, now, leader);
   return (
@@ -514,6 +528,7 @@ function TeamTree({ rows, leader, now, onSelect }: TableProps) {
       {leader?.note && leader.end == null && (
         <div className="py-(--layout-sm) [overflow-wrap:anywhere]"><RowNote>{leader.note}</RowNote></div>
       )}
+      {dock && graph}
       <ul className={lines ? 'ml-(--layout-sm)' : undefined}>
         {rows.map((agent, index) => {
           const status = agentStatus(agent);
@@ -562,7 +577,7 @@ function TeamTree({ rows, leader, now, onSelect }: TableProps) {
           );
         })}
       </ul>
-      {map && tracks.length > 0 && <DependencyMap rows={rows} tracks={tracks} vertical={mode === 'vertical'} />}
+      {!dock && graph}
     </div>
   );
 }
@@ -887,7 +902,7 @@ export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcr
   const now = useClock(teamRunning(agents, leader));
   if (agents.length === 0) return null;
   const rows = spawnOrder(agents);
-  const table = <AgentTable rows={rows} now={now} onSelect={onOpen} isTimeline={isTimeline ?? isOwnTimeline} leader={leader} />;
+  const table = <AgentTable dock={placement === 'dock'} rows={rows} now={now} onSelect={onOpen} isTimeline={isTimeline ?? isOwnTimeline} leader={leader} />;
   const isTimelineOn = isOpen && isOwnTimeline;
   const toggle = !mix && isOpen && hasTimeline(rows, leader) ? (
     <Button

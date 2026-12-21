@@ -55,7 +55,7 @@ const rowTexts = () => screen.getAllByRole('button').filter((row) => row.hasAttr
 
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-it('groups prerequisites by destination and points only to dependent agents', () => {
+it('points from each dependent agent to its prerequisites', () => {
   const agents = [[], [], ['a1', 'a2'], [], ['a3', 'a4']].map((after, index) => ({
     ...child, session_id: String(index), id: 'a' + (index + 1), after, created_at: T0 + index,
   }));
@@ -69,7 +69,7 @@ it('groups prerequisites by destination and points only to dependent agents', ()
   expect(container.querySelector('[data-count-pair]')).toHaveTextContent('5');
   fireEvent.click(screen.getByRole('button', { name: 'Dependencies' }));
   const edges = Array.from(container.querySelectorAll('[data-link]'));
-  expect(edges.map(edge => edge.getAttribute('data-link'))).toEqual(['0-2', '1-2', '2-4', '3-4']);
+  expect(edges.map(edge => edge.getAttribute('data-link'))).toEqual(['2-0', '2-1', '4-2', '4-3']);
   const x = (id: string) => Number(screen.getByText(id, { selector: 'text' }).getAttribute('x'));
   expect(x('A1')).toBeLessThan(x('A3'));
   expect(x('A3')).toBeLessThan(x('A5'));

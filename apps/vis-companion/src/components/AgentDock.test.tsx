@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Subagent } from '../lib/types';
 import { agentHop, arrowsTaken } from './agent-navigation';
 import { agentPath } from './agent-path';
+import { TeamView } from './team-view';
 import { AgentDock } from './AgentDock';
 
 const base: Subagent = { session_id: 'a1', parent_id: 'lead', leader_id: 'lead', team_id: 'turn-1',
@@ -19,6 +20,29 @@ describe('AgentDock', () => {
     render(<AgentDock agents={agents} sid="lead" runningTurnId={runningTurnId} onOpen={vi.fn()} />);
   const region = () => screen.getByRole('region', { name: 'Subagents of this turn' });
   const rows = () => within(region()).queryAllByRole('button').filter((button) => button.hasAttribute('data-agent-row'));
+
+  it('keeps the live map open and prior nodes in place as agents join', () => {
+    const agents = [[], [], ['a1', 'a2'], [], ['a3', 'a4']].map((after, index) => ({
+      ...base, after, id: 'a' + (index + 1), session_id: String(index), created_at: index,
+    }));
+    const live = (members: Subagent[]) => (
+      <TeamView.Provider value="mix">
+        <AgentDock agents={members} sid="lead" runningTurnId="turn-1" onOpen={vi.fn()} />
+      </TeamView.Provider>
+    );
+    const view = render(live(agents.slice(0, 3)));
+    fireEvent.click(screen.getByRole('button', { name: /^Team/ }));
+    const button = screen.getByRole('button', { name: 'Dependencies' });
+    fireEvent.click(button);
+    const positions = () => Array.from(region().querySelectorAll('[data-graph] text'), node =>
+      [node.getAttribute('x'), node.getAttribute('y')]);
+    const initial = positions();
+    view.rerender(live([{ ...agents[0], status: 'completed' }, ...agents.slice(1)]));
+    expect(positions().slice(0, 3)).toEqual(initial);
+    expect(region().querySelectorAll('[data-link]')).toHaveLength(4);
+    expect(region().querySelector('[data-graph] text')).toHaveClass('text-ok-ink');
+    expect(button.compareDocumentPosition(screen.getByRole('list')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
 
   it('shows nothing for an empty team, or a finished team after its turn', () => {
     expect(dock([]).container).toBeEmptyDOMElement();
