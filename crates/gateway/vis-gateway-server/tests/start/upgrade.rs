@@ -278,6 +278,7 @@ fn rehearse(prior: Option<&Path>) {
         );
         assert_eq!(saved["id"], sid);
         assert_eq!(saved["project_id"], pid);
+        assert_eq!(saved["root"], project.to_str().unwrap());
         assert_eq!(saved["group_id"], gid);
         assert_eq!(saved["title"], "Kept");
         let list = |filter: &str| {
