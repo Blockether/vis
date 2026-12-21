@@ -8,6 +8,7 @@ export const FONT_PAIRS = [
   pair('plex-mono', 'Relay', 'IBM Plex Mono', 'IBM Plex Mono', 'Mono'),
   pair('dm-mono', 'Signal', 'DM Mono', 'DM Mono', 'Mono'),
   pair('fira-code', 'Forge', 'Fira Code', 'Fira Code', 'Mono'),
+  pair('braille', 'Braille', 'Atkinson Hyperlegible Next', 'Fira Code'),
   pair('geist', 'Geist', 'Geist Sans', 'Geist Mono'),
   pair('dm-fira', 'Ember', 'DM Sans', 'Fira Code'),
   pair('dm-jetbrains', 'Orbit', 'DM Sans', 'JetBrains Mono'),
