@@ -187,12 +187,6 @@ fn summary(value: &Value) -> Option<(&'static str, String)> {
                 "No tests ran.".into()
             };
         }
-        let ms = count(value, "duration_ms");
-        if ms >= 1000 {
-            line.push_str(&format!(" · {}.{:02}s", ms / 1000, (ms % 1000) / 10));
-        } else if ms > 0 {
-            line.push_str(&format!(" · {ms}ms"));
-        }
         if failed
             && count(value, "failed") == 0
             && value.get("total").and_then(Value::as_u64) != Some(0)
@@ -228,12 +222,59 @@ fn summary(value: &Value) -> Option<(&'static str, String)> {
     Some((name, line.trim_end().to_owned()))
 }
 
+/// Show elapsed time without rounding a short call down to zero.
+pub fn elapsed_label(ms: u64) -> String {
+    match ms {
+        0 => "<1ms".into(),
+        1..1000 => format!("{ms}ms"),
+        _ => format!("{}.{:02}s", ms / 1000, (ms % 1000) / 10),
+    }
+}
+
+fn stamp(value: &Value, summary: &mut String, ms: u64) {
+    let time = elapsed_label(ms);
+    if value.get("is_running").is_some() && value.get("state").is_none()
+        || value
+            .get("source")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.is_empty())
+    {
+        if !summary.ends_with('\n') {
+            summary.push('\n');
+        }
+        summary.push_str(&format!("· {time}"));
+    } else {
+        let at = summary.find('\n').unwrap_or(summary.len());
+        summary.insert_str(at, &format!(" · {time}"));
+    }
+}
+
+/// Add the worker round trip only when the tool did not report its own time.
+pub fn time_reply(value: &mut Value, ms: u64) {
+    if value.get("duration_ms").and_then(Value::as_u64).is_some() {
+        return;
+    }
+    if let Some(Value::String(summary)) = value.get_mut("text") {
+        let mut line = std::mem::take(summary);
+        stamp(value, &mut line, ms);
+        value["text"] = Value::String(line);
+    } else if value.get("reloaded").is_some_and(Value::is_array)
+        && value.get("not_loaded").is_some_and(Value::is_array)
+    {
+        // Clojure refresh returns a namespace map without a printable summary.
+        value["duration_ms"] = Value::from(ms);
+    }
+}
+
 /// Add a printable summary without nesting the result fields.
 #[must_use]
 pub fn present(mut value: Value) -> Value {
-    let Some((_, summary)) = summary(&value) else {
+    let Some((_, mut summary)) = summary(&value) else {
         return value;
     };
+    if let Some(ms) = value.get("duration_ms").and_then(Value::as_u64) {
+        stamp(&value, &mut summary, ms);
+    }
     if let Some(fields) = value.as_object_mut() {
         fields.insert("text".into(), Value::String(summary));
     }
@@ -314,6 +355,31 @@ mod tests {
         assert_eq!(long["output"], output);
         let printed = text(&long, "text");
         assert!(printed.len() < 1100 && printed.ends_with("trace end"));
+    }
+
+    #[test]
+    fn project_time_keeps_output_intact() {
+        let eval = present(json!({"is_running":true,"duration_ms":0,"value":"142"}));
+        assert_eq!(eval["text"], "142\n· <1ms");
+        assert_eq!(eval["value"], "142");
+        let check = present(json!({"diagnostics":[],"duration_ms":1534}));
+        assert_eq!(check["text"], "0 errors, 0 warnings · 1.53s");
+        let code = present(json!({"changed":[],"source":"print(1)","duration_ms":47}));
+        assert_eq!(code["text"], "print(1)\n· 47ms");
+        assert_eq!(code["source"], "print(1)");
+        let mut status = present(json!({"language":"rust","state":"ready","is_running":true}));
+        time_reply(&mut status, 5);
+        assert_eq!(status["text"], "rust · ready · 5ms");
+        let mut run = present(json!({"passed":2,"duration_ms":800}));
+        time_reply(&mut run, 950);
+        assert_eq!(run["text"], "2 passed · 800ms");
+        let mut refresh = json!({"reloaded":["app"],"not_loaded":[],"warning":"stale bindings"});
+        time_reply(&mut refresh, 21);
+        assert_eq!(refresh["duration_ms"], 21);
+        assert_eq!(refresh["warning"], "stale bindings");
+        let mut raw = json!({"value":1});
+        time_reply(&mut raw, 10);
+        assert_eq!(raw, json!({"value":1}));
     }
 
     #[test]

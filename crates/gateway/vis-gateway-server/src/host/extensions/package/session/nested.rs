@@ -84,11 +84,13 @@ pub(super) async fn invoke(
         arguments: input,
         context,
     };
-    let reply = if nested {
+    let timer = (!worker.discovered && built_in::reserved(&worker.owner)).then(Instant::now);
+    let mut reply = if nested {
         worker.peer.nested_call(request, parent).await
     } else {
         worker.peer.call(request).await
     };
+    let elapsed = timer.map(|start| u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX));
     if let Some(activity) = activity {
         use services::activity::State;
         let state = match &reply {
@@ -97,6 +99,14 @@ pub(super) async fn invoke(
             Err(_) => State::Failed,
         };
         activity.finish(state, reply.as_ref().ok()).await;
+    }
+    if let Some(ms) = elapsed {
+        match &mut reply {
+            Ok(value) => vis_lang::time_reply(value, ms),
+            Err(error) => error
+                .message
+                .push_str(&format!(" · {}", vis_lang::elapsed_label(ms))),
+        }
     }
     reply.map_err(|error| {
         ApiError::new(
