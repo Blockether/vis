@@ -6190,24 +6190,24 @@ function CouncilReply({ turn, client, compact }: { turn: TranscriptTurn; client?
   return (
     <>
       {' '}
-      {!linked && <span className="whitespace-nowrap emphasis-regular text-you-role">{compact ? <ReplyIcon className="size-3.5" /> : 'in reply to '}</span>}
-      <InlineChip kind="council" label={linked ? 'in reply to' : sender.short} muted={!!linked} replyIcon={compact && !!linked}>
-        <CouncilPreview turn={turn} />
-      </InlineChip>
-      {linked && (
-        <>
-          {' '}
+      <InlineChip
+        kind="council"
+        label={linked ? 'in reply to' : sender.short}
+        replyIcon={compact}
+        sender={linked && (
           <Button variant="plain" nativeClick
             type="button"
             title={sender.full}
-            className="ml-(--layout-hairline) inline-flex min-w-0 items-center emphasis-regular slant-aside max-sm:max-w-[16ch] type-reply-sender text-accent-ink hover:underline focus-visible:outline-accent"
+            className="inline-flex min-w-0 items-center emphasis-regular max-sm:max-w-[16ch] text-accent-ink group-hover/reply:underline focus-visible:outline-accent"
             onClick={() => openSession(sid)}
           >
             <span className="truncate">{compact ? sender.full : sender.short}</span>
           </Button>
-          {!compact && client && <CouncilStatus key={sid} client={client} sid={sid} />}
-        </>
-      )}
+        )}
+      >
+        <CouncilPreview turn={turn} />
+      </InlineChip>
+      {linked && !compact && client && <CouncilStatus key={sid} client={client} sid={sid} />}
     </>
   );
 }
@@ -6449,13 +6449,13 @@ function unmarkedPictures(pictures: TranscriptAttachment[]) {
  * message. The panel starts at the foot of the chip's line and has one close button.
  */
 function InlineChip({
-  label, icon, kind, children, hidden, onOpen, muted, replyIcon,
+  label, icon, kind, children, hidden, onOpen, sender, replyIcon,
 }: {
   label: string;
   icon?: ReactNode;
   /** `paste`, `image` or `council`: the data attribute that copy and tests find the chip by. */
   kind: 'paste' | 'image' | 'council';
-  muted?: boolean;
+  sender?: ReactNode;
   replyIcon?: boolean;
   onOpen?: () => void;
   children: ReactNode;
@@ -6512,20 +6512,29 @@ function InlineChip({
     // Below the chip, the panel starts at the foot of the line: a gap would show the tops of the next line.
     return framed.top !== undefined && framed.top >= box.bottom ? { ...framed, top: Math.round(lineBottom) } : framed;
   };
+  const council = kind === 'council';
   return (
-    <span data-paste={kind === 'paste' ? '' : undefined} data-image={kind === 'image' ? '' : undefined} data-council={kind === 'council' ? '' : undefined} className={kind === 'council' && !muted ? 'inline max-sm:min-w-0' : 'inline'}>
+    <span
+      data-paste={kind === 'paste' ? '' : undefined}
+      data-image={kind === 'image' ? '' : undefined}
+      data-council={council ? '' : undefined}
+      className={council ? 'group/reply inline-flex min-w-0 items-center gap-(--layout-character) emphasis-regular text-you-role' : 'inline'}
+      onPointerEnter={(event) => {
+        if (event.pointerType !== 'mouse' || pinned) return;
+        const chip = chipRef.current;
+        if (chip) later(at ? 0 : HOVER_OPEN_MS, () => setAt(place(chip)));
+      }}
+      onPointerLeave={leave}
+    >
+      {council && !sender && (
+        <span className="whitespace-nowrap group-hover/reply:underline">{replyIcon ? <ReplyIcon className="size-3.5" /> : 'in reply to '}</span>
+      )}
       <InlineButton
-        aria-label={replyIcon ? label : undefined}
+        aria-label={replyIcon && sender ? label : undefined}
         ref={chipRef}
         aria-haspopup="dialog"
         aria-expanded={at !== null}
         data-selected={selected || undefined}
-        onPointerEnter={(event) => {
-          if (event.pointerType !== 'mouse' || pinned) return;
-          const chip = event.currentTarget;
-          later(at ? 0 : HOVER_OPEN_MS, () => setAt(place(chip)));
-        }}
-        onPointerLeave={leave}
         onPress={() => {
           const chip = chipRef.current;
           window.clearTimeout(hoverTimer.current);
@@ -6543,12 +6552,13 @@ function InlineChip({
           setPinned(true);
         }}
         className={kind === 'council'
-          ? `whitespace-nowrap max-sm:max-w-full max-sm:truncate max-sm:min-h-11 hover:underline focus-visible:outline-accent ${muted ? 'emphasis-regular text-you-role' : 'emphasis-heading text-accent-ink'}`
+          ? `whitespace-nowrap max-sm:max-w-full max-sm:truncate max-sm:min-h-11 group-hover/reply:underline focus-visible:outline-accent ${sender ? 'shrink-0' : 'text-accent-ink'}`
           : inlineChip({ className: `mr-(--layout-hairline) hover:underline data-[expanded=true]:underline ${SELECTED_CHIP}` })}
       >
         {icon}
-        {replyIcon ? <ReplyIcon className="size-3.5" /> : label}
+        {replyIcon && sender ? <ReplyIcon className="size-3.5" /> : label}
       </InlineButton>
+      {sender && <>{' '}{sender}</>}
       {hidden}
       <Popover open={at !== null} onOpenChange={(open) => !open && close()}>
         <PopoverContent

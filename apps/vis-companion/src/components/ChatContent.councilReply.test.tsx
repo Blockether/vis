@@ -53,9 +53,35 @@ describe('Council reply', () => {
     expect(screen.getByRole('dialog')).not.toHaveTextContent('Open Anti injection');
     const sender = screen.getByRole('button', { name: 'Anti injection' });
     expect(sender.querySelector('svg')).toBeNull();
-    expect(sender).toHaveClass('slant-aside');
+    expect(sender).not.toHaveClass('slant-aside');
     fireEvent.click(sender);
     expect(open).toHaveBeenCalledWith('anti');
+  });
+
+  it('previews the same message across the reply prefix and sender', () => {
+    vi.useFakeTimers();
+    try {
+      render(
+        <OpenSessionContext.Provider value={vi.fn()}>
+          <AssistantMessage turn={turn} />
+        </OpenSessionContext.Provider>,
+      );
+      const sender = screen.getByRole('button', { name: 'Anti injection' });
+      const prefix = screen.getByRole('button', { name: 'in reply to' });
+      const group = prefix.closest('[data-council]');
+      expect(group).toContainElement(sender);
+      fireEvent.pointerEnter(sender, { pointerType: 'mouse' });
+      act(() => void vi.advanceTimersByTime(300));
+      const preview = screen.getByRole('dialog');
+      fireEvent.pointerOut(sender, { pointerType: 'mouse', relatedTarget: prefix });
+      act(() => void vi.advanceTimersByTime(300));
+      expect(screen.getByRole('dialog')).toBe(preview);
+      fireEvent.pointerLeave(group!, { pointerType: 'mouse' });
+      act(() => void vi.advanceTimersByTime(300));
+      expect(screen.queryByRole('dialog')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('fits a phone header without fetching status and reveals the full time on tap', () => {

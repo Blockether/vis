@@ -145,7 +145,6 @@
 @utility type-pane-title { @apply text-[12px]; }
 @utility type-picture-action { @apply text-body; }
 @utility type-picture-count { @apply text-body; }
-@utility type-reply-sender { @apply max-sm:text-[0.95em]; }
 @utility type-review-note { @apply text-body; }
 @utility type-secondary { @apply text-meta lg:text-ui; }
 @utility type-session-badge { @apply text-chip; }
