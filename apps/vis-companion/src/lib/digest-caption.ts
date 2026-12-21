@@ -16,7 +16,7 @@ function summaryHeading(text: string): string {
   return heading;
 }
 
-// The public label travels with the source in both live events and history.
+// Sessions saved before title metadata carry their label in the source.
 function blockSource(form: TranscriptForm | undefined): string {
   const source = form?.code ?? form?.source ?? form?.src ?? form?.display_code;
   return typeof source === 'string' ? source : '';
@@ -96,7 +96,7 @@ export function digestCaption(
   counts?: { running: number; failed: number; cancelled: number },
 ): { icon: 'image' | 'edit' | ReturnType<typeof operationIcon>; title: string } {
   const source = blockSource(forms.at(-1));
-  const step = blockTitle(source);
+  const step = forms.reduce((title, form) => form.step_title?.trim() || title, '') || blockTitle(source);
   const title = step || summaryHeading(thinking);
   const file = attachments.filter(attachmentIsArtifact).at(-1);
   const row = rows.find((item) => item.state === 'running') ?? rows.at(-1);

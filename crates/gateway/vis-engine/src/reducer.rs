@@ -448,6 +448,7 @@ impl Reducer {
 
     pub fn block_output(&self, index: usize, form: &Form, language: Option<&str>) -> Event {
         let mut payload = form_payload(index, &form.call.id, &form.code, language);
+        crate::transcript::add_step_title(&mut payload, &form.call);
         form.result.display_fields(&mut payload);
         let stdout = form.result.display_stdout();
         payload["silent"] = json!(stdout.is_none());

@@ -21100,6 +21100,10 @@
             "null"
           ]
         },
+        "step_title": {
+          "type": "string",
+          "maxLength": 100
+        },
         "display_code": {
           "type": "string"
         },
@@ -21180,6 +21184,10 @@
             "null"
           ]
         },
+        "step_title": {
+          "type": "string",
+          "maxLength": 100
+        },
         "display_code": {
           "type": "string"
         },
@@ -21259,6 +21267,10 @@
             "string",
             "null"
           ]
+        },
+        "step_title": {
+          "type": "string",
+          "maxLength": 100
         },
         "display_code": {
           "type": "string"

@@ -242,6 +242,7 @@ function formFromEvent(event: SseEvent): TranscriptForm {
     tag: eventString(event, 'tag') || undefined,
     block_kind: event.block_kind === 'code' ? event.block_kind : undefined,
     display_code: eventString(event, 'display_code') || undefined,
+    step_title: eventString(event, 'step_title') || undefined,
     display_language: eventString(event, 'display_language') || undefined,
     comment: eventString(event, 'comment') || undefined,
     op: eventString(event, 'op') || undefined,

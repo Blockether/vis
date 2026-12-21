@@ -1330,6 +1330,13 @@ impl<P: Policy> Driver<'_, P> {
                 calls.iter().map(|call| call.source.clone()),
             );
         }
+        if reply.continuation.public_updates
+            && !calls.is_empty()
+            && self.ports.policy.expose_reply_prose()
+            && step.assistant_prose.is_none()
+        {
+            step.assistant_prose = step.thinking();
+        }
         if let Some(text) = &step.assistant_prose {
             let events = self.state.progress_prose(text);
             self.emit_all(events).await?;
@@ -1450,7 +1457,23 @@ impl<P: Policy> Driver<'_, P> {
             let language = self.plan.display_language.as_deref();
             let index = call.index;
             let source = call.source.clone();
-            let identity = call.call.clone();
+            let mut identity = call.call.clone();
+            // The original assistant message stays intact for provider replay.
+            if let Some(fields) = identity.input.as_object_mut()
+                && let Some(title) = fields.remove("title")
+                && index == 0
+                && crate::transcript::starts_goal(
+                    self.plan.steps.last(),
+                    step.assistant_prose.is_some(),
+                )
+                && tools.iter().any(|tool| {
+                    tool.name == identity.name && tool.schema["properties"].get("title").is_some()
+                })
+                && let Some(text) = title.as_str()
+            {
+                let label = self.ports.policy.mask(&self.run.session_id, text).await;
+                fields.insert("title".into(), Value::String(label));
+            }
             let mut started_at = None;
             let mut result = if let Some(error) = error {
                 ToolResult {
@@ -1473,6 +1496,7 @@ impl<P: Policy> Driver<'_, P> {
                 started_at = Some(self.ports.clock.wall_ms());
                 if !failed_preflight {
                     let mut payload = form_payload(index, "", &source, language);
+                    crate::transcript::add_step_title(&mut payload, &identity);
                     payload["started_at"] = json!(started_at);
                     if let Some(code) = &formatted {
                         payload["display_code"] = json!(code);

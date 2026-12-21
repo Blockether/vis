@@ -73,6 +73,7 @@ import { digestCaption, operationIcon } from '../lib/digest-caption';
 import {
   AlertIcon,
   CircleXIcon,
+  LoadingIcon,
   AppIcon,
   NewGroupIcon,
   OutputIcon,
@@ -3056,9 +3057,17 @@ function traceEntryKey(entry: TraceEntry): string {
   return String(entry.iteration.id ?? entry.iteration.position ?? entry.index);
 }
 
-// The gateway puts the steps of a turn into runs (`run` on each step,
-// `contract/fixtures/trace-runs.json`). Adjacent visible steps of one run are one
-// segment with one digest. The client has no grouping rule of its own.
+// A new goal splits even a single gateway run. Keep its retries and batches
+// together across provider calls, without swallowing user input or rich content.
+function sameGoal(open: TraceSegmentData, entry: TraceEntry): boolean | undefined {
+  if (!digested(entry) || !digested(open.head) || entry.iteration.partial ||
+      entry.presentation.length || entry.userInput.length) return undefined;
+  const title = entry.forms.find(form => form.step_title)?.step_title;
+  const current = open.head.forms.find(form => form.step_title)?.step_title;
+  if (title) return title === current;
+  return current ? true : undefined;
+}
+
 function buildSegments(
   iterations: TranscriptIteration[],
   answered: ReadonlySet<string> = NOTHING_ANSWERED,
@@ -3083,7 +3092,7 @@ function buildSegments(
   visible.forEach((entry) => {
     const head = runHead(entry);
     const open = segments.at(-1);
-    if (open && (head === lastHead || joinsDigest(open, entry))) open.items.push(entry);
+    if (open && (sameGoal(open, entry) ?? (head === lastHead || joinsDigest(open, entry)))) open.items.push(entry);
     else {
       segments.push({
         key: traceEntryKey(entry),
@@ -3737,6 +3746,16 @@ function traceSectionClass(segment: TraceSegmentData, digest: boolean, enters: b
   return `relative flow-root min-w-0 ${digest && !segment.head.prose && !segment.head.userInput.length ? 'not-first:-mt-(--layout-md)' : ''} ${enters ? transcriptEnterClass : ''}`;
 }
 
+function GoalUpdates({ segment, live, open }: { segment: TraceSegmentData; live: boolean; open: boolean }) {
+  if (segment.items.length < 2 || (!open && !live)) return null;
+  const notes = segment.items.slice(1).filter(entry => entry.prose);
+  return (open ? notes : notes.slice(-1)).map(entry => (
+    <div key={traceEntryKey(entry)} className="py-(--layout-xs) type-progress text-vis-message">
+      <Markdown searchText>{entry.prose ?? ''}</Markdown>
+    </div>
+  ));
+}
+
 const TraceSegment = memo(function TraceSegment({
   segment,
   live,
@@ -3772,6 +3791,7 @@ const TraceSegment = memo(function TraceSegment({
       data-search-parts={segment.items.map((entry) => entry.iteration.id).filter(Boolean).join(' ') || undefined}
     >
       <TraceIntroduction segment={segment} client={client} sid={sid} />
+      <GoalUpdates segment={segment} live={live} open={ready} />
       {digest && (
         <StepDigest
           thinking={thinking}

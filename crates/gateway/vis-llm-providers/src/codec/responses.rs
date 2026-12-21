@@ -195,7 +195,15 @@ fn request_parts(
             content.push(part);
         }
         if !content.is_empty() {
-            input.push(json!({"type":"message","role":role.as_str(),"content":content}));
+            let mut item = json!({"type":"message","role":role.as_str(),"content":content});
+            if role == Role::Assistant
+                && !calls.is_empty()
+                && (codex || facts.provider == "openai")
+                && model_version >= (5, 3)
+            {
+                item["phase"] = json!("commentary");
+            }
+            input.push(item);
         }
         input.extend(calls);
         input.extend(outputs);

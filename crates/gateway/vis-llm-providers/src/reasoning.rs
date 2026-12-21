@@ -170,6 +170,13 @@ pub fn controls(
             } else if adaptive(provider, style, model) {
                 let display = if display.is_some_and(|d| d.trim().eq_ignore_ascii_case("omitted")) {
                     "omitted"
+                } else if display == Some("updates")
+                    && matches!(provider, "anthropic" | "anthropic-coding-plan")
+                    && ["claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2"]
+                        .iter()
+                        .any(|id| model.name.replace('.', "-").starts_with(id))
+                {
+                    "updates"
                 } else {
                     "summarized"
                 };

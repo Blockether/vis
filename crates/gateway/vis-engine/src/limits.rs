@@ -134,7 +134,11 @@ fn call_key(name: &str, input: &Value) -> String {
             Value::Null | Value::Bool(_) | Value::Number(_) => value.clone(),
         }
     }
-    format!("{name}\u{0}{}", canonical(input))
+    let mut args = canonical(input);
+    if let Some(fields) = args.as_object_mut() {
+        fields.remove("title");
+    }
+    format!("{name}\u{0}{args}")
 }
 
 fn normalize_error(error: &str) -> String {
@@ -179,6 +183,10 @@ mod tests {
 
     #[test]
     fn key_order_and_outer_space_do_not_change_the_call() {
+        assert_eq!(
+            call_key("py3", &json!({"code":"print(1)","title":"Count"})),
+            call_key("py3", &json!({"code":"print(1)"}))
+        );
         assert_eq!(
             call_key("py3", &json!({"a":1,"code":"x = 1\n"})),
             call_key("py3", &json!({"code":"x = 1","a":1}))

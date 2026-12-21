@@ -289,6 +289,10 @@ fn build(request: &CanonicalRequest, facts: &ProviderFacts, count: bool) -> (Htt
             facts.anthropic_identity.is_some(),
             "claude-code-20250219,oauth-2025-04-20",
         ),
+        (
+            !count && body["thinking"]["display"] == "updates",
+            "thinking-display-updates-2026-08-18",
+        ),
         (fallback, FALLBACK_BETA),
         (extended, TTL_BETA),
     ] {
@@ -375,8 +379,17 @@ pub struct Stream {
 
 impl Stream {
     pub fn new(request: &CanonicalRequest, facts: &ProviderFacts) -> Self {
+        let mut output = Output::new(&request.model, facts);
+        output.data.continuation.public_updates = facts
+            .extra_body
+            .get("thinking")
+            .is_some_and(|t| t["display"] == "updates" && t["type"] == "adaptive")
+            && matches!(
+                facts.provider.as_str(),
+                "anthropic" | "anthropic-coding-plan"
+            );
         Self {
-            output: Output::new(&request.model, facts),
+            output,
             requested: request.model.clone(),
             ..Self::default()
         }

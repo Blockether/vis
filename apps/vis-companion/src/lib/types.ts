@@ -1718,6 +1718,7 @@ export interface TranscriptForm {
   block_kind?: 'code';
   /** Source formatted for display by the runtime. */
   display_code?: string;
+  step_title?: string;
   /** Language label for display and highlighting. */
   display_language?: string;
   comment?: string;

@@ -847,3 +847,51 @@ fn gpt_6_2_and_later_send_the_system_prompt_as_the_first_developer_input() {
         assert_eq!(old["input"][0]["content"][0]["text"], "session");
     }
 }
+
+#[test]
+fn progress_updates_are_opt_in_and_keep_the_cache_beta() {
+    let mut system = text("shared");
+    system.cache = Some(CacheTtl::OneHour);
+    let request = CanonicalRequest {
+        model: "claude-sonnet-5-5".into(),
+        messages: vec![Message::new(Role::System, vec![system])],
+        ..Default::default()
+    };
+    let mut facts = ProviderFacts::default();
+    facts.extra_body.insert(
+        "thinking".into(),
+        json!({"type":"adaptive","display":"updates"}),
+    );
+    let http = messages::build_request(&request, &facts);
+    assert!(http.headers["anthropic-beta"].contains("thinking-display-updates-2026-08-18"));
+    assert!(http.headers["anthropic-beta"].contains("extended-cache-ttl"));
+    assert_eq!(body(http)["thinking"]["display"], "updates");
+}
+
+#[test]
+fn codex_replays_tool_preambles_as_commentary() {
+    let request = CanonicalRequest {
+        model: "gpt-6.3-astra".into(),
+        messages: vec![Message::new(
+            Role::Assistant,
+            vec![
+                text("Checking logs"),
+                Content::ToolCall(ToolCall {
+                    id: "call_1".into(),
+                    name: "py3".into(),
+                    input: json!({"code":"print(1)"}),
+                })
+                .into(),
+            ],
+        )],
+        ..Default::default()
+    };
+    let wire = body(responses::build_request(
+        &request,
+        &ProviderFacts {
+            codex: true,
+            ..Default::default()
+        },
+    ));
+    assert_eq!(wire["input"][0]["phase"], "commentary");
+}

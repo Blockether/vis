@@ -404,6 +404,9 @@ pub struct ExactInputCount {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ContinuationFacts {
+    /// Only the Messages updates mode returns public notes in thinking blocks.
+    #[serde(skip)]
+    pub public_updates: bool,
     #[serde(skip)]
     pub exact_input_count: Option<ExactInputCount>,
     /// Local prediction before the provider returned usage.

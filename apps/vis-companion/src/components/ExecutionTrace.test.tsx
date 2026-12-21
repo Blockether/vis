@@ -129,6 +129,8 @@ describe('execution grouping', () => {
     const view = renderOpenSteps(trace({ source: 'wait_for_runner()' }));
     const row = view.getByRole('button', { name: /Running code: 1 running/ });
     expect(row).toHaveTextContent('Running code');
+    view.rerender(trace({ source: 'wait_for_runner()', step_title: 'Checking runners' }));
+    expect(row).toHaveTextContent('Checking runners');
     view.rerender(trace({ source: '# Step: Waiting for runners\nwait_for_runner()' }));
     expect(row).toHaveTextContent('Waiting for runners');
     view.rerender(trace({ source: 'wait_for_runner()', error: { message: 'private' } }));
@@ -335,6 +337,27 @@ describe('execution grouping', () => {
     );
     expect(view.getAllByRole('button', { name: /Collapse steps:/ })).toHaveLength(1);
     expect(view.getByRole('button', { name: /Collapse steps:.*3 observations/ })).toBeVisible();
+  });
+
+  it('keeps retries and batches under one public title until the goal changes', () => {
+    const rows: TranscriptIteration[] = Array.from({ length: 51 }, (_, index) => ({
+      id: String(index + 1), position: index + 1,
+      run: { head: index + 1, kind: 'steps' },
+      assistant_prose: index === 1 ? 'Retrying the search.' : undefined,
+      forms: [{
+        source: `read(${index})`,
+        step_title: index === 0 ? 'Search logs' : index === 50 ? 'Verify totals' : undefined,
+        error: index === 0 ? 'timeout' : undefined,
+        duration_ms: 10,
+      }],
+    }));
+    const view = renderOpenSteps(<IterationTrace whole iterations={rows} />);
+    const headers = view.getAllByRole('button', { name: /Collapse steps:/ });
+    expect(headers).toHaveLength(2);
+    expect(headers[0]).toHaveTextContent('Search logs');
+    expect(headers[0].parentElement).toHaveTextContent('500ms');
+    expect(headers[1]).toHaveTextContent('Verify totals');
+    expect(view.getByText('Retrying the search.')).toBeVisible();
   });
 
   it('does not label a partially timed group as a measured total', () => {

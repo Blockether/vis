@@ -732,6 +732,24 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                     attachment_descriptors.push(Value::Object(descriptor));
                 }
             }
+            let (updates, summaries) = if interactive && let Some(gw) = this.gateway() {
+                gw.progress_visibility(&sid).await.unwrap_or_default()
+            } else {
+                (false, false)
+            };
+            if updates {
+                for tool in &mut base.tools {
+                    let properties = &mut tool.schema["properties"];
+                    if properties.get(&execution.source_key).is_some() && properties.get("title").is_none() {
+                        properties["title"] = json!({
+                            "type": "string",
+                            "description": "Optional public title for a NEW goal only, 3-8 words in the user's language. Omit for batches, retries and continuations. No commands or secrets."
+                        });
+                    }
+                }
+            }
+            turn.input.turn_features.get_or_insert_with(Default::default)
+                .entry("thinking_display").or_insert_with(|| json!(if updates && summaries { "updates" } else { "omitted" }));
             let base = std::sync::Arc::new(base);
             let (cache_state, cache) = if let Some(position) = turn.position
                 && let Some(baseline) = standing_fields

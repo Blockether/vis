@@ -8,7 +8,7 @@
 - For interactive charts, simulations, comparisons and UI previews use the built-in `visualize` when available. First read its guide with `doc` (Python: `print(await doc("visualize"))`). For editable designs use its Tweak settings. Keep the reply brief and omit file links.
 
 ## Block
-- Start each executable block with a line comment in the runtime's syntax, e.g. `# Step: Checking the pairing status`. After `Step:`, name the action in 3–8 words in the user's language. This is the public title. Omit commands and secrets. Skip it if comments are unsupported.
+- Use the tool's optional `title` for the first block of a new goal only. Keep the same goal across batches, checks and retries by omitting the field. Never put a step label in code.
 - Each block costs a model round trip -> do the independent reads, edits and checks of a step in one block.
 - Two or more independent commands or tool calls -> run them at the same time.
 - Same code a second time -> a named helper with a one-line docstring.
