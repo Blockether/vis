@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { isAbsolute, relative, resolve } from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
-import { fonts } from './license-font.mjs';
+import { fontNotices } from './license-font.mjs';
 import companion from '../vite.config.ts';
 
 // The same build as release, with a sidecar kept outside the shipping directory.
@@ -44,7 +44,7 @@ export default defineConfig(async (env) => {
     generateBundle: {
       order: 'post',
       handler(_options, bundle) {
-        const notices = Object.entries(fonts).map(([path, { label }]) => {
+        const notices = Object.entries(fontNotices).map(([path, { label }]) => {
           const notice = readFileSync(resolve(root, path, 'LICENSE'), 'utf8');
           return `<details id="${path.split('/').at(-1)}-license"><summary>${label} license</summary><pre>${notice}</pre></details>`;
         }).join('');

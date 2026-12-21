@@ -10,6 +10,22 @@ import { PAKE_VERSION } from './desktop-package.mjs';
 
 const pkg = (license, fields = {}) => ({ version: '1.0.0', license, resolved: 'https://registry.npmjs.org/pkg/-/pkg-1.0.0.tgz', integrity: 'sha512-YQ==', ...fields });
 
+test('covers every Fontsource dependency in the distribution notices', () => {
+  const { dependencies } = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'package.json')));
+  for (const name of Object.keys(dependencies).filter(name => /^@fontsource(-variable)?\//.test(name))) {
+    assert.ok(Object.hasOwn(fonts, `node_modules/${name}`), name);
+  }
+});
+
+test('accepts bundled KaTeX fonts and requires the notice', () => {
+  const { root, write } = fixture();
+  const file = 'KaTeX_Main-Regular.ttf';
+  writeFileSync(join(root, file), readFileSync(join(import.meta.dirname, '..', 'node_modules/katex/dist/fonts', file)));
+  write('export.html', '');
+  assert.deepEqual(checkFonts(root, [file]), []);
+  assert.match(checkFonts(root, ['export.html']).join(' '), /missing KaTeX notice/);
+});
+
 test.each(Object.keys(fonts))('binds %s to the registry package and shipped bytes', (font) => {
   const app = join(import.meta.dirname, '..');
   const entry = JSON.parse(readFileSync(join(app, 'package-lock.json'))).packages[font];

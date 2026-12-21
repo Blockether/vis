@@ -146,7 +146,7 @@ export function TeamDigest({ agents, open, body, onToggle, dock, clock, stages }
   const now = useClock(clock?.busy_started_at !== undefined);
   const time = teamClockTime(clock, now);
   return (
-    <div data-digest-row data-team-line className={`relative isolate flex ${dock ? '-mx-(--layout-md) px-(--layout-md) box-content h-[calc(var(--layout-header)-2*var(--layout-pixel))]' : 'h-(--layout-header)'} min-w-0 items-center gap-x-(--layout-gap) ${dock && open ? 'border-b border-edge-strong' : ''}`}>
+    <div data-digest-row data-team-line className={`@container/team relative isolate flex ${dock ? '-mx-(--layout-md) px-(--layout-md) box-content h-[calc(var(--layout-header)-2*var(--layout-pixel))]' : 'h-(--layout-header)'} min-w-0 items-center gap-x-(--layout-gap) ${dock && open ? 'border-b border-edge-strong' : ''}`}>
       {!dock && open && <span aria-hidden="true" className="pointer-events-none absolute left-(--layout-indent) right-0 bottom-0 border-b border-edge-strong" />}
       <CollapsibleTrigger variant="chronology" size="lg" open={open} inlineChevron
         aria-controls={body} aria-labelledby={`${label} ${tally}`} onClick={onToggle} data-step-digest
@@ -155,17 +155,18 @@ export function TeamDigest({ agents, open, body, onToggle, dock, clock, stages }
         <span id={label} className="text-code-duration">Team</span>
       </CollapsibleTrigger>
       {hasGraph && (
-        <Button type="button" variant="ghost" size="icon" aria-label="Dependencies"
+        <Button type="button" variant="plain" aria-label="Dependencies"
           data-disclosure-toggle aria-expanded={expanded} aria-controls={expanded ? stages.id : body}
-          className="relative text-dialog-hint aria-expanded:text-accent-ink"
+          className="relative ml-auto inline-flex items-center gap-(--layout-xs) type-control-detail text-dialog-hint hover:text-white aria-expanded:text-accent-ink"
           onClick={() => {
             stages.setOpen(!expanded);
             if (!open) onToggle();
           }}>
           <Workflow aria-hidden="true" className="size-3.5" />
+          <span className="hidden @min-[22rem]/team:inline">Dependencies</span>
         </Button>
       )}
-      <span id={tally} className="pointer-events-none ml-auto flex items-center gap-(--layout-gap) pl-(--layout-sm) type-control-detail">
+      <span id={tally} className={`pointer-events-none ${hasGraph ? '' : 'ml-auto'} flex items-center gap-(--layout-gap) pl-(--layout-sm) type-control-detail`}>
         <MixProgress agents={agents} />
         {time !== undefined && <TimeLabel clock divided={agents.length > 0} data-team-time>{formatAgentTime(time)}</TimeLabel>}
       </span>

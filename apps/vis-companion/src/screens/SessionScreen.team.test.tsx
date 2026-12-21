@@ -40,7 +40,8 @@ describe('the team of a stored turn', () => {
     expect(toggle).toHaveAccessibleName(/^Team.*5/);
     const graph = within(team).getByRole('button', { name: 'Dependencies', expanded: false });
     expect(graph.closest('[data-team-line]')).toBe(toggle.closest('[data-team-line]'));
-    expect(graph).toHaveTextContent(/^$/);
+    expect(graph).toHaveTextContent(/^Dependencies$/);
+    expect(graph.querySelector('svg')).toBeTruthy();
     expect(graph).toHaveAttribute('data-disclosure-toggle');
     expect(within(team).queryByRole('group', { name: 'Team stages' })).toBeNull();
     fireEvent.click(graph);

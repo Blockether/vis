@@ -24,6 +24,32 @@ const pins = {
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
 export const fonts = {
+  'node_modules/@fontsource-variable/atkinson-hyperlegible-mono': {
+    label: 'Atkinson Hyperlegible Mono', version: '5.3.1',
+    integrity: 'sha512-IH4JIbT3nCSfE59JmTNwR4WEixnvHmPDAWSO3v9hnamV4dn96418CjW1Y9YpaoqOH+TWZvbxxkaFflgfNlncCQ==',
+    pins: {
+      'LICENSE': '05327050630a640eb824c8fcb7de8b2e605600d8863e4f531ca7c348239916c6',
+      'files/atkinson-hyperlegible-mono-latin-ext-wght-italic.woff2': '05c9dc1f015daa3e4773fc34385e689e9d2c6d2405d92efea3cd34f7ef21f952',
+      'files/atkinson-hyperlegible-mono-latin-ext-wght-normal.woff2': '3fa1fa7e990377c87018d62f356cc42b8db39fd88cee5724431e9f0d63b7f32f',
+      'files/atkinson-hyperlegible-mono-latin-wght-italic.woff2': '13db24b4da3f549a2c960880a5220a8a89df421737a62455fbd3c54e5114ca64',
+      'files/atkinson-hyperlegible-mono-latin-wght-normal.woff2': '2706b1ee4f452e744ea91f7e4908cbde9c5d35521bf5ffffc71a382a2de89613',
+      'index.css': 'e3ea3c19c4a9f5551dd0923d127549c9965523710bb29b8baf581450224ca785',
+      'wght-italic.css': '0f3d5b9ee40a4ed51a1253b5829b3cb7df98eec3235d3bc31494ef55a4e65849',
+    },
+  },
+  'node_modules/@fontsource-variable/atkinson-hyperlegible-next': {
+    label: 'Atkinson Hyperlegible Next', version: '5.3.1',
+    integrity: 'sha512-5WrRLGrLfPmNgLWayN2e5PF7VUk6UE9D1FhQ0QVWZJ4vvCyet5+4n0egqBYTtituEr6JGl/L3DUk2Rd11sl3uA==',
+    pins: {
+      'LICENSE': '474a034e99845062f661855caaa505880d0e9009deddc2727a92795eab374955',
+      'files/atkinson-hyperlegible-next-latin-ext-wght-italic.woff2': 'c0c8da569118e5b2c17032c4f1d0e293271e478fb50d869aefd08fcffdf2042b',
+      'files/atkinson-hyperlegible-next-latin-ext-wght-normal.woff2': '7dae0c6c66af1aec82e096186aeb1f0e6fa36ab8061ed65422f2b7daf4dd93f3',
+      'files/atkinson-hyperlegible-next-latin-wght-italic.woff2': '4a5037bfaf6680f40147407407ec09fa42925774bde809a579283d27f9f08106',
+      'files/atkinson-hyperlegible-next-latin-wght-normal.woff2': '18b2a1a39a2fa298b0ba5390aca68462669826c90925656f1c1f6796e0e1bbaf',
+      'index.css': 'cd4fe0e14ff141852f3204f1617c2473c5a6051c2c675fe7be6e871171ff6d87',
+      'wght-italic.css': '38695c47789441bb588e6a22cd20b555bdfcf4b2cb32e205ba5cad0d73550175',
+    },
+  },
   'node_modules/@fontsource-variable/dm-sans': {
     label: 'DM Sans', version: '5.3.1',
     integrity: 'sha512-0BcrkzE8zG/6tShi1iXIZ2HXRflTtgtKICxRGOOls/+oxrOhDRbDGdmHvRIe4DY6XcDVP6fukIQJGBSmNEygeg==',
@@ -50,6 +76,25 @@ export const fonts = {
       'files/fira-code-latin-wght-normal.woff2': '771bf4b79a97fc005d12866168bd39d868a9dd3d5903008fe8b796723c8a56f4',
       'files/fira-code-symbols2-wght-normal.woff2': 'a0599035b56206d09bc1873c2a025c647f8fb5cd7c0921999aeff7435997eb7d',
       'index.css': '51a85c682740907af9af3c411ebc673211b91e66d2bf03032ec01f98798f57a6',
+    },
+  },
+  'node_modules/@fontsource-variable/geist': {
+    label: 'Geist', version: '5.3.1',
+    integrity: 'sha512-s87HOQJ5W0CjbcUleorSPFCZHs/P8i/a3Pl/OWU6U0LAKJAY01HuwVe2JRshu0agZCQnuf8SYDZDp0RuBWN38w==',
+    pins: {
+      'LICENSE': '71609cbb5c78b5870d712eab73a31d76622635c6ed034ab5cee3b9ecbda8685f',
+      'files/geist-cyrillic-ext-wght-italic.woff2': '7ae5a4ec8cf9da15fd436da33f69143f49843553df5a286c0836d0fdb6e01a77',
+      'files/geist-cyrillic-ext-wght-normal.woff2': '2317fa4bb293c9c0b110e18315d529235c47a0ddd3338cea3d8c7955e927899e',
+      'files/geist-cyrillic-wght-italic.woff2': 'a7684bfc9a77331f2a59560c61b2a6ecf11482570b3a6d61bf869dca1c91c530',
+      'files/geist-cyrillic-wght-normal.woff2': '6894439694946a589d157ece003086960a6a4013d74a813dab7602efdb3d8c09',
+      'files/geist-latin-ext-wght-italic.woff2': '56dc9ac98e3fc45e7ee487d03ee205b35858c672f2e15053eabbb119c0bc1e74',
+      'files/geist-latin-ext-wght-normal.woff2': '824f485b5d26e2f2da3c2b236132ece1bc8e4e43373452950bb0e40548b4313f',
+      'files/geist-latin-wght-italic.woff2': '9b10496762af92659f3b05d2b084b0c8f962c3ecdf637aa764e3b7fd17f5acaf',
+      'files/geist-latin-wght-normal.woff2': '19f9c92546aa300c312235e3125af1b81394d8db9a4bc4a425cd5b641d2d54e1',
+      'files/geist-vietnamese-wght-italic.woff2': '99ee2cf053a2cc9d13dfc95f0d0c8607a783aa3a8bed701ea7a48b6fb1a554ba',
+      'files/geist-vietnamese-wght-normal.woff2': '8fa40e5d248247735eb97a0bd593b8852440430600d6ba01364c31fe0abc1fe1',
+      'index.css': '97fe28a6688629d5a016347a47282efabffc85e5dd49bd953217d048e47c6872',
+      'wght-italic.css': '4b61776086b59ad5b90b80c2eadf55d65511c7e6cfb88cee40841663caaae797',
     },
   },
   'node_modules/@fontsource-variable/geist-mono': {
@@ -248,10 +293,87 @@ export function approvedFont(root, path, entry) {
     Object.entries(spec.pins).every(([file, sha]) => hash(readFileSync(join(root, path, file))) === sha);
 }
 
+// KaTeX 0.16.47 ships math fonts alongside its MIT-licensed renderer.
+export const fontNotices = {
+  ...fonts,
+  'node_modules/katex': {
+    label: 'KaTeX',
+    pins: {
+      'LICENSE': '766ccc1f306c885aa45542a9846bbd0a505b27a0374f146778171c2254ce18e3',
+      'dist/fonts/KaTeX_AMS-Regular.ttf': '68534840bcfdd2bffb6f0e8deb48684dd01e7f04ea2813267577afb906de1d13',
+      'dist/fonts/KaTeX_AMS-Regular.woff': '30da91e84c893f875e252689faebdc590b2871145e8adc7f9a9d4dbd8ce0b251',
+      'dist/fonts/KaTeX_AMS-Regular.woff2': '0cdd387c9590a1a9f9794560022dbb59654a7d86f187aa0c81495ad42d3a7308',
+      'dist/fonts/KaTeX_Caligraphic-Bold.ttf': '07d8e303ce4fc12b4bb54f1004170dd190a1f3db45d400fe68060df3e0897268',
+      'dist/fonts/KaTeX_Caligraphic-Bold.woff': '1ae6bd7475590e97e7f145a89e09ccde322f7a6bc0b91607b1c8b8ee28290fed',
+      'dist/fonts/KaTeX_Caligraphic-Bold.woff2': 'de7701e42cf1f4cf0b766c03fb27977207eee2f4fd5d76fa82188406da43ea4c',
+      'dist/fonts/KaTeX_Caligraphic-Regular.ttf': 'ed0b74372feefcbb9c0666b2e210da37b7e49fa7fbbf3eeb11db5f693dacfbb7',
+      'dist/fonts/KaTeX_Caligraphic-Regular.woff': '3398dd02302557a793f2863f88e02d96ce10df2abffa07c8e9fa90775116e65c',
+      'dist/fonts/KaTeX_Caligraphic-Regular.woff2': '5d53e70ad607c2352162dec9e0923fb54ecdafaccbf604cd8dcf7d00facb989b',
+      'dist/fonts/KaTeX_Fraktur-Bold.ttf': '9163df9c7122432e6495b4229fa9071cf9ae86a758ae5efc4924ec2e1a6dbce1',
+      'dist/fonts/KaTeX_Fraktur-Bold.woff': '9be7ceb88004ab8ad124082246fbfcca4091e36385d4ec6ed1df67375dad50fb',
+      'dist/fonts/KaTeX_Fraktur-Bold.woff2': '74444efd593c005e3f4573b44524704c0af0a937fe911cca9e94068d0d140d3f',
+      'dist/fonts/KaTeX_Fraktur-Regular.ttf': '1e6f9579e90e2cac37f8f60a597c436e075c114385652b7cbeb0dec0421291b3',
+      'dist/fonts/KaTeX_Fraktur-Regular.woff': '5e28753be717dac97f559f49bc10be9cf3c124ddcabda6659d11cb68febc6463',
+      'dist/fonts/KaTeX_Fraktur-Regular.woff2': '51814d270d06ff0255dba0799994fa4d8c84d11f09951d47595f4abb1f3602dc',
+      'dist/fonts/KaTeX_Main-Bold.ttf': '138ac28d1663b3037e9c5f52371fa5c63d8324f4a38d22cd573e6ea3a3fd0cf8',
+      'dist/fonts/KaTeX_Main-Bold.woff': 'c76c5d696297d51b9cb1639c7da4334f0e7dec81b42b11213b5e25ef671bb822',
+      'dist/fonts/KaTeX_Main-Bold.woff2': '0f60d1b897938ec918c8ce073092411baf9438f6739465693ff18b0f9d20b021',
+      'dist/fonts/KaTeX_Main-BoldItalic.ttf': '70ee1f64a20f2048c21940ef46d0144fd215baa953ca69afd1e31e98544f708f',
+      'dist/fonts/KaTeX_Main-BoldItalic.woff': 'a6f7ec0d846ac7ad975adb8959c37ed49b94acbc4ae436db9ce9e20287e4a64c',
+      'dist/fonts/KaTeX_Main-BoldItalic.woff2': '99cd42a3c072d918f2f44984a807cf7aa16e13545fd0875fc07c6c65f99e715b',
+      'dist/fonts/KaTeX_Main-Italic.ttf': '0d85ae7cc30f23790a7f1a58c4a112fdca8aae769b6ba11429af1d98b1b6cb3a',
+      'dist/fonts/KaTeX_Main-Italic.woff': 'f1d6ef86f3b11a528bd5185199bd2443ecb2b0dead96d88674b5a2c12be24bdf',
+      'dist/fonts/KaTeX_Main-Italic.woff2': '97479ca6cce906abc961ecac96faa5f9ca2e61b8e7670d475826bcdee9a7c267',
+      'dist/fonts/KaTeX_Main-Regular.ttf': 'd0332f52868370fd83ae7fa46470f90c8f2eab2fcf12bc4f88080b340c95a830',
+      'dist/fonts/KaTeX_Main-Regular.woff': 'c6368d87e8a1a3a5d337623d83d8dc4b868f242a9ad476237d6f8d1e0f168cdc',
+      'dist/fonts/KaTeX_Main-Regular.woff2': 'c2342cd8b869e01752a9321dc17213fc40d4d04c79688c1d43f2cf316abd7866',
+      'dist/fonts/KaTeX_Math-BoldItalic.ttf': 'f9377ab0271cda59af24bcffbd46a4d0c8a3572ffafdbb38de2ad5ea7b0d5ee5',
+      'dist/fonts/KaTeX_Math-BoldItalic.woff': '850c0af5c2238497febaf5e461d880bf458c341f42f4f330f1b1ab5698b1998e',
+      'dist/fonts/KaTeX_Math-BoldItalic.woff2': 'dc47344dbb6cb5b655c8460d561f4df5f501b90c804ad3c6cec65fe322351ab1',
+      'dist/fonts/KaTeX_Math-Italic.ttf': '08ce98e51b04d58945a301e639e02b6998af29fdfd61a7b8afdd07bbfc479d4a',
+      'dist/fonts/KaTeX_Math-Italic.woff': '8a8d244581371912b8f3f5a23e2437cb2a59cd9bcaebb0346e722c05737a2571',
+      'dist/fonts/KaTeX_Math-Italic.woff2': '7af58c5ec8f132a2ddde9027c6d7814decce4d3b822a11192a42a20e2e973264',
+      'dist/fonts/KaTeX_SansSerif-Bold.ttf': '1ece03f79f95277d57dc7f6b435a74e1379b0d46104a8530286b60ff49369ea0',
+      'dist/fonts/KaTeX_SansSerif-Bold.woff': 'ece03cfd83e22c212cdef66feb8442d25a083beb988db3f1883f3f9738d750ba',
+      'dist/fonts/KaTeX_SansSerif-Bold.woff2': 'e99ae51144bf1232efcc1bfe5add36262c6866b0faab24fa75740e1b98577a62',
+      'dist/fonts/KaTeX_SansSerif-Italic.ttf': '3931dd81faed86ba021bb2bbdc36f5bed9a38d6b4f4077aca59b265aa1b02083',
+      'dist/fonts/KaTeX_SansSerif-Italic.woff': '91ee67500cc0129aa0ace3ac5c61ff1692102f0f31d02b69347fba35dcb75bf2',
+      'dist/fonts/KaTeX_SansSerif-Italic.woff2': '00b26ac825e2095056396e0553b8ac26d3f8ad158c3826e28b4c45b385c4714a',
+      'dist/fonts/KaTeX_SansSerif-Regular.ttf': 'f36ea897e19f4a2e571d1e900e4e3710e438deb05a842486045ba0a3e616a4ad',
+      'dist/fonts/KaTeX_SansSerif-Regular.woff': '11e4dc8a6471ff6d6ee561d53d10fde8f7489e798257ff449c5d37c197435605',
+      'dist/fonts/KaTeX_SansSerif-Regular.woff2': '68e8c73ef42afd3ccec58bf0fba302cce448938e7fc020a5e31f8a952eee1342',
+      'dist/fonts/KaTeX_Script-Regular.ttf': '1c67f068fea8bb09bf099c088b1cf64bd27516a6e07f4684344873564bb66a67',
+      'dist/fonts/KaTeX_Script-Regular.woff': 'd96cdf2b3bdd4d64a8fd5f74a4c467f123a8a73931cd435889f08ffaf9bf947a',
+      'dist/fonts/KaTeX_Script-Regular.woff2': '036d4e95149b69ff9bcc0cd55771efeb25ffa3947293e69acd78d5ac328c684b',
+      'dist/fonts/KaTeX_Size1-Regular.ttf': '95b6d2f1a50173bfedb8c63e1d1c99b10427d0a4df4201cb44513b226951a22b',
+      'dist/fonts/KaTeX_Size1-Regular.woff': 'c943cc986384f59e86bea5fd7dc50a9c4dfe567a7c05eb40d6790720dead97c9',
+      'dist/fonts/KaTeX_Size1-Regular.woff2': '6b47c40166b6dbe21a5dfca7718413f2147fd2399be1ba605d8ad39cedf25dfe',
+      'dist/fonts/KaTeX_Size2-Regular.ttf': 'a6b2099fb555c60e3a0db3a08842ebf1d732c6eb4e4bf44913613bed4fc4e39b',
+      'dist/fonts/KaTeX_Size2-Regular.woff': '2014c523c3210bcc166648c4d4cc57f05b747df07a24277bf71c51e67dc79e3d',
+      'dist/fonts/KaTeX_Size2-Regular.woff2': 'd04c54219f9eaec6d4d4fd42dfb28785975a4794d6b2fc71e566b9cd6db842dd',
+      'dist/fonts/KaTeX_Size3-Regular.ttf': '500e04d54f0d51666332c9d2089aa803be22aa878eca539e59fa53c6e522b082',
+      'dist/fonts/KaTeX_Size3-Regular.woff': '6ab6b62e9b62dae2c00dd90f791bd10950be0ecc3490d7d6045f51c2e8fe0949',
+      'dist/fonts/KaTeX_Size3-Regular.woff2': '73d591271b1604960cb10bb90fee021670af7297017e0e98480b332d11f51995',
+      'dist/fonts/KaTeX_Size4-Regular.ttf': 'c647367d1dd4e162468717d020e1fc0f1dc5c26ebfdffbe55261713bf88c5877',
+      'dist/fonts/KaTeX_Size4-Regular.woff': '99f9c6750b489c9462bf04900bd3f939df9b829339daaaaa99ef5495cdddea58',
+      'dist/fonts/KaTeX_Size4-Regular.woff2': 'a4af7d414440a1c1790825cfb700cf9cf43b0f2c4b04f0ebc523011ad9853ec0',
+      'dist/fonts/KaTeX_Typewriter-Regular.ttf': 'f01f3e87d9c6a61c0c081ceb577abd864eb00a612f7ac1620dd6915fad2ef5aa',
+      'dist/fonts/KaTeX_Typewriter-Regular.woff': 'e14fed02b1aba7ce9f5afd5844b5d0321b22351febc720e0de8b8723527609f7',
+      'dist/fonts/KaTeX_Typewriter-Regular.woff2': '71d517d67827787cfabdf186914cc3358eda539e37931941f2b2fd4a21f68c0b',
+    },
+  },
+};
+
 export function checkFonts(out, names) {
+  const app = join(import.meta.dirname, '..');
+  for (const [file, sha] of Object.entries(fontNotices['node_modules/katex'].pins)) {
+    if (hash(readFileSync(join(app, 'node_modules/katex', file))) !== sha) {
+      throw new Error(`KaTeX: changed ${file}`);
+    }
+  }
   const issues = [];
-  const expected = new Set(Object.values(fonts).flatMap(({ pins }) =>
-    Object.entries(pins).filter(([file]) => /\.woff2?$/.test(file)).map(([, sha]) => sha)));
+  const expected = new Set(Object.values(fontNotices).flatMap(({ pins }) =>
+    Object.entries(pins).filter(([file]) => /\.(woff2?|ttf)$/.test(file)).map(([, sha]) => sha)));
   const check = (name, bytes) => {
     const sha = hash(bytes);
     if (!expected.has(sha)) issues.push(`${name}: unapproved font bytes`);
@@ -262,7 +384,7 @@ export function checkFonts(out, names) {
     if (!/\.(html|css)$/.test(name)) continue;
     const text = readFileSync(file, 'utf8');
     if (name.endsWith('.html')) {
-      for (const [path, { label }] of Object.entries(fonts)) {
+      for (const [path, { label }] of Object.entries(fontNotices)) {
         const notice = readFileSync(join(import.meta.dirname, '..', path, 'LICENSE'), 'utf8');
         if (!text.includes(`<pre>${notice}</pre>`)) issues.push(`${name}: missing ${label} notice`);
       }
