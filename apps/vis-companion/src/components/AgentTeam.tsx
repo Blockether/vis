@@ -149,7 +149,11 @@ export function TeamDigest({ agents, open, body, onToggle, dock, clock, stages }
     <div data-digest-row data-team-line className={`@container/team relative isolate flex ${dock ? '-mx-(--layout-md) px-(--layout-md) box-content h-[calc(var(--layout-header)-2*var(--layout-pixel))]' : 'py-(--layout-fixed-7) mouse:py-(--layout-fixed-5)'} min-w-0 items-center gap-x-(--layout-gap) ${dock && open ? 'border-b border-edge-strong' : ''}`}>
       {!dock && open && <span aria-hidden="true" className="pointer-events-none absolute left-(--layout-indent) right-0 bottom-0 border-b border-edge-strong" />}
       <CollapsibleTrigger variant="chronology" size="lg" open={open} inlineChevron
-        aria-controls={body} aria-labelledby={`${label} ${tally}`} onClick={onToggle} data-step-digest
+        aria-controls={body} aria-labelledby={`${label} ${tally}`} data-step-digest
+        onClick={() => {
+          if (!open) stages.setOpen(false);
+          onToggle();
+        }}
         className="w-auto min-h-6 rhythm-trace after:absolute after:inset-0">
         <Users className="size-3.5 shrink-0 text-white" />
         <span id={label} className="text-code-duration">Team</span>

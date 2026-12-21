@@ -54,6 +54,9 @@ describe('the team of a stored turn', () => {
     fireEvent.click(toggle);
     fireEvent.click(toggle);
     expect(toggle).toHaveAccessibleName(/^Team.*5/);
+    expect(graph).toHaveAttribute('aria-expanded', 'false');
+    expect(within(team).queryByRole('group', { name: 'Team stages' })).toBeNull();
+    fireEvent.click(graph);
     expect(within(team).getByRole('button', { name: /A5, .*after A3, A4/ })).toBeVisible();
   });
 
