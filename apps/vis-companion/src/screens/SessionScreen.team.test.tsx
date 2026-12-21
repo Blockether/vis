@@ -40,7 +40,9 @@ describe('the team of a stored turn', () => {
     fireEvent.click(toggle);
     expect(toggle).toHaveTextContent('5');
     expect(team.querySelector('[data-graph]')).toBeNull();
-    expect(within(team).queryByRole('button', { name: 'Dependencies' })).toBeNull();
+    const graph = within(team).getByRole('button', { name: 'Dependencies', expanded: false });
+    expect(within(team).queryByRole('group', { name: 'Team stages' })).toBeNull();
+    fireEvent.click(graph);
     expect(within(team).getByRole('button', { name: /A3, .*after A1, A2/ })).toBeVisible();
     expect(within(team).queryByRole('button', { name: 'Timeline' })).toBeNull();
     fireEvent.click(toggle);

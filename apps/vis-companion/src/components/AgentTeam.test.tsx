@@ -68,11 +68,13 @@ it('previews a finished reply without opening its session and skips empty result
   expect(icon.previousElementSibling).toHaveClass('border-l', 'border-field-edge');
   expect(icon.nextElementSibling).toHaveTextContent('Review');
   expect(icon.closest('[data-slot="tooltip-trigger"], [title]')).toBeNull();
+  expect(toggle.closest('li')).toHaveClass('px-(--layout-md)');
   expect(toggle.closest('.pl-\\(--layout-indent\\)')).not.toBeNull();
   expect(toggle).toHaveAttribute('aria-expanded', 'false');
   expect(screen.queryByText('passed')).toBeNull();
   fireEvent.click(toggle);
   expect(screen.getByText('passed')).toBeVisible();
+  expect(screen.getByText('passed').closest('.row-start-2')).toHaveClass('px-(--layout-xl)');
   expect(screen.getByText('passed').closest('p')).toHaveClass('type-trace-detail', 'text-justify');
   expect(onOpen).not.toHaveBeenCalled();
   fireEvent.click(toggle);
@@ -90,6 +92,7 @@ it('links a stage to its row and all prerequisites on hover, click and focus', (
   const { container } = renderOpen(<TeamViewContext.Provider value="mix">
     <TurnAgents {...props} agents={agents} />
   </TeamViewContext.Provider>);
+  fireEvent.click(screen.getByRole('button', { name: 'Dependencies', expanded: false }));
   const map = screen.getByRole('group', { name: 'Team stages' });
   expect(map.querySelectorAll('[data-stage-edge]')).toHaveLength(4);
   expect(screen.queryByRole('button', { name: /Dependencies for/ })).toBeNull();
@@ -155,6 +158,7 @@ it('draws shared inputs once across five stages', () => {
   renderOpen(<TeamViewContext.Provider value="mix">
     <TurnAgents {...props} agents={agents} />
   </TeamViewContext.Provider>);
+  fireEvent.click(screen.getByRole('button', { name: 'Dependencies', expanded: false }));
   const map = screen.getByRole('group', { name: 'Team stages' });
   expect(within(map).getAllByRole('button')).toHaveLength(12);
   const graph = stageGraph(agents);

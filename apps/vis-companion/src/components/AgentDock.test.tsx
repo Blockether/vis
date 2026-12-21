@@ -30,6 +30,7 @@ describe('AgentDock', () => {
     const first = { ...base, id: 'a1', title: 'Review' };
     const view = render(live(first));
     fireEvent.click(screen.getByRole('button', { name: /^Team/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Dependencies', expanded: false }));
     const map = screen.getByRole('group', { name: 'Team stages' });
     const key = within(map).getByRole('button', { name: 'A1, running' });
     expect(key).toHaveClass('text-accent-ink');

@@ -4,7 +4,7 @@ import { JustifiedProse } from './JustifiedProse';
 import { IconText } from './ui/icon-text';
 import { TeamArrows, TeamView } from './team-view';
 import { stageGraph, stageLayout } from './team-stages';
-import { ArrowUpRight, Clock, Eye, Hourglass, LoaderCircle, Lock, Search, User, Users, Wrench } from 'lucide-react';
+import { ArrowUpRight, Clock, Eye, Hourglass, LoaderCircle, Lock, Search, User, Users, Workflow, Wrench } from 'lucide-react';
 import { type ComponentType, type CSSProperties, type ReactNode, useContext, useId, useState, useLayoutEffect, useRef, useMemo } from 'react';
 import type { Subagent, TeamClock } from '../lib/types';
 import { councilMarkdown } from '../lib/council-markdown';
@@ -524,16 +524,14 @@ function TeamProse({ text, className }: { text: string; className: string }) {
   );
 }
 
-function TeamStages({ rows, highlight, active, sources }: {
-  rows: readonly Subagent[];
+function TeamStages({ graph, highlight, active, sources }: {
+  graph: ReturnType<typeof stageGraph>;
   highlight: (agent?: Subagent) => void;
   active?: Subagent;
   sources?: ReadonlySet<string>;
 }) {
-  const graph = useMemo(() => stageGraph(rows), [rows]);
   const frame = useRef<HTMLDivElement>(null);
   const [available, setAvailable] = useState(0);
-  const visible = graph.levels.length > 1;
   useLayoutEffect(() => {
     const el = frame.current;
     if (!el) return;
@@ -542,8 +540,7 @@ function TeamStages({ rows, highlight, active, sources }: {
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [visible]);
-  if (!visible) return null;
+  }, []);
   const { width, height, point, path } = stageLayout(graph, available);
   const nodes = graph.levels.flat();
   const upstream = (row: Subagent | undefined) =>
@@ -615,7 +612,7 @@ function AgentReply({ agent, label, onSelect, children }: {
           </Button>
         </span>
       )}
-      {preview && <div className="col-span-full row-start-2 min-w-0 pl-(--layout-xl)">
+      {preview && <div className="col-span-full row-start-2 min-w-0 px-(--layout-xl)">
         <CollapsibleContent id={body} open={open} className="pb-(--layout-sm)">
           {() => <TeamProse text={agentUpdate(agent) ?? ''} className="line-clamp-3 text-dialog-hint" />}
         </CollapsibleContent>
@@ -654,6 +651,9 @@ function stageSources(rows: readonly Subagent[], active: Subagent) {
 
 function TeamTree({ rows, leader, now, onSelect, dock }: TableProps) {
   const mode = useContext(TeamArrows);
+  const [stagesOpen, toggleStages] = useChunkDisclosure('team-stages');
+  const stagesId = useId();
+  const stages = useMemo(() => mode === 'stages' ? stageGraph(rows) : null, [mode, rows]);
   const [activeId, setActiveId] = useState<string>();
   const active = rows.find(row => row.session_id === activeId);
   const sources = active ? stageSources(rows, active) : undefined;
@@ -670,7 +670,17 @@ function TeamTree({ rows, leader, now, onSelect, dock }: TableProps) {
   const timeWidth = Math.max(...times.map(time => time.length));
   return (
     <div className="pb-(--layout-sm)">
-      {mode === 'stages' && <TeamStages rows={rows} active={active} sources={sources} highlight={agent => setActiveId(agent?.session_id)} />}
+      {stages && stages.levels.length > 1 && <>
+        <CollapsibleTrigger variant="chronology" inlineChevron open={stagesOpen} aria-controls={stagesId}
+          className="w-full border-b border-edge-strong px-(--layout-md) py-(--layout-sm)"
+          onClick={() => { setActiveId(undefined); toggleStages(value => !value); }}>
+          <Workflow aria-hidden="true" className="size-3.5" />
+          <span className="type-team">Dependencies</span>
+        </CollapsibleTrigger>
+        <CollapsibleContent id={stagesId} open={stagesOpen}>
+          <TeamStages graph={stages} active={active} sources={sources} highlight={agent => setActiveId(agent?.session_id)} />
+        </CollapsibleContent>
+      </>}
       {leader?.note && leader.end == null && (
         <TeamProse text={leader.note} className="py-(--layout-sm)" />
       )}
@@ -690,7 +700,7 @@ function TeamTree({ rows, leader, now, onSelect, dock }: TableProps) {
               onPointerLeave={event => {
                 if (mode === 'stages' && event.pointerType !== 'touch') setActiveId(undefined);
               }}
-              className="relative grid grid-cols-[minmax(0,1fr)_auto_1.5rem] gap-x-(--layout-sm) data-[highlight=target]:bg-accent-ink/15 data-[highlight=source]:bg-role-research/10" style={{ paddingLeft: lines ? gutter : 0 }}>
+              className="relative grid grid-cols-[minmax(0,1fr)_auto_1.5rem] gap-x-(--layout-sm) px-(--layout-md) data-[highlight=target]:bg-accent-ink/15 data-[highlight=source]:bg-role-research/10" style={lines ? { paddingLeft: gutter } : undefined}>
               {lines && <span className="absolute inset-y-0 left-0" style={{ width: gutter }}>
                 <DependencyLines tracks={tracks} index={index} rows={rows} />
               </span>}
