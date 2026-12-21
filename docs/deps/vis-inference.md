@@ -5,7 +5,7 @@
 | `vis-gateway-core` | Inference port and typed refusals | Core has no inference dependency |
 | `vis-codec` | Verify chunks of a model against its pin | Shared gateway SHA-256 |
 | `vis-inference-c` | Built-in engines | [Size](vis-inference-c.md) |
-| `fasttext-pure-rs` | Read fastText labels for live Supertonic speech | Rust inference code and 938,013 bytes of embedded weights |
+| `fasttext-pure-rs` | Read fastText labels for dictation and pronunciation | Rust inference code and 938,013 bytes of embedded weights |
 | `symphonia` | Decode MP3 and AAC in M4A for local transcription | Adds two Rust codecs and the MP4 reader. No external tools or weights. |
 | `serde_json` | Read model records and write route values | Already linked by the gateway |
 | `futures-util` | Readable speech job updates | Already linked |

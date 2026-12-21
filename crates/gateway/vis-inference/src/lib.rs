@@ -25,7 +25,7 @@ mod liquid_prompt;
 mod live;
 mod live_language;
 mod llama;
-pub use live_language::{DictationLanguageStore, LiveLanguage};
+pub use live_language::DictationLanguageStore;
 mod pressure;
 mod readings;
 mod resident;
@@ -93,14 +93,12 @@ type Complete = tokio::sync::oneshot::Sender<()>;
 fn speak_local(
     worker: &speech::Worker,
     voice: Option<String>,
-    language: &LiveLanguage,
     text: &str,
     tx: Sender,
     complete: Complete,
 ) {
     let done = worker.tts_stream(
         voice.as_deref(),
-        language,
         text,
         LIVE_RATE,
         &|| tx.is_closed(),
@@ -231,7 +229,6 @@ impl NativeInference {
         &self,
         text: String,
         voice: Option<String>,
-        language: LiveLanguage,
         engine: Option<String>,
     ) -> Result<(LiveUpdates, tokio::sync::oneshot::Receiver<()>), ApiError> {
         if text.trim().is_empty() || text.encode_utf16().count() > 600 {
@@ -242,9 +239,7 @@ impl NativeInference {
         let (complete, completion) = tokio::sync::oneshot::channel();
         let remote_text = text.clone();
         let local = move |worker: Arc<speech::Worker>, tx: Sender, complete: Complete| {
-            tokio::task::spawn_blocking(move || {
-                speak_local(&worker, voice, &language, &text, tx, complete)
-            });
+            tokio::task::spawn_blocking(move || speak_local(&worker, voice, &text, tx, complete));
         };
         match engine.as_deref().and_then(|engine| self.remote_for(engine)) {
             Some(remote) => {
@@ -528,10 +523,7 @@ impl Inference for NativeInference {
                     "VIS_SPEECH_TRANSCRIPTION_ENGINE",
                 ),
                 Direction::Synthesize => (
-                    &[
-                        (tts::ENGINE, "Supertonic (local)", false),
-                        (zonos::ENGINE, "ZONOS3-Mini (local)", true),
-                    ],
+                    &[(zonos::ENGINE, "ZONOS3-Mini (local)", true)],
                     "VIS_SPEECH_SYNTHESIS_ENGINE",
                 ),
             };
@@ -659,7 +651,7 @@ impl Inference for NativeInference {
             let updates = match work {
                 LiveWork::Synthesize { text, voice } => {
                     return self
-                        .start_live_speech(text, voice, LiveLanguage::default(), None)
+                        .start_live_speech(text, voice, None)
                         .map(|(updates, _)| updates);
                 }
                 LiveWork::OpenAsr {
@@ -900,7 +892,6 @@ mod tests {
                 .start_live_speech(
                     "Dzień dobry".into(),
                     None,
-                    LiveLanguage::default(),
                     Some("openai/gpt-4o-mini-tts".into()),
                 )
                 .unwrap();
@@ -981,7 +972,7 @@ mod tests {
             )
         });
         let ids: Vec<_> = synth.engines.iter().map(|e| e.id.as_str()).collect();
-        assert_eq!(ids.first(), Some(&tts::ENGINE));
+        assert_eq!(ids.first(), Some(&zonos::ENGINE));
         assert!(ids.contains(&"openai/gpt-4o-mini-tts"));
         assert!(asr.engines.iter().all(|e| !remote_engine(&e.id)));
         assert_eq!(audio.bytes, b"RIFF");
@@ -991,25 +982,25 @@ mod tests {
 
     #[test]
     fn only_an_uninstalled_opt_in_asset_asks_for_terms_first() {
-        let terms_row = json!({"id":"supertonic-3","license":"OpenRAIL-M",
-            "notice":"Preset voices only.","source-url":"https://example.com/supertonic",
+        let terms_row = json!({"id":"optional-3","license":"OpenRAIL-M",
+            "notice":"Preset voices only.","source-url":"https://example.com/optional",
             "is-opt-in": true});
-        let installed = json!({"id":"supertonic-2","license":"OpenRAIL-M","is-opt-in": true});
+        let installed = json!({"id":"optional-2","license":"OpenRAIL-M","is-opt-in": true});
         let plain = json!({"id":"gigaam","license":"MIT"});
         let needed = [&terms_row, &installed, &plain];
-        let asked = pending_terms(&needed, |row| row["id"] == "supertonic-2");
+        let asked = pending_terms(&needed, |row| row["id"] == "optional-2");
         assert_eq!(asked.len(), 1);
-        assert_eq!(assets::field(asked[0], "id"), "supertonic-3");
+        assert_eq!(assets::field(asked[0], "id"), "optional-3");
         assert_eq!(
             terms(&asked),
-            json!([{"asset":"supertonic-3","license":"OpenRAIL-M",
-                "notice":"Preset voices only.","source_url":"https://example.com/supertonic"}])
+            json!([{"asset":"optional-3","license":"OpenRAIL-M",
+                "notice":"Preset voices only.","source_url":"https://example.com/optional"}])
         );
         assert_eq!(terms(&[]), json!([]));
     }
 
     #[test]
-    fn offline_live_zonos_without_supertonic() {
+    fn offline_live_zonos() {
         if std::env::var("VIS_INFERENCE_TEST_LIVE_ZONOS").as_deref() != Ok("1") {
             return;
         }
@@ -1023,64 +1014,12 @@ mod tests {
             .expect("prepare local voice");
         let mut audio = Vec::new();
         port.work
-            .tts_stream(
-                None,
-                &LiveLanguage::default(),
-                "Hello there.",
-                24_000,
-                &|| false,
-                &mut |pcm| {
-                    audio.extend_from_slice(pcm);
-                    true
-                },
-            )
+            .tts_stream(None, "Hello there.", 24_000, &|| false, &mut |pcm| {
+                audio.extend_from_slice(pcm);
+                true
+            })
             .expect("render live speech");
         assert!(audio.iter().any(|sample| sample.abs() > 0.001));
-    }
-
-    // Set VIS_INFERENCE_TEST_TTS_HOME to a Vis home with Supertonic installed.
-    #[test]
-    fn offline_supertonic_text_preview() {
-        let Some(home) = env_path("VIS_INFERENCE_TEST_TTS_HOME") else {
-            return;
-        };
-        let port = NativeInference::open(&home);
-        let (_, audio) = port
-            .work
-            .synthesize(
-                &SpeechWork {
-                    engine: tts::ENGINE.into(),
-                    voice: Some("F5".into()),
-                    text: "This is a local voice.".into(),
-                    seed: None,
-                    language: Some("en".into()),
-                },
-                |_| {},
-            )
-            .unwrap();
-        assert_supertonic_audio(&audio);
-    }
-
-    #[test]
-    fn offline_supertonic_voice_sample() {
-        let Some(home) = env_path("VIS_INFERENCE_TEST_TTS_HOME") else {
-            return;
-        };
-        let port = NativeInference::open(&home);
-        let audio = port
-            .work
-            .sample(tts::ENGINE, "F5")
-            .unwrap()
-            .expect("an installed preset has a sample");
-        assert_supertonic_audio(&audio);
-        assert!(port.work.sample(tts::ENGINE, "Q9").unwrap().is_none());
-    }
-
-    fn assert_supertonic_audio(audio: &Audio) {
-        assert_eq!(audio.media_type.as_deref(), Some("audio/wav"));
-        let (rate, pcm) = speech::mono(&audio.bytes).expect("valid PCM WAV");
-        assert_eq!(rate, tts::RATE);
-        assert!(pcm.iter().any(|sample| sample.abs() > 0.001));
     }
 
     #[test]
@@ -1095,7 +1034,7 @@ mod tests {
             .work
             .synthesize(
                 &SpeechWork {
-                    engine: crate::tts::ENGINE.into(),
+                    engine: crate::zonos::ENGINE.into(),
                     voice: None,
                     text: "This is a local voice.".into(),
                     seed: None,
@@ -1103,7 +1042,7 @@ mod tests {
                 },
                 |_| {},
             )
-            .expect("render installed Supertonic model")
+            .expect("render installed ZONOS3 model")
             .1;
         assert_eq!(&tts.bytes[..4], b"RIFF");
         assert!(tts.bytes.len() > 1024);

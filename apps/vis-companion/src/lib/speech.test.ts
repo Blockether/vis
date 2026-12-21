@@ -107,12 +107,12 @@ describe('spoken reply routing', () => {
     const speak = vi
       .fn()
       .mockResolvedValue(new Blob([new Uint8Array([1, 2])], { type: 'audio/wav' }));
-    speechOutput.apply(prefs({ ttsEngine: 'supertonic-local', gatewayVoice: 'M1' }));
+    speechOutput.apply(prefs({ ttsEngine: 'optional-local', gatewayVoice: 'M1' }));
     speechOutput.setGateway({ speak });
 
     await speechOutput.speak('Spoken by the machine.');
 
-    expect(speak).toHaveBeenCalledWith('Spoken by the machine.', 'M1', 'supertonic-local');
+    expect(speak).toHaveBeenCalledWith('Spoken by the machine.', 'M1', 'optional-local');
     expect(played).toEqual(['blob:reply']);
     expect(said).toEqual([]);
   });
@@ -120,7 +120,7 @@ describe('spoken reply routing', () => {
   it('speaks here when the machine cannot, and says why once', async () => {
     const { speechOutput } = await import('./speech');
     const notices: string[] = [];
-    speechOutput.apply(prefs({ ttsEngine: 'supertonic-local', rate: 1.2 }));
+    speechOutput.apply(prefs({ ttsEngine: 'optional-local', rate: 1.2 }));
     speechOutput.setGateway(
       { speak: () => Promise.reject(new Error('no speech engine is registered')) },
       (message) => notices.push(message),

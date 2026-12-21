@@ -1,7 +1,7 @@
-//! Spoken replies and dictation keep independent language histories.
+//! Detect transcript language and keep a hint per dictation session.
 
 use fasttext_pure_rs::FastText;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::LazyLock;
 use vis_gateway_core::ports::DictationSession;
 
 static MODEL: LazyLock<Option<FastText>> = LazyLock::new(|| {
@@ -15,7 +15,7 @@ pub(crate) fn detect(text: &str) -> Option<String> {
 }
 
 // fastText scores the decoded text, not the audio. Demand stronger evidence
-// to bias another recording than to pick a playback voice.
+// before using a prediction to bias another recording.
 pub(crate) fn confident(text: &str) -> Option<String> {
     prediction(text).and_then(|(code, score)| (score >= 0.90).then_some(code))
 }
@@ -69,28 +69,10 @@ impl DictationLanguages {
     }
 }
 
-/// One playback session. Only the read-only fastText model is shared across sessions.
-#[derive(Clone, Debug, Default)]
-pub struct LiveLanguage(Arc<Mutex<Option<String>>>);
-
-impl LiveLanguage {
-    pub fn new(hint: Option<String>) -> Self {
-        Self(Arc::new(Mutex::new(hint)))
-    }
-
-    pub(crate) fn for_sentence(&self, text: &str) -> String {
-        let detected = detect(text);
-        let mut last = self.0.lock().unwrap_or_else(|err| err.into_inner());
-        if detected.is_some() {
-            *last = detected;
-        }
-        last.as_deref().unwrap_or("na").to_owned()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
 
     #[test]
     fn dictation_uses_the_title_until_clear_speech_and_keeps_sessions_apart() {
@@ -122,25 +104,5 @@ mod tests {
         languages.observe(&session, "OK");
         assert_eq!(languages.hint(&session).as_deref(), Some("en"));
         assert_eq!(languages.hint(&other), None);
-    }
-
-    #[test]
-    fn live_language_tracks_the_reply_not_the_microphone() {
-        let language = LiveLanguage::new(Some("en".into()));
-        assert_eq!(language.for_sentence("OK."), "en");
-        assert_eq!(
-            language.for_sentence("Dzień dobry, jak mogę ci dzisiaj pomóc?"),
-            "pl"
-        );
-        assert_eq!(language.clone().for_sentence("42."), "pl");
-        assert_eq!(
-            language.for_sentence("Oggi ti racconto una storia molto interessante."),
-            "it"
-        );
-        assert_eq!(
-            language.for_sentence("Now I will tell you the same story in English."),
-            "en"
-        );
-        assert_eq!(LiveLanguage::default().for_sentence("OK."), "na");
     }
 }

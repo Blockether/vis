@@ -241,7 +241,6 @@ mod tests {
         let voice = floats(&fs::read(dir.join("voices/willow.f32")).unwrap());
         let mut model = crate::asr::Model::open(&asr).unwrap();
         let lexicon = crate::lexicon::Lexicon::default();
-        let language = crate::LiveLanguage::default();
         for (lang, text) in [
             ("en", "Please check whether SQLite works correctly."),
             (
@@ -250,7 +249,7 @@ mod tests {
             ),
         ] {
             let spoken = lexicon.spelling(text);
-            assert_eq!(language.for_sentence(&spoken), lang);
+            assert_eq!(crate::live_language::detect(&spoken).as_deref(), Some(lang));
             assert!(spoken.contains("SQLite"));
             let pcm = crate::asr::resample(tts.speak(&spoken, &voice, 7).unwrap(), RATE);
             let row = model

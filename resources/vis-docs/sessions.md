@@ -10,13 +10,13 @@ Vis saves each conversation as a session you can reopen or fork. To manage sessi
 
 ## Use hands-free voice
 
-Hands-free voice listens while answers play. With Supertonic, you can ask in Polish for an answer in Italian. Vis detects the language of each sentence locally and keeps the same voice. If the language is unclear, Vis uses the last confident match, then the microphone language hint, or neutral pronunciation if neither is available.
+Hands-free voice listens while answers play.
 
 The gateway finds speech in the microphone stream and submits a complete utterance after 1,100 milliseconds of silence. Partial transcripts never start work. Spoken follow-ups reach the running voice task at its next step. Other requests use the normal queue.
 
 ### Start a conversation
 
-Use Companion in a desktop browser with local GigaAM streaming ASR and Supertonic speech on the gateway. Each gateway supports one live voice session.
+Use Companion in a desktop browser with local GigaAM streaming ASR and ZONOS3-Mini speech on the gateway. Each gateway supports one live voice session.
 
 1. Open a session and choose **Start hands-free voice**.
 2. Allow microphone access. Speak when you see **Listening**.
@@ -51,7 +51,7 @@ Read the [model and voice terms](#model-and-voice-terms) before downloading. All
 
 ```bash
 vis-agent speech models licenses
-vis-agent speech models download --gigaam --supertonic --accept-license
+vis-agent speech models download --gigaam --zonos
 vis-agent speech models status
 ```
 
@@ -64,10 +64,8 @@ Keep attribution when redistributing modified weights or clips. Each component h
 | Component | Terms and source |
 |---|---|
 | GigaAM ASR weights | MIT. [Pinned model card](https://huggingface.co/ai-sage/GigaAM-Multilingual-v2/blob/c21483b5e185ff32f6fb2e2c801f92f4e7fbfee8/README.md) |
-| Supertonic weights | OpenRAIL-M. Vis converts them for its C engine and marks the changed files. [Supertone Supertonic 3](https://huggingface.co/Supertone/supertonic-3) |
+| ZONOS3-Mini | Apache-2.0 weights. See [Speech](speech.md) for voice terms. |
 | Code | The Vis C engine is MIT, based on tstt by SPE Labs (MIT). Weight and voice terms still apply. |
-
-Only pass `--accept-license` if you agree to [OpenRAIL-M and Attachment A](https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE). Disclose synthetic audio. Do not impersonate people without consent or give medical advice. Check rights for recordings you import.
 
 ### Read and hear the answer
 

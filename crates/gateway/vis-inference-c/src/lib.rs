@@ -86,21 +86,7 @@ unsafe extern "C" {
     fn tstt_wav_open(path: *const c_char, len: *mut c_int) -> *mut c_void;
     fn tstt_wav_read(wav: *mut c_void, start: c_int, count: c_int, out: *mut f32) -> c_int;
     fn tstt_wav_close(wav: *mut c_void);
-    fn tstt_tts(
-        model: *mut RawModel,
-        text: *const c_char,
-        lang: *const c_char,
-        voice: *const c_char,
-        steps: c_int,
-        speed: f32,
-        seed: u64,
-        pcm: *mut *mut f32,
-    ) -> c_int;
-    fn tstt_pcm_free(pcm: *mut f32);
 }
-
-/// Sample rate of [`Model::speak`] output.
-pub const TTS_RATE: u32 = 44_100;
 
 /// Engine failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -335,42 +321,12 @@ fn text(mut call: impl FnMut(*mut c_char, usize) -> c_int) -> Result<String, Err
     }
 }
 
-// Supertonic initializes its shared GEMM pool on load and reuses process-wide scratch on synthesis.
-static SUPERTONIC: Mutex<()> = Mutex::new(());
-
-/// Mono samples allocated by Supertonic. The allocation outlives the model lock.
-#[derive(Debug)]
-pub struct Samples(NonNull<[f32]>);
-
-impl std::ops::Deref for Samples {
-    type Target = [f32];
-
-    fn deref(&self) -> &[f32] {
-        // SAFETY: tstt_tts initialized this slice. Only Drop can release it.
-        unsafe { self.0.as_ref() }
-    }
-}
-
-impl PartialEq for Samples {
-    fn eq(&self, other: &Self) -> bool {
-        **self == **other
-    }
-}
-
-impl Drop for Samples {
-    fn drop(&mut self) {
-        // SAFETY: the C allocation has one owner and uses the engine's allocator.
-        unsafe { tstt_pcm_free(self.0.cast().as_ptr()) };
-    }
-}
-
 impl Model {
     /// Maps and validates a `.tstt` file.
     pub fn open(path: &Path) -> Result<Self, Error> {
         let shown = path.display().to_string();
         let c = CString::new(path.as_os_str().to_string_lossy().as_bytes())
             .map_err(|_| Error::Load(shown.clone()))?;
-        let _guard = SUPERTONIC.lock().unwrap_or_else(PoisonError::into_inner);
         // SAFETY: c is a valid NUL-terminated path.
         let raw = NonNull::new(unsafe { tstt_load(c.as_ptr()) }).ok_or(Error::Load(shown))?;
         Ok(Self(Arc::new(Shared {
@@ -483,32 +439,6 @@ impl Model {
     }
 
     /// Speaks `text` with a preset voice (`F1`..`F5`, `M1`..`M5`) in `language` (such as `pl` or `en`).
-    /// Returns mono samples at [`TTS_RATE`].
-    pub fn speak(&self, text: &str, language: &str, voice: &str) -> Result<Samples, Error> {
-        let text = cstring(text, "text")?;
-        let language = cstring(language, "language")?;
-        let voice = cstring(voice, "voice")?;
-        let _guard = SUPERTONIC.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut pcm: *mut f32 = std::ptr::null_mut();
-        // SAFETY: valid model under the lock; the strings live for the call; pcm receives a malloc'd buffer.
-        let n = self.with(|m| unsafe {
-            tstt_tts(
-                m,
-                text.as_ptr(),
-                language.as_ptr(),
-                voice.as_ptr(),
-                0,
-                0.0,
-                0,
-                &raw mut pcm,
-            )
-        });
-        let Ok(len) = usize::try_from(n) else {
-            return Err(Error::Option("text, language or voice"));
-        };
-        let data = NonNull::new(pcm).ok_or(Error::Decode)?;
-        Ok(Samples(NonNull::slice_from_raw_parts(data, len)))
-    }
 
     /// Starts a live stream that decodes `chunk_ms` (160, 320 or 640) at a time.
     pub fn stream(&self, chunk_ms: u32, threads: usize) -> Result<Stream, Error> {

@@ -7,8 +7,8 @@ import runpy
 ROOT = Path(__file__).resolve().parents[2]
 CACHE = ROOT / "target/cover-assets"
 SPEECH_PACKS = {
-    "batch": ("gigaam-multilingual-v2-q8", "supertonic-3"),
-    "live": ("gigaam-multilingual-v2-q8", "supertonic-3"),
+    "batch": ("gigaam-multilingual-v2-q8", "zonos3-mini"),
+    "live": ("gigaam-multilingual-v2-q8", "fireredvad-stream-q8", "zonos3-mini"),
 }
 
 

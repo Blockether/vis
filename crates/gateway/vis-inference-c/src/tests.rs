@@ -195,49 +195,6 @@ fn real_full_and_stream_agree_on_words() {
     );
 }
 
-/// The int8 weights against the f32 ones:
-/// `VIS_INFER_TTS_MODEL=<supertonic3.q8.tstt> VIS_INFER_TTS_MODEL_F32=<supertonic3.tstt> cargo test -p vis-inference-c tts_int8`.
-/// Int8 must not change the pace of the flow matching (the duration predictor and the flow steps read the same text).
-fn tts_model(name: &str) -> Option<Model> {
-    let path = PathBuf::from(std::env::var_os(name)?);
-    Some(Model::open(&path).unwrap())
-}
-
-fn peak(pcm: &[f32]) -> f32 {
-    pcm.iter().fold(0.0, |m, s| m.max(s.abs()))
-}
-
-#[test]
-fn tts_int8_and_f32_agree_on_length() {
-    let (Some(q8), Some(f32)) = (
-        tts_model("VIS_INFER_TTS_MODEL"),
-        tts_model("VIS_INFER_TTS_MODEL_F32"),
-    ) else {
-        return;
-    };
-    for (language, text) in [
-        ("pl", "Dzień dobry. To jest test polskiego głosu."),
-        ("en", "Good morning. This is a test of the English voice."),
-    ] {
-        let a = q8.speak(text, language, "M1").unwrap();
-        let b = f32.speak(text, language, "M1").unwrap();
-        let ratio = a.len() as f64 / b.len() as f64;
-        println!(
-            "{language}: int8 {} f32 {} samples, peak {} / {}",
-            a.len(),
-            b.len(),
-            peak(&a),
-            peak(&b)
-        );
-        assert!(
-            (ratio - 1.0).abs() < 0.02,
-            "{language}: length ratio {ratio}"
-        );
-        assert!(peak(&a) > 0.05 && peak(&b) > 0.05, "{language}: silence");
-        assert_eq!(q8.speak(text, language, "M1").unwrap(), a, "{language}");
-    }
-}
-
 #[test]
 fn a_missing_wav_is_a_load_error() {
     assert!(matches!(
@@ -591,25 +548,6 @@ fn the_loaded_image_is_the_model_file() {
         usize::try_from(std::fs::metadata(&path).unwrap().len()).unwrap()
     );
     assert!(clf.info().starts_with("bert "), "{}", clf.info());
-}
-
-#[test]
-fn speaks_polish_with_a_preset_voice() {
-    let Ok(path) = std::env::var("VIS_INFER_TTS_MODEL") else {
-        return;
-    };
-    let model = Model::open(std::path::Path::new(&path)).unwrap();
-    let pcm = model
-        .speak("Dzień dobry, to jest test.", "pl", "M1")
-        .unwrap();
-    let seconds = pcm.len() as f32 / TTS_RATE as f32;
-    assert!((1.0..6.0).contains(&seconds), "{seconds} s");
-    assert!(pcm.iter().all(|s| s.is_finite()));
-    assert!(pcm.iter().any(|s| s.abs() > 0.05), "silent output");
-    assert_eq!(
-        model.speak("x", "pl", "Q9"),
-        Err(Error::Option("text, language or voice"))
-    );
 }
 
 /// A tiny `.vvad` image (one FSMN layer, H = P = 16, two taps) with fixed f32 weights.

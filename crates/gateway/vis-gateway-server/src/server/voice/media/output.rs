@@ -8,7 +8,7 @@ use vis_gateway_core::{
     ports::{LiveUpdate, LiveUpdates},
     voice_pcm,
 };
-use vis_inference::{LiveLanguage, NativeInference};
+use vis_inference::NativeInference;
 
 const CREDIT: u32 = 24_000;
 const MAX_SEGMENTS: usize = 8;
@@ -32,7 +32,6 @@ impl Segment {
 
 #[derive(Default)]
 pub(super) struct Output {
-    language: LiveLanguage,
     epoch: u32,
     next_id: u32,
     pub(super) muted: bool,
@@ -58,13 +57,6 @@ pub(crate) fn speech_text(text: &str) -> bool {
 }
 
 impl Output {
-    pub(super) fn new(hint: Option<String>) -> Self {
-        Self {
-            language: LiveLanguage::new(hint),
-            ..Self::default()
-        }
-    }
-
     pub(super) fn epoch(&self) -> u32 {
         self.epoch
     }
@@ -181,7 +173,6 @@ impl Output {
                 .start_live_speech(
                     segment.text.clone(),
                     lease.voice.clone(),
-                    self.language.clone(),
                     lease.tts_engine.clone(),
                 )
                 .map_err(|_| ENGINE_FAILED)?;

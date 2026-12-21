@@ -426,7 +426,7 @@ mod tests {
             origin: Some("https://example.test".into()),
             readiness: LiveReadiness {
                 asr: true,
-                tts: Some("supertonic-local"),
+                tts: Some("zonos3-local"),
                 detector: true,
                 ..LiveReadiness::default()
             },

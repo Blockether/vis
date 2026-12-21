@@ -394,7 +394,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert!(
             rows.iter()
-                .any(|m| m.message == "Supertonic speech voice: ready in gateway"),
+                .any(|m| m.message == "ZONOS3-Mini speech voice: ready in gateway"),
             "{:?}",
             rows.iter().map(|m| &m.message).collect::<Vec<_>>()
         );

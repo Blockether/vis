@@ -5,7 +5,6 @@
  *   tstt -m model.tstt -l list.tsv                    TSV rows "id<TAB>wav_path[<TAB>...]" -> "id<TAB>hyp" on stdout
  *   tstt -m model.tstt --dump DIR file.wav            also write intermediate activations
  *   tstt -m model.tstt --stream 640 file.wav          live transcription in 640 ms packets (GigaAM; 160, 320, 640)
- *   tstt -m voice.tstt --tts TEXT --voice M1 --lang pl --out out.wav    speech synthesis (Supertonic files)
  * Load options (for A/B measurements; defaults are the fastest measured configuration):
  *   --q4-grouped   keep int4 weights on the grouped kernel      --attn-f32   fp32 attention products
  *   --baseline     no optional CPU features (no dotprod/AVX2)   --dequant    int8/int4 -> fp32 at load
@@ -99,53 +98,6 @@ static void wr32(FILE *f, uint32_t v) {
     fputc((int)((v >> 24) & 255), f);
 }
 
-/* 16-bit mono WAV at tstt_tts_rate(). */
-static int write_wav(const char *path, const float *pcm, int n) {
-    FILE *f = fopen(path, "wb");
-    if (!f) {
-        perror(path);
-        return -1;
-    }
-    const uint32_t sr = (uint32_t)tstt_tts_rate(), bytes = (uint32_t)n * 2;
-    fwrite("RIFF", 1, 4, f);
-    wr32(f, 36 + bytes);
-    fwrite("WAVEfmt ", 1, 8, f);
-    wr32(f, 16); /* PCM, mono, 16 bit */
-    wr16(f, 1);
-    wr16(f, 1);
-    wr32(f, sr);
-    wr32(f, sr * 2);
-    wr16(f, 2);
-    wr16(f, 16);
-    fwrite("data", 1, 4, f);
-    wr32(f, bytes);
-    for (int i = 0; i < n; i++) {
-        const float v = pcm[i] * 32767.0f;
-        const int16_t s = (int16_t)(v < -32768.0f ? -32768 : v > 32767.0f ? 32767 : (int)(v < 0 ? v - 0.5f : v + 0.5f));
-        fputc(s & 255, f);
-        fputc((s >> 8) & 255, f);
-    }
-    return fclose(f) == 0 ? 0 : -1;
-}
-
-/* Speech synthesis: the samples go to `out` (or nowhere), timing into the totals the summary line prints. */
-static int run_tts(tstt_model *m, const char *text, const char *lang, const char *voice, int steps, float speed,
-                   unsigned long long seed, const char *out) {
-    float *pcm = NULL;
-    const double t0 = now();
-    const int n = tstt_tts(m, text, lang, voice, steps, speed, seed, &pcm);
-    total_compute += now() - t0;
-    if (n < 0 || !pcm) {
-        tstt_pcm_free(pcm);
-        fprintf(stderr, "tstt: synthesis failed (not a Supertonic model, unknown voice, or out of memory)\n");
-        return 1;
-    }
-    total_audio += (double)n / (double)tstt_tts_rate();
-    int rc = 0;
-    if (out && write_wav(out, pcm, n) != 0) rc = 1;
-    tstt_pcm_free(pcm);
-    return rc;
-}
 
 static int run(tstt_model *m, const char *id, const char *path) {
     float *a = NULL;
@@ -167,11 +119,8 @@ static int run(tstt_model *m, const char *id, const char *path) {
 }
 
 int main(int argc, char **argv) {
-    const char *model = NULL, *list = NULL, *dumpdir = NULL, *lang = NULL, *mode = NULL, *tts = NULL, *out = NULL;
-    const char *voice = "M1";
-    int first = argc, flags = 0, threads = 1, steps = 0;
-    float speed = 0.0f;
-    unsigned long long seed = 0;
+    const char *model = NULL, *list = NULL, *dumpdir = NULL, *lang = NULL, *mode = NULL;
+    int first = argc, flags = 0, threads = 1;
     if (argc > 1 && !strcmp(argv[1], "serve")) return tstt_serve_main(argc - 1, argv + 1, argv[0]);
     if (argc > 1 && (!strcmp(argv[1], "--version") || !strcmp(argv[1], "version"))) { printf("tstt %s\n", TSTT_VERSION); return 0; }
     for (int i = 1; i < argc; i++) {
@@ -195,22 +144,15 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--clean")) mode = "clean";
         else if (!strcmp(argv[i], "--verbatim")) mode = "verbatim";
         else if (!strcmp(argv[i], "--stream") && i + 1 < argc) stream_ms = atoi(argv[++i]);
-        else if (!strcmp(argv[i], "--tts") && i + 1 < argc) tts = argv[++i];
-        else if (!strcmp(argv[i], "--voice") && i + 1 < argc) voice = argv[++i];
-        else if (!strcmp(argv[i], "--steps") && i + 1 < argc) steps = atoi(argv[++i]);
-        else if (!strcmp(argv[i], "--speed") && i + 1 < argc) speed = (float)atof(argv[++i]);
-        else if (!strcmp(argv[i], "--seed") && i + 1 < argc) seed = strtoull(argv[++i], NULL, 10);
-        else if (!strcmp(argv[i], "--out") && i + 1 < argc) out = argv[++i];
         else if (!strcmp(argv[i], "-t") && i + 1 < argc) threads = atoi(argv[++i]);
         else { first = i; break; }
     }
-    if (!model || (!tts && !list && first >= argc)) {
+    if (!model || (!list && first >= argc)) {
         fprintf(stderr, "usage: %s -m model.tstt [--dump DIR] [--chunk] [--chunk-s SEC] [--lang CODE] [--verbatim|--clean]\n"
                         "       [--q4-grouped] [--attn-f32] [--baseline] [--dequant] [--no-vnni] [--ctc] [--no-fp16]\n"
                         "       [--no-pos-cache] [--fast-lstm] [--no-file-rowsums] [--no-style-guard] [-t threads] (-l list.tsv | file.wav ...)\n"
-                        "       %s -m voice.tstt --tts TEXT [--voice M1] [--lang pl] [--steps 5] [--speed 1.05] [--seed N] [--out FILE]\n"
                         "       %s serve [--port N] [--model FILE] ...   local app for the web app (--help for options)\n",
-                argv[0], argv[0], argv[0]);
+                argv[0], argv[0]);
         return 2;
     }
     double t0 = now();
@@ -218,13 +160,11 @@ int main(int argc, char **argv) {
     if (!m) return 1;
     double tload = now() - t0;
     if (dumpdir) tstt_set_dump_dir(m, dumpdir);
-    if (lang && !tts && tstt_set_language(m, lang) != 0) /* --lang is the decoded language, or the spoken one */ { fprintf(stderr, "tstt: unsupported language '%s'\n", lang); tstt_free(m); return 1; }
+    if (lang && tstt_set_language(m, lang) != 0) { fprintf(stderr, "tstt: unsupported language '%s'\n", lang); tstt_free(m); return 1; }
     if (mode && tstt_set_mode(m, mode) != 0) { fprintf(stderr, "tstt: unsupported mode '%s'\n", mode); tstt_free(m); return 1; }
     if (threads > 1) threads = tstt_set_threads(m, threads);
     int err = 0;
-    if (tts) {
-        err = run_tts(m, tts, lang ? lang : "en", voice, steps, speed, seed, out);
-    } else if (list) {
+    if (list) {
         FILE *f = fopen(list, "r");
         if (!f) { perror(list); return 1; }
         char line[4096];

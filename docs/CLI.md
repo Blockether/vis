@@ -123,7 +123,7 @@ Vis runs speech and decision models locally. Install pinned weights before using
 
 | Task | Example |
 | --- | --- |
-| Gateway speech models | `vis speech models download --gigaam` or `vis speech models download --supertonic --accept-license` after reviewing the [license](https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE) |
+| Gateway speech models | `vis speech models download --gigaam --zonos` |
 | Gateway batch speech | `vis speech say "Hello" --out hello.wav` or `vis speech transcribe hello.wav` |
 | Cloned voices (ZONOS3-Mini) | `vis speech import clip.wav --name Example` or `vis speech forget example` |
 | Default decision model (Q8_0) | `vis decisions models download`, then `vis decisions models status` |
@@ -153,7 +153,7 @@ select an installed model. To use D3 Edge for images, first run
 D3 Edge does not accept WAV. With `--gateway`, Vis reads files from this machine and
 sends their contents to that gateway.
 
-`--voice` selects a Supertonic preset (`M1`-`M5`, `F1`-`F5`). The Vis C engine runs GigaAM ASR and Supertonic speech. See [model and live media support](subsystems/inference.md#live-media).
+`--voice` selects a voice from `vis speech voices`.
 
 ## Native host limits
 

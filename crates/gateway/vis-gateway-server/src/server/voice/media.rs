@@ -947,7 +947,7 @@ pub(super) async fn run(
         gateway,
         store,
         input: Input::new(inputs, &lease.limits),
-        output: Output::new(lease.language.clone()),
+        output: Output::default(),
         turns: BTreeMap::new(),
         views: BTreeMap::new(),
         record: Record::open(

@@ -383,21 +383,13 @@ pub(super) const SPECS: &[Spec] = &[
     Spec {
         path: &["speech", "models", "download"],
         doc: "Prepare gateway speech models.",
-        usage: Some("vis-agent speech models download [--gigaam|--supertonic|--zonos|--all]"),
+        usage: Some("vis-agent speech models download [--gigaam|--zonos|--all]"),
         raw: false,
         runnable: true,
         args: &[
             Arg {
                 name: "gigaam",
                 doc: "Prepare GigaAM ASR (823 MB).",
-                kind: Kind::Bool,
-                flag: true,
-                required: false,
-                variadic: false,
-            },
-            Arg {
-                name: "supertonic",
-                doc: "Prepare Supertonic speech (137 MB).",
                 kind: Kind::Bool,
                 flag: true,
                 required: false,
@@ -413,7 +405,7 @@ pub(super) const SPECS: &[Spec] = &[
             },
             Arg {
                 name: "accept-license",
-                doc: "Accept the terms of a model that needs them, such as Supertonic OpenRAIL-M.",
+                doc: "Accept the terms of a model that needs them.",
                 kind: Kind::Bool,
                 flag: true,
                 required: false,
@@ -516,9 +508,7 @@ pub(super) const SPECS: &[Spec] = &[
     Spec {
         path: &["speech", "say"],
         doc: "Synthesize a line in the gateway.",
-        usage: Some(
-            "vis-agent speech say <text> [--voice ID] [--supertonic|--zonos] [--out FILE.wav]",
-        ),
+        usage: Some("vis-agent speech say <text> [--voice ID] [--zonos] [--out FILE.wav]"),
         raw: false,
         runnable: true,
         args: &[
@@ -534,14 +524,6 @@ pub(super) const SPECS: &[Spec] = &[
                 name: "voice",
                 doc: "Voice id.",
                 kind: Kind::Text,
-                flag: true,
-                required: false,
-                variadic: false,
-            },
-            Arg {
-                name: "supertonic",
-                doc: "Use Supertonic.",
-                kind: Kind::Bool,
                 flag: true,
                 required: false,
                 variadic: false,

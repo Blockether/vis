@@ -60,7 +60,7 @@ function machine(
     options.hasTts === false
       ? []
       : [
-          { id: 'supertonic-local', label: 'Supertonic (local)', voices: [] },
+          { id: 'optional-local', label: 'Optional (local)', voices: [] },
           { id: 'zonos3-local', label: 'ZONOS3-Mini (local)', voices: [] },
         ];
   return {
@@ -85,13 +85,13 @@ function machine(
       speechModel: vi.fn(reply('tts', speak)),
       speechVoices: vi.fn(({ engine }: { engine?: string | null } = {}) =>
         Promise.resolve({
-          engine: { id: engine ?? 'supertonic-local', label: 'Supertonic (local)' },
+          engine: { id: engine ?? 'optional-local', label: 'Optional (local)' },
           voices: [
             {
               id: 'amy',
               label: 'Amy',
               language: 'en-US',
-              model: { status: 'ready', engine: engine ?? 'supertonic-local' },
+              model: { status: 'ready', engine: engine ?? 'optional-local' },
             },
           ],
         }),
@@ -211,16 +211,16 @@ describe('the speech-engines band', () => {
     const device = choice(/This device/)!;
     const zonos = choice(/ZONOS3-Mini \(gateway\)/)!;
     expect(device.getAttribute('aria-pressed')).toBe('true');
-    expect(choice(/Supertonic \(gateway\)/)).toBeVisible();
+    expect(choice(/Optional \(gateway\)/)).toBeVisible();
     const deviceEngine = device.closest('[data-speech-engine="device"]') as HTMLElement;
-    expect(screen.queryByRole('button', { name: /Supertonic \(local\)/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Optional \(local\)/ })).toBeNull();
 
     fireEvent.click(within(engines).getByRole('button', { name: 'Settings for This device' }));
     const deviceVoices = within(deviceEngine).getByRole('group', { name: 'Voices' });
     expect(within(deviceVoices).getByRole('button', { name: /^Samantha/ })).toBeVisible();
     expect(within(deviceVoices).getByRole('button', { name: /^Ava/ })).toBeVisible();
     expect(within(deviceVoices).getByRole('button', { name: /^Tom/ })).toBeVisible();
-    expect(within(deviceVoices).queryByRole('button', { name: /Supertonic/ })).toBeNull();
+    expect(within(deviceVoices).queryByRole('button', { name: /Optional/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /Alex/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /Zoe/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /Daniel/ })).toBeNull();
@@ -302,18 +302,18 @@ describe('the speech-engines band', () => {
       expect.objectContaining({ engine: 'zonos3-local' }),
     );
   });
-  // Supertonic is OpenRAIL-M: the engine's own download needs the terms accepted up
+  // Optional is OpenRAIL-M: the engine's own download needs the terms accepted up
   // front, not a failure after it already started.
   it("asks for an opt-in engine's terms before it downloads the model", async () => {
     const { client } = machine(ready('gigaam-local'), {
       status: 'absent',
-      engine: 'supertonic-local',
+      engine: 'optional-local',
       licenses: [
         {
-          asset: 'supertonic-3',
+          asset: 'optional-3',
           license: 'OpenRAIL-M',
           notice: 'Preset voices only. No impersonation without consent.',
-          source_url: 'https://example.com/supertonic',
+          source_url: 'https://example.com/optional',
         },
       ],
     });
@@ -321,13 +321,13 @@ describe('the speech-engines band', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: /Text to speech/ }));
     fireEvent.click(
-      await screen.findByRole('button', { name: 'Settings for Supertonic (gateway)' }),
+      await screen.findByRole('button', { name: 'Settings for Optional (gateway)' }),
     );
-    const engine = choice(/Supertonic \(gateway\)/)!.closest(
-      '[data-speech-engine="supertonic-local"]',
+    const engine = choice(/Optional \(gateway\)/)!.closest(
+      '[data-speech-engine="optional-local"]',
     ) as HTMLElement;
     fireEvent.click(
-      await within(engine).findByRole('button', { name: 'Download Supertonic model' }),
+      await within(engine).findByRole('button', { name: 'Download Optional model' }),
     );
 
     expect(
@@ -342,7 +342,7 @@ describe('the speech-engines band', () => {
     await waitFor(() =>
       expect(client.speechModel).toHaveBeenCalledWith({
         start: true,
-        engine: 'supertonic-local',
+        engine: 'optional-local',
         isLicenseAccepted: true,
       }),
     );

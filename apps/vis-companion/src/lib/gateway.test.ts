@@ -2340,7 +2340,7 @@ describe('GatewayClient speech engines', () => {
     const client = new mod.GatewayClient(conn);
 
     expect((await client.voiceModel({ engine: 'gigaam-local' })).status).toBe('ready');
-    await client.speechModel({ start: true, engine: 'supertonic-local' });
+    await client.speechModel({ start: true, engine: 'zonos3-local' });
 
     const calls = fetchMock.mock.calls.map((call: unknown[]) => {
       const init = call[1] as RequestInit | undefined;
@@ -2348,7 +2348,7 @@ describe('GatewayClient speech engines', () => {
     });
     expect(calls).toEqual([
       'GET http://gateway.example.com:7890/v1/voice/model?engine=gigaam-local',
-      'POST http://gateway.example.com:7890/v1/speech/model?engine=supertonic-local',
+      'POST http://gateway.example.com:7890/v1/speech/model?engine=zonos3-local',
     ]);
     expect(calls.some((call: string) => call.includes('/sessions/'))).toBe(false);
   });

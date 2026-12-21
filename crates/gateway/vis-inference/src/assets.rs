@@ -57,7 +57,6 @@ impl Assets {
             crate::asr::ENGINE => {
                 vec![self.entry(crate::asr::ASSET), self.entry(crate::vad::ASSET)]
             }
-            crate::tts::ENGINE => vec![self.entry(crate::tts::ASSET)],
             _ => return Err("The model engine is not available".into()),
         };
         Ok(assets)

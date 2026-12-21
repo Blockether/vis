@@ -104,9 +104,6 @@ struct tstt_model {
 #ifdef TSTT_GIGAAM
     struct giga_model *giga;
 #endif
-#ifdef TSTT_SUPERTONIC
-    struct st_model *st;
-#endif
 #ifndef TSTT_NO_STDIO
     char dump_dir[512];
     char info[384];
@@ -475,10 +472,6 @@ static int cohere_find_lang(const struct cohere_model *c, const char *lang);
 struct giga_model;
 static int giga_load(tstt_model *m, int flags);
 #endif
-#ifdef TSTT_SUPERTONIC
-struct st_model;
-static int st_load(tstt_model *m, int flags);
-#endif
 #ifdef TSTT_GIGAAM
 static int giga_find_lang(const struct giga_model *g, const char *lang);
 static size_t giga_arena_bytes(const tstt_model *m, int n_samples, int threads);
@@ -498,9 +491,6 @@ static tstt_model *init(tstt_model *m, int flags) {
 #endif
 #ifdef TSTT_GIGAAM
         && hdr[0] != 4
-#endif
-#ifdef TSTT_SUPERTONIC
-        && hdr[0] != 5
 #endif
     ) { LOG_ERR("tstt: unsupported version %u\n", hdr[0]); tstt_free(m); return NULL; }
     if (hdr[1] < 1 || hdr[1] > (m->size - HDR_SIZE) / sizeof(tdir_t)) { LOG_ERR("tstt: bad tensor count %u\n", hdr[1]); tstt_free(m); return NULL; }
@@ -529,16 +519,6 @@ static tstt_model *init(tstt_model *m, int flags) {
     }
 #else
     if (hdr[0] == 4) { LOG_ERR("tstt: GigaAM support not compiled in\n"); tstt_free(m); return NULL; }
-#endif
-#ifdef TSTT_SUPERTONIC
-    if (hdr[0] == 5) {
-        m->dir = (const tdir_t *)(b + HDR_SIZE);
-        for (int i = 0; i < m->n_tensors && !m->err; i++) check_entry(m, &m->dir[i]);
-        if (m->err || st_load(m, flags) != 0 || m->err) { tstt_free(m); return NULL; }
-        return m;
-    }
-#else
-    if (hdr[0] == 5) { LOG_ERR("tstt: Supertonic support not compiled in\n"); tstt_free(m); return NULL; }
 #endif
     m->n_layers = (int)hp[0]; m->d = (int)hp[1]; m->H = (int)hp[2]; m->dff = (int)hp[3]; m->ksz = (int)hp[4];
     m->n_vocab = (int)hp[9];
@@ -1403,9 +1383,6 @@ static void *carve(uint8_t **p, size_t bytes) {
 #ifdef TSTT_GIGAAM
 #include "gigaam.inc"
 #endif
-#ifdef TSTT_SUPERTONIC
-#include "supertonic.inc"
-#endif
 #ifndef TSTT_GIGAAM
 tstt_stream *tstt_stream_new(const tstt_model *m, int chunk_ms, int threads) { (void)m; (void)chunk_ms; (void)threads; return NULL; }
 int tstt_stream_decode(tstt_stream *s, const float *pcm, int n, int final, tstt_output output) {
@@ -1913,21 +1890,3 @@ int tstt_transcribe_chunked(tstt_model *m, const float *audio, int n_samples, fl
     if (out_cap) out[pos < out_cap ? pos : out_cap - 1] = 0;
     return err ? -1 : (int)pos;
 }
-
-/* Text to speech (Supertonic files). Returns the sample count at tstt_tts_rate() and a buffer in *pcm that the caller
- * releases with tstt_pcm_free, or -1. */
-int tstt_tts(tstt_model *m, const char *text, const char *lang, const char *voice, int steps, float speed,
-             unsigned long long seed, float **pcm) {
-    if (pcm) *pcm = NULL;
-#ifdef TSTT_SUPERTONIC
-    if (!m || !m->st || !text || !lang || !voice || !pcm || strlen(voice) > 16) return -1;
-    return st_synthesize(m, text, lang, voice, steps, speed, (uint64_t)seed, pcm);
-#else
-    (void)m; (void)text; (void)lang; (void)voice; (void)steps; (void)speed; (void)seed;
-    return -1;
-#endif
-}
-
-int tstt_tts_rate(void) { return 44100; }
-
-void tstt_pcm_free(float *pcm) { free(pcm); }

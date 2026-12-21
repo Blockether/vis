@@ -251,16 +251,14 @@ impl LiveReadiness {
         let reason = match (asr, speaks) {
             (true, true) => None,
             (false, true) => Some("Install GigaAM with FireRedVAD for live speech recognition."),
-            (true, false) => Some("Install Supertonic or ZONOS3-Mini for live speech output."),
-            (false, false) => {
-                Some("Install GigaAM with FireRedVAD and either Supertonic or ZONOS3-Mini.")
-            }
+            (true, false) => Some("Install ZONOS3-Mini for live speech output."),
+            (false, false) => Some("Install GigaAM with FireRedVAD and ZONOS3-Mini."),
         };
         let mut engines = json!({"available": available,
             "asr": {"available": asr, "engine": "gigaam-local", "sample_rate": rate,
                 "max_samples": max_samples, "concurrency": 1, "providers": self.asr_providers,
                 "languages": ASR_LANGUAGES, "abort_bound_ms": null},
-            "tts": {"available": speaks, "engine": tts.unwrap_or("supertonic-local"), "sample_rate": rate,
+            "tts": {"available": speaks, "engine": tts.unwrap_or("zonos3-local"), "sample_rate": rate,
                 "providers": self.tts_providers,
                 "max_characters": 600, "concurrency": 1, "abort_bound_ms": null}});
         if let Some(reason) = reason {

@@ -34,9 +34,7 @@ fn base() -> cc::Build {
     ) {
         build.define("TSTT_NO_TDT", None);
     } else {
-        build
-            .define("TSTT_COHERE", None)
-            .define("TSTT_SUPERTONIC", None);
+        build.define("TSTT_COHERE", None);
     }
     if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         // The engine uses GCC atomic builtins; MSVC cl lacks them.

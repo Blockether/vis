@@ -140,14 +140,13 @@ fn license_hint(accepted: bool, row: &Value) -> &'static str {
 fn models(endpoint: &Endpoint, args: &Arguments, prepare: bool) -> io::Result<Output> {
     let options = [
         ("gigaam", "voice", "gigaam-local"),
-        ("supertonic", "speech", "supertonic-local"),
         ("zonos", "speech", "zonos3-local"),
     ];
     let explicit = prepare && options.iter().any(|(flag, _, _)| args.flag(flag));
     use std::fmt::Write;
     let mut out = String::new();
-    for (index, (flag, area, engine)) in options.iter().enumerate() {
-        if !(prepare && args.flag(flag) || ((!explicit || args.flag("all")) && index < 2)) {
+    for (flag, area, engine) in &options {
+        if explicit && !args.flag("all") && !args.flag(flag) {
             continue;
         }
         let accepted = prepare && args.flag("accept-license");
@@ -167,7 +166,6 @@ fn models(endpoint: &Endpoint, args: &Arguments, prepare: bool) -> io::Result<Ou
             }
             let label = match *flag {
                 "gigaam" => "GigaAM ASR model",
-                "supertonic" => "Supertonic speech voice",
                 _ => "ZONOS3-Mini voice cloning model",
             };
             let _ = writeln!(out, "{label}...\n  ready");
@@ -205,10 +203,8 @@ pub(super) fn execute(endpoint: &Endpoint, path: &[&str], args: &Arguments) -> i
         ["speech", "voices"] => {
             use std::fmt::Write;
             let mut out = String::new();
-            for (family, id) in [
-                ("supertonic", "supertonic-local"),
-                ("zonos", "zonos3-local"),
-            ] {
+            {
+                let (family, id) = ("zonos", "zonos3-local");
                 let row = endpoint.request(
                     Method::GET,
                     &format!("/v1/speech/voices?engine={id}"),
@@ -285,11 +281,7 @@ pub(super) fn execute(endpoint: &Endpoint, path: &[&str], args: &Arguments) -> i
             )))
         }
         ["speech", "say"] => {
-            let engine = if args.flag("zonos") {
-                "zonos3-local"
-            } else {
-                "supertonic-local"
-            };
+            let engine = "zonos3-local";
             let body = json!({"text":args.value("text"), "voice":args.value("voice")});
             let (media, response) = request(
                 endpoint,
@@ -349,23 +341,23 @@ mod tests {
         assert_eq!(
             model_path(
                 "speech",
-                "supertonic-local",
+                "zonos3-local",
                 Some("ryan&is_license_accepted=true"),
                 false
             ),
-            "/v1/speech/model?engine=supertonic-local&voice_id=ryan%26is_license_accepted%3Dtrue"
+            "/v1/speech/model?engine=zonos3-local&voice_id=ryan%26is_license_accepted%3Dtrue"
         );
     }
 
     #[test]
     fn only_the_accept_flag_accepts_the_terms() {
         assert_eq!(
-            model_path("speech", "supertonic-local", None, false),
-            "/v1/speech/model?engine=supertonic-local"
+            model_path("speech", "zonos3-local", None, false),
+            "/v1/speech/model?engine=zonos3-local"
         );
         assert_eq!(
-            model_path("speech", "supertonic-local", None, true),
-            "/v1/speech/model?engine=supertonic-local&is_license_accepted=true"
+            model_path("speech", "zonos3-local", None, true),
+            "/v1/speech/model?engine=zonos3-local&is_license_accepted=true"
         );
     }
 }

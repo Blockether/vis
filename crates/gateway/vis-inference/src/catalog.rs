@@ -65,26 +65,22 @@ mod tests {
     #[test]
     fn speech_packs_pin_q8_and_all_zonos_presets() {
         let rows = speech();
-        for (engine, name) in [
-            ("supertonic", "supertonic3.q8.tstt"),
-            ("zonos3", "zonos3-zac-keep2-q8.gguf"),
-        ] {
-            let pack = rows.iter().find(|row| row["engine"] == engine).unwrap();
-            assert!(pack["install-dir"].as_str().unwrap().ends_with("-q8"));
-            let files = pack["sources"][0]["files"].as_array().unwrap();
-            assert_eq!(
-                files
-                    .iter()
-                    .filter(|file| file["url"].as_str().unwrap().ends_with(name))
-                    .count(),
-                1
-            );
-        }
         let pack = rows
             .iter()
             .find(|row| row["id"] == crate::zonos::ASSET)
             .unwrap();
         let files = pack["sources"][0]["files"].as_array().unwrap();
+        assert!(pack["install-dir"].as_str().unwrap().ends_with("-q8"));
+        assert_eq!(
+            files
+                .iter()
+                .filter(|file| file["url"]
+                    .as_str()
+                    .unwrap()
+                    .ends_with("zonos3-zac-keep2-q8.gguf"))
+                .count(),
+            1
+        );
         assert_eq!(files.len(), 31);
         let voices = pack["voices"].as_array().unwrap();
         assert_eq!(voices.len(), 27);

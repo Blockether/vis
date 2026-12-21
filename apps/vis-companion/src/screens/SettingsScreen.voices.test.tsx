@@ -9,7 +9,7 @@ import type { SpeechPrefs, SpeechVoices } from '../lib/types';
 
 const prefs: SpeechPrefs = {
   asrEngine: null,
-  ttsEngine: 'supertonic-local',
+  ttsEngine: 'optional-local',
   deviceVoice: null,
   gatewayVoice: null,
   rate: 1,
@@ -26,7 +26,7 @@ describe('licence-gated gateway voices', () => {
   // worded Download action on the right. Download is the row's one leading action until ready.
   it('puts an icon-only download action before an unavailable voice', async () => {
     const catalogue: SpeechVoices = {
-      engine: { id: 'supertonic-local', label: 'Supertonic (local)' },
+      engine: { id: 'optional-local', label: 'Optional (local)' },
       voices: [
         {
           id: 'test-voice',
@@ -36,7 +36,7 @@ describe('licence-gated gateway voices', () => {
           license: 'CC-BY-NC-SA-4.0',
           notice: 'Non-commercial use only, with attribution.',
           source_url: 'https://example.com/test-voice',
-          model: { status: 'absent', engine: 'supertonic-local' },
+          model: { status: 'absent', engine: 'optional-local' },
         },
       ],
     };
@@ -44,7 +44,7 @@ describe('licence-gated gateway voices', () => {
       speechVoices: vi.fn().mockResolvedValue(catalogue),
       speechModel: vi.fn().mockResolvedValue({
         status: 'downloading',
-        engine: 'supertonic-local',
+        engine: 'optional-local',
         progress: 0,
       }),
     } as unknown as GatewayClient;
@@ -69,7 +69,7 @@ describe('licence-gated gateway voices', () => {
     await waitFor(() =>
       expect(client.speechModel).toHaveBeenCalledWith({
         start: true,
-        engine: 'supertonic-local',
+        engine: 'optional-local',
         voice: 'test-voice',
         isLicenseAccepted: true,
       }),
@@ -79,27 +79,27 @@ describe('licence-gated gateway voices', () => {
 
 describe('hearing a voice before choosing it', () => {
   const catalogue: SpeechVoices = {
-    engine: { id: 'supertonic-local', label: 'Supertonic (local)' },
+    engine: { id: 'optional-local', label: 'Optional (local)' },
     voices: [
       {
         id: 'M1',
         label: 'Male 1',
         language: 'en-US',
         is_sample_ready: true,
-        model: { status: 'ready', engine: 'supertonic-local' },
+        model: { status: 'ready', engine: 'optional-local' },
       },
       {
         id: 'F1',
         label: 'Female 1',
         language: 'en-GB',
         is_sample_preparable: true,
-        model: { status: 'ready', engine: 'supertonic-local' },
+        model: { status: 'ready', engine: 'optional-local' },
       },
       {
         id: 'mystery',
         label: 'Mystery (en-US)',
         language: 'en-US',
-        model: { status: 'ready', engine: 'supertonic-local' },
+        model: { status: 'ready', engine: 'optional-local' },
       },
     ],
   };
@@ -219,7 +219,7 @@ describe('hearing a voice before choosing it', () => {
     await waitFor(() => expect(played).toHaveBeenCalledWith(sample));
     expect(client.speechVoiceSample).toHaveBeenCalledWith(
       'F1',
-      expect.objectContaining({ engine: 'supertonic-local' }),
+      expect.objectContaining({ engine: 'optional-local' }),
     );
   });
 });
@@ -229,7 +229,7 @@ describe('imported voice actions', () => {
   it('reveals an icon and Forget action in the voice drawer and confirms deletion', async () => {
     const voice = { id: 'my-voice', label: 'My voice', is_imported: true };
     const catalogue: SpeechVoices = {
-      engine: { id: 'supertonic-local', label: 'Supertonic 3' },
+      engine: { id: 'optional-local', label: 'Optional 3' },
       voices: [voice],
     };
     const client = {
@@ -254,7 +254,7 @@ describe('imported voice actions', () => {
     fireEvent.click(within(confirmation).getByRole('button', { name: 'Forget' }));
     await waitFor(() =>
       expect(client.forgetSpeechVoice).toHaveBeenCalledWith('my-voice', {
-        engine: 'supertonic-local',
+        engine: 'optional-local',
       }),
     );
     await waitFor(() => expect(screen.queryByRole('button', { name: /^My voice/ })).toBeNull());

@@ -54,14 +54,11 @@ it.each(['pl-PL', 'en', 'zh-Hant-TW', ''])('detects speech independently of the 
   expect(JSON.parse(String(fetch.mock.calls[0][1].body)).language).toBe('auto');
 });
 
-it.each([
-  ['supertonic-local', 'my-recording'],
-  ['zonos3-local', undefined],
-])('sends the saved voice only for Supertonic: %s', async (engine, expected) => {
-  await setSpeechTtsEngine(engine!);
+it('omits a saved preset for voice cloning', async () => {
+  await setSpeechTtsEngine('zonos3-local');
   await setSpeechGatewayVoice('my-recording');
   const fetcher = vi.fn(async (_url: string, init: RequestInit) => {
-    expect(JSON.parse(String(init.body)).voice_id).toBe(expected);
+    expect(JSON.parse(String(init.body)).voice_id).toBeUndefined();
     return new Response('{}', { headers: { 'Content-Type': 'application/json' } });
   });
   vi.stubGlobal('fetch', fetcher);

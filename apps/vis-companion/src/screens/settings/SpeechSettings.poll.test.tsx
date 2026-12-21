@@ -32,16 +32,16 @@ it('polls only the engine that is downloading and stops when it is ready', async
   }
 });
 
-it('links the actual Supertonic licence once before and during acceptance', async () => {
-  const licenceUrl = 'https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE';
-  const caps = { features: { speech: { selected: 'supertonic', engines: [{ id: 'supertonic', label: 'Supertonic' }] } } };
+it('links the actual Optional licence once before and during acceptance', async () => {
+  const licenceUrl = 'https://huggingface.co/Supertone/optional-3/blob/main/LICENSE';
+  const caps = { features: { speech: { selected: 'optional', engines: [{ id: 'optional', label: 'Optional' }] } } };
   const speechModel = vi.fn(async () => ({
     status: 'absent',
     licenses: [{
-      asset: 'supertonic-3',
+      asset: 'optional-3',
       license: 'OpenRAIL-M',
       notice: `You agree to the full licence including Attachment A. ${licenceUrl} Preset voices only.`,
-      source_url: 'https://huggingface.co/Supertone/supertonic-3/tree/3cadd1e',
+      source_url: 'https://huggingface.co/Supertone/optional-3/tree/3cadd1e',
     }],
   }));
   const client = {
@@ -51,9 +51,9 @@ it('links the actual Supertonic licence once before and during acceptance', asyn
   const view = render(<SpeechEnginesPanel client={client} prefs={DEFAULT_SPEECH_PREFS} onChange={async () => DEFAULT_SPEECH_PREFS} />);
   try {
     fireEvent.click(screen.getByRole('button', { name: /^Text to speech/ }));
-    fireEvent.click(screen.getByRole('button', { name: /^Settings for Supertonic/ }));
-    const engine = within(view.container.querySelector('[data-speech-engine="supertonic"]') as HTMLElement);
-    const download = await engine.findByRole('button', { name: 'Download Supertonic model' });
+    fireEvent.click(screen.getByRole('button', { name: /^Settings for Optional/ }));
+    const engine = within(view.container.querySelector('[data-speech-engine="optional"]') as HTMLElement);
+    const download = await engine.findByRole('button', { name: 'Download Optional model' });
     const expectLicence = () => {
       expect(engine.getAllByRole('link')).toHaveLength(1);
       expect(engine.getByRole('link', { name: 'OpenRAIL-M' })).toHaveAttribute('href', licenceUrl);
@@ -64,7 +64,7 @@ it('links the actual Supertonic licence once before and during acceptance', asyn
     expectLicence();
     expect(speechModel).not.toHaveBeenCalledWith(expect.objectContaining({ start: true }));
     fireEvent.click(engine.getByRole('button', { name: 'Accept and download' }));
-    await waitFor(() => expect(speechModel).toHaveBeenCalledWith({ start: true, engine: 'supertonic', isLicenseAccepted: true }));
+    await waitFor(() => expect(speechModel).toHaveBeenCalledWith({ start: true, engine: 'optional', isLicenseAccepted: true }));
   } finally {
     view.unmount();
   }

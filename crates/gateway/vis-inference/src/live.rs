@@ -296,13 +296,7 @@ impl Transcriber {
 fn readiness(ready: impl Fn(&str) -> bool) -> LiveReadiness {
     LiveReadiness {
         asr: ready(asr::ASSET) && ready(crate::vad::ASSET),
-        tts: if ready(crate::tts::ASSET) {
-            Some(crate::tts::ENGINE)
-        } else if ready(crate::zonos::ASSET) {
-            Some(crate::zonos::ENGINE)
-        } else {
-            None
-        },
+        tts: ready(crate::zonos::ASSET).then_some(crate::zonos::ENGINE),
         detector: ready(crate::vad::ASSET),
         ..LiveReadiness::default()
     }
@@ -344,10 +338,9 @@ fn offline_zonos_learns_a_new_name_only_while_idle() {
 }
 
 #[test]
-fn live_voice_accepts_either_synthesizer_and_requires_detection() {
-    use crate::{tts, vad, zonos};
-    assert_eq!(readiness(|_| true).tts, Some(tts::ENGINE));
-    let fallback = readiness(|id| id != tts::ASSET);
+fn live_voice_requires_zonos_and_detection() {
+    use crate::{vad, zonos};
+    let fallback = readiness(|_| true);
     assert_eq!(fallback.tts, Some(zonos::ENGINE));
     assert_eq!(fallback.capabilities()["available"], true);
     assert!(!readiness(|id| id != vad::ASSET).asr);

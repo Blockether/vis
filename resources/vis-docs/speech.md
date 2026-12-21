@@ -5,12 +5,10 @@ Use the [Speech API](speech-api.md) or `speech` in an [extension](extension-api.
 
 ## Speech engines
 
-Before downloading Supertonic (137 MB), read the [OpenRAIL-M license](https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE), including Attachment A. If you agree, run `vis speech models download --supertonic --accept-license`. Disclose that the audio is synthetic. Do not impersonate people without consent or give medical advice. Set defaults in
 Companion under [**Engines**](configuration.md#machine-settings).
 
 | Engine | Use | Voices |
 |---|---|---|
-| `supertonic-local` | Fast speech in 31 languages | Presets `M1`–`M5` and `F1`–`F5` |
 | `zonos3-local` | Speech in 43 languages, Polish included, at 44.1 kHz. The 945 MB model runs several times faster than playback on a CPU. | 27 presets, plus added voices |
 | `gigaam-local` | Transcription in 21 languages, for recordings and live voice. It also installs the FireRedVAD speech detector (1 MB) that live voice uses. | None |
 
@@ -46,7 +44,6 @@ Set these under **Engines** or in `config.yml`. Changes apply within 30 seconds.
 # Choose 1 minute, 5 minutes, 15 minutes, 1 hour or never for each model.
 engine_idle_gigaam_multilingual_v2_q8: 1 hour
 engine_idle_fireredvad_stream_q8: 5 minutes
-engine_idle_supertonic_3: 15 minutes
 engine_idle_zonos3_mini: 1 hour
 speech_model_memory: 4 GB          # 2 GB, 4 GB, 8 GB, 16 GB or no limit
 speech_preload_model: false
@@ -64,7 +61,7 @@ transcription state, which starts loading installed GigaAM before recording.
 
 [Set a voice and engine](speech-api.md#speak-text) in one request. Omit either for its default.
 Short text returns audio at once. For long text, the client waits for a job. Both return mono WAV,
-usually at 24 kHz. `zonos3-local` varies each take. Reuse `seed` to repeat one.
+at 44.1 kHz for `zonos3-local`. Each take can vary. Reuse `seed` to repeat one.
 
 ## Add your own voice
 
@@ -96,5 +93,4 @@ pins downloads.
 
 | Model or sample | What Vis ships |
 |---|---|
-| Supertonic 3 | Supertone's ONNX graphs converted for the Vis C engine. OpenRAIL-M; the changed files are marked. |
 | Comparison samples | Separate from model files, with the same sentence for all samples. |

@@ -121,187 +121,225 @@
                 },
                 "speech": {
                   "transport": "audio/wav",
-                  "selected": "supertonic-local",
+                  "selected": "zonos3-local",
                   "engines": [
                     {
-                      "id": "supertonic-local",
-                      "label": "Supertonic (local)",
                       "voices": [
                         {
-                          "id": "M1",
-                          "label": "Male 1",
-                          "license": "OpenRAIL-M",
-                          "source_url": "https://huggingface.co/Supertone/supertonic-3",
+                          "id": "savannah",
+                          "label": "Savannah",
+                          "language": "en-us",
                           "model": {
                             "status": "absent"
-                          },
-                          "is_sample_preparable": true
+                          }
                         },
                         {
-                          "id": "M2",
-                          "label": "Male 2",
-                          "license": "OpenRAIL-M",
-                          "source_url": "https://huggingface.co/Supertone/supertonic-3",
+                          "id": "wyatt",
+                          "label": "Wyatt",
+                          "language": "en-us",
                           "model": {
                             "status": "absent"
-                          },
-                          "is_sample_preparable": true
+                          }
                         },
                         {
-                          "id": "M3",
-                          "label": "Male 3",
-                          "license": "OpenRAIL-M",
-                          "source_url": "https://huggingface.co/Supertone/supertonic-3",
+                          "id": "imogen",
+                          "label": "Imogen",
+                          "language": "en-gb",
                           "model": {
                             "status": "absent"
-                          },
-                          "is_sample_preparable": true
+                          }
                         },
                         {
-                          "id": "M4",
-                          "label": "Male 4",
-                          "license": "OpenRAIL-M",
-                          "source_url": "https://huggingface.co/Supertone/supertonic-3",
+                          "id": "rupert",
+                          "label": "Rupert",
+                          "language": "en-gb",
                           "model": {
                             "status": "absent"
-                          },
-                          "is_sample_preparable": true
+                          }
                         },
                         {
-                          "id": "M5",
-                          "label": "Male 5",
-                          "license": "OpenRAIL-M",
-                          "source_url": "https://huggingface.co/Supertone/supertonic-3",
+                          "id": "cillian",
+                          "label": "Cillian",
+                          "language": "en-ie",
                           "model": {
                             "status": "absent"
-                          },
-                          "is_sample_preparable": true
+                          }
                         },
                         {
-                          "id": "F1",
-                          "label": "Female 1",
-                          "license": "OpenRAIL-M",
-                          "source_url": "https://huggingface.co/Supertone/supertonic-3",
+                          "id": "jett",
+                          "label": "Jett",
+                          "language": "en",
                           "model": {
                             "status": "absent"
-                          },
-                          "is_sample_preparable": true
+                          }
                         },
                         {
-                          "id": "F2",
-                          "label": "Female 2",
-                          "license": "OpenRAIL-M",
-                          "source_url": "https://huggingface.co/Supertone/supertonic-3",
+                          "id": "morgana",
+                          "label": "Morgana",
+                          "language": "en",
                           "model": {
                             "status": "absent"
-                          },
-                          "is_sample_preparable": true
+                          }
                         },
                         {
-                          "id": "F3",
-                          "label": "Female 3",
-                          "license": "OpenRAIL-M",
-                          "source_url": "https://huggingface.co/Supertone/supertonic-3",
+                          "id": "sakura",
+                          "label": "Sakura",
+                          "language": "en",
                           "model": {
                             "status": "absent"
-                          },
-                          "is_sample_preparable": true
+                          }
                         },
                         {
-                          "id": "F4",
-                          "label": "Female 4",
-                          "license": "OpenRAIL-M",
-                          "source_url": "https://huggingface.co/Supertone/supertonic-3",
+                          "id": "thaddeus",
+                          "label": "Thaddeus",
+                          "language": "en",
                           "model": {
                             "status": "absent"
-                          },
-                          "is_sample_preparable": true
+                          }
                         },
                         {
-                          "id": "F5",
-                          "label": "Female 5",
-                          "license": "OpenRAIL-M",
-                          "source_url": "https://huggingface.co/Supertone/supertonic-3",
+                          "id": "willow",
+                          "label": "Willow",
+                          "language": "en",
                           "model": {
                             "status": "absent"
-                          },
-                          "is_sample_preparable": true
-                        }
-                      ]
-                    },
-                    {
-                      "voices": [
-                        {
-                          "model": {
-                            "status": "absent"
-                          },
-                          "label": "Ryan (lively man, English)",
-                          "id": "ryan",
-                          "language": "en"
+                          }
                         },
                         {
+                          "id": "gaspard",
+                          "label": "Gaspard",
+                          "language": "fr",
                           "model": {
                             "status": "absent"
-                          },
-                          "label": "Aiden (American man)",
-                          "id": "aiden",
-                          "language": "en"
+                          }
                         },
                         {
+                          "id": "liesel",
+                          "label": "Liesel",
+                          "language": "de",
                           "model": {
                             "status": "absent"
-                          },
-                          "label": "Serena (warm woman, Chinese)",
-                          "id": "serena",
-                          "language": "zh"
+                          }
                         },
                         {
+                          "id": "wolfgang",
+                          "label": "Wolfgang",
+                          "language": "de",
                           "model": {
                             "status": "absent"
-                          },
-                          "label": "Vivian (bright woman, Chinese)",
-                          "id": "vivian",
-                          "language": "zh"
+                          }
                         },
                         {
+                          "id": "ananya",
+                          "label": "Ananya",
+                          "language": "hi",
                           "model": {
                             "status": "absent"
-                          },
-                          "label": "Uncle Fu (deep man, Chinese)",
-                          "id": "uncle_fu",
-                          "language": "zh"
+                          }
                         },
                         {
+                          "id": "arjun",
+                          "label": "Arjun",
+                          "language": "hi",
                           "model": {
                             "status": "absent"
-                          },
-                          "label": "Dylan (Beijing man)",
-                          "id": "dylan",
-                          "language": "zh"
+                          }
                         },
                         {
+                          "id": "ginevra",
+                          "label": "Ginevra",
+                          "language": "it",
                           "model": {
                             "status": "absent"
-                          },
-                          "label": "Eric (Sichuan man)",
-                          "id": "eric",
-                          "language": "zh"
+                          }
                         },
                         {
+                          "id": "lorenzo",
+                          "label": "Lorenzo",
+                          "language": "it",
                           "model": {
                             "status": "absent"
-                          },
-                          "label": "Ono Anna (Japanese woman)",
-                          "id": "ono_anna",
-                          "language": "ja"
+                          }
                         },
                         {
+                          "id": "minjun",
+                          "label": "Minjun",
+                          "language": "ko",
                           "model": {
                             "status": "absent"
-                          },
-                          "label": "Sohee (Korean woman)",
-                          "id": "sohee",
-                          "language": "ko"
+                          }
+                        },
+                        {
+                          "id": "seoyeon",
+                          "label": "Seoyeon",
+                          "language": "ko",
+                          "model": {
+                            "status": "absent"
+                          }
+                        },
+                        {
+                          "id": "haoran",
+                          "label": "Haoran",
+                          "language": "zh",
+                          "model": {
+                            "status": "absent"
+                          }
+                        },
+                        {
+                          "id": "meilin",
+                          "label": "Meilin",
+                          "language": "zh",
+                          "model": {
+                            "status": "absent"
+                          }
+                        },
+                        {
+                          "id": "leonor",
+                          "label": "Leonor",
+                          "language": "pt",
+                          "model": {
+                            "status": "absent"
+                          }
+                        },
+                        {
+                          "id": "thiago",
+                          "label": "Thiago",
+                          "language": "pt",
+                          "model": {
+                            "status": "absent"
+                          }
+                        },
+                        {
+                          "id": "rodrigo",
+                          "label": "Rodrigo",
+                          "language": "es",
+                          "model": {
+                            "status": "absent"
+                          }
+                        },
+                        {
+                          "id": "ximena",
+                          "label": "Ximena",
+                          "language": "es",
+                          "model": {
+                            "status": "absent"
+                          }
+                        },
+                        {
+                          "id": "chaitanya",
+                          "label": "Chaitanya",
+                          "language": "te",
+                          "model": {
+                            "status": "absent"
+                          }
+                        },
+                        {
+                          "id": "sravya",
+                          "label": "Sravya",
+                          "language": "te",
+                          "model": {
+                            "status": "absent"
+                          }
                         }
                       ],
                       "is_voice_import": true,

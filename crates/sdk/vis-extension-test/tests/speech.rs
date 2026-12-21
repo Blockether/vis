@@ -21,12 +21,12 @@ struct Empty {}
 #[tool]
 async fn speech_round_trip(cx: &CallContext, _: Empty) -> Result<Value> {
     let speech = cx.speech();
-    let voices = speech.voices(Some("supertonic-local")).await?;
+    let voices = speech.voices(Some("zonos3-local")).await?;
     let audio = speech
         .speak(
             Speak::new("Cześć")
-                .engine("supertonic-local")
-                .voice("M1")
+                .engine("zonos3-local")
+                .voice("savannah")
                 .seed(7)
                 .language("pl"),
         )
@@ -113,8 +113,8 @@ async fn speech_calls_follow_the_contract_payloads() {
             assert_eq!(
                 host.success(call).await.expect("result"),
                 json!({
-                    "voice": "M1",
-                    "label": "M1 (male)",
+                    "voice": "savannah",
+                    "label": "Savannah",
                     "audio": [82, 73, 70, 70],
                     "heard": "Cześć",
                     "interval": [125,725],
@@ -146,7 +146,7 @@ async fn a_voice_without_a_label_takes_its_id() {
             let voices = fixture("speech_service");
             let request = host.receive_control().await.expect("voices request");
             assert_eq!(request["payload"], voices["payload"]);
-            host.answer(&request, json!([{"id":"M1"}]))
+            host.answer(&request, json!([{"id":"savannah"}]))
                 .await
                 .expect("voices reply");
             let request = host.receive_control().await.expect("speak request");

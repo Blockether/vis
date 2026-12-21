@@ -61,11 +61,11 @@
     },
     {
       "definition": "speech_service",
-      "value": {"payload": ["voices", {"engine": "supertonic-local"}], "result": [{"id": "M1", "label": "M1 (male)"}]}
+      "value": {"payload": ["voices", {"engine": "zonos3-local"}], "result": [{"id": "savannah", "label": "Savannah"}]}
     },
     {
       "definition": "speech_service",
-      "value": {"payload": ["speak", {"engine": "supertonic-local", "voice": "M1", "seed": 7, "language": "pl", "text": "Cześć"}], "result": {"base64": "UklGRg=="}}
+      "value": {"payload": ["speak", {"engine": "zonos3-local", "voice": "savannah", "seed": 7, "language": "pl", "text": "Cześć"}], "result": {"base64": "UklGRg=="}}
     },
     {
       "definition": "speech_service",

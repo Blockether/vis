@@ -3,13 +3,12 @@
 Vis uses third-party models for speech and decisions. This table lists
 their licenses, authors and download sources.
 
-The gateway includes the unchanged [fastText lid.176.ftz model](https://fasttext.cc/docs/en/language-identification.html) by Facebook AI Research under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). It detects the language of spoken replies.
+The gateway includes the unchanged [fastText lid.176.ftz model](https://fasttext.cc/docs/en/language-identification.html) by Facebook AI Research under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). It detects the language of transcripts and text for pronunciation.
 
 | Model | License | Commercial use | Source | Installation |
 | --- | --- | --- | --- | --- |
 | `gigaam-multilingual-v2-q8` | MIT | yes | the Vis assets release | automatically |
 | `fireredvad-stream-q8` | Apache-2.0 | yes | the Vis assets release | only when asked for by name |
-| `supertonic-3` | OpenRAIL-M | yes, subject to use restrictions | the Vis assets release | after license acceptance |
 | `zonos3-mini` | Apache-2.0 | yes | the Vis assets release | automatically |
 | `d3-edge` | Apache-2.0 | yes | ggml-org on Hugging Face | on request |
 | `d1-omni-600M` | LFM Open License 1.0 | subject to revenue threshold | Liquid AI on Hugging Face | on request |
@@ -36,20 +35,6 @@ FireRedVAD Stream-VAD by FireRedTeam, Xiaohongshu (https://huggingface.co/FireRe
 - Installs into: `~/.vis/models/fireredvad-stream-q8`
 - Downloaded from, in order:
   - the Vis assets release, 1 MB, 2 files - <https://github.com/Blockether/vis>
-
-## `supertonic-3`
-
-Engine `supertonic` - OpenRAIL-M - commercial use permitted - hosted by Vis
-
-Supertonic 3 by Supertone (https://huggingface.co/Supertone/supertonic-3), OpenRAIL-M. INT8 conversion for the Vis C engine by the Vis project; the converted file is marked as modified.
-
-> Follow the OpenRAIL-M use restrictions, tell listeners that the audio is synthetic, and do not use it to imitate a real person without consent.
-
-- Source: <https://huggingface.co/Supertone/supertonic-3>
-- Voices: M1, M2, M3, M4, M5, F1, F2, F3, F4, F5
-- Installs into: `~/.vis/models/supertonic-3-q8`
-- Downloaded from, in order:
-  - the Vis assets release, 137 MB, 2 files - <https://github.com/Blockether/vis>
 
 ## `zonos3-mini`
 

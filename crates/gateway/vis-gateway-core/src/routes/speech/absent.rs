@@ -6,10 +6,7 @@ use crate::ApiError;
 pub(super) fn engine(req: &Request, dir: Direction) -> Result<SpeechEngine, ApiError> {
     let entries: &[(&str, &str, bool)] = match dir {
         Direction::Transcribe => &[("gigaam-local", "GigaAM (local)", false)],
-        Direction::Synthesize => &[
-            ("supertonic-local", "Supertonic (local)", false),
-            ("zonos3-local", "ZONOS3-Mini (local)", true),
-        ],
+        Direction::Synthesize => &[("zonos3-local", "ZONOS3-Mini (local)", true)],
     };
     let id = req.query_raw("engine");
     let id = id
@@ -58,15 +55,10 @@ fn catalog() -> Value {
 
 pub(super) fn model(req: &Request, dir: Direction) -> Result<Response, ApiError> {
     let engine = engine(req, dir)?;
-    let mut reply = json!({"engine":engine.id,"status":"absent"});
-    if dir == Direction::Synthesize
-        && req.query_str("voice_id").is_some()
-        && engine.id != "zonos3-local"
-    {
-        // These engines have no per-voice model readiness callback.
-        reply["status"] = json!("ready");
-    }
-    Ok(Response::json(200, &reply))
+    Ok(Response::json(
+        200,
+        &json!({"engine":engine.id,"status":"absent"}),
+    ))
 }
 
 pub(super) fn voices(req: &Request) -> Result<Response, ApiError> {

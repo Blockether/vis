@@ -2445,10 +2445,9 @@ export class GatewayClient {
   }
 
   async startLiveVoice(sid: string, clientId: string, muted: boolean): Promise<LiveVoiceStart> {
-    const { asrEngine, ttsEngine, gatewayVoice } = await getSpeechPrefs();
+    const { asrEngine, ttsEngine } = await getSpeechPrefs();
     const providers = await this.liveVoiceProviders(asrEngine, ttsEngine);
     return this.request('POST', `/v1/sessions/${encodeURIComponent(sid)}/voice/live`, {
-      ...(ttsEngine === 'supertonic-local' && gatewayVoice ? { voice_id: gatewayVoice } : {}),
       ...providers,
       schema: 1,
       client_id: clientId,

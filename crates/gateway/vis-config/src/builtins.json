@@ -302,24 +302,6 @@
     ]
   },
   {
-    "id": "engine_idle_supertonic_3",
-    "label": "Supertonic 3 idle timeout",
-    "description": "Unload this model after this much time without use. The next use loads it again.",
-    "group": "engines",
-    "scopes": [
-      "global"
-    ],
-    "type": "enum",
-    "default": "1 hour",
-    "choices": [
-      "1 minute",
-      "5 minutes",
-      "15 minutes",
-      "1 hour",
-      "never"
-    ]
-  },
-  {
     "id": "engine_idle_zonos3_mini",
     "label": "ZONOS3 Mini idle timeout",
     "description": "Unload this model after this much time without use. The next use loads it again.",

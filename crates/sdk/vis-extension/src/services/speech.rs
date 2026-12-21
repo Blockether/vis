@@ -32,7 +32,7 @@ impl Speak {
         }
     }
 
-    /// Use this engine, for example `supertonic-local`.
+    /// Use this engine, for example `zonos3-local`.
     #[must_use]
     pub fn engine(mut self, engine: impl Into<String>) -> Self {
         self.engine = Some(engine.into());

@@ -1,4 +1,4 @@
-use crate::resident::{Limits, ModelIdle, Resident, expired};
+use crate::resident::{Limits, ModelIdle, expired};
 use crate::{AsrResult, assets::Assets};
 use serde_json::{Value, json};
 use std::{
@@ -44,8 +44,6 @@ pub(crate) fn model_bytes(dir: &Path) -> u64 {
 #[derive(Debug)]
 pub(crate) struct Worker {
     pub(crate) assets: Arc<Assets>,
-    /// Loaded Supertonic models, unloaded when idle or under memory pressure.
-    pub(crate) models: Resident<crate::tts::Model>,
     limits: Mutex<Limits>,
     preloading: std::sync::atomic::AtomicBool,
     batch: Mutex<()>,
@@ -61,7 +59,6 @@ impl Worker {
         Self {
             asr: crate::Transcriber::new(Arc::clone(&assets)),
             assets,
-            models: Resident::default(),
             limits: Mutex::default(),
             preloading: std::sync::atomic::AtomicBool::new(false),
             batch: Mutex::new(()),
@@ -147,7 +144,6 @@ impl Worker {
     /// Unload idle models without interrupting batch work or live streams.
     pub(crate) fn sweep(&self, now: Instant, idle: &ModelIdle) {
         let pressure = crate::pressure::now();
-        self.models.sweep(now, |id| idle.for_model(id), pressure);
         self.asr.sweep(now, idle, pressure);
         if let Ok(mut slot) = self.zonos.try_lock()
             && slot.as_ref().is_some_and(|(_, used)| {
@@ -161,7 +157,14 @@ impl Worker {
     /// The `speech_models` value of `/healthz`.
     pub(crate) fn report(&self) -> Value {
         let limits = self.limits();
-        let (models, bytes) = self.models.report();
+        let (models, bytes) = if self.zonos.try_lock().is_ok_and(|slot| slot.is_some()) {
+            (
+                vec![crate::zonos::ASSET],
+                model_bytes(&self.assets.dir(self.assets.entry(crate::zonos::ASSET))),
+            )
+        } else {
+            (Vec::new(), 0)
+        };
         json!({
             "models": models,
             "bytes": bytes,
@@ -181,8 +184,6 @@ impl Worker {
         let _batch = self.batch.lock().map_err(|_| "The speech worker failed")?;
         let spoken = if work.engine == crate::zonos::ENGINE {
             self.zonos_synthesize(work)?
-        } else if work.engine == crate::tts::ENGINE {
-            self.tts_synthesize(work)?
         } else {
             return Err("The model engine is not available".into());
         };
@@ -212,9 +213,6 @@ impl Worker {
         if engine == crate::zonos::ENGINE {
             return self.zonos_sample(id);
         }
-        if engine == crate::tts::ENGINE {
-            return self.tts_sample(id);
-        }
         self.sample_path(id)
             .map(|path| {
                 fs::read(path)
@@ -229,7 +227,6 @@ impl Worker {
 
     pub(crate) fn voices(&self, engine: &str) -> Vec<Value> {
         match engine {
-            crate::tts::ENGINE => self.tts_voices(),
             crate::zonos::ENGINE => self.zonos_voices(),
             _ => Vec::new(),
         }

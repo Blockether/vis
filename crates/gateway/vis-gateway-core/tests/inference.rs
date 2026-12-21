@@ -205,7 +205,6 @@ fn no_engine_answers_before_reading_the_body() {
         // An unknown engine refusal lists every engine of this kind.
         let engines = &if name == "speech" {
             json!([
-                {"id": "supertonic-local", "label": "Supertonic (local)"},
                 {"id": "zonos3-local", "is_voice_import": true, "label": "ZONOS3-Mini (local)"}
             ])
         } else {
@@ -249,7 +248,7 @@ fn no_engine_exposes_the_built_in_read_catalog_only() {
     let g = stub();
     for (route, engine) in [
         ("voice", "gigaam-local"),
-        ("speech", "supertonic-local"),
+        ("speech", "zonos3-local"),
         ("voice/model?engine=gigaam-local", "gigaam-local"),
     ] {
         let path = if route.contains('/') {
@@ -266,11 +265,13 @@ fn no_engine_exposes_the_built_in_read_catalog_only() {
         200,
         "speech_voices",
     );
-    assert_eq!(voices["engine"]["id"], "supertonic-local");
+    assert_eq!(voices["engine"]["id"], "zonos3-local");
     let rows = voices["voices"].as_array().unwrap();
-    // Supertonic presets share one model, so no row carries its own model state.
-    assert!(rows.iter().all(|voice| voice.get("model").is_none()));
-    assert!(rows.iter().any(|voice| voice["id"] == "M1"));
+    assert!(
+        rows.iter()
+            .all(|voice| voice["model"]["status"] == "absent")
+    );
+    assert!(rows.iter().any(|voice| voice["id"] == "savannah"));
     assert_eq!(
         refusal(
             &g,
@@ -442,7 +443,7 @@ fn live_missing_assets_preserve_protocol_auth_lease_and_readiness_order() {
     let caps = check(&g, caps, 200, "voice_live_capabilities");
     assert_eq!(
         caps["reason"],
-        "Install GigaAM with FireRedVAD and either Supertonic or ZONOS3-Mini."
+        "Install GigaAM with FireRedVAD and ZONOS3-Mini."
     );
     assert_eq!(caps["engines"]["asr"]["max_samples"], 720000);
     assert_eq!(caps["engines"]["tts"]["max_characters"], 600);
@@ -922,7 +923,7 @@ impl Inference for Models {
         Box::pin(async {
             Ok(LiveReadiness {
                 asr: true,
-                tts: Some("supertonic-local"),
+                tts: Some("zonos3-local"),
                 detector: true,
                 asr_providers: vec!["openai-codex/transcribe".into()],
                 ..LiveReadiness::default()

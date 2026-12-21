@@ -339,11 +339,15 @@ export async function getSpeechPrefs(): Promise<SpeechPrefs> {
     getRaw(SPEECH_GATEWAY_VOICE_KEY),
     getRaw(SPEECH_RATE_KEY),
   ]);
+  const retired = normalizeEngine(ttsEngine) === 'supertonic-local';
+  if (retired) {
+    await Promise.all([setSpeechGatewayVoice(null), setSpeechTtsEngine(null)]);
+  }
   return {
     asrEngine: normalizeEngine(asrEngine),
-    ttsEngine: normalizeEngine(ttsEngine),
+    ttsEngine: retired ? null : normalizeEngine(ttsEngine),
     deviceVoice: normalizeEngine(deviceVoice),
-    gatewayVoice: normalizeEngine(gatewayVoice),
+    gatewayVoice: retired ? null : normalizeEngine(gatewayVoice),
     rate: normalizeRate(rate),
   };
 }

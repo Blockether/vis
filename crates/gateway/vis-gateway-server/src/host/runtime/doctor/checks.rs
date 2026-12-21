@@ -437,9 +437,9 @@ pub(super) fn speech(gateway: Option<&Get<'_>>) -> Vec<Message> {
         ),
         (
             "speech",
-            "supertonic",
-            "Supertonic speech voice",
-            "/v1/speech/model?engine=supertonic-local",
+            "zonos",
+            "ZONOS3-Mini speech voice",
+            "/v1/speech/model?engine=zonos3-local",
         ),
     ];
     // One failed read hides every model state.
@@ -760,10 +760,10 @@ mod tests {
         assert_eq!(offline[1].message, "GigaAM ASR model: gateway unavailable");
         assert_eq!(
             offline[2].remediation.as_deref(),
-            Some("Run `vis-agent speech models download --supertonic`.")
+            Some("Run `vis-agent speech models download --zonos`.")
         );
         let get = |path: &str| -> io::Result<Value> {
-            Ok(if path.contains("supertonic") {
+            Ok(if path.contains("zonos") {
                 json!({"status":"ready"})
             } else {
                 json!({"status":"missing"})
@@ -786,13 +786,13 @@ mod tests {
             (
                 Level::Info,
                 Some("speech"),
-                "Supertonic speech voice: ready in gateway".into()
+                "ZONOS3-Mini speech voice: ready in gateway".into()
             )
         );
         let broken = |_: &str| -> io::Result<Value> { Err(io::Error::other("503")) };
         assert_eq!(
             speech(Some(&broken))[2].message,
-            "Supertonic speech voice: gateway unavailable"
+            "ZONOS3-Mini speech voice: gateway unavailable"
         );
     }
 

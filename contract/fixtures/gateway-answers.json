@@ -240,187 +240,225 @@
         },
         "speech": {
           "transport": "audio/wav",
-          "selected": "supertonic-local",
+          "selected": "zonos3-local",
           "engines": [
-            {
-              "id": "supertonic-local",
-              "label": "Supertonic (local)",
-              "voices": [
-                {
-                  "id": "M1",
-                  "label": "Male 1",
-                  "license": "OpenRAIL-M",
-                  "source_url": "https://huggingface.co/Supertone/supertonic-3",
-                  "model": {
-                    "status": "absent"
-                  },
-                  "is_sample_preparable": true
-                },
-                {
-                  "id": "M2",
-                  "label": "Male 2",
-                  "license": "OpenRAIL-M",
-                  "source_url": "https://huggingface.co/Supertone/supertonic-3",
-                  "model": {
-                    "status": "absent"
-                  },
-                  "is_sample_preparable": true
-                },
-                {
-                  "id": "M3",
-                  "label": "Male 3",
-                  "license": "OpenRAIL-M",
-                  "source_url": "https://huggingface.co/Supertone/supertonic-3",
-                  "model": {
-                    "status": "absent"
-                  },
-                  "is_sample_preparable": true
-                },
-                {
-                  "id": "M4",
-                  "label": "Male 4",
-                  "license": "OpenRAIL-M",
-                  "source_url": "https://huggingface.co/Supertone/supertonic-3",
-                  "model": {
-                    "status": "absent"
-                  },
-                  "is_sample_preparable": true
-                },
-                {
-                  "id": "M5",
-                  "label": "Male 5",
-                  "license": "OpenRAIL-M",
-                  "source_url": "https://huggingface.co/Supertone/supertonic-3",
-                  "model": {
-                    "status": "absent"
-                  },
-                  "is_sample_preparable": true
-                },
-                {
-                  "id": "F1",
-                  "label": "Female 1",
-                  "license": "OpenRAIL-M",
-                  "source_url": "https://huggingface.co/Supertone/supertonic-3",
-                  "model": {
-                    "status": "absent"
-                  },
-                  "is_sample_preparable": true
-                },
-                {
-                  "id": "F2",
-                  "label": "Female 2",
-                  "license": "OpenRAIL-M",
-                  "source_url": "https://huggingface.co/Supertone/supertonic-3",
-                  "model": {
-                    "status": "absent"
-                  },
-                  "is_sample_preparable": true
-                },
-                {
-                  "id": "F3",
-                  "label": "Female 3",
-                  "license": "OpenRAIL-M",
-                  "source_url": "https://huggingface.co/Supertone/supertonic-3",
-                  "model": {
-                    "status": "absent"
-                  },
-                  "is_sample_preparable": true
-                },
-                {
-                  "id": "F4",
-                  "label": "Female 4",
-                  "license": "OpenRAIL-M",
-                  "source_url": "https://huggingface.co/Supertone/supertonic-3",
-                  "model": {
-                    "status": "absent"
-                  },
-                  "is_sample_preparable": true
-                },
-                {
-                  "id": "F5",
-                  "label": "Female 5",
-                  "license": "OpenRAIL-M",
-                  "source_url": "https://huggingface.co/Supertone/supertonic-3",
-                  "model": {
-                    "status": "absent"
-                  },
-                  "is_sample_preparable": true
-                }
-              ]
-            },
             {
               "id": "zonos3-local",
               "label": "ZONOS3-Mini (local)",
               "is_voice_import": true,
               "voices": [
                 {
-                  "id": "ryan",
-                  "label": "Ryan (lively man, English)",
+                  "id": "savannah",
+                  "label": "Savannah",
+                  "language": "en-us",
+                  "model": {
+                    "status": "absent"
+                  }
+                },
+                {
+                  "id": "wyatt",
+                  "label": "Wyatt",
+                  "language": "en-us",
+                  "model": {
+                    "status": "absent"
+                  }
+                },
+                {
+                  "id": "imogen",
+                  "label": "Imogen",
+                  "language": "en-gb",
+                  "model": {
+                    "status": "absent"
+                  }
+                },
+                {
+                  "id": "rupert",
+                  "label": "Rupert",
+                  "language": "en-gb",
+                  "model": {
+                    "status": "absent"
+                  }
+                },
+                {
+                  "id": "cillian",
+                  "label": "Cillian",
+                  "language": "en-ie",
+                  "model": {
+                    "status": "absent"
+                  }
+                },
+                {
+                  "id": "jett",
+                  "label": "Jett",
                   "language": "en",
                   "model": {
                     "status": "absent"
                   }
                 },
                 {
-                  "id": "aiden",
-                  "label": "Aiden (American man)",
+                  "id": "morgana",
+                  "label": "Morgana",
                   "language": "en",
                   "model": {
                     "status": "absent"
                   }
                 },
                 {
-                  "id": "serena",
-                  "label": "Serena (warm woman, Chinese)",
-                  "language": "zh",
+                  "id": "sakura",
+                  "label": "Sakura",
+                  "language": "en",
                   "model": {
                     "status": "absent"
                   }
                 },
                 {
-                  "id": "vivian",
-                  "label": "Vivian (bright woman, Chinese)",
-                  "language": "zh",
+                  "id": "thaddeus",
+                  "label": "Thaddeus",
+                  "language": "en",
                   "model": {
                     "status": "absent"
                   }
                 },
                 {
-                  "id": "uncle_fu",
-                  "label": "Uncle Fu (deep man, Chinese)",
-                  "language": "zh",
+                  "id": "willow",
+                  "label": "Willow",
+                  "language": "en",
                   "model": {
                     "status": "absent"
                   }
                 },
                 {
-                  "id": "dylan",
-                  "label": "Dylan (Beijing man)",
-                  "language": "zh",
+                  "id": "gaspard",
+                  "label": "Gaspard",
+                  "language": "fr",
                   "model": {
                     "status": "absent"
                   }
                 },
                 {
-                  "id": "eric",
-                  "label": "Eric (Sichuan man)",
-                  "language": "zh",
+                  "id": "liesel",
+                  "label": "Liesel",
+                  "language": "de",
                   "model": {
                     "status": "absent"
                   }
                 },
                 {
-                  "id": "ono_anna",
-                  "label": "Ono Anna (Japanese woman)",
-                  "language": "ja",
+                  "id": "wolfgang",
+                  "label": "Wolfgang",
+                  "language": "de",
                   "model": {
                     "status": "absent"
                   }
                 },
                 {
-                  "id": "sohee",
-                  "label": "Sohee (Korean woman)",
+                  "id": "ananya",
+                  "label": "Ananya",
+                  "language": "hi",
+                  "model": {
+                    "status": "absent"
+                  }
+                },
+                {
+                  "id": "arjun",
+                  "label": "Arjun",
+                  "language": "hi",
+                  "model": {
+                    "status": "absent"
+                  }
+                },
+                {
+                  "id": "ginevra",
+                  "label": "Ginevra",
+                  "language": "it",
+                  "model": {
+                    "status": "absent"
+                  }
+                },
+                {
+                  "id": "lorenzo",
+                  "label": "Lorenzo",
+                  "language": "it",
+                  "model": {
+                    "status": "absent"
+                  }
+                },
+                {
+                  "id": "minjun",
+                  "label": "Minjun",
                   "language": "ko",
+                  "model": {
+                    "status": "absent"
+                  }
+                },
+                {
+                  "id": "seoyeon",
+                  "label": "Seoyeon",
+                  "language": "ko",
+                  "model": {
+                    "status": "absent"
+                  }
+                },
+                {
+                  "id": "haoran",
+                  "label": "Haoran",
+                  "language": "zh",
+                  "model": {
+                    "status": "absent"
+                  }
+                },
+                {
+                  "id": "meilin",
+                  "label": "Meilin",
+                  "language": "zh",
+                  "model": {
+                    "status": "absent"
+                  }
+                },
+                {
+                  "id": "leonor",
+                  "label": "Leonor",
+                  "language": "pt",
+                  "model": {
+                    "status": "absent"
+                  }
+                },
+                {
+                  "id": "thiago",
+                  "label": "Thiago",
+                  "language": "pt",
+                  "model": {
+                    "status": "absent"
+                  }
+                },
+                {
+                  "id": "rodrigo",
+                  "label": "Rodrigo",
+                  "language": "es",
+                  "model": {
+                    "status": "absent"
+                  }
+                },
+                {
+                  "id": "ximena",
+                  "label": "Ximena",
+                  "language": "es",
+                  "model": {
+                    "status": "absent"
+                  }
+                },
+                {
+                  "id": "chaitanya",
+                  "label": "Chaitanya",
+                  "language": "te",
+                  "model": {
+                    "status": "absent"
+                  }
+                },
+                {
+                  "id": "sravya",
+                  "label": "Sravya",
+                  "language": "te",
                   "model": {
                     "status": "absent"
                   }
@@ -1742,113 +1780,230 @@
     },
     "GET /v1/speech/model": {
       "status": "absent",
-      "engine": "supertonic-local"
+      "engine": "zonos3-local"
     },
     "GET /v1/speech/voices": {
       "engine": {
-        "id": "supertonic-local",
-        "label": "Supertonic (local)"
+        "id": "zonos3-local",
+        "label": "ZONOS3-Mini (local)",
+        "is_voice_import": true
       },
       "voices": [
         {
-          "id": "M1",
-          "label": "Male 1",
-          "license": "OpenRAIL-M",
-          "source_url": "https://huggingface.co/Supertone/supertonic-3",
+          "id": "savannah",
+          "label": "Savannah",
+          "language": "en-us",
           "model": {
             "status": "absent"
-          },
-          "is_sample_preparable": true
+          }
         },
         {
-          "id": "M2",
-          "label": "Male 2",
-          "license": "OpenRAIL-M",
-          "source_url": "https://huggingface.co/Supertone/supertonic-3",
+          "id": "wyatt",
+          "label": "Wyatt",
+          "language": "en-us",
           "model": {
             "status": "absent"
-          },
-          "is_sample_preparable": true
+          }
         },
         {
-          "id": "M3",
-          "label": "Male 3",
-          "license": "OpenRAIL-M",
-          "source_url": "https://huggingface.co/Supertone/supertonic-3",
+          "id": "imogen",
+          "label": "Imogen",
+          "language": "en-gb",
           "model": {
             "status": "absent"
-          },
-          "is_sample_preparable": true
+          }
         },
         {
-          "id": "M4",
-          "label": "Male 4",
-          "license": "OpenRAIL-M",
-          "source_url": "https://huggingface.co/Supertone/supertonic-3",
+          "id": "rupert",
+          "label": "Rupert",
+          "language": "en-gb",
           "model": {
             "status": "absent"
-          },
-          "is_sample_preparable": true
+          }
         },
         {
-          "id": "M5",
-          "label": "Male 5",
-          "license": "OpenRAIL-M",
-          "source_url": "https://huggingface.co/Supertone/supertonic-3",
+          "id": "cillian",
+          "label": "Cillian",
+          "language": "en-ie",
           "model": {
             "status": "absent"
-          },
-          "is_sample_preparable": true
+          }
         },
         {
-          "id": "F1",
-          "label": "Female 1",
-          "license": "OpenRAIL-M",
-          "source_url": "https://huggingface.co/Supertone/supertonic-3",
+          "id": "jett",
+          "label": "Jett",
+          "language": "en",
           "model": {
             "status": "absent"
-          },
-          "is_sample_preparable": true
+          }
         },
         {
-          "id": "F2",
-          "label": "Female 2",
-          "license": "OpenRAIL-M",
-          "source_url": "https://huggingface.co/Supertone/supertonic-3",
+          "id": "morgana",
+          "label": "Morgana",
+          "language": "en",
           "model": {
             "status": "absent"
-          },
-          "is_sample_preparable": true
+          }
         },
         {
-          "id": "F3",
-          "label": "Female 3",
-          "license": "OpenRAIL-M",
-          "source_url": "https://huggingface.co/Supertone/supertonic-3",
+          "id": "sakura",
+          "label": "Sakura",
+          "language": "en",
           "model": {
             "status": "absent"
-          },
-          "is_sample_preparable": true
+          }
         },
         {
-          "id": "F4",
-          "label": "Female 4",
-          "license": "OpenRAIL-M",
-          "source_url": "https://huggingface.co/Supertone/supertonic-3",
+          "id": "thaddeus",
+          "label": "Thaddeus",
+          "language": "en",
           "model": {
             "status": "absent"
-          },
-          "is_sample_preparable": true
+          }
         },
         {
-          "id": "F5",
-          "label": "Female 5",
-          "license": "OpenRAIL-M",
-          "source_url": "https://huggingface.co/Supertone/supertonic-3",
+          "id": "willow",
+          "label": "Willow",
+          "language": "en",
           "model": {
             "status": "absent"
-          },
-          "is_sample_preparable": true
+          }
+        },
+        {
+          "id": "gaspard",
+          "label": "Gaspard",
+          "language": "fr",
+          "model": {
+            "status": "absent"
+          }
+        },
+        {
+          "id": "liesel",
+          "label": "Liesel",
+          "language": "de",
+          "model": {
+            "status": "absent"
+          }
+        },
+        {
+          "id": "wolfgang",
+          "label": "Wolfgang",
+          "language": "de",
+          "model": {
+            "status": "absent"
+          }
+        },
+        {
+          "id": "ananya",
+          "label": "Ananya",
+          "language": "hi",
+          "model": {
+            "status": "absent"
+          }
+        },
+        {
+          "id": "arjun",
+          "label": "Arjun",
+          "language": "hi",
+          "model": {
+            "status": "absent"
+          }
+        },
+        {
+          "id": "ginevra",
+          "label": "Ginevra",
+          "language": "it",
+          "model": {
+            "status": "absent"
+          }
+        },
+        {
+          "id": "lorenzo",
+          "label": "Lorenzo",
+          "language": "it",
+          "model": {
+            "status": "absent"
+          }
+        },
+        {
+          "id": "minjun",
+          "label": "Minjun",
+          "language": "ko",
+          "model": {
+            "status": "absent"
+          }
+        },
+        {
+          "id": "seoyeon",
+          "label": "Seoyeon",
+          "language": "ko",
+          "model": {
+            "status": "absent"
+          }
+        },
+        {
+          "id": "haoran",
+          "label": "Haoran",
+          "language": "zh",
+          "model": {
+            "status": "absent"
+          }
+        },
+        {
+          "id": "meilin",
+          "label": "Meilin",
+          "language": "zh",
+          "model": {
+            "status": "absent"
+          }
+        },
+        {
+          "id": "leonor",
+          "label": "Leonor",
+          "language": "pt",
+          "model": {
+            "status": "absent"
+          }
+        },
+        {
+          "id": "thiago",
+          "label": "Thiago",
+          "language": "pt",
+          "model": {
+            "status": "absent"
+          }
+        },
+        {
+          "id": "rodrigo",
+          "label": "Rodrigo",
+          "language": "es",
+          "model": {
+            "status": "absent"
+          }
+        },
+        {
+          "id": "ximena",
+          "label": "Ximena",
+          "language": "es",
+          "model": {
+            "status": "absent"
+          }
+        },
+        {
+          "id": "chaitanya",
+          "label": "Chaitanya",
+          "language": "te",
+          "model": {
+            "status": "absent"
+          }
+        },
+        {
+          "id": "sravya",
+          "label": "Sravya",
+          "language": "te",
+          "model": {
+            "status": "absent"
+          }
         }
       ]
     },
@@ -1917,7 +2072,7 @@
         },
         "tts": {
           "available": true,
-          "engine": "supertonic-local",
+          "engine": "zonos3-local",
           "sample_rate": 24000,
           "max_characters": 600,
           "concurrency": 1,
@@ -2256,7 +2411,7 @@
           },
           "tts": {
             "available": true,
-            "engine": "supertonic-local",
+            "engine": "zonos3-local",
             "sample_rate": 24000,
             "max_characters": 600,
             "concurrency": 1,

@@ -42,7 +42,6 @@ def build(tmp, lib):
             "-O3",
             "-DTSTT_COHERE",
             "-DTSTT_GIGAAM",
-            "-DTSTT_SUPERTONIC",
             "-DTSTT_NO_SERVE",
             "-DTSTT_DISPATCH_ARM64",
             f"-I{SRC}",

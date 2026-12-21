@@ -85,7 +85,6 @@ def build(tmp, lib, profile):
             "-D_DARWIN_C_SOURCE",
             "-DTSTT_COHERE",
             "-DTSTT_GIGAAM",
-            "-DTSTT_SUPERTONIC",
             "-DTSTT_NO_SERVE",
             "-DTSTT_DISPATCH_ARM64",
             f"-DSTAGES={len(STAGES)}",
