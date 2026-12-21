@@ -198,7 +198,7 @@ it('points from each dependent agent to its prerequisites', () => {
   expect(x('A1')).toBeLessThan(x('A3'));
   expect(x('A3')).toBeLessThan(x('A5'));
   expect(x('A4')).toBeLessThan(x('A5'));
-  expect(screen.getByRole('region', { name: 'Subagents' })).toHaveClass('py-(--layout-fixed-3)', 'mouse:py-(--layout-pixel)');
+  expect(screen.getByRole('region', { name: 'Subagents' })).toHaveClass('mb-(--layout-xs)');
 });
 
 it('holds the team header at the end of the transcript and separates counts from time', () => {
@@ -252,7 +252,7 @@ it('shows the live leader note and leaves the final answer to the transcript', (
   expect(screen.getByRole('list')).toBeInTheDocument();
   expect(screen.getByRole('region', { name: 'Subagents' })).not.toHaveClass('border');
   expect(screen.getByRole('region', { name: 'Subagents' })).not.toHaveClass('px-(--layout-md)');
-  expect(view.container.querySelector('[data-team-line]')).toHaveClass('h-(--layout-header)');
+  expect(view.container.querySelector('[data-team-line]')).toHaveClass('py-(--layout-fixed-7)', 'mouse:py-(--layout-fixed-5)');
 });
 
 describe('agent rows', () => {

@@ -146,7 +146,7 @@ export function TeamDigest({ agents, open, body, onToggle, dock, clock, stages }
   const now = useClock(clock?.busy_started_at !== undefined);
   const time = teamClockTime(clock, now);
   return (
-    <div data-digest-row data-team-line className={`@container/team relative isolate flex ${dock ? '-mx-(--layout-md) px-(--layout-md) box-content h-[calc(var(--layout-header)-2*var(--layout-pixel))]' : 'h-(--layout-header)'} min-w-0 items-center gap-x-(--layout-gap) ${dock && open ? 'border-b border-edge-strong' : ''}`}>
+    <div data-digest-row data-team-line className={`@container/team relative isolate flex ${dock ? '-mx-(--layout-md) px-(--layout-md) box-content h-[calc(var(--layout-header)-2*var(--layout-pixel))]' : 'py-(--layout-fixed-7) mouse:py-(--layout-fixed-5)'} min-w-0 items-center gap-x-(--layout-gap) ${dock && open ? 'border-b border-edge-strong' : ''}`}>
       {!dock && open && <span aria-hidden="true" className="pointer-events-none absolute left-(--layout-indent) right-0 bottom-0 border-b border-edge-strong" />}
       <CollapsibleTrigger variant="chronology" size="lg" open={open} inlineChevron
         aria-controls={body} aria-labelledby={`${label} ${tally}`} onClick={onToggle} data-step-digest
@@ -1085,7 +1085,7 @@ export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcr
 
 function teamLayout(mix: boolean, framed: boolean) {
   return {
-    section: mix ? "w-full py-(--layout-fixed-3) mouse:py-(--layout-pixel) face-app type-team text-white" : framed ? "border border-edge-strong bg-panel face-app type-team text-white" : "my-(--layout-lg) face-app type-team text-white",
+    section: mix ? "w-full mb-(--layout-xs) face-app type-team text-white" : framed ? "border border-edge-strong bg-panel face-app type-team text-white" : "my-(--layout-lg) face-app type-team text-white",
     body: mix ? "pl-(--layout-indent)" : framed ? "border-t border-edge-strong px-(--layout-md) sm:px-0" : "pl-(--layout-indent) [&_[data-team-chart]]:mr-0",
   };
 }
