@@ -58,7 +58,7 @@ import {
   formCodeLanguage,
   isRuntimeCodeBlock,
 } from '../lib/transcript-display';
-import { isForkNotice, isLeaderCancelNotice, outlineEntry, PREVIEW_WIDTH } from '../lib/transcript-outline';
+import { isForkNotice, isLeaderCancelNotice, PREVIEW_WIDTH } from '../lib/transcript-outline';
 import { useStickyOverlay } from '../lib/sticky-overlay';
 import {
   advanceSplit,
@@ -6163,7 +6163,6 @@ function CouncilRequestBody({ children }: { children: string }) {
 function CouncilPreview({ turn }: { turn: TranscriptTurn }) {
   const { council, position } = turn;
   const content = councilRequestContent(council) || turn.display_request || turn.request;
-  const { answer } = outlineEntry(turn);
   return (
     <div className="min-h-0 overflow-auto overscroll-contain px-(--layout-md) py-(--layout-control) emphasis-regular">
       <p className="pr-(--layout-rail) type-trace-caption casing-heading spacing-group text-dialog-hint">
@@ -6172,11 +6171,6 @@ function CouncilPreview({ turn }: { turn: TranscriptTurn }) {
       <div data-council-body className={`mt-(--layout-xs) type-copy text-dialog-foreground ${PROSE}`}>
         <UserCouncilMessageBody council={council} content={content || 'Council message unavailable.'} />
       </div>
-      {answer && (
-        <JustifiedProse className="mt-(--layout-sm) line-clamp-6 text-justify type-copy text-dialog-hint">
-          {answer}
-        </JustifiedProse>
-      )}
     </div>
   );
 }
