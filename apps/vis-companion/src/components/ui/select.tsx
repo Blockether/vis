@@ -21,7 +21,7 @@ import { showOption, useAnchoredLayer } from './use-anchored-layer';
 const SELECT_LIST_HEIGHT = 320;
 
 /** One row of an open list. A `null` value is the filter's none row, which clears every choice. */
-type SelectOption = { value: string; label: string; content?: ReactNode; disabled?: boolean };
+type SelectOption = { value: string; label: string; content?: ReactNode; menuContent?: ReactNode; disabled?: boolean };
 type SelectRow = { key: string; value: string | null; label: string; content: ReactNode; disabled: boolean; isChosen: boolean };
 
 /** The row that takes the focus when a list opens: the first chosen row, else the first available row. */
@@ -357,7 +357,7 @@ function selectOptions({ value, options, placeholder, noneLabel }: {
       key: `option:${option.value}`,
       value: option.value,
       label: option.label,
-      content: option.content ?? option.label,
+      content: option.menuContent ?? option.content ?? option.label,
       disabled: option.disabled ?? false,
       isChosen: isChosen(option.value),
     })),

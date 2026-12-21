@@ -11,6 +11,7 @@
 }
 
 .settings-view [data-slot="select-trigger"]:not([data-transcript-preview] *) {
+  column-gap: var(--layout-gap);
   background: transparent;
   box-shadow: none;
 }
@@ -21,6 +22,18 @@
 
 .settings-view [role="tab"]:not([data-transcript-preview] *) {
   padding-inline: var(--layout-gutter);
+}
+
+.settings-view .flex:has(> [data-setting-info]) {
+  column-gap: var(--layout-xs);
+}
+
+.settings-view nav .session-row-height {
+  min-height: var(--layout-project-row);
+}
+
+.settings-view nav .settings-expanded:not(:empty) {
+  margin-block: var(--layout-xs);
 }
 
 .settings-view > [data-slot="dialog-header"] {

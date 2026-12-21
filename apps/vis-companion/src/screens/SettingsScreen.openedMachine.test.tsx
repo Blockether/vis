@@ -131,22 +131,15 @@ describe('machine settings disclosures', () => {
     expect(band()).toHaveTextContent('Settings / tower / Models');
   });
 
-  it('manages each machine from its collapsed row without changing pages', async () => {
+  it('keeps machine rows for navigation and renaming in General', async () => {
     const tower = { url: URL_A, token: 't', label: 'tower' };
     const laptop = { url: URL_B, token: 't', label: 'laptop' };
-    const remove = vi.fn();
-    const primary = vi.fn();
     const rename = vi.fn();
-    render(<SettingsDialog gateways={[tower, laptop]} primaryUrl={URL_A} onMakePrimary={primary}
-      onRename={rename} onRemove={remove} onAddMachine={async () => {}} />);
+    render(<SettingsDialog gateways={[tower, laptop]} primaryUrl={URL_A}
+      onRename={rename} onAddMachine={async () => {}} />);
     const nav = within(screen.getByRole('navigation'));
     expect(nav.queryByText('Manage')).toBeNull();
-    const pinned = nav.getByRole('button', { name: 'Primary machine tower' });
-    expect(pinned).toBeDisabled();
-    expect(pinned).toHaveClass('icon-control');
-    expect(pinned.querySelector('svg')).toHaveClass('lucide-pin');
-    fireEvent.click(nav.getByRole('button', { name: 'Make primary laptop' }));
-    expect(primary).toHaveBeenCalledWith(laptop);
+    expect(nav.queryByRole('button', { name: /^(Primary machine|Make primary|Forget) / })).toBeNull();
     expect(nav.queryByRole('button', { name: /Rename/ })).toBeNull();
     const main = within(screen.getByRole('main'));
     fireEvent.click(main.getByRole('button', { name: 'Rename tower' }));
@@ -155,10 +148,6 @@ describe('machine settings disclosures', () => {
     fireEvent.blur(input);
     expect(rename).toHaveBeenCalledWith(tower, 'desktop');
     expect(nav.getByRole('button', { name: 'laptop', expanded: false })).toBeVisible();
-    fireEvent.click(nav.getByRole('button', { name: 'Forget laptop' }));
-    expect(remove).not.toHaveBeenCalled();
-    fireEvent.click(nav.getByRole('button', { name: 'Yes, forget' }));
-    expect(remove).toHaveBeenCalledWith(laptop);
     expect(band()).toHaveTextContent('Settings / tower / General');
   });
 
@@ -289,15 +278,14 @@ describe('machine settings disclosures', () => {
   it('keeps offline actions in one row when opened directly on a machine', async () => {
     const laptop = { url: 'http://10.0.0.8:7891', label: 'laptop' };
     globalThis.fetch = vi.fn<typeof fetch>().mockRejectedValue(new TypeError('Load failed'));
-    const remove = vi.fn();
     render(<SettingsDialog gateways={[laptop]} machineUrl={laptop.url}
-      onRemove={remove} onAddMachine={async () => {}} />);
+      onAddMachine={async () => {}} />);
     const nav = screen.getByRole('navigation');
     const retry = await within(nav).findByRole('button', { name: 'Retry connection to laptop' });
     expect(screen.getAllByRole('button', { name: 'Retry connection to laptop' })).toHaveLength(1);
-    expect(retry.parentElement).toContainElement(within(nav).getByRole('button', { name: 'Forget laptop' }));
+    expect(retry).toBeVisible();
+    expect(within(nav).queryByRole('button', { name: 'Forget laptop' })).toBeNull();
     expect(screen.queryByText('Manage')).toBeNull();
-    expect(remove).not.toHaveBeenCalled();
   });
 
   it('offers local name and address in General even when the machine is offline', async () => {

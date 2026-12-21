@@ -17,6 +17,7 @@ export function SettingInfo({ label, hint }: { label: string; hint?: ReactNode }
         type="button"
         variant="plain"
         nativeClick
+        data-setting-info=""
         className="grid size-7 shrink-0 place-items-center text-dialog-hint hover:text-white focus-visible:text-white"
         aria-label={name}
         aria-expanded={!!at}

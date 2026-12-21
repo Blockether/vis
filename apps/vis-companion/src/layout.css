@@ -196,6 +196,23 @@
   }
 }
 
+@utility settings-view {
+  --layout-project-row: var(--layout-button);
+
+  @variant pointer-fine {
+    --layout-project-row: var(--layout-action);
+  }
+
+  & > [data-slot="dialog-header"] {
+    --layout-header: var(--layout-button);
+  }
+
+  & nav {
+    --layout-gap: var(--layout-icon-gap);
+    --layout-field: var(--layout-project-row);
+  }
+}
+
 @utility settings-content {
   --layout-row: var(--layout-project-row);
   --layout-section: var(--layout-sm);

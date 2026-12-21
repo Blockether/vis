@@ -18,16 +18,20 @@ const palettes = [
   content: <span className="type-appearance">{label}</span>,
 }));
 
-const fonts = FONT_PAIRS.map(({ value, label, spacing }) => ({
-  value,
-  label,
-  content: (
-    <span className="inline-flex max-w-full items-baseline gap-(--layout-gap)">
-      <span data-font={value} className="truncate face-app type-appearance">{label}</span>
-      <span className="shrink-0 type-settings-detail">{spacing}</span>
-    </span>
-  ),
-}));
+const fonts = FONT_PAIRS.map(({ value, label, spacing }) => {
+  const name = <span data-font={value} className="truncate face-app type-appearance">{label}</span>;
+  return {
+    value,
+    label,
+    content: name,
+    menuContent: (
+      <span className="flex items-baseline justify-between gap-(--layout-gap)">
+        {name}
+        <span className="shrink-0 type-caption italic opacity-80">({spacing})</span>
+      </span>
+    ),
+  };
+});
 
 const picker = 'type-appearance max-w-[65%] justify-end border-0 bg-transparent pr-0 focus-visible:underline focus-visible:ring-0';
 

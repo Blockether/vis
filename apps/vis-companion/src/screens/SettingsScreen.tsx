@@ -92,15 +92,7 @@ type SettingsDialogProps = {
   machineUrl?: string;
   /** Pairing is setup, and setup happens HERE — never by leaving this dialog. */
   onAddMachine: (conn: GatewayConn, makeActive?: boolean) => Promise<void>;
-  /**
-   * A machine's own verbs act on the ROW they came out of, and every one of them
-   * names its machine. They used to act on whichever machine the column happened
-   * to be READING, because they were controls in that machine's own panel — so a
-   * fleet's verbs all pointed at one row, and the row under the thumb was not it.
-   */
-  onMakePrimary?: (conn: GatewayConn) => void | Promise<void>;
   onRename?: (conn: GatewayConn, label: string | undefined) => void | Promise<void>;
-  onRemove?: (conn: GatewayConn) => void | Promise<void>;
   /**
    * Bind one machine to a different address. It acts on the ROW it came out of —
    * the machine's own address line — and never on another machine's.
@@ -271,9 +263,7 @@ function useSettingsDialog({
   notice,
   onDismissNotice,
   onAddMachine,
-  onMakePrimary,
   onRename,
-  onRemove,
   onSelectAddress,
   onClose,
   contextSession,
@@ -439,8 +429,8 @@ function useSettingsDialog({
   const hasIdentity = Boolean(onRename || onSelectAddress);
 
   return {
-    gateways, primaryUrl, providerMachineUrl, providerId, startOnMachines, notice, onDismissNotice,
-    onAddMachine, onMakePrimary, onRename, onRemove, onSelectAddress, onClose, contextSession,
+    gateways, providerMachineUrl, providerId, startOnMachines, notice, onDismissNotice,
+    onAddMachine, onRename, onSelectAddress, onClose, contextSession,
     local, appearance, setAppearance, pref, speechPrefs, themeSave, fontSave,
     err, setErr, isAdding, setIsAdding, addRef, search, setSearch, searchInput, needle,
     clearSearch, clearSearchText, chooseTheme, changeSpeech, selected, expandedId, setExpandedId,
@@ -455,12 +445,12 @@ type SettingsDialogModel = ReturnType<typeof useSettingsDialog>;
 
 function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; showPage: boolean }) {
   const {
-    gateways, primaryUrl, startOnMachines, onAddMachine, onMakePrimary, onRemove, local, isAdding,
+    gateways, startOnMachines, onAddMachine, local, isAdding,
     setIsAdding, addRef, search, setSearch, searchInput, needle, clearSearch, clearSearchText,
     expandedId, setExpandedId, expandedGroups, failedUrl, setFailedUrl, health, retry, navItem,
     hasIdentity,
   } = model;
-  const machineNav = (conn: GatewayConn, actions: ReactNode) => {
+  const machineNav = (conn: GatewayConn) => {
     const id = machineId(conn);
     const label = machineLabel(conn);
     const state = health[conn.url]?.state;
@@ -498,7 +488,6 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
               <RefreshIcon isBusy={checking} className="size-(--layout-icon) shrink-0" />
             </Button>
           )}
-          {actions}
         </div>
         {open && (
           <div className="settings-expanded">
@@ -532,9 +521,6 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
         conns={gateways}
         renderNavigation={machineNav}
         health={health}
-        primaryUrl={primaryUrl}
-        onMakePrimary={onMakePrimary}
-        onForget={onRemove}
       />
       <Button
         variant="plain"
@@ -663,7 +649,7 @@ function SettingsContent({ model, actions, title, machineAvailable, showIdentity
   showIdentity: boolean;
 }) {
   const {
-    primaryUrl, providerMachineUrl, providerId, onRename, onSelectAddress, contextSession,
+    providerMachineUrl, providerId, onRename, onSelectAddress, contextSession,
     speechPrefs, search, needle, changeSpeech, selected, page, setMachineGroups, diagOpen,
     setDiagOpen, health, retry, hiddenMachines, shownMachines, isDiagnosticsShown,
   } = model;
@@ -695,7 +681,6 @@ function SettingsContent({ model, actions, title, machineAvailable, showIdentity
           <MachineRows
             conns={shownMachines}
             health={health}
-            primaryUrl={primaryUrl}
             openUrls={new Set(shownMachines.map((conn) => conn.url))}
             onRetry={retry}
             renderPanel={(conn) => machineSettings(conn)}

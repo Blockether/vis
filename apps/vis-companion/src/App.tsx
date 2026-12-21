@@ -11,7 +11,7 @@ import { DIALOG_SELECTOR } from '@/components/ui/layers';
 import { OpenMachineSettings, OpenScopedSettings } from './lib/open-settings';
 import { useFindKey } from './lib/find-key';
 import { normalizeBase } from './lib/gateway';
-import { setActiveUrl, setPrimaryUrl, upsertConnection, removeConnection } from './lib/storage';
+import { upsertConnection } from './lib/storage';
 import { isIosNativeApp } from './lib/host';
 import { splitScreen } from './lib/split-screen';
 import { SessionEventsContext } from './lib/session-events';
@@ -558,11 +558,11 @@ function SettingsOverlay({
   layout: { shellView, blocked },
 }: { state: ShellState; layout: ShellLayout }) {
   const {
-    active, conns, primary, setPrimary, setActive, addConnection, selectMachineAddress,
+    active, conns, primary, addConnection, selectMachineAddress,
     launchNotice, setLaunchNotice, setOffline, refresh,
   } = gateways;
   const { settingsDestination, setSettingsDestination } = settings;
-  const { openTarget, setOpenTarget } = sessions;
+  const { openTarget } = sessions;
   if (!settingsDestination && shellView !== 'settings' && !launchNotice) return null;
   return (
     <SettingsDialog
@@ -577,20 +577,9 @@ function SettingsOverlay({
       machineUrl={settingsDestination?.machineUrl}
       contextSession={openTarget ? { url: openTarget.conn.url, sid: openTarget.sid } : undefined}
       onAddMachine={addConnection}
-      onMakePrimary={async (conn) => {
-        await Promise.all([setPrimaryUrl(conn.url), setActiveUrl(conn.url)]);
-        setPrimary(conn);
-        setActive(conn);
-        setOpenTarget(null);
-        setOffline(null);
-      }}
       onRename={async (conn, label) => {
         const updated = { ...conn, label };
         await upsertConnection(updated);
-        await refresh();
-      }}
-      onRemove={async (conn) => {
-        await removeConnection(conn.url);
         await refresh();
       }}
       onSelectAddress={selectMachineAddress}

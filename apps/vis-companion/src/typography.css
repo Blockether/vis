@@ -252,6 +252,12 @@
   --preview-badge-line: 1;
 }
 
+[data-font='geist-mono'],
+[data-font='plex-mono'],
+[data-font='dm-mono'],
+[data-font='fira-code'] {
+  --font-sans: var(--font-mono);
+}
 [data-font='jetbrains-fira'] {
   --font-sans: var(--font-jetbrains);
   --font-mono: var(--font-fira-code);
@@ -262,6 +268,7 @@
 [data-font='dm-sans'] {
   --font-sans: var(--font-dm-sans);
 }
+[data-font='dm-mono'],
 [data-font='dm-sans'] {
   --font-mono: 'DM Mono', 'JetBrains Mono Variable', 'SFMono-Regular', Consolas, monospace;
 }
@@ -272,6 +279,7 @@
   --font-sans: 'Geist Variable', 'Inter Variable', system-ui, sans-serif;
 }
 [data-font='geist'],
+[data-font='geist-mono'],
 [data-font='schibsted-grotesk'] {
   --font-mono: 'Geist Mono Variable', 'JetBrains Mono Variable', monospace;
 }
@@ -286,6 +294,7 @@
   --font-sans: 'Rubik Variable', 'Inter Variable', system-ui, sans-serif;
 }
 [data-font='dm-fira'],
+[data-font='fira-code'],
 [data-font='rubik'] {
   --font-mono: var(--font-fira-code);
 }
@@ -293,6 +302,7 @@
   --font-sans: 'Nunito Variable', 'Inter Variable', system-ui, sans-serif;
 }
 [data-font='dm-plex'],
+[data-font='plex-mono'],
 [data-font='nunito'] {
   --font-mono: 'IBM Plex Mono', 'JetBrains Mono Variable', monospace;
 }

@@ -191,10 +191,7 @@ describe('the app bar', () => {
     await userEvent.click(nav.getByRole('button', { name: 'laptop' }));
     expect(screen.queryByRole('group', { name: 'laptop actions' })).toBeNull();
     expect(nav.queryByRole('button', { name: 'Manage machines' })).toBeNull();
-    await userEvent.click(nav.getByRole('button', { name: 'Forget laptop' }));
-    expect(await screen.findByRole('group', { name: 'Forget laptop?' })).toBeVisible();
-    await userEvent.keyboard('{Escape}');
-    await waitFor(() => expect(screen.queryByRole('group', { name: 'Forget laptop?' })).toBeNull());
+    expect(nav.queryByRole('button', { name: /^(Forget|Make primary|Primary machine) / })).toBeNull();
     expect(screen.getAllByRole('button', { name: 'Close Settings' })).toHaveLength(1);
     await userEvent.click(close);
     await waitFor(() =>

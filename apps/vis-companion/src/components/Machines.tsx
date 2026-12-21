@@ -27,7 +27,7 @@ import { Button } from '@/components/ui/button';
 import { CollapsibleContent } from '@/components/ui/collapsible';
 import { CopyButton } from '@/components/ui/copy-button';
 import { Input } from '@/components/ui/input';
-import { ItemConfirm, Item } from '@/components/ui/item';
+import { Item } from '@/components/ui/item';
 import { Spinner } from '@/components/ui/spinner';
 import { Text } from '@/components/ui/text';
 import {
@@ -40,11 +40,8 @@ import {
   PencilIcon,
   RefreshIcon,
   SortIcon,
-  PinIcon,
   DropdownChevronIcon,
-  TrashIcon,
 } from './icons';
-import { SwipeActions, type SwipeAction } from './SwipeActions';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { MENU_WIDTH } from '@/components/ui/menu-sizes';
 import { PROBE_TIMEOUT_MS, type GwState, type GwHealth, isFresh } from './fleet-health';
@@ -372,21 +369,16 @@ export function MachineIdentity({ conn, onRename, onSelectAddress }: {
  * Paired machines render as one-line rows. A sole online machine's settings stay
  * visible under a static header; fleets disclose each machine independently.
  * Unavailable rows retry their connection, showing progress while checking.
- * Management verbs remain available through each row's `SwipeActions`.
  */
 export function MachineRows({
   conns,
   selectedUrl,
   openUrls,
   renderPanel,
-  primaryUrl,
   health,
   onPick,
   onRetry,
   renderNavigation,
-  alignMenuWithHeader = false,
-  onMakePrimary,
-  onForget,
 }: {
   conns: GatewayConn[];
   /** The row painted "you are here", in a list whose rows are places to GO. */
@@ -400,36 +392,14 @@ export function MachineRows({
    * This machine's settings, mounted only while its row is open and online.
    */
   renderPanel?: (conn: GatewayConn) => ReactNode;
-  primaryUrl?: string | null;
   health: Record<string, GwHealth>;
   onPick?: (conn: GatewayConn) => void;
   /** Recheck only this machine without selecting it or opening settings. */
   onRetry?: (conn: GatewayConn) => void | Promise<void>;
-  /** Settings places the machine actions beside the section toggle. */
-  renderNavigation?: (conn: GatewayConn, actions: ReactNode) => ReactNode;
-  /** Settings rows align the menu mark with the section action above. */
-  alignMenuWithHeader?: boolean;
-  /** Rank this machine first: the app opens on it, and the row wears `PRIMARY`. */
-  onMakePrimary?: (conn: GatewayConn) => void | Promise<void>;
-  /** Deletes this machine's address and token from this device. */
-  onForget?: (conn: GatewayConn) => void | Promise<void>;
+  renderNavigation?: (conn: GatewayConn) => ReactNode;
 }) {
-  const [forgetting, setForgetting] = useState<string | null>(null);
   // One id per LIST, so a machine's panel can be named by the row that opens it.
   const listId = useId();
-  useEffect(() => {
-    if (!forgetting) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      event.stopPropagation();
-      setForgetting(null);
-    };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [forgetting]);
-
-  // Rank marks only exist where there is a fleet to rank: see the header.
   const isFleet = conns.length > 1;
   // A panel that has opened stays mounted while its machine is not online, only hidden.
   // A backgrounded Android app loses the network, so a probe reports the machine offline.
@@ -455,20 +425,6 @@ export function MachineRows({
         const hv = healthView(health[conn.url]);
         const name = machineLabel(conn);
 
-        if (forgetting === conn.url)
-          return (
-            <ItemConfirm
-              key={conn.url}
-              question={`Forget ${name}?`}
-              confirmLabel="Yes, forget"
-              onKeep={() => setForgetting(null)}
-              onConfirm={() => {
-                setForgetting(null);
-                void onForget?.(conn);
-              }}
-            />
-          );
-
         const isOnline = hv.state === 'online';
         const isChecking = hv.state === 'checking';
         const isStatic = isOnline && Boolean(renderPanel) && (!isFleet || !onPick);
@@ -478,139 +434,83 @@ export function MachineRows({
         // The open row and the "you are here" row wear one paper: a list does one of
         // the two, and a machine standing out of it looks the same either way.
         const isMarked = isOpen || conn.url === selectedUrl;
-        const isPrimaryMark = isFleet && conn.url === primaryUrl;
         const panelId = `${listId}-machine-${index}`;
-        const actions: SwipeAction[] = [];
-        if (onMakePrimary && conn.url !== primaryUrl)
-          actions.push({
-            key: 'primary',
-            label: 'Primary',
-            name: 'Make primary',
-            icon: <PinIcon className="size-4" />,
-            tone: 'accent',
-            onSelect: () => void onMakePrimary(conn),
-          });
-        if (onForget)
-          actions.push({
-            key: 'forget',
-            label: 'Forget',
-            name: 'Forget',
-            icon: <TrashIcon className="size-4" />,
-            tone: 'danger',
-            onSelect: () => setForgetting(conn.url),
-          });
-
-        if (renderNavigation) {
-          const controls = (
-            <div className="flex shrink-0 items-center icon-row [&_svg]:size-(--layout-icon)">
-              {onMakePrimary && conn.url === primaryUrl && (
-                <Button variant="default" size="icon" disabled aria-label={`Primary machine ${name}`} title="Primary machine"
-                  className="disabled:text-accent-ink after:size-9 pointer-fine:after:size-7 mouse:after:size-7">
-                  <PinIcon filled className="size-4" />
-                </Button>
-              )}
-              {actions.map((action) => (
-                <Button
-                  key={action.key}
-                  variant={action.tone === 'danger' ? 'remove' : 'ghost'}
-                  size="icon"
-                  nativeClick
-                  aria-label={`${action.name ?? action.label} ${name}`}
-                  title={action.name ?? action.label}
-                  onClick={(event) => action.onSelect(event.currentTarget)}
-                  className="text-dialog-hint after:size-9 pointer-fine:after:size-7 mouse:after:size-7"
-                >
-                  {action.icon}
-                </Button>
-              ))}
-            </div>
-          );
-          return <div key={panelKey(conn)}>{renderNavigation(conn, controls)}</div>;
-        }
-
+        if (renderNavigation) return <div key={panelKey(conn)}>{renderNavigation(conn)}</div>;
         return (
           <div key={conn.id ?? conn.url} className="min-w-0">
-            <SwipeActions label={name} actions={actions} alignMenuWithHeader={alignMenuWithHeader}>
-              {/* The paper belongs to the whole row: a machine standing open is one
-                  slab, and its own settings hang under that slab. */}
-              <div className={`min-w-0 ${isMarked ? 'bg-panel-2' : ''}`}>
-                <Row
-                  {...(!isStatic && { selected: isMarked })}
-                  onClick={
-                    isStatic
-                      ? undefined
-                      : () => {
-                          if (isOnline) onPick?.(conn);
-                          else if (!isChecking) void onRetry?.(conn);
-                        }
-                  }
-                  className={
-                    isStatic
-                      ? 'flex min-h-(--layout-row) min-w-0 items-center gap-(--layout-md) px-(--layout-gutter)'
-                      : 'min-w-0 gap-(--layout-md)'
-                  }
-                  aria-label={
-                    !isOnline
-                      ? `${isChecking ? 'Checking' : 'Retry'} connection to ${name}`
-                      : undefined
-                  }
-                  aria-disabled={isChecking || (!isOnline && !onRetry) || undefined}
-                  aria-busy={isChecking || undefined}
-                  aria-expanded={isOnline && renderPanel && !isStatic ? isOpen : undefined}
-                  aria-controls={isOpen && !isStatic ? panelId : undefined}
+            {/* The paper belongs to the whole row: a machine standing open is one
+                slab, and its own settings hang under that slab. */}
+            <div className={`min-w-0 ${isMarked ? 'bg-panel-2' : ''}`}>
+              <Row
+                {...(!isStatic && { selected: isMarked })}
+                onClick={
+                  isStatic
+                    ? undefined
+                    : () => {
+                        if (isOnline) onPick?.(conn);
+                        else if (!isChecking) void onRetry?.(conn);
+                      }
+                }
+                className={
+                  isStatic
+                    ? 'flex min-h-(--layout-row) min-w-0 items-center gap-(--layout-md) px-(--layout-gutter)'
+                    : 'min-w-0 gap-(--layout-md)'
+                }
+                aria-label={
+                  !isOnline
+                    ? `${isChecking ? 'Checking' : 'Retry'} connection to ${name}`
+                    : undefined
+                }
+                aria-disabled={isChecking || (!isOnline && !onRetry) || undefined}
+                aria-busy={isChecking || undefined}
+                aria-expanded={isOnline && renderPanel && !isStatic ? isOpen : undefined}
+                aria-controls={isOpen && !isStatic ? panelId : undefined}
+              >
+                {/* A machine that does not answer says so in its own name: the name takes
+                    the state ink, and the state follows it in brackets, as a rank does. */}
+                <span
+                  className={`flex min-w-0 flex-1 items-center gap-(--layout-gap) ${isOnline || isChecking ? '' : hv.textClass}`}
                 >
-                  {/* A machine that does not answer says so in its own name: the name takes
-                      the state ink, and the state follows it in brackets, as a rank does. */}
-                  <span
-                    className={`flex min-w-0 flex-1 items-center gap-(--layout-gap) ${isOnline || isChecking ? '' : hv.textClass}`}
-                  >
-                    <Text variant="label" ink={isOnline || isChecking ? undefined : 'inherit'} className="truncate">
-                      {name}
-                    </Text>
-                    {!isOnline && (
-                      <span className={`shrink-0 ${hv.textClass}`} title={hv.why ?? hv.label}>
-                        <Text variant="meta" ink="inherit">
-                          ({hv.label.toLowerCase()})
-                        </Text>
-                      </span>
-                    )}
-                    {isPrimaryMark && (
-                      <Text variant="meta" className="shrink-0">
-                        (primary)
-                      </Text>
-                    )}
-                    {/* `Primary` already says why this device stays on the row. */}
-                    {conn.pinned && !isPrimaryMark && (
-                      <Text variant="meta" className="shrink-0">
-                        (pinned)
-                      </Text>
-                    )}
-                  </span>
-                  {isOnline && hv.ms != null && (
+                  <Text variant="label" ink={isOnline || isChecking ? undefined : 'inherit'} className="truncate">
+                    {name}
+                  </Text>
+                  {!isOnline && (
                     <span className={`shrink-0 ${hv.textClass}`} title={hv.why ?? hv.label}>
                       <Text variant="meta" ink="inherit">
-                        {`${hv.ms}ms`}
+                        ({hv.label.toLowerCase()})
                       </Text>
                     </span>
                   )}
-                  {!isOnline ? (
-                    <RefreshIcon isBusy={isChecking} className="size-3 shrink-0 text-dialog-hint" />
-                  ) : renderPanel && !isStatic ? (
-                    <ChevronIcon open={isOpen} className="size-3.5 shrink-0 text-dialog-hint" />
-                  ) : null}
-                </Row>
-              </div>
-            </SwipeActions>
-            {renderPanel && (
-              <CollapsibleContent
-                id={panelId}
-                open={isOpen}
-                isKept={keepsPanel}
-                className={`min-w-0 ${isStatic ? '' : 'settings-expanded'} ${isFleet ? 'border-l border-edge-strong' : ''}`}
-              >
-                {() => renderPanel(conn)}
-              </CollapsibleContent>
-            )}
+                  {conn.pinned && (
+                    <Text variant="meta" className="shrink-0">
+                      (pinned)
+                    </Text>
+                  )}
+                </span>
+                {isOnline && hv.ms != null && (
+                  <span className={`shrink-0 ${hv.textClass}`} title={hv.why ?? hv.label}>
+                    <Text variant="meta" ink="inherit">
+                      {`${hv.ms}ms`}
+                    </Text>
+                  </span>
+                )}
+                {!isOnline ? (
+                  <RefreshIcon isBusy={isChecking} className="size-3 shrink-0 text-dialog-hint" />
+                ) : renderPanel && !isStatic ? (
+                  <ChevronIcon open={isOpen} className="size-3.5 shrink-0 text-dialog-hint" />
+                ) : null}
+              </Row>
+            </div>
+          {renderPanel && (
+            <CollapsibleContent
+              id={panelId}
+              open={isOpen}
+              isKept={keepsPanel}
+              className={`min-w-0 ${isStatic ? '' : 'settings-expanded'} ${isFleet ? 'border-l border-edge-strong' : ''}`}
+            >
+              {() => renderPanel(conn)}
+            </CollapsibleContent>
+          )}
           </div>
         );
       })}
