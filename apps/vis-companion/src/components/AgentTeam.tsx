@@ -136,8 +136,8 @@ export function TeamDigest({ agents, open, body, onToggle, dock, clock }: {
         aria-controls={body} onClick={onToggle} data-step-digest
         className="relative min-h-6 flex-1 rhythm-trace"
         tally={<span className="ml-auto flex items-center gap-(--layout-gap) pl-(--layout-sm)">
-          {!open && <MixProgress agents={agents} />}
-          {time !== undefined && <IconText data-team-time className={`text-code-duration ${open ? '' : 'border-l border-code-duration/40 pl-(--layout-sm)'}`}>
+          <MixProgress agents={agents} />
+          {time !== undefined && <IconText data-team-time className="text-code-duration border-l border-code-duration/40 pl-(--layout-sm)">
             <Clock aria-hidden="true" className="size-3.5" />
             {formatAgentTime(time)}
           </IconText>}
@@ -444,6 +444,8 @@ function DependencyMap({ rows, tracks, vertical }: {
   tracks: ReturnType<typeof dependencyTracks>;
   vertical: boolean;
 }) {
+  const [open, toggle] = useChunkDisclosure('team-dependencies');
+  const body = useId();
   // Start at the final tasks and follow each edge back to its prerequisites.
   const levels = rows.map(() => 0);
   for (let pass = 0; pass < rows.length; pass++) {
@@ -462,24 +464,30 @@ function DependencyMap({ rows, tracks, vertical }: {
   const width = Math.max(300, vertical ? breadth * 82 : depth * 92 + 60);
   const height = vertical ? depth * 55 + 42 : breadth * 38 + 12;
   const points = groups.map((group, i) => {
-    const along = levels[i] / Math.max(1, depth);
+    const along = (depth - levels[i]) / Math.max(1, depth);
     const across = (group.indexOf(i) + 0.5) / group.length;
     return vertical ? { x: across * width, y: 21 + along * (height - 42) } :
       { x: 30 + along * (width - 60), y: 6 + across * (height - 12) };
   });
   return (
-    <div className="overflow-x-auto border-y border-edge">
+    <div className="border-t border-edge">
+      <CollapsibleTrigger variant="chronology" inlineChevron open={open} aria-controls={body}
+        onClick={() => toggle(value => !value)}>
+        Dependencies
+      </CollapsibleTrigger>
+      <CollapsibleContent id={body} open={open}>
+      <div className="overflow-x-auto">
       <svg data-graph aria-hidden="true" className="mx-auto block text-dialog-hint" width={width} height={height}>
         {tracks.map(({ source, target }) => {
-          const a = points[target];
-          const b = points[source];
+          const a = points[source];
+          const b = points[target];
           const x = b.x - (vertical ? 0 : 17);
           const y = b.y - (vertical ? 13 : 0);
           const mid = vertical ? (a.y + b.y) / 2 : (a.x + b.x) / 2;
           const path = vertical
             ? `M${a.x} ${a.y + 11} C${a.x} ${mid} ${x} ${mid} ${x} ${y} m -4 -5 l4 5 4 -5`
             : `M${a.x + 16} ${a.y} C${mid} ${a.y} ${mid} ${y} ${x} ${y} m -5 -4 l5 4 -5 4`;
-          return <path key={target + '-' + source} data-link={target + '-' + source} d={path} fill="none" stroke="currentColor" strokeWidth="1.25" />;
+          return <path key={target + '-' + source} data-link={source + '-' + target} d={path} fill="none" stroke="currentColor" strokeWidth="1.25" />;
         })}
         {rows.map((agent, i) => (
           <text key={agent.session_id} x={points[i].x} y={points[i].y} textAnchor="middle" dominantBaseline="central"
@@ -488,6 +496,8 @@ function DependencyMap({ rows, tracks, vertical }: {
           </text>
         ))}
       </svg>
+      </div>
+      </CollapsibleContent>
     </div>
   );
 }
@@ -504,8 +514,7 @@ function TeamTree({ rows, leader, now, onSelect }: TableProps) {
       {leader?.note && leader.end == null && (
         <div className="py-(--layout-sm) [overflow-wrap:anywhere]"><RowNote>{leader.note}</RowNote></div>
       )}
-      {map && tracks.length > 0 && <DependencyMap rows={rows} tracks={tracks} vertical={mode === 'vertical'} />}
-      <ul className="ml-(--layout-sm)">
+      <ul className={lines ? 'ml-(--layout-sm)' : undefined}>
         {rows.map((agent, index) => {
           const status = agentStatus(agent);
           const running = status.text === 'running';
@@ -553,6 +562,7 @@ function TeamTree({ rows, leader, now, onSelect }: TableProps) {
           );
         })}
       </ul>
+      {map && tracks.length > 0 && <DependencyMap rows={rows} tracks={tracks} vertical={mode === 'vertical'} />}
     </div>
   );
 }

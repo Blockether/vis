@@ -139,7 +139,7 @@ const options = [
 ] as const;
 function Preview() {
   const [index, setIndex] = useState(() => options.findIndex(([id]) => id === 'mix'));
-  const [arrows, setArrows] = useState<ArrowMode>('fork');
+  const [arrows, setArrows] = useState<ArrowMode>('horizontal');
   const [scenario, setScenario] = useState('five');
   const issues = scenario === 'issues';
   const [state, setState] = useState(0);
@@ -215,7 +215,7 @@ function TeamStyles() {
           <Button key={size} variant="plain" nativeClick aria-pressed={heading === size} onClick={() => setHeading(size)}
             className={heading === size ? 'cursor-pointer underline' : 'cursor-pointer text-dialog-hint'}>{label}</Button>)}
       </div>
-      <TeamView.Provider value="mix"><TeamArrows.Provider value="fork">
+      <TeamView.Provider value="mix"><TeamArrows.Provider value="horizontal">
         {[true, false].map(live => <div key={String(live)} className={`${treatment} space-y-(--layout-sm) [&_h2]:hidden`}>
           <h3 className="type-detail text-dialog-hint">{live ? 'W trakcie' : 'Po zakończeniu'}</h3>
           <div className="flex items-center justify-between"><span className={`${heading} emphasis-strong text-code-syntax-number`}>You</span><span className="type-turn-meta text-dialog-hint">10:24</span></div>

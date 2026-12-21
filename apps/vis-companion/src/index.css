@@ -652,6 +652,11 @@ iframe[data-scaled-preview] {
 [data-activity-axis]:has([data-count-pair]:nth-last-child(3 of [data-count-pair]) > [data-count-digits="4"]) { --count-3: 2.8em; }
 [data-count-pair]:nth-last-child(3 of [data-count-pair]) > [data-count-digits] { min-width: var(--count-3, 0.7em); }
 
+/* Keep status counts and clocks in their own ink when a digest is active. */
+[data-step-digest]:enabled:is(:hover, :focus-visible) > :is(svg, .text-code-duration) {
+  color: var(--color-accent-ink);
+}
+
 /* A closed step row is 24px around one 16px line; its touch target grows outside the layout.
    Above a team card, its blank lower half widens the gap. The row gives it back, so the card
    stands as far from the step text as from the answer. */

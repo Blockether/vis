@@ -64,12 +64,16 @@ it('groups prerequisites by destination and points only to dependent agents', ()
       <TurnAgents {...props} agents={agents} />
     </TeamViewContext.Provider>
   );
-  const edges = Array.from(container.querySelectorAll('[data-edge]'));
-  expect(edges.map(edge => edge.getAttribute('data-edge'))).toEqual(['a3-a1', 'a3-a2', 'a5-a3', 'a5-a4']);
-  const targets = Array.from(container.querySelectorAll('[data-arrow-to]'));
-  expect(targets.map(arrow => arrow.getAttribute('data-arrow-to'))).toEqual(['a3', 'a5']);
-  expect(targets[0].closest('li')).toContainElement(container.querySelector('[data-agent-row="2"]'));
-  expect(targets[1].closest('li')).toContainElement(container.querySelector('[data-agent-row="4"]'));
+  expect(container.querySelector('[data-edge]')).toBeNull();
+  expect(container.querySelector('[data-graph]')).toBeNull();
+  expect(container.querySelector('[data-count-pair]')).toHaveTextContent('5');
+  fireEvent.click(screen.getByRole('button', { name: 'Dependencies' }));
+  const edges = Array.from(container.querySelectorAll('[data-link]'));
+  expect(edges.map(edge => edge.getAttribute('data-link'))).toEqual(['0-2', '1-2', '2-4', '3-4']);
+  const x = (id: string) => Number(screen.getByText(id, { selector: 'text' }).getAttribute('x'));
+  expect(x('A1')).toBeLessThan(x('A3'));
+  expect(x('A3')).toBeLessThan(x('A5'));
+  expect(x('A4')).toBeLessThan(x('A5'));
   expect(screen.getByRole('region', { name: 'Subagents' })).toHaveClass('py-(--layout-fixed-3)', 'mouse:py-(--layout-pixel)');
 });
 
