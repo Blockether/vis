@@ -137,7 +137,7 @@ export function TeamDigest({ agents, open, body, onToggle, dock, clock }: {
   const time = teamClockTime(clock, now);
   return (
     <div data-digest-row data-team-line className={`isolate flex ${dock ? '-mx-(--layout-md) px-(--layout-md) box-content h-[calc(var(--layout-header)-2*var(--layout-pixel))]' : 'relative h-(--layout-header)'} min-w-0 items-center gap-x-(--layout-gap) ${dock && open ? 'border-b border-edge-strong' : ''}`}>
-      {!dock && open && <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 border-b border-edge-strong" />}
+      {!dock && open && <span aria-hidden="true" className="pointer-events-none absolute left-(--layout-indent) right-0 bottom-0 border-b border-edge-strong" />}
       <CollapsibleTrigger variant="chronology" size="lg" open={open} inlineChevron
         aria-controls={body} onClick={onToggle} data-step-digest
         className="relative min-h-6 flex-1 rhythm-trace"
@@ -690,13 +690,13 @@ function TeamTree({ rows, leader, now, onSelect, dock }: TableProps) {
                 <DependencyLines tracks={tracks} index={index} rows={rows} />
               </span>}
               <AgentReply agent={agent} label={agentKey(agent, index)} onSelect={onSelect}>
-                <span title={status.text} className={`${status.ink} figures-table`}>{agentKey(agent, index)}</span>
-                <span className="flex min-w-0 items-center gap-(--layout-gap)">
-                  {role.text !== NO_ROLE && <Tooltip role="img" aria-label={role.text} content={role.text} className={`shrink-0 ${role.ink}`}>
+                <span className={`inline-flex items-center gap-(--layout-compact) ${status.ink} figures-table`}>
+                  {role.text !== NO_ROLE && <span role="img" aria-label={role.text} className={role.ink}>
                     <RoleIcon aria-hidden="true" className="size-3" />
-                  </Tooltip>}
-                  <span className={`truncate group-enabled:group-hover:underline text-white ${running ? 'emphasis-strong' : ''}`}>{agentLabel(agent, rows)}</span>
+                  </span>}
+                  <span title={status.text}>{agentKey(agent, index)}</span>
                 </span>
+                <span className={`truncate group-enabled:group-hover:underline text-white ${running ? 'emphasis-strong' : ''}`}>{agentLabel(agent, rows)}</span>
                 <span className="sr-only">{status.text}</span>
                 {update && (
                   <span className="col-start-2 min-w-0 line-clamp-1 whitespace-normal text-left type-trace-detail text-dialog-hint [overflow-wrap:anywhere]">
@@ -1057,7 +1057,7 @@ export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcr
 function teamLayout(mix: boolean, framed: boolean) {
   return {
     section: mix ? "w-full py-(--layout-fixed-3) mouse:py-(--layout-pixel) face-app type-team text-white" : framed ? "border border-edge-strong bg-panel face-app type-team text-white" : "my-(--layout-lg) face-app type-team text-white",
-    body: mix ? "" : framed ? "border-t border-edge-strong px-(--layout-md) sm:px-0" : "pl-(--layout-indent) [&_[data-team-chart]]:mr-0",
+    body: mix ? "pl-(--layout-indent)" : framed ? "border-t border-edge-strong px-(--layout-md) sm:px-0" : "pl-(--layout-indent) [&_[data-team-chart]]:mr-0",
   };
 }
 

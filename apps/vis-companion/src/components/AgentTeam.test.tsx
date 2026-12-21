@@ -55,19 +55,18 @@ const rowTexts = () => screen.getAllByRole('button').filter((row) => row.hasAttr
 
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-it('previews a finished reply without opening its session and skips empty results', async () => {
+it('previews a finished reply without opening its session and skips empty results', () => {
   const onOpen = vi.fn();
   const agent = { ...child, id: 'a1', title: 'Review', role: 'research', status: 'completed' as const, result: 'Checks **passed**.' };
   renderOpen(<TeamViewContext.Provider value="mix">
     <TurnAgents agents={[agent, { ...child, id: 'a2', session_id: 'second' }]} onOpen={onOpen} />
   </TeamViewContext.Provider>);
-  const toggle = screen.getByRole('button', { name: /A1\s*research\s*Review/ });
+  const toggle = screen.getByRole('button', { name: /research\s*A1\s*Review/ });
   const icon = within(toggle).getByRole('img', { name: 'research' });
   expect(icon).toHaveClass('text-role-research');
   expect(within(toggle).queryByText('research')).toBeNull();
-  fireEvent.pointerEnter(icon, { pointerType: 'mouse', buttons: 0 });
-  expect(await screen.findByRole('tooltip')).toHaveTextContent('research');
-  fireEvent.pointerLeave(icon);
+  expect(icon.closest('[data-slot="tooltip-trigger"], [title]')).toBeNull();
+  expect(toggle.closest('.pl-\\(--layout-indent\\)')).not.toBeNull();
   expect(toggle).toHaveAttribute('aria-expanded', 'false');
   expect(screen.queryByText('passed')).toBeNull();
   fireEvent.click(toggle);
