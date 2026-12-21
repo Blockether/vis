@@ -96,16 +96,7 @@ impl FileDoor<'_> {
         access: Access,
     ) -> Result<Resolved, Error> {
         let requested = self.scope.root.join(expand_home(requested, self.home));
-        let target = real_or_missing(&requested)?;
-        #[cfg(unix)]
-        let named = target.symlink_metadata().map(|m| Identity::from(&m));
-        #[cfg(windows)]
-        let named = windows::named_identity(&target);
-        let identity = match named {
-            Ok(identity) => Some(identity),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-            Err(e) => return Err(e.into()),
-        };
+        let (target, identity) = named_target(&requested)?;
         self.authorize(authority, &target, access, identity)?;
         Ok(Resolved { requested, target })
     }
@@ -365,6 +356,82 @@ fn directory(path: &Path) -> io::Result<File> {
     Ok(dir)
 }
 
+fn named_target(requested: &Path) -> io::Result<(PathBuf, Option<Identity>)> {
+    #[cfg(target_os = "macos")]
+    if let Some(identity) = canonical_identity(requested) {
+        return Ok((requested.to_owned(), Some(identity)));
+    }
+    let target = real_or_missing(requested)?;
+    #[cfg(unix)]
+    let named = target.symlink_metadata().map(|m| Identity::from(&m));
+    #[cfg(windows)]
+    let named = windows::named_identity(&target);
+    let identity = match named {
+        Ok(identity) => Some(identity),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    Ok((target, identity))
+}
+
+// On macOS realpath walks each component. Ask the kernel for the full
+// spelling first. Only an exact match can skip that walk.
+#[cfg(target_os = "macos")]
+fn canonical_identity(path: &Path) -> Option<Identity> {
+    use std::mem::{offset_of, size_of};
+
+    const COMMON: u32 = libc::ATTR_CMN_RETURNED_ATTRS | libc::ATTR_CMN_FULLPATH;
+    // getattrlist packs the length, returned attribute set and path reference
+    // on four-byte boundaries, followed by the NUL-terminated path.
+    #[repr(C)]
+    struct Reply {
+        size: u32,
+        returned: [u32; 5],
+        name: libc::attrreference_t,
+        bytes: [u8; libc::PATH_MAX as usize],
+    }
+    if !path.is_absolute() {
+        return None;
+    }
+    let input = c_name(path.as_os_str()).ok()?;
+    let mut attrs = libc::attrlist {
+        bitmapcount: libc::ATTR_BIT_MAP_COUNT,
+        reserved: 0,
+        commonattr: COMMON,
+        volattr: 0,
+        dirattr: 0,
+        fileattr: 0,
+        forkattr: 0,
+    };
+    // SAFETY: Reply contains only integers and byte arrays.
+    let mut reply: Reply = unsafe { std::mem::zeroed() };
+    // SAFETY: input is terminated and both buffers are live for this call.
+    let result = unsafe {
+        libc::getattrlist(
+            input.as_ptr(),
+            (&raw mut attrs).cast(),
+            (&raw mut reply).cast(),
+            size_of::<Reply>(),
+            libc::FSOPT_NOFOLLOW_ANY,
+        )
+    };
+    let len = reply.name.attr_length as usize;
+    let size = reply.size as usize;
+    if result != 0
+        || reply.returned != [COMMON, 0, 0, 0, 0]
+        || reply.name.attr_dataoffset as usize != size_of::<libc::attrreference_t>()
+        || size > size_of::<Reply>()
+        || offset_of!(Reply, bytes).checked_add(len)? > size
+        || reply.bytes.get(..len)? != input.as_bytes_with_nul()
+    {
+        return None;
+    }
+    // NOFOLLOW_ANY can return the leaf symlink. Keep the same identity
+    // source as the held-file registry, even on other file systems.
+    let meta = path.symlink_metadata().ok()?;
+    (meta.is_file() || meta.is_dir()).then(|| Identity::from(&meta))
+}
+
 fn expand_home(path: &Path, home: &Path) -> PathBuf {
     path.strip_prefix("~")
         .map_or_else(|_| path.to_owned(), |tail| home.join(tail))
@@ -449,4 +516,51 @@ pub fn resolve_rule(configured: &str, base: &Path, home: &Path) -> io::Result<Ru
         None => Rule::literal(resolve(configured)?),
     }
     .map_err(io::Error::other)
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn canonical_identity_only_accepts_exact_regular_files_and_directories() {
+    use std::os::unix::fs::symlink;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let dir = root.join("dir");
+    fs::create_dir(&dir).unwrap();
+    let file = dir.join("File");
+    let link = dir.join("alias");
+    let other = root.join("other");
+    fs::write(&file, "first").unwrap();
+    symlink(&file, &link).unwrap();
+    symlink(&dir, &other).unwrap();
+    for path in [&dir, &file] {
+        assert_eq!(
+            canonical_identity(path),
+            Some(Identity::from(&path.metadata().unwrap()))
+        );
+    }
+    assert_eq!(canonical_identity(Path::new("/bad\0name")), None);
+    assert_eq!(canonical_identity(Path::new("relative")), None);
+    let missing = dir.join("new");
+    for path in [
+        &missing,
+        &link,
+        &other.join("File"),
+        &dir.join("file"),
+        &dir.join("./File"),
+    ] {
+        assert_eq!(canonical_identity(path), None, "{path:?}");
+        assert_eq!(
+            named_target(path).unwrap().0,
+            real_or_missing(path).unwrap()
+        );
+    }
+    let hard = dir.join("hard");
+    fs::hard_link(&file, &hard).unwrap();
+    let before = Identity::from(&file.metadata().unwrap());
+    fs::write(&missing, "second").unwrap();
+    fs::rename(&missing, &file).unwrap();
+    assert_eq!(named_target(&hard).unwrap().1, Some(before));
+    let after = Identity::from(&file.metadata().unwrap());
+    assert_ne!(before, after);
+    assert_eq!(named_target(&file).unwrap().1, Some(after));
 }
