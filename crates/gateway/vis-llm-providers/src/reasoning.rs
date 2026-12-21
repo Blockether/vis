@@ -165,16 +165,22 @@ pub fn controls(
             }
         }
         Wire::Claude => {
-            if exact.is_none() && level == Some(0) {
+            let name = model.name.replace('.', "-");
+            let always_on = matches!(name.as_str(), "claude-sonnet-5-6" | "claude-opus-5-6");
+            let direct = matches!(provider, "anthropic" | "anthropic-coding-plan");
+            if !always_on && exact.is_none() && level == Some(0) {
                 body.insert("thinking".into(), json!({"type":"disabled"}));
             } else if adaptive(provider, style, model) {
                 let display = if display.is_some_and(|d| d.trim().eq_ignore_ascii_case("omitted")) {
                     "omitted"
+                } else if direct && display == Some("titles") && name.starts_with("claude-") {
+                    "titles"
                 } else if display == Some("updates")
-                    && matches!(provider, "anthropic" | "anthropic-coding-plan")
-                    && ["claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2"]
-                        .iter()
-                        .any(|id| model.name.replace('.', "-").starts_with(id))
+                    && direct
+                    && (always_on
+                        || ["claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2"]
+                            .iter()
+                            .any(|id| name.starts_with(id)))
                 {
                     "updates"
                 } else {
@@ -261,6 +267,32 @@ pub fn controls(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn claude_56_keeps_adaptive_thinking_at_low_effort_when_off() {
+        for name in ["claude-opus-5-6", "claude-sonnet-5-6"] {
+            let model = Model {
+                name: name.into(),
+                reasoning: Some(true),
+                ..Model::default()
+            };
+            for display in ["titles", "updates", "summarized", "omitted"] {
+                let body = controls(
+                    "anthropic-coding-plan",
+                    ApiStyle::Messages,
+                    &model,
+                    Some("off"),
+                    None,
+                    Some(display),
+                );
+                assert_eq!(
+                    body["thinking"],
+                    json!({"type":"adaptive","display":display})
+                );
+                assert_eq!(body["output_config"]["effort"], "low");
+            }
+        }
+    }
 
     #[test]
     fn reasoning_wire_cases() {

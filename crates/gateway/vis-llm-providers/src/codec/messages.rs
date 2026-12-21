@@ -13,6 +13,7 @@ pub fn supports_server_fallback(provider: &str, model: &str) -> bool {
             "claude-mythos-5",
             "claude-opus-5",
             "claude-sonnet-5-5",
+            "claude-sonnet-5-6",
         ]
         .iter()
         .any(|prefix| {
@@ -46,7 +47,7 @@ pub fn plain_block(content: &Content) -> Option<Value> {
     })
 }
 
-fn blocks(role: Role, parts: &[Part]) -> Vec<Value> {
+fn blocks(role: Role, parts: &[Part], preserve: bool) -> Vec<Value> {
     let mut leading = true;
     parts
         .iter()
@@ -58,7 +59,7 @@ fn blocks(role: Role, parts: &[Part]) -> Vec<Value> {
                     redacted,
                 } => {
                     let sign = signature.as_deref().filter(|s| !s.trim().is_empty());
-                    match (leading, redacted, sign) {
+                    match (leading || preserve, redacted, sign) {
                         (true, true, Some(data)) => json!({"type":"redacted_thinking","data":data}),
                         (true, false, Some(signature)) => {
                             json!({"type":"thinking","thinking":text,"signature":signature})
@@ -118,11 +119,11 @@ fn blocks(role: Role, parts: &[Part]) -> Vec<Value> {
 /// Encode accepted assistant parts for the thread history check.
 #[must_use]
 pub fn assistant_wire(parts: &[Part]) -> Option<Value> {
-    message_wire(Role::Assistant, parts)
+    message_wire(Role::Assistant, parts, false)
 }
 
-fn message_wire(role: Role, parts: &[Part]) -> Option<Value> {
-    let wire = blocks(role, parts);
+fn message_wire(role: Role, parts: &[Part], preserve: bool) -> Option<Value> {
+    let wire = blocks(role, parts, preserve);
     let content = match wire.as_slice() {
         [] => return None,
         [item]
@@ -140,7 +141,15 @@ fn message_wire(role: Role, parts: &[Part]) -> Option<Value> {
 }
 
 fn shape(request: &CanonicalRequest, facts: &ProviderFacts) -> Value {
+    let preserve = matches!(
+        facts.provider.as_str(),
+        "anthropic" | "anthropic-coding-plan"
+    ) && matches!(
+        request.model.as_str(),
+        "claude-opus-5-6" | "claude-sonnet-5-6"
+    );
     let mut messages = replay(request, facts, Style::Messages);
+    let signed_history = preserve && messages.iter().any(|m| m.role == Role::Assistant && m.parts.iter().any(|p| matches!(&p.content, Content::Thinking { signature: Some(s), .. } if !s.trim().is_empty())));
     // A session owns its rolling markers. Direct calls mark the last system block by default.
     if (facts.anthropic_auto_cache || request.cache_key.is_none())
         && !messages
@@ -174,7 +183,11 @@ fn shape(request: &CanonicalRequest, facts: &ProviderFacts) -> Value {
             system.extend(message.parts);
             continue;
         }
-        if let Some(wire) = message_wire(message.role, &message.parts) {
+        if let Some(wire) = message_wire(
+            message.role,
+            &message.parts,
+            preserve && message.role == Role::Assistant,
+        ) {
             content.push(wire);
         }
     }
@@ -222,6 +235,16 @@ fn shape(request: &CanonicalRequest, facts: &ProviderFacts) -> Value {
     ) {
         obj(&mut body).remove("service_tier");
     }
+    // Vis can fold earlier tool results. Keep matching signatures across folds.
+    if signed_history {
+        if body["thinking"].is_null() {
+            body["thinking"] = json!({"type":"adaptive"});
+        }
+        if body["thinking"]["type"] == "adaptive" && body["thinking"].get("block_binding").is_none()
+        {
+            body["thinking"]["block_binding"] = json!({"prefix_mismatch_behavior":"drop_block"});
+        }
+    }
     if body["thinking"]["type"] == "enabled"
         && let Some(budget) = body["thinking"]["budget_tokens"]
             .as_u64()
@@ -250,7 +273,7 @@ fn shape(request: &CanonicalRequest, facts: &ProviderFacts) -> Value {
     );
     if !system.is_empty() {
         body["system"] = if system.iter().any(|p| p.cache.is_some()) {
-            json!(blocks(Role::System, &system))
+            json!(blocks(Role::System, &system, false))
         } else {
             json!(
                 system
@@ -280,6 +303,14 @@ fn has_long_cache(v: &Value) -> bool {
 
 fn build(request: &CanonicalRequest, facts: &ProviderFacts, count: bool) -> (HttpRequest, Value) {
     let mut body = shape(request, facts);
+    if count
+        && matches!(
+            body["thinking"]["display"].as_str(),
+            Some("titles" | "updates")
+        )
+    {
+        obj(&mut body["thinking"]).remove("display");
+    }
     let extended = has_long_cache(&body);
     let fallback = body.get("fallbacks").is_some();
     let mut headers = Headers::from([("anthropic-version".into(), "2023-06-01".into())]);
@@ -292,6 +323,14 @@ fn build(request: &CanonicalRequest, facts: &ProviderFacts, count: bool) -> (Htt
         (
             !count && body["thinking"]["display"] == "updates",
             "thinking-display-updates-2026-08-18",
+        ),
+        (
+            !count && body["thinking"]["display"] == "titles",
+            "thinking-display-titles-2026-12-01",
+        ),
+        (
+            body["thinking"].get("block_binding").is_some(),
+            "thinking-binding-controls-2026-08-01",
         ),
         (fallback, FALLBACK_BETA),
         (extended, TTL_BETA),
@@ -536,6 +575,13 @@ impl StreamCodec for Stream {
                     "text_delta" => self
                         .output
                         .text(n, str_at(delta, "text"), false, &mut events),
+                    "thinking_delta"
+                        if self.thinking_open
+                            && str_at(delta, "thinking").is_empty()
+                            && delta["estimated_tokens"].as_u64().is_some_and(|n| n > 0) =>
+                    {
+                        events.push(StreamEvent::Progress)
+                    }
                     "thinking_delta" => {
                         self.output
                             .text(n, str_at(delta, "thinking"), true, &mut events)

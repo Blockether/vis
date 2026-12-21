@@ -206,6 +206,8 @@ const COPILOT_HEADERS: &[(&str, &str)] = &[
 /// Newest and strongest first; the picker lists them in this order.
 const CLAUDE_MODELS: &[&str] = &[
     "claude-fable-5-2",
+    "claude-opus-5-6",
+    "claude-sonnet-5-6",
     "claude-opus-5-5",
     "claude-sonnet-5-5",
     "claude-haiku-5-5",

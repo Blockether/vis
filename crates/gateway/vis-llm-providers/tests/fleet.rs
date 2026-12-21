@@ -529,12 +529,16 @@ fn anthropic_subscription_offers_only_curated_models() {
     let plan = *preset("anthropic-coding-plan").unwrap();
     let picks = [
         "claude-fable-5-2",
+        "claude-opus-5-6",
+        "claude-sonnet-5-6",
         "claude-opus-5-5",
         "claude-sonnet-5-5",
         "claude-haiku-5-5",
     ];
     let mut names = vec!["claude-haiku-5-5", "claude-opus-5-5", "claude-fable-5-2"];
     names.extend([
+        "claude-sonnet-5-6",
+        "claude-opus-5-6",
         "claude-sonnet-5-5",
         "claude-fable-5-1",
         "claude-opus-5",

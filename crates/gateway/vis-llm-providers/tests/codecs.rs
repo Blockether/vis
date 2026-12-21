@@ -926,3 +926,70 @@ fn commentary_messages_are_paragraphs_across_deltas_and_snapshots() {
         vec![text("One."), text("\n\nTwo."), text("\n\nThree.")]
     );
 }
+
+#[test]
+fn claude_titles_are_streamed_without_changing_token_counts() {
+    let request = CanonicalRequest {
+        model: "claude-opus-5-6".into(),
+        stream: true,
+        ..Default::default()
+    };
+    let mut facts = ProviderFacts::default();
+    facts.extra_body.insert("thinking".into(), json!({"type":"adaptive","display":"titles","block_binding":{"prefix_mismatch_behavior":"drop_block"}}));
+    let http = messages::build_request(&request, &facts);
+    assert!(http.headers["anthropic-beta"].contains("thinking-display-titles-2026-12-01"));
+    assert!(http.headers["anthropic-beta"].contains("thinking-binding-controls-2026-08-01"));
+    assert_eq!(body(http)["thinking"]["display"], "titles");
+    let count = messages::build_count_request(&request, &facts);
+    assert!(!count.headers["anthropic-beta"].contains("thinking-display"));
+    assert!(body(count)["thinking"].get("display").is_none());
+}
+
+#[test]
+fn claude_estimated_tokens_keep_a_silent_stream_alive() {
+    let mut stream = messages::Stream::new(&CanonicalRequest::default(), &ProviderFacts::default());
+    let mut feed = |data| stream.feed(Event::Json { name: None, data });
+    feed(
+        json!({"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}),
+    );
+    let events = feed(
+        json!({"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"","estimated_tokens":100}}),
+    );
+    assert_eq!(events, vec![StreamEvent::Progress]);
+    let events = feed(
+        json!({"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Reading the tests.\n"}}),
+    );
+    assert_eq!(
+        events,
+        vec![StreamEvent::ThinkingDelta {
+            index: 0,
+            text: "Reading the tests.\n".into()
+        }]
+    );
+}
+
+#[test]
+fn claude_56_replays_signed_blocks_in_place_after_text() {
+    let request = CanonicalRequest {
+        model: "claude-sonnet-5-6".into(),
+        messages: vec![Message::new(
+            Role::Assistant,
+            vec![text("visible"), thinking("", "sig")],
+        )],
+        ..Default::default()
+    };
+    let facts = ProviderFacts {
+        provider: "anthropic".into(),
+        ..Default::default()
+    };
+    let http = messages::build_request(&request, &facts);
+    let value = body(http);
+    assert_eq!(
+        value["messages"][0]["content"][1],
+        json!({"type":"thinking","signature":"sig","thinking":""})
+    );
+    assert_eq!(
+        value["thinking"]["block_binding"]["prefix_mismatch_behavior"],
+        "drop_block"
+    );
+}
