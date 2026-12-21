@@ -6254,6 +6254,13 @@ function CouncilStatus({ client, sid }: { client: GatewayClient; sid: string }) 
     };
   }, [client, hub, sid]);
   if (!status) return null;
+  if (status === 'Completed') {
+    return (
+      <span role="img" aria-label={status} title={status} className={`inline-flex shrink-0 ${councilStates[status]}`}>
+        <CheckIcon aria-hidden="true" className={iconSize.md} />
+      </span>
+    );
+  }
   return (
     <span className={`inline-flex h-[1em] shrink-0 items-center border-l border-field-edge pl-(--layout-sm) emphasis-regular ${councilStates[status]}`}>
       {status}

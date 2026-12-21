@@ -136,7 +136,10 @@ describe('Council reply', () => {
     const status = (live: boolean) => act(() => receive({ type: 'session.status', session_id: 'anti', is_live: live }));
     expect(await screen.findByText('Running')).toBeVisible();
     status(false);
-    expect(await screen.findByText('Completed')).toBeVisible();
+    const done = await screen.findByRole('img', { name: 'Completed' });
+    expect(done.querySelector('svg')).toBeVisible();
+    expect(done).toHaveAttribute('title', 'Completed');
+    expect(screen.queryByText('Completed')).toBeNull();
     status(true);
     expect(screen.getByText('Running')).toBeVisible();
     status(false);

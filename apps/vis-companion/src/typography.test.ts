@@ -95,3 +95,7 @@ it('keeps Council and speaker labels on the session title scale at every width',
   expect(catalog).not.toContain('.type-turn-meta.emphasis-strong > span:first-child');
   expect(catalog).toMatch(/\.type-turn-meta\s*\{\s*@apply text-ui;/);
 });
+
+it('uses the body scale for transcript messages', () => {
+  expect(catalog).toContain('.type-request, .type-answer, .type-progress { @apply text-body; }');
+});
