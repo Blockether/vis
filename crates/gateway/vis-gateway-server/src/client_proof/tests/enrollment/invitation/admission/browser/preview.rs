@@ -6,6 +6,7 @@ use crate::client_proof::invitation::{
     browser::{Candidates, Challenge},
 };
 use serde_json::Value;
+use vis_crypto::genesis::profile::View;
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -13,7 +14,7 @@ enum Action {
     Invite,
     Cancel,
     Begin(String, String, String, [u8; 32]),
-    Apply(String, String),
+    Apply(String, String, Option<String>, String),
     Scan(String),
     Approve(Head),
     Decline(Head),
@@ -23,8 +24,22 @@ enum Phase {
     Idle,
     Offered(Offer, Invitation),
     Issued(Offer, Challenge),
-    Submitted(Offer, Candidates, Applicant),
+    Submitted(Offer, Candidates, Applicant, Option<String>),
     Shown(Review, Candidates, Prompt),
+}
+
+fn display_allowed(name: &str) -> bool {
+    name.len() <= 256 && name.trim() == name && !name.is_empty() && !name.chars().any(|c| {
+        c.is_control() || matches!(c, '\u{061c}' | '\u{200e}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    })
+}
+
+#[test]
+fn applicant_name_rejects_direction_overrides() {
+    assert!(display_allowed("يوسف"));
+    for mark in ['\u{061c}', '\u{200f}', '\u{202e}', '\u{2066}'] {
+        assert!(!display_allowed(&format!("Bo{mark}b")));
+    }
 }
 
 // Consume each phase even on failure. Only a fresh invitation can restart it.
@@ -57,16 +72,30 @@ fn step(
             let reply = json!(document);
             Ok((Phase::Issued(offer, challenge), reply))
         }
-        (Phase::Issued(offer, challenge), Action::Apply(h, c)) => {
+        (Phase::Issued(offer, challenge), Action::Apply(h, c, name, signature)) => {
+            if signature.len() > 65536 || name.as_deref().is_some_and(|s| !display_allowed(s)) {
+                return Err(Invalid);
+            }
             let (pair, applicant, receipt) =
                 challenge.submit(gateway, db, h.as_bytes(), c.as_bytes())?;
-            Ok((Phase::Submitted(offer, pair, applicant), json!(receipt)))
+            // The request hashes the challenge and both proofs. A signed
+            // empty view prevents dropping a name in transit.
+            View {
+                id: receipt,
+                revision: 1,
+                name: name.as_deref(),
+            }
+            .verify(pair.parties(gateway).human, db, signature.as_bytes())?;
+            Ok((
+                Phase::Submitted(offer, pair, applicant, name),
+                json!(receipt),
+            ))
         }
-        (Phase::Submitted(offer, pair, applicant), Action::Scan(qr)) => {
+        (Phase::Submitted(offer, pair, applicant, name), Action::Scan(qr)) => {
             let review = offer.scan(applicant, &qr, db)?;
             let shown = review.preview(&pair.parties(gateway), db, ledger)?;
             let target = shown.target;
-            let reply = json!({"human":target.human.as_bytes(),"client":target.client.as_bytes(),
+            let reply = json!({"name":name,"human":target.human.as_bytes(),"client":target.client.as_bytes(),
                 "gateway":target.gateway.as_bytes(),"request":shown.request});
             Ok((Phase::Shown(review, pair, shown), reply))
         }

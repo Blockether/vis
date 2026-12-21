@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { applicantPath } from '../lib/applicantQr';
 import type { EnrollmentPrompt } from '../lib/enrollment';
@@ -8,6 +8,7 @@ import { Checkbox } from './ui/checkbox';
 interface Props {
   prompt: EnrollmentPrompt;
   onClose: () => void;
+  beforeConsent?: ReactNode;
 }
 
 type Phase = 'consent' | 'sending' | 'pending' | 'failed' | 'expired' | 'closed';
@@ -65,7 +66,7 @@ function useInvitation(prompt: EnrollmentPrompt) {
   return { phase, dismiss, submit, heading, consent, join };
 }
 
-function Invitation({ prompt, onClose }: Props) {
+function Invitation({ prompt, onClose, beforeConsent }: Props) {
   const [store, setStore] = useState(false);
   const { phase, dismiss, submit, heading, consent, join } = useInvitation(prompt);
   if (phase === 'closed') return null;
@@ -78,6 +79,7 @@ function Invitation({ prompt, onClose }: Props) {
         {phase === 'consent' ? 'Join ' : 'Invitation to '}<bdi>{prompt.machine}</bdi>
       </h2>
       <InvitationStatus phase={phase} inviter={prompt.inviter} ready={Boolean(path)} />
+      {phase === 'consent' && beforeConsent}
       {phase === 'consent' && (
         <Checkbox ref={consent} checked={store} onCheckedChange={setStore}>
           Create my identity and store my sign-in keys on this device.

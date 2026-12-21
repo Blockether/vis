@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import jsQR from 'jsqr';
 import '../src/index.css';
 import { Enrollment } from '../src/components/Enrollment';
+import { Input } from '../src/components/ui/input';
 import { Button } from '../src/components/ui/button';
 import { connectBrowser } from '../src/lib/browser-channel';
 
@@ -35,9 +36,16 @@ function response() {
 }
 
 const hex = bytes => bytes.map(byte => byte.toString(16).padStart(2, '0')).join('');
-function Details({ review }) {
-  return <dl>{Object.entries(review).map(([field, bytes]) =>
-    <div key={field}><dt>{field}</dt><dd>{hex(bytes)}</dd></div>)}</dl>;
+function Details({ review: { name, ...ids } }) {
+  return <>
+    <h3>Join request</h3>
+    <p>Name supplied by applicant: <bdi>{name ?? 'Not provided'}</bdi></p>
+    <p>Studio · Browser · Role: Member</p>
+    <details><summary>Technical details</summary>
+      <dl>{Object.entries(ids).map(([field, bytes]) =>
+        <div key={field}><dt>{field}</dt><dd>{hex(bytes)}</dd></div>)}</dl>
+    </details>
+  </>;
 }
 const next = {
   ready: 'Alice · Create a test invitation', invite: 'Bob · Scan Alice’s invitation',
@@ -52,6 +60,9 @@ function Preview({ module }) {
   const [review, setReview] = useState(null);
   const [seconds, setSeconds] = useState(0);
   const canvas = useRef(null);
+  const field = useRef(null);
+  // In-memory prefill lives only for this simulated applicant and window.
+  const [lastName, setLastName] = useState('');
   const lease = useRef(null);
   const done = !next[phase];
   function finish(message) {
@@ -96,15 +107,23 @@ function Preview({ module }) {
   }
   async function join() {
     const { signal } = lease.current;
+    let selected = null;
     const entry = await connectBrowser(scan(canvas.current), {
       scan: offer.link, mode: 'person', gatewayId: new Uint8Array(offer.id), gatewayEpoch: offer.epoch,
       expiresAt: offer.expiry, inviter: 'Alice', machine: 'Studio', closed: signal,
       active: () => Date.now() < offer.expiry,
       begin: (...begin) => window.exchange({ begin }),
       apply: (...apply) => window.exchange({ apply }),
-    }, module);
+    }, module, () => selected);
     if (!entry || signal.aborted) throw new Error('Invalid invitation');
-    setPrompt(entry);
+    setPrompt({ ...entry, async join(consent) {
+      const name = field.current.value.trim();
+      if (new TextEncoder().encode(name).length > 256 || /[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/u.test(name)) return false;
+      selected = name || null;
+      const sent = await entry.join(consent);
+      if (sent && !signal.aborted) setLastName(name);
+      return sent;
+    } });
     setPhase('join');
   }
   useEffect(() => {
@@ -137,9 +156,8 @@ function Preview({ module }) {
         {phase === 'invite' && <><p>Studio · Member</p><canvas aria-label="Invitation QR code" ref={canvas} /></>}
         {phase === 'join' && <p>Waiting for Bob’s response.</p>}
         {phase === 'pending' && <Button onClick={() => run(inspect)}>Scan response</Button>}
-        {review && <><p>Studio · Member · Interactive browser</p>
+        {review && <><Details review={review} />
           <p>Membership does not share a Space or private history.</p>
-          <Details review={review} />
           <div className="actions"><Button disabled={phase !== 'review'} onClick={() => decide('approve')}>Approve</Button>
             <Button disabled={phase !== 'review'} variant="outline" onClick={() => decide('decline')}>Decline</Button></div></>}
       </article>
@@ -148,7 +166,13 @@ function Preview({ module }) {
         {done && <p>{phase}</p>}
         {phase === 'ready' && <p>Waiting for Alice’s invitation.</p>}
         {phase === 'invite' && <Button onClick={() => run(join)}>Scan invitation</Button>}
-        {prompt && <Enrollment prompt={prompt} onClose={() => finish('Preview closed')} />}
+        {prompt && <Enrollment prompt={prompt} onClose={() => finish('Preview closed')} beforeConsent={
+          <div>
+            <label htmlFor="display-name">Display name (optional)</label>
+            <Input ref={field} id="display-name" defaultValue={lastName} autoComplete="off" maxLength={64} aria-describedby="sharing" />
+            <p id="sharing">Alice will see this name with your request. You can leave it blank.</p>
+          </div>
+        } />}
       </article>
     </div>
     <p>Local test only. Scans read the codes on this page. Close the window to discard test data.</p>

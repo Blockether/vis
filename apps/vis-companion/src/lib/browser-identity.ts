@@ -99,6 +99,17 @@ export interface LocalSigner extends ClientBackend {
   sign(seeds: Uint8Array, evidence: Uint8Array, document: Uint8Array): Uint8Array;
 }
 
+// Reopen only the person that signed the application. Never create a key here.
+export async function signLocalView(backend: LocalSigner, expected: Uint8Array, view: Uint8Array) {
+  const row = await access();
+  const owner = (row as { human?: Wrapped } | undefined)?.human;
+  if (!owner) throw new Error('Missing local person');
+  return useKey(owner, 'human', backend, (seeds, evidence) => {
+    if (expected.length !== evidence.length || expected.some((x, i) => evidence[i] !== x)) throw new Error('Identity changed');
+    return backend.sign(seeds, evidence, view);
+  });
+}
+
 // Fresh person only. Never upgrade a client-only row or replace a missing half.
 // A retry reopens the same two identities. No secrets live across a peer call.
 export async function localPair(client: LocalSigner, human: LocalSigner) {

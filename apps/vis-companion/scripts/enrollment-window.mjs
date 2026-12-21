@@ -12,9 +12,18 @@ const origin = 'https://localhost/';
 const lines = createInterface({ input: process.stdin });
 const replies = lines[Symbol.asyncIterator]();
 const wasm = readFileSync(new URL('../../../target/wasm32-unknown-unknown/release/examples/browser_join.wasm', import.meta.url));
+// Keep the app's type scale and controls without bundling any font files.
+const systemFonts = {
+  name: 'enrollment-system-fonts', enforce: 'pre',
+  load(id) {
+    if (id !== root + 'src/index.css') return null;
+    const type = readFileSync(root + 'src/typography.css', 'utf8').replace(/^@import ['"]@fontsource.*;$/gm, '');
+    return readFileSync(id, 'utf8').replace("@import './typography.css';", () => type);
+  },
+};
 const bundle = await build({
   root, configFile: false, publicDir: false, envFile: false, logLevel: 'silent',
-  resolve: { alias: { '@': root + 'src' } }, plugins: [tailwind()],
+  resolve: { alias: { '@': root + 'src' } }, plugins: [systemFonts, tailwind()],
   build: { write: false, rolldownOptions: { input: root + 'scripts/enrollment-preview.jsx' } },
 });
 const script = bundle.output.find(item => item.isEntry)?.fileName;
@@ -34,14 +43,16 @@ const html = `<!doctype html><html lang="en" data-theme="blockether-light" data-
 .panels article {border:1px solid var(--code-border); padding:1rem; display:flex; flex-direction:column; gap:1rem; align-items:flex-start; min-width:0; scroll-margin-top:5rem}
 .panels h2 {font-weight:600}
 .panels canvas {max-width:100%; height:auto}
-.panels dl {max-width:100%}
+.panels details,.panels p,.panels dl {max-width:100%; overflow-wrap:anywhere}
+.panels summary {cursor:pointer}
 .panels dt {text-transform:capitalize}
 .panels dd {font: .8rem/1.35 monospace; overflow-wrap:anywhere; margin-bottom:.6rem}
 </style><div id="preview"></div><script type="module" src="/${script}"></script></html>`;
 
-async function check(page) {
+async function check(page, simulation) {
   const click = name => page.getByRole('button', { name, exact: true }).click();
   let previous;
+  let saved = '';
   const rejectPrevious = () => assert.rejects(
     page.evaluate(approve => window.exchange({ approve }), previous), /Expired or invalid request/);
   for (const [width, choice] of [[320, 'Close'], [320, 'Replay'], [320, 'Decline'], [960, 'Approve']]) {
@@ -49,10 +60,20 @@ async function check(page) {
     await click('New invitation');
     await click('Scan invitation');
     assert.ok(await page.getByRole('button', { name: 'Join' }).isDisabled());
+    const field = page.getByLabel('Display name (optional)');
+    assert.equal(await field.inputValue(), saved);
+    const name = { Close: 'Bob', Replay: 'Bob', Decline: '   ', Approve: '<Bob & Zoë>' }[choice];
+    await field.fill(name);
+    saved = name.trim();
+    assert.equal(simulation.sent, undefined);
     await page.getByRole('checkbox').click();
     await click('Join');
     await click('Scan response');
-    await page.getByText('Studio · Member · Interactive browser').waitFor();
+    assert.equal(simulation.sent, saved || null);
+    await page.getByText('Studio · Browser · Role: Member').waitFor();
+    assert.equal(await page.locator('#alice bdi').textContent(), saved || 'Not provided');
+    assert.equal(await page.locator('details').getAttribute('open'), null);
+    await page.getByText('Technical details').click();
     assert.ok(await page.evaluate(() => document.querySelector('#preview').scrollWidth <= innerWidth));
     if (choice === 'Replay') {
       await rejectPrevious();
@@ -71,6 +92,18 @@ async function check(page) {
     for (const id of ['alice', 'bob']) await page.locator('#' + id).getByText(choice + 'd').waitFor();
     assert.equal(await page.getByRole('img').count(), 0);
     console.error(`${width}px: ${choice} passed`);
+  }
+  for (const change of ['rename', 'strip', 'replay']) {
+    simulation.change = change;
+    simulation.rejected = false;
+    await click('New invitation');
+    await click('Scan invitation');
+    await page.getByRole('checkbox').click();
+    await click('Join');
+    await page.getByRole('alert').waitFor();
+    assert.equal(simulation.rejected, true);
+    assert.equal(await page.getByRole('button', { name: 'Scan response' }).count(), 0);
+    await click('Close');
   }
   await click('New invitation');
   await click('Scan invitation');
@@ -95,13 +128,23 @@ async function run(engine, test) {
       return route.fulfill({ contentType, body: Buffer.from(item.code ?? item.source) });
     });
     const page = await context.newPage();
+    const simulation = {};
     let queue = Promise.resolve();
     await page.exposeBinding('exchange', async ({ frame }, action) => {
       if (frame !== page.mainFrame() || frame.url() !== origin) throw new Error('Invalid channel');
       // A cancellation waits for any in-flight proof before clearing its result.
       const reply = queue.then(async () => {
+        if (action === 'invite') simulation.sent = undefined;
+        if (test && Array.isArray(action.apply)) {
+          simulation.sent = action.apply[2];
+          if (simulation.change === 'rename') action.apply[2] = 'Mallory';
+          if (simulation.change === 'strip') action.apply[2] = null;
+          if (simulation.change === 'replay') action.apply[3] = simulation.previous;
+          if (!simulation.change) simulation.previous = action.apply[3];
+        }
         process.stdout.write(JSON.stringify(action) + '\n');
         const result = JSON.parse((await replies.next()).value);
+        if (test && Array.isArray(action.apply)) simulation.rejected = result === null;
         if (result === null) throw new Error('Expired or invalid request');
         return result;
       });
@@ -116,7 +159,7 @@ async function run(engine, test) {
       if (frame === page.mainFrame()) void page.close();
     });
     if (test) {
-      await check(page);
+      await check(page, simulation);
       console.error(`${engine.name()}: decline, approve, dismiss, expiry and retry passed`);
     } else {
       console.error('Close the simulation window to finish.');

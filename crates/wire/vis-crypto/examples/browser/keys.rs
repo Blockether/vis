@@ -1,5 +1,6 @@
 use vis_crypto::{
     Algorithm, IdentityId, Material, SecretSeed,
+    genesis::Genesis,
     jws::{Context, Invalid, Purpose, SigningPair},
 };
 use zeroize::Zeroizing;
@@ -24,8 +25,8 @@ pub(super) fn identity(
     kind: vis_crypto::genesis::Kind,
     create: bool,
     len: usize,
-) -> Result<(IdentityId, SigningPair), Invalid> {
-    use vis_crypto::genesis::{Genesis, body};
+) -> Result<(Genesis, SigningPair), Invalid> {
+    use vis_crypto::genesis::body;
     if len > 65536 {
         return Err(Invalid);
     }
@@ -83,5 +84,5 @@ pub(super) fn identity(
             write_client(data.as_ptr(), data.len());
         }
     }
-    Ok((signer, keys))
+    Ok((genesis, keys))
 }

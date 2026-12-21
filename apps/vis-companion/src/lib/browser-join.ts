@@ -1,6 +1,6 @@
 // Private, fresh browser enrollment only. The host supplies the audited local
 // module and a pinned channel. Neither comes from the invitation or the peer.
-import { localPair, type LocalSigner } from './browser-identity';
+import { localPair, signLocalView, type LocalSigner } from './browser-identity';
 import { prepareEnrollment, type VerifiedOffer } from './enrollment';
 
 type Evidence = { client: Uint8Array; human: Uint8Array; clientNonce: Uint8Array };
@@ -13,7 +13,7 @@ export interface PersonChannel extends Omit<VerifiedOffer, 'begin'> {
   submit(proofs: Signed): Promise<void>;
 }
 
-function signer(module: WebAssembly.Module, human: boolean): LocalSigner {
+function signer(module: WebAssembly.Module, human: boolean, profile = false): LocalSigner {
   function call(seeds: Uint8Array, evidence: Uint8Array, document = new Uint8Array()) {
     let output: Uint8Array<ArrayBuffer> | undefined;
     function bytes(ptr: number, size: number) {
@@ -37,7 +37,9 @@ function signer(module: WebAssembly.Module, human: boolean): LocalSigner {
     } });
     try {
       const apply = instance.exports.enrollment as (human: boolean, len: number, size: number) => number;
-      if (!apply(human, evidence.length, document.length)) throw new Error('Local identity mismatch');
+      const signView = instance.exports.application_profile as (len: number, size: number) => number;
+      const valid = profile && document.length ? signView(evidence.length, document.length) : apply(human, evidence.length, document.length);
+      if (!valid) throw new Error('Local identity mismatch');
       return output;
     } finally {
       new Uint8Array((instance.exports.memory as WebAssembly.Memory).buffer).fill(0);
@@ -48,6 +50,15 @@ function signer(module: WebAssembly.Module, human: boolean): LocalSigner {
     verify(seeds, evidence) { call(seeds, evidence); return true; },
     sign: (seeds, evidence, document) => call(seeds, evidence, new Uint8Array(document))!,
   };
+}
+
+export function signApplicationProfile(module: WebAssembly.Module, human: Uint8Array, request: Uint8Array, name: string | null) {
+  const label = new TextEncoder().encode(name ?? '');
+  if (request.length !== 32 || label.length > 256) throw new Error('Invalid application profile');
+  const input = new Uint8Array(32 + label.length);
+  input.set(request);
+  input.set(label, 32);
+  return signLocalView(signer(module, true, true), human, input);
 }
 
 async function identity(evidence: Uint8Array) {
