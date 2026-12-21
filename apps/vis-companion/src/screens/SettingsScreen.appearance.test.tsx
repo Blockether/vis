@@ -72,6 +72,10 @@ it('updates the inline transcript and keeps the selected font when collapsed', a
   expect(screen.getByText('* sample conversation')).not.toHaveClass('border');
   const feed = screen.getByRole('feed', { name: 'Session turns' });
   expect(preview).toContainElement(feed);
+  const group = preview.closest('.settings-expanded');
+  expect(group).toContainElement(screen.getByRole('combobox', { name: 'Theme' }));
+  expect(group).toContainElement(screen.getByRole('combobox', { name: 'Fonts' }));
+  expect(group).not.toContainElement(toggle);
   expect(feed.querySelector('[data-turn-id] .type-request')).toBeInTheDocument();
   expect(feed.querySelector('[data-turn-id] pre')).toBeInTheDocument();
   openStepDigests(feed);
@@ -98,5 +102,6 @@ it('updates the inline transcript and keeps the selected font when collapsed', a
   expect(feed.closest('[data-font]')).toHaveAttribute('data-font', 'nunito');
   await user.click(toggle);
   expect(screen.queryByRole('feed')).toBeNull();
+  expect(group).not.toBeInTheDocument();
   expect(document.documentElement.dataset.font).toBe('nunito');
 });

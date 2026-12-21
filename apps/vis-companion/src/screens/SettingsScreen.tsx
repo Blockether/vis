@@ -501,7 +501,7 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
           {actions}
         </div>
         {open && (
-          <div className="pl-(--layout-indent)">
+          <div className="settings-expanded">
             {unavailable ? navItem('general', 'General', conn) : expandedGroups ? (
               machineSections(expandedGroups).map((section) => navItem(section.id, section.title, conn))
             ) : (

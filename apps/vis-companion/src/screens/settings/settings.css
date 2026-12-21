@@ -1,6 +1,6 @@
 /* Shared controls keep their normal style outside the settings dialogs. */
 .settings-view :is([data-slot="input"], [data-slot="select-trigger"], [data-slot="alert"], [data-slot="item-choice"], button, textarea):not([data-transcript-preview] *),
-.settings-view .divide-y > :not([data-transcript-preview] *) {
+.settings-view .divide-y > :not(.settings-expanded, [data-transcript-preview] *) {
   border-width: 0;
   border-radius: 0;
 }
@@ -30,4 +30,14 @@
 
 [data-transcript-preview] :is([data-message-actions], [data-slot="copy-button"]) {
   display: none;
+}
+
+.settings-view .settings-expanded:not(:empty) {
+  padding-inline-start: var(--layout-md);
+  background-color: color-mix(in srgb, var(--fg) 3%, var(--surface));
+  border-bottom: var(--layout-pixel) solid var(--color-edge-strong);
+}
+
+.settings-view .settings-expanded :where(section, div).bg-panel:not(.settings-expanded, .sticky, [data-transcript-preview] *) {
+  background-color: transparent;
 }

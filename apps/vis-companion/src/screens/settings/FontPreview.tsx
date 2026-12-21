@@ -51,7 +51,7 @@ const turn: TranscriptTurn = {
 export function FontPreview({ font }: { font: string }) {
   const caption = useId();
   return (
-    <div data-transcript-preview data-font={font} className={`${TRANSCRIPT_SCROLLER_CLASS} my-(--layout-sm) bg-foreground/3 [&_.bg-answer]:bg-transparent face-app`} role="region" aria-labelledby={caption}>
+    <div data-transcript-preview data-font={font} className={`${TRANSCRIPT_SCROLLER_CLASS} mb-(--layout-sm) [&_.bg-answer]:bg-transparent face-app`} role="region" aria-labelledby={caption}>
       <div className={transcriptColumnClass({ empty: false })} role="feed" aria-label="Session turns">
         <StoredTurnRow turn={turn} feedPosition={1} feedSize={1} settled whole />
       </div>

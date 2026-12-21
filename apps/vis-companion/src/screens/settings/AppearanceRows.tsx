@@ -62,7 +62,7 @@ export function AppearanceRows({ searching, show, theme, value, status, onTheme,
         <span className="flex-1 emphasis-label">Appearance</span>
       </CollapsibleTrigger>
       {open && (
-        <>
+        <div className="settings-expanded pb-(--layout-sm)">
           <FontPreview font={value.font} />
           {show.theme && (
             <GeneralRow label="Theme" status={status.theme}>
@@ -76,7 +76,7 @@ export function AppearanceRows({ searching, show, theme, value, status, onTheme,
                 disabled={status.font === 'saving'} onValueChange={onFont} />
             </GeneralRow>
           )}
-        </>
+        </div>
       )}
     </div>
   );

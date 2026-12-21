@@ -57,6 +57,15 @@ async function openApplication() {
 }
 
 describe('simplified thinking modes in the Application column', () => {
+  it('keeps thinking modes outside the expanded appearance group', async () => {
+    vi.spyOn(GatewayClient.prototype, 'setting').mockResolvedValue(thinkingModes(false));
+    await openApplication();
+    await userEvent.click(screen.getByRole('button', { name: 'Appearance' }));
+    const group = screen.getByRole('combobox', { name: 'Fonts' }).closest('.settings-expanded');
+    expect(group).toBeInTheDocument();
+    expect(group).not.toContainElement(screen.getByText('Simplified thinking modes'));
+  });
+
   it('reserves the row before the first read without guessing the switch state', async () => {
     vi.spyOn(GatewayClient.prototype, 'setting').mockReturnValue(new Promise(() => {}));
     await openApplication();

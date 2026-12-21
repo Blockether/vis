@@ -111,6 +111,7 @@ describe('machine settings disclosures', () => {
     expect(tower).toHaveAttribute('aria-expanded', 'true');
     expect(tower).toHaveClass('project-row-height', 'type-navigation-detail', 'gap-(--layout-gap)');
     expect(tower.querySelector('svg')).toHaveClass('size-(--layout-icon)');
+    expect(within(machines).getByRole('button', { name: 'Models' }).closest('.settings-expanded')).toBeInTheDocument();
     expect(within(machines).getByRole('button', { name: 'Models' })).toHaveClass('session-row-height', 'type-navigation-detail');
     expect(band()).toHaveTextContent('Settings / tower / General');
     expect(automations).not.toHaveBeenCalled();
