@@ -130,7 +130,8 @@ export function TeamDigest({ agents, open, body, onToggle, dock, clock }: {
   const now = useClock(clock?.busy_started_at !== undefined);
   const time = teamClockTime(clock, now);
   return (
-    <div data-digest-row data-team-line className={`isolate flex ${dock ? '-mx-(--layout-md) px-(--layout-md) box-content h-[calc(var(--layout-header)-2*var(--layout-pixel))]' : 'h-(--layout-header)'} min-w-0 items-center gap-x-(--layout-gap) ${open ? 'border-b border-edge-strong' : dock ? '' : 'border-b border-transparent'}`}>
+    <div data-digest-row data-team-line className={`isolate flex ${dock ? '-mx-(--layout-md) px-(--layout-md) box-content h-[calc(var(--layout-header)-2*var(--layout-pixel))]' : 'relative h-(--layout-header)'} min-w-0 items-center gap-x-(--layout-gap) ${dock && open ? 'border-b border-edge-strong' : ''}`}>
+      {!dock && open && <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 border-b border-edge-strong" />}
       <CollapsibleTrigger variant="chronology" size="lg" open={open} inlineChevron
         aria-controls={body} onClick={onToggle} data-step-digest
         className="relative min-h-6 flex-1 rhythm-trace"
@@ -372,19 +373,28 @@ function ActivityRows({ rows, leader, onSelect, now, tree }: TableProps & { tree
   );
 }
 
-function dependencyTracks(rows: readonly Subagent[]) {
+function dependencyTracks(rows: readonly Subagent[], fork: boolean) {
   const ends: number[] = [];
   return rows.flatMap((agent, target) => {
     const sources = rows.flatMap((source, i) =>
       i !== target && source.parent_id === agent.parent_id && source.id && agent.after?.includes(source.id) ? [i] : []);
+    // A fork has one lane and one arrow per dependent task. Keep adjacent
+    // forks in separate lanes when a task is both a destination and a source.
+    let shared: number | undefined;
+    if (fork && sources.length) {
+      const first = Math.min(target, ...sources);
+      const free = ends.findIndex(end => end < first);
+      shared = free < 0 ? ends.length : free;
+      ends[shared] = Math.max(target, ...sources);
+    }
     return sources.map((source, i) => {
       const first = Math.min(source, target);
       const last = Math.max(source, target);
       const free = ends.findIndex(end => end <= first);
-      const lane = free < 0 ? ends.length : free;
-      ends[lane] = last;
+      const lane = shared ?? (free < 0 ? ends.length : free);
+      if (!fork) ends[lane] = last;
       const offset = (i - (sources.length - 1) / 2) * Math.min(10, 20 / sources.length);
-      return { source, target, first, last, lane, offset };
+      return { source, target, first, last, lane, offset, primary: i === 0 };
     });
   });
 }
@@ -395,32 +405,33 @@ function DependencyLines({ tracks, index, rows }: {
   rows: readonly Subagent[];
 }) {
   const mode = useContext(TeamArrows);
-  return tracks.map(({ source, target, first, last, lane, offset }) => {
+  const fork = mode === 'fork';
+  return tracks.map(({ source, target, first, last, lane, offset, primary }) => {
     if (index < first || index > last) return null;
     const end = index === target;
-    const arrow = mode === 'flow' ? end : index === source;
-    const branch = mode === 'fork' ? tracks.find(track => track.target === target)?.lane ?? lane : lane;
-    const elbow = mode === 'fork' && arrow && !!rows[source].after?.length;
-    const startOffset = elbow ? 16 : rows[source].after?.length ? 13 : 0;
-    const at = (delta: number) => `calc(var(--layout-compact) + 0.625rem + ${delta}px)`;
-    const joint = at(end ? (mode === 'fork' ? 0 : offset) : startOffset);
-    // The arrow sits below the label, but the shared stem starts at the incoming branch.
-    const stem = elbow && tracks.find(track => track.target === source)?.lane === branch ? at(0) : joint;
-    const edge = `${rows[source].id}-${rows[target].id}`;
+    const origin = index === source;
+    const arrow = mode === 'flow' || fork ? end : origin;
+    const elbow = fork && origin && !!rows[source].after?.length;
+    const delta = end ? (fork ? 0 : offset) : elbow ? 14 : 0;
+    const joint = `calc(var(--layout-compact) + var(--text-ui--line-height) / 2 + ${delta}px)`;
+    const edge = mode === 'flow' ? `${rows[source].id}-${rows[target].id}` : `${rows[target].id}-${rows[source].id}`;
     return (
       <span key={edge} aria-hidden="true" className="pointer-events-none absolute inset-y-0 text-dialog-hint"
-        style={{ left: branch * 10, right: elbow ? `-${agentKey(rows[source], source).length / 2}ch` : 6 }}>
+        style={{ left: lane * 10, right: elbow ? `-${agentKey(rows[source], source).length / 2}ch` : 6 }}>
         <span className="absolute left-0 border-l border-current"
-          style={{ top: index === first ? stem : 0, bottom: index === last ? `calc(100% - ${joint})` : 0 }} />
-        {(end || source === index) && (
+          style={{ top: index === first ? joint : 0, bottom: index === last ? `calc(100% - ${joint})` : 0 }} />
+        {(origin || (end && (!fork || primary))) && (
           <span className="absolute inset-x-0 border-t border-current" style={{ top: joint }}>
-            {elbow ? (
-              <svg data-edge={`${rows[target].id}-${rows[source].id}`} className="absolute -right-[4px] -top-[7.5px]" width="8" height="8">
-                <path d="M4 8V1 M0.75 4.5L4 1L7.25 4.5" fill="none" stroke="currentColor" strokeWidth="1.25" />
+            {arrow ? (
+              <svg data-edge={fork ? undefined : edge} data-arrow-to={rows[index].id}
+                className="absolute right-0 -top-[4.5px]" width="6" height="8">
+                <path d="M1 1L4 4L1 7" fill="none" stroke="currentColor" strokeWidth="1.5" />
               </svg>
-            ) : arrow ? <svg data-edge={mode === 'flow' ? edge : `${rows[target].id}-${rows[source].id}`} className="absolute right-0 -top-[4.5px]" width="6" height="8">
-              <path d="M1 1L4 4L1 7" fill="none" stroke="currentColor" strokeWidth="1.5" />
-            </svg> : <span className="absolute right-0 -top-[2.5px] size-1 bg-current" />}
+            ) : elbow ? (
+              <span className="absolute bottom-0 right-0 h-1.5 border-r border-current">
+                <span data-edge={edge} className="absolute -right-[2.5px] top-0 size-1 bg-current" />
+              </span>
+            ) : <span data-edge={fork ? edge : undefined} className="absolute right-0 -top-[2.5px] size-1 bg-current" />}
           </span>
         )}
       </span>
@@ -485,7 +496,7 @@ function TeamTree({ rows, leader, now, onSelect }: TableProps) {
   const mode = useContext(TeamArrows);
   const map = mode === 'horizontal' || mode === 'vertical';
   const lines = !map && mode !== 'inline';
-  const tracks = dependencyTracks(rows);
+  const tracks = dependencyTracks(rows, mode === 'fork');
   const gutter = 26 + Math.max(0, ...tracks.map(track => track.lane)) * 10;
   const bars = agentBars(rows, now, leader);
   return (
@@ -922,7 +933,7 @@ export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcr
 
 function teamLayout(mix: boolean, framed: boolean) {
   return {
-    section: mix ? "w-full face-app type-team text-white" : framed ? "border border-edge-strong bg-panel face-app type-team text-white" : "my-(--layout-lg) face-app type-team text-white",
+    section: mix ? "w-full py-(--layout-fixed-3) mouse:py-(--layout-pixel) face-app type-team text-white" : framed ? "border border-edge-strong bg-panel face-app type-team text-white" : "my-(--layout-lg) face-app type-team text-white",
     body: mix ? "" : framed ? "border-t border-edge-strong px-(--layout-md) sm:px-0" : "pl-(--layout-indent) [&_[data-team-chart]]:mr-0",
   };
 }

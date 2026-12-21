@@ -55,7 +55,7 @@ const rowTexts = () => screen.getAllByRole('button').filter((row) => row.hasAttr
 
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-it('joins the fork below A3 to the line from A1 and A2', () => {
+it('groups prerequisites by destination and points only to dependent agents', () => {
   const agents = [[], [], ['a1', 'a2'], [], ['a3', 'a4']].map((after, index) => ({
     ...child, session_id: String(index), id: 'a' + (index + 1), after, created_at: T0 + index,
   }));
@@ -64,11 +64,13 @@ it('joins the fork below A3 to the line from A1 and A2', () => {
       <TurnAgents {...props} agents={agents} />
     </TeamViewContext.Provider>
   );
-  const elbow = container.querySelector('[data-edge="a5-a3"]')!.parentElement!;
-  const stem = elbow.previousElementSibling as HTMLElement;
-  const incoming = elbow.closest('li')!.querySelector<HTMLElement>('.border-t')!;
-  expect(stem.style.top).toBe(incoming.style.top);
-  expect(elbow.style.top).not.toBe(incoming.style.top);
+  const edges = Array.from(container.querySelectorAll('[data-edge]'));
+  expect(edges.map(edge => edge.getAttribute('data-edge'))).toEqual(['a3-a1', 'a3-a2', 'a5-a3', 'a5-a4']);
+  const targets = Array.from(container.querySelectorAll('[data-arrow-to]'));
+  expect(targets.map(arrow => arrow.getAttribute('data-arrow-to'))).toEqual(['a3', 'a5']);
+  expect(targets[0].closest('li')).toContainElement(container.querySelector('[data-agent-row="2"]'));
+  expect(targets[1].closest('li')).toContainElement(container.querySelector('[data-agent-row="4"]'));
+  expect(screen.getByRole('region', { name: 'Subagents' })).toHaveClass('py-(--layout-fixed-3)', 'mouse:py-(--layout-pixel)');
 });
 
 it('holds the team header at the end of the transcript and separates counts from time', () => {
