@@ -1,5 +1,6 @@
 //! The test client keeps both tickets outside the gateway process. Only this
 //! inherited socket reaches the private credential code, never a public route.
+mod settings;
 use super::*;
 use crate::client_proof::authority::Authority;
 use std::{
@@ -52,6 +53,13 @@ fn run_phase(dir: &Path, phase: &str, mut pipe: UnixStream) {
     let mut tickets: [Ticket; 2] = std::array::from_fn(|_| Zeroizing::new([0; 64]));
     for t in &mut tickets {
         pipe.read_exact(&mut **t).unwrap();
+    }
+    if matches!(phase, "settings-create" | "settings-resume") {
+        settings::check(dir, phase == "settings-create", &mut tickets);
+        for ticket in tickets {
+            pipe.write_all(&*ticket).unwrap();
+        }
+        return;
     }
     let gateway = history(Kind::Gateway, 1, 2);
     let human = history(Kind::Human, 3, 4);
@@ -170,6 +178,19 @@ fn gateway_restart_with_client_tickets() {
         });
         return;
     }
+    phases(&[
+        "login",
+        "refresh",
+        "logout",
+        "login_again",
+        "rotate",
+        "rotated",
+        "revoke",
+        "denied",
+    ]);
+}
+
+fn phases(sequence: &[&'static str]) {
     let (_, dir) = crate::host::runtime::scratch::create("vis-auth-").unwrap();
     let dir = dir.canonicalize().unwrap();
     for name in ["anchor", "ledger"] {
@@ -179,16 +200,7 @@ fn gateway_restart_with_client_tickets() {
             .unwrap();
     }
     let mut tickets = Zeroizing::new([0u8; 128]);
-    for phase in [
-        "login",
-        "refresh",
-        "logout",
-        "login_again",
-        "rotate",
-        "rotated",
-        "revoke",
-        "denied",
-    ] {
+    for &phase in sequence {
         fs::write(dir.join("phase"), phase).unwrap();
         let (mut client, server) = UnixStream::pair().unwrap();
         client
