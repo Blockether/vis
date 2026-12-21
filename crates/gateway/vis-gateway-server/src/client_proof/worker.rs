@@ -40,6 +40,7 @@ pub enum Start {
 #[derive(Clone, PartialEq, Eq)]
 pub struct Grant {
     pub project: String,
+    pub(crate) execution: crate::store::project_admin::Execution,
     pub generation: [u8; 32],
     pub entry: PathBuf,
     /// Dedicated private directory per binding, outside all guest roots.
@@ -56,6 +57,69 @@ impl std::fmt::Debug for Grant {
 /// No implicit permission from membership, session ownership or project ID.
 pub trait Policy {
     fn execution(&self, target: Target, session: &str, source: Source) -> Result<Grant, Invalid>;
+    fn delegation(&self) -> Result<Permit, Invalid> {
+        Err(Invalid)
+    }
+}
+
+/// A host-issued assignment for exactly one private job. Keep the permit in
+/// the host policy, not the worker. Withdrawal removes it before the next poll.
+/// Never resolve an agent through its parent's direct assignment.
+#[derive(Clone)]
+pub struct Permit {
+    nonce: [u8; 32],
+    target: Target,
+    session: String,
+    source: Source,
+    grant: Grant,
+}
+impl std::fmt::Debug for Permit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Permit(..)")
+    }
+}
+impl Permit {
+    pub fn issue(
+        target: Target,
+        session: &str,
+        source: Source,
+        grant: Grant,
+    ) -> Result<Self, Invalid> {
+        if session.is_empty()
+            || source == Source::Direct
+            || source == Source::Agent([0; 32])
+            || grant.generation == [0; 32]
+        {
+            return Err(Invalid);
+        }
+        drop(grant.execution.guard(target, &grant.project)?);
+        let mut nonce = [0; 32];
+        getrandom::fill(&mut nonce).map_err(|_| Invalid)?;
+        Ok(Self {
+            nonce,
+            target,
+            session: session.into(),
+            source,
+            grant,
+        })
+    }
+    fn authorize(
+        &self,
+        target: Target,
+        session: &str,
+        source: Source,
+        grant: &mut Grant,
+    ) -> Result<(), Invalid> {
+        if self.target != target
+            || self.session != session
+            || self.source != source
+            || &self.grant != grant
+        {
+            return Err(Invalid);
+        }
+        grant.generation = sha256(&[grant.generation, self.nonce].concat());
+        Ok(())
+    }
 }
 
 pub struct Caller<'a> {
@@ -107,11 +171,20 @@ fn resolve<R: Approved>(
     if source == Source::Agent([0; 32]) {
         return Err(Invalid);
     }
-    let grant = policy.execution(target, id, source)?;
+    let mut grant = policy.execution(target, id, source)?;
     if !vis_codec::id::is_uuid(&grant.project) || grant.generation == [0; 32] {
         return Err(Invalid);
     }
+    if matches!(source, Source::Agent(_)) {
+        policy
+            .delegation()?
+            .authorize(target, id, source, &mut grant)?;
+    }
     Ok((binding.row, grant))
+}
+
+fn fresh(caller: &Caller<'_>, wall: u64) -> bool {
+    super::credentials::ticks().is_ok_and(|ticks| caller.credential.current(false, wall, ticks))
 }
 
 struct Scratch(PathBuf);
@@ -147,6 +220,7 @@ impl<'a, R: Approved> Worker<'a, R> {
                         &owner,
                         &grant.project,
                         grant.generation,
+                        grant.execution.scope,
                         &grant.entry,
                         &grant.checkpoint,
                     ))
@@ -156,13 +230,18 @@ impl<'a, R: Approved> Worker<'a, R> {
                 getrandom::fill(&mut nonce).map_err(|_| Invalid)?;
                 let tool = format!("private_{:032x}", u128::from_be_bytes(nonce));
                 Ok(move || {
+                    let guard = grant
+                        .execution
+                        .guard_with(target, &grant.project, |wall| fresh(caller, wall))?;
+                    let state = State::open(&grant.checkpoint, scope, start == Start::Create)?;
+                    drop(guard);
                     Ok(Self {
                         sessions,
                         policy,
                         target,
                         session: id.to_owned(),
                         owner,
-                        state: State::open(&grant.checkpoint, scope, start == Start::Create)?,
+                        state,
                         source: caller.source,
                         tool,
                         grant,
@@ -192,7 +271,14 @@ impl<'a, R: Approved> Worker<'a, R> {
                 if owner != self.owner || grant != self.grant {
                     return Err(Invalid);
                 }
-                Ok(commit)
+                Ok(|| {
+                    let _grant = self.grant.execution.guard_with(
+                        self.target,
+                        &self.grant.project,
+                        |wall| fresh(caller, wall),
+                    )?;
+                    commit()
+                })
             })
     }
 
@@ -231,8 +317,14 @@ impl<'a, R: Approved> Worker<'a, R> {
                 .map_err(|_| Invalid)
         })?;
         let mut child = self.checked(caller, || {
-            jail.spawn_leaf(&self.grant.entry, &scratch.0, || Ok(()))
-                .map_err(|_| Invalid)
+            jail.spawn_leaf(&self.grant.entry, &scratch.0, || {
+                // Preparing the sandbox may consume the last of either lease.
+                self.grant
+                    .execution
+                    .check(|wall| fresh(caller, wall))
+                    .map_err(|_| std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+            })
+            .map_err(|_| Invalid)
         })?;
         let mut pipes = child.take_control().ok_or(Invalid)?;
         self.checked(caller, || {
@@ -246,6 +338,8 @@ impl<'a, R: Approved> Worker<'a, R> {
             if start.elapsed() >= Duration::from_secs(2) {
                 return Err(Invalid);
             }
+            // Dropping the child stops the isolated process tree.
+            self.checked(caller, || Ok(()))?;
             if let Some(status) = child.try_wait().map_err(|_| Invalid)? {
                 if !status.success() {
                     return Err(Invalid);

@@ -12,6 +12,7 @@ use vis_store_sqlite::credentials::Credentials;
 struct State<R> {
     db: Credentials,
     registry: R,
+    clocks: super::credentials::Clocks,
 }
 
 pub(crate) struct Client<'a, R> {
@@ -51,7 +52,11 @@ impl<R> std::fmt::Debug for Authority<R> {
 
 impl<R: Approved> Authority<R> {
     pub fn new(db: Credentials, registry: R) -> Self {
-        Self(Mutex::new(State { db, registry }))
+        Self(Mutex::new(State {
+            db,
+            registry,
+            clocks: Default::default(),
+        }))
     }
 
     // Contention, re-entry and poison deny rather than bypass serialization.
@@ -66,8 +71,13 @@ impl<R: Approved> Authority<R> {
         parties: &Parties<'_>,
         ticket: &[u8; 64],
     ) -> Result<Credential, Invalid> {
-        let state = self.lock()?;
-        Credential::resume(&state.db, target, parties, &state.registry, ticket)
+        let mut state = self.lock()?;
+        let State {
+            db,
+            registry,
+            clocks,
+        } = &mut *state;
+        Credential::resume(db, target, parties, registry, ticket, clocks)
     }
 
     pub fn issue(
@@ -87,8 +97,14 @@ impl<R: Approved> Authority<R> {
         parties: &Parties<'_>,
         proof: &[u8],
     ) -> Result<Credential, Invalid> {
-        let State { db, registry } = &mut *self.lock()?;
-        exchange.finish(db, target, parties, registry, proof)
+        let State {
+            db,
+            registry,
+            clocks,
+        } = &mut *self.lock()?;
+        let credential = exchange.finish(db, target, parties, registry, proof)?;
+        clocks.issued(&credential);
+        Ok(credential)
     }
 
     /// Check operation policy in `prepare` without side effects. Return a
@@ -167,7 +183,7 @@ impl<R: Approved> Authority<R> {
         target: Target,
         log: &crate::identity_files::bootstrap::ClientLog,
     ) -> Result<(), Invalid> {
-        let State { db, registry } = &mut *self.lock()?;
+        let State { db, registry, .. } = &mut *self.lock()?;
         let history = log.history().map_err(|_| Invalid)?;
         if log.gateway() != target.gateway
             || registry.gateway() != target.gateway
@@ -195,7 +211,7 @@ impl<R: Approved> Authority<R> {
         history: &mut History,
         record: &Record,
     ) -> Result<(), Invalid> {
-        let State { db, registry } = &mut *self.lock()?;
+        let State { db, registry, .. } = &mut *self.lock()?;
         let c = client(target)?;
         if registry.gateway() != target.gateway
             || registry.approved(target.client)? != target

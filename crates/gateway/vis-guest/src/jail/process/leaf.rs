@@ -36,10 +36,7 @@ impl Jail {
             retired: Mutex::new(Vec::new()),
         });
         let stop = Stop::new().map_err(stage("create stop pipe"))?;
-        let started = {
-            let _guard = authorize()?;
-            self.spawn(&command, policy, false)?
-        };
+        let started = self.spawn_checked(&command, policy, false, authorize)?;
         let (mut child, streams) = child_streams(stop, started, false, Some((owned, owner)))?;
         let write = streams.stdin.ok_or_else(|| invalid("Missing leaf input"))?;
         let read = streams

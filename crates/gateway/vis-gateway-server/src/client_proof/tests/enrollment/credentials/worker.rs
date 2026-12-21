@@ -1,11 +1,14 @@
+mod projects;
 use super::*;
 use crate::client_proof::{
     authority::Authority,
     session::{Members, Sessions, provision as owner_row},
-    worker::{Caller, Grant, Policy, Source, Start, Worker},
+    worker::{Caller, Grant, Permit, Policy, Source, Start, Worker},
 };
+use crate::store::project_admin::Right;
+use projects::{LEFT, Projects, RIGHT};
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     fs,
     path::{Path, PathBuf},
     process::Command,
@@ -31,6 +34,9 @@ struct HostPolicy {
     gateway: IdentityId,
     owners: [(IdentityId, String); 2],
     entry: PathBuf,
+    grants: RefCell<[crate::store::project_admin::Execution; 3]>,
+    agent: RefCell<Option<Permit>>,
+    agent_slot: Cell<&'static str>,
     active: Cell<bool>,
     revoke_after: Cell<Option<u8>>,
     revision: Cell<u8>,
@@ -49,6 +55,9 @@ impl Members for HostPolicy {
     }
 }
 impl Policy for HostPolicy {
+    fn delegation(&self) -> Result<Permit, Invalid> {
+        self.agent.borrow().clone().ok_or(Invalid)
+    }
     fn execution(&self, t: Target, _: &str, source: Source) -> Result<Grant, Invalid> {
         if let Some(remaining) = self.revoke_after.get() {
             if remaining == 0 {
@@ -62,18 +71,25 @@ impl Policy for HostPolicy {
             return Err(Invalid);
         }
         let project = if (t.human == self.owners[0].0) ^ self.moved.get() {
-            "11111111-2222-4333-8444-555555555555"
+            LEFT
         } else {
-            "11111111-2222-4333-8444-555555555556"
+            RIGHT
         };
         let slot = match source {
             Source::Direct if self.moved.get() && t.human == self.owners[0].0 => "moved",
             Source::Direct if t.human == self.owners[0].0 => "left",
             Source::Direct => "right",
-            Source::Agent(id) if id == [2; 32] && t.human == self.owners[0].0 => "agent",
-            _ => return Err(Invalid),
+            Source::Agent(_) => self.agent_slot.get(),
+        };
+        let ix = if t.human != self.owners[0].0 {
+            1
+        } else if self.moved.get() {
+            2
+        } else {
+            0
         };
         Ok(Grant {
+            execution: self.grants.borrow()[ix].clone(),
             checkpoint: self.entry.with_file_name(slot),
             project: project.into(),
             generation: [self.revision.get(); 32],
@@ -158,10 +174,22 @@ fn exercise(resources: Option<PathBuf>) {
     let first = restart::login(&auth, &alice, 5, 0, None);
     let second = restart::login(&auth, &bob, 9, 0, None);
     let store = SqliteStore::open(dir.join("sessions")).unwrap();
+    let mut projects = Projects::open(&dir, a.gateway);
+    for right in [Right::Read, Right::Write, Right::Share] {
+        assert!(projects.issue(0, LEFT, right).is_none());
+    }
+    let grants = [
+        projects.issue(0, LEFT, Right::Execute).unwrap(),
+        projects.issue(1, RIGHT, Right::Execute).unwrap(),
+        projects.issue(0, RIGHT, Right::Execute).unwrap(),
+    ];
     let policy = HostPolicy {
+        grants: RefCell::new(grants),
         gateway: a.gateway,
         owners: [a, b].map(|t| (t.human, owner_row(&store, t.gateway, t.human).unwrap())),
         entry: dir.join("probe"),
+        agent: RefCell::new(None),
+        agent_slot: Cell::new("agent"),
         active: Cell::new(false),
         revoke_after: Cell::new(None),
         revision: Cell::new(1),
@@ -178,7 +206,7 @@ fn exercise(resources: Option<PathBuf>) {
     };
     let sid = sessions.create(&first, a, &alice, &input).unwrap();
     let other = sessions.create(&second, b, &bob, &input).unwrap();
-    for slot in ["left", "right", "agent", "moved"] {
+    for slot in ["left", "right", "agent", "moved", "next"] {
         use std::os::unix::fs::DirBuilderExt;
         fs::DirBuilder::new()
             .mode(0o700)
@@ -218,6 +246,45 @@ fn exercise(resources: Option<PathBuf>) {
         )
         .is_err()
     );
+    assert!(bind(&agent, &sid, Start::Create).is_err());
+    let authorize_agent = |execution, slot: &'static str| {
+        policy.agent_slot.set(slot);
+        let grant = Grant {
+            execution,
+            project: LEFT.into(),
+            entry: policy.entry.clone(),
+            checkpoint: dir.join(slot),
+            generation: [1; 32],
+        };
+        policy
+            .agent
+            .replace(Some(Permit::issue(a, &sid, agent.source, grant).unwrap()));
+    };
+    authorize_agent(policy.grants.borrow()[0].clone(), "agent");
+    assert!(
+        bind(
+            &Caller {
+                source: Source::Agent([3; 32]),
+                ..left
+            },
+            &sid,
+            Start::Create
+        )
+        .is_err()
+    );
+    assert!(
+        bind(
+            &Caller {
+                source: agent.source,
+                ..right
+            },
+            &other,
+            Start::Create
+        )
+        .is_err()
+    );
+    let same_owner = sessions.create(&first, a, &alice, &input).unwrap();
+    assert!(bind(&agent, &same_owner, Start::Create).is_err());
     let mut child = bind(&agent, &sid, Start::Create).unwrap();
     let mut l = bind(&left, &sid, Start::Create).unwrap();
     let mut r = bind(&right, &other, Start::Create).unwrap();
@@ -289,6 +356,11 @@ fn exercise(resources: Option<PathBuf>) {
         let start = std::time::Instant::now();
         assert!(l.invoke(&ac, &left, &jail).is_err());
         assert!(start.elapsed() < std::time::Duration::from_secs(4));
+        // The two-byte checkpoint makes this leaf sleep past the timeout.
+        policy.revoke_after.set(Some(4));
+        assert!(l.invoke(&ac, &left, &jail).is_err());
+        assert!(!policy.active.get(), "must recheck while child is running");
+        policy.active.set(true);
         policy.moved.set(true);
         assert!(l.invoke(&ac, &left, &jail).is_err());
         let mut moved = bind(&left, &sid, Start::Create).unwrap();
@@ -308,7 +380,38 @@ fn exercise(resources: Option<PathBuf>) {
         assert!(bind(&left, &sid, Start::Resume).is_err());
         policy.active.set(false);
         assert!(r.invoke(&bc, &right, &jail).is_err());
+    } else {
+        drop(l);
     }
+    policy.active.set(true);
+    policy.moved.set(false);
+    policy.agent.take();
+    assert!(bind(&left, &sid, Start::Resume).is_ok());
+    assert!(child.binding(&agent).is_err());
+    assert!(
+        policy
+            .execution(a, &sid, Source::Direct)
+            .unwrap()
+            .execution
+            .guard(a, LEFT)
+            .is_ok()
+    );
+    drop(child);
+    authorize_agent(policy.grants.borrow()[0].clone(), "agent");
+    assert!(bind(&agent, &sid, Start::Resume).is_err());
+    authorize_agent(policy.grants.borrow()[0].clone(), "next");
+    let child = bind(&agent, &sid, Start::Create).unwrap();
+    projects.withdraw(0, LEFT);
+    assert!(child.binding(&agent).is_err());
+    assert!(r.binding(&right).is_ok());
+    let replacement = projects.issue(0, LEFT, Right::Execute).unwrap();
+    assert!(replacement.guard(a, LEFT).is_ok());
+    assert!(child.binding(&agent).is_err());
+    policy.grants.borrow_mut()[0] = replacement.clone();
+    assert!(bind(&left, &sid, Start::Resume).is_err());
+    drop(child);
+    authorize_agent(replacement.clone(), "next");
+    assert!(bind(&agent, &sid, Start::Resume).is_err());
     drop(r);
     policy.active.set(true);
     policy.moved.set(false);
@@ -324,6 +427,28 @@ fn exercise(resources: Option<PathBuf>) {
     )
     .unwrap();
     assert!(bind(&right, &other, Start::Resume).is_err());
+    let cached = auth.resume(a, &alice, first.ticket()).unwrap();
+    assert!(
+        auth.dispatch_with_clock(
+            &first,
+            a,
+            &alice,
+            || Ok(|| Ok(())),
+            || Ok((
+                std::time::SystemTime::now() + std::time::Duration::from_secs(360),
+                crate::client_proof::credentials::ticks()?,
+            ))
+        )
+        .is_err()
+    );
+    let dispatch = |c: &Credential| auth.dispatch(c, a, &alice, || Ok(|| Ok(())));
+    assert!(dispatch(&first).is_err());
+    assert!(dispatch(&cached).is_err());
+    let reopened = auth.resume(a, &alice, first.ticket()).unwrap();
+    assert!(dispatch(&reopened).is_err());
+    assert!(auth.dispatch(&second, b, &bob, || Ok(|| Ok(()))).is_ok());
+    projects.close(&replacement, a);
+    assert!(replacement.guard(a, LEFT).is_err());
     drop(store);
     drop(auth);
     fs::remove_dir_all(dir).unwrap();

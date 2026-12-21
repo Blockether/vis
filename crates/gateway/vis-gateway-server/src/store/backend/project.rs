@@ -1,5 +1,7 @@
 //! Host-owned project assignments. Keep them under the authority lock and
 //! replace rights on every policy change. No path, session or history access.
+#[cfg(target_os = "macos")]
+pub(in crate::store) mod execution;
 use crate::client_proof::authority::Interactive;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -121,6 +123,8 @@ impl Projects {
             self.rows.insert(
                 key,
                 Project {
+                    #[cfg(target_os = "macos")]
+                    lifetime: execution::Lifetime::new(),
                     pending: next.contains_key(&Right::Manage),
                     issuer: None,
                     generation: generation.clone(),
@@ -147,11 +151,12 @@ impl Projects {
             .rows
             .get_mut(&(target.human, project.to_owned()))
             .ok_or_else(denied)?;
-        let now = crate::server::wall_ms();
         if !row.pending
             || !Arc::ptr_eq(&row.generation.0, &offer.0)
-            || now == 0
-            || !row.rights.get(&Right::Manage).is_some_and(|&end| now < end)
+            || !row
+                .rights
+                .get(&Right::Manage)
+                .is_some_and(|&end| row.current(end))
             || !proof.current()
         {
             return Err(denied());
@@ -199,8 +204,8 @@ impl Projects {
             }
         }
         // Validate the entire proposal before changing the recipient's row.
-        let now = crate::server::wall_ms();
-        if !proof.current() || now == 0 || now >= limit || next.values().any(|&end| end <= now) {
+        let earliest = next.values().copied().fold(limit, u64::min);
+        if !manager.row.current(earliest) || !proof.current() {
             return Err(denied());
         }
         // Bind the decision to the recipient revision it was prepared against.
@@ -209,6 +214,8 @@ impl Projects {
         if self.revision(&key) != revision {
             return Err(denied());
         }
+        #[cfg(target_os = "macos")]
+        let lifetime = manager.row.lifetime.delegated();
         self.bump(key.clone())?;
         let generation = Pin::fresh();
         if next.is_empty() {
@@ -217,6 +224,8 @@ impl Projects {
             self.rows.insert(
                 key,
                 Project {
+                    #[cfg(target_os = "macos")]
+                    lifetime,
                     pending: false,
                     issuer: Some(actor),
                     generation: generation.clone(),
@@ -250,10 +259,26 @@ impl Projects {
 }
 
 struct Project {
+    #[cfg(target_os = "macos")]
+    lifetime: execution::Lifetime,
     pending: bool,
     issuer: Option<IdentityId>,
     generation: Pin,
     rights: BTreeMap<Right, u64>,
+}
+
+impl Project {
+    fn current(&self, until: u64) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            self.lifetime.current(until)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let now = crate::server::wall_ms();
+            now != 0 && now < until
+        }
+    }
 }
 
 /// The borrow prevents a grant replacement until commit or delivery.
@@ -272,9 +297,8 @@ impl Assignment<'_> {
     }
 
     pub(in crate::store) fn deadline(&self, pin: &Pin, right: Right) -> Result<u64> {
-        let now = crate::server::wall_ms();
         let until = self.row.rights.get(&right).copied().ok_or_else(denied)?;
-        if !self.proof.current() || !self.current(pin) || now == 0 || now >= until {
+        if !self.current(pin) || !self.row.current(until) || !self.proof.current() {
             return Err(denied());
         }
         Ok(until)

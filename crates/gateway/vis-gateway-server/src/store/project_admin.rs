@@ -1,5 +1,7 @@
 //! Host startup owns the sole administration handle. Never pass it to a
 //! request handler or infer authority from a user role or a local connection.
+#[cfg(target_os = "macos")]
+pub(crate) use super::backend::project::execution::Execution;
 pub(crate) use super::backend::project::{Pin, Right};
 use super::{
     NativeStore, StoreError, StoreResult, Worker,
@@ -9,7 +11,7 @@ use crate::client_proof::{authority::Client, credentials::Approved};
 use std::{
     fs::File,
     path::PathBuf,
-    sync::{Arc, Weak},
+    sync::{Arc, RwLock},
     thread::JoinHandle,
 };
 use vis_crypto::genesis::HumanId;
@@ -30,6 +32,31 @@ impl ProjectStore {
 }
 
 impl Requests<'_> {
+    #[cfg(target_os = "macos")]
+    pub(crate) fn execution(
+        &mut self,
+        client: &Client<'_, impl Approved>,
+        project: &str,
+        pin: &Pin,
+    ) -> vis_store::Result<Execution> {
+        client
+            .authority
+            .interactive(client.credential, client.target, client.parties, |proof| {
+                let host = self
+                    .0
+                    .hosted
+                    .as_ref()
+                    .ok_or(vis_store::Error::Closed)?
+                    .live
+                    .clone();
+                self.0
+                    .project_archive()?
+                    .assignment(proof, project)?
+                    .execution(pin, project, host)
+            })
+            .map_err(|_| vis_store::Error::Closed)?
+    }
+
     pub(crate) fn accept(
         &mut self,
         client: Client<'_, impl Approved>,
@@ -103,12 +130,21 @@ pub(crate) enum Action {
 
 pub(crate) struct ProjectAdmin {
     store: NativeStore,
-    _live: Arc<()>,
+    live: Arc<RwLock<bool>>,
+}
+
+impl Drop for ProjectAdmin {
+    fn drop(&mut self) {
+        // Drain synchronous worker commits, not the lifetime of a child.
+        if let Ok(mut live) = self.live.write() {
+            *live = false;
+        }
+    }
 }
 
 pub(super) struct Hosted {
     archive: Archive,
-    live: Weak<()>,
+    live: Arc<RwLock<bool>>,
     _lock: File,
 }
 
@@ -117,7 +153,7 @@ impl Worker {
     fn project_archive(&mut self) -> vis_store::Result<&mut Archive> {
         self.hosted
             .as_mut()
-            .filter(|h| h.live.strong_count() != 0)
+            .filter(|h| h.live.read().is_ok_and(|live| *live))
             .map(|h| &mut h.archive)
             .ok_or(vis_store::Error::Closed)
     }
@@ -160,8 +196,8 @@ impl ProjectAdmin {
             .await
             .map_err(|_| StoreError::Unavailable)?
             .map_err(|_| StoreError::Failed)?;
-        let owner = Arc::new(());
-        let live = Arc::downgrade(&owner);
+        let owner = Arc::new(RwLock::new(true));
+        let live = owner.clone();
         store
             .call(move |w| {
                 let pinned = lock.metadata()?;
@@ -185,7 +221,7 @@ impl ProjectAdmin {
             .await?;
         let admin = ProjectAdmin {
             store: store.clone(),
-            _live: owner,
+            live: owner,
         };
         Ok((ProjectStore(store), admin, worker))
     }

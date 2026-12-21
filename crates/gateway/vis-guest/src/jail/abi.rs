@@ -1,5 +1,6 @@
 //! Load the pinned jail C ABI from a verified staged resource.
 
+use crate::native::blocked_env;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -17,7 +18,6 @@ use std::{
     ptr::NonNull,
     sync::{Arc, Mutex, PoisonError},
 };
-use crate::native::blocked_env;
 use vis_policy::{LaunchOp, Profile};
 
 pub const RELEASE_TAG: &str = "v0.2.7";
@@ -87,7 +87,9 @@ impl LaunchPolicy {
     /// Copy the profile's launch steps and inherited descriptors. The jail checks the values.
     pub(super) fn with_launch(mut self, profile: &Profile) -> io::Result<Self> {
         if profile.launch_ops.len() > MAX_LAUNCH || profile.pass_fds.len() > MAX_LAUNCH {
-            return Err(invalid("The jail takes at most 64 launch steps and 64 descriptors"));
+            return Err(invalid(
+                "The jail takes at most 64 launch steps and 64 descriptors",
+            ));
         }
         let limit = |v: u64| i64::try_from(v).map_err(|_| invalid("Resource limit is too large"));
         self.ops = profile
@@ -97,19 +99,29 @@ impl LaunchPolicy {
                 let (kind, target, value, hard) = match *op {
                     LaunchOp::SetPgid => (1, 0, 0, 0),
                     LaunchOp::Umask(mask) => (2, 0, i64::from(mask), 0),
-                    LaunchOp::SetRlimit { resource, soft, hard } => {
-                        (3, resource, limit(soft)?, limit(hard)?)
-                    }
+                    LaunchOp::SetRlimit {
+                        resource,
+                        soft,
+                        hard,
+                    } => (3, resource, limit(soft)?, limit(hard)?),
                     LaunchOp::ResetSignal(signal) => (4, signal, 0, 0),
                     LaunchOp::Nice(step) => (5, 0, i64::from(step), 0),
                 };
-                Ok(RawOp { kind, target, value, hard })
+                Ok(RawOp {
+                    kind,
+                    target,
+                    value,
+                    hard,
+                })
             })
             .collect::<io::Result<_>>()?;
         self.fds = profile
             .pass_fds
             .iter()
-            .map(|fd| RawFd { source_fd: fd.source, target_fd: fd.target })
+            .map(|fd| RawFd {
+                source_fd: fd.source,
+                target_fd: fd.target,
+            })
             .collect();
         Ok(self)
     }
@@ -262,6 +274,18 @@ impl Jail {
         policy: LaunchPolicy,
         pty: bool,
     ) -> io::Result<Started> {
+        self.spawn_checked(command, policy, pty, || Ok(()))
+    }
+
+    // Finish all fallible preparation before the authorization point. The
+    // returned guard covers the native call, not the lifetime of the child.
+    pub(super) fn spawn_checked<G>(
+        &self,
+        command: &Command,
+        policy: LaunchPolicy,
+        pty: bool,
+        authorize: impl FnOnce() -> io::Result<G>,
+    ) -> io::Result<Started> {
         let program = Path::new(command.get_program());
         if !program.is_absolute() {
             return Err(invalid("The confined executable path must be absolute"));
@@ -286,9 +310,14 @@ impl Jail {
         let env = blob(env.iter().map(Vec::as_slice))?;
         let mut result = [-1; 4];
         let mut error = [0u8; 4096];
-        let profile = policy.profile.as_deref().map_or(std::ptr::null(), CStr::as_ptr);
+        let profile = policy
+            .profile
+            .as_deref()
+            .map_or(std::ptr::null(), CStr::as_ptr);
         let flags = (if policy.confined { CONFINED } else { 0 }) | if pty { PTY } else { 0 };
         let (rows, cols) = if pty { (40, 120) } else { (0, 0) };
+        let argv_len = abi_len(&argv)?;
+        let env_len = abi_len(&env)?;
         let code = if policy.needs_v2() {
             let spawn_v2 = self.0.spawn_v2.ok_or_else(|| {
                 io::Error::new(
@@ -296,14 +325,19 @@ impl Jail {
                     "The process jail has no launch steps or descriptor passing; it needs C ABI 2",
                 )
             })?;
+            let ops =
+                c_int::try_from(policy.ops.len()).map_err(|_| invalid("Too many launch steps"))?;
+            let fds =
+                c_int::try_from(policy.fds.len()).map_err(|_| invalid("Too many descriptors"))?;
+            let _guard = authorize()?;
             // SAFETY: shapes, lengths and flags match ABI 2; op and fd arrays are
             // repr(C) and live for the call; the calls do not retain pointers.
             unsafe {
                 spawn_v2(
                     argv.as_ptr().cast(),
-                    abi_len(&argv)?,
+                    argv_len,
                     env.as_ptr().cast(),
-                    abi_len(&env)?,
+                    env_len,
                     cwd.as_ptr(),
                     profile,
                     flags,
@@ -312,22 +346,23 @@ impl Jail {
                     policy.proxy_port.into(),
                     policy.inbound_port.into(),
                     policy.ops.as_ptr(),
-                    c_int::try_from(policy.ops.len()).map_err(|_| invalid("Too many launch steps"))?,
+                    ops,
                     policy.fds.as_ptr(),
-                    c_int::try_from(policy.fds.len()).map_err(|_| invalid("Too many descriptors"))?,
+                    fds,
                     result.as_mut_ptr(),
                     error.as_mut_ptr().cast(),
                     4096,
                 )
             }
         } else {
+            let _guard = authorize()?;
             // SAFETY: shapes, lengths and flags match ABI 1; the calls do not retain pointers.
             unsafe {
                 (self.0.spawn)(
                     argv.as_ptr().cast(),
-                    abi_len(&argv)?,
+                    argv_len,
                     env.as_ptr().cast(),
-                    abi_len(&env)?,
+                    env_len,
                     cwd.as_ptr(),
                     profile,
                     flags,
@@ -614,17 +649,26 @@ mod tests {
     #[test]
     fn launch_ops_and_descriptors_match_the_c_abi() {
         use vis_policy::{LaunchOp, PassFd, Profile};
-        let plain = LaunchPolicy::default().with_launch(&Profile::default()).unwrap();
+        let plain = LaunchPolicy::default()
+            .with_launch(&Profile::default())
+            .unwrap();
         assert!(!plain.needs_v2());
         let profile = Profile {
             launch_ops: vec![
                 LaunchOp::SetPgid,
                 LaunchOp::Umask(0o077),
-                LaunchOp::SetRlimit { resource: 4, soft: 0, hard: 10 },
+                LaunchOp::SetRlimit {
+                    resource: 4,
+                    soft: 0,
+                    hard: 10,
+                },
                 LaunchOp::ResetSignal(13),
                 LaunchOp::Nice(5),
             ],
-            pass_fds: vec![PassFd { source: 9, target: 3 }],
+            pass_fds: vec![PassFd {
+                source: 9,
+                target: 3,
+            }],
             ..Profile::default()
         };
         let launch = LaunchPolicy::default().with_launch(&profile).unwrap();
@@ -632,21 +676,56 @@ mod tests {
         assert_eq!(
             launch.ops,
             [
-                RawOp { kind: 1, target: 0, value: 0, hard: 0 },
-                RawOp { kind: 2, target: 0, value: 0o077, hard: 0 },
-                RawOp { kind: 3, target: 4, value: 0, hard: 10 },
-                RawOp { kind: 4, target: 13, value: 0, hard: 0 },
-                RawOp { kind: 5, target: 0, value: 5, hard: 0 },
+                RawOp {
+                    kind: 1,
+                    target: 0,
+                    value: 0,
+                    hard: 0
+                },
+                RawOp {
+                    kind: 2,
+                    target: 0,
+                    value: 0o077,
+                    hard: 0
+                },
+                RawOp {
+                    kind: 3,
+                    target: 4,
+                    value: 0,
+                    hard: 10
+                },
+                RawOp {
+                    kind: 4,
+                    target: 13,
+                    value: 0,
+                    hard: 0
+                },
+                RawOp {
+                    kind: 5,
+                    target: 0,
+                    value: 5,
+                    hard: 0
+                },
             ]
         );
-        assert_eq!(launch.fds, [RawFd { source_fd: 9, target_fd: 3 }]);
+        assert_eq!(
+            launch.fds,
+            [RawFd {
+                source_fd: 9,
+                target_fd: 3
+            }]
+        );
         let many = Profile {
             pass_fds: (3..68).map(|target| PassFd { source: 0, target }).collect(),
             ..Profile::default()
         };
         assert!(LaunchPolicy::default().with_launch(&many).is_err());
         let huge = Profile {
-            launch_ops: vec![LaunchOp::SetRlimit { resource: 4, soft: 0, hard: u64::MAX }],
+            launch_ops: vec![LaunchOp::SetRlimit {
+                resource: 4,
+                soft: 0,
+                hard: u64::MAX,
+            }],
             ..Profile::default()
         };
         assert!(LaunchPolicy::default().with_launch(&huge).is_err());

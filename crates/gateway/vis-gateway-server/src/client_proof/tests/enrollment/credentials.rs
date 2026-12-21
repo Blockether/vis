@@ -369,8 +369,6 @@ fn dispatch_excludes_rotation_logout_and_revocation() {
     let start = authority.issue(t, &a, None).unwrap();
     let proof = sign(&start, 5, 0);
     let token = authority.finish(start, t, &a, &proof).unwrap();
-    let pending = authority.issue(t, &a, Some(&token)).unwrap();
-    let pending_proof = sign(&pending, 5, 0);
     for monotonic in [true, false] {
         let prepared = std::cell::Cell::new(false);
         let result = authority.dispatch_with_clock(
@@ -395,6 +393,14 @@ fn dispatch_excludes_rotation_logout_and_revocation() {
         assert!(prepared.get());
         assert!(result.is_err());
     }
+    // Wall expiry is sticky for this ticket. Refresh before testing exclusion
+    // so the rotation below is what invalidates the pending exchange.
+    assert!(authority.dispatch(&token, t, &a, || Ok(|| Ok(()))).is_err());
+    let refresh = authority.issue(t, &a, Some(&token)).unwrap();
+    let proof = sign(&refresh, 5, 0);
+    let token = authority.finish(refresh, t, &a, &proof).unwrap();
+    let pending = authority.issue(t, &a, Some(&token)).unwrap();
+    let pending_proof = sign(&pending, 5, 0);
     let result = authority.dispatch(&token, t, &a, || {
         assert!(authority.logout(&token).is_err());
         std::thread::scope(|scope| {
@@ -432,6 +438,26 @@ fn dispatch_excludes_rotation_logout_and_revocation() {
     authority
         .dispatch(&active, t, &b, || Ok(|| Ok(())))
         .unwrap();
+    let delayed = authority.issue(t, &b, Some(&active)).unwrap();
+    let delayed_proof = sign(&delayed, 9, 1);
+    assert!(
+        authority
+            .dispatch_with_clock(
+                &active,
+                t,
+                &b,
+                || Ok(|| Ok(())),
+                || Ok((
+                    SystemTime::now() + Duration::from_secs(86_401),
+                    crate::client_proof::credentials::ticks()?,
+                ))
+            )
+            .is_err()
+    );
+    assert!(authority.finish(delayed, t, &b, &delayed_proof).is_err());
+    let login = authority.issue(t, &b, None).unwrap();
+    let proof = sign(&login, 9, 1);
+    let active = authority.finish(login, t, &b, &proof).unwrap();
     authority.logout(&active).unwrap();
     assert!(
         authority

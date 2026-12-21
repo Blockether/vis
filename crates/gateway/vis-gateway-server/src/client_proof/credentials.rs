@@ -4,6 +4,10 @@ use super::{
     enrollment::{Parties, Registry, Target},
     *,
 };
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 use vis_codec::etag::sha256;
 use vis_store_sqlite::credentials::{Approval, Client, Credentials};
 use zeroize::Zeroizing;
@@ -199,9 +203,22 @@ fn digest(ticket: &[u8; TICKET], pins: Pins) -> Result<[u8; 32], Invalid> {
     Ok(sha256(&bytes))
 }
 
+// One high-water mark per authenticated client of this Authority. Only a
+// successful exchange replaces it. Restart still requires the host clock
+// and rollback protections; these marks are not persistent.
+#[derive(Default)]
+pub(super) struct Clocks(std::collections::HashMap<[u8; 32], Arc<AtomicU64>>);
+impl Clocks {
+    pub(super) fn issued(&mut self, credential: &Credential) {
+        self.0
+            .insert(credential.pins.client.client, credential.latest.clone());
+    }
+}
+
 /// Opaque. Neither logs nor the store receive the random value.
 pub struct Credential {
     secret: Zeroizing<[u8; TICKET]>,
+    latest: Arc<AtomicU64>,
     pins: Pins,
     started: u64,
     refresh_end: u64,
@@ -240,20 +257,29 @@ impl Credential {
         parties: &Parties<'_>,
         registry: &impl Approved,
         ticket: &[u8; TICKET],
+        clocks: &mut Clocks,
     ) -> Result<Self, Invalid> {
         let pins = pins(db, target, parties, registry)?;
         db.generation(pins.client, Some(digest(ticket, pins)?))
             .map_err(|_| Invalid)?;
-        Self::restore(pins, ticket, millis(SystemTime::now())?, ticks()?)
+        let latest = clocks.0.entry(pins.client.client).or_default().clone();
+        Self::restore(pins, ticket, millis(SystemTime::now())?, ticks()?, latest)
     }
 
-    fn restore(pins: Pins, ticket: &[u8; TICKET], wall: u64, now: u64) -> Result<Self, Invalid> {
+    fn restore(
+        pins: Pins,
+        ticket: &[u8; TICKET],
+        wall: u64,
+        now: u64,
+        latest: Arc<AtomicU64>,
+    ) -> Result<Self, Invalid> {
         let read =
             |i: usize| u64::from_be_bytes(ticket[i..i + 8].try_into().expect("fixed ticket field"));
         let issued_at = read(32);
         let refresh_until_at = read(40);
         let credential = Self {
             secret: Zeroizing::new(*ticket),
+            latest,
             pins,
             started: read(48),
             refresh_end: read(56),
@@ -276,7 +302,9 @@ impl Credential {
         } else {
             self.expires_at
         };
+        let observed = wall.max(self.latest.fetch_max(wall, Ordering::Relaxed));
         (self.issued_at..deadline).contains(&wall)
+            && observed < deadline
             && now >= self.started
             && now < self.refresh_end
             && (refresh || now - self.started < ACCESS_MS)
@@ -321,6 +349,7 @@ pub struct Exchange {
     pins: Pins,
     generation: u64,
     refresh_until_at: Option<(u64, u64)>,
+    previous_clock: Option<Arc<AtomicU64>>,
 }
 
 impl Exchange {
@@ -361,6 +390,7 @@ impl Exchange {
             pins,
             generation,
             refresh_until_at: previous.map(|c| (c.refresh_until_at, c.refresh_end)),
+            previous_clock: previous.map(|c| c.latest.clone()),
         })
     }
 
@@ -421,12 +451,18 @@ impl Exchange {
                 ticks().is_ok_and(|tick| {
                     (start_tick..refresh_end).contains(&tick) && tick - start_tick < ACCESS_MS
                 }) && Pending::check_window(started, issued, monotonic, now).is_ok()
-                    && millis(now).is_ok_and(|time| (issued_at..expires_at).contains(&time))
+                    && millis(now).is_ok_and(|time| {
+                        // A pending refresh cannot outlive an observed absolute expiry.
+                        self.previous_clock.as_ref().is_none_or(|clock| {
+                            clock.fetch_max(time, Ordering::Relaxed) < refresh_until_at
+                        }) && (issued_at..expires_at).contains(&time)
+                    })
             },
         )
         .map_err(|_| Invalid)?;
         Ok(Credential {
             secret,
+            latest: Arc::new(AtomicU64::new(issued_at)),
             pins,
             started: start_tick,
             refresh_end,
@@ -473,7 +509,7 @@ mod tests {
         ]) {
             field.copy_from_slice(&value.to_be_bytes());
         }
-        let restore = |wall, now| Credential::restore(pins, &ticket, wall, now);
+        let restore = |wall, now| Credential::restore(pins, &ticket, wall, now, Default::default());
         assert!(restore(0, start).is_err());
         assert!(restore(1, start - 1).is_err());
         assert!(restore(1, refresh_end).is_err());
