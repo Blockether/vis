@@ -116,6 +116,90 @@ class Inventory(unittest.TestCase):
         result = subprocess.run(args, capture_output=True)
         self.assertEqual(result.returncode, 1)
         self.assertIn(b"SBOM drift", result.stderr)
+        shutil.copyfile(ROOT / "Cargo.lock", lock)
+        npm = self.root / "apps/vis-companion/package-lock.json"
+        data = json.loads(npm.read_bytes())
+        package = next(p for p in data["packages"].values() if "integrity" in p)
+        package["version"] += "-changed"
+        npm.write_text(json.dumps(data))
+        result = subprocess.run(args, capture_output=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(b"SBOM drift", result.stderr)
+
+    def stage(self, name, data):
+        path = self.native / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        content = json.dumps(data).encode()
+        path.write_bytes(content)
+        manifest = json.loads(self.manifest.read_bytes())
+        manifest["files"].append(
+            {
+                "file": name,
+                "bytes": len(content),
+                "sha256": hashlib.sha256(content).hexdigest(),
+            }
+        )
+        self.manifest.write_text(json.dumps(manifest))
+
+    def test_runtime_versions_and_pins(self):
+        lock = ROOT / "contract/engine/runtimes.lock"
+        repo, revision = next(
+            line.split()
+            for line in lock.read_text().splitlines()
+            if line.startswith("https://")
+        )
+        descriptor = {"id": "example", "version": "2.5.0"}
+        name = "runtimes/example/2.5.0/vis-runtime.json"
+        self.stage(name, descriptor)
+        manifest = json.loads(self.manifest.read_bytes())
+        manifest["runtimes"] = [dict(descriptor, repository=repo, revision=revision)]
+        self.manifest.write_text(json.dumps(manifest))
+        components = json.loads(self.invoke())["components"]
+        runtime = next(c for c in components if c["bom-ref"] == f"native:{name}")
+        self.assertEqual(runtime["version"], "2.5.0")
+        manifest["runtimes"][0]["revision"] = "0" * 40
+        self.manifest.write_text(json.dumps(manifest))
+        self.invoke(success=False)
+
+    def test_workspace_revision_and_descriptor(self):
+        descriptor = {"id": "python", "version": "0.1.0"}
+        self.stage("runtimes/python/0.1.0/vis-runtime.json", descriptor)
+        manifest = json.loads(self.manifest.read_bytes())
+        entry = dict(
+            descriptor,
+            repository="crates/gateway/vis-python-runtime",
+            revision="d" * 64,
+        )
+        manifest["runtimes"] = [entry]
+        self.manifest.write_text(json.dumps(manifest))
+        self.assertIn(entry["revision"].encode(), self.invoke())
+        entry["revision"] = "d" * 40
+        self.manifest.write_text(json.dumps(manifest))
+        self.invoke(success=False)
+
+    def test_jail_version_and_archive_pin(self):
+        lock = ROOT / "contract/engine/resources/vis-jail/release.json"
+        pin = json.loads(lock.read_bytes())
+        data = {
+            "tag": pin["tag"],
+            "commit": pin["commit"],
+            "archiveSha256": pin["sha256"]["darwin-arm64"],
+        }
+        name = "vis-jail/prebuilds/darwin-arm64/release.json"
+        self.stage(name, data)
+        components = json.loads(self.invoke())["components"]
+        jail = next(c for c in components if c["bom-ref"] == f"native:{name}")
+        self.assertEqual(jail["version"], pin["tag"])
+        data["archiveSha256"] = "0" * 64
+        manifest = json.loads(self.manifest.read_bytes())
+        manifest["files"].pop()
+        self.manifest.write_text(json.dumps(manifest))
+        self.stage(name, data)
+        self.invoke(success=False)
+
+    def test_unlisted_runtime_files_rejected(self):
+        self.stage("runtimes/other/1.0.0/data", {})
+        self.invoke(success=False)
 
     def test_native_must_match_manifest(self):
         self.binary.write_bytes(b"other")

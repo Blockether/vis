@@ -91,6 +91,19 @@ def npm(app, lock):
         )
 
 
+def runtime_pins(lock):
+    pins = {}
+    for line in lock.read_text(encoding="utf-8").splitlines():
+        parts = line.partition("#")[0].split()
+        if not parts:
+            continue
+        url, revision = parts
+        if url in pins:
+            raise ValueError(f"Duplicate runtime source: {url}")
+        pins[url] = commit_id(revision)
+    return pins
+
+
 def inputs(root):
     engine = root / "contract/engine"
     locks = [
@@ -99,13 +112,8 @@ def inputs(root):
         engine / "resources/vis-jail/release.json",
     ]
     yield from cargo(tomllib.loads(locks[0].read_text(encoding="utf-8")))
-    for line in locks[1].read_text(encoding="utf-8").splitlines():
-        if not line.strip() or line.lstrip().startswith("#"):
-            continue
-        url, revision = line.split()
-        yield component(
-            f"runtime:{url}", url.rsplit("/", 1)[-1], commit_id(revision), source=url
-        )
+    for url, revision in runtime_pins(locks[1]).items():
+        yield component(f"runtime:{url}", url.rsplit("/", 1)[-1], revision, source=url)
     jail = json.loads(locks[2].read_bytes())
     for target, checksum in jail["sha256"].items():
         yield hashed(
@@ -134,6 +142,45 @@ def files(root):
             yield path
 
 
+def package_versions(root, manifest, paths):
+    """Use the staged descriptor version, not the enclosing Vis version."""
+    engine = root / "contract/engine"
+    pins = runtime_pins(engine / "runtimes.lock")
+    packages = {}
+    for entry in manifest.get("runtimes", []):
+        name, version = entry["id"], entry["version"]
+        source, revision = entry["repository"], entry["revision"]
+        prefix = f"runtimes/{name}/{version}"
+        if prefix in packages or len(prefix.split("/")) != 3:
+            raise ValueError(f"Invalid runtime package: {prefix}")
+        descriptor = json.loads(paths[f"{prefix}/vis-runtime.json"].read_bytes())
+        if (descriptor["id"], descriptor["version"]) != (name, version):
+            raise ValueError(f"Runtime descriptor mismatch: {prefix}")
+        if re.fullmatch(r"crates/gateway/[a-z0-9-]+", source):
+            # Workspace revisions are input tree digests, not external Git pins.
+            if not re.fullmatch(r"[0-9a-f]{64}", revision):
+                raise ValueError(f"Invalid workspace revision: {prefix}")
+        elif pins.get(source) != commit_id(revision):
+            raise ValueError(f"Runtime pin mismatch: {prefix}")
+        packages[prefix] = (version, {"source": source, "revision": revision})
+
+    jail = json.loads((engine / "resources/vis-jail/release.json").read_bytes())
+    for target, checksum in jail["sha256"].items():
+        prefix = f"vis-jail/prebuilds/{target}"
+        metadata = paths.get(f"{prefix}/release.json")
+        if metadata is None:
+            continue
+        installed = json.loads(metadata.read_bytes())
+        if (installed["tag"], installed["commit"], installed["archiveSha256"]) != (
+            jail["tag"],
+            jail["commit"],
+            checksum,
+        ):
+            raise ValueError(f"Jail pin mismatch: {target}")
+        packages[prefix] = (jail["tag"], {"revision": jail["commit"]})
+    return packages
+
+
 def artifacts(root, native, web):
     native_files = {p.relative_to(native).as_posix(): p for p in files(native)}
     manifest = json.loads(native_files["manifest.json"].read_bytes())
@@ -144,6 +191,7 @@ def artifacts(root, native, web):
     )
     if agent not in native_files:
         raise ValueError("Missing native agent")
+    packages = package_versions(root, manifest, native_files)
     actual = []
     for name, path in native_files.items():
         checksum = digest(path)
@@ -151,14 +199,18 @@ def artifacts(root, native, web):
             actual.append(
                 {"file": name, "bytes": path.stat().st_size, "sha256": checksum}
             )
+        version, metadata = manifest["version"], {}
+        if name.startswith(("runtimes/", "vis-jail/prebuilds/")):
+            version, metadata = packages["/".join(name.split("/", 3)[:3])]
         yield hashed(
             component(
                 f"native:{name}",
                 name,
-                manifest["version"],
+                version,
                 "file",
                 target=manifest["target"],
-                commit=manifest["commit"],
+                commit=commit_id(manifest["commit"]),
+                **metadata,
             ),
             checksum,
         )
