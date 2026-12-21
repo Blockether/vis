@@ -208,8 +208,31 @@ impl ProjectAdmin {
         manage_until: u64,
         mut rights: Vec<(Right, u64)>,
     ) -> StoreResult<Pin> {
-        let project = project.to_owned();
         rights.push((Right::Manage, manage_until));
+        self.replace(human, project, rights).await
+    }
+
+    /// Replace a person's rights directly, without appointing a manager.
+    /// A management mandate must use the separate offer and acceptance flow.
+    pub(crate) async fn grant(
+        &mut self,
+        human: HumanId,
+        project: &str,
+        rights: Vec<(Right, u64)>,
+    ) -> StoreResult<Pin> {
+        if rights.is_empty() || rights.iter().any(|(right, _)| *right == Right::Manage) {
+            return Err(StoreError::Failed);
+        }
+        self.replace(human, project, rights).await
+    }
+
+    async fn replace(
+        &mut self,
+        human: HumanId,
+        project: &str,
+        rights: Vec<(Right, u64)>,
+    ) -> StoreResult<Pin> {
+        let project = project.to_owned();
         self.store
             .call(move |w| {
                 w.project_archive()?
@@ -220,12 +243,6 @@ impl ProjectAdmin {
 
     /// Revocation requires neither client availability nor acceptance.
     pub(crate) async fn withdraw(&mut self, human: HumanId, project: &str) -> StoreResult<()> {
-        let project = project.to_owned();
-        self.store
-            .call(move |w| {
-                w.project_archive()?.replace_project(human, &project, &[])?;
-                Ok(())
-            })
-            .await
+        self.replace(human, project, Vec::new()).await.map(|_| ())
     }
 }

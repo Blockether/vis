@@ -303,6 +303,215 @@ fn managers_can_only_replace_their_own_bounded_grants() {
 }
 
 #[tokio::test]
+async fn direct_project_grants_do_not_share_same_root_histories() {
+    use crate::client_proof::tests::enrollment::credentials::council::with_clients;
+    use crate::store::{
+        backend::Backend,
+        project_admin::{Action, ProjectAdmin},
+    };
+    use Right::*;
+    use std::os::unix::fs::DirBuilderExt;
+    use vis_store::{NewTurn, TurnStore};
+    use vis_store_sqlite::ownership::session::browse::{Item, Query, View};
+
+    let (_, dir) = crate::host::runtime::scratch::create("vis-project-").unwrap();
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(dir.join("council"))
+        .unwrap();
+    let gateway = identity(Kind::Gateway, 1).id();
+    let people = [3, 7].map(|seed| identity(Kind::Human, seed).human_id().unwrap());
+    let id = "12345678-1234-1234-1234-123456789abc";
+    let other = "12345678-1234-1234-1234-123456789abd";
+    let (store, mut admin, worker) =
+        ProjectAdmin::fixture(Backend::SqliteMemory, dir.clone(), gateway)
+            .await
+            .unwrap();
+    assert!(
+        admin
+            .grant(people[0], id, vec![(Manage, u64::MAX)])
+            .await
+            .is_err()
+    );
+    let old = admin
+        .grant(people[0], id, vec![(Read, u64::MAX)])
+        .await
+        .unwrap();
+    let read = admin
+        .grant(people[0], id, vec![(Read, u64::MAX)])
+        .await
+        .unwrap();
+    let write = admin
+        .grant(people[1], id, vec![(Write, u64::MAX), (Read, 1)])
+        .await
+        .unwrap();
+    let home = dir.clone();
+    let root = home.join("shared");
+    std::fs::create_dir(&root).unwrap();
+    let queued = write.clone();
+    store
+        .call(move |mut requests| {
+            with_clients(|clients| {
+                let db = SqliteStore::memory().unwrap();
+                let members =
+                    SessionPins::open(&home, gateway, |id| people.iter().any(|p| p.id() == id))
+                        .unwrap();
+                // Both owners work in the same root. Neither session is shared.
+                let ids = [0, 1].map(|i| {
+                    let c = clients.client(i);
+                    members.provision(&db, c.target.human).unwrap();
+                    session::Sessions {
+                        authority: c.authority,
+                        store: &db,
+                        members: &members,
+                    }
+                    .create(
+                        c.credential,
+                        c.target,
+                        c.parties,
+                        &vis_store::NewSession {
+                            root: root.to_str().unwrap().into(),
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap()
+                });
+                let text = ["private alpha", "private beta"];
+                let turns = [0, 1].map(|i| {
+                    db.turn_create(&NewTurn {
+                        session_id: ids[i].clone(),
+                        user_request: Some(text[i].into()),
+                        ..Default::default()
+                    })
+                    .unwrap()
+                });
+                // The host chooses the file. No request supplies a host path.
+                let file = root.join("note");
+                requests
+                    .perform(clients.client(1), id, &write, Action::Write, || {
+                        std::fs::write(&file, b"shared")?;
+                        Ok(())
+                    })
+                    .unwrap();
+                requests
+                    .perform(clients.client(0), id, &read, Action::Read, || {
+                        assert_eq!(std::fs::read(&file)?, b"shared");
+                        Ok(())
+                    })
+                    .unwrap();
+                for (i, pin, denied) in [(0, &read, Action::Write), (1, &write, Action::Read)] {
+                    let peer = 1 - i;
+                    for (actor, project, generation, action) in [
+                        (i, id, pin, denied),
+                        (0, id, &old, Action::Read),
+                        (
+                            peer,
+                            id,
+                            pin,
+                            if peer == 0 {
+                                Action::Read
+                            } else {
+                                Action::Write
+                            },
+                        ),
+                        (i, other, pin, Action::Read),
+                        (i, other, pin, Action::Write),
+                        (i, "..", pin, Action::Read),
+                        (i, root.to_str().unwrap(), pin, Action::Write),
+                        (i, id, pin, Action::Execute),
+                    ] {
+                        assert!(
+                            requests
+                                .perform(
+                                    clients.client(actor),
+                                    project,
+                                    generation,
+                                    action,
+                                    || panic!()
+                                )
+                                .is_err()
+                        );
+                    }
+                    assert!(
+                        requests
+                            .revision(clients.client(i), people[peer], id)
+                            .is_err()
+                    );
+                    let c = clients.client(i);
+                    let sessions = session::Sessions {
+                        authority: c.authority,
+                        store: &db,
+                        members: &members,
+                    };
+                    for j in [i, peer] {
+                        let query = Query {
+                            view: View::Sessions,
+                            project: None,
+                            group: None,
+                            session: Some(&ids[j]),
+                            text: "",
+                            limit: 1,
+                            offset: 0,
+                        };
+                        let page = sessions
+                            .browse(c.credential, c.target, c.parties, query)
+                            .unwrap();
+                        assert_eq!(page.total, u64::from(i == j));
+                        assert_eq!(page.items.len(), usize::from(i == j));
+                        for (session, needle) in [(Some(ids[j].as_str()), ""), (None, text[j])] {
+                            let hits = sessions
+                                .browse(
+                                    c.credential,
+                                    c.target,
+                                    c.parties,
+                                    Query {
+                                        view: View::History,
+                                        session,
+                                        text: needle,
+                                        ..query
+                                    },
+                                )
+                                .unwrap();
+                            assert_eq!(hits.total, u64::from(i == j));
+                            let expected = (i == j).then(|| Item::Turn {
+                                session: ids[i].clone(),
+                                turn: turns[i].clone(),
+                            });
+                            assert_eq!(hits.items, expected.as_slice());
+                        }
+                        assert_eq!(
+                            sessions
+                                .resume(c.credential, c.target, c.parties, &ids[j])
+                                .is_ok(),
+                            i == j
+                        );
+                    }
+                }
+            });
+            Ok(())
+        })
+        .await
+        .unwrap();
+    admin.withdraw(people[1], id).await.unwrap();
+    store
+        .call(move |mut requests| {
+            with_clients(|clients| {
+                assert!(
+                    requests
+                        .perform(clients.client(1), id, &queued, Action::Write, || panic!())
+                        .is_err()
+                );
+            });
+            Ok(())
+        })
+        .await
+        .unwrap();
+    drop((store, admin));
+    worker.join().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
 async fn host_admin_controls_the_live_worker_and_restart_starts_empty() {
     use crate::client_proof::tests::enrollment::credentials::council::with_clients;
     use crate::store::{
