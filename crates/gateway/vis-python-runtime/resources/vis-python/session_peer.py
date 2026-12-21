@@ -178,6 +178,9 @@ def invoke_args(args, limits):
             value = str(value)
         if type(value) is str:
             charge(len(value))
+        elif type(value) is int:
+            # Even very large integers must count toward the small-call budget.
+            charge(max(0, value.bit_length() // 4 - 1))
         elif type(value) is float:
             if not math.isfinite(value):
                 raise ValueError("JSON numbers must be finite")
@@ -186,6 +189,13 @@ def invoke_args(args, limits):
         return value
 
     normalized = normalize(args, limits["depth"] - 1)
+    # Use the C encoder for small calls. Keep incremental output for large
+    # arguments and still enforce the exact limit after escaping UTF-8.
+    if maximum - remaining <= 4096:
+        raw = encode(normalized)
+        if len(raw) > maximum:
+            raise ValueError(f"arguments exceed the {maximum} byte JSON limit")
+        return raw
     encoder = json.JSONEncoder(
         ensure_ascii=False, allow_nan=False, separators=(",", ":")
     )
@@ -305,7 +315,11 @@ class Wire:
         self.reader, self.writer = reader, writer
         self.input = self.bulk = self.writing_since = None
         self.limits = PEER_LIMITS
-        self.changed = threading.Condition()
+        # A reply wakes the reader or event loop. Only outgoing work wakes
+        # the writer. Both queues and interrupt handling share the same lock.
+        lock = threading.RLock()
+        self.changed = threading.Condition(lock)
+        self.writable = threading.Condition(lock)
         self.incoming, self.control, self.ordered = deque(), deque(), deque()
         self.inbytes = self.ctrlbytes = self.outbytes = self.inbulk = 0
         self.attached = self.sync_interrupt = None
@@ -479,14 +493,14 @@ class Wire:
                 self.ctrlbytes += n
             channel = self.ordered if output or fence else self.control
             channel.append((payload, output))
-            self.changed.notify_all()
+            self.writable.notify()
         return True
 
     def write(self):
         try:
             while True:
-                with self.changed:
-                    self.changed.wait_for(
+                with self.writable:
+                    self.writable.wait_for(
                         lambda: (
                             self.control or self.ordered or self.bulk or self.shutdown
                         )
@@ -543,20 +557,22 @@ class Wire:
                 self.send_chunk(ident, chunk[start : start + BULK_BYTES])
                 start += BULK_BYTES
             pending.extend(chunk[start:])
-        if pending:
-            self.send_chunk(ident, pending)
-        self.send_chunk(ident, b"")
+        # The final partial frame and its terminator fit in one writer turn.
+        self.send_chunk(ident, pending, final=True)
 
-    def send_chunk(self, ident, payload):
+    def send_chunk(self, ident, payload, *, final=False):
+        data = b"\0" + BULK_HEADER.pack(ident, len(payload)) + payload
+        if final and payload:
+            data += b"\0" + BULK_HEADER.pack(ident, 0)
         with self.changed:
-            self.bulk = b"\0" + BULK_HEADER.pack(ident, len(payload)) + payload
-            self.changed.notify_all()
+            self.bulk = data
+            self.writable.notify()
             self.changed.wait_for(lambda: self.bulk is None)
 
     def finish(self):
         with self.changed:
             self.shutdown = True
-            self.changed.notify_all()
+            self.writable.notify()
             self.changed.wait_for(lambda: False)
 
 
@@ -618,7 +634,7 @@ class Peer:
         self.active = None
         self.revision = self.sent = 0
         self.reuse_tools = False
-        self.tools = None
+        self.catalog = None
         self.namespace = {"__name__": "__vis_session__"}
         self.injected = dict(self.namespace)
         self.definitions = {}
@@ -944,26 +960,26 @@ class Peer:
         if revision <= self.revision:
             self.reject(frame, "revision", "Configure revisions must increase.")
             return
-        tools = frame.get("tools", self.tools)
-        if tools is None:
-            self.reject(frame, "configure", "Missing tool declarations.")
-            return
         try:
+            catalog = (
+                bindings.prepare(frame["tools"]) if "tools" in frame else self.catalog
+            )
+            if catalog is None:
+                raise ValueError("Missing tool declarations.")
+            imports = self.active_imports()
             retained = {
                 k for k, v in self.injected.items() if self.namespace.get(k) is v
             }
             # A local assignment can shadow an installed tool until del removes it.
             # Only a new tool root can collide with an unrelated session variable.
-            existing = (
-                self.namespace.keys() - self.injected.keys() - self.active_imports()
-            )
+            existing = self.namespace.keys() - self.injected.keys() - imports
             # New stubs expire aliases and discard edits to the old tool tree.
-            names = bindings.build(tools, revision, self.invoke, existing)
+            names = bindings.build(catalog, revision, self.invoke, existing)
             read, write = self.platform.grants(frame["context"])
         except (ValueError, KeyError, TypeError) as error:
             self.reject(frame, "configure", error)
             return
-        for key in (retained | self.active_imports()) - {"__name__"}:
+        for key in (retained | imports) - {"__name__"}:
             self.namespace.pop(key, None)
         context = dict(
             __name__="__vis_session__",
@@ -976,7 +992,7 @@ class Peer:
             self.namespace.setdefault(key, value)
         self.platform.policy.read = read
         self.platform.policy.write = write
-        ids = {tool["id"] for tool in tools}
+        ids = catalog.ids
         shell = processes.SERVICES <= ids
         processes.install(
             self.call_sync if shell else None,
@@ -991,7 +1007,7 @@ class Peer:
             else None
         )
         if self.reuse_tools:
-            self.tools = tools
+            self.catalog = catalog
         self.revision = revision
         self.reply(frame, {})
 

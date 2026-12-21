@@ -465,6 +465,35 @@ class ToolSummaryTest(unittest.TestCase):
             repr(session_bindings.result("session.task_wait", value)).splitlines(),
         )
 
+    def test_reused_catalog_keeps_aliases_and_facts_local_to_each_revision(self):
+        tool = {"id": "echo", "path": ["demo", "echo"], "params": []}
+        doc = {"id": "session.doc", "path": ["session", "doc"], "params": []}
+        catalog = session_bindings.prepare([tool, doc])
+        calls = []
+
+        def bind(revision, existing=()):
+            return session_bindings.build(
+                catalog, revision, lambda *call: calls.append(call), existing
+            )
+
+        first = bind(1)
+        alias = first["demo"].echo
+        first["demo"].echo = None
+        alias.__doc__ = "changed"
+        alias.__signature__ = None
+        first["doc"]()
+        calls[-1][2]["facts"]["names"].clear()
+        with self.assertRaises(ValueError):
+            bind(2, {"demo"})
+        second = bind(2)
+        self.assertEqual(second["demo"].echo.__doc__, "")
+        self.assertEqual(str(second["demo"].echo.__signature__), "()")
+        second["doc"]()
+        self.assertEqual(calls[-1][2]["facts"]["names"], ["demo.echo", "doc"])
+        alias()
+        second["demo"].echo()
+        self.assertEqual(calls[-2:], [(1, "echo", {}), (2, "echo", {})])
+
     def test_task_wait_takes_seconds_and_waits_for_all(self):
         def param(name, required=True):
             kind = "positional_or_keyword"
@@ -476,7 +505,9 @@ class ToolSummaryTest(unittest.TestCase):
             "params": [param("handles"), param("mode"), param("timeout", False)],
         }
         calls = []
-        wait = session_bindings.stub(tool, 1, lambda *call: calls.append(call), {})
+        wait = session_bindings.stub(
+            session_bindings.declaration(tool), 1, lambda *call: calls.append(call), {}
+        )
         kids = [{"id": "a1", "token": "x"}, {"id": "a2", "token": "y"}]
         wait(kids, timeout=30, mode="all")
         args = {"handles": kids, "mode": "all", "timeout": 30}

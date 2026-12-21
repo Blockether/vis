@@ -95,6 +95,17 @@ fn checkpoint_rows_stay_bounded_across_captures() {
             head = Some(row.artifact.clone());
         }
     }
+    let confirm = |row: &vis_store::RuntimeCheckpoint| {
+        store
+            .session_commit_checkpoint(head.as_deref(), row)
+            .unwrap()
+    };
+    assert_eq!(confirm(&row), Some(vec![]));
+    let mut changed = row.clone();
+    changed.bytes += 1;
+    assert!(confirm(&changed).is_none());
+    store.session_claim_checkpoint(&key, "replacement").unwrap();
+    assert!(confirm(&row).is_none());
     let count = store
         .read(|db| {
             Ok(

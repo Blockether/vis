@@ -78,6 +78,10 @@ pub(super) fn commit(
     if !current {
         return Ok(None);
     }
+    // A repeat still goes through the writer, turn and head checks above.
+    if artifact == Some(row.artifact.as_str()) {
+        return Ok((history(db, &key.session, 1)?.first() == Some(row)).then(Vec::new));
+    }
     insert(db, row)?;
     prune(db, &key.session).map(Some)
 }

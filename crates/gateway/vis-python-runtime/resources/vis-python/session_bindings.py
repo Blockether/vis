@@ -6,7 +6,8 @@ import builtins
 import inspect
 import keyword
 import unicodedata
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
+from typing import NamedTuple
 
 import session_display
 import session_history as history
@@ -157,10 +158,23 @@ async def read_attachment(invoke, revision, args):
         args = {"target": {"__vis_attachment_next__": value["__vis_attachment_next__"]}}
 
 
-def stub(tool, revision, invoke, facts):
+class Binding(NamedTuple):
+    tool_id: str
+    path: tuple
+    signature: inspect.Signature
+    wire_names: MappingProxyType
+    doc: str
+
+
+class Catalog(NamedTuple):
+    bindings: tuple
+    ids: frozenset
+    facts: dict
+
+
+def declaration(tool):
     params = []
     wire_names = {}
-    # Keep the declaration out of the stub closure. It can span revisions.
     tool_id = tool["id"]
     discovery = tool_id in {"session.doc", "session.apropos"}
     for spec in tool["params"]:
@@ -173,7 +187,18 @@ def stub(tool, revision, invoke, facts):
             default = None
         params.append(inspect.Parameter(python_name, kind, default=default))
         wire_names[python_name] = spec["name"]
-    signature = inspect.Signature(params)
+    return Binding(
+        tool_id,
+        tuple(name(part) for part in public_path(tool)),
+        inspect.Signature(params),
+        MappingProxyType(wire_names),
+        tool.get("doc", ""),
+    )
+
+
+def stub(binding, revision, invoke, facts):
+    tool_id, path, signature, wire_names, doc = binding
+    discovery = tool_id in {"session.doc", "session.apropos"}
 
     def call(*args, **kwargs):
         if tool_id == "session.grep":
@@ -205,49 +230,36 @@ def stub(tool, revision, invoke, facts):
         return invoke(revision, tool_id, payload)
 
     call.__signature__ = signature
-    call.__name__ = name(public_path(tool)[-1])
-    call.__doc__ = tool.get("doc", "")
+    call.__name__ = path[-1]
+    call.__doc__ = doc
     return call
 
 
-def build(tools, revision, invoke, existing):
-    """Build the whole tree before touching the namespace."""
-    roots = {}
+def prepare(tools):
+    """Compile declarations once per full configure frame."""
+    bindings = []
     facts = {"names": [], "docs": {}, "sigs": {}}
     ids = set()
     for tool in tools:
         if tool["id"] in HIDDEN:
+            ids.add(tool["id"])
             continue
         if tool["id"] in processes.SERVICES:
             if tool["id"] in ids:
                 raise ValueError("Duplicate shell service")
             ids.add(tool["id"])
             continue
-        path = [name(part) for part in public_path(tool)]
-        if path[0] in RESERVED or path[0] in existing or hasattr(builtins, path[0]):
-            raise ValueError(f"Binding collides with {path[0]!r}.")
         if tool["id"] in ids:
             raise ValueError(f"Duplicate tool ID: {tool['id']!r}.")
         ids.add(tool["id"])
-        scope = roots
-        for part in path[:-1]:
-            space = scope.setdefault(part, SimpleNamespace())
-            if type(space) is not SimpleNamespace:
-                raise ValueError(f"Binding collides with {part!r}.")
-            scope = vars(space)
-        if path[-1] in scope:
-            raise ValueError(f"Binding collides with {path[-1]!r}.")
-        fn = stub(tool, revision, invoke, facts)
-        scope[path[-1]] = fn
-        key = ".".join(path)
+        spec = declaration(tool)
+        bindings.append(spec)
+        key = ".".join(spec.path)
         facts["names"].append(key)
-        facts["docs"][key] = fn.__doc__.replace("[secret:", "[secret ")
-        facts["sigs"][key] = str(fn.__signature__)
+        facts["docs"][key] = spec.doc.replace("[secret:", "[secret ")
+        facts["sigs"][key] = str(spec.signature)
     if processes.SERVICES <= ids:
         key = processes.SHELL_NAME
-        if key in roots or key in existing:
-            raise ValueError(f"Binding collides with {key!r}.")
-        roots[key] = processes.shell
         facts["names"].append(key)
         facts["docs"][key] = processes.shell.__call__.__doc__
         facts["sigs"][key] = str(inspect.signature(processes.shell))
@@ -256,4 +268,29 @@ def build(tools, revision, invoke, existing):
             facts["names"].append(f"{key}.{member}")
             facts["docs"][f"{key}.{member}"] = fn.__doc__
             facts["sigs"][f"{key}.{member}"] = str(inspect.signature(fn))
+    return Catalog(tuple(bindings), frozenset(ids), facts)
+
+
+def build(catalog, revision, invoke, existing):
+    """Fresh closures, names and discovery data keep aliases scoped to a revision."""
+    roots = {}
+    facts = {key: value.copy() for key, value in catalog.facts.items()}
+    for spec in catalog.bindings:
+        path = spec.path
+        if path[0] in RESERVED or path[0] in existing or hasattr(builtins, path[0]):
+            raise ValueError(f"Binding collides with {path[0]!r}.")
+        scope = roots
+        for part in path[:-1]:
+            space = scope.setdefault(part, SimpleNamespace())
+            if type(space) is not SimpleNamespace:
+                raise ValueError(f"Binding collides with {part!r}.")
+            scope = vars(space)
+        if path[-1] in scope:
+            raise ValueError(f"Binding collides with {path[-1]!r}.")
+        scope[path[-1]] = stub(spec, revision, invoke, facts)
+    if processes.SERVICES <= catalog.ids:
+        key = processes.SHELL_NAME
+        if key in roots or key in existing:
+            raise ValueError(f"Binding collides with {key!r}.")
+        roots[key] = processes.shell
     return roots

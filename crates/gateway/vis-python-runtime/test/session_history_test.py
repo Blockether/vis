@@ -120,7 +120,7 @@ class HistoryTest(unittest.TestCase):
     def test_a_summary_turn_points_to_its_blocks(self):
         s = asyncio.run(history.read(done(index([summary(4), summary(5)]))))
         with self.assertRaisesRegex(AttributeError, r"read_session\(turn=4\)"):
-            s.turns[0].iterations
+            _ = s.turns[0].iterations
         self.assertIn("Blocks: read_session(turn=5)", str(s.turns[1]))
         self.assertEqual(asyncio.run(s.turns[0].error.read()), BODIES["ans"])
 
@@ -142,7 +142,9 @@ class HistoryTest(unittest.TestCase):
 
     def test_read_text_has_no_public_name(self):
         tool = {"id": "session.read_text", "params": [], "doc": ""}
-        self.assertEqual(session_bindings.build([tool], 1, None, {}), {})
+        catalog = session_bindings.prepare([tool])
+        self.assertIn("session.read_text", catalog.ids)
+        self.assertEqual(session_bindings.build(catalog, 1, None, {}), {})
 
 
 if __name__ == "__main__":

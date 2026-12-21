@@ -60,6 +60,7 @@ fn approved() -> ApprovedCodec {
 
 fn capture_bytes(sink: &mut (dyn Write + Send)) -> io::Result<Report> {
     sink.write_all(b"tagged data")?;
+    sink.flush()?;
     Ok(Report {
         bytes: 11,
         sha256: vis_codec::etag::sha256_hex(b"tagged data"),
@@ -212,6 +213,49 @@ async fn checkpoint_artifacts_stay_bounded_across_captures() {
 }
 
 #[tokio::test]
+async fn unchanged_capture_requires_a_verified_head_and_the_same_writer() {
+    let home = test_root();
+    let (key, turn) = session(&SqliteStore::open(&home.0).unwrap());
+    let (store, opened, worker) =
+        NativeStore::start(home.0.to_string_lossy().into(), home.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let mut generation = Generation::claim(&store, &home.0, key.clone(), approved())
+        .await
+        .unwrap();
+    generation.restore(false, |_, _| Ok(())).await.unwrap();
+    async fn save(
+        g: &mut Generation,
+        store: &NativeStore,
+        turn: &str,
+    ) -> io::Result<RuntimeCheckpoint> {
+        g.before_eval()?;
+        g.settled(true)?;
+        g.capture(store, turn.into(), None, capture_bytes).await?;
+        Ok(g.current.clone().unwrap())
+    }
+    let original = save(&mut generation, &store, &turn).await.unwrap();
+    assert_eq!(
+        save(&mut generation, &store, &turn).await.unwrap(),
+        original
+    );
+    fs::remove_file(generation.dir.join(&original.artifact)).unwrap();
+    let repaired = save(&mut generation, &store, &turn).await.unwrap();
+    assert_ne!(original.artifact, repaired.artifact);
+    let manual = save(&mut generation, &store, "").await.unwrap();
+    assert_ne!(manual.artifact, repaired.artifact);
+    store
+        .claim_runtime_checkpoint(key, "replacement".into())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(save(&mut generation, &store, "").await.is_err());
+    assert!(open_verified(&generation.dir, &manual).is_ok());
+    drop(generation);
+    drop(store);
+    worker.join().unwrap();
+}
+
+#[tokio::test]
 async fn cancelled_capture_discards_the_stage_without_retiring_a_responsive_peer() {
     let home = test_root();
     let (key, turn) = session(&SqliteStore::open(&home.0).unwrap());
@@ -284,9 +328,13 @@ async fn rejected_publication_discards_only_the_staged_artifact() {
     let row = generation
         .row(head.turn.clone(), CheckpointProvenance::LocalCapture)
         .unwrap();
-    let (mut row, _) = stage(&generation.dir, row, capture_bytes).unwrap();
+    let (mut row, _) = stage(&generation.dir, row, None, capture_bytes).unwrap();
     row.sha256 = "rejected by SQLite".into();
-    let pending = PendingCheckpoint::new(generation.dir.clone(), row);
+    let pending = PendingCheckpoint {
+        dir: generation.dir.clone(),
+        row,
+        discard_on_drop: true,
+    };
     let error = generation.publish(&store, pending).await.unwrap_err();
     assert!(
         error.to_string().contains("Cannot publish checkpoint:"),
@@ -298,6 +346,30 @@ async fn rejected_publication_discards_only_the_staged_artifact() {
     drop(generation);
     drop(store);
     worker.join().unwrap();
+}
+
+#[test]
+fn checkpoint_spills_without_losing_the_prefix() {
+    let home = test_root();
+    let target = home.0.join("checkpoint");
+    let mut stage = Stage {
+        path: &target,
+        bytes: Vec::new(),
+        output: None,
+    };
+    let prefix = vec![3; BUFFER_BYTES];
+    stage.write_all(&prefix).unwrap();
+    stage.flush().unwrap();
+    assert!(stage.output.is_none());
+    stage.write_all(b"more").unwrap();
+    stage.write_all(b" data").unwrap();
+    let (temp, file) = stage.output.unwrap();
+    drop(file);
+    let bytes = fs::read(&temp.0).unwrap();
+    assert_eq!(
+        bytes.split_at(BUFFER_BYTES),
+        (prefix.as_slice(), b"more data".as_slice())
+    );
 }
 
 #[test]
@@ -316,7 +388,7 @@ fn checkpoint_rejects_bad_seals_oversized_writes_and_wrong_codec() {
         provenance: CheckpointProvenance::LocalCapture,
     };
     assert!(
-        stage(&dir, row(), |sink| {
+        stage(&dir, row(), None, |sink| {
             let mut report = capture_bytes(sink)?;
             report.sha256 = "a".repeat(64);
             Ok(report)
@@ -341,7 +413,7 @@ fn checkpoint_rejects_bad_seals_oversized_writes_and_wrong_codec() {
     let mut invalid = approved();
     invalid.codec.version = 0;
     assert!(approve_codec(&key, &invalid).is_err());
-    let (row, _) = stage(&dir, row(), capture_bytes).unwrap();
+    let (row, _) = stage(&dir, row(), None, capture_bytes).unwrap();
     let path = dir.join(&row.artifact);
     #[cfg(unix)]
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
@@ -375,7 +447,7 @@ fn crash_after_artifact_before_checkpoint_row() {
             artifact: id().unwrap(),
             provenance: CheckpointProvenance::LocalConversion,
         };
-        let (row, _) = stage(&dir, row, capture_bytes).unwrap();
+        let (row, _) = stage(&dir, row, None, capture_bytes).unwrap();
         let ready = home.join("ready");
         let staged = ready.with_extension("tmp");
         fs::write(&staged, row.artifact).unwrap();
@@ -403,6 +475,7 @@ fn crash_after_artifact_before_checkpoint_row() {
             artifact: id().unwrap(),
             provenance: CheckpointProvenance::LocalCapture,
         },
+        None,
         capture_bytes,
     )
     .unwrap();

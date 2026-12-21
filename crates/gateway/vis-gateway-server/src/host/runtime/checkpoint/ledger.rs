@@ -193,9 +193,15 @@ impl Generation {
     ) -> io::Result<Vec<Omission>> {
         let row = self.row(turn, CheckpointProvenance::LocalCapture)?;
         let dir = self.dir.clone();
+        let current = self.current.clone();
         let staged = spawn_blocking(move || {
-            let (row, omissions) = stage(&dir, row, capture)?;
-            Ok((PendingCheckpoint::new(dir, row), omissions))
+            let (row, omissions) = stage(&dir, row, current.as_ref(), capture)?;
+            let pending = PendingCheckpoint {
+                discard_on_drop: current.as_ref() != Some(&row),
+                dir,
+                row,
+            };
+            Ok((pending, omissions))
         });
         let staged = async { staged.await.map_err(io::Error::other)? };
         let (pending, omissions) = match interrupt {
@@ -264,22 +270,15 @@ fn id() -> io::Result<String> {
         .ok_or_else(|| io::Error::other("Cannot make a state file ID."))
 }
 
-/// Own the staged file until its row commits. Dropping queued work also removes it.
+/// Only new artifacts belong to this publication. A repeated capture borrows
+/// the live head even if the store rejects it or queued work is cancelled.
 pub(crate) struct PendingCheckpoint {
     dir: PathBuf,
     row: RuntimeCheckpoint,
-    committed: bool,
+    discard_on_drop: bool,
 }
 
 impl PendingCheckpoint {
-    fn new(dir: PathBuf, row: RuntimeCheckpoint) -> Self {
-        Self {
-            dir,
-            row,
-            committed: false,
-        }
-    }
-
     /// Run on the store writer, with forks and other publications excluded.
     pub(crate) fn publish(
         mut self,
@@ -289,7 +288,7 @@ impl PendingCheckpoint {
         let Some(pruned) = store.session_commit_checkpoint(expected, &self.row)? else {
             return Ok(false);
         };
-        self.committed = true;
+        self.discard_on_drop = false;
         discard_artifacts(&self.dir, &self.row.identity.session, &pruned);
         Ok(true)
     }
@@ -297,7 +296,7 @@ impl PendingCheckpoint {
 
 impl Drop for PendingCheckpoint {
     fn drop(&mut self) {
-        if !self.committed {
+        if self.discard_on_drop {
             discard_artifacts(&self.dir, &self.row.identity.session, [&self.row.artifact]);
         }
     }
@@ -338,7 +337,7 @@ pub(crate) fn fork_peer_state(
         {
             continue;
         }
-        stage(&dest, new.clone(), |sink| {
+        stage(&dest, new.clone(), None, |sink| {
             Ok(Report {
                 bytes: io::copy(&mut file, sink)?,
                 sha256: old.sha256.clone(),
@@ -455,15 +454,60 @@ fn artifact_path(dir: &Path, artifact: &str) -> io::Result<PathBuf> {
     Ok(dir.join(artifact))
 }
 
+// Keep at most one small capture in memory. Spill larger ones as they arrive.
+const BUFFER_BYTES: usize = 64 * 1024;
+
+struct Stage<'a> {
+    path: &'a Path,
+    bytes: Vec<u8>,
+    output: Option<(Temp, File)>,
+}
+
+impl Stage<'_> {
+    fn create(&self) -> io::Result<(Temp, File)> {
+        let (stage, mut file) = temp(self.path)?;
+        file.write_all(&self.bytes)?;
+        Ok((stage, file))
+    }
+}
+
+impl Write for Stage<'_> {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        if let Some((_, file)) = &mut self.output {
+            return file.write(data);
+        }
+        if data.len() <= BUFFER_BYTES - self.bytes.len() {
+            self.bytes.extend_from_slice(data);
+            return Ok(data.len());
+        }
+        let pair = self.create()?;
+        self.output.insert(pair).1.write(data)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        // The peer flushes the sink at the end of each transfer. Keep the
+        // in-memory copy until we have compared its seal with the live head.
+        if let Some((_, file)) = &mut self.output {
+            file.flush()?;
+        }
+        Ok(())
+    }
+}
+
 fn stage(
     dir: &Path,
     mut row: RuntimeCheckpoint,
+    current: Option<&RuntimeCheckpoint>,
     capture: impl FnOnce(&mut (dyn Write + Send)) -> io::Result<Report>,
 ) -> io::Result<(RuntimeCheckpoint, Vec<Omission>)> {
     let final_path = artifact_path(dir, &row.artifact)?;
-    let (stage, mut file) = temp(&final_path)?;
+    let mut buffer = Stage {
+        path: &final_path,
+        bytes: Vec::new(),
+        output: None,
+    };
     let mut sink = Sealing {
-        file: &mut file,
+        file: &mut buffer,
         hash: Default::default(),
         len: 0,
     };
@@ -476,6 +520,24 @@ fn stage(
         ));
     }
     validate_omissions(&report.omissions)?;
+    // Recheck the file too. A missing or corrupt artifact needs a fresh copy.
+    if let Some(head) = current
+        && buffer.output.is_none()
+        && head.identity == row.identity
+        && head.generation == row.generation
+        && head.turn == row.turn
+        && head.codec == row.codec
+        && head.provenance == row.provenance
+        && head.bytes == row.bytes
+        && head.sha256 == row.sha256
+        && open_verified(dir, head).is_ok()
+    {
+        return Ok((head.clone(), report.omissions));
+    }
+    let (stage, file) = match buffer.output {
+        Some(pair) => pair,
+        None => buffer.create()?,
+    };
     #[cfg(unix)]
     file.set_permissions(fs::Permissions::from_mode(0o400))?;
     flush(&file)?;

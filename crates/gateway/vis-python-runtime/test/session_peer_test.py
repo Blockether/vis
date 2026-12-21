@@ -244,7 +244,7 @@ class IdlePeer(unittest.TestCase):
                 wire.released = ref() is None
                 raise SystemExit(0)
 
-        with patch.object(wire.changed, "wait_for", wait):
+        with patch.object(wire.writable, "wait_for", wait):
             with self.assertRaises(SystemExit):
                 wire.write()
         self.assertTrue(wire.released)
@@ -252,7 +252,13 @@ class IdlePeer(unittest.TestCase):
     def test_bulk_packs_fragments_and_streams_full_frames(self):
         wire = self.peer.Wire(None, None)
         frames = []
-        wire.send_chunk = lambda ident, data: frames.append((ident, bytes(data)))
+
+        def record(ident, data, *, final=False):
+            frames.append((ident, bytes(data)))
+            if final and data:
+                frames.append((ident, b""))
+
+        wire.send_chunk = record
 
         def chunks():
             yield b"a"
@@ -285,14 +291,35 @@ class IdlePeer(unittest.TestCase):
 
     def test_bulk_ends_empty_small_and_exact_frames_once(self):
         wire = self.peer.Wire(None, None)
-        frames = []
-        wire.send_chunk = lambda ident, chunk: frames.append(bytes(chunk))
-        for size in (0, 5, BULK_BYTES):
-            with self.subTest(size=size):
-                data = b"x" * size
-                frames.clear()
-                wire.send_bulk(7, (data[:2], data[2:]), BULK_BYTES)
-                self.assertEqual(frames, [data, b""] if data else [b""])
+        writes = []
+
+        def consume(ready):
+            writes.append(wire.bulk)
+            wire.bulk = None
+            self.assertTrue(ready())
+
+        with patch.object(wire.changed, "wait_for", consume):
+            for size in (0, 5, BULK_BYTES - 1, BULK_BYTES, BULK_BYTES + 1):
+                with self.subTest(size=size):
+                    data = b"x" * size
+                    writes.clear()
+                    wire.send_bulk(7, (data[:2], data[2:]), size)
+                    expected = b"".join(
+                        b"\0" + BULK_HEADER.pack(7, len(chunk)) + chunk
+                        for offset in range(0, size, BULK_BYTES)
+                        if (chunk := data[offset : offset + BULK_BYTES])
+                    )
+                    expected += b"\0" + BULK_HEADER.pack(7, 0)
+                    self.assertEqual(b"".join(writes), expected)
+                    self.assertEqual(len(writes), size // BULK_BYTES + 1)
+
+    def test_large_args_still_obey_the_escaped_byte_limit(self):
+        args = {"long": "ą\\\n" * 2048}
+        size = len(self.peer.encode(args))
+        limits = dict(self.peer.PEER_LIMITS, args_bytes=size)
+        self.assertEqual(self.peer.invoke_args(args, limits), self.peer.encode(args))
+        with self.assertRaises(ValueError):
+            self.peer.invoke_args(args, dict(limits, args_bytes=size - 1))
 
     def test_inline_args_match_single_frame_encoding_and_limits(self):
         wire = self.peer.Wire(None, None)

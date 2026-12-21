@@ -108,7 +108,7 @@ pub(super) fn flush(file: &File) -> io::Result<()> {
 
 /// Hash the state bytes as they are written, so capture does not read them again.
 struct Sealing<'a> {
-    file: &'a mut File,
+    file: &'a mut (dyn Write + Send),
     hash: Sha256Hex,
     len: u64,
 }
