@@ -215,6 +215,7 @@ async fn session(g: &Gateway, row: &Automation, run: &Run) -> Result<SessionFact
     let new = services
         .sessions
         .prepare(NewSession {
+            channel: Some("api".into()),
             root,
             runtime_id,
             group_id: text(&target["group_id"]),
@@ -290,7 +291,10 @@ async fn start(g: &Gateway, row: &Automation, run: &mut Run) -> Result<(), ApiEr
             op: Operation::Submit,
             session,
             turn_id: String::new(),
-            query: Query::default(),
+            query: Query {
+                automation: true,
+                ..Query::default()
+            },
             body,
         })
         .await?;

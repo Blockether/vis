@@ -204,11 +204,15 @@ impl Installed {
             audience,
             interactive: opts.interactive,
         };
-        let default_interactive = facts.session.channel != "cli";
+        let subagent = query.audience.as_deref() == Some("subagent")
+            || standing
+                .get("agent")
+                .is_some_and(|agent| agent["role"] == "subagent");
+        let default_interactive =
+            vis_gateway_core::store::context::interactive(&facts.session.channel, subagent);
         rendered.overrides.caller =
             vis_engine::goal::inspected_prompt(default_interactive, facts.session.goal.as_ref())
                 .map(str::to_owned);
-        let subagent = query.audience.as_deref() == Some("subagent");
         let mut variants: Vec<_> = packages
             .iter()
             .filter_map(|p| {

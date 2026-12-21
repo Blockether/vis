@@ -75,7 +75,7 @@ pub(super) fn soul(g: &Gateway, facts: &SessionFacts) -> Value {
         "is_awaiting_input":awaiting > 0, "awaiting_input_count":awaiting, "current_turn_id":current,
         "turn_count":facts.turn_count, "answer_count":facts.answer_count, "was_interrupted":facts.was_interrupted,
         "was_failed":facts.was_failed, "team":{"total":0,"active":0},
-        "agent":{"role":"leader","session_id":sid,"leader_id":sid,"interactive":true},
+        "agent":{"role":"leader","session_id":sid,"leader_id":sid,"interactive":crate::store::context::interactive(&s.channel,false)},
         "server_time_ms":now});
     if let Some(model) = &s.model_pref {
         payload["model_pref"] = model.clone();
@@ -474,6 +474,7 @@ async fn agent_context(g: &Gateway, payload: &mut Value) -> Result<(), ApiError>
     };
     let agent = &mut payload["agent"];
     agent["role"] = json!("subagent");
+    agent["interactive"] = json!(false);
     for key in [
         "parent_id",
         "leader_id",
@@ -1818,6 +1819,7 @@ mod usage_tests {
         let mut child = json!({"id":"child","agent":{"role":"leader","session_id":"child","leader_id":"child"}});
         crate::testing::ready(agent_context(&g, &mut child)).unwrap();
         assert_eq!(child["agent"]["role"], "subagent");
+        assert_eq!(child["agent"]["interactive"], false);
         assert_eq!(child["agent"]["parent_id"], "lead");
         assert_eq!(child["agent"]["leader_id"], "lead");
         assert_eq!(child["agent"]["team_id"], "t1");

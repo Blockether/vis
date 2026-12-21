@@ -638,7 +638,8 @@ impl NativeTurns {
             let mut standing = None;
             let mut standing_fields = None;
             let mut roots = Vec::new();
-            let interactive = facts.session.channel != "cli";
+            let interactive = !turn.input.automation
+                && vis_gateway_core::store::context::interactive(&facts.session.channel, child.is_some());
             let runtime = execution.runtime_prompt.as_ref().map(|prompt| prompt.runtime.clone());
             let folds = execution.runtime_prompt.as_ref().map(|prompt| Rc::clone(&prompt.folds))
                 .or_else(|| execution.route.as_ref().map(|_| Rc::default()));
@@ -1892,6 +1893,7 @@ impl NativeTurns {
             Operation::Submit => {
                 let mut input = queue::validate_submission(body, None)
                     .map_err(|e| ApiError::new(e.status, e.code, e.message))?;
+                input.automation = query.automation;
                 // A value in the request reaches neither the store nor the prompt.
                 if let Some(gateway) = self.gateway() {
                     input.request = gateway

@@ -64,6 +64,11 @@ pub struct Parent<'a> {
     pub team: &'a str,
 }
 
+/// Only a leader with a person watching should narrate its work.
+pub fn interactive(channel: &str, child: bool) -> bool {
+    !child && matches!(channel, "web" | "tui")
+}
+
 pub fn snapshot(input: Snapshot<'_>) -> Value {
     let Snapshot {
         sid,
@@ -92,7 +97,10 @@ pub fn snapshot(input: Snapshot<'_>) -> Value {
     agent.insert("session_id".into(), json!(sid));
     agent.insert("leader_id".into(), json!(sid));
     agent.insert("role".into(), json!("leader"));
-    agent.insert("interactive".into(), json!(channel != "cli"));
+    agent.insert(
+        "interactive".into(),
+        json!(interactive(channel, parent.is_some())),
+    );
     if let Some(parent) = parent {
         agent.insert("leader_id".into(), json!(parent.leader));
         agent.insert("parent_id".into(), json!(parent.id));
@@ -127,6 +135,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_interactive_leaders_get_updates() {
+        for (channel, expected) in [
+            ("web", true),
+            ("tui", true),
+            ("api", false),
+            ("cli", false),
+            ("automation", false),
+        ] {
+            let value = snapshot(Snapshot {
+                sid: "session",
+                channel,
+                root: None,
+                vcs_kind: None,
+                parent: None,
+                scope: (1, 1),
+                goal: None,
+            });
+            assert_eq!(value["session_agent"]["interactive"], expected, "{channel}");
+        }
+    }
+
+    #[test]
     fn child_snapshot_keeps_a_null_objective_when_active_goal_lacks_one() {
         let value = snapshot(Snapshot {
             sid: "child",
@@ -145,7 +175,7 @@ mod tests {
         assert_eq!(
             value.get("session_agent"),
             Some(&json!({
-                "session_id":"child", "interactive":true, "role":"subagent",
+                "session_id":"child", "interactive":false, "role":"subagent",
                 "leader_id":"leader", "parent_id":"parent", "team_id":"team"
             }))
         );

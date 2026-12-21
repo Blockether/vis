@@ -41,6 +41,9 @@ fn invalid(message: &'static str) -> AdmissionError {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Submission {
+    /// Set by the scheduler, including when it targets an existing web session.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub automation: bool,
     pub request: String,
     pub idempotency_key: Option<String>,
     pub provider: Option<String>,
@@ -99,6 +102,7 @@ pub fn validate_submission(
     {
         return Err(invalid("request must be a non-blank string"));
     }
+    input.remove("automation");
     serde_json::from_value(body).map_err(|_| invalid("invalid request"))
 }
 
@@ -1408,6 +1412,22 @@ fn updated(turn: &Turn) -> Event {
 #[cfg(test)]
 mod staged_tests {
     use super::*;
+
+    #[test]
+    fn only_the_scheduler_marks_a_submission_as_automated() {
+        let mut input =
+            validate_submission(json!({"request":"run","automation":true}), None).unwrap();
+        assert!(!input.automation);
+        assert!(
+            serde_json::to_value(&input)
+                .unwrap()
+                .get("automation")
+                .is_none()
+        );
+        input.automation = true;
+        let saved = serde_json::to_value(&input).unwrap();
+        assert_eq!(serde_json::from_value::<Submission>(saved).unwrap(), input);
+    }
 
     #[test]
     fn queue_errors_name_the_turn_and_its_status() {

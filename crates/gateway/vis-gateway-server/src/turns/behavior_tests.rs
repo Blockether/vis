@@ -288,7 +288,7 @@ impl Factories for Scripted {
                         .map(|_| canonical::ToolDefinition {
                             name: "shell".into(),
                             description: None,
-                            schema: json!({"type":"object"}),
+                            schema: json!({"type":"object","properties":{"code":{"type":"string"}}}),
                         })
                         .collect(),
                     stream: true,
@@ -980,6 +980,57 @@ fn a_running_child_keeps_the_streamed_answer_as_progress() {
             );
         }
         assert_eq!(done["content"][0]["markdown"], "CI passed.");
+    });
+}
+
+#[test]
+fn web_leader_alone_gets_progress_tools() {
+    run(async {
+        let home = Home::new();
+        let script = Rc::new(Script {
+            tool_output: Some("ok".into()),
+            ..Default::default()
+        });
+        let h = Harness::start(
+            &home,
+            "progress",
+            Scripted {
+                script: script.clone(),
+                titles: false,
+            },
+            "{}",
+        )
+        .await;
+        let api = h.session(Some("API")).await;
+        let (_, web) = h
+            .call(
+                "POST",
+                "/v1/sessions",
+                json!({"root":h.root,"title":"Web","channel":"web"}),
+            )
+            .await;
+        let leader = web["id"].as_str().unwrap();
+        let checkpoint = serde_json::to_value(DelegationCheckpoint::from_messages(&[])).unwrap();
+        let child = child_of(&h, leader, checkpoint).await;
+        script.reply("First tool call.");
+        for (sid, expected) in [
+            (api.as_str(), false),
+            (leader, true),
+            (child.as_str(), false),
+        ] {
+            script.reply("Done.");
+            let receipt = h.submit(sid, json!({"request":"Check."})).await;
+            let tid = receipt["turn_id"].as_str().unwrap();
+            h.until(async || status(&h, sid, tid).await == "completed")
+                .await;
+            let calls = script.calls.borrow();
+            let request = calls.last().unwrap();
+            let fields = &request.request.tools[0].schema["properties"];
+            for key in ["progress", "title"] {
+                assert_eq!(fields.get(key).is_some(), expected, "{sid} {key}");
+            }
+        }
+        h.stop().await;
     });
 }
 

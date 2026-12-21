@@ -152,6 +152,7 @@ async fn run(g: &Gateway, r: &Request, p: Params<'_>, op: Operation) -> Result<R
         )?;
     }
     let query = crate::turns::Query {
+        automation: false,
         queued_only: r.query_str("status").as_deref() == Some("queued"),
         owner_wait_ms: if op == Operation::Get {
             wait_arg(r, "owner_wait_ms")?

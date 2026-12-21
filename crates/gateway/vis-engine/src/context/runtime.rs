@@ -168,9 +168,9 @@ impl SessionContext {
     pub fn set_agent(&mut self, interactive: bool, child: Option<&Value>) {
         let agent = self.agent.get_or_insert_with(|| Agent {
             role: Some("leader".into()),
-            interactive: Some(interactive),
             ..Agent::default()
         });
+        agent.interactive = Some(interactive);
         if let Some(child) = child {
             agent.parent_id = decode(child.get("parent_id"));
             agent.leader_id = decode(child.get("leader_id"));
@@ -248,6 +248,19 @@ impl SessionContext {
 mod tests {
     use super::*;
     use vis_testkit::{load_fixture, validate_schema};
+
+    #[test]
+    fn automation_overrides_a_web_snapshot_for_one_turn() {
+        let fields = serde_json::Map::from_iter([(
+            "session_agent".into(),
+            json!({"role":"leader","interactive":true}),
+        )]);
+        let mut context = SessionContext::from_snapshot(&fields);
+        context.set_agent(false, None);
+        assert_eq!(context.standing()["agent"]["interactive"], false);
+        context.set_agent(true, None);
+        assert_eq!(context.standing()["agent"]["interactive"], true);
+    }
 
     #[test]
     fn worker_keeps_policy_and_clock_without_other_host_fields() -> Result<(), &'static str> {

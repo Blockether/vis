@@ -644,6 +644,7 @@ impl Installed {
             turn_id: turn.map(|turn| turn.turn_id.clone()),
             live_turn: turn.is_some(),
             position: turn.and_then(|turn| turn.position),
+            automation: turn.is_some_and(|turn| turn.input.automation),
             session_context: Default::default(),
             shell_context: self.shell_context.clone(),
             live: live.clone(),
@@ -678,9 +679,14 @@ impl Installed {
         if let Some(text) = &mut definition.description {
             scope.extensions.description(text);
         }
-        let (base, mut input, standing) = self
+        let (base, mut input, mut standing) = self
             .prompt_parts(facts, &scope.extensions.guidance_roots)
             .await?;
+        if lazy.automation
+            && let Some(agent) = standing.get_mut("agent")
+        {
+            agent["interactive"] = Value::Bool(false);
+        }
         input.standing_baseline = Some(standing.clone());
         let child = standing
             .get("agent")
@@ -1070,6 +1076,7 @@ pub(super) struct LazyWorker {
     turn_id: Option<String>,
     live_turn: bool,
     position: Option<u64>,
+    automation: bool,
     session_context: RefCell<SessionContext>,
     shell_context: vis_tools::native::ShellContext,
     live: Rc<crate::turns::LiveCapabilities>,
@@ -1980,7 +1987,14 @@ impl LazyWorker {
         if let Some(position) = self.position {
             data.set_scope(position, call.iteration, call.index.saturating_add(1));
         }
-        data.set_agent(self.facts.session.channel != "cli", child);
+        data.set_agent(
+            !self.automation
+                && vis_gateway_core::store::context::interactive(
+                    &self.facts.session.channel,
+                    child.is_some(),
+                ),
+            child,
+        );
         if let Ok(group) = group {
             let mut pending = self
                 .store

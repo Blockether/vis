@@ -16,6 +16,7 @@ impl Turns for FakeTurns {
     fn call(&self, call: Call) -> ApiFuture<'_, Response> {
         Box::pin(async move {
             assert_eq!(call.op, Operation::Submit);
+            assert!(call.query.automation);
             self.requests.borrow_mut().push(call.body.clone());
             let id = call.body["idempotency_key"]
                 .as_str()
