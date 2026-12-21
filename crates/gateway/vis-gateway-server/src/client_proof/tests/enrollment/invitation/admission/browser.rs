@@ -195,6 +195,33 @@ fn companion_private_gateway() {
                 let saved = open().decision(id).unwrap();
                 assert_eq!(saved.outcome, expected);
                 assert_eq!(saved.request, receipt);
+                let reopened = open();
+                let registration = reopened.registration(saved.client).unwrap();
+                if expected == Outcome::Member {
+                    let (decision, pins) = registration.unwrap();
+                    assert_eq!(decision, saved);
+                    use vis_store_sqlite::admission::{Purpose, Surface as StoredSurface};
+                    let expected = shown.target.check(&parties, db).unwrap();
+                    assert_eq!(pins.surface, StoredSurface::Browser);
+                    assert_eq!(pins.purpose, Purpose::Interactive);
+                    assert_eq!(pins.gateway_epoch, expected.gateway_epoch);
+                    assert_eq!(pins.human_epoch, expected.human_epoch);
+                    assert_eq!(pins.client_epoch, expected.client_epoch);
+                    assert_eq!(pins.client_head, expected.client_head);
+                    assert!(
+                        pins.components.into_iter().eq(expected
+                            .components
+                            .into_iter()
+                            .map(|(key, owner)| (key, *owner.as_bytes())))
+                    );
+                    assert!(
+                        review
+                            .decide(&parties, db, &mut open(), Approve(shown))
+                            .is_err()
+                    );
+                } else {
+                    assert!(registration.is_none());
+                }
                 assert!(db.rows.is_empty());
             }
         });

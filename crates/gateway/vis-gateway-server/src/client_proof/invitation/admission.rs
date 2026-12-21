@@ -1,13 +1,14 @@
-//! Private, in-process admission. No client registration, login, Personal,
+//! Private, in-process admission. No login, Personal,
 //! project or machine grants. Hold the host policy and journal lock through
 //! each operation. Restart invalidates every outstanding offer and review.
 use super::{
-    Applicant, IdentityId, Invalid, Invitation, Mode, PairingRegistry, Parties, Surface, Target,
+    Applicant, ClientPurpose, IdentityId, Invalid, Invitation, Mode, PairingRegistry, Parties,
+    Surface, Target,
 };
 use std::collections::BTreeMap;
 use vis_codec::etag::{sha256, sha256_hex};
 use vis_gateway_core::membership::{Action, Actor, Role, allows};
-use vis_store_sqlite::admission::{Decision, Ledger, Outcome, Scope};
+use vis_store_sqlite::admission::{self, Decision, Ledger, Outcome, Scope};
 
 /// Live, authenticated interactive Owner from the host, never a request field.
 /// The host denies stale credentials and uncertain or inactive membership.
@@ -124,6 +125,31 @@ impl Review {
         }
     }
 
+    fn pins(&self) -> admission::Pins {
+        let record = &self.applicant.record;
+        admission::Pins {
+            surface: match record.target.surface {
+                Surface::Browser => admission::Surface::Browser,
+                Surface::Native => admission::Surface::Native,
+                Surface::Tui => admission::Surface::Tui,
+            },
+            purpose: match record.target.client_purpose {
+                ClientPurpose::Interactive => admission::Purpose::Interactive,
+                ClientPurpose::Automation => admission::Purpose::Automation,
+                ClientPurpose::Service => admission::Purpose::Service,
+            },
+            gateway_epoch: record.gateway_epoch,
+            human_epoch: record.human_epoch,
+            client_epoch: record.client_epoch,
+            client_head: record.client_head,
+            components: record
+                .components
+                .iter()
+                .map(|(key, owner)| (*key, *owner.as_bytes()))
+                .collect(),
+        }
+    }
+
     fn decision(&self, outcome: Outcome) -> Decision {
         let prompt = self.prompt();
         Decision {
@@ -209,8 +235,9 @@ impl Review {
         if shown != self.prompt() {
             return Err(Invalid);
         }
+        let pins = (outcome != Outcome::Declined).then(|| self.pins());
         ledger
-            .decide(&self.decision(outcome), || {
+            .decide(&self.decision(outcome), pins.as_ref(), || {
                 self.check(parties, policy).is_ok()
             })
             .map_err(|_| Invalid)

@@ -1,8 +1,10 @@
 //! Private, append-only admission decisions. A positive row is the initial
 //! membership grant, not proof of current access. Revocation is separate.
 //! Use a dedicated, independently protected Anchor for this gateway only.
+mod pins;
 #[cfg(test)]
 mod tests;
+pub use pins::{Pins, Purpose, Surface};
 
 use crate::{Error, Result, credentials::Anchor};
 use rusqlite::{Connection, TransactionBehavior, params};
@@ -52,7 +54,7 @@ impl Outcome {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct Decision {
     pub scope: Scope,
     pub invitation: Id,
@@ -67,10 +69,12 @@ fn denied() -> Error {
 }
 
 fn seal(db: &Connection, scope: Scope) -> Result<Id> {
-    let schema = db.query_row("SELECT count(*),sql FROM main.sqlite_schema", [], |r| {
-        Ok((r.get::<_, usize>(0)?, r.get::<_, String>(1)?))
-    })?;
-    if schema.0 != 1 || schema.1 != SCHEMA {
+    let mut schema = db.prepare("SELECT sql FROM main.sqlite_schema ORDER BY name")?;
+    let mut schemas = schema.query_map([], |r| r.get::<_, String>(0))?;
+    if schemas.next().transpose()?.as_deref() != Some(SCHEMA)
+        || schemas.next().transpose()?.as_deref() != Some(pins::SCHEMA)
+        || schemas.next().is_some()
+    {
         return Err(denied());
     }
     let mut digest = scope.digest();
@@ -84,7 +88,7 @@ fn seal(db: &Connection, scope: Scope) -> Result<Id> {
         }
         digest.update([row.get::<_, u8>(4)?]);
     }
-    Ok(digest.finalize().into())
+    pins::seal(db, digest.finalize().into())
 }
 
 pub struct Ledger {
@@ -101,9 +105,14 @@ impl std::fmt::Debug for Ledger {
 
 fn available(db: &Connection, decision: &Decision) -> Result<bool> {
     Ok(!db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM admission WHERE invitation=?1
-         OR (outcome<>0 AND (human=?2 OR client=?3)))",
-        params![decision.invitation, decision.human, decision.client],
+        "SELECT EXISTS(SELECT 1 FROM admission WHERE invitation=?1 OR request=?4
+         OR (outcome<>0 AND (human IN (?2,?3) OR client IN (?2,?3))))",
+        params![
+            decision.invitation,
+            decision.human,
+            decision.client,
+            decision.request
+        ],
         |r| r.get::<_, bool>(0),
     )?)
 }
@@ -116,6 +125,13 @@ impl Ledger {
             r.get::<_, bool>(0)
         })? {
             tx.execute_batch(SCHEMA)?;
+        }
+        // Preserve old decisions and their anchor. Never infer client pins from them.
+        if tx.query_row("SELECT count(*) FROM main.sqlite_schema", [], |r| {
+            r.get::<_, usize>(0)
+        })? == 1
+        {
+            tx.execute_batch(pins::SCHEMA)?;
         }
         if !anchor.current(seal(&tx, scope)?) {
             return Err(denied());
@@ -142,6 +158,10 @@ impl Ledger {
         if !self.anchor.current(seal(&tx, self.scope)?) {
             return Err(denied());
         }
+        self.read_decision(&tx, invitation)
+    }
+
+    fn read_decision(&self, tx: &Connection, invitation: Id) -> Result<Decision> {
         let (request, human, client, code) = tx.query_row(
             "SELECT request,human,client,outcome FROM admission WHERE invitation=?",
             [invitation],
@@ -166,7 +186,12 @@ impl Ledger {
     /// Serialize the authority check with consumption. The host holds the
     /// membership and journal lock throughout. A crash after CAS fences the
     /// previous SQLite state, never restore its old anchor.
-    pub fn decide(&mut self, d: &Decision, current: impl Fn() -> bool) -> Result<()> {
+    pub fn decide(
+        &mut self,
+        d: &Decision,
+        pins: Option<&Pins>,
+        current: impl Fn() -> bool,
+    ) -> Result<()> {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -178,6 +203,11 @@ impl Ledger {
             || !current()
         {
             return Err(denied());
+        }
+        match (d.outcome, pins) {
+            (Outcome::Declined, None) => {}
+            (Outcome::Guest | Outcome::Member, Some(pins)) => pins.insert(&tx, d)?,
+            _ => return Err(denied()),
         }
         if tx.execute(
             "INSERT INTO admission VALUES(?,?,?,?,?)",

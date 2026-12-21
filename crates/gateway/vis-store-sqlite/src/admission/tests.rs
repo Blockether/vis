@@ -18,6 +18,26 @@ impl Anchor for Slot {
     }
 }
 
+fn pins(d: &Decision) -> Pins {
+    let mut components = Vec::new();
+    for id in [d.scope.gateway, d.human, d.client] {
+        for n in 0..4 {
+            let mut key = id;
+            key[0] = n;
+            components.push((key, id));
+        }
+    }
+    Pins {
+        surface: Surface::Browser,
+        purpose: Purpose::Interactive,
+        gateway_epoch: 2,
+        human_epoch: 1,
+        client_epoch: 0,
+        client_head: [11; 32],
+        components,
+    }
+}
+
 fn sample() -> (Directory, Decision, Slot) {
     let scope = Scope {
         gateway: [1; 32],
@@ -47,10 +67,10 @@ fn rollback_and_scope_substitution_deny() {
         ..grant.scope
     };
     assert!(Ledger::open(&dir.0, wrong, slot.clone()).is_err());
-    store.decide(&grant, || true).unwrap();
+    store.decide(&grant, Some(&pins(&grant)), || true).unwrap();
     store.db.execute("DELETE FROM admission", []).unwrap();
     assert!(store.available(&grant).is_err());
-    assert!(store.decide(&grant, || true).is_err());
+    assert!(store.decide(&grant, Some(&pins(&grant)), || true).is_err());
     drop(store);
     assert!(Ledger::open(&dir.0, grant.scope, slot).is_err());
 }
@@ -60,7 +80,7 @@ fn failure_between_anchor_and_commit_fences_ledger() {
     let (dir, grant, slot) = sample();
     let mut store = Ledger::open(&dir.0, grant.scope, slot.clone()).unwrap();
     let current = || slot.current(grant.scope.empty_seal());
-    assert!(store.decide(&grant, current).is_err());
+    assert!(store.decide(&grant, Some(&pins(&grant)), current).is_err());
     assert!(!current());
     assert!(
         !store
@@ -97,22 +117,30 @@ fn competing_decisions_consume_one_invitation_even_after_reopen() {
         let contender = std::cell::RefCell::new(rival);
         let tried = std::cell::Cell::new(false);
         writer
-            .decide(&first, || {
-                if !tried.replace(true) {
-                    let rival = &mut *contender.borrow_mut();
-                    let result = std::thread::scope(|s| {
-                        s.spawn(|| rival.decide(&second, || true)).join().unwrap()
-                    });
-                    assert!(matches!(result, Err(Error::Sqlite(e))
+            .decide(
+                &first,
+                (first.outcome != Outcome::Declined)
+                    .then(|| pins(&first))
+                    .as_ref(),
+                || {
+                    if !tried.replace(true) {
+                        let rival = &mut *contender.borrow_mut();
+                        let result = std::thread::scope(|s| {
+                            s.spawn(|| rival.decide(&second, Some(&pins(&second)), || true))
+                                .join()
+                                .unwrap()
+                        });
+                        assert!(matches!(result, Err(Error::Sqlite(e))
                     if e.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy)));
-                }
-                true
-            })
+                    }
+                    true
+                },
+            )
             .unwrap();
         assert!(tried.get());
         let mut rival = contender.into_inner();
         assert!(matches!(
-            rival.decide(&second, || true),
+            rival.decide(&second, Some(&pins(&second)), || true),
             Err(Error::Invalid(_))
         ));
         drop(rival);
@@ -121,26 +149,118 @@ fn competing_decisions_consume_one_invitation_even_after_reopen() {
         let mut reopened = open();
         assert!(!reopened.available(&second).unwrap());
         assert!(matches!(
-            reopened.decide(&second, || true),
+            reopened.decide(&second, Some(&pins(&second)), || true),
             Err(Error::Invalid(_))
         ));
         let saved = reopened.decision(first.invitation).unwrap();
         assert_eq!(saved.request, first.request);
         assert_eq!(saved.outcome, first.outcome);
+        assert_eq!(
+            reopened.registration(first.client).unwrap().is_some(),
+            first.outcome != Outcome::Declined
+        );
+        assert!(reopened.registration(second.client).unwrap().is_none());
     }
+}
+
+#[test]
+fn legacy_decision_never_becomes_a_registration() {
+    let (dir, d, mut slot) = sample();
+    let db = crate::private::open(&dir.0, "admission.sqlite").unwrap();
+    db.execute_batch(SCHEMA).unwrap();
+    db.execute(
+        "INSERT INTO admission VALUES(?,?,?,?,?)",
+        params![d.invitation, d.request, d.human, d.client, d.outcome.code()],
+    )
+    .unwrap();
+    let old = d
+        .scope
+        .digest()
+        .chain_update(d.invitation)
+        .chain_update(d.request)
+        .chain_update(d.human)
+        .chain_update(d.client)
+        .chain_update([d.outcome.code()]);
+    assert!(slot.advance(d.scope.empty_seal(), old.finalize().into()));
+    drop(db);
+    let mut store = Ledger::open(&dir.0, d.scope, slot).unwrap();
+    assert_eq!(store.decision(d.invitation).unwrap(), d);
+    assert!(store.registration(d.client).is_err());
+    let other = Decision {
+        invitation: [20; 32],
+        request: [21; 32],
+        human: [22; 32],
+        client: [23; 32],
+        ..d
+    };
+    assert!(store.decide(&other, Some(&pins(&other)), || true).is_err());
 }
 
 #[test]
 fn stale_eligibility_consumes_nothing() {
     let (dir, grant, slot) = sample();
     let mut store = Ledger::open(&dir.0, grant.scope, slot).unwrap();
-    assert!(store.decide(&grant, || false).is_err());
+    assert!(store.decide(&grant, Some(&pins(&grant)), || false).is_err());
     assert!(store.available(&grant).unwrap());
-    store.decide(&grant, || true).unwrap();
+    store.decide(&grant, Some(&pins(&grant)), || true).unwrap();
     let other = Decision {
         invitation: [7; 32],
         human: [8; 32],
         ..grant
     };
-    assert!(store.decide(&other, || true).is_err());
+    assert!(store.decide(&other, Some(&pins(&other)), || true).is_err());
+}
+
+#[test]
+fn registration_is_atomic_and_reserves_components_across_reopen() {
+    let (dir, grant, slot) = sample();
+    let scope = grant.scope;
+    let open = || Ledger::open(&dir.0, scope, slot.clone());
+    let mut store = open().unwrap();
+    let binding = pins(&grant);
+    assert!(store.decide(&grant, None, || true).is_err());
+    let refusal = Decision {
+        outcome: Outcome::Declined,
+        ..grant
+    };
+    assert!(store.decide(&refusal, Some(&binding), || true).is_err());
+    assert!(store.registration(grant.client).unwrap().is_none());
+    store.decide(&grant, Some(&binding), || true).unwrap();
+    drop(store);
+    let mut store = open().unwrap();
+    assert!(store.decide(&grant, Some(&binding), || true).is_err());
+    let other = Decision {
+        invitation: [20; 32],
+        request: [21; 32],
+        human: [22; 32],
+        client: [23; 32],
+        ..grant
+    };
+    let replay = Decision {
+        request: grant.request,
+        ..other
+    };
+    assert!(
+        store
+            .decide(&replay, Some(&pins(&replay)), || true)
+            .is_err()
+    );
+    let mut conflict = pins(&other);
+    conflict.components[6].0 = binding.components[11].0;
+    assert!(store.decide(&other, Some(&conflict), || true).is_err());
+    assert!(store.decision(other.invitation).is_err());
+    assert!(store.registration(other.client).unwrap().is_none());
+    store.decide(&other, Some(&pins(&other)), || true).unwrap();
+    assert_eq!(
+        store.registration(grant.client).unwrap(),
+        Some((grant, binding))
+    );
+    store
+        .db
+        .execute("UPDATE registration SET pins=x'00'", [])
+        .unwrap();
+    assert!(store.registration(other.client).is_err());
+    assert!(store.decision(other.invitation).is_err());
+    drop(store);
+    assert!(open().is_err());
 }
