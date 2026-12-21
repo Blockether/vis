@@ -61,11 +61,10 @@ it('previews a finished reply without opening its session and skips empty result
   renderOpen(<TeamViewContext.Provider value="mix">
     <TurnAgents agents={[agent, { ...child, id: 'a2', session_id: 'second' }]} onOpen={onOpen} />
   </TeamViewContext.Provider>);
-  const toggle = screen.getByRole('button', { name: /A1\s*Review/ });
-  const icon = within(toggle.closest('li')!).getByRole('img', { name: 'research' });
+  const toggle = screen.getByRole('button', { name: /A1\s*research\s*Review/ });
+  const icon = within(toggle).getByRole('img', { name: 'research' });
   expect(icon).toHaveClass('text-role-research');
-  expect(toggle).not.toContainElement(icon);
-  expect(icon.nextElementSibling).toHaveClass('bg-edge');
+  expect(icon.nextElementSibling).toHaveTextContent('Review');
   expect(icon.closest('[data-slot="tooltip-trigger"], [title]')).toBeNull();
   expect(toggle.closest('.pl-\\(--layout-indent\\)')).not.toBeNull();
   expect(toggle).toHaveAttribute('aria-expanded', 'false');
@@ -96,6 +95,7 @@ it('shows all prerequisites on hover or click without toggling the reply', async
   fireEvent.pointerEnter(deps, { pointerType: 'mouse', buttons: 0 });
   const peek = await screen.findByRole('tooltip');
   expect(peek).toHaveTextContent('A3 Test');
+  expect(within(peek).getByRole('img', { name: 'research' }).nextElementSibling).toHaveTextContent('Read');
   for (const name of ['research', 'implement', 'verify']) {
     expect(within(peek).getByRole('img', { name })).toBeVisible();
   }

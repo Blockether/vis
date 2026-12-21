@@ -605,8 +605,8 @@ function AgentDependencies({ agent, label, rows }: { agent: Subagent; label: str
         {dependencies.map(({ row, id, title, status }) => (
           <div key={id} className="flex items-center gap-(--layout-sm) py-(--layout-xs)">
             <span className={status?.ink}>{id}</span>{' '}
-            <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{title}</span>
             {row && <AgentRoleIcon agent={row} />}
+            <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{title}</span>
             {status && <span role="img" aria-label={status.text} className={status.ink}><StateIcon state={status.text} /></span>}
           </div>
         ))}
@@ -699,7 +699,10 @@ function TeamTree({ rows, leader, now, onSelect, dock }: TableProps) {
               </span>}
               <AgentReply agent={agent} label={agentKey(agent, index)} onSelect={onSelect}>
                 <span title={status.text} className={`${status.ink} figures-table`}>{agentKey(agent, index)}</span>
-                <span className={`truncate group-enabled:group-hover:underline text-white ${running ? 'emphasis-strong' : ''}`}>{agentLabel(agent, rows)}</span>
+                <span className="flex min-w-0 items-center gap-(--layout-gap)">
+                  <AgentRoleIcon agent={agent} />
+                  <span className={`truncate group-enabled:group-hover:underline text-white ${running ? 'emphasis-strong' : ''}`}>{agentLabel(agent, rows)}</span>
+                </span>
                 <span className="sr-only">{status.text}</span>
                 {update && (
                   <span className="col-start-2 min-w-0 line-clamp-1 whitespace-normal text-left type-trace-detail text-dialog-hint [overflow-wrap:anywhere]">
@@ -711,7 +714,6 @@ function TeamTree({ rows, leader, now, onSelect, dock }: TableProps) {
                 <AgentDependencies agent={agent} label={agentKey(agent, index)} rows={rows} />
               </span>}
               <span className="col-start-3 row-start-1 flex items-center gap-(--layout-xs) whitespace-nowrap figures-table">
-                <AgentRoleIcon agent={agent} />
                 <span aria-hidden="true" className="relative h-1.5 w-[clamp(3rem,16vw,12rem)] bg-edge">
                   {bars.get(agent.session_id)?.map(part => (
                     <LanePart key={`${part.start}-${part.isWaiting}`} bar={part} ink={BAR_INK[part.status ?? status.text]} />
