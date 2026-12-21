@@ -6161,14 +6161,11 @@ function CouncilRequestBody({ children }: { children: string }) {
 }
 
 function CouncilPreview({ turn }: { turn: TranscriptTurn }) {
-  const { council, position } = turn;
+  const { council } = turn;
   const content = councilRequestContent(council) || turn.display_request || turn.request;
   return (
     <div className="min-h-0 overflow-auto overscroll-contain px-(--layout-md) py-(--layout-control) emphasis-regular">
-      <p className="pr-(--layout-rail) type-trace-caption casing-heading spacing-group text-dialog-hint">
-        {position != null && position > 0 && `T${position} · `}Council
-      </p>
-      <div data-council-body className={`mt-(--layout-xs) type-copy text-dialog-foreground ${PROSE}`}>
+      <div data-council-body className={`pr-(--layout-rail) type-copy text-dialog-foreground ${PROSE}`}>
         <UserCouncilMessageBody council={council} content={content || 'Council message unavailable.'} />
       </div>
     </div>

@@ -136,6 +136,9 @@ it('shows the live leader note and leaves the final answer to the transcript', (
   const view = renderOpen(team());
   expect(screen.getByText('1m 15s')).toBeInTheDocument();
   expect(view.container.querySelector('[data-team-time] svg')).toBeInTheDocument();
+  const mark = view.container.querySelector('[data-count-pair] svg');
+  expect(mark).toHaveClass('lucide-circle-check');
+  expect(mark).toHaveAttribute('fill', 'none');
   expect(view.container.querySelector('[data-agent-row] svg')).toBeNull();
   expect(view.container.querySelector('[data-agent-row] > :first-child')).toHaveClass('text-ok-ink');
   expect(screen.getByText('Review complete.')).toBeInTheDocument();

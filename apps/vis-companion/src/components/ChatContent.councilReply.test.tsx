@@ -49,8 +49,8 @@ describe('Council reply', () => {
     const body = preview.querySelector('[data-council-body]');
     expect(body).toHaveClass('type-copy', 'text-justify');
     expect(body).not.toHaveClass('slant-aside');
-    expect(preview).toHaveTextContent('Keep target/injection-bench.');
-    expect(preview).toHaveTextContent('T3');
+    expect(preview.textContent).toBe(turn.council!.content);
+    expect(screen.getByText('T3')).toBeVisible();
     expect(preview).not.toHaveTextContent('Kept.');
     expect(screen.getByText('Kept.')).toBeVisible();
     expect(screen.getByRole('dialog')).not.toHaveTextContent('Open Anti injection');

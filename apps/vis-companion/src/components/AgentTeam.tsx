@@ -2,15 +2,15 @@ import { TimeLabel } from './ui/time-label';
 import { JustifiedProse } from './JustifiedProse';
 import { IconText } from './ui/icon-text';
 import { TeamArrows, TeamView } from './team-view';
-import { ArrowUpRight, Ban, Check, CircleX, Clock, Hourglass, LoaderCircle, Lock, Users } from 'lucide-react';
-import { type CSSProperties, type ReactNode, useContext, useEffect, useRef, useId } from 'react';
+import { ArrowUpRight, Clock, Hourglass, LoaderCircle, Lock, Users } from 'lucide-react';
+import { type ComponentType, type CSSProperties, type ReactNode, useContext, useEffect, useRef, useId } from 'react';
 import type { Subagent, TeamClock } from '../lib/types';
 import { councilMarkdown } from '../lib/council-markdown';
 import { useChunkDisclosure } from '../lib/chunk-hold';
 import { useClock } from '../lib/clock';
 import { axisLabel, axisMarks, formatDuration as formatAgentTime } from '../lib/time-axis';
 import { InlineMarkdown, Markdown } from './ChatContent';
-import { ChevronIcon, MARK_NUDGE, TimelineIcon } from './icons';
+import { ChevronIcon, CircleCheckIcon, CircleSlashIcon, CircleXIcon, MARK_NUDGE, TimelineIcon } from './icons';
 import { Button } from '@/components/ui/button';
 import { Tooltip } from '@/components/ui/tooltip';
 import { CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
@@ -97,8 +97,8 @@ function TeamProgress({ agents }: { agents: readonly Subagent[] }) {
   </span>;
 }
 
-const stateIcons: Record<string, typeof Check> = {
-  done: Check, running: LoaderCircle, failed: CircleX, cancelled: Ban, blocked: Lock, queued: Clock,
+const stateIcons: Record<string, ComponentType<{ className?: string }>> = {
+  done: CircleCheckIcon, running: LoaderCircle, failed: CircleXIcon, cancelled: CircleSlashIcon, blocked: Lock, queued: Clock,
 };
 
 function StateIcon({ state }: { state: string }) {
