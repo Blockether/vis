@@ -174,12 +174,14 @@ impl Archive {
         client: Client<'_, impl Approved>,
         target: vis_crypto::genesis::HumanId,
         project: &str,
+        mandate: &super::super::project::Pin,
         rights: &[(super::super::project::Right, u64)],
     ) -> Result<super::super::project::Pin> {
         client
             .authority
             .interactive(client.credential, client.target, client.parties, |proof| {
-                self.projects.manage(proof, target, project, rights)
+                self.projects
+                    .manage(proof, target, project, mandate, rights)
             })
             .map_err(|_| denied())?
     }

@@ -120,6 +120,7 @@ impl Projects {
         proof: &Interactive<'_>,
         target: HumanId,
         project: &str,
+        pin: &Pin,
         rights: &[(Right, u64)],
     ) -> Result<Pin> {
         let actor = proof.target().human;
@@ -134,7 +135,7 @@ impl Projects {
             return Err(denied());
         }
         let manager = self.resolve(proof, &key.1)?;
-        let pin = &manager.row.generation;
+        // A queued decision cannot borrow a later mandate, even on renewal.
         let mut limit = manager.deadline(pin, Right::Manage)?;
         let mut next = BTreeMap::new();
         if !rights.is_empty() {

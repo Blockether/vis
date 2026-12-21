@@ -46,11 +46,12 @@ impl Requests<'_> {
         client: Client<'_, impl Approved>,
         target: HumanId,
         project: &str,
+        mandate: &Pin,
         rights: &[(Right, u64)],
     ) -> vis_store::Result<Pin> {
         self.0
             .project_archive()?
-            .manage_project(client, target, project, rights)
+            .manage_project(client, target, project, mandate, rights)
     }
 
     /// The trusted adapter chooses the operation. Commit synchronously under

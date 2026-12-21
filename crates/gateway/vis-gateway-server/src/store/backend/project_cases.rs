@@ -21,6 +21,41 @@ fn proposal(mask: u8) -> Vec<(Right, u64)> {
 }
 
 #[test]
+fn queued_changes_cannot_follow_a_renewed_mandate() {
+    with_people(|clients, people| {
+        let client = clients.client(0);
+        let gateway = super::council::identity(client.target.gateway);
+        let mut projects = Projects::new(&gateway);
+        let rights = [(Right::Read, u64::MAX)];
+        let mandate = [
+            (Right::Manage, u64::MAX),
+            (Right::Share, u64::MAX),
+            rights[0],
+        ];
+        client
+            .authority
+            .interactive(client.credential, client.target, client.parties, |proof| {
+                let appoint = |projects: &mut Projects| {
+                    let offer = projects.replace(people[0], PROJECT, &mandate).unwrap();
+                    projects.accept(proof, PROJECT, &offer).unwrap()
+                };
+                let change = |projects: &mut Projects,
+                              pin: &super::project::Pin,
+                              rights: &[(Right, u64)]| {
+                    projects.manage(proof, people[1], PROJECT, pin, rights)
+                };
+                let old = appoint(&mut projects);
+                let current = appoint(&mut projects);
+                assert!(change(&mut projects, &old, &rights).is_err());
+                change(&mut projects, &current, &rights).unwrap();
+                assert!(change(&mut projects, &old, &[]).is_err());
+                change(&mut projects, &current, &[]).unwrap();
+            })
+            .unwrap();
+    });
+}
+
+#[test]
 fn delegated_rights_match_the_mandate_in_both_directions() {
     const MANAGE: u8 = 0b01000;
     const SHARE: u8 = 0b10000;
@@ -54,9 +89,11 @@ fn delegated_rights_match_the_mandate_in_both_directions() {
                         manager.target,
                         manager.parties,
                         |proof| {
-                            if held & MANAGE != 0 {
-                                projects.accept(proof, PROJECT, &offer).unwrap();
-                            }
+                            let pin = if held & MANAGE != 0 {
+                                projects.accept(proof, PROJECT, &offer).unwrap()
+                            } else {
+                                offer
+                            };
                             // A nonempty proposal needs both powers. Manage cannot pass on.
                             for requested in 1..32 {
                                 let expected = held & (MANAGE | SHARE) == (MANAGE | SHARE)
@@ -66,6 +103,7 @@ fn delegated_rights_match_the_mandate_in_both_directions() {
                                     proof,
                                     people[peer],
                                     PROJECT,
+                                    &pin,
                                     &proposal(requested),
                                 );
                                 assert_eq!(

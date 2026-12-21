@@ -178,8 +178,12 @@ fn managers_can_only_replace_their_own_bounded_grants() {
             let until = u64::MAX - 1;
             let mandate = [(Manage, until), (Share, until), (Read, until)];
             let rights = [(Read, until), (Share, until)];
-            let change = |db: &mut Archive, actor, target, rights: &[(Right, u64)]| {
-                db.manage_project(clients.client(actor), target, id, rights)
+            let change = |db: &mut Archive,
+                          actor,
+                          pin: &crate::store::backend::project::Pin,
+                          target,
+                          rights: &[(Right, u64)]| {
+                db.manage_project(clients.client(actor), target, id, pin, rights)
             };
             let can_publish = |db: &Archive, pin: &crate::store::backend::project::Pin| {
                 let c = clients.client(1);
@@ -192,26 +196,25 @@ fn managers_can_only_replace_their_own_bounded_grants() {
                     })
                     .unwrap()
             };
-            db.replace_project(manager, other, &mandate).unwrap();
-            assert!(change(&mut db, 0, reader, &rights).is_err());
+            let other_pin = db.replace_project(manager, other, &mandate).unwrap();
+            assert!(change(&mut db, 0, &other_pin, reader, &rights).is_err());
             for missing in 0..3 {
                 let mut limited = mandate;
                 limited[missing].1 = 0;
                 let offer = db.replace_project(manager, id, &limited).unwrap();
-                assert_eq!(
-                    db.accept_project(clients.client(0), id, &offer).is_ok(),
-                    missing != 0
-                );
-                assert!(change(&mut db, 0, reader, &rights).is_err());
+                let accepted = db.accept_project(clients.client(0), id, &offer);
+                assert_eq!(accepted.is_ok(), missing != 0);
+                let limited_pin = accepted.unwrap_or(offer);
+                assert!(change(&mut db, 0, &limited_pin, reader, &rights).is_err());
                 // Each of Manage, Share and the requested right bounds Read.
                 limited[missing].1 = until - 1;
                 let offer = db.replace_project(manager, id, &limited).unwrap();
-                db.accept_project(clients.client(0), id, &offer).unwrap();
-                assert!(change(&mut db, 0, reader, &[(Read, until)]).is_err());
-                change(&mut db, 0, reader, &[(Read, until - 1)]).unwrap();
+                let accepted = db.accept_project(clients.client(0), id, &offer).unwrap();
+                assert!(change(&mut db, 0, &accepted, reader, &[(Read, until)]).is_err());
+                change(&mut db, 0, &accepted, reader, &[(Read, until - 1)]).unwrap();
             }
             let pending = db.replace_project(manager, id, &mandate).unwrap();
-            assert!(change(&mut db, 0, reader, &rights).is_err());
+            assert!(change(&mut db, 0, &pending, reader, &rights).is_err());
             assert!(db.accept_project(clients.client(1), id, &pending).is_err());
             assert!(
                 db.accept_project(clients.client(0), other, &pending)
@@ -220,33 +223,33 @@ fn managers_can_only_replace_their_own_bounded_grants() {
             db.replace_project(manager, id, &[]).unwrap();
             let next = db.replace_project(manager, id, &mandate).unwrap();
             assert!(db.accept_project(clients.client(0), id, &pending).is_err());
-            assert!(change(&mut db, 0, reader, &rights).is_err());
-            db.accept_project(clients.client(0), id, &next).unwrap();
+            assert!(change(&mut db, 0, &next, reader, &rights).is_err());
+            let accepted = db.accept_project(clients.client(0), id, &next).unwrap();
             assert!(db.accept_project(clients.client(0), id, &next).is_err());
             let peer_pin = db.replace_project(peer, id, &mandate).unwrap();
-            db.accept_project(clients.client(2), id, &peer_pin).unwrap();
-            assert!(change(&mut db, 0, manager, &[]).is_err());
-            assert!(change(&mut db, 0, peer, &rights).is_err());
-            let first = change(&mut db, 0, reader, &rights).unwrap();
+            let peer_pin = db.accept_project(clients.client(2), id, &peer_pin).unwrap();
+            assert!(change(&mut db, 0, &accepted, manager, &[]).is_err());
+            assert!(change(&mut db, 0, &accepted, peer, &rights).is_err());
+            let first = change(&mut db, 0, &accepted, reader, &rights).unwrap();
             for right in [Write, Execute, Manage] {
-                assert!(change(&mut db, 0, reader, &[(right, until)]).is_err());
+                assert!(change(&mut db, 0, &accepted, reader, &[(right, until)]).is_err());
             }
-            assert!(change(&mut db, 0, reader, &[(Read, u64::MAX)]).is_err());
-            assert!(change(&mut db, 0, reader, &[(Read, 0)]).is_err());
-            assert!(change(&mut db, 0, reader, &[rights[0]; 2]).is_err());
-            assert!(change(&mut db, 2, reader, &[]).is_err());
-            assert!(change(&mut db, 1, peer, &rights).is_err());
+            assert!(change(&mut db, 0, &accepted, reader, &[(Read, u64::MAX)]).is_err());
+            assert!(change(&mut db, 0, &accepted, reader, &[(Read, 0)]).is_err());
+            assert!(change(&mut db, 0, &accepted, reader, &[rights[0]; 2]).is_err());
+            assert!(change(&mut db, 2, &peer_pin, reader, &[]).is_err());
+            assert!(change(&mut db, 1, &first, peer, &rights).is_err());
             assert!(can_publish(&db, &first));
-            change(&mut db, 0, reader, &[]).unwrap();
+            change(&mut db, 0, &accepted, reader, &[]).unwrap();
             assert!(!can_publish(&db, &first));
-            let second = change(&mut db, 0, reader, &rights).unwrap();
+            let second = change(&mut db, 0, &accepted, reader, &rights).unwrap();
             assert!(!can_publish(&db, &first));
             assert!(can_publish(&db, &second));
             db.replace_project(manager, &id.to_ascii_uppercase(), &[])
                 .unwrap();
             assert!(!can_publish(&db, &second));
             let offer = db.replace_project(manager, id, &mandate).unwrap();
-            db.accept_project(clients.client(0), id, &offer).unwrap();
+            let accepted = db.accept_project(clients.client(0), id, &offer).unwrap();
             assert!(!can_publish(&db, &second));
             let other_offer = db.replace_project(manager, other, &mandate).unwrap();
             clients.logout(0);
@@ -254,7 +257,7 @@ fn managers_can_only_replace_their_own_bounded_grants() {
                 db.accept_project(clients.client(0), other, &other_offer)
                     .is_err()
             );
-            assert!(change(&mut db, 0, reader, &rights).is_err());
+            assert!(change(&mut db, 0, &accepted, reader, &rights).is_err());
         });
     });
 }
@@ -298,12 +301,18 @@ async fn host_admin_controls_the_live_worker_and_restart_starts_empty() {
             .call(move |mut requests| {
                 let mut last = None;
                 with_clients(|clients| {
-                    if requests.accept(clients.client(0), id, &offer).is_err() {
+                    let Ok(mandate) = requests.accept(clients.client(0), id, &offer) else {
                         return;
-                    }
+                    };
                     for right in [Write, Execute, Read] {
                         let pin = requests
-                            .manage(clients.client(0), reader, id, &[(right, u64::MAX)])
+                            .manage(
+                                clients.client(0),
+                                reader,
+                                id,
+                                &mandate,
+                                &[(right, u64::MAX)],
+                            )
                             .unwrap();
                         for (needed, action) in [
                             (Read, Action::Read),
@@ -327,7 +336,7 @@ async fn host_admin_controls_the_live_worker_and_restart_starts_empty() {
                         last = Some(pin);
                     }
                     let renewed = requests
-                        .manage(clients.client(0), reader, id, &[(Read, u64::MAX)])
+                        .manage(clients.client(0), reader, id, &mandate, &[(Read, u64::MAX)])
                         .unwrap();
                     assert!(
                         requests
@@ -638,7 +647,7 @@ fn check_clients<const N: usize>(
         )
         .unwrap();
         db.replace_project(owner, project_id, &[]).unwrap();
-        let pin = if matches!(scenario, Scenario::SeparateShares) {
+        let (pin, mandate) = if matches!(scenario, Scenario::SeparateShares) {
             let manager = identity(Kind::Human, 11).human_id().unwrap();
             let offer = db
                 .replace_project(
@@ -647,12 +656,19 @@ fn check_clients<const N: usize>(
                     &[rights[0], rights[1], (Right::Manage, u64::MAX)],
                 )
                 .unwrap();
-            db.accept_project(clients.client(2), project_id, &offer)
+            let accepted = db
+                .accept_project(clients.client(2), project_id, &offer)
                 .unwrap();
-            db.manage_project(clients.client(2), owner, project_id, &rights)
-                .unwrap()
+            (
+                db.manage_project(clients.client(2), owner, project_id, &accepted, &rights)
+                    .unwrap(),
+                Some(accepted),
+            )
         } else {
-            db.replace_project(owner, project_id, &rights).unwrap()
+            (
+                db.replace_project(owner, project_id, &rights).unwrap(),
+                None,
+            )
         };
         assert!(send(&mut db, &mut spaces, &old, 0).is_err());
         assert!(send(&mut db, &mut spaces, &policy, 0).is_err());
@@ -817,6 +833,7 @@ fn check_clients<const N: usize>(
                 clients.client(2),
                 owner,
                 &project_id.to_ascii_uppercase(),
+                mandate.as_ref().unwrap(),
                 &[],
             )
             .unwrap();
