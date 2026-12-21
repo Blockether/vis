@@ -543,7 +543,15 @@ fn identical_attachment_does_not_make_direct_messages_interchangeable() {
     });
 }
 
+#[test]
+fn renewed_fetch_approval_selects_only_one_attachment_revision_after_restart() {
+    crate::client_proof::tests::enrollment::credentials::council::with_clients(|clients| {
+        check_clients(clients, Scenario::Revisions)
+    });
+}
+
 enum Scenario {
+    Revisions,
     SeparateShares,
     Logout,
     Session,
@@ -565,7 +573,7 @@ fn check_clients<const N: usize>(
         let space = spaces.create_owned(owner).unwrap();
         let scope = space.as_str();
         let mut db = Archive::open(dir, &gateway).unwrap();
-        let council = if matches!(scenario, Scenario::SeparateShares) {
+        let council = if matches!(scenario, Scenario::SeparateShares | Scenario::Revisions) {
             SqliteStore::open(dir).unwrap()
         } else {
             SqliteStore::memory().unwrap()
@@ -700,7 +708,12 @@ fn check_clients<const N: usize>(
             content: "review".into(),
             ..Default::default()
         };
-        let send = |db: &mut Archive, spaces: &mut Spaces, policy: &Policy, client| {
+        let publish_copy = |db: &mut Archive,
+                            spaces: &mut Spaces,
+                            policy: &Policy,
+                            client,
+                            key: &str,
+                            copy: &Snapshot| {
             db.dispatch(
                 (
                     clients.client(client),
@@ -718,12 +731,15 @@ fn check_clients<const N: usize>(
                     db.attach(
                         &council,
                         (to.as_str(), access(&recipient, 2, Fetch)),
-                        message("once"),
-                        &snapshot,
+                        message(key),
+                        copy,
                         project_id,
                     )
                 },
             )
+        };
+        let send = |db: &mut Archive, spaces: &mut Spaces, policy: &Policy, client| {
+            publish_copy(db, spaces, policy, client, "once", &snapshot)
         };
         for grants in [
             vec![],
@@ -843,6 +859,66 @@ fn check_clients<const N: usize>(
             db.read_attachment(&council, receiver(&db), id, |_| panic!("retained access"))
                 .is_err()
         );
+        if matches!(scenario, Scenario::Revisions) {
+            let next = snapshot
+                .next(publish.actor, "text/plain", b"edited")
+                .unwrap();
+            let mut successor = Policy::default();
+            successor
+                .replace(
+                    &host,
+                    [Review {
+                        snapshot: &next,
+                        ..review(&rows[0], &rows[1])
+                    }],
+                )
+                .unwrap();
+            assert!(publish_copy(&mut db, &mut spaces, &policy, 0, "edit", &next).is_err());
+            let edited = publish_copy(&mut db, &mut spaces, &successor, 0, "edit", &next).unwrap();
+            assert_ne!(id, edited);
+            drop((db, spaces, council, policy, successor));
+            let mut db = Archive::open(dir, &gateway).unwrap();
+            let mut spaces = Spaces::open(dir, &gateway).unwrap();
+            let council = SqliteStore::open(dir).unwrap();
+            let mut renewed = Policy::default();
+            for (copy, allowed, denied) in [(&snapshot, id, edited), (&next, edited, id)] {
+                renewed
+                    .replace(
+                        &host,
+                        [Review {
+                            snapshot: copy,
+                            source_read_until: 0,
+                            publish_until: 0,
+                            ..review(&rows[0], &rows[1])
+                        }],
+                    )
+                    .unwrap();
+                for entry in [allowed, denied] {
+                    let mut delivered = None;
+                    let result = db.dispatch(
+                        (
+                            clients.client(1),
+                            Caller {
+                                session: &to,
+                                incarnation: rows[1].incarnation,
+                                access: access(&recipient, 2, Fetch),
+                            },
+                        ),
+                        &host,
+                        &mut spaces,
+                        assigned,
+                        || Ok(&renewed),
+                        |db| db.read_attachment(&council, entry, |bytes| delivered = Some(bytes)),
+                    );
+                    assert_eq!(result.is_ok(), entry == allowed);
+                    assert_eq!(
+                        delivered.as_deref(),
+                        (entry == allowed).then_some(copy.bytes())
+                    );
+                }
+            }
+            return;
+        }
         if matches!(scenario, Scenario::SeparateShares) {
             for stale_first in [true, false] {
                 let mut decisions = [previous_pin.clone(), pin.clone()];
