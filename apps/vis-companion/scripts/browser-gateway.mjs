@@ -16,12 +16,16 @@ assert.match(origin, /^http:\/\/127\.0\.0\.1:[0-9]+\/$/);
 const root = fileURLToPath(new URL('../', import.meta.url));
 const wasm = readFileSync(new URL('../../../target/wasm32-unknown-unknown/release/examples/browser_join.wasm', import.meta.url));
 const decoder = readFileSync(new URL('../node_modules/jsqr/dist/jsQR.js', import.meta.url), 'utf8');
+const privateLabel = 'local-only-machine-label';
 const entry = `
 import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Enrollment } from './src/components/Enrollment';
 import { connectBrowser } from './src/lib/browser-channel';
 import { browserLogin } from './src/lib/browser-join';
+import { loadConnections, saveConnections } from './src/lib/storage';
+window.saved = loadConnections;
+window.remember = label => saveConnections([{ url: location.origin, label }]);
 window.login = async function({ id, epoch, doc, key }) {
   const module = await WebAssembly.compile(await (await fetch('/join.wasm')).arrayBuffer());
   const lease = new AbortController();
@@ -97,7 +101,7 @@ const bundle = await build({
   root, configFile: false, logLevel: 'silent', publicDir: false, envFile: false,
   resolve: { alias: { '@': root + 'src' } },
   plugins: [{ name: 'private-test', resolveId: id => id === input ? id : null, load: id => id === input ? entry : null }],
-  build: { write: false, rolldownOptions: { input } },
+  build: { write: false, rolldownOptions: { input, output: { codeSplitting: false } } },
 });
 const script = bundle.output.find(item => item.isEntry)?.code;
 assert.ok(script);
@@ -105,8 +109,19 @@ assert.ok(script);
 async function run(engine) {
   const browser = await engine.launch();
   try {
-    const context = await browser.newContext({ serviceWorkers: 'block' });
+    const touch = engine === webkit;
+    const context = await browser.newContext({
+      serviceWorkers: 'block', isMobile: touch, hasTouch: touch,
+      viewport: touch ? { width: 375, height: 812 } : { width: 1280, height: 800 },
+    });
     const page = await context.newPage();
+    const savedConnection = [{ url: new URL(origin).origin, label: privateLabel }];
+    const checkSaved = async () => assert.deepEqual(await page.evaluate(() => window.saved()), savedConnection);
+    const load = async () => {
+      await page.addScriptTag({ content: script, type: 'module' });
+      await page.waitForFunction(() => typeof window.saved === 'function');
+    };
+    const press = locator => touch ? locator.tap() : locator.click();
     let denied, dropped;
     page.on('requestfailed', request => { if (request.url() === origin + 'exchange') dropped++; });
     page.on('response', response => { if (response.status() === 403) denied++; });
@@ -114,9 +129,14 @@ async function run(engine) {
     let unexpected = false;
     await page.route('**/*', route => {
       const url = route.request().url();
-      if (url === origin) return route.fulfill({ contentType: 'text/html', body: '<!doctype html><main></main>' });
+      if (url === origin) return route.fulfill({ contentType: 'text/html', body: '<!doctype html><meta name="viewport" content="width=device-width"><main></main>' });
       if (url === origin + 'join.wasm') return route.fulfill({ contentType: 'application/wasm', body: wasm });
       if (url === origin + 'exchange' && route.request().method() === 'POST') {
+        const request = route.request();
+        if (request.postDataBuffer()?.includes(privateLabel) || JSON.stringify(request.headers()).includes(privateLabel)) {
+          unexpected = true;
+          return route.abort();
+        }
         calls++;
         return route.continue();
       }
@@ -137,14 +157,19 @@ async function run(engine) {
         }));
       }
       await page.addScriptTag({ content: decoder });
-      await page.addScriptTag({ content: script, type: 'module' });
+      await load();
+      if (name === 'disconnect') {
+        assert.deepEqual(await page.evaluate(() => window.saved()), []);
+      } else {
+        await checkSaved();
+      }
       const scan = await decode(page, modules);
       await page.evaluate(data => window.mount(data), { scan, link, id, epoch, expiry, ticket, scenario: name });
       const join = page.getByRole('button', { name: 'Join' });
       assert.ok(await join.isDisabled());
       assert.equal(calls, 0);
-      await page.getByRole('checkbox').click();
-      await join.click();
+      await press(page.getByRole('checkbox'));
+      await press(join);
       const qr = page.getByRole('img', { name: 'Approval QR code' });
       if (['approve', 'decline', 'new-pair', 'old-approval'].includes(name)) {
         await qr.waitFor();
@@ -160,6 +185,7 @@ async function run(engine) {
           ctx.fill(new Path2D(svg.querySelector('path').getAttribute('d')));
           return window.jsQR(ctx.getImageData(0, 0, 225, 225).data, 225, 225).data;
         });
+        assert.ok(!result.includes(privateLabel));
         send(result);
       } else {
         await page.getByRole('alert').waitFor();
@@ -173,12 +199,16 @@ async function run(engine) {
         for (let i = 0; i < 4; i++) {
           const [doc, key] = await receive();
           await page.goto(origin);
-          await page.addScriptTag({ content: script, type: 'module' });
+          await load();
           await page.evaluate(data => window.login(data), { id, epoch, doc, key });
+          await checkSaved();
           if (i >= 2) send(true);
         }
         assert.equal(calls, 8);
       }
+      // Keep the first attempt fresh. Model an existing private label on retry.
+      if (name === 'disconnect') await page.evaluate(label => window.remember(label), privateLabel);
+      await checkSaved();
       assert.equal(unexpected, false);
     }
   } finally {
