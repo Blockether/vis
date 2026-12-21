@@ -1223,7 +1223,7 @@ impl<P: Policy> Driver<'_, P> {
             origin: reply.route.clone().or_else(|| request.route.clone()),
             finish: reply.finish.clone(),
         };
-        let calls = self.invocations(&assistant);
+        let mut calls = self.invocations(&assistant);
         assistant.parts.mark_kind(if calls.is_empty() {
             MessageKind::AssistantResponse
         } else {
@@ -1329,6 +1329,36 @@ impl<P: Policy> Driver<'_, P> {
                 &step.assistant,
                 calls.iter().map(|call| call.source.clone()),
             );
+        }
+        // Only consume metadata from the execution copy. Replay needs the original arguments.
+        for call in &mut calls {
+            if request.request.tools.iter().any(|tool| {
+                tool.name == call.call.name
+                    && tool.schema["properties"].get("progress").is_some()
+                    && tool.schema["properties"].get("title").is_some()
+            }) && let Some(fields) = call.call.input.as_object_mut()
+                && let Some(value) = fields.remove("progress")
+                && call.index == 0
+                && step.assistant_prose.is_none()
+                && self.ports.policy.expose_reply_prose()
+                && let Some(note) = value.as_str().map(str::trim)
+                && !note.is_empty()
+                && !note.chars().any(char::is_control)
+                && note.chars().count() <= 300
+                && note != call.source.trim()
+                && Some(note) != fields.get("title").and_then(Value::as_str).map(str::trim)
+            {
+                let note = self.ports.policy.mask(&self.run.session_id, note).await;
+                let last = self
+                    .plan
+                    .steps
+                    .iter()
+                    .rev()
+                    .find_map(|s| s.assistant_prose.as_deref());
+                if last != Some(note.as_str()) {
+                    step.assistant_prose = Some(note);
+                }
+            }
         }
         if reply.continuation.public_updates
             && !calls.is_empty()

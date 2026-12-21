@@ -741,6 +741,12 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                 for tool in &mut base.tools {
                     let properties = &mut tool.schema["properties"];
                     if properties.get(&execution.source_key).is_some() && properties.get("title").is_none() {
+                        if properties.get("progress").is_none() {
+                            properties["progress"] = json!({
+                                "type": "string",
+                                "description": "Optional public update in the user's language. One short sentence about a finding or next action. Omit if already stated in text, for routine retries and repeated batches. No code or secrets."
+                            });
+                        }
                         properties["title"] = json!({
                             "type": "string",
                             "description": "Optional public title for a NEW goal only, 3-8 words in the user's language. Omit for batches, retries and continuations. No commands or secrets."

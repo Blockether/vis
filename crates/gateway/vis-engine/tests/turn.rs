@@ -2193,3 +2193,57 @@ fn a_prompt_that_fails_preparation_does_not_acknowledge_boundary_input() {
     assert!(!policy.0.get());
     assert!(host.requests.borrow().is_empty());
 }
+
+#[test]
+fn public_tool_progress_is_optional_and_never_echoes_a_preamble() {
+    for enabled in [true, false] {
+        let mut turn = plan();
+        if enabled {
+            std::sync::Arc::make_mut(&mut turn.base).tools[0].schema =
+                json!({"properties":{"src":{},"title":{},"progress":{}}});
+        }
+        let mut scripts = Vec::new();
+        for (id, note) in [
+            ("a", "Checking records."),
+            ("b", "Checking records."),
+            ("c", "Other note."),
+        ] {
+            let mut message = if id == "c" {
+                parts("Native update.")
+            } else {
+                vec![]
+            };
+            message.push(call(
+                id,
+                "do",
+                json!({"src":id,"progress":note,"title":"Read records"}),
+            ));
+            scripts.push(Script::Frames(vec![finish(
+                message,
+                FinishReason::ToolCalls,
+            )]));
+        }
+        scripts.push(reply("Done."));
+        let host = Scripted::new(scripts);
+        host.results
+            .borrow_mut()
+            .extend((0..3).map(|_| ToolResult::default()));
+        run_ready(run_turn(host.ports(&Ordinary), turn, &Cancel::default())).unwrap();
+        let records = host.records.borrow();
+        let notes = records
+            .iter()
+            .filter_map(|r| match r {
+                Record::Step(step) => step.assistant_prose.as_deref(),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            notes,
+            if enabled {
+                vec!["Checking records.", "Native update."]
+            } else {
+                vec!["Native update."]
+            }
+        );
+    }
+}
