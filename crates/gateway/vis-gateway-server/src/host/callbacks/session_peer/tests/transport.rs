@@ -15,6 +15,8 @@ use vis_guest::native::{
     },
 };
 
+mod toy;
+
 const FOREGROUND: Duration = Duration::from_secs(1);
 const IO_LIMIT: Duration = Duration::from_secs(8);
 
@@ -131,6 +133,7 @@ fn peer_process() {
 }
 
 fn connect(bridge: Bridge, tools: Value) -> Session {
+    let toy = toy::Toy::new();
     let session = Session::launch(
         Launch {
             generation: 1,
@@ -149,13 +152,8 @@ fn connect(bridge: Bridge, tools: Value) -> Session {
             retired: Arc::new(|_| {}),
         },
         || {
-            let mut command = Command::new("/bin/sh");
             let (_, path) = module_path!().split_once("::").unwrap();
-            command
-                .args(["-c", r#"exec "$@" 3>&1 1>&2"#, "fixture"])
-                .arg(std::env::current_exe()?)
-                .args(["--ignored", "--exact", &format!("{path}::peer_process")]);
-            Ok(command)
+            toy.command(&format!("{path}::peer_process"))
         },
     )
     .unwrap();

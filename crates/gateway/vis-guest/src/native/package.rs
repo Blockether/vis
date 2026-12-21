@@ -56,31 +56,32 @@ pub struct PythonInterpreter {
 #[derive(Clone, Debug)]
 pub enum SystemInterpreter {
     Python(PythonInterpreter),
-    Bb {
+    External {
+        token: String,
         executable: PathBuf,
         version: [u32; 3],
     },
 }
 
 impl SystemInterpreter {
-    pub fn token(&self) -> &'static str {
+    pub fn token(&self) -> &str {
         match self {
             Self::Python(_) => "python",
-            Self::Bb { .. } => "bb",
+            Self::External { token, .. } => token,
         }
     }
 
     pub fn executable(&self) -> &Path {
         match self {
             Self::Python(info) => &info.executable,
-            Self::Bb { executable, .. } => executable,
+            Self::External { executable, .. } => executable,
         }
     }
 
     pub fn version(&self) -> [u32; 3] {
         match self {
             Self::Python(info) => info.version,
-            Self::Bb { version, .. } => *version,
+            Self::External { version, .. } => *version,
         }
     }
 }
@@ -151,7 +152,7 @@ impl Package {
 
     /// Select the newest installed revision per ID, without running any code.
     pub fn discover_at(home: &Path, target: Target) -> io::Result<Vec<Self>> {
-        Self::discover_at_where(home, target, |_| true)
+        Self::discover_at_where(home, target, |_| true, |_, error| Err(error))
     }
 
     /// Select the newest revision per ID that the host can use.
@@ -159,6 +160,7 @@ impl Package {
         home: &Path,
         target: Target,
         accepts: impl Fn(&Descriptor) -> bool,
+        mut invalid: impl FnMut(&str, io::Error) -> io::Result<()>,
     ) -> io::Result<Vec<Self>> {
         let store = directory(&home.join("runtimes"))?;
         let mut packages = Vec::new();
@@ -168,11 +170,14 @@ impl Package {
                 continue;
             }
             let package = match super::review::managed_release(&store, id) {
-                Ok(None) => Self::newest_installed(&id_dir, id, target, &accepts)?,
+                Ok(None) => Self::newest_installed(&id_dir, id, target, &accepts),
                 Ok(Some(state)) => Self::managed_installed(&id_dir, id, target, &accepts, &state),
-                Err(_) => None,
+                Err(error) => Err(error),
             };
-            packages.extend(package);
+            match package {
+                Ok(package) => packages.extend(package),
+                Err(error) => invalid(id, error)?,
+            }
         }
         Ok(packages)
     }
@@ -183,19 +188,20 @@ impl Package {
         target: Target,
         accepts: &impl Fn(&Descriptor) -> bool,
         state: &serde_json::Value,
-    ) -> Option<Self> {
-        let version = state
-            .get("selected")?
+    ) -> io::Result<Option<Self>> {
+        let Some(selected) = state.get("selected").filter(|v| !v.is_null()) else {
+            return Ok(None);
+        };
+        let invalid = || bad("Invalid selected runtime release");
+        let version = selected
             .as_str()
-            .filter(|version| segment(version))?;
-        let _ = state
-            .get("releases")?
-            .get(version)?
-            .get("tree_sha256")?
-            .as_str()?;
-        Self::installed(id_dir, id, version, target)
-            .ok()
-            .filter(|p| accepts(p.descriptor()))
+            .filter(|v| segment(v))
+            .ok_or_else(invalid)?;
+        state["releases"][version]["tree_sha256"]
+            .as_str()
+            .ok_or_else(invalid)?;
+        let package = Self::installed(id_dir, id, version, target)?;
+        Ok(accepts(package.descriptor()).then_some(package))
     }
 
     fn newest_installed(
@@ -347,7 +353,7 @@ impl Package {
     pub fn python(&self) -> Option<&PythonInterpreter> {
         match self.interpreter.as_deref()? {
             SystemInterpreter::Python(info) => Some(info),
-            SystemInterpreter::Bb { .. } => None,
+            SystemInterpreter::External { .. } => None,
         }
     }
 
@@ -411,7 +417,10 @@ impl Package {
         }
         let root = self.root.as_path();
         #[cfg(windows)]
-        let root = if matches!(interpreter, Some(("bb", _))) {
+        let root = if matches!(
+            self.interpreter.as_deref(),
+            Some(SystemInterpreter::External { .. })
+        ) {
             script_root(root)
         } else {
             root

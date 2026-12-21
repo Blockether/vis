@@ -429,7 +429,7 @@ fn python_commands_use_only_the_interpreter_bound_by_the_host() {
 }
 
 #[test]
-fn babashka_descriptor_can_use_a_system_executable_or_keep_its_bundled_one() {
+fn toy_descriptor_can_use_a_system_executable_or_keep_its_bundled_one() {
     let home = Temp::new();
     let mut value = load_fixture("runtime-package")["valid"]
         ["Both roles with platform overrides and unavailable operations"]["value"].clone();
@@ -447,18 +447,20 @@ fn babashka_descriptor_can_use_a_system_executable_or_keep_its_bundled_one() {
     );
     assert_eq!(old.boot_paths(), std::slice::from_ref(&home.0));
 
-    value["interpreter"] = serde_json::json!({"token":"bb", "min_version":"1.12.214"});
-    value["commands"] = serde_json::json!({"session":["${bb}", "${runtime_dir}/peer.clj"],
-        "extension":["bin/example", "${bb}"], "package":["${bb}", "${runtime_dir}/package.clj"]});
+    value["interpreter"] =
+        serde_json::json!({"token":"toy", "min_version":"1.2.3", "version_prefix":"Toy v"});
+    value["commands"] = serde_json::json!({"session":["${toy}", "${runtime_dir}/peer.toy"],
+        "extension":["bin/example", "${toy}"], "package":["${toy}", "${runtime_dir}/package.toy"]});
     assert_eq!(validate_root_schema("runtime-package", &value), Ok(()));
     write_descriptor(&home.0, &value);
     let package = Package::read_at(&home.0, target).unwrap();
     assert!(package.command(CommandKind::Session, paths).is_err());
 
-    let binary = home.0.join("system bb");
-    let package = package.with_interpreter(std::sync::Arc::new(SystemInterpreter::Bb {
+    let binary = home.0.join("system toy");
+    let package = package.with_interpreter(std::sync::Arc::new(SystemInterpreter::External {
+        token: "toy".into(),
         executable: binary.clone(),
-        version: [1, 12, 214],
+        version: [1, 2, 3],
     }));
     assert_eq!(package.boot_paths(), [home.0.clone(), binary.clone()]);
     #[cfg(windows)]
@@ -489,10 +491,45 @@ fn babashka_descriptor_can_use_a_system_executable_or_keep_its_bundled_one() {
     let extension = package.command(CommandKind::Extension, paths).unwrap();
     assert_eq!(extension.get_args().next(), Some(binary.as_os_str()));
 
-    value["interpreter"]["min_version"] = "1.12".into();
-    assert!(validate_root_schema("runtime-package", &value).is_err());
-    write_descriptor(&home.0, &value);
-    assert!(Package::read_at(&home.0, target).is_err());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::write(
+            &binary,
+            r#"#!/bin/sh
+set -eu
+read -r action name < "$1"
+test "$action" = greet
+printf 'hello %s' "$name"
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::write(home.0.join("peer.toy"), "greet Vis\n").unwrap();
+        let reply = package
+            .command(CommandKind::Session, paths)
+            .unwrap()
+            .output()
+            .unwrap();
+        assert!(reply.status.success());
+        assert_eq!(reply.stdout, b"hello Vis");
+    }
+
+    for invalid in [
+        serde_json::json!({"token":"../toy","min_version":"1.2.3","version_prefix":"Toy v"}),
+        serde_json::json!({"token":"toy","min_version":"1.2.3"}),
+        serde_json::json!({"token":"toy","min_version":"1.2.3","version_prefix":"Toy\n"}),
+        serde_json::json!({"token":"toy","min_version":"1.2","version_prefix":"Toy v"}),
+    ] {
+        value["interpreter"] = invalid;
+        assert!(
+            vis_guest::runtime::package::parse_descriptor(&serde_json::to_vec(&value).unwrap())
+                .is_err()
+        );
+        assert!(validate_root_schema("runtime-package", &value).is_err());
+        write_descriptor(&home.0, &value);
+        assert!(Package::read_at(&home.0, target).is_err());
+    }
     value.as_object_mut().unwrap().remove("interpreter");
     write_descriptor(&home.0, &value);
     assert!(Package::read_at(&home.0, target).is_err());

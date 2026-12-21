@@ -67,8 +67,7 @@ Folding a whole turn removes its request and answer from context, including for 
 
 The leader and each subagent receive fold reminders for their own session. A call to `fold_session` changes the calling agent’s context.
 
-For the exact count and budgets, read `ctx["budget"]` in Python or
-`(get vis/ctx "budget")` in Babashka. Programs can use the [Context management API](context-management-api.md).
+For the exact count and budgets, read `ctx["budget"]` in Python. Programs can use the [Context management API](context-management-api.md).
 
 | Key | Value |
 |---|---|

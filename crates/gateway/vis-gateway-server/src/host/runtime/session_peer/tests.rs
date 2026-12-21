@@ -147,18 +147,18 @@ fn fake_peer_negotiates_exact_role_version_and_codec() {
     assert!(exchange(&bad).is_err());
 }
 
-#[cfg(windows)]
 #[test]
-fn session_peer_is_available_for_windows_x64_system_interpreter() {
-    let mut descriptor = vis_guest::runtime::package::parse_descriptor(
-        &serde_json::to_vec(&peer_descriptor()).unwrap(),
-    )
-    .unwrap();
-    descriptor.interpreter = Some(vis_guest::runtime::package::Interpreter {
-        token: super::super::interpreter::BB_TOKEN.into(),
-        min_version: "1.12.214".into(),
-    });
-    assert_eq!(available(&descriptor), cfg!(target_arch = "x86_64"));
+fn session_peer_respects_runtime_platform_exclusions() {
+    let Some(target) = vis_guest::native::Target::host() else {
+        return;
+    };
+    let mut value = peer_descriptor();
+    let parse = |value: &Value| {
+        vis_guest::runtime::package::parse_descriptor(&serde_json::to_vec(value).unwrap()).unwrap()
+    };
+    assert!(available(&parse(&value)));
+    value["platforms"] = json!({(target.tag()): {"unavailable":["session"]}});
+    assert!(!available(&parse(&value)));
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]

@@ -81,8 +81,8 @@ def running_operation(lock):
         os.close(fd)
 
 
-@pytest.mark.parametrize("has_other_entry", [False, True])
-def test_python_installs_its_entry_in_a_dual_package(tmp_path, has_other_entry):
+@pytest.mark.parametrize("has_toy_entry", [False, True])
+def test_python_installs_its_entry_in_a_dual_package(tmp_path, has_toy_entry):
     source = project(tmp_path / "source")
     (source / "vis-extension.json").write_text(
         json.dumps(
@@ -93,13 +93,13 @@ def test_python_installs_its_entry_in_a_dual_package(tmp_path, has_other_entry):
                 "description": "Small greeting tools.",
                 "category": "tools",
                 "tools": [],
-                "implementations": {"python": "extension.py", "other": "other.txt"},
+                "implementations": {"python": "extension.py", "toy": "toy.txt"},
             }
         ),
         encoding="utf-8",
     )
-    if has_other_entry:
-        (source / "other.txt").write_text("Other runtime entry.", encoding="utf-8")
+    if has_toy_entry:
+        (source / "toy.txt").write_text("Toy runtime entry.", encoding="utf-8")
     target = tmp_path / "extensions"
 
     result = package.install(source, target, trust=True)
@@ -114,10 +114,10 @@ def test_remove_unlinks_only_python_and_keeps_saved_source(tmp_path):
     target = tmp_path / "extensions"
     result = package.install(source, target, trust=True, save=True)
     python = target / "vis-greeter"
-    babashka = target / ".runtimes/babashka/vis-greeter"
-    babashka_version = babashka / "2.0.0"
-    babashka_version.mkdir(parents=True)
-    (babashka / "current").symlink_to(babashka_version.name)
+    toy = target / ".runtimes/toy/vis-greeter"
+    toy_version = toy / "2.0.0"
+    toy_version.mkdir(parents=True)
+    (toy / "current").symlink_to(toy_version.name)
     sync_record = (target / ".sync.json").read_bytes()
 
     removed = package.remove("vis-greeter", target)
@@ -126,7 +126,7 @@ def test_remove_unlinks_only_python_and_keeps_saved_source(tmp_path):
     assert removed["mode"] == "source"
     assert not (python / "current").is_symlink()
     assert (python / result["version"]).resolve() == source
-    assert (babashka / "current").resolve() == babashka_version
+    assert (toy / "current").resolve() == toy_version
     assert (target / ".sync.json").read_bytes() == sync_record
     with pytest.raises(ValueError, match="No active Python installation"):
         package.remove("vis-greeter", target)

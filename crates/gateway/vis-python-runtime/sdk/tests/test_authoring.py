@@ -1,6 +1,7 @@
 """Issue #176: the authoring pages use one executable package, not drifting snippets."""
 
 import asyncio
+import json
 import re
 import runpy
 import sys
@@ -40,6 +41,8 @@ def test_example_manifest_registration_and_domain_behavior(monkeypatch):
     monkeypatch.syspath_prepend(str(EXAMPLE / "src"))
     metadata = extension_package.inspect_source(EXAMPLE)
     assert metadata["name"] == "vis-greeter"
+    package = json.loads((EXAMPLE / "vis-extension.json").read_text(encoding="utf-8"))
+    assert package["implementations"] == {"python": "extension.py"}
     assert metadata["skills"] == [{"path": "skills/greeting", "settings": True}]
     entry = runpy.run_path(str(EXAMPLE / "extension.py"))
     declaration = entry["ext"]._compile()._spec()

@@ -40,7 +40,7 @@
       "env"
     ]
   },
-  "babashka": {
+  "external": {
     "emitted": [
       "activity-publish",
       "ask",

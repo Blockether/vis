@@ -66,6 +66,21 @@ pub(super) fn descriptor(d: &Descriptor) -> bool {
             State::Ephemeral { ephemeral } => non_blank(ephemeral, 1024),
         };
         if !state
+            || [&session.reserved_names, &session.keywords]
+                .into_iter()
+                .flatten()
+                .any(|names| {
+                    !unique(names, 512)
+                        || names.iter().any(|name| {
+                            name.is_empty()
+                                || name.len() > 64
+                                || name.bytes().enumerate().any(|(i, b)| {
+                                    !(b.is_ascii_alphabetic()
+                                        || b == b'_'
+                                        || i > 0 && b.is_ascii_digit())
+                                })
+                        })
+                })
             || !non_blank(&session.tool.source_parameter, 128)
             || !text_bytes(&session.tool.description, 4096)
             || !text_bytes(&session.prompts.core, 32_768)
@@ -83,7 +98,12 @@ pub(super) fn descriptor(d: &Descriptor) -> bool {
                             || call.matches("{scope}").count() != 1
                     })
                     || p.guides.as_ref().is_some_and(|g| {
-                        [
+                        g.project.as_ref().is_some_and(|guide| {
+                            !non_blank(&guide.usage, 4096)
+                                || !non_blank(&guide.separator, 256)
+                                || !non_blank(&guide.example, 256)
+                                || !guide.example.contains("{name}")
+                        }) || [
                             &g.council_lead,
                             &g.council_child,
                             &g.parent_history_hint,

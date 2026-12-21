@@ -400,7 +400,7 @@
 ;; touches. Deliberately NOT `.edn`: zprint sorts map keys + reflows, which would
 ;; churn hand-ordered config files (deps.edn, `.zprint.edn`) that are kept by
 ;; hand, making the format-on-write hook fight their authors.
-;; A babashka `.bb` script counts: it is Clojure source carrying a shebang the
+;; A `.bb` script counts: it is Clojure source carrying a shebang the
 ;; reader and zprint both read straight through as a comment.
 (def ^:private clj-source-exts [".clj" ".cljs" ".cljc" ".cljx" ".bb"])
 

@@ -29,7 +29,15 @@ pub struct Runtime {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProjectGuide {
+    pub separator: String,
+    pub example: String,
+    pub usage: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Presentation {
+    pub project: Option<ProjectGuide>,
     pub context_intro: Option<String>,
     pub fold_call: Option<String>,
     pub guides: [Option<String>; 8],

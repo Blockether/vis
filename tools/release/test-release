@@ -56,10 +56,13 @@ class ReleaseTest(unittest.TestCase):
 
     def test_session_home_probes_bundled_and_system_packages_separately(self):
         pins = []
-        for name, descriptor in [("bundled", {}), ("system", {"interpreter": {"token": "py"}})]:
+        for name, descriptor in [("bundled", {"language": "python"}), ("system", {"interpreter": {"token": "toy"}})]:
             package = self.work / "runtimes" / name / "1"
             package.mkdir(parents=True)
+            descriptor["roles"] = ["session"]
             (package / "vis-runtime.json").write_text(json.dumps(descriptor))
+            if name == "system":
+                (package / "vis-tests.json").write_text(json.dumps({"home": "toy home"}))
             pins.append({"id": name, "version": "1"})
         release = {
             "TARGET_TAGS": {"host": "linux-x64"},
@@ -73,8 +76,37 @@ class ReleaseTest(unittest.TestCase):
             check(self.work)
         envs = [call.kwargs["env"] for call in run.call_args_list]
         self.assertEqual(len({env["VIS_HOME"] for env in envs}), 2)
-        for env in envs:
-            self.assertIn("expanduser", env["VIS_TEST_HOME_PROBE"])
+        self.assertIn("expanduser", envs[0]["VIS_TEST_HOME_PROBE"])
+        self.assertEqual("toy home", envs[1]["VIS_TEST_HOME_PROBE"])
+
+    def test_home_skips_non_session_packages_and_rejects_missing_probes(self):
+        package = self.work / "runtimes" / "example" / "1"
+        package.mkdir(parents=True)
+        descriptor = package / "vis-runtime.json"
+        release = {
+            "TARGET_TAGS": {"host": "darwin-arm64"},
+            "stage_jail": lambda *_: None,
+            "bundle_runtimes": lambda *_: ([{"id": "example", "version": "1"}], []),
+        }
+        check = runpy.run_path("tools/session-home.py", init_globals={"release": release})["check"]
+        with patch.object(subprocess, "check_output", return_value="host: host"):
+            descriptor.write_text('{"roles":["session"],"platforms":{"darwin-arm64":{"unavailable":["session"]}}}')
+            check(self.work)
+            descriptor.write_text('{"roles":["extension"]}')
+            check(self.work)
+            descriptor.write_text('{"roles":["session"],"language":"example"}')
+            with self.assertRaisesRegex(ValueError, "Missing home probe"):
+                check(self.work)
+
+    def test_package_size_follows_the_runtime_contract(self):
+        path = self.work.resolve() / "vis-runtime.json"
+        for version, limit in [(1, 65536), (2, 262144), (3, 262144)]:
+            data = json.dumps({"id": "toy", "version": "1", "descriptor_version": version})
+            path.write_bytes(data.ljust(limit).encode())
+            RELEASE["validate_runtime"](path.parent)
+            path.write_bytes(data.ljust(limit + 1).encode())
+            with self.assertRaises(ValueError):
+                RELEASE["validate_runtime"](path.parent)
 
     def test_workspace_runtime_builds_without_fetch_and_tracks_inputs(self):
         root = self.work.resolve()
@@ -377,7 +409,6 @@ class ReleaseTest(unittest.TestCase):
                             ("aarch64-pc-windows-msvc", "windows-arm64")):
             with self.subTest(tag=tag):
                 pins = list(RELEASE["runtime_pins"]())
-                missing = RELEASE["UNAVAILABLE_RUNTIMES"][tag]
                 built = []
 
                 def prepare(work, _url, revision, platform, *, tag=tag, built=built):
@@ -391,12 +422,10 @@ class ReleaseTest(unittest.TestCase):
                 work.mkdir()
                 with patch.dict(stage.__globals__, {"prepare_runtime": prepare}):
                     installed, unavailable = stage(target, work)
-                self.assertEqual(built, [revision for _, _, revision in pins if revision not in missing])
+                self.assertEqual(built, [revision for _, _, revision in pins])
                 self.assertTrue(built, f"No locked runtime has a {tag} package.")
                 self.assertEqual([entry["revision"] for entry in installed], built)
-                self.assertEqual([entry["revision"] for entry in unavailable],
-                                 [revision for _, _, revision in pins if revision in missing])
-                self.assertTrue(all(tag in entry["reason"] for entry in unavailable))
+                self.assertEqual(unavailable, [])
 
     def test_smoke_archive_before_publishing(self):
         work, out = self.work / "stage", self.work / "output"
@@ -678,9 +707,7 @@ def verify(archive, root):
     if target not in RELEASE["TARGETS"]:
         raise ValueError("Unknown release target.")
     expected = {(repo, sha) for _, repo, sha in RELEASE["runtime_pins"]()}
-    missing = RELEASE["UNAVAILABLE_RUNTIMES"].get(RELEASE["TARGETS"][target][0], set())
-    unavailable = {(repo, sha) for repo, sha in expected if sha in missing}
-    for name, pins in (("runtimes", expected - unavailable), ("unavailable_runtimes", unavailable)):
+    for name, pins in (("runtimes", expected), ("unavailable_runtimes", set())):
         entries = [(entry["repository"], entry["revision"]) for entry in manifest[name]]
         if len(entries) != len(pins) or set(entries) != pins:
             raise ValueError(f"Incorrect runtime pins for {target}: {name}.")

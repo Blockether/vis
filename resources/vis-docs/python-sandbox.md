@@ -37,8 +37,6 @@ print(result.is_passed)
 
 Use named arguments. Pick `py` for Python, `js` for JavaScript and TypeScript,
 `rs` for Rust or `clj` for Clojure. See `await doc("py.run_tests")` for pytest options.
-In Babashka, use `@(py/repl_status {:cwd "."})` for one call or
-`(gather (py/repl_status) (rs/repl_status))` for two independent calls.
 [Tool filters](configuration.md#choose-single-tools) use the extension names.
 
 Use `paths` to select tests and `keyword` to filter their names. For Rust, choose a

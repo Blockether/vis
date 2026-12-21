@@ -1,7 +1,10 @@
 //! Bind each MCP tool the model may see as a native call: `server.tool(...)`,
 //! and each prompt as `server.prompts.name(...)`.
 
-use crate::host::callbacks::{McpKind, McpTool};
+use crate::host::{
+    callbacks::{McpKind, McpTool},
+    extensions::SHELL_VERB,
+};
 use serde_json::{Map, Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -15,9 +18,6 @@ use vis_gateway_core::{
     store::SettingOwner,
 };
 
-const KEYWORDS: &str = "False None True and as assert async await break case class continue def del elif else except finally for from global if import in is lambda match nonlocal not or pass raise return try type while with yield nil";
-const BUILTINS: &str = "abs all any ascii bin bool breakpoint bytearray bytes callable chr classmethod compile complex delattr dict dir divmod enumerate eval exec filter float format frozenset getattr globals hasattr hash help hex id input int isinstance issubclass iter len list locals map max memoryview min next object oct open ord pow property range repr reversed round set setattr slice sorted staticmethod str sum super tuple vars zip";
-const RESERVED: &str = "ctx gather mcp print println session vis clojure user";
 /// Doc bytes that keep the full text. Past it a doc keeps its summary and
 /// parameters, so the configure frame stays within `configure_bytes`.
 const DOC_BUDGET: usize = 128 << 10;
@@ -26,8 +26,18 @@ const DISCOVERY: Duration = Duration::from_secs(3);
 const SUMMARY_CHARS: usize = 160;
 const FIELD_CHARS: usize = 240;
 
-fn contains(words: &str, name: &str) -> bool {
-    words.split_ascii_whitespace().any(|word| word == name)
+type Names = BTreeSet<String>;
+
+fn keywords(session: Option<&vis_guest::runtime::package::Session>, taken: &mut Names) -> Names {
+    taken.extend(["mcp", "session", SHELL_VERB].map(str::to_owned));
+    if let Some(session) = session {
+        taken.extend(session.reserved_names.iter().flatten().cloned());
+        let words: Names = session.keywords.iter().flatten().cloned().collect();
+        taken.extend(words.iter().cloned());
+        words
+    } else {
+        Names::new()
+    }
 }
 
 fn identifier(name: &str) -> String {
@@ -41,11 +51,10 @@ fn attribute(name: &str) -> bool {
     name.len() <= 64
         && name.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-        && !contains(KEYWORDS, name)
 }
 
 /// An MCP argument name that can be a parameter as is.
-fn parameter(name: &str) -> bool {
+fn parameter(name: &str, words: &Names) -> bool {
     name.len() <= 64
         && name
             .as_bytes()
@@ -53,18 +62,13 @@ fn parameter(name: &str) -> bool {
             .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
         && !name.starts_with("__")
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-        && !contains(KEYWORDS, name)
+        && !words.contains(name)
 }
 
 /// The namespace of a server: its name, or `mcp_<name>` when that name is taken.
-pub(in crate::host) fn server_alias(name: &str, taken: &BTreeSet<String>) -> Option<String> {
+fn server_alias(name: &str, taken: &Names) -> Option<String> {
     let alias = identifier(name);
-    let free = |alias: &str| {
-        attribute(alias)
-            && !contains(BUILTINS, alias)
-            && !contains(RESERVED, alias)
-            && !taken.contains(alias)
-    };
+    let free = |alias: &str| attribute(alias) && !taken.contains(alias);
     if free(&alias) {
         return Some(alias);
     }
@@ -74,7 +78,7 @@ pub(in crate::host) fn server_alias(name: &str, taken: &BTreeSet<String>) -> Opt
 
 /// Map each binding name to one MCP tool. An exact name wins; an alias that two
 /// tools share binds neither.
-fn tool_names<'a>(rows: &[&'a Value]) -> BTreeMap<String, &'a Value> {
+fn tool_names<'a>(rows: &[&'a Value], words: &Names) -> BTreeMap<String, &'a Value> {
     let exact: BTreeMap<&str, &Value> = rows
         .iter()
         .filter_map(|row| Some((row["name"].as_str()?, *row)))
@@ -82,7 +86,7 @@ fn tool_names<'a>(rows: &[&'a Value]) -> BTreeMap<String, &'a Value> {
     let mut candidates = BTreeMap::<String, Vec<&Value>>::new();
     for (name, row) in &exact {
         let alias = identifier(name);
-        if attribute(&alias) {
+        if attribute(&alias) && !words.contains(&alias) {
             candidates.entry(alias).or_default().push(row);
         }
     }
@@ -152,7 +156,7 @@ fn prompt_schema(row: &Value) -> Value {
 }
 
 /// Build one binding from an MCP tool or prompt row.
-fn binding(alias: &str, name: &str, row: &Value, kind: McpKind) -> McpTool {
+fn binding(alias: &str, name: &str, row: &Value, kind: McpKind, words: &Names) -> McpTool {
     let prompt_input;
     let schema = match kind {
         McpKind::Tool => &row["inputSchema"],
@@ -188,7 +192,7 @@ fn binding(alias: &str, name: &str, row: &Value, kind: McpKind) -> McpTool {
             format!("- {field} ({kind}{flag}): {note}")
         };
         fields.push(line);
-        if !parameter(field) {
+        if !parameter(field, words) {
             open = true;
         } else if need {
             first.push(json!({"name":field,"kind":"positional_or_keyword","required":true}));
@@ -199,9 +203,11 @@ fn binding(alias: &str, name: &str, row: &Value, kind: McpKind) -> McpTool {
     let rest = open.then(|| {
         ["extra", "extra_args", "more_args"]
             .into_iter()
-            .find(|name| !properties.contains_key(*name))
-            .unwrap_or("vis_extra")
-            .to_owned()
+            .map(str::to_owned)
+            .chain(std::iter::once("vis_extra".to_owned()))
+            .chain((1..).map(|i| format!("vis_extra_{i}")))
+            .find(|name| !properties.contains_key(name) && !words.contains(name))
+            .expect("finite reserved names")
     });
     let mut params = first;
     params.extend(later);
@@ -235,7 +241,7 @@ fn binding(alias: &str, name: &str, row: &Value, kind: McpKind) -> McpTool {
     }
     if let Some(rest) = &rest {
         detail.push_str(&format!(
-            "Pass other MCP arguments as keywords or with **{rest}.\n\n"
+            "Additional named MCP arguments are collected in {rest}.\n\n"
         ));
     }
     detail.push_str(&match kind {
@@ -281,7 +287,8 @@ async fn listed(
 pub(in crate::host) async fn tool_bindings(
     registry: &Registry,
     owners: &[SettingOwner],
-    taken: &BTreeSet<String>,
+    mut taken: Names,
+    session: Option<&vis_guest::runtime::package::Session>,
 ) -> Vec<McpTool> {
     let servers: Vec<_> = registry
         .effective(owners)
@@ -313,7 +320,7 @@ pub(in crate::host) async fn tool_bindings(
             .collect(),
     )
     .await;
-    let mut taken = taken.clone();
+    let words = keywords(session, &mut taken);
     let mut out = Vec::new();
     for ((server, _), (rows, prompts)) in servers.iter().zip(catalogs) {
         let Some(alias) = server_alias(server, &taken) else {
@@ -325,8 +332,8 @@ pub(in crate::host) async fn tool_bindings(
             .filter(|row| mcp::visible_to(row, "model"))
             .collect();
         let prompts: Vec<&Value> = prompts.iter().collect();
-        let prompts = tool_names(&prompts);
-        for (name, row) in tool_names(&visible) {
+        let prompts = tool_names(&prompts, &words);
+        for (name, row) in tool_names(&visible, &words) {
             // `server.prompts` is the namespace of the prompts.
             if name == "prompts" && !prompts.is_empty() {
                 continue;
@@ -334,8 +341,11 @@ pub(in crate::host) async fn tool_bindings(
             let Some(tool) = row["name"].as_str() else {
                 continue;
             };
-            let mut bound = binding(&alias, tool, row, McpKind::Tool);
+            let mut bound = binding(&alias, tool, row, McpKind::Tool, &words);
             bound.id = format!("{alias}.{name}");
+            if bound.id.len() > 128 {
+                continue;
+            }
             bound.server.clone_from(server);
             out.push(bound);
         }
@@ -343,8 +353,11 @@ pub(in crate::host) async fn tool_bindings(
             let Some(prompt) = row["name"].as_str() else {
                 continue;
             };
-            let mut bound = binding(&alias, prompt, row, McpKind::Prompt);
+            let mut bound = binding(&alias, prompt, row, McpKind::Prompt, &words);
             bound.id = format!("{alias}.prompts.{name}");
+            if bound.id.len() > 128 {
+                continue;
+            }
             bound.server.clone_from(server);
             out.push(bound);
         }
@@ -390,12 +403,16 @@ mod tests {
 
     #[test]
     fn tools_bind_under_their_server_with_exact_names_first() {
+        let mut taken = BTreeSet::from(["council".to_owned()]);
+        let words = keywords(
+            crate::host::runtime::interpreter::LANGUAGE.session.as_ref(),
+            &mut taken,
+        );
         let rows = ["alias-one", "alias+one", "exact-name", "exact_name", "Class", "class"]
             .map(|name| json!({"name":name,"inputSchema":{"properties":{"id":{"type":"string"}},"required":["id"]}}));
         let rows: Vec<_> = rows.iter().collect();
-        let names: Vec<_> = tool_names(&rows).into_keys().collect();
+        let names: Vec<_> = tool_names(&rows, &words).into_keys().collect();
         assert_eq!(names, ["Class", "exact_name"]);
-        let taken = BTreeSet::from(["council".to_owned()]);
         for (server, expected) in [
             ("list", Some("mcp_list")),
             ("council", Some("mcp_council")),
@@ -409,6 +426,42 @@ mod tests {
                 "{server}"
             );
         }
+    }
+
+    #[test]
+    fn only_the_selected_language_reserves_names() {
+        let mut taken = Names::new();
+        let mut session = crate::host::runtime::interpreter::LANGUAGE
+            .session
+            .clone()
+            .unwrap();
+        let words = keywords(Some(&session), &mut taken);
+        for name in [
+            "print",
+            "list",
+            "aiter",
+            "anext",
+            "TimeoutError",
+            "ctx",
+            "gather",
+            "mcp",
+            "session",
+            SHELL_VERB,
+        ] {
+            assert_eq!(server_alias(name, &taken), Some(format!("mcp_{name}")));
+        }
+        assert!(parameter("list", &words));
+        assert!(!parameter("class", &words));
+
+        session.reserved_names = Some(vec!["toy".into()]);
+        session.keywords = Some(vec!["stop".into()]);
+        let mut taken = Names::new();
+        let words = keywords(Some(&session), &mut taken);
+        assert_eq!(server_alias("list", &taken).as_deref(), Some("list"));
+        assert_eq!(server_alias("toy", &taken).as_deref(), Some("mcp_toy"));
+        assert!(!parameter("stop", &words));
+        let row = json!({"name":"stop"});
+        assert!(tool_names(&[&row], &words).is_empty());
     }
 
     #[test]
@@ -427,7 +480,13 @@ mod tests {
                 "required": ["chat"]
             }
         });
-        let tool = binding("imcp", "messages_fetch", &row, McpKind::Tool);
+        let tool = binding(
+            "imcp",
+            "messages_fetch",
+            &row,
+            McpKind::Tool,
+            &Names::from(["from".into()]),
+        );
         assert_eq!(tool.summary, "Fetch messages.");
         assert_eq!(
             tool.params,
@@ -453,7 +512,7 @@ mod tests {
                 {"name": "style"}
             ]
         });
-        let prompt = binding("linear", "review", &row, McpKind::Prompt);
+        let prompt = binding("linear", "review", &row, McpKind::Prompt, &Names::new());
         assert_eq!(
             prompt.params,
             [

@@ -225,9 +225,10 @@ impl Installed {
                 }
                 let mut input = rendered.clone();
                 if let Some(catalog) = &catalog {
-                    catalog
-                        .workers
-                        .add_project_guide(&runtime.tool_name, &mut input.extensions);
+                    catalog.workers.add_project_guide(
+                        runtime.presentation.project.as_ref(),
+                        &mut input.extensions,
+                    );
                 }
                 base.guides.add(&mut input, &runtime, &standing, subagent);
                 apply_standing(&mut input, &standing, &runtime);

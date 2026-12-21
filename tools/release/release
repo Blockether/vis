@@ -285,24 +285,7 @@ def release(args):
 
 
 RUNTIME_LOCK = ROOT / "contract/engine/runtimes.lock"
-# These exact runtime revisions have no checked package for a Windows platform.
-WINDOWS_UNAVAILABLE = {
-    "c4431a442e0b96e485644aa5db7761a5179db90c",
-    "1cf47bc14364ba152c96e1d1e90f28532798386e",
-    "dd563735a0f0090acd5a088891f37f9e95a601aa",
-    "46b69e281b33ce1f2235fd82c6addfda84983156",
-    "2ea8cee9476c0f87f0632877d89680ec9f102860",
-    "80581e8a231e17f119458072c9b145c9e56cfd36",
-    "be8e61a401e1a87328a4e2f62e946ba91dadcd94",
-    "a614f98d5887e043ff3a93e7665cd504ce96e46f",
-    "d5a52c23d97f57e6bf973d5fd924c85abcf5fd82",
-    "04ba524998034a34d6e2d70d875d5b3615b0e215",
-}
-WINDOWS_ARM64_UNAVAILABLE = {
-    "010e982d8eb94f5878d808004f51cda39e1a7446",
-    "c9b652d240ca9708cfc1351ee21107a2387964ba",
-}
-UNAVAILABLE_RUNTIMES = {"windows-x64": WINDOWS_UNAVAILABLE, "windows-arm64": WINDOWS_ARM64_UNAVAILABLE}
+DESCRIPTOR_LIMITS = json.loads((ROOT / "contract/schema/runtime-package.json").read_bytes())["x-vis-max-descriptor-bytes"]
 ID = re.compile(r"[a-z][a-z0-9-]{0,39}\Z")
 RUNTIME_VERSION = re.compile(r"[^/\\:\x00-\x1f\x7f]{1,80}\Z")
 REPO = re.compile(r"https://github\.com/Blockether/([a-zA-Z0-9-]+)\Z")
@@ -489,9 +472,12 @@ def validate_runtime(stage):
     if not stage.is_dir() or stage.resolve() != stage:
         raise ValueError("Use a regular package directory.")
     descriptor_path = stage / "vis-runtime.json"
-    if not stat.S_ISREG(descriptor_path.lstat().st_mode) or descriptor_path.stat().st_size > 65536:
-        raise ValueError("Use a regular package descriptor of at most 64 KiB.")
-    descriptor = json.loads(descriptor_path.read_text())
+    if not stat.S_ISREG(descriptor_path.lstat().st_mode) or descriptor_path.stat().st_size > max(DESCRIPTOR_LIMITS.values()):
+        raise ValueError("Use a regular package descriptor within the size limit.")
+    data = descriptor_path.read_bytes()
+    descriptor = json.loads(data)
+    if len(data) > DESCRIPTOR_LIMITS.get(str(descriptor.get("descriptor_version", 1)), 65536):
+        raise ValueError("Package descriptor exceeds its size limit.")
     runtime, version = descriptor["id"], descriptor["version"]
     if not ID.fullmatch(runtime) or not RUNTIME_VERSION.fullmatch(version) or version.strip() in ("", ".", ".."):
         raise ValueError("Use a valid runtime ID and version.")
@@ -529,12 +515,9 @@ def bundle_runtimes(target, work):
     tag = TARGETS[target][0].replace("darwin-", "macos-")
     store = work / "runtimes"
     store.mkdir()
-    installed, unavailable = [], []
+    installed = []
     for _, url, revision in runtime_pins():
         pin = {"repository": url, "revision": revision}
-        if revision in UNAVAILABLE_RUNTIMES.get(tag, ()):
-            unavailable.append(dict(pin, reason=f"No {tag} package at the runtime pin."))
-            continue
         with tempfile.TemporaryDirectory(prefix="runtime-", dir=work) as tmp:
             package, runtime, version = prepare_runtime(Path(tmp).resolve(), url, revision, tag)
             destination = store / runtime / version
@@ -543,7 +526,7 @@ def bundle_runtimes(target, work):
                 raise ValueError(f"Duplicate runtime package: {runtime}/{version}")
             package.rename(destination)
             installed.append(dict(pin, id=runtime, version=version))
-    return installed, unavailable
+    return installed, []
 
 
 def write_manifest(root, target, edition, version, commit, runtimes, unavailable):

@@ -1,4 +1,4 @@
-//! The fixtures the Python and Babashka implementations are tested with.
+//! Shared fixtures for Clojure project tools.
 //!
 //! A request is what the library sees, so it can be checked without a host:
 //! the declaration normalizes the arguments and `request` builds the JSON line.

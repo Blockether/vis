@@ -18,26 +18,24 @@ pub(super) use vis_python_runtime::windows::prepare_shell;
 
 // A first interpreter start on a fresh Windows machine took 4 s in CI. Only a hung interpreter waits this long.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
-pub(super) const BB_TOKEN: &str = "bb";
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-enum Kind {
+enum Kind<'a> {
     Python,
-    Bb,
+    External {
+        id: &'a str,
+        token: &'a str,
+        prefix: &'a str,
+    },
 }
 
-impl Kind {
-    fn setting(self) -> &'static str {
-        match self {
-            Self::Python => "runtime_settings.python.interpreter",
-            Self::Bb => "runtime_settings.bb.interpreter",
-        }
-    }
-
+impl Kind<'_> {
     fn requirement(self, [major, minor, patch]: [u32; 3]) -> String {
         match self {
             Self::Python => format!("Python {major}.{minor} or newer is required."),
-            Self::Bb => format!("Babashka (bb) {major}.{minor}.{patch} or newer is required."),
+            Self::External { id, token, .. } => {
+                format!("{id} ({token}) {major}.{minor}.{patch} or newer is required.")
+            }
         }
     }
 }
@@ -94,11 +92,7 @@ impl ExecutableStamp {
 type InterpreterCache = BTreeMap<Key, (ExecutableStamp, Arc<SystemInterpreter>)>;
 static CACHE: LazyLock<Mutex<InterpreterCache>> = LazyLock::new(Mutex::default);
 
-fn setting(kind: Kind, raw: &Value) -> io::Result<Option<PathBuf>> {
-    let key = match kind {
-        Kind::Python => SYSTEM,
-        Kind::Bb => "bb",
-    };
+fn setting(key: &str, raw: &Value) -> io::Result<Option<PathBuf>> {
     let Some(value) = raw
         .get("runtime_settings")
         .and_then(|settings| settings.get(key))
@@ -113,8 +107,7 @@ fn setting(kind: Kind, raw: &Value) -> io::Result<Option<PathBuf>> {
         .map(Some)
         .ok_or_else(|| {
             io::Error::other(format!(
-                "Set {} to an absolute executable path.",
-                kind.setting()
+                "Set runtime_settings.{key}.interpreter to an absolute executable path."
             ))
         })
 }
@@ -122,15 +115,88 @@ fn setting(kind: Kind, raw: &Value) -> io::Result<Option<PathBuf>> {
 /// Bind the interpreter to a package, leaving its archive identity alone.
 pub(in crate::host) fn bind(package: Package, raw: &Value) -> io::Result<Package> {
     if let Some(spec) = &package.descriptor().interpreter {
-        let interpreter = resolve(spec, raw)?;
+        let descriptor = package.descriptor();
+        let exe = env::current_exe().ok();
+        let resources = env::var_os("VIS_GATEWAY_RESOURCES").map(PathBuf::from);
+        let roots = [exe.as_deref().and_then(Path::parent), resources.as_deref()]
+            .into_iter()
+            .flatten()
+            .filter(|root| root.is_absolute());
+        let shipped = trusted_search(&descriptor.id, spec, roots)?;
+        let interpreter = resolve(spec, raw, &descriptor.id, shipped)?;
         return Ok(package.with_interpreter(interpreter));
     }
     Ok(package)
 }
 
+// Only the bundle can authorize a PATH probe outside the jail. A stored session
+// may pin a different package version but must use the same executable and probe.
+fn trusted_search<'a>(
+    id: &str,
+    spec: &Interpreter,
+    roots: impl IntoIterator<Item = &'a Path>,
+) -> io::Result<bool> {
+    if id == SYSTEM && spec.token == SYSTEM {
+        return Ok(true);
+    }
+    let mut reserved = id == SYSTEM;
+    if vis_guest::native::Target::host().is_some() {
+        for root in roots {
+            match fs::symlink_metadata(root.join("runtimes")) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error),
+                Ok(meta) if !meta.is_dir() => {
+                    glog!("Ignoring invalid runtime store in {}", root.display());
+                    continue;
+                }
+                Ok(_) => {}
+            }
+            let packages = vis_guest::native::discover_installed_where(
+                root,
+                |_| true,
+                |invalid, error| {
+                    if invalid == id {
+                        return Err(error);
+                    }
+                    glog!("Invalid bundled runtime {invalid}: {error}");
+                    Ok(())
+                },
+            )?;
+            for package in packages {
+                let shipped = package.descriptor();
+                let Some(probe) = &shipped.interpreter else {
+                    continue;
+                };
+                if id == shipped.id
+                    && probe.token == spec.token
+                    && probe.version_prefix == spec.version_prefix
+                {
+                    return Ok(true);
+                }
+                reserved |= id == probe.token;
+            }
+        }
+    }
+    if reserved {
+        return Err(io::Error::other(format!(
+            "Runtime ID {id} conflicts with a bundled interpreter setting."
+        )));
+    }
+    Ok(false)
+}
+
 const SYSTEM: &str = "python";
 const IMPLEMENTATION: &str = "cpython";
 pub(super) const PORTABLE: &str = "micropython";
+
+/// The portable fallback shares the built-in language's naming rules.
+pub(in crate::host) static LANGUAGE: LazyLock<vis_guest::runtime::Descriptor> =
+    LazyLock::new(|| {
+        vis_guest::runtime::package::parse_descriptor(include_bytes!(
+            "../../../../vis-python-runtime/package/session/vis-runtime.json"
+        ))
+        .expect("built-in session descriptor")
+    });
 
 // Only new, extension-free sessions can opt in. Never retry a failed launch,
 // change a stored session, or bypass a machine interpreter override.
@@ -151,7 +217,7 @@ fn bind_new(
                 .and_then(|settings| settings.get(&d.id))
                 .and_then(|options| options.get("fallback"))
                 .is_none_or(|value| value == PORTABLE)
-            && matches!(setting(Kind::Python, raw), Ok(None))
+            && matches!(setting(SYSTEM, raw), Ok(None))
             && alt.id == PORTABLE
             && alt.language == d.language
             && alt.interpreter.is_none()
@@ -226,28 +292,47 @@ pub(in crate::host) async fn machine_config(home: &Path) -> io::Result<Value> {
     .map_err(io::Error::other)
 }
 
-fn resolve(spec: &Interpreter, raw: &Value) -> io::Result<Arc<SystemInterpreter>> {
+fn resolve(
+    spec: &Interpreter,
+    raw: &Value,
+    id: &str,
+    shipped: bool,
+) -> io::Result<Arc<SystemInterpreter>> {
     let minimum = spec
         .minimum()
         .ok_or_else(|| io::Error::other("Invalid system interpreter minimum version."))?;
-    let kind = if spec.token == BB_TOKEN {
-        Kind::Bb
-    } else {
-        Kind::Python
+    let kind = match spec.token.as_str() {
+        SYSTEM => Kind::Python,
+        token => Kind::External {
+            id,
+            token,
+            prefix: spec
+                .version_prefix
+                .as_deref()
+                .ok_or_else(|| io::Error::other("Missing version prefix."))?,
+        },
     };
     let unavailable = |message| io::Error::other(Unavailable(message));
-    let configured = setting(kind, raw)
+    let key_name = if shipped { spec.token.as_str() } else { id };
+    let configured = setting(key_name, raw)
         .map_err(|error| unavailable(format!("{} {error}", kind.requirement(minimum))))?;
     let key = Key {
         minimum,
         configured,
     };
     let paths = || candidates(key.configured.as_deref(), || search(kind));
-    // Reprobe bb for new approvals so an in-place upgrade cannot keep old grants.
-    if kind == Kind::Bb {
-        return select(kind, minimum, paths(), |candidate| probe(kind, candidate))
-            .map(Arc::new)
-            .map_err(unavailable);
+    // Reprobe external interpreters for new approvals so an in-place upgrade cannot keep old grants.
+    if key.configured.is_none() && !shipped {
+        return Err(unavailable(format!(
+            "Set runtime_settings.{id}.interpreter to an absolute executable path for this unbundled runtime."
+        )));
+    }
+    if matches!(kind, Kind::External { .. }) {
+        return select(kind, key_name, minimum, paths(), |candidate| {
+            probe(kind, candidate)
+        })
+        .map(Arc::new)
+        .map_err(unavailable);
     }
     let mut cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some((stamp, interpreter)) = cache.get(&key)
@@ -257,7 +342,7 @@ fn resolve(spec: &Interpreter, raw: &Value) -> io::Result<Arc<SystemInterpreter>
     }
     cache.remove(&key);
     let mut stamp = None;
-    let interpreter = select(kind, minimum, paths(), |candidate| {
+    let interpreter = select(kind, key_name, minimum, paths(), |candidate| {
         stamp = if candidate.launcher {
             None
         } else {
@@ -307,13 +392,13 @@ fn names_in(names: &[&str], dirs: &[PathBuf]) -> Vec<Candidate> {
         .collect()
 }
 
-fn search(kind: Kind) -> Vec<Candidate> {
+fn search(kind: Kind<'_>) -> Vec<Candidate> {
     let mut dirs: Vec<_> = crate::shell_profile::paths()
         .into_iter()
         .filter(|dir| dir.is_absolute())
         .collect();
-    if kind == Kind::Bb {
-        return bb_search(dirs);
+    if let Kind::External { token, id, .. } = kind {
+        return external_search(dirs, token, id);
     }
     #[cfg(windows)]
     {
@@ -343,13 +428,13 @@ fn search(kind: Kind) -> Vec<Candidate> {
 }
 
 #[cfg(unix)]
-fn bb_search(dirs: Vec<PathBuf>) -> Vec<Candidate> {
+fn external_search(dirs: Vec<PathBuf>, token: &str, _id: &str) -> Vec<Candidate> {
     let home = env::var_os("HOME").map(PathBuf::from);
-    names_in(&["bb"], &bb_dirs(dirs, home.as_deref()))
+    names_in(&[token], &external_dirs(dirs, home.as_deref()))
 }
 
 #[cfg(unix)]
-fn bb_dirs(mut dirs: Vec<PathBuf>, home: Option<&Path>) -> Vec<PathBuf> {
+fn external_dirs(mut dirs: Vec<PathBuf>, home: Option<&Path>) -> Vec<PathBuf> {
     dirs.extend([
         PathBuf::from("/opt/homebrew/bin"),
         PathBuf::from("/usr/local/bin"),
@@ -362,24 +447,37 @@ fn bb_dirs(mut dirs: Vec<PathBuf>, home: Option<&Path>) -> Vec<PathBuf> {
 }
 
 #[cfg(windows)]
-fn bb_search(mut dirs: Vec<PathBuf>) -> Vec<Candidate> {
+fn external_search(mut dirs: Vec<PathBuf>, token: &str, id: &str) -> Vec<Candidate> {
     let scoop = env::var_os("SCOOP")
         .map(PathBuf::from)
         .or_else(|| env::var_os("USERPROFILE").map(|home| PathBuf::from(home).join("scoop")));
-    dirs.extend(scoop.map(|root| root.join("apps/babashka/current")));
+    dirs.extend(scoop.map(|root| root.join("apps").join(id).join("current")));
     dirs.extend(
-        env::var_os("SCOOP_GLOBAL").map(|root| PathBuf::from(root).join("apps/babashka/current")),
+        env::var_os("SCOOP_GLOBAL")
+            .map(|root| PathBuf::from(root).join("apps").join(id).join("current")),
     );
     dirs.extend(
         env::var_os("LOCALAPPDATA").map(|root| PathBuf::from(root).join("Microsoft/WinGet/Links")),
     );
     dirs.extend(env::var_os("ProgramFiles").map(|root| PathBuf::from(root).join("WinGet/Links")));
     dirs.retain(|dir| dir.is_absolute());
-    names_in(&["bb.exe"], &dirs)
+    // Resolve Scoop shims only in the trusted search. Never rewrite a machine override.
+    for dir in &mut dirs {
+        if dir.ends_with("shims")
+            && let Some(root) = dir.parent()
+        {
+            let bin = root.join("apps").join(id).join("current");
+            if bin.join(format!("{token}.exe")).is_file() {
+                *dir = bin;
+            }
+        }
+    }
+    names_in(&[&format!("{token}.exe")], &dirs)
 }
 
 fn select(
-    kind: Kind,
+    kind: Kind<'_>,
+    key_name: &str,
     minimum: [u32; 3],
     candidates: Vec<Candidate>,
     mut probe: impl FnMut(&Candidate) -> io::Result<Option<SystemInterpreter>>,
@@ -401,11 +499,12 @@ fn select(
             Err(error) => seen.push(format!("{path} ({error})")),
         }
     }
-    Err(selection_error(kind, minimum, &seen, &tried))
+    Err(selection_error(kind, key_name, minimum, &seen, &tried))
 }
 
 fn selection_error(
-    kind: Kind,
+    kind: Kind<'_>,
+    key_name: &str,
     minimum: [u32; 3],
     seen: &[String],
     tried: &BTreeSet<PathBuf>,
@@ -415,17 +514,17 @@ fn selection_error(
     } else {
         seen.join(", ")
     };
+    let setting = format!("runtime_settings.{key_name}.interpreter");
     let fix = match kind {
-        Kind::Python => format!("Set {} to an absolute Python path.", kind.setting()),
-        Kind::Bb => {
+        Kind::Python => format!("Set {setting} to an absolute Python path."),
+        Kind::External { token, .. } => {
             let searched = tried
                 .iter()
                 .map(|path| path.display().to_string())
                 .collect::<Vec<_>>()
                 .join(", ");
             format!(
-                "Looked for bb at: {searched}. Install Babashka (macOS: brew install borkdude/brew/babashka; Windows: scoop install babashka or winget install Babashka.Babashka; Linux: https://babashka.org), or set {} to an absolute bb path.",
-                kind.setting()
+                "Looked for {token} at: {searched}. Set {setting} to an absolute executable path."
             )
         }
     };
@@ -435,8 +534,7 @@ fn selection_error(
     )
 }
 
-fn probe(kind: Kind, candidate: &Candidate) -> io::Result<Option<SystemInterpreter>> {
-    let candidate = probe_candidate(kind, candidate);
+fn probe(kind: Kind<'_>, candidate: &Candidate) -> io::Result<Option<SystemInterpreter>> {
     match fs::metadata(&candidate.path) {
         Ok(meta) if meta.is_file() => (),
         Ok(_) => return Err(io::Error::other("not a file")),
@@ -444,49 +542,47 @@ fn probe(kind: Kind, candidate: &Candidate) -> io::Result<Option<SystemInterpret
         Err(error) => return Err(error),
     }
     match kind {
-        Kind::Python => probe_python(&candidate)
+        Kind::Python => probe_python(candidate)
             .map(SystemInterpreter::Python)
             .map(Some),
-        Kind::Bb => probe_bb(&candidate.path).map(Some),
+        Kind::External { token, prefix, .. } => {
+            probe_external(&candidate.path, token, prefix).map(Some)
+        }
     }
 }
 
-fn probe_candidate(kind: Kind, candidate: &Candidate) -> Candidate {
-    // A standard Scoop shim is a wrapper, not the executable to grant to the jail.
-    let path = if cfg!(windows) && kind == Kind::Bb {
-        candidate
-            .path
-            .parent()
-            .filter(|dir| dir.ends_with("shims"))
-            .and_then(Path::parent)
-            .map(|root| root.join("apps/babashka/current/bb.exe"))
-            .filter(|path| path.is_file())
-    } else {
-        None
-    };
-    Candidate {
-        path: path.unwrap_or_else(|| candidate.path.clone()),
-        launcher: candidate.launcher,
-    }
-}
-
-fn probe_bb(path: &Path) -> io::Result<SystemInterpreter> {
+fn probe_external(path: &Path, token: &str, prefix: &str) -> io::Result<SystemInterpreter> {
     let executable = real_path(path, Path::is_file)?;
     let mut command = Command::new(&executable);
     command.env_clear().arg("--version");
     let text = probe_output(&mut command)?;
-    let min_version = text.strip_prefix("babashka v").ok_or_else(|| {
-        io::Error::other("expected babashka vMAJOR.MINOR.PATCH from bb --version")
-    })?;
-    let version = Interpreter {
-        token: "bb".into(),
-        min_version: min_version.into(),
-    }
-    .minimum()
-    .ok_or_else(|| io::Error::other("bb --version did not report a stable release version"))?;
-    Ok(SystemInterpreter::Bb {
+    let version = external_version(&text, token, prefix)?;
+    Ok(SystemInterpreter::External {
+        token: token.into(),
         executable,
         version,
+    })
+}
+
+fn external_version(text: &str, token: &str, prefix: &str) -> io::Result<[u32; 3]> {
+    let min_version = text.strip_prefix(prefix).ok_or_else(|| {
+        io::Error::other(format!(
+            "expected {prefix}MAJOR.MINOR.PATCH from {token} --version"
+        ))
+    })?;
+    let version = min_version
+        .split_once(char::is_whitespace)
+        .map_or(min_version, |(number, _)| number);
+    Interpreter {
+        token: token.into(),
+        version_prefix: Some(prefix.into()),
+        min_version: version.into(),
+    }
+    .minimum()
+    .ok_or_else(|| {
+        io::Error::other(format!(
+            "{token} --version did not report a stable release version"
+        ))
     })
 }
 
@@ -578,7 +674,7 @@ fn wait_for_probe(
             return receive
                 .recv_timeout(PROBE_TIMEOUT.saturating_sub(start.elapsed()))
                 .map_err(|_| timeout())?
-                .map(|text| text.trim().into());
+                .map(|text| text.trim_end().into());
         }
         if start.elapsed() >= PROBE_TIMEOUT {
             return Err(timeout());
@@ -612,33 +708,33 @@ pub(in crate::host) fn programs(runtime: &Package) -> Vec<PathBuf> {
 /// Prepared extension environments depend on the Python ABI, not its patch release.
 pub(in crate::host) fn approval_version(package: &Package) -> String {
     let version = &package.descriptor().version;
-    if let Some(bb) = bb_version(package) {
-        return format!("{version}+bb-{bb}");
+    if let Some(SystemInterpreter::External {
+        token,
+        version: [a, b, c],
+        ..
+    }) = package.interpreter().map(AsRef::as_ref)
+    {
+        return format!("{version}+{token}-{a}.{b}.{c}");
     }
     abi(package).map_or_else(|| version.clone(), |abi| format!("{version}+python-{abi}"))
 }
 
-pub(in crate::host) fn abi(package: &Package) -> Option<String> {
+fn abi(package: &Package) -> Option<String> {
     let info = package.python()?;
     let [major, minor, _] = info.version;
     Some(format!("{major}.{minor}-gil-{}", info.gil))
-}
-
-pub(in crate::host) fn bb_version(package: &Package) -> Option<String> {
-    let SystemInterpreter::Bb {
-        version: [major, minor, patch],
-        ..
-    } = package.interpreter()?.as_ref()
-    else {
-        return None;
-    };
-    Some(format!("{major}.{minor}.{patch}"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    const TOY: Kind<'static> = Kind::External {
+        id: "Toy",
+        token: "toy",
+        prefix: "toy v",
+    };
 
     fn info(version: [u32; 3], gil: bool) -> SystemInterpreter {
         SystemInterpreter::Python(PythonInterpreter {
@@ -657,7 +753,7 @@ mod tests {
         let names = ["python3.14", "python3.12", "python3"];
         let candidates = names_in(&names, &dirs);
         let mut visited = Vec::new();
-        let chosen = select(Kind::Python, [3, 12, 0], candidates, |candidate| {
+        let chosen = select(Kind::Python, SYSTEM, [3, 12, 0], candidates, |candidate| {
             visited.push(candidate.path.clone());
             Ok(match visited.len() {
                 2 => Some(info([3, 9, 6], true)),
@@ -683,6 +779,7 @@ mod tests {
     fn reports_the_candidates_and_the_fix_when_none_can_run() {
         let error = select(
             Kind::Python,
+            SYSTEM,
             [3, 12, 0],
             names_in(&["python3"], &["system".into()]),
             |_| Ok(Some(info([3, 9, 6], true))),
@@ -690,7 +787,10 @@ mod tests {
         .unwrap_err();
         assert!(error.contains("Python 3.12 or newer"), "{error}");
         assert!(error.contains("python3 (3.9.6)"), "{error}");
-        assert!(error.contains(Kind::Python.setting()), "{error}");
+        assert!(
+            error.contains(&format!("runtime_settings.{SYSTEM}.interpreter")),
+            "{error}"
+        );
     }
 
     #[test]
@@ -710,14 +810,17 @@ mod tests {
         let spec = Interpreter {
             token: SYSTEM.into(),
             min_version: "3.12".into(),
+            version_prefix: None,
         };
         let configured = json!({"runtime_settings":{(SYSTEM):{"interpreter":path}}});
-        let error = resolve(&spec, &configured).unwrap_err().to_string();
+        let error = resolve(&spec, &configured, SYSTEM, true)
+            .unwrap_err()
+            .to_string();
         for part in [
             path.to_str().unwrap(),
             IMPLEMENTATION,
             "pypy",
-            Kind::Python.setting(),
+            &format!("runtime_settings.{SYSTEM}.interpreter"),
         ] {
             assert!(error.contains(part), "{error}");
         }
@@ -817,7 +920,7 @@ mod tests {
     fn a_relative_override_is_not_executed() {
         assert!(
             setting(
-                Kind::Python,
+                SYSTEM,
                 &json!({"runtime_settings":{(SYSTEM):{"interpreter":"./relative"}}})
             )
             .is_err()
@@ -826,31 +929,34 @@ mod tests {
 
     #[test]
     #[cfg(unix)]
-    fn bb_uses_the_override_then_searches_path_and_fallbacks() {
-        let override_path = Path::new("/custom/bb");
-        let raw = json!({"runtime_settings": {"bb": {"interpreter": override_path}}});
-        let configured = setting(Kind::Bb, &raw).unwrap();
+    fn toy_uses_the_override_then_searches_path_and_fallbacks() {
+        let override_path = Path::new("/custom/toy");
+        let raw = json!({"runtime_settings": {"toy": {"interpreter": override_path}}});
+        let configured = setting("toy", &raw).unwrap();
         let direct = candidates(configured.as_deref(), || {
             panic!("searched despite explicit override")
         });
         assert_eq!(direct[0].path, override_path);
-        let dirs = bb_dirs(
+        let dirs = external_dirs(
             vec!["/path/first".into(), "/path/second".into()],
             Some(Path::new("/home/user")),
         );
         let mut visited = Vec::new();
         let info = select(
-            Kind::Bb,
+            TOY,
+            "toy",
             [1, 12, 214],
-            names_in(&["bb"], &dirs),
+            names_in(&["toy"], &dirs),
             |candidate| {
                 visited.push(candidate.path.clone());
                 Ok(match visited.len() {
-                    2 => Some(SystemInterpreter::Bb {
+                    2 => Some(SystemInterpreter::External {
+                        token: "toy".into(),
                         executable: candidate.path.clone(),
                         version: [1, 12, 213],
                     }),
-                    5 => Some(SystemInterpreter::Bb {
+                    5 => Some(SystemInterpreter::External {
+                        token: "toy".into(),
                         executable: candidate.path.clone(),
                         version: [1, 12, 214],
                     }),
@@ -862,53 +968,55 @@ mod tests {
         assert_eq!(
             visited,
             [
-                "/path/first/bb",
-                "/path/second/bb",
-                "/opt/homebrew/bin/bb",
-                "/usr/local/bin/bb",
-                "/home/user/.local/bin/bb"
+                "/path/first/toy",
+                "/path/second/toy",
+                "/opt/homebrew/bin/toy",
+                "/usr/local/bin/toy",
+                "/home/user/.local/bin/toy"
             ]
             .map(PathBuf::from)
         );
-        assert_eq!(info.executable(), Path::new("/home/user/.local/bin/bb"));
+        assert_eq!(info.executable(), Path::new("/home/user/.local/bin/toy"));
     }
 
     #[test]
-    fn missing_or_old_bb_names_the_search_and_fix() {
+    fn missing_or_old_toy_names_the_search_and_fix() {
         for old in [false, true] {
             let error = select(
-                Kind::Bb,
+                TOY,
+                "toy",
                 [1, 12, 214],
-                names_in(&["bb"], &["/example/bin".into()]),
+                names_in(&["toy"], &["/example/bin".into()]),
                 |candidate| {
-                    Ok(old.then(|| SystemInterpreter::Bb {
+                    Ok(old.then(|| SystemInterpreter::External {
+                        token: "toy".into(),
                         executable: candidate.path.clone(),
                         version: [1, 12, 213],
                     }))
                 },
             )
             .unwrap_err();
-            assert!(error.contains("Babashka (bb) 1.12.214 or newer"), "{error}");
+            assert!(error.contains("Toy (toy) 1.12.214 or newer"), "{error}");
             assert!(error.contains("/example/bin"), "{error}");
             assert_eq!(error.contains("1.12.213"), old, "{error}");
+            assert!(error.contains("absolute"), "{error}");
             assert!(
-                error.contains("brew install borkdude/brew/babashka"),
+                error.contains("runtime_settings.toy.interpreter"),
                 "{error}"
             );
-            assert!(error.contains("runtime_settings.bb.interpreter"), "{error}");
         }
     }
 
     #[cfg(unix)]
-    fn bb_package(root: &Path) -> Package {
+    fn toy_package(root: &Path) -> Package {
         fs::create_dir(root).unwrap();
         fs::write(
             root.join("vis-runtime.json"),
             br#"{
-            "descriptor_version":1,"id":"bb","display_name":"Babashka","version":"1.0.0",
-            "language":"Clojure","protocol_version":1,"roles":["extension"],
-            "interpreter":{"token":"bb","min_version":"1.12.214"},
-            "commands":{"extension":["${bb}"],"package":["${bb}","${runtime_dir}/peer.clj"]}
+            "descriptor_version":1,"id":"toy","display_name":"Toy","version":"1.0.0",
+            "language":"Toy","protocol_version":1,"roles":["extension"],
+            "interpreter":{"token":"toy","min_version":"1.12.214","version_prefix":"toy v"},
+            "commands":{"extension":["${toy}"],"package":["${toy}","${runtime_dir}/peer.toy"]}
         }"#,
         )
         .unwrap();
@@ -917,18 +1025,43 @@ mod tests {
 
     #[test]
     #[cfg(unix)]
-    #[ignore = "Set VIS_TEST_SYSTEM_BB and VIS_GATEWAY_RESOURCES to use the native jail"]
-    fn launches_system_bb_in_the_package_jail() {
+    #[ignore = "Set VIS_GATEWAY_RESOURCES to use the native jail"]
+    fn launches_system_toy_in_the_package_jail() {
         use crate::host::runtime::ScratchDir;
         use vis_guest::jail::{Jail, Launcher, PackageTool};
         use vis_guest::native::{CommandPaths, PackageOperation};
-        let (_, directory) = crate::host::runtime::scratch::create("vis-test-bb-jail-").unwrap();
+        let (_, directory) = crate::host::runtime::scratch::create("vis-test-toy-jail-").unwrap();
         let scratch = ScratchDir(directory);
         let root = scratch.0.join("package");
-        let path = PathBuf::from(env::var_os("VIS_TEST_SYSTEM_BB").unwrap());
-        let raw = json!({"runtime_settings":{"bb":{"interpreter":path}}});
-        let package = bind(bb_package(&root), &raw).unwrap();
-        fs::write(root.join("peer.clj"), r#"(println "{\"ok\":true}")"#).unwrap();
+        let path = scratch.0.join("toy");
+        let source = scratch.0.join("toy.rs");
+        fs::write(
+            &source,
+            r#"
+fn main() {
+    let arg = std::env::args().nth(1).unwrap();
+    if arg == "--version" {
+        println!("toy v1.12.214");
+    } else {
+        assert_eq!(std::env::args().nth(2).as_deref(), Some("inspect"));
+        println!("{}", std::fs::read_to_string(arg).unwrap());
+    }
+}
+"#,
+        )
+        .unwrap();
+        assert!(
+            Command::new("rustc")
+                .arg(source)
+                .arg("-o")
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let raw = json!({"runtime_settings":{"toy":{"interpreter":path}}});
+        let package = bind(toy_package(&root), &raw).unwrap();
+        fs::write(root.join("peer.toy"), r#"{"ok":true}"#).unwrap();
         let resources = PathBuf::from(env::var_os("VIS_GATEWAY_RESOURCES").unwrap());
         let jail = Jail::load(&resources, &scratch.0).unwrap();
         let launcher = Launcher::new(
@@ -954,22 +1087,122 @@ mod tests {
 
     #[test]
     #[cfg(unix)]
-    fn bb_upgrade_changes_approval_identity_and_uses_the_real_jail_path() {
+    fn only_a_matching_shipped_descriptor_permits_external_search() {
+        let (_, directory) =
+            crate::host::runtime::scratch::create("vis-test-toy-shipped-").unwrap();
+        let scratch = crate::host::runtime::ScratchDir(directory);
+        let id_dir = scratch.0.join("runtimes/toy");
+        fs::create_dir_all(&id_dir).unwrap();
+        let package = toy_package(&id_dir.join("1.0.0"));
+        let mut descriptor = package.descriptor().clone();
+        let matches = |descriptor: &vis_guest::runtime::Descriptor| {
+            trusted_search(
+                &descriptor.id,
+                descriptor.interpreter.as_ref().unwrap(),
+                [scratch.0.as_path()],
+            )
+        };
+        let broken = scratch.0.join("runtimes/broken/1.0.0");
+        fs::create_dir_all(&broken).unwrap();
+        fs::write(broken.join("vis-runtime.json"), "{").unwrap();
+        assert!(matches(&descriptor).unwrap());
+        descriptor.id = "broken".into();
+        assert_eq!(
+            matches(&descriptor).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        descriptor.id = "toy".into();
+        let record = scratch.0.join("runtimes/.managed-broken.json");
+        for data in [
+            "{",
+            r#"{"selected":"1.0.0","releases":{"1.0.0":{"tree_sha256":"bad"}}}"#,
+        ] {
+            fs::write(&record, data).unwrap();
+            assert!(matches(&descriptor).unwrap());
+            descriptor.id = "broken".into();
+            assert!(matches(&descriptor).is_err());
+            descriptor.id = "toy".into();
+        }
+        descriptor.version = "0.9.0".into();
+        descriptor.interpreter.as_mut().unwrap().min_version = "1.0.0".into();
+        assert!(matches(&descriptor).unwrap());
+        descriptor.id = "other".into();
+        assert!(!matches(&descriptor).unwrap());
+        descriptor.id = "toy".into();
+        descriptor.interpreter.as_mut().unwrap().version_prefix = Some("other v".into());
+        assert!(matches(&descriptor).is_err());
+        descriptor.interpreter.as_mut().unwrap().token = "other".into();
+        assert!(matches(&descriptor).is_err());
+    }
+
+    #[test]
+    fn version_probe_keeps_the_literal_prefix_and_accepts_build_notes() {
+        let parse = |text| external_version(text, "toy", " toy v");
+        assert_eq!(parse(" toy v1.2.3 (build 42)").unwrap(), [1, 2, 3]);
+        assert_eq!(parse(" toy v1.2.3").unwrap(), [1, 2, 3]);
+        for invalid in [
+            "toy v1.2.3",
+            " toy v 1.2.3",
+            " toy v1.2",
+            " toy v1.2.3-rc1 (build 42)",
+            " toy v1.2.3.4",
+            " toy v1.2.3x",
+        ] {
+            assert!(parse(invalid).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn an_unbundled_token_cannot_borrow_a_machine_override() {
+        let spec = Interpreter {
+            token: "tool".into(),
+            min_version: "1.2.3".into(),
+            version_prefix: Some("tool v".into()),
+        };
+        let raw = json!({"runtime_settings":{"tool":{"interpreter":"relative"}}});
+        let err = resolve(&spec, &raw, "unrelated", false)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("runtime_settings.unrelated.interpreter"),
+            "{err}"
+        );
+        let err = resolve(&spec, &raw, "bundled", true)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("runtime_settings.tool.interpreter"), "{err}");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn toy_upgrade_changes_approval_identity_and_uses_the_real_jail_path() {
         use crate::host::runtime::ScratchDir;
         use std::os::unix::fs::{PermissionsExt as _, symlink};
-        let (_, directory) = crate::host::runtime::scratch::create("vis-test-bb-").unwrap();
+        let (_, directory) = crate::host::runtime::scratch::create("vis-test-toy-").unwrap();
         let scratch = ScratchDir(directory);
         let root = scratch.0.join("package");
-        let package = bb_package(&root);
-        let real = scratch.0.join("real bb");
-        let link = scratch.0.join("bb");
+        let package = toy_package(&root);
+        assert!(
+            bind(package.clone(), &json!({}))
+                .unwrap_err()
+                .to_string()
+                .contains("unbundled")
+        );
+        let real = scratch.0.join("real toy");
+        let link = scratch.0.join("toy");
         symlink(&real, &link).unwrap();
-        let raw = json!({"runtime_settings":{"bb":{"interpreter":link}}});
+        let raw = json!({"runtime_settings":{"toy":{"interpreter":link}}});
         for patch in [214, 215] {
-            fs::write(&real, format!("#!/bin/sh\n[ \"$1\" = --version ] || exit 1\nprintf 'babashka v1.12.{patch}\\n'\n")).unwrap();
+            fs::write(
+                &real,
+                format!(
+                    "#!/bin/sh\n[ \"$1\" = --version ] || exit 1\nprintf 'toy v1.12.{patch}\\n'\n"
+                ),
+            )
+            .unwrap();
             fs::set_permissions(&real, fs::Permissions::from_mode(0o700)).unwrap();
             let bound = bind(package.clone(), &raw).unwrap();
-            assert_eq!(approval_version(&bound), format!("1.0.0+bb-1.12.{patch}"));
+            assert_eq!(approval_version(&bound), format!("1.0.0+toy-1.12.{patch}"));
             assert_eq!(bound.interpreter_executable(), Some(real.as_path()));
             assert_eq!(bound.boot_paths(), [root.clone(), real.clone()]);
         }
@@ -990,10 +1223,11 @@ mod tests {
         let spec = Interpreter {
             token: SYSTEM.into(),
             min_version: "3.12".into(),
+            version_prefix: None,
         };
         let configured = json!({"runtime_settings":{(SYSTEM):{"interpreter":path}}});
-        let first = resolve(&spec, &configured).unwrap();
-        let second = resolve(&spec, &configured).unwrap();
+        let first = resolve(&spec, &configured, SYSTEM, true).unwrap();
+        let second = resolve(&spec, &configured, SYSTEM, true).unwrap();
         assert!(Arc::ptr_eq(&first, &second));
         let SystemInterpreter::Python(first) = first.as_ref() else {
             panic!("expected Python")

@@ -248,16 +248,19 @@ async fn inspect(home: &Path, root: &Path, config: Option<&Config>) -> io::Resul
 fn interpreter_message(package: &Package, id: &str) -> Option<Message> {
     let info = package.interpreter()?;
     let [major, minor, patch] = info.version();
-    let (name, suffix) = package.python().map_or(("Babashka", ""), |python| {
-        (
-            "Python",
-            if python.gil {
-                " (GIL on)"
-            } else {
-                " (GIL off)"
-            },
-        )
-    });
+    let (name, suffix) =
+        package
+            .python()
+            .map_or((package.descriptor().display_name.as_str(), ""), |python| {
+                (
+                    "Python",
+                    if python.gil {
+                        " (GIL on)"
+                    } else {
+                        " (GIL off)"
+                    },
+                )
+            });
     Some(Message::new(
         Level::Info,
         id,

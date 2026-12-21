@@ -1,7 +1,6 @@
 //! What one tool asks the Clojure library, without a host.
 //!
-//! Arguments in, one JSON-lines request out. The Python and Babashka
-//! implementations send the same requests, so the same fixtures test all three.
+//! Arguments in, one JSON-lines request out. All clients share these request fixtures.
 
 use serde_json::{Map, Value, json};
 use vis_extension::{Error, Result};

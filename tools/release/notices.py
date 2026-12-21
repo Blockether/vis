@@ -7,6 +7,8 @@ LIC-09's exact BOM. obligations lists additional reviewed component names,
 artifact and notice file bom-refs and the expected sha256 of each notice.
 Every file not covered by built-in rules or an obligation needs a reason
 in the exemptions map (file bom-ref to review rationale).
+Every runtime package needs a LICENSE. A workspace runtime ships the one from its
+source. Any other text than the shared license needs an obligation, not an exemption.
 The reviewer must identify bundled dependencies; lock entries alone do not
 prove inclusion. This check neither approves licenses nor authenticates reviews.
 """
@@ -20,6 +22,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 TEXT = "THIRD_PARTY_NOTICES.txt"
+SHARED_LICENSE = ROOT / "crates/gateway/vis-python-runtime/LICENSE"
 INFERENCE = ROOT / "crates/gateway/vis-inference-c"
 SOURCES = (
     INFERENCE / "NOTICE",
@@ -63,7 +66,18 @@ def stage(native):
     (native / TEXT).write_bytes(native_notices())
 
 
-def required(files, web):
+def runtime_sources(components):
+    """Map each staged runtime package to its source, whatever its name."""
+    sources = {}
+    for item in components:
+        ref = item["bom-ref"]
+        if ref.startswith("native:runtimes/"):
+            properties = {row["name"]: row["value"] for row in item["properties"]}
+            sources["/".join(ref.split("/", 3)[:3])] = properties["vis:source"]
+    return sources
+
+
+def required(files, web, runtimes):
     expected = {
         "native:LICENSE": distribution_license(),
         f"native:{TEXT}": native_notices(),
@@ -72,25 +86,26 @@ def required(files, web):
     for name in (TEXT, "justice-LICENSE.txt"):
         expected[f"web:{name}"] = (public / name).read_bytes()
     covered = {"native:manifest.json"}
+    shared = SHARED_LICENSE.read_bytes()
+    errors = []
+    for package, source in runtimes.items():
+        ref = f"{package}/LICENSE"
+        if source.startswith("crates/"):
+            expected[ref] = (ROOT / source / "LICENSE").read_bytes()
+        elif files.get(ref) == digest(shared):
+            covered.add(ref)
+        elif files.get(ref) in (None, digest(b"")):
+            errors.append(ref)
     for ref in files:
-        if ref.startswith(
-            (
-                "native:runtimes/python/",
-                "native:runtimes/babashka/",
-                "native:vis-jail/prebuilds/",
-            )
-        ):
-            prefix = ref.split("/", 3)[:3]
-            expected["/".join(prefix) + "/LICENSE"] = (
-                ROOT / "crates/gateway/vis-python-runtime/LICENSE"
-            ).read_bytes()
+        if ref.startswith("native:vis-jail/prebuilds/"):
+            expected["/".join(ref.split("/", 3)[:3]) + "/LICENSE"] = shared
         if ref.startswith("native:vis-docs/assets/fonts/") and ref.endswith(".woff2"):
             covered.add(ref)
             name = f"LICENSE-{Path(ref).stem}.txt"
             expected[f"native:vis-docs/assets/fonts/{name}"] = (
                 ROOT / "resources/vis-docs/assets/fonts" / name
             ).read_bytes()
-    errors = [
+    errors += [
         ref
         for ref, data in expected.items()
         if not data.strip() or files.get(ref) != digest(data)
@@ -109,12 +124,15 @@ def audit(native, web, bom, review):
     inventory = runpy.run_path(str(Path(__file__).with_name("sbom.py")))["inventory"]
     if inventory(ROOT, native, web) != bom:
         raise ValueError("Stale inventory")
+    components = json.loads(bom)["components"]
     files = {
         item["bom-ref"]: item["hashes"][0]["content"]
-        for item in json.loads(bom)["components"]
+        for item in components
         if item["bom-ref"].startswith(("native:", "web:"))
     }
-    covered = required(files, web)
+    runtimes = runtime_sources(components)
+    covered = required(files, web, runtimes)
+    unpinned = {f"{package}/LICENSE" for package in runtimes} - covered
     if review["inventory"] != digest(bom):
         raise ValueError("Stale notice review")
     rows = review["obligations"]
@@ -136,6 +154,9 @@ def audit(native, web, bom, review):
                 f"Invalid obligation: {row['component']} ({artifact} -> {notice})"
             )
         covered.update((artifact, notice))
+        unpinned.discard(notice)
+    if unpinned:
+        raise ValueError("Unreviewed runtime licenses: " + ", ".join(sorted(unpinned)))
     exemptions = review.get("exemptions", {})
     if not isinstance(exemptions, dict):
         raise ValueError("Invalid review exemptions")

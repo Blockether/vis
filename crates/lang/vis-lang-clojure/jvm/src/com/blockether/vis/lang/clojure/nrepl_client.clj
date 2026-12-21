@@ -666,7 +666,7 @@
           (if i (subs em (+ (long i) 2)) em)))))
 
 (defn- render-context
-  "babashka-style source Context: a ±2-line window of `code` around `line`, each
+  "source Context: a ±2-line window of `code` around `line`, each
    row numbered, with a `^--- <message>` caret under the failing position
    (`column` when known, else the line's first non-blank char). nil when `line`
    is outside `code`."
@@ -711,7 +711,7 @@
         (str/join "\n" rows)))))
 
 (defn- error-context
-  "babashka-style `context` string for an eval error: the failing source line(s)
+  "`context` string for an eval error: the failing source line(s)
    from `code` with a caret at the reported position. nil when no in-code
    location is recoverable, so the base result is untouched."
   [combined code]

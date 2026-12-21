@@ -279,13 +279,9 @@ extension workers), `extension_workers` (each extension counts once, also in a s
 
 ### Runtime interpreters
 
-For the runtimes below, install the interpreter on the gateway machine. Make sure the service
-account can find and run it.
-
-| Runtime | Interpreter | Session support |
-| --- | --- | --- |
-| Python | System interpreter, 3.12 or later | macOS, Linux, and Windows |
-| Babashka | `bb` 1.12.214 or later | macOS, Linux, and Windows (x64 `bb.exe` on Arm) |
+Install Python 3.12 or later on the gateway machine for Python sessions on macOS,
+Linux and Windows. For other runtimes, check the package manual for supported
+platforms and interpreter versions. The service account must be able to run the interpreter.
 
 If the default interpreter is unavailable, Vis can use the bundled MicroPython runtime for
 new sessions without extensions. This experimental runtime supports only a subset of the

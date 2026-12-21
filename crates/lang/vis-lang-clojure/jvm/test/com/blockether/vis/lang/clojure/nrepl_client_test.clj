@@ -345,7 +345,7 @@
 
 (defdescribe
   error-context-test
-  (it "renders a babashka-style source Context with a caret at the failing form"
+  (it "renders a source Context with a caret at the failing form"
       (with-server (fn [port]
                      (let [r
                            (nc/eval! {:port port

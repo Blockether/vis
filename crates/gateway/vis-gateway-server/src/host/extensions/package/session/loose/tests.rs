@@ -771,6 +771,21 @@ async fn prove_metadata() {
         "/../../../tests/sdk/extension-services.json"
     )))
     .unwrap();
+    let (external, probes) = runtimes
+        .iter()
+        .find_map(|runtime| {
+            let data = fs::read(runtime.root().join("vis-tests.json")).ok()?;
+            let probes: Value = serde_json::from_slice(&data).unwrap();
+            probes.get("services")?;
+            Some((runtime.descriptor().id.clone(), probes))
+        })
+        .expect("staged runtime with SDK service probes");
+    let proof = &probes["services"];
+    let file = proof["file"].as_str().unwrap();
+    assert_eq!(
+        Path::new(file).file_name().and_then(|v| v.to_str()),
+        Some(file)
+    );
     for (service, file, entry, code, result, want) in [
         (
             "log",
@@ -792,24 +807,9 @@ async def proof() -> str:
         ),
         (
             "temp-dir",
-            "proof.clj",
-            "proof.clj#proof",
-            r#"(ns proof (:require [vis :as vis]))
-(vis/defasync proof []
-  (vis/notify! "Worker notice" {:level "success" :notice-id "metadata-test"})
-  (let [caller (vis/caller)
-        models (vis/list-models! {:provider "one" :is_available true})
-        dir (vis/temp-dir)
-        file (str dir "/proof.txt")
-        host-path (vis/host-env "PATH")]
-    (assert (and (string? host-path) (not (empty? host-path))))
-    (assert (try (vis/host-env "HOME") false (catch Exception _ true)))
-    (assert (= dir (vis/temp-dir)))
-    (spit file "write proof")
-    (assert (= "write proof" (slurp file)))
-    [(select-keys caller [:session-id :turn :is-child]) (count models)
-     (str (first (map :id models))) dir]))
-"#,
+            proof["file"].as_str().unwrap(),
+            proof["entry"].as_str().unwrap(),
+            proof["code"].as_str().unwrap(),
             "array",
             json!([{"session_id":"metadata-proof", "turn":1, "is_child":false}, 1, "wanted"]),
         ),
@@ -826,6 +826,7 @@ async def proof() -> str:
                     .then_some(id)
             })
             .unwrap();
+        let id = if id == "external" { &external } else { id };
         let idx = runtimes
             .iter()
             .position(|runtime| runtime.descriptor().id == *id)

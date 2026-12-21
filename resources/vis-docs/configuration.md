@@ -587,7 +587,7 @@ path even with `search: false`. Use that path to search the root explicitly. Roo
 in `ctx["access"]["filesystem"]` share stable IDs. The project ID is `project`.
 The optional `root_alias` below leaves the ID `reference` unchanged.
 
-To choose an interpreter, set [Python](#python-interpreter) or [Babashka](#babashka-interpreter)
+To choose an interpreter, set [Python](#python-interpreter) or an [external interpreter](#external-interpreters)
 under the top-level `runtime_settings` in `~/.vis/config.yml`. The gateway does not select
 an interpreter from `filesystem.roots[].runtime_settings`.
 
@@ -672,24 +672,25 @@ If no interpreter is available, new sessions without extensions can use the
 [bundled runtime](gateway-service.md#runtime-interpreters). Set `runtime_settings.python.fallback`
 to `false` in `~/.vis/config.yml` to disable this fallback.
 
-## Babashka interpreter
+## External interpreters
 
-A Babashka runtime that does not bundle `bb` needs it on the gateway machine. On macOS, install
-it with `brew install borkdude/brew/babashka`. On Windows, use `scoop install babashka` or
-`winget install Babashka.Babashka`. On Linux, see [Babashka](https://babashka.org).
-To choose a specific executable, set its absolute path in `~/.vis/config.yml`:
+The runtime manual lists the executable and the minimum version.
+For a shipped runtime, Vis searches `PATH` unless you set an absolute path
+under its interpreter token in `~/.vis/config.yml`. This also works for an older
+package with the same runtime ID, interpreter token and version prefix.
+
+For a runtime you add yourself, set an absolute path under its runtime ID.
+The ID must not conflict with a shipped interpreter token. For example, a
+runtime with ID `toy` uses
 
 ```yaml
 runtime_settings:
-  bb:
-    interpreter: /opt/homebrew/bin/bb
+  toy:
+    interpreter: /opt/toy/bin/toy
 ```
 
-This setting is machine-only. Without it, Vis tries `PATH` first. On macOS and Linux it then
-tries `/opt/homebrew/bin`, `/usr/local/bin` and `~/.local/bin`. On Windows it checks the Scoop and
-WinGet install locations. Vis skips versions older than the runtime package requires. Run
-`vis-agent doctor` with the Babashka runtime selected to see the version and path. Replacing
-`bb` with a different version requires a new approval for extensions that use it.
+Only machine settings can select the executable. Run `vis-agent doctor` to check
+the selected path and version. A version change requires new extension approval.
 
 ## Python TLS validation
 

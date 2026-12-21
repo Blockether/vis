@@ -9,20 +9,20 @@ pub(super) mod live;
 
 pub(super) const PEER_PROTOCOL: u8 = 2;
 
-fn unqualified_interpreter(descriptor: &Descriptor) -> bool {
-    // This Windows build of the system interpreter is x64 only.
-    cfg!(all(windows, not(target_arch = "x86_64")))
-        && descriptor
-            .interpreter
-            .as_ref()
-            .is_some_and(|spec| spec.token == super::interpreter::BB_TOKEN)
-}
-
 pub(super) fn available(descriptor: &Descriptor) -> bool {
     cfg!(any(target_os = "macos", target_os = "linux", windows))
         && descriptor.descriptor_version == 3
         && descriptor.protocol_for(Role::Session) == Some(PEER_PROTOCOL)
-        && !unqualified_interpreter(descriptor)
+        && vis_guest::native::Target::host().is_some_and(|target| {
+            !descriptor
+                .platforms
+                .as_ref()
+                .and_then(|platforms| platforms.get(target.tag()))
+                .and_then(|platform| platform.unavailable.as_ref())
+                .is_some_and(|ops| {
+                    ops.contains(&vis_guest::runtime::package::PackageOperation::Session)
+                })
+        })
 }
 
 pub(super) fn review(package: &Package, store: &Path) -> io::Result<()> {

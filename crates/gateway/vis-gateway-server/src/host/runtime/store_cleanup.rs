@@ -128,7 +128,10 @@ fn bundled(bundle: &Path) -> io::Result<Vec<Package>> {
     if selection == "none" {
         return Ok(Vec::new());
     }
-    let mut bundled = discover_installed_where(bundle, wire_available)?;
+    let mut bundled = discover_installed_where(bundle, wire_available, |id, error| {
+        glog!("Invalid bundled runtime {id}: {error}");
+        Ok(())
+    })?;
     bundled
         .retain(|p| selection == "all" || selection.split(',').any(|id| id == p.descriptor().id));
     Ok(bundled)
@@ -136,7 +139,12 @@ fn bundled(bundle: &Path) -> io::Result<Vec<Package>> {
 
 pub(crate) fn selected_packages(home: &Path, bundle: Option<&Path>) -> io::Result<Vec<Package>> {
     let store = home.join("runtimes");
-    let mut installed = discover_installed_where(home, wire_available)?;
+    let mut blocked = std::collections::BTreeSet::new();
+    let mut installed = discover_installed_where(home, wire_available, |id, error| {
+        glog!("Invalid installed runtime {id}: {error}");
+        blocked.insert(id.to_owned());
+        Ok(())
+    })?;
     let Some(target) = Target::host() else {
         return Ok(installed);
     };
@@ -151,7 +159,7 @@ pub(crate) fn selected_packages(home: &Path, bundle: Option<&Path>) -> io::Resul
         });
         for p in packages {
             let d = p.descriptor();
-            if super::managed::overrides(&store, &d.id) {
+            if blocked.contains(&d.id) || super::managed::overrides(&store, &d.id) {
                 continue;
             }
             let Ok(selected) = Package::resolve_at(home, &d.id, &d.version, target) else {
@@ -351,6 +359,29 @@ mod tests {
         fs::write(home.0.join("runtimes/.managed-toy.json"), "{}").unwrap();
         selected(&home.0, &bundle, false).unwrap();
         assert_eq!(toy(), b"own");
+    }
+
+    #[test]
+    fn invalid_newest_descriptor_isolates_its_id_even_with_an_older_bundle() {
+        let home = Home::new();
+        let bundle = home.select("chosen", "");
+        write_package(&bundle, "1.0.0", 1);
+        write_package(&home.0, "1.0.0", 1);
+        let broken = write_package(&home.0, "2.0.0", 1);
+        let manifest = broken.root().join("vis-runtime.json");
+        let mut descriptor: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+        let sibling = home.0.join("runtimes/other/2.0.0");
+        fs::create_dir_all(sibling.join("bin")).unwrap();
+        fs::write(sibling.join("bin/toy"), b"").unwrap();
+        descriptor["id"] = json!("other");
+        fs::write(sibling.join("vis-runtime.json"), descriptor.to_string()).unwrap();
+        descriptor["id"] = json!("toy");
+        descriptor["interpreter"] = json!({"token":"toy","min_version":"1.0.0"});
+        fs::write(manifest, descriptor.to_string()).unwrap();
+        let packages = selected_packages(&home.0, Some(&bundle)).unwrap();
+        assert_eq!(packages.len(), 1);
+        assert_eq!(packages[0].descriptor().id, "other");
+        assert!(Package::resolve_at(&home.0, "toy", "2.0.0", Target::host().unwrap()).is_err());
     }
 
     #[test]

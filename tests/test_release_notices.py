@@ -1,6 +1,7 @@
 """Exercise the offline notice check against re-inventoried distributions."""
 
 import hashlib
+import json
 import runpy
 import shutil
 import tempfile
@@ -22,8 +23,16 @@ class Notices(unittest.TestCase):
         self.web.mkdir()
         api = runpy.run_path(str(TOOLS / "notices.py"))
         self.audit = api["audit"]
-        self.inventory = runpy.run_path(str(TOOLS / "sbom.py"))["inventory"]
-        self.pack = runpy.run_path(str(TOOLS / "release"))["write_manifest"]
+        sbom = runpy.run_path(str(TOOLS / "sbom.py"))
+        self.inventory = sbom["inventory"]
+        release = runpy.run_path(str(TOOLS / "release"))
+        self.pack = release["write_manifest"]
+        self.runtimes = []
+        pins = sbom["runtime_pins"](ROOT / "contract/engine/runtimes.lock")
+        self.external = next(iter(pins.items()))
+        source = next(release["workspace_runtimes"]())
+        self.workspace = (source.relative_to(ROOT).as_posix(), "b" * 64)
+        self.shared = (ROOT / "crates/gateway/vis-python-runtime/LICENSE").read_bytes()
         api["stage"](self.native)
         (self.native / "vis-agent-native").write_bytes(b"agent")
         (self.web / "index.html").write_bytes(b"html")
@@ -54,8 +63,32 @@ class Notices(unittest.TestCase):
 
     def bom(self):
         (self.native / "manifest.json").unlink(missing_ok=True)
-        self.pack(self.native, "aarch64-apple-darwin", "vis", "1.0.0", "a" * 40, [], [])
+        self.pack(
+            self.native,
+            "aarch64-apple-darwin",
+            "vis",
+            "1.0.0",
+            "a" * 40,
+            self.runtimes,
+            [],
+        )
         return self.inventory(ROOT, self.native, self.web)
+
+    def add_runtime(self, name, origin, text):
+        """Stage a runtime with reviewed files, but no decision on its license."""
+        package = f"runtimes/{name}/1"
+        root = self.native / package
+        root.mkdir(parents=True)
+        descriptor = json.dumps({"id": name, "version": "1"})
+        for file, data in (("vis-runtime.json", descriptor), ("peer", "peer")):
+            (root / file).write_text(data)
+            self.policy["exemptions"][f"native:{package}/{file}"] = "Toy fixture"
+        (root / "LICENSE").write_bytes(text)
+        source, revision = origin
+        self.runtimes.append(
+            {"id": name, "version": "1", "repository": source, "revision": revision}
+        )
+        return root / "LICENSE", f"native:{package}/LICENSE"
 
     def check(self, refresh=True):
         bom = self.bom()
@@ -105,21 +138,66 @@ class Notices(unittest.TestCase):
         self.policy["exemptions"]["web:bundle.js"] = "First-party fixture"
         self.check()
 
-    def test_embedded_package_needs_its_own_license(self):
+    def test_embedded_jail_needs_its_own_license(self):
         required = runpy.run_path(str(TOOLS / "notices.py"))["required"]
         files = {
             f"{name}:{path.name}": hashlib.sha256(path.read_bytes()).hexdigest()
             for name, folder in (("native", self.native), ("web", self.web))
             for path in folder.iterdir()
         }
-        for prefix in (
-            "vis-jail/prebuilds/linux-x64",
-            "runtimes/python/1",
-            "runtimes/babashka/1",
-        ):
-            broken = {**files, f"native:{prefix}/bin": "0" * 64}
-            with self.assertRaisesRegex(ValueError, f"{prefix}/LICENSE"):
-                required(broken, self.web)
+        prefix = "vis-jail/prebuilds/linux-x64"
+        files[f"native:{prefix}/bin"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, f"{prefix}/LICENSE"):
+            required(files, self.web, {})
+
+    def test_any_runtime_needs_its_own_license(self):
+        for name, origin in (("toy", self.external), ("other-toy", self.workspace)):
+            with self.subTest(name=name):
+                path, ref = self.add_runtime(name, origin, self.shared)
+                self.check()
+                path.write_bytes(b"")
+                with self.assertRaisesRegex(ValueError, f"notices: {ref}"):
+                    self.check()
+                path.unlink()
+                with self.assertRaisesRegex(ValueError, f"notices: {ref}"):
+                    self.check()
+                path.write_bytes(self.shared)
+
+    def test_workspace_runtime_license_must_match_its_source(self):
+        path, ref = self.add_runtime("toy", self.workspace, b"changed")
+        self.policy["obligations"].append(
+            {
+                "component": "toy",
+                "artifact": ref,
+                "notice": ref,
+                "sha256": hashlib.sha256(b"changed").hexdigest(),
+            }
+        )
+        with self.assertRaisesRegex(ValueError, f"notices: {ref}"):
+            self.check()
+
+    def test_other_runtime_license_needs_a_pinned_obligation(self):
+        path, ref = self.add_runtime("toy", self.external, b"Toy license")
+        with self.assertRaisesRegex(ValueError, f"runtime licenses: {ref}"):
+            self.check()
+        self.policy["exemptions"][ref] = "An exemption does not pin the text"
+        with self.assertRaisesRegex(ValueError, f"runtime licenses: {ref}"):
+            self.check()
+        del self.policy["exemptions"][ref]
+        row = {
+            "component": "toy",
+            "artifact": ref,
+            "notice": self.add_runtime("other-toy", self.external, self.shared)[1],
+            "sha256": hashlib.sha256(self.shared).hexdigest(),
+        }
+        self.policy["obligations"].append(row)
+        with self.assertRaisesRegex(ValueError, f"runtime licenses: {ref}"):
+            self.check()
+        row.update(notice=ref, sha256=hashlib.sha256(b"Toy license").hexdigest())
+        self.check()
+        path.write_bytes(b"Changed license")
+        with self.assertRaisesRegex(ValueError, "Invalid obligation"):
+            self.check()
 
     def test_manual_font_requires_its_own_license(self):
         fonts = self.native / "vis-docs/assets/fonts"

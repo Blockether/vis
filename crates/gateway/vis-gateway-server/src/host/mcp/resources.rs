@@ -295,7 +295,8 @@ mod tests {
         assert!(locate(&registry, &owners, "mcp:other:u://x").await.is_err());
 
         let bound =
-            super::super::bindings::tool_bindings(&registry, &owners, &Default::default()).await;
+            super::super::bindings::tool_bindings(&registry, &owners, Default::default(), None)
+                .await;
         let ids: Vec<_> = bound.iter().map(|tool| tool.id.as_str()).collect();
         assert_eq!(ids, ["docs.search", "docs.prompts.review"]);
         let prompt = &bound[1];

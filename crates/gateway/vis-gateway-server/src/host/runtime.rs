@@ -697,7 +697,7 @@ impl Installed {
         }
         scope
             .extensions
-            .add_project_guide(&prompt.tool_name, &mut input.extensions);
+            .add_project_guide(prompt.presentation.project.as_ref(), &mut input.extensions);
         base.guides.add(&mut input, &prompt, &standing, false);
         prompt_inspector::apply_standing(&mut input, &standing, &prompt);
         if lazy.live_turn {
@@ -851,6 +851,15 @@ fn package_tool(
                     guides[Guide::Mcp as usize] = value.mcp.clone();
                 }
                 prompt::Presentation {
+                    project: value
+                        .guides
+                        .as_ref()
+                        .and_then(|g| g.project.as_ref())
+                        .map(|g| prompt::ProjectGuide {
+                            separator: g.separator.clone(),
+                            example: g.example.clone(),
+                            usage: g.usage.clone(),
+                        }),
                     context_intro: value.context_intro.clone(),
                     fold_call: value.fold_call.clone(),
                     guides,
@@ -2094,9 +2103,24 @@ impl LazyWorker {
             bindings.mcp_sampling.clone_from(&self.sampling);
             bindings.installed = Some(scope.extensions.clone());
             if configured {
-                let taken = bound_roots(&bindings);
-                bindings.mcp_tools =
-                    super::mcp::bindings::tool_bindings(&gw.services().mcp, &owners, &taken).await;
+                let descriptor = self.package.descriptor();
+                let language = if descriptor.language == interpreter::LANGUAGE.language
+                    && descriptor
+                        .session
+                        .as_ref()
+                        .is_some_and(|s| s.keywords.is_none() && s.reserved_names.is_none())
+                {
+                    &*interpreter::LANGUAGE
+                } else {
+                    descriptor
+                };
+                bindings.mcp_tools = super::mcp::bindings::tool_bindings(
+                    &gw.services().mcp,
+                    &owners,
+                    bound_roots(&bindings),
+                    language.session.as_ref(),
+                )
+                .await;
                 bindings.mcp = Some(owners);
             }
         } else {

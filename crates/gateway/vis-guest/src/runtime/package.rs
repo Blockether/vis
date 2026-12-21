@@ -111,6 +111,8 @@ impl Descriptor {
 pub struct Interpreter {
     pub token: String,
     pub min_version: String,
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
+    pub version_prefix: Option<String>,
 }
 
 impl Interpreter {
@@ -123,10 +125,20 @@ impl Interpreter {
         };
         let major = part(parts.next()?)?;
         let minor = part(parts.next()?)?;
-        let patch = match (self.token.as_str(), parts.next()) {
-            ("python", None) => 0,
-            ("bb", Some(patch)) => part(patch)?,
-            _ => return None,
+        let patch = if self.token == "python" {
+            if self.version_prefix.is_some() {
+                return None;
+            }
+            0
+        } else {
+            let prefix = self.version_prefix.as_deref()?;
+            if !valid_id(&self.token)
+                || !(1..=128).contains(&prefix.len())
+                || !prefix.bytes().all(|b| (b' '..=b'~').contains(&b))
+            {
+                return None;
+            }
+            part(parts.next()?)?
         };
         parts.next().is_none().then_some([major, minor, patch])
     }
@@ -459,6 +471,10 @@ pub struct Session {
     #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub required_features: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
+    pub reserved_names: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
+    pub keywords: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub presentation: Option<Presentation>,
 }
 
@@ -475,7 +491,17 @@ pub struct Presentation {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+pub struct ProjectGuide {
+    pub separator: String,
+    pub example: String,
+    pub usage: String,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Guides {
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
+    pub project: Option<ProjectGuide>,
     #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub council_lead: Option<String>,
     #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]

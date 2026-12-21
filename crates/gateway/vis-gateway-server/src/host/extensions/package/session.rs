@@ -2083,7 +2083,7 @@ impl Extensions {
 
     pub(in crate::host) fn add_project_guide(
         &self,
-        runtime: &str,
+        runtime: Option<&vis_engine::prompt::ProjectGuide>,
         prompts: &mut [vis_engine::prompt::Extension],
     ) {
         let Some(row) = prompts
@@ -2301,18 +2301,15 @@ impl Extensions {
         })
     }
 
-    pub(in crate::host) fn project_language(&self, name: &str) -> Option<&'static str> {
+    pub(in crate::host) fn project_language(&self, name: &str) -> Option<&str> {
         let worker = self.workers.get(self.export(name)?.worker)?;
         if worker.discovered {
             return None;
         }
-        match worker.owner.as_str() {
-            "vis-lang-clojure" => Some("clojure"),
-            "vis-lang-javascript" => Some("javascript"),
-            "vis-lang-python" => Some("python"),
-            "vis-lang-rust" => Some("rust"),
-            _ => None,
-        }
+        worker
+            .owner
+            .strip_prefix("vis-lang-")
+            .filter(|lang| !lang.is_empty())
     }
 
     pub(in crate::host) fn contains(&self, name: &str) -> bool {
@@ -2442,13 +2439,12 @@ fn argument_label(p: &Value) -> Option<String> {
     Some(label)
 }
 
-fn project_guide(
-    runtime: &str,
-    tools: impl Iterator<Item = (&'static str, ToolBinding)>,
+fn project_guide<'a>(
+    runtime: Option<&vis_engine::prompt::ProjectGuide>,
+    tools: impl Iterator<Item = (&'a str, ToolBinding)>,
 ) -> String {
     use std::fmt::Write as _;
-    let bb = runtime == "bb";
-    let sep = if bb { "/" } else { "." };
+    let sep = runtime.map_or(".", |g| g.separator.as_str());
     let mut languages = BTreeMap::new();
     let mut methods = BTreeSet::new();
     let mut signatures = BTreeMap::<_, BTreeSet<_>>::new();
@@ -2469,10 +2465,7 @@ fn project_guide(
         let name = format!("{alias}{sep}{method}");
         if !params.iter().any(|p| p == "cwd") {
             exceptions.push(name.clone());
-        } else if method == "repl_status"
-            && params.len() == 1
-            && (alias == "py" || example.is_none())
-        {
+        } else if method == "repl_status" && params.len() == 1 && example.is_none() {
             example = Some(name);
         }
         signatures
@@ -2489,16 +2482,11 @@ fn project_guide(
         let _ = write!(text, " {name}={language}");
     }
     text.push_str(". * all.\n");
-    if bb {
+    if let Some(g) = runtime {
         if let Some(name) = example {
-            let _ = write!(text, "@({name} {{:cwd \".\"}}) ");
+            let _ = write!(text, "{} ", g.example.replace("{name}", &name));
         }
-        text.push_str("Optional keyword map. Eager. @handle or (gather a b) returns ordered results. (get result \"state\").");
-    } else {
-        if let Some(name) = example {
-            let _ = write!(text, "print(await {name}(cwd=\".\")) ");
-        }
-        text.push_str("Named arguments. await or await gather(a,b) in order.");
+        text.push_str(&g.usage);
     }
     text.push_str("\nOptional text. ! required, + text/list, [] list, ~ bool=false, # int. Timeouts numeric seconds except _ms.");
     let shared = exceptions.len() * 2 < count;
@@ -2706,7 +2694,7 @@ mod tests {
             .unwrap()
             .reverse();
         let text = project_guide(
-            "py3",
+            None,
             [
                 ("python", row),
                 ("clojure", other),
@@ -2717,7 +2705,7 @@ mod tests {
         assert!(text.contains("clj,py.check dry~ paths+"));
         assert!(!text.contains("*.check"));
         assert!(!text.contains("repl_status"));
-        assert!(project_guide("bb", std::iter::empty()).is_empty());
+        assert!(project_guide(None, std::iter::empty()).is_empty());
     }
 
     #[test]
@@ -2735,18 +2723,21 @@ mod tests {
                 .into_iter(),
             )
         };
-        let py = guide("py3");
-        assert!(py.contains("*.repl_status cwd"));
-        assert!(py.contains("py.run_tests path! extra"));
-        assert!(py.contains("rs.workspace"));
-        assert!(py.contains("print(await py.repl_status"));
-        let bb = guide("bb");
-        assert!(bb.contains("*/repl_status cwd"));
-        assert!(bb.contains("py/run_tests path! extra"));
-        assert!(bb.contains("rs/workspace"));
-        assert!(bb.contains("@(py/repl_status"));
-        assert!(bb.contains("(gather a b)"));
-        assert!(!bb.contains("await"));
+        let unknown = guide(None);
+        assert!(!unknown.contains("await"));
+        assert!(unknown.contains("py.run_tests path! extra"));
+        let syntax = vis_engine::prompt::ProjectGuide {
+            separator: "::".into(),
+            example: "run {name} here".into(),
+            usage: "Run a task.".into(),
+        };
+        let toy = guide(Some(&syntax));
+        assert!(toy.contains("*::repl_status cwd"));
+        assert!(toy.contains("py::run_tests path! extra"));
+        assert!(toy.contains("rs::workspace"));
+        assert!(toy.contains("run py::repl_status here"));
+        assert!(toy.contains("Run a task."));
+        assert!(!toy.contains("await"));
     }
 
     #[test]

@@ -22,8 +22,7 @@ use vis_guest::{
 struct Identity {
     runtime: String,
     release: String,
-    python_abi: Option<String>,
-    bb_version: Option<String>,
+    interpreter_identity: String,
     file: PathBuf,
     source: String,
 }
@@ -320,15 +319,13 @@ pub(super) async fn pick(
     };
     let mut selected = BTreeMap::new();
     let epoch = CACHE.with_borrow(|cache| cache.epoch);
-    let python_abi = interpreter::abi(runtime);
-    let bb_version = interpreter::bb_version(runtime);
+    let interpreter_identity = interpreter::approval_version(runtime);
     let mut rows = Vec::new();
     for source in sources {
         let key = Identity {
             runtime: runtime.descriptor().id.clone(),
             release: release.clone(),
-            python_abi: python_abi.clone(),
-            bb_version: bb_version.clone(),
+            interpreter_identity: interpreter_identity.clone(),
             source: sha256_hex(&source.bytes),
             file: source.path.clone(),
         };
