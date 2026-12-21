@@ -88,10 +88,12 @@ it('shows all prerequisites on hover or click without toggling the reply', async
   const reply = screen.getByRole('button', { name: /^A4/ });
   expect(deps).toHaveTextContent('← A1 +2');
   fireEvent.pointerEnter(deps, { pointerType: 'mouse', buttons: 0 });
-  expect(await screen.findByRole('tooltip')).toHaveTextContent('A3 Test');
+  const peek = await screen.findByRole('tooltip');
+  expect(peek).toHaveTextContent('A3 Test');
   fireEvent.pointerLeave(deps, { pointerType: 'mouse' });
   fireEvent.click(deps);
   const panel = screen.getByRole('dialog', { name: 'Dependencies for A4' });
+  expect(panel).toBe(peek);
   expect(panel).toHaveTextContent('A1 Read');
   expect(panel).toHaveTextContent('A2 Write');
   expect(panel).toHaveTextContent('A3 Test');

@@ -2,7 +2,7 @@ import { TimeLabel } from './ui/time-label';
 import { JustifiedProse } from './JustifiedProse';
 import { IconText } from './ui/icon-text';
 import { TeamArrows, TeamView } from './team-view';
-import { ArrowUpRight, Clock, Hourglass, LoaderCircle, Lock, Users, X } from 'lucide-react';
+import { ArrowUpRight, Clock, Hourglass, LoaderCircle, Lock, Users } from 'lucide-react';
 import { type ComponentType, type CSSProperties, type ReactNode, useContext, useEffect, useRef, useId, useState } from 'react';
 import type { Subagent, TeamClock } from '../lib/types';
 import { councilMarkdown } from '../lib/council-markdown';
@@ -527,48 +527,87 @@ function TeamProse({ text, className }: { text: string; className: string }) {
 
 function AgentDependencies({ agent, label, rows }: { agent: Subagent; label: string; rows: TableProps['rows'] }) {
   const [at, setAt] = useState<MenuPosition | null>(null);
+  const [pinned, setPinned] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const timer = useRef<number | undefined>(undefined);
+  const cancel = () => window.clearTimeout(timer.current);
+  useEffect(() => cancel, []);
+  useEffect(() => {
+    if (pinned) {
+      panel.current?.focus({ preventScroll: true });
+      return;
+    }
+    if (!at) return;
+    const dismiss = () => setAt(null);
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') dismiss();
+    };
+    document.addEventListener('keydown', escape);
+    document.addEventListener('scroll', dismiss, true);
+    window.addEventListener('blur', dismiss);
+    return () => {
+      document.removeEventListener('keydown', escape);
+      document.removeEventListener('scroll', dismiss, true);
+      window.removeEventListener('blur', dismiss);
+    };
+  }, [at, pinned]);
   const ids = agent.after ?? [];
   if (!ids.length) return null;
   const name = `Dependencies for ${label}`;
-  const summary = ids.length > 1 && (ids.length > 2 || ids.join(' ').length > 7) ? `${ids[0]} +${ids.length - 1}` : ids.join(' ');
-  const details = ids.map(id => {
+  const compact = ids.length > 1 && (ids.length > 2 || ids.join(' ').length > 7);
+  const dependencies = ids.map(id => {
     const row = rows.find(row => row.parent_id === agent.parent_id && row.id === id);
-    const status = row && agentStatus(row);
-    return (
-      <span key={id} className="flex items-baseline gap-(--layout-sm)">
-        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-          {id.toUpperCase()} {row && (row.title?.trim() || row.task)}
-        </span>
-        {status && <span className={status.ink}>{status.text}</span>}
-      </span>
-    );
+    return { id: id.toUpperCase(), title: row?.title?.trim() || row?.task, status: row && agentStatus(row) };
   });
+  const show = () => {
+    const box = trigger.current?.getBoundingClientRect();
+    if (box) setAt(menuPosition({ top: box.top, bottom: box.bottom, right: (box.left + box.right + MENU_WIDTH) / 2 }, MENU_WIDTH));
+  };
+  const leave = () => {
+    cancel();
+    if (!pinned) timer.current = window.setTimeout(() => setAt(null), 150);
+  };
   const close = () => {
+    cancel();
     setAt(null);
-    trigger.current?.focus({ preventScroll: true });
+    if (pinned) trigger.current?.focus({ preventScroll: true });
+    setPinned(false);
   };
   return (
     <Popover open={!!at} onOpenChange={close}>
-      <Tooltip content={at ? null : details} className="min-w-0">
-        <Button ref={trigger} variant="plain" nativeClick type="button" aria-label={name}
-          aria-expanded={!!at} aria-haspopup="dialog"
-          className="block w-full truncate text-left text-dialog-hint hover:text-accent-ink focus-visible:underline"
-          onClick={event => setAt(menuPosition(event.currentTarget.getBoundingClientRect(), MENU_WIDTH))}>
-          ← {summary.toUpperCase()}
-        </Button>
-      </Tooltip>
-      <PopoverContent size="menu" label={name} at={at} className="p-(--layout-md) type-navigation-copy text-white"
+      <Button ref={trigger} variant="plain" nativeClick type="button" aria-label={name}
+        aria-expanded={!!at} aria-haspopup="dialog"
+        className="block w-full truncate text-left text-dialog-hint hover:underline aria-expanded:underline focus-visible:underline"
+        onPointerEnter={event => {
+          cancel();
+          if (!at && event.pointerType === 'mouse' && !event.buttons) timer.current = window.setTimeout(show, 180);
+        }}
+        onPointerLeave={leave}
+        onClick={() => {
+          cancel();
+          if (!at) show();
+          setPinned(true);
+        }}>
+        ← {dependencies.slice(0, compact ? 1 : 2).map(({ id, status }, index) => (
+          <span key={id} className={status?.ink}>{index > 0 && ' '}{id}</span>
+        ))}
+        {compact && ` +${ids.length - 1}`}
+      </Button>
+      <PopoverContent ref={panel} size="menu" label={name} at={at} passive={!pinned}
+        role={pinned ? 'dialog' : 'tooltip'} tabIndex={-1}
+        onPointerEnter={cancel} onPointerLeave={leave}
+        className="overflow-y-auto overscroll-contain border-edge px-(--layout-md) py-(--layout-xs) type-navigation-copy text-white outline-none starting:translate-y-0"
         onKeyDown={event => {
           if (event.key === 'Escape') { event.stopPropagation(); close(); }
         }}>
-        <div className="flex items-center justify-between gap-(--layout-sm) pb-(--layout-sm)">
-          {name}
-          <Button autoFocus variant="ghost" size="icon" aria-label="Close dependencies" onClick={close}>
-            <X className="size-3.5" />
-          </Button>
-        </div>
-        <div className="min-h-0 space-y-(--layout-xs) overflow-y-auto overscroll-contain">{details}</div>
+        {dependencies.map(({ id, title, status }) => (
+          <div key={id} className="flex items-baseline gap-(--layout-sm) py-(--layout-xs)">
+            <span className={status?.ink}>{id}</span>{' '}
+            <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{title}</span>
+            {status && <span className={status.ink}>{status.text}</span>}
+          </div>
+        ))}
       </PopoverContent>
     </Popover>
   );
