@@ -27,7 +27,7 @@ def pressure(used, free):
     return size, available
 
 
-def measure(root, timeout=8):
+def measure(root, timeout=30):
     """Take a best-effort snapshot without following links or crossing mounts."""
     deadline = time.monotonic() + timeout
     target = root / "target"

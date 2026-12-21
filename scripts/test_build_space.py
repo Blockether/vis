@@ -79,6 +79,22 @@ def test_concurrent_removal(tmp_path, monkeypatch):
     assert result["available_bytes"] is not None
 
 
+@pytest.mark.parametrize("elapsed,partial", [(9, False), (30, True)])
+def test_default_scan_budget(tmp_path, monkeypatch, elapsed, partial):
+    target = tmp_path / "target"
+    target.mkdir()
+    artifact = target / "artifact"
+    artifact.write_bytes(b"x" * 16384)
+    with monkeypatch.context() as patch:
+        patch.setattr("build_space.time.monotonic", Mock(side_effect=[0, elapsed]))
+        report = measure(tmp_path)
+    assert ("scan timed out" in report["issues"]) == partial
+    assert report["available_bytes"] is not None
+    if not partial:
+        blocks = target.stat().st_blocks + artifact.stat().st_blocks
+        assert report["target_bytes"] == blocks * 512
+
+
 def test_timeout_and_unavailable_volume(tmp_path, monkeypatch):
     (tmp_path / "target" / "debug").mkdir(parents=True)
     monkeypatch.setattr(os, "statvfs", Mock(side_effect=OSError))
