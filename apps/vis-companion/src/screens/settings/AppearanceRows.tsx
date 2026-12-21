@@ -60,7 +60,7 @@ export function AppearanceRows({ searching, show, theme, value, status, onTheme,
       <CollapsibleTrigger open={open} onOpenChange={setOpen} inlineChevron size="lg"
         className="type-appearance min-h-(--layout-row) w-full gap-(--layout-gap) px-(--layout-gutter) text-foreground">
         <span className="flex-1 emphasis-label">Appearance</span>
-        <span className="text-accent-ink">Customize</span>
+        <span className="type-settings-detail text-accent-ink">Customize</span>
       </CollapsibleTrigger>
       {open && (
         <>

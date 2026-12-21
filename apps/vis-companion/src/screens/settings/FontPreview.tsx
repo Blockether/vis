@@ -52,11 +52,11 @@ export function FontPreview({ font }: { font: string }) {
   const caption = useId();
   return (
     <div data-transcript-preview data-font={font} className={`${TRANSCRIPT_SCROLLER_CLASS} my-(--layout-sm) bg-foreground/3 [&_.bg-answer]:bg-transparent face-app`} role="region" aria-labelledby={caption}>
-      <div id={caption} className="transcript-column mx-auto max-w-3xl pt-(--layout-md) -mb-(--layout-md) type-settings-detail emphasis-label text-dialog-hint mouse:max-w-6xl">
-        Sample conversation
-      </div>
       <div className={transcriptColumnClass({ empty: false })} role="feed" aria-label="Session turns">
         <StoredTurnRow turn={turn} feedPosition={1} feedSize={1} settled whole />
+      </div>
+      <div id={caption} className="transcript-column mx-auto max-w-3xl pb-(--layout-sm) text-right type-navigation-caption slant-aside text-dialog-hint mouse:max-w-6xl">
+        * Sample conversation
       </div>
     </div>
   );
