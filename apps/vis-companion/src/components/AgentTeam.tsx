@@ -133,7 +133,10 @@ export function TeamDigest({ agents, open, body, onToggle, dock, clock }: {
         className="relative min-h-6 flex-1 rhythm-trace"
         tally={<span className="ml-auto flex items-center gap-(--layout-md) pl-(--layout-sm)">
           {!open && <MixProgress agents={agents} />}
-          {time !== undefined && <span data-team-time className="whitespace-nowrap text-code-duration figures-table">{formatAgentTime(time)}</span>}
+          {time !== undefined && <span data-team-time className="inline-flex items-center gap-(--layout-xs) whitespace-nowrap text-code-duration figures-table">
+            <Clock aria-hidden="true" className="size-3.5" />
+            {formatAgentTime(time)}
+          </span>}
         </span>}>
         <Users className="size-3.5 shrink-0 text-code-duration" />
         <span className="text-code-duration">Team</span>
@@ -499,8 +502,8 @@ function TeamTree({ rows, leader, now, onSelect }: TableProps) {
               <Button variant="agent-row" type="button" disabled={!hasStarted(agent)}
                 data-agent-row={agent.session_id} onClick={() => onSelect(agent.session_id)}
                 className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-(--layout-gap) py-(--layout-compact) enabled:hover:bg-transparent!">
-                <span className="text-dialog-hint figures-table">{agentKey(agent, index)}</span>
-                <span title={status.text} className={`truncate group-enabled:group-hover:underline ${status.ink} ${running ? 'emphasis-strong' : ''}`}>{agentLabel(agent, rows)}</span>
+                <span title={status.text} className={`${status.ink} figures-table`}>{agentKey(agent, index)}</span>
+                <span className={`truncate group-enabled:group-hover:underline text-white ${running ? 'emphasis-strong' : ''}`}>{agentLabel(agent, rows)}</span>
                 <span className="flex items-center gap-(--layout-gap) whitespace-nowrap figures-table">
                   <span className="sr-only">{status.text}</span>
                   <span aria-hidden="true" className="relative h-1.5 w-[clamp(3rem,16vw,12rem)] bg-edge">

@@ -88,3 +88,7 @@ it('keeps icon classes and parent overrides on the shared size scale', () => {
   }
   expect(violations).toEqual([]);
 });
+
+it('sizes speaker names independently of turn timestamps', () => {
+  expect(catalog).toMatch(/\.type-turn-meta\.emphasis-strong > span:first-child\s*\{\s*@apply text-title;/);
+});

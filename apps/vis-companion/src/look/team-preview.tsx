@@ -70,7 +70,8 @@ function exampleLeader(live: boolean, issues: boolean) {
     {end: started + 420000, note: issues ? 'Weryfikacja zakończona. Integracja pozostała niepełna.' : 'Python i JavaScript zintegrowane. Kompilacja zakończona.'}) };
 }
 
-function Example({ live, issues, waiting, five }: { five: boolean; live: boolean; issues: boolean; waiting: boolean }) {
+function Example({ live, issues, waiting, five, comparison }: { comparison?: boolean; five: boolean; live: boolean; issues: boolean; waiting: boolean }) {
+  const detailed = issues || waiting || five;
   const turn = live ? 'live' : 'done';
   const [selected, select] = useState('');
   const agents = exampleAgents(turn, live, issues);
@@ -110,8 +111,8 @@ function Example({ live, issues, waiting, five }: { five: boolean; live: boolean
   const clock = {turn_id: turn, worked_ms: live ? 0 : five ? 530000 : 420000, busy_started_at: live ? started : undefined};
   const props = {agents, leader, onOpen: (sid: string) => select(selected === sid ? '' : sid)};
   return <div className="space-y-(--layout-sm)">
-    <h2 className="face-app type-detail emphasis-strong">{issues || waiting || five ? (live ? 'W trakcie · nad polem wiadomości' : 'Po zakończeniu · w transkrypcie') : live ? 'W trakcie' : 'Zakończony'}</h2>
-    {(issues || waiting || five) && !live && <div className="space-y-(--layout-sm) pt-(--layout-sm)">
+    <h2 className="face-app type-detail emphasis-strong">{detailed ? (live ? 'W trakcie · nad polem wiadomości' : 'Po zakończeniu · w transkrypcie') : live ? 'W trakcie' : 'Zakończony'}</h2>
+    {!comparison && detailed && !live && <div className="space-y-(--layout-sm) pt-(--layout-sm)">
       <div className="text-dialog-hint">You</div>
       <p>Zintegruj Pythona i JavaScript, a potem sprawdź zmiany.</p>
       <div className="pt-(--layout-sm) text-dialog-hint">Vis</div>
@@ -124,7 +125,7 @@ function Example({ live, issues, waiting, five }: { five: boolean; live: boolean
     {five && !live && <p className="pb-(--layout-md)">Pakiet zawiera obie integracje i zaktualizowaną dokumentację. Testy integracyjne przeszły.</p>}
     {issues && !live && <p className="pb-(--layout-md)">Testy istniejącego kodu przeszły. Kompilację Pythona zatrzymał brak <code>quick-xml</code>, a zadanie JavaScriptu zostało anulowane.</p>}
     {waiting && !live && <p>Obie integracje gotowe. Testy i lint przeszły.</p>}
-    {(issues || waiting || five) && <PreviewComposer live={live}/>}
+    {detailed && <PreviewComposer live={live}/>}
   </div>;
 }
 const options = [
@@ -189,4 +190,42 @@ function Preview() {
     </div>
   </main>;
 }
-createRoot(document.getElementById('root')!).render(<Preview/>);
+const treatments = [
+  ['A · Paski', '[&_[data-agent-row]>:first-child]:text-dialog-hint'],
+  ['B · Numer agenta', ''],
+  ['C · Tytuł', '[&_[data-agent-row]>:first-child]:text-dialog-hint [&_[data-agent-row]:has(.text-ok-ink)>.truncate]:text-ok-ink [&_[data-agent-row]:has(.text-accent-ink)>.truncate]:text-accent-ink [&_[data-agent-row]:has([title=waiting])>.truncate]:text-dialog-hint'],
+] as const;
+
+function TeamStyles() {
+  const [style, choose] = useState(1);
+  const [, treatment] = treatments[style];
+  const [heading, setHeading] = useState('type-title');
+  useEffect(() => {
+    document.querySelectorAll<HTMLButtonElement>('[data-team-line] button[aria-expanded=false]').forEach(button => button.click());
+  }, []);
+  return <main className="h-full overflow-auto face-app type-trace-copy text-white">
+    <div className="mx-auto max-w-3xl space-y-(--layout-lg) p-(--layout-lg)">
+      <nav className="flex flex-wrap gap-(--layout-lg) border-b border-edge-strong type-detail">
+        {treatments.map(([label], i) => <Button key={label} variant="plain" nativeClick aria-pressed={i === style}
+          onClick={() => choose(i)} className={`cursor-pointer py-(--layout-sm) ${i === style ? 'border-b-2 border-current text-white' : 'text-dialog-hint'}`}>{label}</Button>)}
+      </nav>
+      <div className="flex flex-wrap items-center gap-(--layout-md) type-detail">
+        <span className="emphasis-strong">You / Vis</span>
+        {([['type-turn-meta', 'Małe'], ['type-trace-copy', 'Jak tekst'], ['type-title', 'Większe']] as const).map(([size, label]) =>
+          <Button key={size} variant="plain" nativeClick aria-pressed={heading === size} onClick={() => setHeading(size)}
+            className={heading === size ? 'cursor-pointer underline' : 'cursor-pointer text-dialog-hint'}>{label}</Button>)}
+      </div>
+      <TeamView.Provider value="mix"><TeamArrows.Provider value="fork">
+        {[true, false].map(live => <div key={String(live)} className={`${treatment} space-y-(--layout-sm) [&_h2]:hidden`}>
+          <h3 className="type-detail text-dialog-hint">{live ? 'W trakcie' : 'Po zakończeniu'}</h3>
+          <div className="flex items-center justify-between"><span className={`${heading} emphasis-strong text-code-syntax-number`}>You</span><span className="type-turn-meta text-dialog-hint">10:24</span></div>
+          <p>Zintegruj Pythona i JavaScript, a potem sprawdź zmiany.</p>
+          <div className="flex items-center justify-between"><span className={`${heading} emphasis-strong text-vis-role`}>Vis</span><span className="type-turn-meta text-dialog-hint">10:25</span></div>
+          <Example five live={live} issues={false} waiting={false} comparison />
+        </div>)}
+      </TeamArrows.Provider></TeamView.Provider>
+    </div>
+  </main>;
+}
+
+createRoot(document.getElementById('root')!).render(location.search === '?styles' ? <TeamStyles/> : <Preview/>);

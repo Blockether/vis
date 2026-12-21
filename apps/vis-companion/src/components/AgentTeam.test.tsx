@@ -64,8 +64,9 @@ it('shows the live leader note and leaves the final answer to the transcript', (
   );
   const view = renderOpen(team());
   expect(screen.getByText('1m 15s')).toBeInTheDocument();
+  expect(view.container.querySelector('[data-team-time] svg')).toBeInTheDocument();
   expect(view.container.querySelector('[data-agent-row] svg')).toBeNull();
-  expect(view.container.querySelector('[data-agent-row] .truncate')).toHaveClass('text-ok-ink');
+  expect(view.container.querySelector('[data-agent-row] > :first-child')).toHaveClass('text-ok-ink');
   expect(screen.getByText('Review complete.')).toBeInTheDocument();
   view.rerender(team(T0 + 1000));
   expect(screen.queryByText('Review complete.')).toBeNull();
