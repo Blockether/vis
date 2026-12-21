@@ -116,7 +116,9 @@ export function buildTranscriptGestures({
       const settled = isCorrectionEcho(viewport, previousTop);
       seenTopRef.current = viewport.scrollTop;
       seenBottomRef.current = bottomOf(viewport);
-      if (settled) return;
+      // A fold can correct the scroll position while still close to the end.
+      // Let its last frame decide whether to resume following.
+      if (settled || disclosureScrollFrameRef.current !== null) return;
       // A move UP that no reader input can account for, made while the layout under
       // it changed, is the browser clamping the scroller to an end that dipped — often
       // for one forced layout inside a commit, which no observer above ever sees. Read

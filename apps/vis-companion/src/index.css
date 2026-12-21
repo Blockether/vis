@@ -686,14 +686,14 @@ iframe[data-scaled-preview] {
   margin-bottom: calc((var(--text-ui--line-height) - var(--layout-xxl)) / 2);
 }
 /* Keep the existing top inset of bare steps. Trim the gap after the
-   previous block only when both rows are closed and no prose intervenes. */
+   previous closed block regardless of whether the next row is opening. */
 [data-transcript-part]:has(> [data-digest-row] > button:first-child[aria-expanded="false"]):has(
-  + [data-transcript-part] > [data-digest-row]:first-child > button:first-child[aria-expanded="false"]
+  + [data-transcript-part] > [data-digest-row]:first-child
 ) {
   margin-bottom: calc(-1 * var(--layout-xs));
 }
 [data-before-card]:has(> section:last-child > [data-digest-row] > button:first-child[aria-expanded="false"]):has(
-  + [data-transcript-part] > [data-team-line]:first-child > button:first-child[aria-expanded="false"]
+  + [data-transcript-part] > [data-team-line]:first-child
 ) {
   margin-bottom: 0;
 }

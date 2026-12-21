@@ -140,6 +140,33 @@ describe("the keyboard against the reader's place", () => {
     Reflect.deleteProperty(window, 'innerHeight');
   });
 
+  it('does not follow a growing disclosure after its first scroll correction near the end', async () => {
+    const paint = installFrames();
+    const resize = installObserver();
+    renderSessionScreen({
+      session: sessionFixture({ id: 'disclosure' }),
+      client: { transcript: () => Promise.resolve(transcript()) },
+    });
+    await act(async () => {});
+    const viewport = screen.getByRole('region', { name: 'Transcript' });
+    const feed = screen.getByRole('feed');
+    const shell = { height: SHELL };
+    measure(viewport, shell, []);
+    await paint();
+    const toggle = document.createElement('button');
+    toggle.dataset.disclosureToggle = '';
+    feed.append(toggle);
+    viewport.scrollTop = TRANSCRIPT - SHELL - 10;
+    fireEvent.click(toggle);
+    viewport.scrollTop += 4;
+    fireEvent.scroll(viewport);
+    await paint();
+    const held = viewport.scrollTop;
+    shell.height -= 300;
+    act(() => resize(feed));
+    expect(viewport.scrollTop).toBe(held);
+  });
+
   it('re-pins a reader who is following the end', async () => {
     const paint = installFrames();
     const shell = { height: SHELL };
