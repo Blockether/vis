@@ -23,6 +23,10 @@
   padding-inline: var(--layout-gutter);
 }
 
+.settings-view > [data-slot="dialog-header"] {
+  border-bottom-color: color-mix(in srgb, var(--fg) 22%, var(--surface));
+}
+
 .settings-view > [data-slot="dialog-header"] [data-slot="close-button"] svg {
   width: 1rem;
   height: 1rem;
@@ -33,6 +37,7 @@
 }
 
 .settings-view .settings-expanded:not(:empty) {
+  padding-block: var(--layout-lg);
   padding-inline-start: var(--layout-md);
   background-color: color-mix(in srgb, var(--fg) 3%, var(--surface));
   border-block: var(--layout-pixel) solid var(--color-edge-strong);
