@@ -82,25 +82,33 @@ fn identity(kind: Kind, seed: u8) -> Genesis {
 #[test]
 fn host_requires_current_person_and_session_in_the_same_space() {
     crate::client_proof::tests::enrollment::credentials::council::with_clients(|clients| {
-        check_clients(clients, Revocation::Logout)
+        check_clients(clients, Scenario::Logout)
     });
 }
 
 #[test]
 fn cached_message_cannot_restore_access_after_session_rejoin() {
     crate::client_proof::tests::enrollment::credentials::council::with_clients(|clients| {
-        check_clients(clients, Revocation::Session)
+        check_clients(clients, Scenario::Session)
     });
 }
 
-enum Revocation {
+#[test]
+fn identical_attachment_does_not_make_direct_messages_interchangeable() {
+    crate::client_proof::tests::enrollment::credentials::council::enrolled([5, 9, 13], |clients| {
+        check_clients(clients, Scenario::SeparateShares)
+    });
+}
+
+enum Scenario {
+    SeparateShares,
     Logout,
     Session,
 }
 
-fn check_clients(
-    clients: crate::client_proof::tests::enrollment::credentials::council::Clients<'_>,
-    revocation: Revocation,
+fn check_clients<const N: usize>(
+    clients: crate::client_proof::tests::enrollment::credentials::council::Clients<'_, N>,
+    scenario: Scenario,
 ) {
     archive(|dir, unused| {
         drop(unused);
@@ -231,6 +239,16 @@ fn check_clients(
                 .is_err()
             );
         }
+        let message = |key: &str| NewCouncilEntry {
+            group_id: Some(scope.into()),
+            author_session_id: from.clone(),
+            activation_id: "active".into(),
+            source: "host".into(),
+            idempotency_key: key.into(),
+            title: Some("Review".into()),
+            content: "review".into(),
+            ..Default::default()
+        };
         let send = |db: &mut Archive, spaces: &mut Spaces, policy: &Policy, client| {
             db.dispatch(
                 (
@@ -249,16 +267,7 @@ fn check_clients(
                     db.attach(
                         &council,
                         (to.as_str(), access(&recipient, 2, Fetch)),
-                        NewCouncilEntry {
-                            group_id: Some(scope.into()),
-                            author_session_id: from.clone(),
-                            activation_id: "active".into(),
-                            source: "host".into(),
-                            idempotency_key: "once".into(),
-                            title: Some("Review".into()),
-                            content: "review".into(),
-                            ..Default::default()
-                        },
+                        message("once"),
                         &snapshot,
                     )
                 },
@@ -311,6 +320,96 @@ fn check_clients(
             db.read_attachment(&council, receiver(&db), id, |_| panic!("retained access"))
                 .is_err()
         );
+        if matches!(scenario, Scenario::SeparateShares) {
+            let outsider = identity(Kind::Human, 11).human_id().unwrap();
+            let subject = key(outsider.id());
+            let third = create(&pins, &store, host.id(), outsider.id());
+            let session = host.session(&third).unwrap();
+            let person = Address::person(outsider);
+            let hosted = address(session);
+            change(&mut spaces, Change::Join(&person, Role::Member));
+            change(&mut spaces, Change::Join(&hosted, Role::Member));
+            let all = |sid: &str| {
+                if sid == third {
+                    Some(Assigned {
+                        owner: outsider,
+                        members: &pins,
+                        store: &store,
+                        expires_at: u64::MAX,
+                    })
+                } else {
+                    assigned(sid)
+                }
+            };
+            let roster = Roster::load(&host, &spaces).unwrap();
+            let members = roster.resolve(&host, &spaces, all).unwrap();
+            let other = members.iter().find(|row| row.session == session).unwrap();
+            let other_access = || access(&subject, other.membership.get(), Fetch);
+            let read =
+                |db: &mut Archive, spaces: &mut Spaces, policy: &Policy, entry, client: usize| {
+                    let (sid, generation, request) = if client == 1 {
+                        (&to, rows[1].incarnation, access(&recipient, 2, Fetch))
+                    } else {
+                        (&third, other.incarnation, other_access())
+                    };
+                    let mut out = None;
+                    let result = db.dispatch(
+                        (
+                            clients.client(client),
+                            Caller {
+                                session: sid,
+                                incarnation: generation,
+                                access: request,
+                            },
+                        ),
+                        &host,
+                        spaces,
+                        all,
+                        || Ok(policy),
+                        |db| db.read_attachment(&council, entry, |bytes| out = Some(bytes)),
+                    );
+                    assert_eq!(result.is_ok(), out.is_some());
+                    out
+                };
+            assert_eq!(read(&mut db, &mut spaces, &policy, id, 2), None);
+            // Give the third person a separate message for the very same revision.
+            let mut both = Policy::default();
+            both.replace(&host, [review(&rows[0], &rows[1]), review(&rows[0], other)])
+                .unwrap();
+            let second = db
+                .dispatch(
+                    (
+                        clients.client(0),
+                        Caller {
+                            session: &from,
+                            incarnation: rows[0].incarnation,
+                            access: access(&author, 1, Publish),
+                        },
+                    ),
+                    &host,
+                    &mut spaces,
+                    all,
+                    || Ok(&both),
+                    |db| {
+                        db.attach(
+                            &council,
+                            (&third, other_access()),
+                            message("second"),
+                            &snapshot,
+                        )
+                    },
+                )
+                .unwrap();
+            assert_ne!(id, second);
+            for (client, own, foreign) in [(1, id, second), (2, second, id)] {
+                assert_eq!(
+                    read(&mut db, &mut spaces, &both, own, client).as_deref(),
+                    Some(snapshot.bytes())
+                );
+                assert_eq!(read(&mut db, &mut spaces, &both, foreign, client), None);
+            }
+            return;
+        }
         // The same person has a separate generation in another space. A role
         // change there must not interrupt this pair or revive the previous proof.
         let other_change = |spaces: &mut Spaces, change| {
@@ -395,7 +494,7 @@ fn check_clients(
         );
         assert!(read(1, &to, &restricted, &mut out).is_err());
         assert!(out.is_none());
-        if matches!(revocation, Revocation::Session) {
+        if matches!(scenario, Scenario::Session) {
             // A separate roster writer changes membership while the client stays logged in.
             let mut writer = Spaces::open(dir, &gateway).unwrap();
             change(&mut writer, Change::Remove(&target));

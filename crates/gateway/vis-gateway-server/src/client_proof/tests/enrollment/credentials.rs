@@ -21,12 +21,12 @@ pub(crate) mod council {
     use super::*;
     use crate::client_proof::authority::{Authority, Client};
 
-    pub(crate) struct Clients<'a> {
+    pub(crate) struct Clients<'a, const N: usize = 2> {
         auth: Authority<Host>,
-        clients: [(Credential, Parties<'a>); 2],
+        clients: [(Credential, Parties<'a>); N],
     }
 
-    impl Clients<'_> {
+    impl<const N: usize> Clients<'_, N> {
         pub(crate) fn client(&self, index: usize) -> Client<'_, impl Approved> {
             let (credential, parties) = &self.clients[index];
             Client {
@@ -42,19 +42,28 @@ pub(crate) mod council {
     }
 
     pub(crate) fn with_clients(test: impl FnOnce(Clients<'_>)) {
+        enrolled([5, 9], test);
+    }
+
+    pub(crate) fn enrolled<const N: usize>(keys: [u8; N], test: impl FnOnce(Clients<'_, N>)) {
         let (_, dir) = crate::host::runtime::scratch::create("vis-council-").unwrap();
         std::fs::write(dir.join("host-slot"), empty_seal()).unwrap();
         let mut db = ledger(&dir).unwrap();
         let gateway = history(Kind::Gateway, 1, 2);
         let mut registry = host(&gateway);
-        let humans = [history(Kind::Human, 3, 4), history(Kind::Human, 7, 8)];
-        let devices = [history(Kind::Client, 5, 6), history(Kind::Client, 9, 10)];
-        let parties = [0, 1].map(|i| Parties {
-            gateway: &gateway,
-            human: &humans[i],
-            client: &devices[i],
+        let humans = keys.map(|key| history(Kind::Human, key - 2, key - 1));
+        let devices = keys.map(|key| history(Kind::Client, key, key + 1));
+        let parties: [_; N] = std::array::from_fn(|i| {
+            (
+                keys[i],
+                Parties {
+                    gateway: &gateway,
+                    human: &humans[i],
+                    client: &devices[i],
+                },
+            )
         });
-        for (p, key) in parties.iter().zip([5, 9]) {
+        for &(key, ref p) in &parties {
             let t = target(p, Surface::Native);
             let e = Enrollment::issue(t, [key; 32], p, &registry).unwrap();
             let human = sign(&e, t.human, key - 2, Purpose::ClientEnrollment);
@@ -63,11 +72,8 @@ pub(crate) mod council {
             provision(&mut db, registry.rows.last().unwrap()).unwrap();
         }
         let auth = Authority::new(db, registry);
-        let [a, b] = parties;
-        let clients = [
-            (restart::login(&auth, &a, 5, 0, None), a),
-            (restart::login(&auth, &b, 9, 0, None), b),
-        ];
+        let clients =
+            parties.map(|(key, party)| (restart::login(&auth, &party, key, 0, None), party));
         test(Clients { auth, clients });
         std::fs::remove_dir_all(dir).unwrap();
     }
