@@ -110,6 +110,26 @@ export async function signLocalView(backend: LocalSigner, expected: Uint8Array, 
   });
 }
 
+// Authentication never creates or repairs a pair, and never signs with the human key.
+export async function storedClientProof(client: LocalSigner, human: LocalSigner,
+  challenge: (client: Uint8Array, human: Uint8Array) => Promise<Uint8Array>) {
+  const row = await access();
+  const owner = (row as { human?: Wrapped } | undefined)?.human;
+  if (!owner) throw new Error('Missing local person');
+  const { humanEvidence, clientEvidence } = await useKey(owner, 'human', human, (_, evidence) => evidence.slice())
+    .then(humanEvidence => useKey(row, 'client', client, (_, evidence) => ({ humanEvidence, clientEvidence: evidence.slice() })));
+  // Reopen only after checking the challenge, in case another tab cleared the pair.
+  const { document, current } = await challenge(clientEvidence, humanEvidence)
+    .then(async document => ({ document, current: await access() }));
+  const person = (current as { human?: Wrapped } | undefined)?.human;
+  if (!person || !(person.evidence instanceof Uint8Array) || humanEvidence.length !== person.evidence.length ||
+      humanEvidence.some((x, i) => person.evidence[i] !== x)) throw new Error('Local person changed');
+  return useKey(current, 'client', client, (seeds, evidence) => {
+    if (clientEvidence.length !== evidence.length || clientEvidence.some((x, i) => evidence[i] !== x)) throw new Error('Device changed');
+    return client.sign(seeds, evidence, document);
+  });
+}
+
 // Fresh person only. Never upgrade a client-only row or replace a missing half.
 // A retry reopens the same two identities. No secrets live across a peer call.
 export async function localPair(client: LocalSigner, human: LocalSigner) {

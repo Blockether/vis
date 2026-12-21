@@ -1,10 +1,12 @@
 //! Private, in-process admission. No login, Personal,
 //! project or machine grants. Hold the host policy and journal lock through
 //! each operation. Restart invalidates every outstanding offer and review.
+mod reconnect;
 use super::{
     Applicant, ClientPurpose, IdentityId, Invalid, Invitation, Mode, PairingRegistry, Parties,
     Surface, Target,
 };
+pub use reconnect::restore_browser;
 use std::collections::BTreeMap;
 use vis_codec::etag::{sha256, sha256_hex};
 use vis_gateway_core::membership::{Action, Actor, Role, allows};
@@ -111,6 +113,30 @@ pub enum Choice {
     Decline(Prompt),
 }
 
+fn pins(record: &super::enrollment::Registration) -> admission::Pins {
+    admission::Pins {
+        surface: match record.target.surface {
+            Surface::Browser => admission::Surface::Browser,
+            Surface::Native => admission::Surface::Native,
+            Surface::Tui => admission::Surface::Tui,
+        },
+        purpose: match record.target.client_purpose {
+            ClientPurpose::Interactive => admission::Purpose::Interactive,
+            ClientPurpose::Automation => admission::Purpose::Automation,
+            ClientPurpose::Service => admission::Purpose::Service,
+        },
+        gateway_epoch: record.gateway_epoch,
+        human_epoch: record.human_epoch,
+        client_epoch: record.client_epoch,
+        client_head: record.client_head,
+        components: record
+            .components
+            .iter()
+            .map(|(key, owner)| (*key, *owner.as_bytes()))
+            .collect(),
+    }
+}
+
 impl Review {
     #[cfg(test)]
     pub(crate) fn expire(&mut self) {
@@ -122,31 +148,6 @@ impl Review {
             target: self.applicant.target(),
             role: self.offer.role,
             request: sha256(self.applicant.qr.as_bytes()),
-        }
-    }
-
-    fn pins(&self) -> admission::Pins {
-        let record = &self.applicant.record;
-        admission::Pins {
-            surface: match record.target.surface {
-                Surface::Browser => admission::Surface::Browser,
-                Surface::Native => admission::Surface::Native,
-                Surface::Tui => admission::Surface::Tui,
-            },
-            purpose: match record.target.client_purpose {
-                ClientPurpose::Interactive => admission::Purpose::Interactive,
-                ClientPurpose::Automation => admission::Purpose::Automation,
-                ClientPurpose::Service => admission::Purpose::Service,
-            },
-            gateway_epoch: record.gateway_epoch,
-            human_epoch: record.human_epoch,
-            client_epoch: record.client_epoch,
-            client_head: record.client_head,
-            components: record
-                .components
-                .iter()
-                .map(|(key, owner)| (*key, *owner.as_bytes()))
-                .collect(),
         }
     }
 
@@ -235,7 +236,7 @@ impl Review {
         if shown != self.prompt() {
             return Err(Invalid);
         }
-        let pins = (outcome != Outcome::Declined).then(|| self.pins());
+        let pins = (outcome != Outcome::Declined).then(|| pins(&self.applicant.record));
         ledger
             .decide(&self.decision(outcome), pins.as_ref(), || {
                 self.check(parties, policy).is_ok()

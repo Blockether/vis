@@ -21,6 +21,34 @@ import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Enrollment } from './src/components/Enrollment';
 import { connectBrowser } from './src/lib/browser-channel';
+import { browserLogin } from './src/lib/browser-join';
+window.login = async function({ id, epoch, doc, key }) {
+  const module = await WebAssembly.compile(await (await fetch('/join.wasm')).arrayBuffer());
+  const lease = new AbortController();
+  const channel = { gatewayId: new Uint8Array(id), gatewayEpoch: epoch, closed: lease.signal };
+  const wrong = channel.gatewayId.slice();
+  wrong[0] ^= 1;
+  for (const [port, input] of [
+    [{ ...channel, gatewayId: wrong }, doc],
+    [{ ...channel, gatewayEpoch: epoch + 1 }, doc],
+    [{ ...channel, closed: AbortSignal.abort() }, doc],
+    [channel, doc.replace('interactive', 'automation')],
+    [channel, doc.replace('browser', 'native')],
+    [channel, doc.replace('false', 'true')],
+    [channel, doc + ' '],
+  ]) {
+    const denied = await browserLogin(module, port, input).then(() => false, () => true);
+    if (!denied) throw new Error('Wrong challenge signed');
+  }
+  const proof = await browserLogin(module, channel, doc);
+  const response = await fetch('/exchange', {
+    method: 'POST', mode: 'same-origin', credentials: 'omit', redirect: 'error',
+    signal: lease.signal, cache: 'no-store',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
+    body: proof,
+  });
+  if (!response.ok || await response.json() !== true) throw new Error('Login failed');
+};
 window.mount = async function({ scan, link, id, epoch, expiry, scenario, ticket }) {
   const module = await WebAssembly.compile(await (await fetch('/join.wasm')).arrayBuffer());
   const lease = new AbortController();
@@ -40,19 +68,24 @@ window.mount = async function({ scan, link, id, epoch, expiry, scenario, ticket 
       throw error;
     }
   };
+  async function rejected(key) {
+    const response = await post(key, []);
+    await response.arrayBuffer();
+    return response.status === 403;
+  }
   let next;
   const prompt = await connectBrowser(scan, {
     scan: link, mode: 'person', gatewayId: new Uint8Array(id), gatewayEpoch: epoch,
     expiresAt: expiry, inviter: 'Alice', machine: 'Test', closed: lease.signal,
     active: () => Date.now() < expiry,
     async begin(...args) {
-      if (scenario === 'approve' && (await post('invalid', [])).status !== 403) throw new Error('Accepted invalid ticket');
+      if (scenario === 'approve' && !await rejected('invalid')) throw new Error('Accepted invalid ticket');
       const [doc, key] = await exchange(ticket, args);
       next = key;
       return doc;
     },
     async apply(...args) {
-      if (scenario === 'approve' && (await post(ticket, [])).status !== 403) throw new Error('Accepted spent ticket');
+      if (scenario === 'approve' && !await rejected(ticket)) throw new Error('Accepted spent ticket');
       return exchange(next, scenario === 'bad-proof' ? args.reverse() : args);
     },
   }, module);
@@ -135,7 +168,16 @@ async function run(engine) {
       }
       assert.equal(calls, name === 'approve' ? 4 : name === 'disconnect' ? 1 : 2);
       assert.equal(denied, name === 'approve' ? 2 : 0);
-      assert.equal(dropped, ['disconnect', 'lost-reply'].includes(name) ? 1 : 0);
+      assert.equal(dropped, ['disconnect', 'lost-reply'].includes(name) ? 1 : 0, engine.name() + ':' + name);
+      if (name === 'approve') {
+        for (let i = 0; i < 2; i++) {
+          const [doc, key] = await receive();
+          await page.goto(origin);
+          await page.addScriptTag({ content: script, type: 'module' });
+          await page.evaluate(data => window.login(data), { id, epoch, doc, key });
+        }
+        assert.equal(calls, 6);
+      }
       assert.equal(unexpected, false);
     }
   } finally {

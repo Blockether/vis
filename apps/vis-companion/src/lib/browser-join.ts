@@ -1,6 +1,6 @@
 // Private, fresh browser enrollment only. The host supplies the audited local
 // module and a pinned channel. Neither comes from the invitation or the peer.
-import { localPair, signLocalView, type LocalSigner } from './browser-identity';
+import { localPair, signLocalView, storedClientProof, type LocalSigner } from './browser-identity';
 import { prepareEnrollment, type VerifiedOffer } from './enrollment';
 
 type Evidence = { client: Uint8Array; human: Uint8Array; clientNonce: Uint8Array };
@@ -88,6 +88,48 @@ function checkedDocument(raw: Uint8Array, invitation: object, gateway: number[],
   }));
   if (expected.length !== document.length || expected.some((x, i) => document[i] !== x)) throw new Error('Wrong challenge');
   return document;
+}
+
+// Only a host-pinned connection may request this proof. No refresh or rotation.
+export async function browserLogin(module: WebAssembly.Module, channel: {
+  gatewayId: Uint8Array; gatewayEpoch: number; closed: AbortSignal;
+}, raw: string) {
+  const { closed, gatewayEpoch } = channel;
+  const gateway = Array.from(channel.gatewayId);
+  const start = Date.now();
+  const tick = performance.now();
+  if (closed.aborted || gateway.length !== 32 || !Number.isSafeInteger(gatewayEpoch) || gatewayEpoch < 0 ||
+      typeof raw !== 'string' || raw.length > 4096) throw new Error('Invalid login channel');
+  const parsed: unknown = JSON.parse(raw);
+  if (!parsed || typeof parsed !== 'object' || !('issued_at' in parsed) || typeof parsed.issued_at !== 'number' ||
+      !('nonce' in parsed) || !('credential' in parsed) || !parsed.credential || typeof parsed.credential !== 'object' ||
+      !('generation' in parsed.credential) || typeof parsed.credential.generation !== 'number') throw new Error('Invalid challenge');
+  const { issued_at, nonce, credential: { generation } } = parsed;
+  const expires = issued_at + 60_000;
+  function check() {
+    const now = Date.now();
+    const elapsed = performance.now() - tick;
+    if (closed.aborted || now < start || now >= expires || elapsed < 0 || elapsed >= expires - start) {
+      throw new Error('Inactive login');
+    }
+  }
+  if (!Number.isSafeInteger(issued_at) || !Number.isSafeInteger(expires) || issued_at > start ||
+      !Number.isSafeInteger(generation) || generation < 0 || !Array.isArray(nonce) || nonce.length !== 32 ||
+      !nonce.every(n => Number.isInteger(n) && n >= 0 && n <= 255)) throw new Error('Invalid login');
+  check();
+  const proof = await storedClientProof(signer(module, false), signer(module, true), async (device, person) => {
+    const [client, human] = await Promise.all([identity(device), identity(person)]);
+    const expected = JSON.stringify({
+      action: 'authenticate', client,
+      credential: { client_purpose: 'interactive', epochs: [gatewayEpoch, 0, 0], generation, human, refresh: false, surface: 'browser' },
+      epoch: 0, expires_at: expires, gateway, issued_at, nonce,
+    });
+    check();
+    if (raw !== expected) throw new Error('Wrong login challenge');
+    return new TextEncoder().encode(expected);
+  });
+  check();
+  return proof;
 }
 
 export function prepareBrowserJoin(scan: string, channel: PersonChannel, module: WebAssembly.Module) {

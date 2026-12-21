@@ -1,5 +1,6 @@
 //! Pipes control the QR rehearsal. The ignored browser test joins via loopback.
 mod preview;
+mod reconnect;
 mod transport;
 use super::*;
 use serde_json::json;
@@ -198,6 +199,22 @@ fn companion_private_gateway() {
                 let reopened = open();
                 let registration = reopened.registration(saved.client).unwrap();
                 if expected == Outcome::Member {
+                    reconnect::exercise(
+                        &review,
+                        &reopened,
+                        &parties,
+                        |authority, target, pending| {
+                            let doc = pending.document().unwrap();
+                            let key = transport::ticket();
+                            writeln!(input, "{}", json!([std::str::from_utf8(doc).unwrap(), key]))
+                                .unwrap();
+                            transport.post(&key, |body| {
+                                let credential =
+                                    authority.finish(pending, target, &parties, body).unwrap();
+                                ((credential, body.to_vec()), Some(json!(true)))
+                            })
+                        },
+                    );
                     let (decision, pins) = registration.unwrap();
                     assert_eq!(decision, saved);
                     use vis_store_sqlite::admission::{Purpose, Surface as StoredSurface};
