@@ -12,6 +12,11 @@ pub mod automation;
 pub mod devices;
 pub mod extensions;
 pub mod history;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the private picker gate has no live caller yet")
+)]
+mod host_authority;
 mod http;
 mod leases;
 pub mod mcp;

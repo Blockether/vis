@@ -349,8 +349,9 @@ async fn direct_project_grants_do_not_share_same_root_histories() {
     let root = home.join("shared");
     std::fs::create_dir(&root).unwrap();
     let queued = write.clone();
-    store
+    let pending = store
         .call(move |mut requests| {
+            let mut pending = None;
             with_clients(|clients| {
                 let db = SqliteStore::memory().unwrap();
                 let members =
@@ -399,6 +400,47 @@ async fn direct_project_grants_do_not_share_same_root_histories() {
                         Ok(())
                     })
                     .unwrap();
+                for (actor, project, pin, path) in [
+                    (0, other, &read, "note"),
+                    (1, id, &read, "note"),
+                    (1, id, &write, "note"),
+                    (0, id, &old, "note"),
+                    (0, id, &read, "../note"),
+                    (0, id, &read, "/note"),
+                    (0, id, &read, "a//note"),
+                    (0, id, &read, r"a\note"),
+                ] {
+                    assert!(matches!(
+                        requests.file_size(
+                            clients.client(actor),
+                            project,
+                            pin,
+                            path,
+                            |_, _| panic!()
+                        ),
+                        Err(vis_store::Error::Closed)
+                    ));
+                }
+                let lookup = |project: &str, relative: &str| {
+                    assert_eq!((project, relative), (id, "note"));
+                    std::fs::File::open(&file)
+                };
+                for actor in [0, 1] {
+                    let size = requests
+                        .file_size(clients.client(0), id, &read, "note", lookup)
+                        .unwrap();
+                    let mut published = None;
+                    let result = size.publish(&mut requests, clients.client(actor), |n| {
+                        published = Some(n)
+                    });
+                    assert_eq!(result.is_ok(), actor == 0);
+                    assert_eq!(published, (actor == 0).then_some(6));
+                }
+                pending = Some(
+                    requests
+                        .file_size(clients.client(0), id, &read, "note", lookup)
+                        .unwrap(),
+                );
                 for (i, pin, denied) in [(0, &read, Action::Write), (1, &write, Action::Read)] {
                     let peer = 1 - i;
                     for (actor, project, generation, action) in [
@@ -488,14 +530,24 @@ async fn direct_project_grants_do_not_share_same_root_histories() {
                     }
                 }
             });
-            Ok(())
+            Ok(pending.unwrap())
         })
+        .await
+        .unwrap();
+    admin.withdraw(people[0], id).await.unwrap();
+    admin
+        .grant(people[0], id, vec![(Read, u64::MAX)])
         .await
         .unwrap();
     admin.withdraw(people[1], id).await.unwrap();
     store
         .call(move |mut requests| {
             with_clients(|clients| {
+                assert!(
+                    pending
+                        .publish(&mut requests, clients.client(0), |_| panic!())
+                        .is_err()
+                );
                 assert!(
                     requests
                         .perform(clients.client(1), id, &queued, Action::Write, || panic!())
