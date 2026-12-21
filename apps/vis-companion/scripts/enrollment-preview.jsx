@@ -36,24 +36,71 @@ function response() {
 }
 
 const hex = bytes => bytes.map(byte => byte.toString(16).padStart(2, '0')).join('');
-function Details({ review: { name, ...ids } }) {
+function Details({ review: { name, ...ids }, machine }) {
   return <>
     <h3>Join request</h3>
     <p>Name supplied by applicant: <bdi>{name ?? 'Not provided'}</bdi></p>
-    <p>Studio · Browser · Role: Member</p>
+    <p><bdi>{machine}</bdi> · Browser · Role: Member</p>
     <details><summary>Technical details</summary>
       <dl>{Object.entries(ids).map(([field, bytes]) =>
         <div key={field}><dt>{field}</dt><dd>{hex(bytes)}</dd></div>)}</dl>
     </details>
   </>;
 }
+const fallback = 'Name not provided';
+function labelError(value) {
+  if (/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/u.test(value)) return 'Remove control or text direction characters.';
+  if (value.trim() && !/(?![\u115f\u1160\u3164\uffa0])[\p{L}\p{N}]/u.test(value)) {
+    return 'Include a letter or number, or leave this field empty.';
+  }
+  return '';
+}
+function NameField({ id, label, value, change, error }) {
+  return <div>
+    <label htmlFor={id}>{label} (optional)</label>
+    <Input id={id} value={value} maxLength={64} autoComplete="off" onChange={event => change(event.target.value)}
+      aria-invalid={Boolean(error)} aria-describedby={error ? `${id}-error` : undefined} />
+    {error && <p id={`${id}-error`} role="alert">{error}</p>}
+  </div>;
+}
+function Names({ names, change, invite }) {
+  const person = labelError(names.person);
+  const machine = labelError(names.machine);
+  return <>
+    <NameField id="inviter" label="Your display name" value={names.person} error={person}
+      change={value => change({ ...names, person: value })} />
+    <NameField id="gateway" label="Gateway name" value={names.machine} error={machine}
+      change={value => change({ ...names, machine: value })} />
+    <p>Changes apply to the next invitation. Bob will see both names.</p>
+    <Button disabled={Boolean(person || machine)} onClick={invite}>New invitation</Button>
+  </>;
+}
 const next = {
-  ready: 'Alice · Create a test invitation', invite: 'Bob · Scan Alice’s invitation',
-  join: 'Bob · Review the invitation', pending: 'Alice · Scan Bob’s response',
-  review: 'Alice · Review the request before deciding', busy: 'Waiting for the test gateway…',
+  ready: 'Owner · Create a test invitation', invite: 'Bob · Scan the invitation',
+  join: 'Bob · Review the invitation', pending: 'Owner · Scan Bob’s response',
+  review: 'Owner · Review the request before deciding', busy: 'Waiting for the test gateway…',
 };
 
+function Owner({ phase, done, names, setNames, invite, canvas, inspect, review, decide }) {
+  const machine = names.machine.trim() || fallback;
+  return (
+      <article id="alice" tabIndex={-1} aria-label="Owner">
+        <h2>Invitation · Owner</h2>
+        {done && <p>{phase}</p>}
+        {(done || phase === 'ready') && <Names names={names} change={setNames} invite={invite} />}
+        {phase === 'invite' && <><p><bdi>{machine}</bdi> · Member</p><canvas aria-label="Invitation QR code" ref={canvas} /></>}
+        {phase === 'join' && <p>Waiting for Bob’s response.</p>}
+        {phase === 'pending' && <Button onClick={inspect}>Scan response</Button>}
+        {review && <><Details review={review} machine={machine} />
+          <p>Membership does not share a Space or private history.</p>
+          <div className="actions"><Button disabled={phase !== 'review'} onClick={() => decide('approve')}>Approve</Button>
+            <Button disabled={phase !== 'review'} variant="outline" onClick={() => decide('decline')}>Decline</Button></div></>}
+      </article>
+  );
+}
+
 function Preview({ module }) {
+  const [names, setNames] = useState({ person: 'Alice', machine: 'Studio' });
   const [phase, setPhase] = useState('ready');
   const [offer, setOffer] = useState(null);
   const [prompt, setPrompt] = useState(null);
@@ -101,24 +148,28 @@ function Preview({ module }) {
   }
   async function invite() {
     lease.current = new AbortController();
-    const data = await window.exchange('invite');
+    const data = await window.exchange({ invite: [names.person.trim() || null, names.machine.trim() || null] });
     setOffer(data);
     setPhase('invite');
   }
   async function join() {
     const { signal } = lease.current;
     let selected = null;
-    const entry = await connectBrowser(scan(canvas.current), {
+    const code = scan(canvas.current);
+    const labels = await window.exchange({ read: [code, ...offer.labels] });
+    if (signal.aborted) return;
+    const entry = await connectBrowser(code, {
       scan: offer.link, mode: 'person', gatewayId: new Uint8Array(offer.id), gatewayEpoch: offer.epoch,
-      expiresAt: offer.expiry, inviter: 'Alice', machine: 'Studio', closed: signal,
+      expiresAt: offer.expiry, inviter: labels.person ?? fallback, machine: labels.machine ?? fallback, closed: signal,
       active: () => Date.now() < offer.expiry,
       begin: (...begin) => window.exchange({ begin }),
       apply: (...apply) => window.exchange({ apply }),
     }, module, () => selected);
-    if (!entry || signal.aborted) throw new Error('Invalid invitation');
+    if (signal.aborted) return;
+    if (!entry) throw new Error('Invalid invitation');
     setPrompt({ ...entry, async join(consent) {
       const name = field.current.value.trim();
-      if (new TextEncoder().encode(name).length > 256 || /[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/u.test(name)) return false;
+      if (new TextEncoder().encode(name).length > 256 || labelError(name)) return false;
       selected = name || null;
       const sent = await entry.join(consent);
       if (sent && !signal.aborted) setLastName(name);
@@ -149,28 +200,18 @@ function Preview({ module }) {
     <header><strong>Simulation · no real access</strong><span>{offer && `${seconds}s`}</span></header>
     <h1 aria-live="polite">{next[phase] ?? phase}</h1>
     <div className="panels">
-      <article id="alice" tabIndex={-1} aria-label="Alice">
-        <h2>Alice · Owner</h2>
-        {done && <p>{phase}</p>}
-        {(done || phase === 'ready') && <Button onClick={() => run(invite)}>New invitation</Button>}
-        {phase === 'invite' && <><p>Studio · Member</p><canvas aria-label="Invitation QR code" ref={canvas} /></>}
-        {phase === 'join' && <p>Waiting for Bob’s response.</p>}
-        {phase === 'pending' && <Button onClick={() => run(inspect)}>Scan response</Button>}
-        {review && <><Details review={review} />
-          <p>Membership does not share a Space or private history.</p>
-          <div className="actions"><Button disabled={phase !== 'review'} onClick={() => decide('approve')}>Approve</Button>
-            <Button disabled={phase !== 'review'} variant="outline" onClick={() => decide('decline')}>Decline</Button></div></>}
-      </article>
+      <Owner phase={phase} done={done} names={names} setNames={setNames} canvas={canvas}
+        invite={() => run(invite)} inspect={() => run(inspect)} review={review} decide={decide} />
       <article id="bob" tabIndex={-1} aria-label="Bob">
         <h2>Bob · Companion</h2>
         {done && <p>{phase}</p>}
-        {phase === 'ready' && <p>Waiting for Alice’s invitation.</p>}
+        {phase === 'ready' && <p>Waiting for an invitation.</p>}
         {phase === 'invite' && <Button onClick={() => run(join)}>Scan invitation</Button>}
         {prompt && <Enrollment prompt={prompt} onClose={() => finish('Preview closed')} beforeConsent={
           <div>
             <label htmlFor="display-name">Display name (optional)</label>
             <Input ref={field} id="display-name" defaultValue={lastName} autoComplete="off" maxLength={64} aria-describedby="sharing" />
-            <p id="sharing">Alice will see this name with your request. You can leave it blank.</p>
+            <p id="sharing">The inviter will see this name with your request. You can leave it blank.</p>
           </div>
         } />}
       </article>

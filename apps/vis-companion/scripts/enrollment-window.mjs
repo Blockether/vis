@@ -51,16 +51,41 @@ const html = `<!doctype html><html lang="en" data-theme="blockether-light" data-
 
 async function check(page, simulation) {
   const click = name => page.getByRole('button', { name, exact: true }).click();
+  const person = page.getByLabel('Your display name (optional)', { exact: true });
+  const machine = page.getByLabel('Gateway name (optional)', { exact: true });
+  assert.equal(await person.inputValue(), 'Alice');
+  assert.equal(await machine.inputValue(), 'Studio');
   let previous;
   let saved = '';
+  const create = page.getByRole('button', { name: 'New invitation' });
+  for (const [field, invalid] of [[person, '\u200b'], [person, '\u2800'], [machine, '\u0301'], [machine, '\u0345'], [machine, 'AB\u202e']]) {
+    const before = await field.inputValue();
+    await field.fill(invalid);
+    assert.ok(await create.isDisabled());
+    assert.equal(await field.getAttribute('aria-invalid'), 'true');
+    assert.ok(await page.getByRole('alert').isVisible());
+    await field.fill(before);
+    assert.ok(await create.isEnabled());
+  }
   const rejectPrevious = () => assert.rejects(
     page.evaluate(approve => window.exchange({ approve }), previous), /Expired or invalid request/);
   for (const [width, choice] of [[320, 'Close'], [320, 'Replay'], [320, 'Decline'], [960, 'Approve']]) {
     await page.setViewportSize({ width, height: 760 });
+    const [who, where] = {
+      Close: ['Alice', 'Studio'], Replay: ['', 'Warszawa'], Decline: ['Łucja', ''], Approve: ['<Zoë>', 'Home & Work'],
+    }[choice];
+    if (choice === 'Decline') assert.equal(await person.inputValue(), '');
+    if (choice === 'Approve') assert.equal(await machine.inputValue(), '');
+    await person.fill(who);
+    await machine.fill(where);
+    assert.ok(await page.evaluate(() => document.querySelector('#preview').scrollWidth <= innerWidth));
     await click('New invitation');
     await click('Scan invitation');
     assert.ok(await page.getByRole('button', { name: 'Join' }).isDisabled());
-    const field = page.getByLabel('Display name (optional)');
+    const gateway = where || 'Name not provided';
+    assert.equal(await page.locator('#bob section h2 bdi').textContent(), gateway);
+    assert.equal(await page.locator('#bob [role=status] bdi').textContent(), who || 'Name not provided');
+    const field = page.getByLabel('Display name (optional)', { exact: true });
     assert.equal(await field.inputValue(), saved);
     const name = { Close: 'Bob', Replay: 'Bob', Decline: '   ', Approve: '<Bob & Zoë>' }[choice];
     await field.fill(name);
@@ -70,8 +95,8 @@ async function check(page, simulation) {
     await click('Join');
     await click('Scan response');
     assert.equal(simulation.sent, saved || null);
-    await page.getByText('Studio · Browser · Role: Member').waitFor();
-    assert.equal(await page.locator('#alice bdi').textContent(), saved || 'Not provided');
+    await page.getByText('Technical details').waitFor();
+    assert.deepEqual(await page.locator('#alice bdi').allTextContents(), [saved || 'Not provided', gateway]);
     assert.equal(await page.locator('details').getAttribute('open'), null);
     await page.getByText('Technical details').click();
     assert.ok(await page.evaluate(() => document.querySelector('#preview').scrollWidth <= innerWidth));
@@ -93,6 +118,14 @@ async function check(page, simulation) {
     assert.equal(await page.getByRole('img').count(), 0);
     console.error(`${width}px: ${choice} passed`);
   }
+  for (const mutation of ['swap', 'rename', 'strip', 'replay']) {
+    simulation.mutation = mutation;
+    await click('New invitation');
+    await click('Scan invitation');
+    await page.locator('#alice').getByText('Request failed or expired').waitFor();
+    assert.equal(await page.getByRole('checkbox').count(), 0);
+  }
+  simulation.mutation = null;
   for (const change of ['rename', 'strip', 'replay']) {
     simulation.change = change;
     simulation.rejected = false;
@@ -108,8 +141,10 @@ async function check(page, simulation) {
   await click('New invitation');
   await click('Scan invitation');
   await click('Not now');
+  simulation.checkExpiry = true;
   await click('New invitation');
   await page.getByText('Invitation expired', { exact: true }).first().waitFor({ timeout: 70000 });
+  assert.equal(simulation.expiredRejected, true);
   await click('New invitation');
   await page.getByRole('button', { name: 'Scan invitation' }).waitFor();
 }
@@ -134,7 +169,15 @@ async function run(engine, test) {
       if (frame !== page.mainFrame() || frame.url() !== origin) throw new Error('Invalid channel');
       // A cancellation waits for any in-flight proof before clearing its result.
       const reply = queue.then(async () => {
-        if (action === 'invite') simulation.sent = undefined;
+        if (test && action.invite) simulation.sent = undefined;
+        if (test && action.read) {
+          const [, person, machine] = action.read;
+          if (simulation.mutation === 'swap') action.read.splice(1, 2, machine, person);
+          if (simulation.mutation === 'rename') person.name = 'Other';
+          if (simulation.mutation === 'strip') machine.name = null;
+          if (simulation.mutation === 'replay') action.read[1] = simulation.oldPerson;
+          if (!simulation.mutation) simulation.oldPerson = person;
+        }
         if (test && Array.isArray(action.apply)) {
           simulation.sent = action.apply[2];
           if (simulation.change === 'rename') action.apply[2] = 'Mallory';
@@ -142,8 +185,20 @@ async function run(engine, test) {
           if (simulation.change === 'replay') action.apply[3] = simulation.previous;
           if (!simulation.change) simulation.previous = action.apply[3];
         }
+        // Try the exact signed scan after expiry, before UI cancellation can
+        // invalidate the slot. The gateway must deny even without the timer.
+        if (test && action === 'cancel' && simulation.lateScan) {
+          await new Promise(resolve => setTimeout(resolve, 50));
+          process.stdout.write(JSON.stringify(simulation.lateScan) + '\n');
+          simulation.expiredRejected = JSON.parse((await replies.next()).value) === null;
+          simulation.lateScan = null;
+        }
         process.stdout.write(JSON.stringify(action) + '\n');
         const result = JSON.parse((await replies.next()).value);
+        if (test && action.invite && simulation.checkExpiry) {
+          simulation.lateScan = { read: [result.link, ...result.labels] };
+          simulation.checkExpiry = false;
+        }
         if (test && Array.isArray(action.apply)) simulation.rejected = result === null;
         if (result === null) throw new Error('Expired or invalid request');
         return result;
