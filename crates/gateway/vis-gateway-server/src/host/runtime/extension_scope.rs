@@ -455,7 +455,19 @@ impl Installed {
                 report.await.map(|report| (report, attachments))
             };
             let loaded = scopes.load_current(key.root.as_deref(), load).await?;
-            let ((workers, declarations, failed), attachments) = loaded;
+            let ((mut workers, declarations, failed), attachments) = loaded;
+            if !sid.is_empty() {
+                let settings = self
+                    .store
+                    .settings_read(SettingOwner::Session(sid.into()))
+                    .await
+                    .map_err(|_| io::Error::other("Cannot load session tool filters"))?;
+                if let Some(value) = settings.get(crate::store::SESSION_TOOLS) {
+                    let filters: Vec<String> =
+                        serde_json::from_value(value.clone()).map_err(io::Error::other)?;
+                    workers.filter_tools(&filters);
+                }
+            }
             crate::host::extensions::rebuild::start(&self.gateway.borrow());
             let catalog = Rc::new(Catalog {
                 workers: Rc::new(workers),
@@ -598,6 +610,26 @@ impl Installed {
             }));
         }
         (catalog, complete)
+    }
+
+    pub(crate) async fn set_tools(
+        &self,
+        sid: String,
+        filters: Vec<String>,
+    ) -> Result<(), ApiError> {
+        let owner = SettingOwner::Session(sid.clone());
+        let current = self.store.settings_read(owner.clone()).await?;
+        self.store
+            .settings_write(
+                owner,
+                current,
+                [(crate::store::SESSION_TOOLS.into(), Some(json!(filters)))].into(),
+            )
+            .await?;
+        self.retained.reload_session(&sid);
+        self.prompt_cache.release(&sid);
+        self.release_extension_session(&sid).await;
+        Ok(())
     }
 
     pub(crate) async fn release_extension_session(&self, sid: &str) {

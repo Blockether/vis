@@ -73,6 +73,13 @@ fn row<A: ArgsSchema, T: schemars::JsonSchema>(
     tag: &str,
 ) -> vis_extension::Result<Value> {
     let mut row = manifest::tool_declaration::<A, T>(id, doc)?;
+    if let Some(fields) = row["parameters"].as_array_mut()
+        && let Some(field) = fields
+            .iter_mut()
+            .find(|field| field["name"] == "timeout" && field["default"].is_null())
+    {
+        field["default"] = json!(DEFAULT_EVAL_TIMEOUT.as_secs());
+    }
     let fields = row.as_object_mut().ok_or(Error::InvalidResult)?;
     fields.insert("activity".into(), activity);
     fields.insert("tag".into(), json!(tag));
@@ -507,7 +514,7 @@ impl Tool for ReplRefreshTool {
 #[serde(deny_unknown_fields)]
 struct EvalArgs {
     /// Python source to evaluate.
-    #[serde(default, alias = "source")]
+    #[serde(alias = "source")]
     code: String,
     /// Project directory the interpreter runs in.
     #[serde(default)]

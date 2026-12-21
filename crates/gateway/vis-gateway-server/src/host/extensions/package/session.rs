@@ -317,6 +317,7 @@ fn callback_slot(
         .find(|field| field.is_some())
 }
 
+#[derive(Clone)]
 struct Export {
     worker: usize,
     target: String,
@@ -2051,6 +2052,19 @@ impl Extensions {
         self.tools.keys()
     }
 
+    // Filter the actual export table before either guest bindings or nested calls see it.
+    pub(in crate::host) fn filter_tools(&mut self, filters: &[String]) {
+        Rc::make_mut(&mut self.tools)
+            .retain(|key, export| tool_selected(export.binding.as_deref().unwrap_or(key), filters));
+        self.prompts.retain(|row| {
+            !built_in::reserved(&row.text.name)
+                || self
+                    .tools
+                    .values()
+                    .any(|e| self.workers[e.worker].owner == row.text.name)
+        });
+    }
+
     pub(in crate::host) fn declarations(&self) -> impl Iterator<Item = ToolBinding> + '_ {
         self.tools.iter().map(|(name, export)| {
             let row = &export.declaration;
@@ -2354,6 +2368,43 @@ fn context_text(reply: Option<Value>, owner: Option<&str>) -> Option<String> {
     }
 }
 
+fn tool_selected(name: &str, filters: &[String]) -> bool {
+    let name = name.replace('/', ".");
+    let mut positive = false;
+    let mut allowed = false;
+    for rule in filters {
+        let deny = rule.starts_with('-');
+        positive |= !deny;
+        let pattern = rule
+            .strip_prefix('-')
+            .unwrap_or(rule)
+            .replace('/', ".")
+            .replace('-', "_");
+        let matches = if let Some((first, last)) = pattern.split_once('*') {
+            name.strip_prefix(first).is_some_and(|mut rest| {
+                let mut parts = last.split('*');
+                let suffix = parts.next_back().unwrap_or_default();
+                for part in parts {
+                    let Some((_, tail)) = rest.split_once(part) else {
+                        return false;
+                    };
+                    rest = tail;
+                }
+                rest.ends_with(suffix)
+            })
+        } else {
+            pattern == name
+        };
+        if matches {
+            if deny {
+                return false;
+            }
+            allowed = true;
+        }
+    }
+    !positive || allowed
+}
+
 // Schema order can put a required argument after a default, as in py.repl_refresh.
 fn project_parameters(contract: &mut Object) {
     if let Some(params) = contract.get_mut("parameters").and_then(Value::as_array_mut) {
@@ -2363,73 +2414,143 @@ fn project_parameters(contract: &mut Object) {
     }
 }
 
+fn argument_label(p: &Value) -> Option<String> {
+    let name = p["name"].as_str()?;
+    let has = |kind: &str| p["type"] == kind || items(&p["type"]).any(|t| t == kind);
+    let default = &p["default"];
+    let mut label = name.to_owned();
+    if has("array") {
+        label.push_str(if has("string") { "+" } else { "[]" });
+    } else if has("boolean") {
+        label.push_str(if default == true { "=true" } else { "~" });
+    } else if has("integer") {
+        label.push('#');
+    } else if has("number") && name != "timeout" {
+        label.push_str(":number");
+    }
+    if default.is_number() || default.as_str().is_some_and(|s| !s.is_empty()) {
+        label.push('=');
+        label.push_str(
+            &default
+                .as_str()
+                .map_or_else(|| default.to_string(), str::to_owned),
+        );
+    }
+    if p["required"] == true {
+        label.push('!');
+    }
+    Some(label)
+}
+
 fn project_guide(
     runtime: &str,
     tools: impl Iterator<Item = (&'static str, ToolBinding)>,
 ) -> String {
     use std::fmt::Write as _;
     let bb = runtime == "bb";
+    let sep = if bb { "/" } else { "." };
     let mut languages = BTreeMap::new();
+    let mut methods = BTreeSet::new();
     let mut signatures = BTreeMap::<_, BTreeSet<_>>::new();
+    let mut exceptions = Vec::new();
+    let mut example = None;
+    let mut count = 0;
     for (language, tool) in tools {
         let Some((alias, method)) = tool.tool.split_once(['.', '/']) else {
             continue;
         };
         languages.insert(alias.to_owned(), language);
-        let params = items(&tool.contract["parameters"])
-            .filter_map(|p| {
-                let name = p["name"].as_str()?;
-                let marker = if p["required"] == true { "!" } else { "?" };
-                Some(if bb {
-                    format!(":{name} {marker}")
-                } else {
-                    format!("{name}={marker}")
-                })
-            })
-            .collect::<Vec<_>>()
-            .join(if bb { " " } else { ", " });
+        methods.insert(method.to_owned());
+        let mut params = items(&tool.contract["parameters"])
+            .filter_map(argument_label)
+            .collect::<Vec<_>>();
+        // Named arguments have no order. Keep required fields first.
+        params.sort_by_key(|field| (!field.ends_with('!'), field.clone()));
+        let name = format!("{alias}{sep}{method}");
+        if !params.iter().any(|p| p == "cwd") {
+            exceptions.push(name.clone());
+        } else if method == "repl_status"
+            && params.len() == 1
+            && (alias == "py" || example.is_none())
+        {
+            example = Some(name);
+        }
         signatures
             .entry((method.to_owned(), params))
             .or_default()
             .insert(alias.to_owned());
+        count += 1;
     }
-    if languages.is_empty() {
+    if count == 0 {
         return String::new();
     }
-    let names = languages
-        .iter()
-        .map(|(key, value)| format!("{key}={value}"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let mut text = format!(
-        "\nProject tools. Replace {{lang}} with a prefix ({names}). Replace ! with a required value, ? with an optional value or omit that argument."
-    );
-    if bb {
-        text.push_str("\nPass a keyword map. Calls start immediately. Dereference with @ or use (gather a b) for results in order.");
-    } else {
-        text.push_str("\nUse named arguments. Await each call or use await gather(a, b) for results in order.");
+    let mut text = String::new();
+    for (name, language) in &languages {
+        let _ = write!(text, " {name}={language}");
     }
-    for ((method, params), aliases) in signatures {
-        if method == "repl_status" && aliases.contains("py") && params.contains("cwd") {
-            text.push_str(if bb {
-                "\nExample: @(py/repl_status {:cwd \".\"})"
-            } else {
-                "\nExample: print(await py.repl_status(cwd=\".\"))"
-            });
+    text.push_str(". * all.\n");
+    if bb {
+        if let Some(name) = example {
+            let _ = write!(text, "@({name} {{:cwd \".\"}}) ");
         }
-        let prefixes = if aliases.len() == languages.len() && languages.len() > 1 {
-            vec!["{lang}".to_owned()]
+        text.push_str("Optional keyword map. Eager. @handle or (gather a b) returns ordered results. (get result \"state\").");
+    } else {
+        if let Some(name) = example {
+            let _ = write!(text, "print(await {name}(cwd=\".\")) ");
+        }
+        text.push_str("Named arguments. await or await gather(a,b) in order.");
+    }
+    text.push_str("\nOptional text. ! required, + text/list, [] list, ~ bool=false, # int. Timeouts numeric seconds except _ms.");
+    let shared = exceptions.len() * 2 < count;
+    if shared {
+        text.push_str(" cwd everywhere");
+        if !exceptions.is_empty() {
+            let _ = write!(text, " except {}", exceptions.join(","));
+        }
+        text.push('.');
+    }
+    if methods.contains("format") {
+        text.push_str(" Format: source XOR nonempty paths.");
+    }
+    // Group equal signatures only. A partial selection must never imply extra calls.
+    let mut groups = BTreeMap::<_, Vec<_>>::new();
+    for ((method, mut args), aliases) in signatures {
+        if shared {
+            args.retain(|a| a != "cwd");
+        }
+        let prefix = if aliases.len() == languages.len() && languages.len() > 1 {
+            "*".to_owned()
         } else {
-            aliases.into_iter().collect()
+            aliases.into_iter().collect::<Vec<_>>().join(",")
         };
-        for prefix in prefixes {
-            if !bb {
-                let _ = write!(text, "\n{prefix}.{method}({params})");
-            } else if params.is_empty() {
-                let _ = write!(text, "\n({prefix}/{method})");
-            } else {
-                let _ = write!(text, "\n({prefix}/{method} {{{params}}})");
-            }
+        groups
+            .entry((prefix, args.join(" ")))
+            .or_default()
+            .push(method);
+    }
+    let mut groups = groups.into_iter().collect::<Vec<_>>();
+    groups.sort_by(|a, b| a.1.cmp(&b.1));
+    for ((prefix, args), names) in groups {
+        let _ = write!(text, "\n{prefix}{sep}{}", names.join(","));
+        if !args.is_empty() {
+            let _ = write!(text, " {args}");
+        }
+    }
+    if languages.contains_key("rs") && methods.contains("workspace") {
+        text.push_str("\nRust workspace→package,test_paths.");
+    }
+    if methods.iter().any(|m| m.starts_with("repl_")) {
+        text.push_str("\nREPL persists per project/language until stop/restart.");
+    }
+    for (method, keys) in [
+        ("check", "is_clean diagnostics"),
+        ("run_tests", "is_passed failures"),
+        ("format", "changed/source"),
+        ("repl_eval", "value output"),
+        ("repl_status", "state"),
+    ] {
+        if methods.contains(method) {
+            let _ = write!(text, "\n{method}→{keys}");
         }
     }
     text
@@ -2548,6 +2669,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn tool_selection_matches_guest_paths_and_denies_take_priority() {
+        let selected = |name, rules: &[&str]| {
+            tool_selected(
+                name,
+                &rules.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+            )
+        };
+        assert!(selected("py/check", &["py.check"]));
+        assert!(!selected("py.repl_status", &["py.check"]));
+        assert!(!selected("py.repl_status", &["*", "-py.repl-*"]));
+        assert!(selected("rs.workspace", &["-py.*"]));
+        assert!(selected("rs.run_tests", &["r*.run*ts"]));
+        assert!(!selected("rs.run_tests", &["r*.run*t"]));
+    }
+
+    #[test]
     fn project_parameters_allow_required_fields_after_defaults() {
         let row = json!({"parameters":[{"name":"cwd","required":false},{"name":"modules","required":true}]});
         let mut contract = binding_contract("py.repl_refresh", &row, false);
@@ -2555,6 +2692,32 @@ mod tests {
         assert_eq!(contract["parameters"][0]["kind"], "keyword_only");
         assert_eq!(contract["parameters"][1]["kind"], "keyword_only");
         assert_eq!(contract["parameters"][1]["required"], true);
+    }
+
+    #[test]
+    fn signature_groups_preserve_types_and_partial_language_availability() {
+        use vis_guest::runtime::services::binding;
+        let mut row = binding("py.check", &[], &[], "");
+        row.contract.insert("parameters".into(),json!([{"name":"paths","type":["string","array"]},{"name":"dry","type":"boolean","default":false}]));
+        let mut other = row.clone();
+        other.tool = "clj.check".to_owned();
+        other.contract["parameters"]
+            .as_array_mut()
+            .unwrap()
+            .reverse();
+        let text = project_guide(
+            "py3",
+            [
+                ("python", row),
+                ("clojure", other),
+                ("rust", binding("rs.workspace", &[], &[], "")),
+            ]
+            .into_iter(),
+        );
+        assert!(text.contains("clj,py.check dry~ paths+"));
+        assert!(!text.contains("*.check"));
+        assert!(!text.contains("repl_status"));
+        assert!(project_guide("bb", std::iter::empty()).is_empty());
     }
 
     #[test]
@@ -2573,14 +2736,15 @@ mod tests {
             )
         };
         let py = guide("py3");
-        assert!(py.contains("{lang}.repl_status(cwd=?)"));
-        assert!(py.contains("py.run_tests(path=!, extra=?)"));
-        assert!(py.contains("rs.workspace()"));
-        assert!(!py.contains("py/"));
+        assert!(py.contains("*.repl_status cwd"));
+        assert!(py.contains("py.run_tests path! extra"));
+        assert!(py.contains("rs.workspace"));
+        assert!(py.contains("print(await py.repl_status"));
         let bb = guide("bb");
-        assert!(bb.contains("({lang}/repl_status {:cwd ?})"));
-        assert!(bb.contains("(py/run_tests {:path ! :extra ?})"));
-        assert!(bb.contains("(rs/workspace)"));
+        assert!(bb.contains("*/repl_status cwd"));
+        assert!(bb.contains("py/run_tests path! extra"));
+        assert!(bb.contains("rs/workspace"));
+        assert!(bb.contains("@(py/repl_status"));
         assert!(bb.contains("(gather a b)"));
         assert!(!bb.contains("await"));
     }

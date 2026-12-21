@@ -295,6 +295,22 @@ impl SessionHost for NativeSessionHost {
         ),
         all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
+    fn set_tools(&self, id: String, tools: Vec<String>) -> ApiFuture<'_, ()> {
+        Box::pin(async move {
+            let host = self.runtime.as_ref().ok_or_else(|| {
+                vis_gateway_core::ApiError::new(503, "runtime-unavailable", "No session runtime.")
+            })?;
+            host.set_tools(id, tools).await
+        })
+    }
+
+    #[cfg(any(
+        all(
+            any(target_os = "macos", target_os = "linux"),
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        ),
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+    ))]
     fn prepare(
         &self,
         input: vis_gateway_core::store::NewSession,

@@ -27,4 +27,4 @@ pub use results::*;
 pub use run::{DEFAULT_TIMEOUT, Run, RunError, ToolRun, run};
 
 /// Shared guidance for the built-in project tools.
-pub const PROMPT: &str = "REPL bindings persist per project and language until stop or restart. Select tests with paths and keyword. For Rust use package and test_paths from workspace. Results: check returns is_clean and diagnostics, run_tests returns is_passed and failures, format returns changed or source, repl_eval returns value and output, repl_status returns state.";
+pub const PROMPT: &str = "Project tools.";

@@ -4179,3 +4179,27 @@ async fn dictation_language_survives_reopen_and_settings_edits() {
     .unwrap();
     worker.join().unwrap();
 }
+
+#[tokio::test]
+async fn session_tool_filters_survive_creation() {
+    let home = Shadow::new();
+    let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let created = store
+        .session_create(NewSession {
+            tools: Some(vec!["-py.repl_status".into()]),
+            ..NewSession::default()
+        })
+        .await
+        .unwrap();
+    let metadata = store
+        .settings_read(SettingOwner::Session(created.facts.session.id))
+        .await
+        .unwrap();
+    drop(store);
+    worker.join().unwrap();
+    assert_eq!(
+        metadata.get("session_tools"),
+        Some(&json!(["-py.repl_status"]))
+    );
+}

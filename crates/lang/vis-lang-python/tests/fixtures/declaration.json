@@ -575,10 +575,9 @@
               "aliases": [
                 "source"
               ],
-              "default": "",
               "doc": "Python source to evaluate.",
               "name": "code",
-              "required": false,
+              "required": true,
               "type": "string"
             },
             {
@@ -589,7 +588,7 @@
               "type": "string"
             },
             {
-              "default": null,
+              "default": 30,
               "doc": "Seconds to wait for the answer.",
               "name": "timeout",
               "required": false,
@@ -684,7 +683,7 @@
               ]
             },
             {
-              "default": null,
+              "default": 30,
               "doc": "Seconds to wait for the answer.",
               "name": "timeout",
               "required": false,
@@ -1135,7 +1134,7 @@
       }
     ]
   },
-  "prompt": "REPL bindings persist per project and language until stop or restart. Select tests with paths and keyword. For Rust use package and test_paths from workspace. Results: check returns is_clean and diagnostics, run_tests returns is_passed and failures, format returns changed or source, repl_eval returns value and output, repl_status returns state.",
+  "prompt": "Project tools.",
   "settings": [
     {
       "default": false,
