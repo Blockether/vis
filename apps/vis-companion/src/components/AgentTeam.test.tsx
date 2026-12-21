@@ -82,7 +82,7 @@ it('previews a finished reply without opening its session and skips empty result
   expect(onOpen).toHaveBeenCalledWith('child');
 });
 
-it('links a stage to its row and direct prerequisites on hover and focus', () => {
+it('links a stage to its row and all prerequisites on hover, click and focus', () => {
   const agents = [[], [], ['a3', 'a4'], [], ['a5', 'a6']].map((after, i) => ({
     ...child, session_id: String(i), id: 'a' + (i + 3), after, created_at: T0 + i,
   }));
@@ -99,9 +99,17 @@ it('links a stage to its row and direct prerequisites on hover and focus', () =>
   fireEvent.pointerLeave(node);
   expect(marked()).toEqual([]);
   const last = within(map).getByRole('button', { name: /A7, .*after A5, A6/ });
+  const chain = ['source', 'source', 'source', 'source', 'target'];
+  fireEvent.pointerEnter(last, { pointerType: 'mouse' });
+  expect(marked()).toEqual(chain);
+  fireEvent.pointerLeave(last);
+  expect(marked()).toEqual([]);
+  fireEvent.click(last);
+  expect(marked()).toEqual(chain);
+  fireEvent.keyDown(last, { key: 'Escape' });
+  expect(marked()).toEqual([]);
   fireEvent.focus(last);
-  expect(marked()).toEqual(['source', 'source', 'target']);
-  expect(container.querySelector('[data-agent-row="2"]')?.closest('li')).toHaveAttribute('data-highlight', 'source');
+  expect(marked()).toEqual(chain);
   fireEvent.blur(last);
   expect(marked()).toEqual([]);
 });

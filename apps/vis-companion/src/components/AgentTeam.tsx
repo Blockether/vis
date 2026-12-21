@@ -640,9 +640,21 @@ function AgentRoleIcon({ agent }: { agent: Subagent }) {
   </>;
 }
 
+function stageSources(rows: readonly Subagent[], active: Subagent) {
+  const siblings = new Map(rows.filter(row => row.parent_id === active.parent_id).map(row => [row.id, row]));
+  const sources = new Set(active.after);
+  // Set iteration visits newly added IDs once, even when paths overlap.
+  for (const id of sources) {
+    for (const input of siblings.get(id)?.after ?? []) sources.add(input);
+  }
+  return sources;
+}
+
 function TeamTree({ rows, leader, now, onSelect, dock }: TableProps) {
   const mode = useContext(TeamArrows);
-  const [active, setActive] = useState<Subagent>();
+  const [activeId, setActiveId] = useState<string>();
+  const active = rows.find(row => row.session_id === activeId);
+  const sources = active ? stageSources(rows, active) : undefined;
   const map = mode === 'horizontal' || mode === 'vertical';
   const lines = !map && mode !== 'stages';
   const tracks = mode === 'stages' ? [] : dependencyTracks(rows, mode === 'fork');
@@ -656,7 +668,7 @@ function TeamTree({ rows, leader, now, onSelect, dock }: TableProps) {
   const timeWidth = Math.max(...times.map(time => time.length));
   return (
     <div className="pb-(--layout-sm)">
-      {mode === 'stages' && <TeamStages rows={rows} highlight={setActive} />}
+      {mode === 'stages' && <TeamStages rows={rows} highlight={agent => setActiveId(agent?.session_id)} />}
       {leader?.note && leader.end == null && (
         <TeamProse text={leader.note} className="py-(--layout-sm)" />
       )}
@@ -667,7 +679,7 @@ function TeamTree({ rows, leader, now, onSelect, dock }: TableProps) {
           const running = status.text === 'running';
           const update = running && (agent.note || agent.activity) ? agentUpdate(agent, rows) : undefined;
           const highlight = active?.session_id === agent.session_id ? 'target'
-            : active && active.parent_id === agent.parent_id && agent.id && active.after?.includes(agent.id) ? 'source' : undefined;
+            : active && active.parent_id === agent.parent_id && agent.id && sources?.has(agent.id) ? 'source' : undefined;
           return (
             <li key={agent.session_id} data-highlight={highlight}
               className="relative grid grid-cols-[minmax(0,1fr)_auto_1.5rem] gap-x-(--layout-sm) data-[highlight=target]:bg-accent-ink/15 data-[highlight=source]:bg-role-research/10" style={{ paddingLeft: lines ? gutter : 0 }}>
