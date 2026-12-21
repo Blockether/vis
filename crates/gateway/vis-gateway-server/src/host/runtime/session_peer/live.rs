@@ -247,7 +247,7 @@ impl Peer {
         &self,
         host: &LazyWorker,
         bindings: Bindings,
-        declarations: Vec<vis_guest::runtime::ToolBinding>,
+        declarations: Rc<crate::host::runtime::catalog::Declarations>,
         shell: bool,
     ) -> io::Result<()> {
         let catalog = self

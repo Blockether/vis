@@ -467,7 +467,7 @@ impl<'a> Tools<'a> {
             match file::edit(self.files, self.policy, caller, replay) {
                 Ok((value, None)) => return Ok(Window::Value(value)),
                 Ok((value, evidence)) => {
-                    self.touched(caller, replay, Access::Write);
+                    self.changed(caller, replay);
                     (Ok(Window::Value(value)), evidence)
                 }
                 Err(error) => (Err(error), None),
@@ -492,11 +492,7 @@ impl<'a> Tools<'a> {
         match replay.tool.as_str() {
             "grep" => search::grep(self, caller, replay),
             "ls" => listing::ls(self, caller, replay),
-            "show" => {
-                let window = file::show(self, caller, replay)?;
-                self.touched(caller, replay, Access::Read);
-                Ok(window)
-            }
+            "show" => file::show(self, caller, replay),
             "apropos" => discovery::apropos(
                 replay.arg(0),
                 replay.arg(1).as_str().unwrap_or_default(),
@@ -515,21 +511,15 @@ impl<'a> Tools<'a> {
         }
     }
 
-    /// Tell the search index that a tool read or wrote the file of `replay`.
-    fn touched(&self, caller: &Caller, replay: &Replay, access: Access) {
+    fn changed(&self, caller: &Caller, replay: &Replay) {
         let Some(search) = self.search else {
             return;
         };
         let Some(path) = replay.arg(0).as_str().map(spelling) else {
             return;
         };
-        let Ok(grant) = self.policy.path(caller, access, &path) else {
-            return;
-        };
-        if access == Access::Write {
+        if let Ok(grant) = self.policy.path(caller, Access::Write, &path) {
             search.changed(&grant.path);
-        } else {
-            search.accessed(&grant.path);
         }
     }
 

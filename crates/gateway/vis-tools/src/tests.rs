@@ -175,6 +175,86 @@ fn verbose_edit_preserves_wide_utf8_lines_and_crlf() {
 }
 
 #[test]
+fn show_ranks_the_granted_path_without_resolving_it_again() {
+    struct Count(Cell<usize>);
+    impl Policy for Count {
+        fn tool(&self, _: &Caller, _: &str) -> Result<(), Error> {
+            Ok(())
+        }
+        fn path(
+            &self,
+            caller: &Caller,
+            access: Access,
+            requested: &str,
+        ) -> Result<PathGrant, Error> {
+            self.0.set(self.0.get() + 1);
+            TestPolicy.path(caller, access, requested)
+        }
+    }
+    let file = TestFile(RefCell::new(b"ok".to_vec()), None);
+    let ids = Ids::default();
+    let policy = Count(Cell::new(0));
+    let mut tools = Tools::new(&file, &policy, &ids).with_search(&Index, &TestClock);
+    let result = call(
+        &mut tools,
+        &caller("reader"),
+        "show",
+        json!(["source"]),
+        Value::Null,
+    );
+    assert_eq!(result["__vis_page__"]["text"], "source  1-1 of 1\n1│ ok");
+    assert_eq!(policy.0.get(), 1);
+}
+
+#[test]
+fn show_counts_the_unseen_tail_with_mixed_line_endings() {
+    let ids = Ids::default();
+    for source in [
+        "",
+        "\n",
+        "a",
+        "a\n",
+        "a\n\nb",
+        "ą\nb\nć\n",
+        "a\r\nb\rc",
+        "a\n\rb\r\n",
+        "a\r\r",
+    ] {
+        let file = TestFile(RefCell::new(source.as_bytes().to_vec()), None);
+        let mut tools = Tools::new(&file, &TestPolicy, &ids);
+        let rows: Vec<_> = crate::file::lines(source).map(|(_, row)| row).collect();
+        for start in [1, 2, 4] {
+            let result = call(
+                &mut tools,
+                &caller("reader"),
+                "show",
+                json!(["a", start]),
+                json!({"limit":1}),
+            );
+            let region = if start <= rows.len() {
+                format!("{start}-{start}")
+            } else {
+                "0 lines".into()
+            };
+            let body = rows
+                .get(start - 1)
+                .map(|row| format!("\n{start}│ {row}"))
+                .unwrap_or_default();
+            let page = &result["__vis_page__"];
+            assert_eq!(
+                page["text"],
+                format!("a  {region} of {}{body}", rows.len()),
+                "{source:?}"
+            );
+            assert_eq!(
+                page["next_offset"],
+                json!((start < rows.len()).then_some(start + 1))
+            );
+        }
+    }
+}
+
+#[test]
 fn file_verb_fixture() {
     let fixture = load_fixture("file-verbs");
     for case in fixture["cases"].as_array().unwrap() {

@@ -123,11 +123,21 @@ pub(crate) fn show(
     });
     let mut body = String::new();
     let mut total = 0;
-    for (i, (_, row)) in lines(text).enumerate() {
-        total = i + 1;
-        if (start..=stop).contains(&total) {
+    let mut rows = lines(text);
+    for (_, row) in rows.by_ref().take(stop) {
+        total += 1;
+        if start <= total {
             let _ = write!(body, "\n{total}│ {row}");
         }
+    }
+    // Count the rest without splitting every line in an LF-only file.
+    // The shared iterator also handles lone CR and mixed line endings.
+    if total == stop {
+        total = if text.contains('\r') {
+            total + rows.count()
+        } else {
+            text.matches('\n').count() + usize::from(!text.is_empty() && !text.ends_with('\n'))
+        };
     }
     let stop = stop.min(total);
     let region = if start <= stop {
@@ -145,6 +155,9 @@ pub(crate) fn show(
             options.clone(),
         )
     };
+    if let Some(search) = tools.search {
+        search.accessed(&permit.path);
+    }
     if is_window {
         return Ok(Window::Value(json!(if let Some(footer) = footer {
             format!("{text}\n{footer}")

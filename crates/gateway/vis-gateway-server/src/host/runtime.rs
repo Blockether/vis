@@ -1293,7 +1293,7 @@ impl LazyWorker {
             let link = worker.link.clone();
             bindings.handles = link.handles;
             bindings.mcp_roots = link.mcp_roots;
-            let declarations = bindings.declarations();
+            let declarations = catalog::Declarations::capture(&bindings, None);
             if let Some(saved) = &mut worker.continuity {
                 saved.key.declarations.clone_from(&declarations);
             }
@@ -2109,9 +2109,13 @@ impl LazyWorker {
         let scope = self.scope.borrow().clone();
         let mut bindings = self.bindings(&scope).await;
         review.await.map_err(io::Error::other)??;
-        let declarations = bindings.declarations();
         let reusable = files.is_null();
         let prior = self.prior.take();
+        let saved = prior
+            .as_ref()
+            .and_then(|entry| entry.worker.continuity.as_ref());
+        let declarations =
+            catalog::Declarations::capture(&bindings, saved.map(|s| &s.key.declarations));
         if let Some(mut entry) = prior
             && reusable
             && entry.live()
@@ -2121,7 +2125,7 @@ impl LazyWorker {
             if key.runtime_id == self.facts.session.runtime_id
                 && key.interpreter == interpreter
                 && key.tool == self.tool_name
-                && key.declarations == declarations
+                && key.declarations.same_rows(&declarations)
                 && key.shell_on == shell_on
                 && key.session_root.as_deref() == self.facts.root.as_deref()
             {
@@ -2149,6 +2153,7 @@ impl LazyWorker {
                     let link = &mut entry.worker.link;
                     bindings.handles = link.handles.clone();
                     link.mcp_roots.clone_from(&bindings.mcp_roots);
+                    saved.key.declarations = Rc::clone(&declarations);
                     self.session_context.replace(saved.context.clone());
                     self.live.replace(saved.capabilities.take());
                     if let Some(peer) = &entry.worker.peer {

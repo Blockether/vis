@@ -182,11 +182,33 @@ fn language_calls_bind_once_and_validate_only_the_selected_runner() {
 }
 
 #[test]
+fn declarations_follow_the_scope_and_the_enabled_services() {
+    let mut bindings = Bindings::default();
+    bindings.installed = Some(Rc::default());
+    let saved = Declarations::capture(&bindings, None);
+    let next = |b: &Bindings| Declarations::capture(b, Some(&saved));
+    assert!(Rc::ptr_eq(&saved, &next(&bindings)));
+    bindings.history = true;
+    assert!(!saved.same_rows(&next(&bindings)));
+    bindings.history = false;
+    bindings.installed = Some(Rc::default());
+    let changed = next(&bindings);
+    assert!(!Rc::ptr_eq(&saved, &changed));
+    assert!(saved.same_rows(&changed));
+    bindings.installed = None;
+    let dynamic = next(&bindings);
+    assert!(!Rc::ptr_eq(
+        &dynamic,
+        &Declarations::capture(&bindings, Some(&dynamic))
+    ));
+}
+
+#[test]
 fn reuse_requires_the_same_tool_surface() {
     let mut cache = CatalogCache::default();
     let mut resolve = |bindings: &Bindings, shell| {
         cache
-            .resolve(bindings, bindings.declarations(), shell)
+            .resolve(bindings, Declarations::capture(bindings, None), shell)
             .unwrap()
     };
     let mut bindings = Bindings::default();

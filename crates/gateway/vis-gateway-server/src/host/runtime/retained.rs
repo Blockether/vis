@@ -18,7 +18,6 @@ use std::{
     time::Duration,
 };
 use tokio::time::Instant;
-use vis_guest::runtime::ToolBinding;
 
 const DEFAULT_TTL_MS: i64 = 1_800_000;
 const MAX_IDLE: usize = 8;
@@ -208,7 +207,7 @@ pub(super) struct Key {
     pub runtime_id: String,
     pub interpreter: Option<PathBuf>,
     pub tool: String,
-    pub declarations: Vec<ToolBinding>,
+    pub declarations: Rc<super::catalog::Declarations>,
     /// The `bash` setting when the worker started; a change starts a new worker.
     pub shell_on: bool,
 }
@@ -449,7 +448,7 @@ mod tests {
                             runtime_id: "runtime".into(),
                             interpreter: None,
                             tool: "eval".into(),
-                            declarations: vec![],
+                            declarations: Rc::default(),
                             shell_on: true,
                         },
                         context: Default::default(),
@@ -506,7 +505,7 @@ mod tests {
             runtime_id: String::new(),
             interpreter: None,
             tool: String::new(),
-            declarations: vec![],
+            declarations: Rc::default(),
             shell_on: true,
         };
         assert!(key.permits(&home, &root_dir, &policy));

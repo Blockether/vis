@@ -369,6 +369,15 @@ impl Bindings {
         )
     }
 
+    /// The installed exports are immutable for the life of this scope.
+    /// Client and MCP tools can change independently of it.
+    pub(super) fn fixed_exports(&self) -> Option<&Rc<super::extensions::Installed>> {
+        if !self.tools.is_empty() || !self.mcp_tools.is_empty() {
+            return None;
+        }
+        self.installed.as_ref()
+    }
+
     pub fn declarations(&self) -> Vec<ToolBinding> {
         CALLS
             .iter()
@@ -952,6 +961,29 @@ mod tests {
                 assert_eq!(count.get(), u64::MAX);
             })
             .await;
+    }
+
+    #[test]
+    fn client_and_mcp_tools_bypass_fixed_exports() {
+        let mut bindings = Bindings {
+            installed: Some(Rc::default()),
+            ..Bindings::default()
+        };
+        assert!(bindings.fixed_exports().is_some());
+        bindings.tools.push(history::binding());
+        assert!(bindings.fixed_exports().is_none());
+        bindings.tools.clear();
+        bindings.mcp_tools.push(McpTool {
+            id: "fixture.echo".into(),
+            server: "fixture".into(),
+            tool: "echo".into(),
+            kind: McpKind::Tool,
+            params: vec![],
+            summary: String::new(),
+            detail: String::new(),
+            rest: None,
+        });
+        assert!(bindings.fixed_exports().is_none());
     }
 
     fn message(error: ApiError) -> String {

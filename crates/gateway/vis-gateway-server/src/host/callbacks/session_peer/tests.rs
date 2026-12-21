@@ -212,7 +212,11 @@ impl HostCalls for Echo {
 fn setup(gw: &Rc<Gateway>, native: Arc<dyn HostCalls>) -> (Bridge, ScopeControl, Rc<Catalog>) {
     let bindings = Bindings::from_client(gw, "session");
     let catalog = crate::host::runtime::catalog::CatalogCache::default()
-        .resolve(&bindings, bindings.declarations(), true)
+        .resolve(
+            &bindings,
+            crate::host::runtime::catalog::Declarations::capture(&bindings, None),
+            true,
+        )
         .unwrap();
     let (bridge, scope) = start(super::Ports {
         gateway: Rc::downgrade(gw),

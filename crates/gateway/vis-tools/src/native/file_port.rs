@@ -80,6 +80,31 @@ pub(super) fn open_dir(path: &Path) -> rustix::io::Result<OwnedFd> {
     if parts.next() != Some(Component::RootDir) {
         return Err(Errno::INVAL);
     }
+    // Refuse links in every component with a single lookup when the kernel
+    // supports it. Keep the descriptor walk for other systems and long paths.
+    #[cfg(any(all(target_os = "macos", target_arch = "aarch64"), target_os = "linux"))]
+    if parts
+        .clone()
+        .all(|part| matches!(part, Component::Normal(_)))
+    {
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        let direct = fs::open(
+            path,
+            DIR.difference(OFlags::NOFOLLOW) | OFlags::NOFOLLOW_ANY,
+            Mode::empty(),
+        );
+        #[cfg(target_os = "linux")]
+        let direct = fs::openat2(
+            fs::CWD,
+            path,
+            DIR,
+            Mode::empty(),
+            fs::ResolveFlags::NO_SYMLINKS,
+        );
+        if let Ok(fd) = direct {
+            return Ok(fd);
+        }
+    }
     let mut fd = fs::open("/", DIR, Mode::empty())?;
     for component in parts {
         let Component::Normal(name) = component else {
@@ -450,4 +475,26 @@ impl EditFile for Edit<'_> {
         }
         Ok(())
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn directory_walk_rejects_parent_steps_and_links_at_any_depth() {
+    use std::os::unix::fs::symlink;
+    let temp = std::env::temp_dir().canonicalize().unwrap().join(format!(
+        "vis-dir-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(temp.join("real/nested")).unwrap();
+    symlink("real", temp.join("link")).unwrap();
+    assert!(open_dir(&temp.join("real/nested")).is_ok());
+    assert!(open_dir(&temp.join("link/nested")).is_err());
+    assert!(open_dir(&temp.join("link")).is_err());
+    assert!(open_dir(&temp.join("real/../real")).is_err());
+    assert!(open_dir(Path::new(".")).is_err());
+    std::fs::remove_dir_all(temp).unwrap();
 }

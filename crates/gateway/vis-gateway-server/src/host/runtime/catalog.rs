@@ -33,23 +33,40 @@ pub(in crate::host) struct Catalog(BTreeMap<String, Tool>);
 #[derive(Default)]
 pub(in crate::host) struct CatalogCache(Option<(Inputs, Rc<Catalog>)>);
 
-#[derive(PartialEq)]
 struct Inputs {
-    declarations: Vec<ToolBinding>,
-    // A client tool may shadow a language tool with the same declaration.
-    languages: BTreeMap<String, &'static str>,
+    declarations: Rc<Declarations>,
     shell: bool,
     subagents: bool,
 }
 
-impl CatalogCache {
-    pub(in crate::host) fn resolve(
-        &mut self,
-        bindings: &Bindings,
-        declarations: Vec<ToolBinding>,
-        shell: bool,
-    ) -> Result<Rc<Catalog>, ApiError> {
-        let languages = declarations
+/// Only immutable tool data crosses activations. A weak reference identifies
+/// the installed exports without keeping retired workers alive.
+#[derive(Default)]
+pub(in crate::host) struct Declarations {
+    rows: Vec<ToolBinding>,
+    languages: BTreeMap<String, &'static str>,
+    exports: std::rc::Weak<crate::host::extensions::Installed>,
+    features: [bool; 5],
+}
+
+impl Declarations {
+    pub(in crate::host) fn capture(bindings: &Bindings, prior: Option<&Rc<Self>>) -> Rc<Self> {
+        let features = [
+            bindings.council,
+            bindings.subagents,
+            bindings.goal,
+            bindings.history,
+            bindings.fold.is_some(),
+        ];
+        let exports = bindings.fixed_exports().map(Rc::downgrade);
+        if let (Some(saved), Some(current)) = (prior, &exports)
+            && current.ptr_eq(&saved.exports)
+            && features == saved.features
+        {
+            return Rc::clone(saved);
+        }
+        let rows = bindings.declarations();
+        let languages = rows
             .iter()
             .filter_map(|row| {
                 bindings
@@ -57,22 +74,46 @@ impl CatalogCache {
                     .map(|language| (row.tool.clone(), language))
             })
             .collect();
+        Rc::new(Self {
+            rows,
+            languages,
+            exports: exports.unwrap_or_default(),
+            features,
+        })
+    }
+
+    pub(super) fn same_rows(self: &Rc<Self>, other: &Rc<Self>) -> bool {
+        Rc::ptr_eq(self, other) || self.rows == other.rows
+    }
+}
+
+impl CatalogCache {
+    pub(in crate::host) fn resolve(
+        &mut self,
+        bindings: &Bindings,
+        declarations: Rc<Declarations>,
+        shell: bool,
+    ) -> Result<Rc<Catalog>, ApiError> {
         let inputs = Inputs {
             declarations,
-            languages,
             shell,
             subagents: bindings.subagents,
         };
-        if let Some((saved, catalog)) = &self.0
-            && *saved == inputs
+        if let Some((saved, catalog)) = &mut self.0
+            && saved.shell == shell
+            && saved.subagents == inputs.subagents
+            && (Rc::ptr_eq(&saved.declarations, &inputs.declarations)
+                || (saved.declarations.rows == inputs.declarations.rows
+                    && saved.declarations.languages == inputs.declarations.languages))
         {
+            saved.declarations = inputs.declarations;
             return Ok(Rc::clone(catalog));
         }
-        let rows = bindings::with_session_services(inputs.declarations.clone(), shell);
+        let rows = bindings::with_session_services(inputs.declarations.rows.clone(), shell);
         let catalog = Rc::new(Catalog::compile(
             rows.into_iter()
                 .chain(bindings::session_services(inputs.subagents)),
-            |id| inputs.languages.get(id).copied(),
+            |id| inputs.declarations.languages.get(id).copied(),
         )?);
         self.0 = Some((inputs, Rc::clone(&catalog)));
         Ok(catalog)
