@@ -9,6 +9,7 @@ import { SessionEventsContext } from '../lib/session-events';
 import { SessionSubscriptionHub } from '../lib/subscriptions';
 import type { SseEvent, Subagent, TranscriptTurn } from '../lib/types';
 import { AgentDock } from './AgentDock';
+import { stageGraph, stageLayout } from './team-stages';
 import { TeamArrows, TeamView as TeamViewContext } from './team-view';
 import { TurnAgents } from './AgentTeam';
 import {
@@ -90,7 +91,7 @@ it('links a stage to its row and all prerequisites on hover, click and focus', (
     <TurnAgents {...props} agents={agents} />
   </TeamViewContext.Provider>);
   const map = screen.getByRole('group', { name: 'Team stages' });
-  expect(map).toHaveTextContent('A3A4A5+A6A7');
+  expect(map.querySelectorAll('[data-stage-edge]')).toHaveLength(4);
   expect(screen.queryByRole('button', { name: /Dependencies for/ })).toBeNull();
   const node = within(map).getByRole('button', { name: /A5, .*after A3, A4/ });
   const marked = () => [...container.querySelectorAll('li[data-highlight]')].map(el => el.getAttribute('data-highlight'));
@@ -101,6 +102,8 @@ it('links a stage to its row and all prerequisites on hover, click and focus', (
   const last = within(map).getByRole('button', { name: /A7, .*after A5, A6/ });
   const chain = ['source', 'source', 'source', 'source', 'target'];
   fireEvent.pointerEnter(last, { pointerType: 'mouse' });
+  expect(map.querySelectorAll('[data-stage-edge=direct]')).toHaveLength(2);
+  expect(map.querySelectorAll('[data-stage-edge=indirect]')).toHaveLength(2);
   expect(marked()).toEqual(chain);
   fireEvent.pointerLeave(last);
   expect(marked()).toEqual([]);
@@ -112,6 +115,51 @@ it('links a stage to its row and all prerequisites on hover, click and focus', (
   expect(marked()).toEqual(chain);
   fireEvent.blur(last);
   expect(marked()).toEqual([]);
+});
+
+it('places a late independent input beside the other input to the final stage', () => {
+  const agents = [[], [], ['a3', 'a4'], [], ['a5', 'a6']].map((after, i) => ({
+    ...child, session_id: String(i), id: 'a' + (i + 3), after, created_at: T0 + i,
+  }));
+  const graph = stageGraph(agents);
+  expect(graph.levels.map(level => level.map(node => node.label))).toEqual([['A3', 'A4'], ['A5', 'A6'], ['A7']]);
+});
+
+it('keeps aligned links straight and rounds only the ends of diagonal links', () => {
+  const agents = [[], [], ['a1'], ['a1', 'a2']].map((after, i) => ({
+    ...child, session_id: String(i), id: 'a' + (i + 1), after,
+  }));
+  const graph = stageGraph(agents);
+  const { path } = stageLayout(graph, 640);
+  const [[top, bottom], [, target]] = graph.levels;
+  expect(path(bottom, target, 1)).not.toMatch(/[CQ]/);
+  expect(path(top, target, 0)).toMatch(/Q.*L.*Q/);
+});
+
+it('draws shared inputs once across five stages', () => {
+  const inputs = [[], [], [], [], [1, 2], [2, 3], [3, 4], [5, 6], [6, 7], [8], [8, 9], [10, 11]];
+  const agents = inputs.map((after, i) => ({
+    ...child, session_id: String(i), id: 'a' + (i + 1), after: after.map(k => 'a' + k), created_at: T0 + i,
+  }));
+  renderOpen(<TeamViewContext.Provider value="mix">
+    <TurnAgents {...props} agents={agents} />
+  </TeamViewContext.Provider>);
+  const map = screen.getByRole('group', { name: 'Team stages' });
+  expect(within(map).getAllByRole('button')).toHaveLength(12);
+  const graph = stageGraph(agents);
+  expect(graph.levels.map(level => level.length)).toEqual([4, 3, 2, 2, 1]);
+  const phone = stageLayout(graph, 300);
+  expect(phone.width).toBeLessThanOrEqual(300);
+  expect(phone.height).toBeGreaterThan(phone.width);
+  for (const node of graph.levels.flat()) {
+    expect(node.inputs.map(input => input.label)).toEqual(node.agent?.after?.map(id => id.toUpperCase()));
+  }
+  expect(map.querySelectorAll('[data-stage-edge]')).toHaveLength(15);
+  fireEvent.click(within(map).getByRole('button', { name: /^A5,/ }));
+  expect(map.querySelectorAll('[data-stage-edge=direct]')).toHaveLength(2);
+  expect(map.querySelectorAll('[data-stage-edge=indirect]')).toHaveLength(0);
+  fireEvent.click(within(map).getByRole('button', { name: /^A12,/ }));
+  expect(map.querySelectorAll('[data-stage-edge=indirect]')).toHaveLength(13);
 });
 
 it('points from each dependent agent to its prerequisites', () => {

@@ -3,8 +3,9 @@ import { TimeLabel } from './ui/time-label';
 import { JustifiedProse } from './JustifiedProse';
 import { IconText } from './ui/icon-text';
 import { TeamArrows, TeamView } from './team-view';
-import { ArrowRight, ArrowUpRight, Clock, Eye, Hourglass, LoaderCircle, Lock, Search, User, Users, Wrench } from 'lucide-react';
-import { type ComponentType, type CSSProperties, type ReactNode, useContext, useId, useState } from 'react';
+import { stageGraph, stageLayout } from './team-stages';
+import { ArrowUpRight, Clock, Eye, Hourglass, LoaderCircle, Lock, Search, User, Users, Wrench } from 'lucide-react';
+import { type ComponentType, type CSSProperties, type ReactNode, useContext, useId, useState, useLayoutEffect, useRef, useMemo } from 'react';
 import type { Subagent, TeamClock } from '../lib/types';
 import { councilMarkdown } from '../lib/council-markdown';
 import { useChunkDisclosure } from '../lib/chunk-hold';
@@ -523,64 +524,65 @@ function TeamProse({ text, className }: { text: string; className: string }) {
   );
 }
 
-// Join a result to the next stage only when it is a direct input.
-function stageChains(rows: readonly Subagent[]) {
-  const chains: { inputs: string[]; target: Subagent }[][] = [];
-  for (const target of rows) {
-    if (!target.after?.length) continue;
-    const chain = chains.find(parts => {
-      const prior = parts[parts.length - 1].target;
-      return prior.parent_id === target.parent_id && prior.id && target.after?.includes(prior.id);
-    });
-    const previous = chain?.[chain.length - 1].target.id;
-    const stage = { inputs: target.after.filter(id => id !== previous), target };
-    if (chain) chain.push(stage);
-    else chains.push([stage]);
-  }
-  return chains;
-}
-
-function TeamStages({ rows, highlight }: {
+function TeamStages({ rows, highlight, active, sources }: {
   rows: readonly Subagent[];
   highlight: (agent?: Subagent) => void;
+  active?: Subagent;
+  sources?: ReadonlySet<string>;
 }) {
-  const chains = stageChains(rows);
-  if (!chains.length) return null;
-  const node = (agent: Subagent) => {
-    const status = agentStatus(agent);
-    const label = agentKey(agent, rows.indexOf(agent));
-    const after = agent.after?.length ? ', after ' + agent.after.join(', ').toUpperCase() : '';
-    return (
-      <Button key={agent.session_id} type="button" variant="plain"
-        className={`inline-flex min-h-11 items-center gap-(--layout-xs) mouse:min-h-6 hover:underline focus-visible:underline ${status.ink}`}
-        aria-label={label + ', ' + status.text + after}
-        onPointerEnter={event => { if (event.pointerType !== 'touch') highlight(agent); }}
-        onPointerLeave={event => { if (event.pointerType !== 'touch') highlight(); }}
-        onFocus={() => highlight(agent)} onBlur={() => highlight()}
-        onClick={() => highlight(agent)} onKeyDown={event => { if (event.key === 'Escape') highlight(); }}>
-        <StateIcon state={status.text} />{label}
-      </Button>
-    );
-  };
+  const graph = useMemo(() => stageGraph(rows), [rows]);
+  const frame = useRef<HTMLDivElement>(null);
+  const [available, setAvailable] = useState(0);
+  const visible = graph.levels.length > 1;
+  useLayoutEffect(() => {
+    const el = frame.current;
+    if (!el) return;
+    const measure = () => setAvailable(el.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [visible]);
+  if (!visible) return null;
+  const { width, height, point, path } = stageLayout(graph, available);
+  const nodes = graph.levels.flat();
+  const upstream = (row: Subagent | undefined) =>
+    active && row?.parent_id === active.parent_id && row.id && sources?.has(row.id);
   return (
-    <div role="group" aria-label="Team stages" className="grid gap-(--layout-sm) border-b border-edge-strong py-(--layout-sm) text-dialog-hint">
-      {chains.map(chain => (
-        <div key={chain[0].target.session_id} className="flex flex-wrap items-center justify-center gap-(--layout-sm)">
-          {chain.map(({ target, inputs }, index) => (
-            <div key={target.session_id} className="flex flex-wrap items-center justify-center gap-(--layout-sm)">
-              {index > 0 && inputs.length > 0 && <span aria-hidden="true">+</span>}
-              {inputs.length > 0 && <div className="grid">
-                {inputs.map(id => {
-                  const input = rows.find(row => row.parent_id === target.parent_id && row.id === id);
-                  return input ? node(input) : <span key={id}>{id.toUpperCase()}</span>;
-                })}
-              </div>}
-              <ArrowRight aria-hidden="true" className="size-3.5" />
-              {node(target)}
-            </div>
-          ))}
-        </div>
-      ))}
+    <div ref={frame} role="group" aria-label="Team stages" className="min-w-0 overflow-x-auto border-b border-edge-strong py-(--layout-sm) text-dialog-hint">
+      <div className="relative mx-auto" style={{ width, height }}>
+        <svg aria-hidden="true" width={width} height={height} className="pointer-events-none absolute inset-0" fill="none" stroke="currentColor">
+          {nodes.map(target => {
+            const row = target.agent;
+            const kind = active && row === active ? 'direct'
+              : upstream(row) ? 'indirect' : 'idle';
+            return target.inputs.map((input, index) => (
+              <path key={target.key + input.key} data-stage-edge={kind} d={path(input, target, index)}
+                className={kind === 'idle' ? 'opacity-40' : 'text-role-research'}
+                strokeWidth={kind === 'direct' ? 1.8 : 1.2} strokeDasharray={kind === 'indirect' ? '4 3' : undefined} />
+            ));
+          })}
+        </svg>
+        {nodes.map(node => {
+          const { agent, label } = node;
+          const { x, y } = point(node);
+          const style = { left: x, top: y, transform: 'translate(-50%, -50%)' };
+          if (!agent) return <span key={node.key} className="absolute" style={style}>{label}</span>;
+          const status = agentStatus(agent);
+          const after = agent.after?.length ? ', after ' + agent.after.join(', ').toUpperCase() : '';
+          return (
+            <Button style={style} key={node.key} type="button" variant="plain"
+              className={`absolute inline-flex min-h-11 min-w-11 justify-center items-center gap-(--layout-xs) mouse:min-h-6 hover:underline focus-visible:underline ${active && active !== agent && !upstream(agent) ? 'opacity-60' : ''} ${status.ink}`}
+              aria-label={label + ', ' + status.text + after}
+              onPointerEnter={event => { if (event.pointerType !== 'touch') highlight(agent); }}
+              onPointerLeave={event => { if (event.pointerType !== 'touch') highlight(); }}
+              onFocus={() => highlight(agent)} onBlur={() => highlight()}
+              onClick={() => highlight(agent)} onKeyDown={event => { if (event.key === 'Escape') highlight(); }}>
+              <StateIcon state={status.text} />{label}
+            </Button>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -668,7 +670,7 @@ function TeamTree({ rows, leader, now, onSelect, dock }: TableProps) {
   const timeWidth = Math.max(...times.map(time => time.length));
   return (
     <div className="pb-(--layout-sm)">
-      {mode === 'stages' && <TeamStages rows={rows} highlight={agent => setActiveId(agent?.session_id)} />}
+      {mode === 'stages' && <TeamStages rows={rows} active={active} sources={sources} highlight={agent => setActiveId(agent?.session_id)} />}
       {leader?.note && leader.end == null && (
         <TeamProse text={leader.note} className="py-(--layout-sm)" />
       )}
