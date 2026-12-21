@@ -69,6 +69,38 @@ fn launch(pins: &mut Pins, g: &Home, h: Option<&Home>) -> Result<Installation, S
     }
 }
 #[test]
+fn passphrase_reopens_the_same_hybrid_identity_without_fallback() {
+    use vis_gateway_core::ports::identity::IdentityFiles;
+    use vis_gateway_server::identity_files::protection::Passphrase;
+    let home = Home::new("boot-passphrase");
+    let mut pins = Pins::default();
+    let files = || LocalFiles::open(&home.0, Gateway).unwrap();
+    let attempt = |pins: &mut Pins, provider: Passphrase| {
+        let policy = Policy {
+            ml_dsa65: Protection::Software,
+            ed25519: Protection::Software,
+        };
+        let slot = Slot {
+            files: &files(),
+            secrets: &provider.secrets(policy).unwrap(),
+        };
+        initialize(pins, &slot, None)
+    };
+    let password = || b"only for this isolated test".to_vec();
+    let id = [1; 32];
+    let fresh = Passphrase::fresh(Gateway, id, &mut password()).unwrap();
+    let installation = attempt(&mut pins, fresh).unwrap();
+    let record = files().load().unwrap().unwrap();
+    assert_eq!(launch(&mut pins, &home, None), Err(StoreError::Conflict));
+    let reopened = Passphrase::unlock(Gateway, id, &mut password(), &record).unwrap();
+    assert_eq!(attempt(&mut pins, reopened), Ok(installation));
+    assert_eq!(
+        files().load().unwrap().unwrap().ciphertext(),
+        record.ciphertext()
+    );
+}
+
+#[test]
 fn retry_publication_then_reopen_without_replacing_either_identity() {
     let g = Home::new("boot-g");
     let h = Home::new("boot-h");

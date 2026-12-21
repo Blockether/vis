@@ -8,7 +8,7 @@ publish.workspace = true
 
 [features]
 turn-fixture = []
-identity-bootstrap = ["dep:vis-crypto", "vis-store-sqlite/authority"]
+identity-bootstrap = ["dep:argon2", "dep:vis-crypto", "vis-store-sqlite/authority"]
 
 [[bin]]
 name = "vis"
@@ -55,6 +55,7 @@ vis-store-sqlite = { path = "../vis-store-sqlite", features = ["test-space-opens
 vis-testkit = { path = "../../testkit" }
 
 [target.'cfg(unix)'.dependencies]
+argon2 = { version = "=0.6.0", default-features = false, features = ["zeroize"], optional = true }
 vis-crypto = { path = "../../wire/vis-crypto", optional = true }
 zeroize = { version = "=1.9.2", default-features = false, features = ["alloc"] }
 libc = "=0.2.191"

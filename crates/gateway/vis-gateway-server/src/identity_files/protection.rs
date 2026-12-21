@@ -9,6 +9,10 @@ use zeroize::Zeroizing;
 pub(crate) mod host;
 #[cfg(target_os = "macos")]
 mod keychain;
+#[cfg(feature = "identity-bootstrap")]
+mod passphrase;
+#[cfg(feature = "identity-bootstrap")]
+pub use passphrase::Passphrase;
 #[cfg(test)]
 mod tests;
 
@@ -20,7 +24,7 @@ pub enum Protection {
     HardwareWrapped,
     /// The OS protects the local key that wraps the signing material.
     Wrapped,
-    /// Operator supplies a high-entropy unlock key, not a password.
+    /// Software wrapping with a supplied or derived key.
     Software,
 }
 

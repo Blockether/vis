@@ -6,6 +6,7 @@
 | `security-framework-sys` | Store device-local wrapping keys without prompts | Existing locked bindings to the macOS system framework |
 | `vis-crypto` | Verify local bootstrap identities | Optional; adds both signature backends and JSON proofs on Unix |
 | `image` | Scale model input and normalize MCP favicons | Existing locked crate; PNG, JPEG, GIF and WebP plus ICO and its BMP decoder |
+| `argon2` | Derive a wrapping key only on explicit passphrase use | Optional Unix bootstrap. Adds `argon2` and `blake2` (79 KiB compressed source); 64 MiB scratch per derivation, one at a time |
 | `zeroize` | Clear identity wrapping keys and plaintext buffers on drop | Existing locked crate; small buffer wipe routines on Unix |
 | `vis-lang-clojure` | Run Clojure tools and serve the JVM sources | About 390 KiB of Clojure source plus the worker. JVM dependencies resolve on first use |
 | `vis-lang-rust` | Run Cargo tools and the REPL driver | Uses the installed Rust toolchain for evaluation |
