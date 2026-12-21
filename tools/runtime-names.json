@@ -412,7 +412,7 @@
     "crates/lang/vis-lang-clojure/jvm/src/com/blockether/vis/lang/clojure/test_runner.clj": 1,
     "crates/lang/vis-lang-clojure/jvm/test/com/blockether/vis/lang/clojure/cli_test.clj": 2,
     "crates/lang/vis-lang-clojure/jvm/test/com/blockether/vis/lang/clojure/test_runner_test.clj": 1,
-    "crates/lang/vis-lang-clojure/jvm/test/fixtures/reader_verdicts.json": 76,
+    "crates/lang/vis-lang-clojure/jvm/test/fixtures/reader_verdicts.json": 73,
     "crates/lang/vis-lang-javascript/Cargo.toml": 1,
     "crates/lang/vis-lang-javascript/src/runtime.rs": 1,
     "crates/lang/vis-lang-python/Cargo.toml": 2,

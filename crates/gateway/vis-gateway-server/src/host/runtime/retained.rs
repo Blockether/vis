@@ -205,7 +205,7 @@ pub(super) struct Key {
     pub root_inode: Option<(u64, u64)>,
     pub policy: Policy,
     pub runtime_id: String,
-    pub interpreter: Option<PathBuf>,
+    pub interpreter: Option<super::interpreter::WorkerIdentity>,
     pub tool: String,
     pub declarations: Rc<super::catalog::Declarations>,
     /// The `bash` setting when the worker started; a change starts a new worker.

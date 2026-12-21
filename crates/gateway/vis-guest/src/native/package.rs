@@ -5,7 +5,7 @@ use crate::runtime::{
     Descriptor,
     package::{
         Commands, DescriptorError, MAX_DESCRIPTOR_BYTES, PackageOperation as Operation,
-        parse_descriptor, valid_id,
+        parse_descriptor, segment, valid_id,
     },
 };
 use std::{
@@ -42,7 +42,7 @@ pub struct CommandPaths<'a> {
 }
 
 /// The host probed this interpreter. A descriptor can name the token, not a path.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PythonInterpreter {
     pub executable: PathBuf,
     pub prefix: PathBuf,
@@ -53,7 +53,7 @@ pub struct PythonInterpreter {
 }
 
 /// Host-probed executable and the metadata needed to launch it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SystemInterpreter {
     Python(PythonInterpreter),
     External {
@@ -634,12 +634,6 @@ fn newer_release(a: &str, b: &str) -> bool {
     }
 }
 
-fn segment(value: &str) -> bool {
-    !matches!(value.trim(), "" | "." | "..")
-        && !value.contains(['/', '\\', ':'])
-        && !value.chars().any(char::is_control)
-}
-
 /// The descriptor check accepts only command lists with 1 to 64 arguments.
 fn empty_command() -> io::Error {
     bad("Correct the version, name, roles and commands in vis-runtime.json")
@@ -654,9 +648,6 @@ fn command_lists(c: &Commands) -> [Option<&[String]>; 3] {
 }
 
 fn check_descriptor(d: &Descriptor) -> io::Result<()> {
-    if !segment(&d.version) {
-        return Err(bad("Use a runtime version that is a directory name."));
-    }
     let lists = d
         .commands
         .iter()

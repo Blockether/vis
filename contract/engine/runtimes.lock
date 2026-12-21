@@ -1,4 +1,4 @@
 # Git URL and full commit for each external runtime.
 # interpreter bb
-https://github.com/Blockether/vis-runtime-babashka c337471deabfed34b1db89c1b3291c0e79bcf68c
+https://github.com/Blockether/vis-runtime-babashka cbbf9736d298debccd2da629f0c3c5d3592f3df2
 https://github.com/Blockether/micropython 4345150d162d19462d46f1bb0e3c2dee6e088040

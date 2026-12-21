@@ -2101,7 +2101,11 @@ impl Extensions {
             .push_str(&project_guide(runtime, tools));
     }
 
-    pub(in crate::host) fn description(&self, text: &mut String) {
+    pub(in crate::host) fn description(
+        &self,
+        text: &mut String,
+        runtime: Option<&vis_engine::prompt::ProjectGuide>,
+    ) {
         use std::fmt::Write as _;
         for tool in self.declarations().filter(|tool| {
             self.export(&tool.tool)
@@ -2110,8 +2114,12 @@ impl Extensions {
             if self.project_language(&tool.tool).is_some() {
                 continue;
             }
-            let _ = write!(text, "\n\nCall {} in a session block", tool.tool);
-            if tool.tool.contains(['.', '/']) {
+            let _ = write!(
+                text,
+                "\n\nCall {} in a session block",
+                extension_name(&tool.tool, runtime)
+            );
+            if runtime.is_none() && tool.tool.contains(['.', '/']) {
                 let _ = write!(
                     text,
                     " ({} in a runtime without namespaces)",
@@ -2439,6 +2447,13 @@ fn argument_label(p: &Value) -> Option<String> {
     Some(label)
 }
 
+fn extension_name(name: &str, runtime: Option<&vis_engine::prompt::ProjectGuide>) -> String {
+    runtime.map_or_else(
+        || name.to_owned(),
+        |g| name.replace(['.', '/'], &g.separator),
+    )
+}
+
 fn project_guide<'a>(
     runtime: Option<&vis_engine::prompt::ProjectGuide>,
     tools: impl Iterator<Item = (&'a str, ToolBinding)>,
@@ -2731,6 +2746,15 @@ mod tests {
             example: "run {name} here".into(),
             usage: "Run a task.".into(),
         };
+        assert_eq!(
+            extension_name("images.render", Some(&syntax)),
+            "images::render"
+        );
+        assert_eq!(
+            extension_name("images/render", Some(&syntax)),
+            "images::render"
+        );
+        assert_eq!(extension_name("images.render", None), "images.render");
         let toy = guide(Some(&syntax));
         assert!(toy.contains("*::repl_status cwd"));
         assert!(toy.contains("py::run_tests path! extra"));

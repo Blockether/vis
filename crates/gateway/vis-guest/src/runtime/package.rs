@@ -13,6 +13,12 @@ use std::{
 mod validate;
 pub use validate::{environment_name, valid_id};
 
+pub(crate) fn segment(value: &str) -> bool {
+    !matches!(value.trim(), "" | "." | "..")
+        && !value.contains(['/', '\\', ':'])
+        && !value.chars().any(char::is_control)
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
@@ -264,7 +270,7 @@ fn platforms<'de, D: Deserializer<'de>>(
         fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
             let mut platforms = BTreeMap::new();
             while let Some((tag, platform)) = map.next_entry::<String, Platform>()? {
-                if platforms.len() == 6 || platforms.insert(tag, platform).is_some() {
+                if platforms.insert(tag, platform).is_some() {
                     return Err(de::Error::custom("Invalid or repeated platform."));
                 }
             }

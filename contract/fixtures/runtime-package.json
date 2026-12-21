@@ -400,6 +400,16 @@
       "rule": "pattern",
       "value": {"slug": "setup", "title": "Setup", "blurb": "Start a session.", "path": "docs/setup.md", "aliases": ["runtime.toy.setup"]}
     },
+    "Package paths exclude control characters": {
+      "definition": "relative_path",
+      "rule": "pattern",
+      "value": "a\u0080b"
+    },
+    "Package paths exclude colons in every segment": {
+      "definition": "relative_path",
+      "rule": "pattern",
+      "value": "support/a:b"
+    },
     "A platform both overrides and disables its package tool": {
       "definition": "platform",
       "rule": "not",

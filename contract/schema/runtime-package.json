@@ -10,7 +10,7 @@
   "properties": {
     "descriptor_version": {"enum": [1, 2, 3]},
     "id": {"$ref": "#/$defs/runtime_id"},
-    "version": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 80},
+    "version": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 80, "pattern": "^(?!\\s*\\.{1,2}\\s*$)[^/\\\\:\\x00-\\x1f\\x7f-\\x9f]+$(?![\\s\\S])"},
     "display_name": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 128},
     "language": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 80},
     "protocol_version": {"const": 1},
@@ -266,7 +266,7 @@
       "type": "string",
       "maxLength": 1024,
       "minLength": 1,
-      "pattern": "^(?!/|[A-Za-z]:|(?:[^/]*/)*\\.\\.(?:/|$))[^\\\\\\x00-\\x1f\\x7f]+$(?![\\s\\S])",
+      "pattern": "^(?!/|(?:[^/]*/)*\\.\\.(?:/|$))[^:\\\\\\x00-\\x1f\\x7f-\\x9f]+$(?![\\s\\S])",
       "description": "Use a path relative to the package root. Use forward slashes and no parent directory segments."
     },
     "argv": {

@@ -7,11 +7,13 @@ value itself is untouched: `print` reads the summary, while keys,
 `json.dumps`, comparison, iteration and a checkpoint still see every field, so
 code must be written against the fields and not against a print.
 
-Language results carry their own summary in `text`. Legacy renderers build
-the summary when the value prints, so either prints what it holds now.
+Language results carry their own summary in `text`, which prints until a field
+changes. Renderers build the summary when the value prints. Either way a print
+shows what the value holds now.
 """
 
 import json
+from reprlib import recursive_repr
 
 SEPARATOR = " · "
 MAX_LINES = 20
@@ -19,21 +21,79 @@ MAX_LINE = 200
 PREVIEW_LIMIT = 120
 
 
-class LanguageResult(dict):
-    """Flat fields with dot access; print the SDK's text verbatim."""
+def fingerprint(value):
+    """Hash JSON-shaped data in place, so an edit shows without a kept copy.
 
-    __slots__ = ()
+    Valid in this process only: string hashes are salted. A container met again
+    counts by its first position, so a cycle ends.
+    """
+    mark, seen, stack = 0, {}, [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, (dict, list, tuple)):
+            if id(item) in seen:
+                token = ("seen", seen[id(item)])
+            else:
+                seen[id(item)] = len(seen)
+                if isinstance(item, dict):
+                    token = tuple(item)
+                    stack.extend(item.values())
+                else:
+                    token = len(item)
+                    stack.extend(item)
+        elif isinstance(item, int):
+            # hash(-1) == hash(-2), so the sign is hashed apart.
+            token = (item < 0, abs(item))
+        elif isinstance(item, float):
+            token = repr(item)
+        elif item is None or isinstance(item, (str, bytes)):
+            token = item
+        else:
+            token = id(item)
+        mark = hash((mark, type(item), token))
+    return mark
+
+
+def fields_of(value):
+    """The fields the SDK's text describes: all but the text itself."""
+    return {key: item for key, item in value.items() if key != "text"}
+
+
+class LanguageResult(dict):
+    """Flat fields with dot access; print the SDK's text until a field changes."""
+
+    __slots__ = ("_tool", "_mark")
+
+    def __init__(self, mapping, tool, is_edited=False):
+        super().__init__(mapping)
+        self._tool = tool
+        # No mark: the text was already stale when this copy was made.
+        self._mark = None if is_edited else fingerprint(fields_of(self))
 
     def __getattr__(self, key):
         if not key.startswith("_") and key in self:
             return self[key]
         raise AttributeError(key)
 
+    def _is_edited(self):
+        return self._mark is None or self._mark != fingerprint(fields_of(self))
+
+    @recursive_repr("{...}")
     def __repr__(self):
         text = self.get("text")
-        return text if isinstance(text, str) else dict.__repr__(self)
+        if isinstance(text, str) and not self._is_edited():
+            return text
+        return summary(fields_of(self), self._tool, LANGUAGE_RENDERERS)
 
     __str__ = __repr__
+
+    def __reduce__(self):
+        # Register the empty result before restoring fields that can refer to it.
+        return LanguageResult, ({}, self._tool), (dict(self), self._is_edited())
+
+    def __setstate__(self, state):
+        fields, edited = state
+        self.__init__(fields, self._tool, edited)
 
 
 class Printed(dict):
@@ -93,9 +153,9 @@ class Rows(list):
         return Rows, (list(self), self._tool)
 
 
-def summary(value, tool):
+def summary(value, tool, own=None):
     """The text one result prints as, or the ordinary repr when nothing fits."""
-    text = render(tool, value)
+    text = render(tool, value, own)
     if text is not None:
         return text
     return dict.__repr__(value) if isinstance(value, dict) else list.__repr__(value)
@@ -109,8 +169,10 @@ def name(tool):
     return tool.rsplit(".", 1)[-1]
 
 
-def render(tool, value):
+def render(tool, value, own=None):
     """The summary text for one value of `tool`, or None when nothing fits.
+
+    `own` holds renderers for this kind of result; they come first.
 
     A print never raises: a value whose shape a renderer does not expect prints
     as the ordinary repr it had before the summary existed. An MCP result is
@@ -118,7 +180,8 @@ def render(tool, value):
     """
     op = value.get("op") if isinstance(value, dict) else None
     renderer = (
-        EXACT.get(tool)
+        (own or {}).get(name(tool))
+        or EXACT.get(tool)
         or (OPS.get(op) if isinstance(op, str) else None)
         or RENDERERS.get(name(tool))
     )
@@ -180,7 +243,7 @@ def result(tool, value):
     ):
         return value
     if not tool.startswith("session.") and language_result(tool, value):
-        return LanguageResult(value)
+        return LanguageResult(value, tool)
     if render(tool, value) is None:
         return value
     return wrap_result(tool, value)
@@ -400,6 +463,61 @@ def formatted(value):
         if names:
             lines.append("changed: " + ", ".join(names))
     return "\n".join(lines)
+
+
+def edited_check(value):
+    """A check whose counters may no longer match its findings."""
+    text = lint(value)
+    if text is None or count(value.get("errors")) or count(value.get("warnings")):
+        return text
+    total = reported(value.get("diagnostics"))
+    if total:
+        state = noun(total, "finding", "findings")
+    elif value.get("is_clean") is False:
+        state = "not clean"
+    else:
+        return text
+    # The head comes first, so this replaces its state and no finding.
+    return text.replace("clean", state, 1)
+
+
+def edited_format(value):
+    text = formatted(value)
+    if text is None and value.get("changed") == value.get("unchanged") == []:
+        return "0 changed · 0 unchanged"
+    return text
+
+
+def edited_build(value):
+    """A build: its state and counts, then its findings and its artifacts."""
+    built, artifacts = value.get("is_built"), value.get("artifacts")
+    if not isinstance(built, bool) and not isinstance(artifacts, list):
+        return None
+    state = {True: "built", False: "✗ not built"}.get(built, "build")
+    made = rows_of(artifacts)
+    errors, warnings = count(value.get("errors")), count(value.get("warnings"))
+    head = line_of(
+        state,
+        one_line(value.get("target")),
+        noun(len(made), "artifact", "artifacts") if made else "",
+        noun(errors, "error", "errors") if errors else "",
+        noun(warnings, "warning", "warnings") if warnings else "",
+        duration(value.get("duration_ms")),
+    )
+    lines = findings(value.get("diagnostics"))
+    lines.extend(
+        line_of(
+            one_line(row.get("path")),
+            one_line(row.get("kind")),
+            size(row.get("size_bytes")),
+        )
+        for row in made
+    )
+    room = MAX_LINES - 2
+    if len(lines) > room + 1:
+        rest = len(lines) - room
+        lines = lines[:room] + [f"… {rest} more diagnostics and artifacts in result"]
+    return "\n".join([head, *lines])
 
 
 def rows_of(value):
@@ -736,12 +854,13 @@ def repl_eval(value):
 
 
 def repl_session(value):
-    """A running or stopped repl: its language, its id and where it runs."""
+    """One repl: its language, its id, its known state and where it runs."""
     if not text_of(value.get("id")):
         return None
-    state = text_of(value.get("detail")) or (
-        "running" if value.get("is_running") is True else "stopped"
-    )
+    state = text_of(value.get("state")) or text_of(value.get("detail"))
+    running = value.get("is_running")
+    if not state and isinstance(running, bool):
+        state = "running" if running else "stopped"
     head = line_of(
         text_of(value.get("language")),
         text_of(value.get("id")),
@@ -895,6 +1014,16 @@ EXACT = {
     "member_row": member,
     "entry_rows": lambda rows: listing([council_entry(row) for row in rows], "entries"),
     "outcome_rows": lambda rows: listing([repr(row) for row in rows], "outcomes"),
+}
+
+
+# Only edited language results use these: other tools may share the short names.
+LANGUAGE_RENDERERS = {
+    "check": edited_check,
+    "lint_code": edited_check,
+    "format": edited_format,
+    "format_code": edited_format,
+    "build": edited_build,
 }
 
 

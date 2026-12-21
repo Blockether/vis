@@ -15,6 +15,7 @@ use vis_guest::native::{Package, PythonInterpreter, SystemInterpreter};
 use vis_guest::runtime::package::Interpreter;
 #[cfg(windows)]
 pub(super) use vis_python_runtime::windows::prepare_shell;
+use vis_python_runtime::{PROBE, decode};
 
 // A first interpreter start on a fresh Windows machine took 4 s in CI. Only a hung interpreter waits this long.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
@@ -57,7 +58,7 @@ impl fmt::Display for Unavailable {
 
 impl std::error::Error for Unavailable {}
 
-#[derive(PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 struct ExecutableStamp {
     path: PathBuf,
     executable: PathBuf,
@@ -89,7 +90,35 @@ impl ExecutableStamp {
     }
 }
 
-type InterpreterCache = BTreeMap<Key, (ExecutableStamp, Arc<SystemInterpreter>)>;
+#[derive(Debug, Eq, PartialEq)]
+struct ProbeStamp {
+    binary: ExecutableStamp,
+    environment: Option<ExecutableStamp>,
+}
+
+impl ProbeStamp {
+    fn read(path: &Path, check_environment: bool) -> Option<Self> {
+        let binary = ExecutableStamp::read(path)?;
+        // Look beside the original launcher before following its symlink.
+        if check_environment {
+            for dir in path.ancestors().skip(1).take(2) {
+                let config = dir.join("pyvenv.cfg");
+                if config.try_exists().ok()? {
+                    return Some(Self {
+                        binary,
+                        environment: Some(ExecutableStamp::read(&config)?),
+                    });
+                }
+            }
+        }
+        Some(Self {
+            binary,
+            environment: None,
+        })
+    }
+}
+
+type InterpreterCache = BTreeMap<Key, (ProbeStamp, Arc<SystemInterpreter>)>;
 static CACHE: LazyLock<Mutex<InterpreterCache>> = LazyLock::new(Mutex::default);
 
 fn setting(key: &str, raw: &Value) -> io::Result<Option<PathBuf>> {
@@ -110,6 +139,31 @@ fn setting(key: &str, raw: &Value) -> io::Result<Option<PathBuf>> {
                 "Set runtime_settings.{key}.interpreter to an absolute executable path."
             ))
         })
+}
+
+/// A shared executable may back several environments or change version in place.
+#[derive(Debug, Eq, PartialEq)]
+pub(super) struct WorkerIdentity {
+    interpreter: Arc<SystemInterpreter>,
+    stamp: Option<ProbeStamp>,
+}
+
+impl WorkerIdentity {
+    pub(super) fn reusable(&self) -> bool {
+        self.stamp.is_some()
+    }
+}
+
+pub(super) fn worker_identity(package: &Package) -> Option<WorkerIdentity> {
+    let interpreter = package.interpreter()?.clone();
+    let stamp = if let Some(info) = package.python() {
+        decode(&info.probe_json, IMPLEMENTATION)
+            .ok()
+            .and_then(|probe| ProbeStamp::read(&probe.executable, true))
+    } else {
+        ProbeStamp::read(interpreter.executable(), false)
+    };
+    Some(WorkerIdentity { interpreter, stamp })
 }
 
 /// Bind the interpreter to a package, leaving its archive identity alone.
@@ -336,7 +390,7 @@ fn resolve(
     }
     let mut cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some((stamp, interpreter)) = cache.get(&key)
-        && ExecutableStamp::read(&stamp.path).as_ref() == Some(stamp)
+        && ProbeStamp::read(&stamp.binary.path, true).as_ref() == Some(stamp)
     {
         return Ok(Arc::clone(interpreter));
     }
@@ -346,7 +400,7 @@ fn resolve(
         stamp = if candidate.launcher {
             None
         } else {
-            ExecutableStamp::read(&candidate.path)
+            ProbeStamp::read(&candidate.path, true)
         };
         probe(kind, candidate)
     })
@@ -354,8 +408,8 @@ fn resolve(
     .map_err(unavailable)?;
     // Launchers and wrappers may select a different interpreter on each run.
     if let Some(stamp) = stamp
-        && stamp.executable == interpreter.executable()
-        && ExecutableStamp::read(&stamp.path).as_ref() == Some(&stamp)
+        && stamp.binary.executable == interpreter.executable()
+        && ProbeStamp::read(&stamp.binary.path, true).as_ref() == Some(&stamp)
     {
         cache.insert(key, (stamp, Arc::clone(&interpreter)));
     }
@@ -591,7 +645,6 @@ fn probe_python(candidate: &Candidate) -> io::Result<PythonInterpreter> {
     if candidate.launcher {
         command.arg("-3");
     }
-    use vis_python_runtime::{PROBE, decode};
     command.args(["-I", "-S", "-c", PROBE]);
     let probe_json = probe_output(&mut command)?;
     let info = decode(&probe_json, IMPLEMENTATION)?;
@@ -887,7 +940,7 @@ mod tests {
         assert!(!available(&rows, SYSTEM));
         assert!(select(&explicit).is_err());
         assert!(Arc::ptr_eq(&select(&raw).unwrap(), &portable));
-        // Install Python at the same path after the failed lookup.
+        // Install the interpreter at the same path after the failed lookup.
         let probe = json!({
             "implementation":IMPLEMENTATION, "version":[999,0,1], "gil":true,
             "executable":exe, "prefix":scratch.0, "base_prefix":scratch.0
@@ -912,6 +965,50 @@ mod tests {
         fs::write(&exe, format!("#!/bin/sh\ncat <<'EOF'\n{upgraded}\nEOF\n")).unwrap();
         let updated = select(&explicit).unwrap();
         assert_eq!(updated.interpreter().unwrap().version(), [999, 0, 2]);
+        assert_ne!(worker_identity(&bound), worker_identity(&updated));
+        let other = scratch.0.join("other-env");
+        fs::create_dir(&other).unwrap();
+        let link = other.join("interpreter");
+        std::os::unix::fs::symlink(&exe, &link).unwrap();
+        explicit["runtime_settings"][SYSTEM]["interpreter"] = json!(link);
+        upgraded["prefix"] = json!(other);
+        upgraded["executable"] = json!(link);
+        fs::write(&exe, format!("#!/bin/sh\ncat <<'EOF'\n{upgraded}\nEOF\n")).unwrap();
+        let switched = select(&explicit).unwrap();
+        assert_eq!(
+            updated.interpreter_executable(),
+            switched.interpreter_executable()
+        );
+        assert_ne!(worker_identity(&updated), worker_identity(&switched));
+        assert_eq!(
+            worker_identity(&switched),
+            worker_identity(&select(&explicit).unwrap())
+        );
+        let cfg = other.join("pyvenv.cfg");
+        let before = worker_identity(&switched);
+        fs::write(&cfg, "home = /first").unwrap();
+        let created = select(&explicit).unwrap();
+        assert!(!Arc::ptr_eq(
+            switched.interpreter().unwrap(),
+            created.interpreter().unwrap()
+        ));
+        assert_ne!(before, worker_identity(&created));
+        assert!(Arc::ptr_eq(
+            created.interpreter().unwrap(),
+            select(&explicit).unwrap().interpreter().unwrap()
+        ));
+        fs::write(&cfg, "home = /second").unwrap();
+        let edited = select(&explicit).unwrap();
+        assert!(!Arc::ptr_eq(
+            created.interpreter().unwrap(),
+            edited.interpreter().unwrap()
+        ));
+        fs::remove_file(cfg).unwrap();
+        let removed = select(&explicit).unwrap();
+        assert!(!Arc::ptr_eq(
+            edited.interpreter().unwrap(),
+            removed.interpreter().unwrap()
+        ));
         fs::remove_file(exe).unwrap();
         assert!(select(&explicit).is_err());
     }
@@ -1192,16 +1289,23 @@ fn main() {
         let link = scratch.0.join("toy");
         symlink(&real, &link).unwrap();
         let raw = json!({"runtime_settings":{"toy":{"interpreter":link}}});
-        for patch in [214, 215] {
+        let mut previous = None;
+        for (patch, build) in [(214, 1), (215, 2), (215, 300)] {
             fs::write(
                 &real,
                 format!(
-                    "#!/bin/sh\n[ \"$1\" = --version ] || exit 1\nprintf 'toy v1.12.{patch}\\n'\n"
+                    "#!/bin/sh\n[ \"$1\" = --version ] || exit 1\nprintf 'toy v1.12.{patch}\\n'\n# build {build}\n"
                 ),
             )
             .unwrap();
             fs::set_permissions(&real, fs::Permissions::from_mode(0o700)).unwrap();
             let bound = bind(package.clone(), &raw).unwrap();
+            assert_ne!(previous, worker_identity(&bound));
+            previous = worker_identity(&bound);
+            assert_eq!(
+                previous,
+                worker_identity(&bind(package.clone(), &raw).unwrap())
+            );
             assert_eq!(approval_version(&bound), format!("1.0.0+toy-1.12.{patch}"));
             assert_eq!(bound.interpreter_executable(), Some(real.as_path()));
             assert_eq!(bound.boot_paths(), [root.clone(), real.clone()]);

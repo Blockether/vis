@@ -80,11 +80,11 @@ look it up on `PATH`.
 | --- | --- |
 | `descriptor_version` | `3` for a native session peer |
 | `id` | A lowercase letter, then up to 39 lowercase letters, digits, or hyphens |
-| `version` | Release number, such as `1.0.0` |
+| `version` | Release number, such as `1.0.0`. Use a single directory name without slashes, colons or control characters. |
 | `display_name` | Runtime name in Vis |
 | `language` | Peer language label |
 | `protocols` | Set `session` to `2`. If the package also has the `extension` role, set `extension` to `1`. |
-| `interpreter` | Optional system interpreter: `token` and `min_version`. Use the matching interpreter variable as a whole argument. See the descriptor schema for allowed tokens. |
+| `interpreter` | Set `token` and `min_version` for a system interpreter. For an external interpreter, also set `version_prefix` to the exact text before the version in the output of `--version`. Keep trailing spaces. Pass the interpreter variable as a whole argument. |
 | `roles` | `session` for session code, `extension` for tools and callbacks |
 | `commands` | Argument arrays. The `session` role needs `session`. The `extension` role needs `package` and `extension`. |
 | `platforms` | Optional [platform settings](#platform-settings) |
@@ -92,6 +92,8 @@ look it up on `PATH`.
 | `session.tool` | Model tool `name`, `source_parameter`, and inline `description` |
 | `session.state` | The peer needs a state codec. Set `format_id` and `format_version`; the peer confirms them at startup. |
 | `session.prompts` | Inline `core` and `capabilities` in the session prompt. Vis adds common rules, so list runtime rules only. |
+| `session.presentation.guides.project` | Set `separator` for project and grouped extension names. Use `{name}` in `example` for the status call. Put shared instructions in `usage`. |
+| `session.presentation.guides.mcp` | Explain how to discover and call MCP tools in the session language. |
 
 Write the description and prompts in `vis-runtime.json`. Each needs at least one non-whitespace
 character. The UTF-8 limits are 4096 bytes for the description and 32768 per prompt.
@@ -106,8 +108,8 @@ The gateway starts commands without a shell and expands these paths.
 
 ### Platform settings
 
-Keys in `platforms` are `darwin-arm64`, `darwin-x64`, `linux-arm64`, `linux-x64`, and
-`windows-x64`. Keep defaults in `commands`. For each platform and command, override it in
+Keys in `platforms` are `darwin-arm64`, `darwin-x64`, `linux-arm64`, `linux-x64`,
+`windows-arm64` and `windows-x64`. Readers ignore other platform keys. Keep defaults in `commands`. For each platform and command, override it in
 `commands` or disable it in `unavailable`. Disable `session`, `extension`, or `tool`
 (`commands.package`).
 

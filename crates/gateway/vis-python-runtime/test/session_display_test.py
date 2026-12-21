@@ -2,6 +2,7 @@
 
 import base64
 import contextlib
+import copy
 import inspect
 import io
 import json
@@ -217,6 +218,183 @@ class PrintedTest(unittest.TestCase):
         encoded = session_state.encode(result, Budget())
         self.assertEqual("dict", encoded[0])
         self.assertEqual(value, session_state.decode(encoded, Budget()))
+
+    def test_an_edited_language_result_prints_its_live_fields(self):
+        value = dict(PASSED, text="SDK summary")
+        result = session_bindings.result("py.run_tests", value)
+        result["passed"] = 127
+        self.assertEqual("127 passed · 1.84s", str(result))
+        self.assertEqual("127 passed · 1.84s", repr(result))
+        self.assertEqual(dict(value, passed=127), json.loads(json.dumps(result)))
+        result["passed"] = 128
+        self.assertEqual("SDK summary", str(result))
+        result["text"] = "My summary"
+        self.assertEqual("My summary", str(result))
+
+    def test_a_nested_edit_drops_the_stale_text(self):
+        value = json.loads(json.dumps(dict(FAILED, text="SDK summary")))
+        result = session_bindings.result("py.run_tests", value)
+        result["failures"][0]["also"] = []
+        self.assertNotIn("SDK summary", str(result))
+        result = session_bindings.result(
+            "rust.workspace",
+            {"root": ".", "packages": [{"name": "a", "depth": -1}], "text": "1 crate"},
+        )
+        self.assertEqual("1 crate", str(result))
+        result.packages[0]["depth"] = -2
+        self.assertEqual(
+            "{'root': '.', 'packages': [{'name': 'a', 'depth': -2}]}", str(result)
+        )
+        result.packages.append(result)
+        self.assertIn("{...}", str(result))
+
+    def test_every_mutator_drops_the_stale_text(self):
+        edits = {
+            "update": lambda row: row.update(root="b"),
+            "merge": lambda row: row.__ior__({"root": "b"}),
+            "pop": lambda row: row.pop("root"),
+            "add": lambda row: row.setdefault("extra", None),
+            "type": lambda row: row.update(size=True),
+            "append": lambda row: row["packages"].append("a"),
+        }
+        for label, edit in edits.items():
+            with self.subTest(label):
+                value = {"root": ".", "packages": [], "size": 1, "text": "SDK"}
+                result = session_bindings.result("rust.workspace", value)
+                edit(result)
+                fields = {key: result[key] for key in result if key != "text"}
+                self.assertEqual(repr(fields), str(result))
+
+    def test_cyclic_language_result_survives_pickle_and_deepcopy(self):
+        result = session_bindings.result("rust.workspace", {"root": ".", "packages": [], "text": "SDK"})
+        result["self"] = result
+        for again in (pickle.loads(pickle.dumps(result)), copy.deepcopy(result)):
+            self.assertIs(again["self"], again)
+            self.assertNotEqual("SDK", str(again))
+
+    def test_a_copy_of_an_edited_language_result_stays_live(self):
+        value = dict(PASSED, text="SDK summary")
+        result = session_bindings.result("py.run_tests", value)
+        for again in (pickle.loads(pickle.dumps(result)), copy.deepcopy(result)):
+            self.assertEqual("SDK summary", str(again))
+            again["passed"] = 1
+            self.assertEqual("1 passed · 1.84s", str(again))
+        result["passed"] = 127
+        for again in (pickle.loads(pickle.dumps(result)), copy.copy(result)):
+            self.assertEqual(result, again)
+            self.assertEqual("127 passed · 1.84s", str(again))
+
+    def test_an_edited_check_prints_a_compact_summary(self):
+        for tool in ("py.check", "py.lint_code"):
+            with self.subTest(tool=tool):
+                value = json.loads(json.dumps(dict(LINT, text="SDK summary")))
+                result = session_bindings.result(tool, value)
+                result["errors"] = 2
+                self.assertEqual(
+                    [
+                        "41 files · 2 errors",
+                        "error F401 os imported but unused ×3: "
+                        "src/users.py:12:1, src/api.py:8:1, src/auth.py:24:1",
+                    ],
+                    str(result).splitlines(),
+                )
+                result["errors"] = 0
+                self.assertEqual("41 files · 3 findings", str(result).splitlines()[0])
+                result["diagnostics"] = []
+                self.assertEqual("41 files · not clean", str(result))
+                result["is_clean"] = True
+                self.assertEqual("41 files · clean", str(result))
+
+    def test_an_edited_format_prints_a_compact_summary(self):
+        for tool in ("py.format", "py.format_code"):
+            with self.subTest(tool=tool):
+                result = session_bindings.result(tool, dict(FORMAT, text="SDK"))
+                result["changed"] = ["src/a.py"]
+                self.assertEqual(
+                    [
+                        "1 changed · 1 unchanged · written · +12 -4 lines",
+                        "changed: src/a.py",
+                    ],
+                    str(result).splitlines(),
+                )
+                bare = {"language": "python", "changed": ["a.py"], "unchanged": []}
+                result = session_bindings.result(tool, dict(bare, text="SDK"))
+                result["changed"] = []
+                self.assertEqual("0 changed · 0 unchanged", str(result))
+
+    def test_an_edited_build_prints_a_compact_summary(self):
+        value = {
+            "language": "rust",
+            "target": "debug",
+            "artifacts": [{"path": "target/app", "kind": "bin", "size_bytes": 2048}],
+            "diagnostics": [],
+            "errors": 0,
+            "warnings": 0,
+            "duration_ms": 1200,
+            "output": "log\n" * 500,
+            "is_built": True,
+            "text": "SDK summary",
+        }
+        result = session_bindings.result("rust.build", value)
+        result["duration_ms"] = 1300
+        self.assertEqual(
+            ["built · debug · 1 artifact · 1.30s", "target/app · bin · 2 KB"],
+            str(result).splitlines(),
+        )
+        result.update(is_built=False, errors=1, artifacts=[])
+        result["diagnostics"] = [
+            {
+                "path": "src/a.rs",
+                "line": 4,
+                "column": 2,
+                "level": "error",
+                "message": "mismatched types",
+            }
+        ]
+        self.assertEqual(
+            [
+                "✗ not built · debug · 1 error · 1.30s",
+                "error mismatched types: src/a.rs:4:2",
+            ],
+            str(result).splitlines(),
+        )
+        del result["is_built"]
+        self.assertTrue(str(result).startswith("build · debug · 1 error"))
+
+    def test_an_edited_language_result_stays_bounded(self):
+        rows = [
+            {"path": "x" * 400, "line": 1, "column": 1, "level": "error", "message": "m"}
+        ] * 60
+        files = [{"path": f"out/{n}", "kind": "lib"} for n in range(60)]
+        cases = [
+            ("py.check", dict(LINT, diagnostics=rows)),
+            ("py.lint_code", dict(LINT, diagnostics=rows)),
+            ("py.format", dict(FORMAT, changed=["x" * 40] * 60)),
+            ("py.format_code", dict(FORMAT, changed=["x" * 40] * 60)),
+            ("py.build", {"is_built": True, "artifacts": files, "diagnostics": rows}),
+        ]
+        for tool, fields in cases:
+            with self.subTest(tool=tool):
+                result = session_bindings.result(tool, dict(fields, text="SDK"))
+                result["extra"] = "y" * 5000
+                lines = str(result).splitlines()
+                self.assertLessEqual(len(lines), session_display.MAX_LINES + 1)
+                self.assertLessEqual(max(map(len, lines)), session_display.MAX_LINE)
+        self.assertEqual("… 102 more diagnostics and artifacts in result", lines[-1])
+
+    def test_an_edited_repl_prints_its_state(self):
+        value = {"language": "python", "id": "demo", "state": "starting"}
+        for tool in ("py.repl_start", "py.repl_status", "py.repl_connect"):
+            with self.subTest(tool=tool):
+                result = session_bindings.result(tool, dict(value, text="SDK"))
+                result["state"] = "ready"
+                self.assertEqual("python · demo · ready", str(result))
+                result["detail"] = "stopped by user"
+                self.assertEqual("python · demo · ready", str(result))
+                del result["state"], result["detail"]
+                self.assertEqual("python · demo", str(result))
+                result["is_running"] = False
+                self.assertEqual("python · demo · stopped", str(result))
 
     def test_flat_text_does_not_change_other_tools(self):
         cases = [

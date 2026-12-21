@@ -1,7 +1,7 @@
 {
   "descriptor_version": 3,
   "id": "python",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "display_name": "Python",
   "language": "python",
   "interpreter": {

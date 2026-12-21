@@ -677,7 +677,9 @@ impl Installed {
         )
         .ok_or_else(|| runtime_unavailable(&facts.session.runtime_id))?;
         if let Some(text) = &mut definition.description {
-            scope.extensions.description(text);
+            scope
+                .extensions
+                .description(text, prompt.presentation.project.as_ref());
         }
         let (base, mut input, mut standing) = self
             .prompt_parts(facts, &scope.extensions.guidance_roots)
@@ -2138,7 +2140,7 @@ impl LazyWorker {
         let global = config.global_raw();
         let raw = config.raw();
         let package = interpreter::bind_scope(self.package.clone(), &self.home).await?;
-        let interpreter = package.interpreter_executable().map(Path::to_owned);
+        let interpreter = interpreter::worker_identity(&package);
         let resources = self.resources.clone();
         let home = self.home.clone();
         let root_dir = self.facts.root.as_ref().map(PathBuf::from);
@@ -2150,7 +2152,10 @@ impl LazyWorker {
         let scope = self.scope.borrow().clone();
         let mut bindings = self.bindings(&scope).await;
         review.await.map_err(io::Error::other)??;
-        let reusable = files.is_null();
+        let reusable = files.is_null()
+            && interpreter
+                .as_ref()
+                .is_none_or(interpreter::WorkerIdentity::reusable);
         let prior = self.prior.take();
         let saved = prior
             .as_ref()

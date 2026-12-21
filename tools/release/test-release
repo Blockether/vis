@@ -98,6 +98,13 @@ class ReleaseTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Missing home probe"):
                 check(self.work)
 
+    def test_runtime_version_is_a_directory_name(self):
+        path = self.work.resolve() / "vis-runtime.json"
+        for version in ["..", " . ", "a/b", "a:b", "a\u0080b"]:
+            path.write_text(json.dumps({"id": "toy", "version": version}))
+            with self.assertRaises(ValueError, msg=repr(version)):
+                RELEASE["validate_runtime"](path.parent)
+
     def test_package_size_follows_the_runtime_contract(self):
         path = self.work.resolve() / "vis-runtime.json"
         for version, limit in [(1, 65536), (2, 262144), (3, 262144)]:

@@ -84,11 +84,6 @@ fn check(root: &Path, lower: bool) -> io::Result<()> {
 
 fn scan(root: &Path) -> io::Result<Scan> {
     let external = externals(&fs::read_to_string(root.join(PINS))?)?;
-    let words: Vec<&str> = BUILT_IN
-        .iter()
-        .copied()
-        .chain(external.iter().map(|runtime| runtime.id.as_str()))
-        .collect();
     let out = Command::new("git")
         .args([
             "ls-files",
@@ -128,8 +123,7 @@ fn scan(root: &Path) -> io::Result<Scan> {
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             result => result?,
         };
-        let lower_path = path.to_ascii_lowercase();
-        if words.iter().any(|word| lower_path.contains(word)) {
+        if count(path, &external) != 0 {
             scan.named.push(path.into());
         }
         let text = if metadata.is_symlink() {
@@ -158,7 +152,10 @@ fn scan(root: &Path) -> io::Result<Scan> {
             scan.host.extend(leaks(path, &text, &external));
         }
         if neutral(path) {
-            for line in text.lines().filter(|line| count(line, &words) != 0) {
+            for line in text
+                .lines()
+                .filter(|line| source_count(path, line, &external) != 0)
+            {
                 *scan
                     .neutral
                     .entry(path.into())
@@ -167,7 +164,7 @@ fn scan(root: &Path) -> io::Result<Scan> {
                     .or_default() += 1;
             }
         } else {
-            let n = count(&text, &words);
+            let n = other_count(path, &text, &external);
             if n != 0 {
                 scan.other.insert(path.into(), n);
             }
@@ -196,7 +193,16 @@ fn externals(pins: &str) -> io::Result<Vec<External>> {
     let mut token = None;
     for line in pins.lines().map(str::trim) {
         if let Some(name) = line.strip_prefix("# interpreter ") {
-            if name.is_empty() || token.replace(name.to_owned()).is_some() {
+            if name != "-"
+                && !(name.len() <= 40
+                    && name.starts_with(|c: char| c.is_ascii_lowercase())
+                    && name
+                        .bytes()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-'))
+            {
+                return Err(io::Error::other("Expected an interpreter token or -."));
+            }
+            if token.replace(name.to_owned()).is_some() {
                 return Err(io::Error::other(
                     "Expected one interpreter per runtime pin.",
                 ));
@@ -225,7 +231,12 @@ fn externals(pins: &str) -> io::Result<Vec<External>> {
         }
         found.push(External {
             id: id.into(),
-            short,
+            short: Some(short.ok_or_else(|| {
+                io::Error::other(format!(
+                    "Declare # interpreter <token> or # interpreter - before {repository}"
+                ))
+            })?)
+            .filter(|name| name != "-"),
         });
     }
     if token.is_some() {
@@ -254,17 +265,32 @@ fn host(path: &str) -> bool {
     (source || contract || path.starts_with("crates/wire/vis-contract/src/")) && !test
 }
 
+// These rows describe file types, independent of which runtimes are installed.
+fn media_row(path: &str, line: &str) -> bool {
+    let line = line.trim();
+    match path {
+        "contract/schema/media.json" => {
+            line.starts_with("\"media\":")
+                || line.starts_with("\"language\":")
+                || line.ends_with("\": {")
+        }
+        "crates/wire/vis-contract/src/media_gen.rs" => {
+            line.starts_with("(\"") && line.contains("\", \"") && line.ends_with("\"),")
+        }
+        _ => false,
+    }
+}
+
 fn leaks(path: &str, text: &str, external: &[External]) -> Vec<String> {
     let short = !SHORT_NAMES_ALLOWED.contains(&path);
     let find = |text: &str| {
-        let lower = text.to_ascii_lowercase();
         external.iter().find(|runtime| {
-            lower.contains(&runtime.id)
+            count_id(text, &runtime.id) != 0
                 || short
                     && runtime
                         .short
                         .as_deref()
-                        .is_some_and(|name| has_word(text, name))
+                        .is_some_and(|name| count_id(text, name) != 0)
         })
     };
     let mut found = Vec::new();
@@ -272,7 +298,9 @@ fn leaks(path: &str, text: &str, external: &[External]) -> Vec<String> {
         found.push(format!("Host path names runtime {}: {path}", runtime.id));
     }
     for (number, line) in production(path, text) {
-        if let Some(runtime) = find(line) {
+        if !media_row(path, line)
+            && let Some(runtime) = find(line)
+        {
             found.push(format!(
                 "Host code names runtime {}: {path}:{number}: {}",
                 runtime.id,
@@ -311,25 +339,83 @@ fn production<'a>(path: &str, text: &'a str) -> Vec<(usize, &'a str)> {
     kept
 }
 
-/// Find a whole word inside snake, kebab, upper or camel case.
-fn has_word(text: &str, word: &str) -> bool {
-    text.split(|c: char| !c.is_ascii_alphanumeric())
-        .any(|part| {
-            let bytes = part.as_bytes();
-            let mut start = 0;
-            (1..=bytes.len()).any(|at| {
-                let boundary = at == bytes.len()
-                    || bytes[at].is_ascii_uppercase()
-                        && (!bytes[at - 1].is_ascii_uppercase()
-                            || bytes.get(at + 1).is_some_and(u8::is_ascii_lowercase));
-                if !boundary {
-                    return false;
-                }
-                let found = part[start..at].eq_ignore_ascii_case(word);
-                start = at;
-                found
-            })
-        })
+/// Byte ranges of the words in snake, kebab, upper or camel case.
+fn words(text: &str) -> Vec<(usize, usize)> {
+    let bytes = text.as_bytes();
+    let mut found = Vec::new();
+    let mut start = 0;
+    for at in 0..=bytes.len() {
+        let inside = bytes.get(at).is_some_and(u8::is_ascii_alphanumeric);
+        let camel = inside
+            && at > start
+            && bytes[at].is_ascii_uppercase()
+            && (!bytes[at - 1].is_ascii_uppercase()
+                || bytes.get(at + 1).is_some_and(u8::is_ascii_lowercase));
+        let version = inside
+            && at > start
+            && bytes[at].is_ascii_digit()
+            && bytes[at - 1].is_ascii_alphabetic()
+            // Avoid splitting a revision or digest that starts with a short token.
+            && !(bytes[start..at].iter().all(u8::is_ascii_hexdigit)
+                && bytes.get(at..at + 7).is_some_and(|s| s.iter().all(u8::is_ascii_hexdigit)));
+        let escape = start > 0
+            && at == start + 1
+            && bytes[start - 1] == b'\\'
+            && matches!(bytes[start], b'n' | b'r' | b't');
+        if inside && !camel && !version && !escape {
+            continue;
+        }
+        if at > start {
+            found.push((start, at));
+        }
+        start = if inside { at } else { at + 1 };
+    }
+    found
+}
+
+/// Count an ID on word boundaries. Camel case may split it, as in `GraalVM`.
+fn count_id(text: &str, id: &str) -> usize {
+    let key: String = id.chars().filter(char::is_ascii_alphanumeric).collect();
+    let separated = key.len() != id.len();
+    if !separated && !text.to_ascii_lowercase().contains(&key) {
+        return 0;
+    }
+    let words = words(text);
+    let mut n = 0;
+    let mut first = 0;
+    while first < words.len() {
+        if let Some(used) = id_words(text, &words[first..], key.as_bytes(), separated) {
+            n += 1;
+            first += used;
+        } else {
+            first += 1;
+        }
+    }
+    n
+}
+
+/// Return how many leading words spell the whole key.
+fn id_words(text: &str, words: &[(usize, usize)], key: &[u8], separated: bool) -> Option<usize> {
+    let mut rest = key;
+    let mut last = None;
+    for (index, &(start, end)) in words.iter().enumerate() {
+        if let Some(last) = last {
+            let gap = &text[last..start];
+            if !gap.is_empty() && !(separated && matches!(gap, "-" | "_" | ".")) {
+                return None;
+            }
+        }
+        let word = &text.as_bytes()[start..end];
+        if rest.len() < word.len() || !rest[..word.len()].eq_ignore_ascii_case(word) {
+            return None;
+        }
+        rest = &rest[word.len()..];
+        if rest.is_empty() {
+            return Some(index + 1);
+        }
+        last = Some(end);
+    }
+    None
 }
 
 fn violations(allowed: &Scan, present: &Scan) -> Vec<String> {
@@ -357,9 +443,43 @@ fn violations(allowed: &Scan, present: &Scan) -> Vec<String> {
     bad
 }
 
-fn count(text: &str, words: &[&str]) -> usize {
+// A file in a sample diff or a syntax highlighter can use any language.
+fn source_count(path: &str, text: &str, external: &[External]) -> usize {
+    let data = path.starts_with("contract/fixtures/")
+        || (path.starts_with("crates/lang/") && path.contains("/test/fixtures/"))
+        || text
+            .trim_start()
+            .starts_with("import 'prismjs/components/prism-")
+            && path == "apps/vis-companion/src/lib/syntax.ts"
+        || media_row(path, text);
+    count(text, if data { &[] } else { external })
+}
+
+/// Count names outside neutral code. SDK sources have no old names, so their test modules may use one.
+fn other_count(path: &str, text: &str, external: &[External]) -> usize {
+    if (path.starts_with("crates/sdk/") && path.contains("/src/"))
+        || path == "apps/vis-companion/src/lib/syntax.ts"
+    {
+        production(path, text)
+            .iter()
+            .map(|(_, line)| source_count(path, line, external))
+            .sum()
+    } else {
+        source_count(path, text, external)
+    }
+}
+
+fn count(text: &str, external: &[External]) -> usize {
     let lower = text.to_ascii_lowercase();
-    words.iter().map(|word| lower.matches(word).count()).sum()
+    let built_in: usize = BUILT_IN
+        .iter()
+        .map(|word| lower.matches(word).count())
+        .sum();
+    let external: usize = external
+        .iter()
+        .map(|runtime| count_id(text, &runtime.id))
+        .sum();
+    built_in + external
 }
 
 #[cfg(test)]
@@ -382,7 +502,7 @@ mod tests {
         assert!(externals("# Pins\n").is_err());
         assert!(externals("zazuli\n").is_err());
         assert!(externals("# interpreter ab").is_err());
-        let ordinary = externals("https://example.org/a/lua 1234").unwrap();
+        let ordinary = externals("# interpreter -\nhttps://example.org/a/lua 1234").unwrap();
         assert_eq!(ordinary[0].short, None);
     }
 
@@ -422,6 +542,15 @@ mod tests {
     fn file_extensions_may_match_a_short_name() {
         let path = "contract/schema/media.json";
         assert!(leaks(path, r#""zz": {}"#, &toy()).is_empty());
+        assert!(leaks(path, r#""media": "text/x-zazuli","#, &toy()).is_empty());
+        assert!(
+            leaks(
+                "crates/wire/vis-contract/src/media_gen.rs",
+                r#"("zazuli", "text/x-zazuli"),"#,
+                &toy()
+            )
+            .is_empty()
+        );
         assert_eq!(leaks(path, r#""zazuli": {}"#, &toy()).len(), 1);
     }
 
@@ -457,9 +586,122 @@ mod tests {
 
     #[test]
     fn count_built_in_and_external_names() {
-        let words = ["python", "pyproject", "zazuli"];
-        assert_eq!(count("λ PyProJeCT.toml pythonic ZAZULI.fs", &words), 3);
-        assert_eq!(count("pythONPython zazuli/python", &words), 4);
+        assert_eq!(count("λ PyProJeCT.toml pythonic ZAZULI.fs", &toy()), 3);
+        assert_eq!(count("pythONPython zazuli/python", &toy()), 4);
+    }
+
+    #[test]
+    fn external_ids_match_on_word_boundaries() {
+        let path = "crates/gateway/vis-tools/src/lib.rs";
+        let lua = externals("# interpreter -\nhttps://example.org/a/lua 12ab\n").unwrap();
+        for line in ["evaluate(x)", "Evaluated", "EVALUATE", "valuable"] {
+            assert!(leaks(path, line, &lua).is_empty(), "{line}");
+            assert_eq!(count(line, &lua), 0, "{line}");
+        }
+        for line in [
+            "lua",
+            "LuaProbe",
+            "probeLua",
+            "LUA_PATH",
+            "run-lua",
+            "HTTPLua",
+            "lua54",
+            "Lua54Runtime",
+            "Lua54VM",
+            "lua54vm",
+            "Lua54Cafe",
+            "Lua54CafeBabe",
+            "LUA54VM",
+            "lua54Probe",
+            "lua5.4",
+            "LUA54_PATH",
+            r#""\nlua""#,
+        ] {
+            assert_eq!(leaks(path, line, &lua).len(), 1, "{line}");
+            assert_eq!(count(line, &lua), 1, "{line}");
+        }
+        let hex =
+            externals("# interpreter ab\nhttps://example.org/a/vis-runtime-example 1234").unwrap();
+        for digest in ["ab1e436ea78eb96a3", "AB1E436EA78EB96A3"] {
+            assert!(leaks(path, digest, &hex).is_empty());
+        }
+        let camel = externals("# interpreter -\nhttps://example.org/a/GraalVM 12ab\n").unwrap();
+        for line in ["GraalVM", "graalvm", "GraalVmProbe", "GRAALVM_HOME"] {
+            assert_eq!(count(line, &camel), 1, "{line}");
+        }
+        assert_eq!(count("graal.vm", &camel), 0);
+        let parts = externals("# interpreter -\nhttps://example.org/a/foo-bar 12ab\n").unwrap();
+        for line in ["foo-bar", "foo_bar", "FooBarProbe", "FOO_BAR"] {
+            assert_eq!(count(line, &parts), 1, "{line}");
+        }
+        assert_eq!(count("foo, bar food-bar", &parts), 0);
+    }
+
+    #[test]
+    fn misspelled_interpreter_markers_fail() {
+        let pin = "https://example.org/a/zazuli 12ab\n";
+        assert!(externals(pin).is_err());
+        for comment in [
+            "# interpretor zz",
+            "# interpeter zz",
+            "# interperter zz",
+            "# Interpreter zz",
+            "#interpreter zz",
+            "# interpreter: zz",
+            "# interpreter=zz",
+            "# interpreter\tzz",
+            "# interpreter  zz",
+            "# interpreter zz extra",
+            "# interpreter",
+        ] {
+            assert!(
+                externals(&format!("{comment}\n{pin}")).is_err(),
+                "{comment}"
+            );
+        }
+        for comment in [
+            "# Git URL and full commit for each external runtime.",
+            "# Interpreter names come from each package.",
+            "# Each interpreter has one pin.",
+            "# Internal pins",
+            "#",
+        ] {
+            let found = externals(&format!("{comment}\n# interpreter -\n{pin}")).unwrap();
+            assert_eq!(found[0].short, None, "{comment}");
+        }
+    }
+
+    #[test]
+    fn sample_files_and_syntax_imports_are_not_runtime_bindings() {
+        let lua = externals("# interpreter -\nhttps://example.org/a/lua 1234").unwrap();
+        for path in [
+            "contract/fixtures/diff.json",
+            "crates/lang/example/test/fixtures/input.json",
+        ] {
+            assert_eq!(source_count(path, "a.lua", &lua), 0);
+            assert_eq!(source_count(path, "python", &lua), 1);
+        }
+        let path = "apps/vis-companion/src/lib/syntax.ts";
+        assert_eq!(
+            source_count(path, "import 'prismjs/components/prism-lua';", &lua),
+            0
+        );
+        assert_eq!(source_count(path, "run('lua')", &lua), 1);
+    }
+
+    #[test]
+    fn sdk_counts_leave_out_inline_test_modules() {
+        let text = "#[cfg(test)]\nmod tests {\n    const A: &str = \"python\";\n}\n";
+        let path = "crates/sdk/vis-lang/src/present.rs";
+        assert_eq!(other_count(path, text, &toy()), 0);
+        let leaked = format!("{text}const B: &str = \"python\";\n");
+        assert_eq!(other_count(path, &leaked, &toy()), 1);
+        for path in [
+            "crates/sdk/vis-lang/tests/present.rs",
+            "crates/lang/vis-lang-python/src/lib.rs",
+        ] {
+            assert_eq!(other_count(path, text, &toy()), 1, "{path}");
+        }
     }
 
     #[test]

@@ -153,7 +153,7 @@ fn browser_launch_is_not_a_native_command() {
 }
 
 #[test]
-fn windows_arm64_selects_its_own_override_among_six_platforms() {
+fn windows_arm64_selects_its_override_with_unknown_platforms() {
     let home = Temp::new();
     let mut value = load_fixture("runtime-package")["valid"]
         ["Both roles with platform overrides and unavailable operations"]["value"]
@@ -163,7 +163,8 @@ fn windows_arm64_selects_its_own_override_among_six_platforms() {
         serde_json::json!({"commands": {"session": ["bin/example-arm64.exe"]}});
     platforms["linux-arm64"] = serde_json::json!({"unavailable": ["tool"]});
     platforms["linux-x64"] = serde_json::json!({"unavailable": ["tool"]});
-    assert_eq!(platforms.as_object().map(serde_json::Map::len), Some(6));
+    platforms["freebsd-x64"] = serde_json::json!({"unavailable": ["tool"]});
+    assert_eq!(platforms.as_object().map(serde_json::Map::len), Some(7));
     let root = home.0.join("runtimes/example/1.0.0");
     write_descriptor(&root, &value);
     fs::write(
@@ -179,6 +180,19 @@ fn windows_arm64_selects_its_own_override_among_six_platforms() {
         let package = &Package::discover_at(&home.0, target).unwrap()[0];
         let command = package.command(CommandKind::Session, paths).unwrap();
         assert_eq!(command.get_program(), package.root().join(program));
+    }
+}
+
+#[test]
+fn versions_are_single_directory_names() {
+    let mut value = load_fixture("runtime-package")["valid"]["Session role only"]["value"].clone();
+    for version in ["..", " . ", "a/b", "a:b", "a\u{80}b"] {
+        value["version"] = version.into();
+        assert!(
+            vis_guest::runtime::package::parse_descriptor(&serde_json::to_vec(&value).unwrap())
+                .is_err(),
+            "{version:?}"
+        );
     }
 }
 

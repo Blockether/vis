@@ -353,8 +353,8 @@ mod tests {
             fs::write(root.join("project/a.py"), "secret").unwrap();
             fs::write(root.join("run/scratch"), "secret").unwrap();
         }
-        std::os::unix::fs::symlink(b.join("project/a.py"), a.join("project/link.py")).unwrap();
-        std::os::unix::fs::symlink(a.join("project/a.py"), b.join("project/link.py")).unwrap();
+        super::super::super::symlink(b.join("project/a.py"), a.join("project/link.py")).unwrap();
+        super::super::super::symlink(a.join("project/a.py"), b.join("project/link.py")).unwrap();
         let own_only = [true, true, true, false, false, false, false];
         assert_eq!(reach(session(&a, true), a.clone(), b.clone()), own_only);
         assert_eq!(reach(session(&b, true), b.clone(), a.clone()), own_only);

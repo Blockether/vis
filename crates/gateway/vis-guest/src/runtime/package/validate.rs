@@ -21,7 +21,8 @@ pub(super) fn descriptor(d: &Descriptor) -> bool {
     let native_tool = d.commands.as_ref().is_some_and(|c| c.package.is_some());
     if !protocols(d, extension)
         || !valid_id(&d.id)
-        || !non_blank(&d.version, 80)
+        || !super::segment(&d.version)
+        || d.version.chars().count() > 80
         || !non_blank(&d.language, 80)
         || !non_blank(&d.display_name, 128)
         || d.roles.is_empty()
