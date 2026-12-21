@@ -1208,7 +1208,7 @@ Use a host, `host:port`, or URL. Detected addresses follow as fallbacks. Priorit
 `--advertise` on `vis-agent gateway start` or `vis-agent gateway pair` to
 `VIS_GATEWAY_ADVERTISE` to `gateway.advertise`. Use YAML for launchd or systemd.
 The setting changes only the link. Clients must reach that address.
-[`gateway.proxy` for private links](private-links.md).
+The native gateway accepts [`gateway.proxy`](private-links.md) but does not start a proxy.
 
 ## Database
 

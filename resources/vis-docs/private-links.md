@@ -1,11 +1,17 @@
 # Private links
 
-Private links open pages like a company wiki in Companion through your gateway's network.
+Private links let Companion open pages through a gateway that runs a proxy.
+The current native gateway does not run one.
 [Proxy API](private-links-api.md) · [Agent network policy](jail.md)
 
 ## Turn on private links
 
-Before enabling the proxy, connect over a [private network](#keep-the-token-safe).
+The native gateway accepts `gateway.proxy` in `~/.vis/config.yml` for compatibility.
+It does not open a port or enforce the domain and port lists. You can leave these
+settings in place. Don't open a firewall port to enable them.
+
+The rest of this page applies only to gateways that support the proxy.
+Connect over a [private network](#keep-the-token-safe) first.
 
 1. Add `gateway.proxy` to the gateway's global `~/.vis/config.yml`. Only global settings can enable it.
 
@@ -25,7 +31,7 @@ Before enabling the proxy, connect over a [private network](#keep-the-token-safe
 2. Connect or reopen Companion to read the settings.
 3. Tap an allowed link. Tap **Close** to return to the session.
 
-Changes to `gateway.proxy` need no restart.
+Check the [proxy status](private-links-api.md#read-the-proxy-settings) before you open a link.
 
 ## Choose the domains and ports
 

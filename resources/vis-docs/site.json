@@ -68,7 +68,7 @@
               "title": "Sounds"
             },
             {
-              "blurb": "Open links to company hosts that only the gateway computer can reach, in a browser inside the app.",
+              "blurb": "Check whether your gateway supports private links in Companion and what to do if the proxy is off.",
               "page": "private-links",
               "title": "Private links"
             }
@@ -260,7 +260,7 @@
               "title": "Sounds API"
             },
             {
-              "blurb": "Read the proxy settings of the gateway and send requests to company hosts through it from Python or with HTTP requests.",
+              "blurb": "Check proxy status from Python or HTTP before sending requests through a gateway.",
               "label": "Private links",
               "page": "private-links-api",
               "title": "Private links API"

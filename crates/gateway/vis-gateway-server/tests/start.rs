@@ -417,6 +417,48 @@ mod upgrade;
     any(target_os = "macos", target_os = "linux"),
     any(target_arch = "aarch64", target_arch = "x86_64")
 ))]
+fn native_gateway_reports_legacy_proxy_settings_as_disabled() {
+    use serde_json::{Value, json};
+    let root = std::env::temp_dir().join(format!("vis-legacy-proxy-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let mut test = TestHome { root, daemon: None };
+    let home = test.root.join("vis-home");
+    fs::create_dir(&home).unwrap();
+    let config = home.join("config.yml");
+    let yaml = "toggles: {provider_fallback: false}
+gateway:
+  proxy:
+    allowed_domains: [example.invalid]
+    denied_domains: [private.example.invalid]
+    ports: [443]
+    port: 7891
+";
+    fs::write(&config, yaml).unwrap();
+    let (daemon, port) = start_ready(&test.root, &test.root);
+    test.daemon = Some(daemon);
+    // A disabled response alone would also pass if the gateway missed config.yml.
+    let page = send_json(
+        port,
+        "GET",
+        "/v1/settings?ids=provider_fallback&scope=global",
+        Value::Null,
+        200,
+    );
+    let setting = &page["items"]["provider_fallback"]["setting"];
+    assert_eq!(setting["inherited_value"], false);
+    assert_eq!(setting["enabled"], false);
+    assert_eq!(
+        send_json(port, "GET", "/v1/proxy", Value::Null, 200),
+        json!({"is_enabled": false, "port": null, "allowed_domains": [], "denied_domains": [], "ports": []})
+    );
+    assert_eq!(fs::read(config).unwrap(), yaml.as_bytes());
+}
+
+#[test]
+#[cfg(all(
+    any(target_os = "macos", target_os = "linux"),
+    any(target_arch = "aarch64", target_arch = "x86_64")
+))]
 fn gateway_discovers_declared_runtime_before_ready() {
     use serde_json::{Value, json};
     let mut test = TestHome {

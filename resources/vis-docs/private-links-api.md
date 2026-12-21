@@ -1,13 +1,14 @@
 # Private links API
 
-Use the [Python SDK](python-sdk.md) or [OpenAPI](index.md#build-in-any-language) to reach
-HTTP hosts on the gateway's network.
+Use the [Python SDK](python-sdk.md) or [OpenAPI](index.md#build-in-any-language) to check
+whether a gateway offers a proxy. The current native gateway returns `is_enabled: false`
+and `port: null` from `GET /v1/proxy`, even with `gateway.proxy` set.
 
 ## Before you start
 
 [Connect as `client` with `Client.gateway()`](python-sdk.md#connect-to-a-gateway-and-run-a-task)
-using a gateway token, and [enable private links](private-links.md#turn-on-private-links). Without a token,
-`client.proxy()` raises `ValueError`.
+using a gateway token. Without a token, `client.proxy()` raises `ValueError`.
+To send requests, you need a gateway that [supports private links](private-links.md#turn-on-private-links).
 
 ## Operations
 
@@ -29,7 +30,7 @@ else:
 ```
 
 Each call reads fresh settings. It returns `None` if off or a `GatewayProxy` with `host`
-from the client URL. Its text representation hides the token.
+from the client URL. Its text representation hides the token. If you get `None`, stop here.
 
 ## Check a link
 
