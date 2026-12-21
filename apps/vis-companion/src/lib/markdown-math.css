@@ -1,0 +1,6 @@
+.katex-display {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  padding-block: 0.25em;
+}

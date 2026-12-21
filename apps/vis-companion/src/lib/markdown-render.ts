@@ -4,6 +4,9 @@ import { urlAttributes } from 'html-url-attributes';
 import type { ReactElement } from 'react';
 import { Fragment, jsx, jsxs } from 'react/jsx-runtime';
 import { defaultUrlTransform, type Components, type Options } from 'react-markdown';
+import rehypeKatex from 'rehype-katex';
+import remarkMath from 'remark-math';
+import { remarkMathDelimiters } from './markdown-math';
 import remarkParse from 'remark-parse';
 import remarkRehype from 'remark-rehype';
 import { unified } from 'unified';
@@ -40,11 +43,15 @@ let made = 0;
  * again only builds its elements. The kept tree is shared, so components only read `node`.
  */
 export function markdownRenderer(settings: MarkdownSettings): MarkdownRenderer {
+  // Label renderers strip spans and MathML. Leave their source intact.
+  const math = !settings.allowedElements;
   const processor = unified()
     .use(remarkParse)
+    .use(math ? [remarkMath, remarkMathDelimiters] : [])
     .use(settings.remarkPlugins ?? [])
     .use(remarkRehype, { allowDangerousHtml: true })
     .use(settings.rehypePlugins ?? [])
+    .use(math ? [[rehypeKatex, { trust: false, maxExpand: 500, maxSize: 20 }]] : [])
     .freeze();
   made += 1;
   const prefix = `${made}\u0000`;

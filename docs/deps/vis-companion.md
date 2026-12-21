@@ -24,6 +24,9 @@ The markdown renderer (`apps/vis-companion/src/lib/markdown-render.ts`) uses the
 | `hast-util-to-jsx-runtime` | Builds React elements from a kept HTML tree with the components of each render. | None: same version as `react-markdown`'s. |
 | `html-url-attributes` | The attributes that hold URLs, for the same URL check as `react-markdown`. | None: same version as `react-markdown`'s. |
 | `unist-util-visit` | Walks the HTML tree once before it is kept. | None: same version as `react-markdown`'s. |
+| `remark-math@6.0.0` | Parse inline and display math before Markdown handles escapes. | 1.3 KiB plugin source plus the math syntax extensions. |
+| `rehype-katex@7.0.1` | Render formulas in the cached message tree. | 4.1 KiB plugin source plus HTML helpers. |
+| `katex@0.16.47` | Typeset math offline with local fonts. | 266 KiB minified JS, 23 KiB CSS and 254 KiB WOFF2 fonts. |
 
 ## Bundled fonts
 
