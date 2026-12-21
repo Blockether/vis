@@ -418,11 +418,6 @@ fn fold_session(
             FoldSnapshot::default(),
         )));
     }
-    let mut message = format!("folded {}", selection.label);
-    if let Some(gist) = &selection.intent.gist {
-        message.push_str(" → ");
-        message.push_str(gist);
-    }
     let mut removed = Vec::new();
     let mut intents = Vec::new();
     for (index, prior) in saved.intents().iter().enumerate() {
@@ -447,7 +442,7 @@ fn fold_session(
     intents.push(selection.intent);
     let snapshot = FoldSnapshot::committed(head, intents);
     warm(views, sid, head, &snapshot);
-    Ok(Ok((message, snapshot)))
+    Ok(Ok((format!("folded {}", selection.label), snapshot)))
 }
 
 #[cfg(test)]
@@ -892,8 +887,9 @@ mod tests {
             fold_session(&*db, &run, 1, json!("t1"), Some(json!("Settled summary")))
                 .unwrap()
                 .unwrap();
-        assert_eq!(reply, "folded t1 → Settled summary");
+        assert_eq!(reply, "folded t1");
         let saved = db.session_folds(&sid).unwrap();
+        assert_eq!(saved.intents[0]["gist"], "Settled summary");
         let pressure = db.session_pressure(&sid).unwrap();
         assert_eq!(pressure.measurement.as_ref(), Some(&measurement));
         assert!(pressure.stale);

@@ -1,7 +1,7 @@
 //! Exercise real provider encoders without opening a connection.
 use serde_json::{Value, json};
 use vis_engine::{
-    cache::{Checkpoint, Completion, Miss, Namespace, Resume, Standing},
+    cache::{Checkpoint, Completion, Miss, Namespace, Pending, Resume, Standing},
     fold::{Intent, TransportReason},
     transcript::{fold_message, text_message},
 };
@@ -102,6 +102,68 @@ fn rescue(route: &Route) -> Checkpoint {
             block: String::new(),
             baseline: Default::default(),
         },
+    }
+}
+
+#[test]
+fn current_folds_keep_the_signed_prefix_but_history_edits_drop_it() {
+    for (provider, model) in ROUTES {
+        let route = Route {
+            provider: provider.into(),
+            model: model.into(),
+        };
+        let prior = std::rc::Rc::new(rescue(&route));
+        let mut pending = Pending {
+            prior: Some(prior.clone()),
+            turn_position: 3,
+            stable_count: 1,
+            history_end: 2,
+            summaries: prior.completed_turn.summaries.clone(),
+            base: CanonicalRequest {
+                messages: vec![
+                    prior.messages[0].clone(),
+                    text_message(Role::User, "rebuilt history without signatures"),
+                ],
+                ..Default::default()
+            }
+            .into(),
+            standing: prior.standing_ctx.clone(),
+        };
+        let mut canonical = pending.base.messages.clone();
+        canonical.push(text_message(Role::User, "new request"));
+        let current = Intent {
+            issued_turn: 3,
+            issued_iteration: Some(3),
+            compaction: None,
+            scopes: ["t3/i1".into(), "t3/i2".into()].into(),
+            turns: Default::default(),
+            gist: Some("fresh finding".into()),
+        };
+        canonical.push(fold_message(&current).unwrap());
+        let carry = |pending: &Pending| {
+            pending
+                .verify(&canonical)?
+                .carry(&route, &prior.prompt_cache_context, 1001, 200)
+        };
+        pending.summaries.push(current);
+        let messages = carry(&pending).expect("only this turn changed");
+        let mut expected = prior.messages.clone();
+        expected.extend(prior.completed_turn.canonical_tail.clone());
+        expected.extend_from_slice(&canonical[pending.history_end..]);
+        assert_eq!(
+            encode(&route, &messages),
+            encode(&route, &expected),
+            "{provider}"
+        );
+
+        pending.summaries[1].scopes.insert("t2/i2".into());
+        assert!(carry(&pending).is_none());
+        pending.summaries[1].scopes.remove("t2/i2");
+        pending.summaries[1].turns.insert(1);
+        assert!(carry(&pending).is_none());
+        pending.summaries[1].turns.clear();
+        pending.summaries.remove(0);
+        assert!(carry(&pending).is_none());
     }
 }
 

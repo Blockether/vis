@@ -1,6 +1,10 @@
 //! Cache continuity uses a route, an opaque provider namespace, and exact prefix facts.
 
-use crate::{context::Fields, fold::Intent, queue::blank};
+use crate::{
+    context::Fields,
+    fold::{Intent, Scope},
+    queue::blank,
+};
 mod stored;
 
 use serde::{Deserialize, Serialize};
@@ -97,7 +101,20 @@ impl Checkpoint {
         if self.completed_turn.turn_position.checked_add(1) != Some(resume.turn_position) {
             return Err(Miss::Turn);
         }
-        if self.completed_turn.summaries != resume.summaries {
+        // The driver already folded this turn's input. Only the earlier
+        // turns come from the checkpoint, so their folds must still match.
+        let added = resume
+            .summaries
+            .strip_prefix(self.completed_turn.summaries.as_slice())
+            .ok_or(Miss::Folds)?;
+        if !added.iter().all(|intent| {
+            intent.issued_turn == resume.turn_position
+                && intent.turns.is_empty()
+                && !intent.scopes.is_empty()
+                && intent.scopes.iter().all(|key| {
+                    Scope::parse(key).is_some_and(|scope| scope.turn == resume.turn_position)
+                })
+        }) {
             return Err(Miss::Folds);
         }
         let rest = match self.messages.strip_prefix(resume.stable) {

@@ -412,10 +412,11 @@ jobs:
           uv venv --managed-python --python 3.12 "$HOME/test-env"
           echo "$HOME/test-env/bin" >> "$GITHUB_PATH"
       - run: cargo test --locked -j2 -p vis-gateway-server --test identity_files
-      - name: Test the pinned session peer under Seatbelt
+      - name: Test fold replay and the pinned session peer under Seatbelt
         run: |
           rm -rf target/test-runtime target/test-packages
           tools/test-env stage
+          tools/test-env test-fold-replay
           # The first line is the package stage, the second line the jail resources.
           paths=$(tools/test-env stage --paths)
           VIS_GATEWAY_RESOURCES=$(echo "$paths" | sed -n 2p)

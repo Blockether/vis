@@ -1,18 +1,17 @@
 """Run after tools/test-env stage and cargo build -p vis-gateway-server --features turn-fixture."""
-from contextlib import contextmanager
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import subprocess
 import time
 import unittest
+from contextlib import contextmanager
+from pathlib import Path
 
 from harness import HOST, ROOT, isolated_home, stop
 from provider import MODEL, TEXT, configure, provider
 from stage import staged_packages, staged_runtime
-
 
 VIS = ROOT / "target/debug/vis"
 
@@ -54,8 +53,8 @@ class Gateway:
             time.sleep(0.1)
         raise RuntimeError(f"Gateway not ready (exit={self.child.poll()})")
 
-    def prompt(self, message, *, session=None, cwd=None):
-        result = self.cli("-p", "--json", "--persist", "--provider", "script", "--model", MODEL,
+    def prompt(self, message, *, session=None, cwd=None, provider="script"):
+        result = self.cli("-p", "--json", "--persist", "--provider", provider, "--model", MODEL,
                           *(["--session-id", session] if session else []), message, remote=self, cwd=cwd)
         return json.loads(result.stdout)
 
@@ -68,7 +67,7 @@ class Gateway:
 
 
 @contextmanager
-def gateway(*, scripted=True, jail=False, chat=None):
+def gateway(*, scripted=True, jail=False, chat=None, cache_route=False):
     """Keep state and the scripted provider alive across gateway restarts."""
     packages = staged_packages()
     worker = staged_runtime()
@@ -79,6 +78,17 @@ def gateway(*, scripted=True, jail=False, chat=None):
         state = Path(env["VIS_HOME"])
         shutil.copytree(packages, state / "runtimes")
         configure(home, port, state=state)
+        if cache_route:
+            # Only built-in presets support prefix reuse. Keep the route on loopback.
+            with open(state / "config.yml", "a") as config:
+                config.write(f"""  - id: mistral
+    api_key: mock
+    base_url: http://127.0.0.1:{port}/v1
+    api_style: openai-compatible-chat
+    models:
+      - name: {MODEL}
+        is_tools_supported: true
+""")
         if jail:
             # Confined sessions get the descriptor channel that pass_fds uses.
             with open(state / "config.yml", "a") as config:

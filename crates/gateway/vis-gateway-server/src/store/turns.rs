@@ -82,6 +82,8 @@ fn replay_result(row: &Value) -> ToolResult {
             .map(str::to_owned),
         model_text: text("model_text").map(str::to_owned),
         error: text("error").map(str::to_owned),
+        fold_count: row["vis/fold-count"].as_u64().unwrap_or_default(),
+        is_timeout: row["is_timeout"].as_bool().unwrap_or_default(),
         ..ToolResult::default()
     }
 }
@@ -414,11 +416,10 @@ impl NativeStore {
                         &source_key,
                     ));
                     let end = history.messages.len();
-                    if start != end {
-                        history
-                            .steps
-                            .insert(vis_engine::fold::Scope { turn, iteration }, start..end);
-                    }
+                    // A silent fold still anchors any later summary covering this step.
+                    history
+                        .steps
+                        .insert(vis_engine::fold::Scope { turn, iteration }, start..end);
                 }
                 if !reply.trim().is_empty() {
                     history.messages.push(

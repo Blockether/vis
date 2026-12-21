@@ -10,6 +10,7 @@ command=${1:-}
 case "$command" in
     trial) TRIAL_INTERPRETER=$interpreter exec bash tools/testenv/trial.sh "$@" ;;
     stage) run tools/testenv/stage.py "$@" ;;
+    test-fold-replay) run tools/testenv/test_fold_replay.py "$@" ;;
     stage-models) run tools/testenv/local_assets.py "$@" ;;
     older-lock) run tools/testenv/older_lock.py "$@" ;;
     provider) run tools/testenv/provider.py "$@" ;;
@@ -29,5 +30,5 @@ case "$command" in
         mv "$out.part" "$out"
         echo "$out"
         ;;
-    *) echo "Usage: tools/test-env stage|stage-docs|stage-models|older-lock|provider|trial [ARGS]" >&2; exit 2 ;;
+    *) echo "Usage: tools/test-env stage|stage-docs|stage-models|older-lock|provider|trial|test-fold-replay [ARGS]" >&2; exit 2 ;;
 esac

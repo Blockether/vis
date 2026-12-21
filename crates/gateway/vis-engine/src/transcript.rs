@@ -1,5 +1,7 @@
 //! Settled turn items and their model replay.
 
+mod fold_call;
+
 use crate::stdout::{preview, without_tables};
 use crate::{
     fold::{Intent, Scope, TransportReason, Visibility},
@@ -358,6 +360,7 @@ impl Step {
                 == self.forms.len();
         let mut ordinal = 0;
         let mut results = Vec::new();
+        let mut receipts = Vec::new();
         assistant.parts.retain_mut(|p| match &mut p.content {
             Content::Thinking { .. } => old_turn.is_none() && same_route && !failed,
             Content::ToolCall(call) if paired => {
@@ -368,13 +371,17 @@ impl Step {
                     call.id = format!("vis_t{turn}_i{}_{ordinal}", self.position);
                 }
                 ordinal += 1;
+                if form.fold_only() {
+                    receipts.push(form);
+                    return false;
+                }
                 let mut text = form.result.replay_text();
                 if blank(&text) {
                     text = self.no_output_text.clone().unwrap_or_default();
                 } else if let Some(turn) = old_turn.or(self.turn_position) {
                     text = format!("# t{turn}/i{}\n{text}", self.position);
                 }
-                if ordinal == 1
+                if results.is_empty()
                     && let Some(delta) = &self.result_delta
                 {
                     if !text.is_empty() {
@@ -396,11 +403,15 @@ impl Step {
             Content::Text { text } => !blank(text),
             _ => true,
         });
-        let meaningful = assistant
+        let last = assistant
             .parts
             .iter()
-            .any(|p| !matches!(p.content, Content::Thinking { .. }));
-        if meaningful {
+            .rposition(|p| !matches!(p.content, Content::Thinking { .. }));
+        if let Some(last) = last {
+            if !receipts.is_empty() {
+                // A removed call must not leave a trailing thinking block.
+                assistant.parts.truncate(last + 1);
+            }
             let kind = if results.is_empty() {
                 MessageKind::AssistantResponse
             } else {
@@ -420,11 +431,15 @@ impl Step {
                 message.parts.mark_result_scope(turn, self.position);
             }
             out.push(message);
-        } else if !self.forms.is_empty() {
+        } else if !paired && !self.forms.is_empty() {
             let text = self
                 .forms
                 .iter()
-                .map(|f| {
+                .filter_map(|f| {
+                    if f.fold_only() {
+                        receipts.push(f);
+                        return None;
+                    }
                     let source: String = f
                         .code
                         .chars()
@@ -435,11 +450,11 @@ impl Step {
                         })
                         .collect();
                     let result = f.result.replay_text();
-                    if source.is_empty() {
+                    Some(if source.is_empty() {
                         result
                     } else {
                         format!("```\n{source}\n```\n{result}")
-                    }
+                    })
                 })
                 .collect::<Vec<_>>()
                 .join("\n\n");
@@ -452,14 +467,30 @@ impl Step {
                 .result_delta
                 .as_ref()
                 .map_or_else(String::new, |s| format!("\n\n{s}"));
-            let mut replay = text_message(Role::User, format!("{header}{text}{delta}"));
-            replay.parts.mark_tool_replay();
-            if protected {
-                replay.parts.mark_protected_step();
+            if receipts.len() < self.forms.len() || !delta.is_empty() {
+                let mut replay = text_message(Role::User, format!("{header}{text}{delta}"));
+                replay.parts.mark_tool_replay();
+                if protected {
+                    replay.parts.mark_protected_step();
+                }
+                out.push(replay);
             }
-            out.push(replay);
         } else if let Some(delta) = &self.result_delta {
             out.push(text_message(Role::User, delta).with_kind(MessageKind::ContextUpdate));
+        }
+        for form in receipts {
+            let mut text = form.receipt();
+            if blank(&text) {
+                if !out.last().is_some_and(|m| m.role == Role::Assistant) {
+                    continue;
+                }
+                // Progress prose alone would be an assistant prefill.
+                text = "folded".into();
+            }
+            let mut receipt = text_message(Role::User, text);
+            receipt.parts.mark_tool_replay();
+            receipt.parts.mark_protected_step();
+            out.push(receipt);
         }
         out.extend(self.follow_up.clone());
         out
@@ -814,6 +845,151 @@ mod tests {
             "forms": [{"call": call, "code": "", "finished_at": 1, "result": ToolResult::default()}]
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn a_committed_fold_replays_only_memory_and_any_printed_receipt() {
+        for (code, receipt) in [
+            (r#"await fold_session("t3/i1", "only gist")"#, None),
+            (
+                "print(await fold_session('t3/i1', gist='only gist'))",
+                Some("folded t3/i1"),
+            ),
+        ] {
+            let mut first = tool_step();
+            first.position = 1;
+            let mut step = fold_step(code);
+            step.forms[0].result.stdout = receipt.map(str::to_string);
+            step.result_delta = Some("queue changed".into());
+            step.input.push(text_message(Role::User, "queued input"));
+            step.follow_up.push(text_message(Role::User, "follow up"));
+            step.assistant.parts.insert(
+                0,
+                Content::Text {
+                    text: "progress".into(),
+                }
+                .into(),
+            );
+            let intent = serde_json::from_value(json!({
+                "issued_turn":3,"issued_iteration":2,"scopes":["t3/i1"],"gist":"only gist"
+            }))
+            .unwrap();
+            let messages = project_history(&[], &[first, step.clone()], 3, None, &[intent]);
+            let sent = serde_json::to_string(&messages).unwrap();
+            assert_eq!(sent.matches("only gist").count(), 1, "{sent}");
+            assert!(sent.contains("[Working memory: t3/i1]"));
+            assert!(!sent.contains("fold_session"));
+            for expected in ["queued input", "progress", "queue changed", "follow up"] {
+                assert_eq!(sent.matches(expected).count(), 1, "{sent}");
+            }
+            assert_eq!(
+                sent.matches("folded t3/i1").count(),
+                usize::from(receipt.is_some())
+            );
+            assert_eq!(step.stored_forms()[0]["src"], code);
+            assert_eq!(step.to_wire()["blocks"][0]["code"], code);
+        }
+    }
+
+    fn fold_step(code: &str) -> Step {
+        let mut step = tool_step();
+        let form = &mut step.forms[0];
+        form.code = code.into();
+        form.call.name = "py3".into();
+        form.call.input = json!({"code":code});
+        form.result.fold_count = 1;
+        step.assistant = Message::new(
+            Role::Assistant,
+            vec![Content::ToolCall(form.call.clone()).into()],
+        );
+        step
+    }
+
+    #[test]
+    fn a_fold_after_progress_does_not_leave_trailing_thinking_or_prefill() {
+        let mut step = fold_step("await fold_session('t3/i1', 'gist')");
+        let route = Route {
+            provider: "anthropic".into(),
+            model: "test".into(),
+        };
+        step.assistant.origin = Some(route.clone());
+        step.assistant.parts.insert(
+            0,
+            Content::Text {
+                text: "progress".into(),
+            }
+            .into(),
+        );
+        step.assistant.parts.insert(
+            1,
+            Content::Thinking {
+                text: "plan".into(),
+                signature: Some("signed".into()),
+                redacted: false,
+            }
+            .into(),
+        );
+        let sent = step.replay(Some(&route), None);
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0].parts.len(), 1);
+        assert!(matches!(&sent[0].parts[0].content, Content::Text { text } if text == "progress"));
+        assert_eq!(sent[1].role, Role::User);
+        assert!(sent[1].parts.is_tool_replay());
+    }
+
+    #[test]
+    fn a_silent_fold_leaves_sibling_calls_paired_with_their_results() {
+        let mut step = fold_step("await fold_session('t3/i1', 'gist')");
+        assert!(step.replay(None, None).is_empty());
+        step.result_delta = Some("queue changed".into());
+        let mut sibling = tool_step().forms.remove(0);
+        sibling.call.id = "b".into();
+        sibling.result.stdout = Some("42".into());
+        step.assistant
+            .parts
+            .push(Content::ToolCall(sibling.call.clone()).into());
+        step.forms.push(sibling);
+
+        for (turn, expected) in [(None, "b"), (Some(3), "vis_t3_i2_1")] {
+            let messages = step.replay(None, turn);
+            assert_eq!(messages.len(), 2);
+            assert_eq!(messages[0].parts.len(), 1);
+            assert_eq!(messages[1].parts.len(), 1);
+            assert!(
+                matches!(&messages[0].parts[0].content, Content::ToolCall(c) if c.id == expected)
+            );
+            assert!(
+                matches!(&messages[1].parts[0].content, Content::ToolResult { id, text, .. }
+                if id == expected && text == "# t3/i2\n42\n\nqueue changed")
+            );
+        }
+    }
+
+    #[test]
+    fn a_fold_must_not_hide_other_work_or_failed_attempts() {
+        for code in [
+            "saved = await fold_session('t3/i1', 'gist')",
+            "await fold_session('t3/i1', 'gist'); work()",
+            "work()\nawait fold_session('t3/i1', 'gist')",
+            "await fold_session('t3/i1', make_gist())",
+            "await fold_session('t3/i1', f'{work()}')",
+            "await fold_session('t3/i1', 'gist') or work()",
+        ] {
+            let step = fold_step(code);
+            let sent = serde_json::to_string(&step.replay(None, None)).unwrap();
+            assert!(sent.contains("fold_session"), "{code}");
+        }
+        let mut step = fold_step("await fold_session('t3/i1', 'gist')");
+        step.forms[0].result.fold_count = 0;
+        step.forms[0].result.stdout = Some("No change".into());
+        assert_eq!(step.replay(None, None).len(), 2);
+        step.forms[0].result.fold_count = 1;
+        step.forms[0].result.is_timeout = true;
+        assert_eq!(step.replay(None, None).len(), 2);
+        step.forms[0].result.is_timeout = false;
+        step.forms[0].result.error = Some("fault".into());
+        let sent = serde_json::to_string(&step.replay(None, None)).unwrap();
+        assert!(sent.contains("fault") && sent.contains("fold_session"));
     }
 
     #[test]
