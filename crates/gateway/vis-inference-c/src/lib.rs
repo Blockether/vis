@@ -438,8 +438,6 @@ impl Model {
         })
     }
 
-    /// Speaks `text` with a preset voice (`F1`..`F5`, `M1`..`M5`) in `language` (such as `pl` or `en`).
-
     /// Starts a live stream that decodes `chunk_ms` (160, 320 or 640) at a time.
     pub fn stream(&self, chunk_ms: u32, threads: usize) -> Result<Stream, Error> {
         let chunk = c_int::try_from(chunk_ms).map_err(|_| Error::Option("chunk size"))?;
