@@ -31,7 +31,7 @@ export function RunCasesScene({ state, ready }: { state: string; ready: () => vo
       <div className="mx-auto max-w-3xl p-(--layout-lg)">
         <UserMessage>{'How do I filter files?\n```js\nfiles.filter(test)\n```'}</UserMessage>
         <AssistantMessage turn={{ turn_id: 'filter', content: [
-          { id: 'example', type: 'prose', markdown: 'Use `filter` with a predicate.\n\n```js\nfiles.filter(test)\n```' },
+          { id: 'example', type: 'prose', markdown: 'Use `filter` with a predicate.\n\n```js\nfiles.filter(test)\n```\n\n- Matches\n\n| File |\n| --- |\n| main.js |\n\n- Done' },
         ] }} />
       </div>
     );

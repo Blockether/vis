@@ -35,6 +35,12 @@ try {
     await page.goto(`${server.resolvedUrls.local[0]}look.html?scene=RunCases&state=messages&theme=blockether-dark`);
     await page.waitForSelector('body[data-look-ready="messages"]');
     await page.evaluate(() => document.fonts.ready);
+    const offset = await page.locator('.type-answer .markdown-list + [aria-label="Table"]').evaluate((table) => {
+      const item = table.previousElementSibling.lastElementChild;
+      return table.getBoundingClientRect().left - item.getBoundingClientRect().left
+        - parseFloat(getComputedStyle(item).paddingLeft);
+    });
+    assert.ok(Math.abs(offset) < 1, `${device}: table misses list text by ${offset}px`);
     const metrics = (selector) => page.locator(selector).first().evaluate((node) => {
       const style = getComputedStyle(node);
       return [style.fontSize, style.lineHeight];

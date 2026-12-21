@@ -437,6 +437,23 @@ ol.markdown-list > li::before {
   margin-block: var(--layout-hairline) 0;
 }
 
+/* A table after a list starts under the text. Mouse layouts add an outer gutter. */
+.markdown-list + [aria-label="Table"] {
+  margin-left: var(--layout-marker);
+
+  @variant mouse {
+    margin-left: calc(2 * var(--layout-marker));
+  }
+}
+
+ol.markdown-list + [aria-label="Table"] {
+  margin-left: var(--layout-counter);
+
+  @variant mouse {
+    margin-left: calc(var(--layout-marker) + var(--layout-counter));
+  }
+}
+
 /* In Chrome device emulation the sandbox raster is clipped to the root
    document extent before the frame is scaled. Leave room for that raster
    outside the locked viewport without resizing any transcript scroller. */
