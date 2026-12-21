@@ -1333,7 +1333,7 @@ describe('Activity follows the combined Python source', () => {
           ...(failed ? { error: { message: 'boom' } } : {}),
         }])} />,
       );
-      const clock = painted.container.querySelector('[data-digest-row] .type-digest-time');
+      const clock = painted.container.querySelector('[data-digest-row] time.type-trace-detail');
       expect(clock).toHaveTextContent('4.1s');
       expect(clock?.classList.contains('border-l')).toBe(failed);
       painted.unmount();

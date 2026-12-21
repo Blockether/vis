@@ -122,7 +122,7 @@ it('holds the team header at the end of the transcript and separates counts from
   fireEvent.scroll(viewport);
   expect(feed).not.toHaveAttribute('data-team-fold');
   expect(container.querySelector('[data-count-pair]')).toHaveClass('gap-(--layout-xs)');
-  expect(container.querySelector('[data-team-time]')).toHaveClass('border-l');
+  expect(container.querySelector('[data-team-time]')).toHaveClass('border-l', 'type-trace-detail', 'face-app', 'figures-table');
   expect(toggle.querySelector('svg')).toHaveClass('text-white');
 });
 

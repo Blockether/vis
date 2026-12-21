@@ -1,3 +1,4 @@
+import { TimeLabel } from './ui/time-label';
 import { JustifiedProse } from './JustifiedProse';
 import { IconText } from './ui/icon-text';
 import { TeamArrows, TeamView } from './team-view';
@@ -138,10 +139,7 @@ export function TeamDigest({ agents, open, body, onToggle, dock, clock }: {
         className="relative min-h-6 flex-1 rhythm-trace"
         tally={<span className="ml-auto flex items-center gap-(--layout-gap) pl-(--layout-sm)">
           <MixProgress agents={agents} />
-          {time !== undefined && <IconText data-team-time className="text-code-duration border-l border-code-duration/40 pl-(--layout-sm)">
-            <Clock aria-hidden="true" className="size-3.5" />
-            {formatAgentTime(time)}
-          </IconText>}
+          {time !== undefined && <TimeLabel clock divided={agents.length > 0} data-team-time>{formatAgentTime(time)}</TimeLabel>}
         </span>}>
         <Users className="size-3.5 shrink-0 text-white" />
         <span className="text-code-duration">Team</span>
@@ -168,9 +166,9 @@ export function TeamLine({ agents, clock, action, labelId }: { agents: readonly 
         ) : view === 'original' ? <StatusDots agents={agents} /> : <TeamProgress agents={agents} />}
       </span>
       {time !== undefined && (
-        <span id={labelId && `${labelId}-time`} className="shrink-0 whitespace-nowrap text-dialog-hint figures-table" data-team-time>
+        <TimeLabel id={labelId && `${labelId}-time`} className="shrink-0 text-dialog-hint" data-team-time>
           {formatAgentTime(time)}
-        </span>
+        </TimeLabel>
       )}
       {action}
     </span>
@@ -311,7 +309,7 @@ function FocusTable({ rows, leader, onSelect, now }: TableProps) {
       return <Button variant="plain" nativeClick key={agent.session_id} disabled={!hasStarted(agent)} onClick={() => onSelect(agent.session_id)}
         className="grid w-full grid-cols-[auto_1fr_auto] items-baseline gap-x-(--layout-md) border-l border-accent-ink pl-(--layout-sm) text-left hover:bg-panel">
         <b>{agentLabel(agent, rows)}</b><StatusWord status={agentStatus(agent)}/>
-        <span className="text-dialog-hint">{time !== undefined && formatAgentTime(time)}</span>
+        <TimeLabel className="text-dialog-hint">{time !== undefined && formatAgentTime(time)}</TimeLabel>
         <span className="col-span-full text-dialog-hint"><RowNote>{agentUpdate(agent, rows)}</RowNote></span>
       </Button>;
     })}
@@ -358,7 +356,7 @@ function ActivityRows({ rows, leader, onSelect, now, tree }: TableProps & { tree
                 </span>
                 <span className="flex items-baseline gap-(--layout-gap) whitespace-nowrap figures-table">
                   <span className={done && !tree ? 'sr-only' : status.ink}>{status.text}</span>
-                  <span className="text-dialog-hint">{time !== undefined && formatAgentTime(time)}</span>
+                  <TimeLabel className="text-dialog-hint">{time !== undefined && formatAgentTime(time)}</TimeLabel>
                 </span>
                 {update && (!done || tree) && (
                   <span className="col-start-2 col-end-4 line-clamp-1 min-w-0 text-dialog-hint [overflow-wrap:anywhere]">
@@ -598,7 +596,7 @@ function TeamTree({ rows, leader, now, onSelect, dock }: TableProps) {
                       <LanePart key={`${part.start}-${part.isWaiting}`} bar={part} ink={BAR_INK[part.status ?? status.text]} />
                     ))}
                   </span>
-                  <span style={{ width: `${timeWidth}ch` }} className={`text-right ${running ? status.ink : 'text-dialog-hint'}`}>{times[index]}</span>
+                  <TimeLabel style={{ width: `${timeWidth}ch` }} className={`text-right ${running ? status.ink : 'text-dialog-hint'}`}>{times[index]}</TimeLabel>
                 </span>
                 {mode === 'inline' && !!agent.after?.length && (
                   <span aria-hidden="true" className="col-start-2 col-end-4 text-left type-trace-caption text-dialog-hint">
@@ -645,7 +643,7 @@ function AgentTable(props: TableProps) {
 function PhoneEnd({ status, time }: { status: { text: string; ink: string }; time?: string }) {
   return (
     <span className="order-3 flex items-baseline justify-end gap-(--layout-gap) whitespace-nowrap" data-phone-end>
-      {time && <span className="order-last text-dialog-hint figures-table">{time}</span>}
+      {time && <TimeLabel className="order-last text-dialog-hint">{time}</TimeLabel>}
       <span className={`casing-heading ${status.ink}`}>{status.text}</span>
     </span>
   );
@@ -734,7 +732,7 @@ function WideAgentTable(props: TableProps) {
                 <Tooltip className="min-w-0" content={update && <RowNote>{update}</RowNote>}>
                   <span className="line-clamp-1 [overflow-wrap:anywhere] text-dialog-hint"><RowNote>{update}</RowNote></span>
                 </Tooltip>
-                <span className="whitespace-nowrap text-right text-dialog-hint figures-table">{time === undefined ? '' : formatAgentTime(time)}</span>
+                <TimeLabel className="text-right text-dialog-hint">{time === undefined ? '' : formatAgentTime(time)}</TimeLabel>
                 <StatusWord status={status} />
               </Button>
             </li>
@@ -755,7 +753,7 @@ function WideLeaderRow({ leader, now }: { leader: LeaderLane; now: number }) {
       <Tooltip className="col-span-2 min-w-0" content={leader.note && <RowNote>{leader.note}</RowNote>}>
         <span className="line-clamp-1 [overflow-wrap:anywhere] text-dialog-hint"><RowNote>{leader.note}</RowNote></span>
       </Tooltip>
-      <span className="whitespace-nowrap text-right text-dialog-hint figures-table">{leaderTime(times)}</span>
+      <TimeLabel className="text-right text-dialog-hint">{leaderTime(times)}</TimeLabel>
       <StatusWord status={leaderStatus(leader)} />
     </li>
   );
@@ -796,10 +794,10 @@ function TeamChart({ rows, now, onSelect, leader }: TableProps) {
                   <LanePart key={part.start} bar={{ start: share(part.start), end: share(part.end), isWaiting: part.isWaiting }} ink="bg-white" />
                 ))}
               </span>
-              <span className="whitespace-nowrap text-right text-dialog-hint figures-table">
+              <TimeLabel className="text-right text-dialog-hint">
                 {formatAgentTime(times.total)}
                 {times.waited > 0 && <span className="max-sm:hidden"> {leaderWaited(times)}</span>}
-              </span>
+              </TimeLabel>
               <StatusWord status={leaderStatus(leader)} />
             </li>
           )}
@@ -827,7 +825,7 @@ function TeamChart({ rows, now, onSelect, leader }: TableProps) {
                       <LanePart key={`${part.start}-${part.isWaiting}`} bar={part} ink={BAR_INK[part.status ?? status.text]} />
                     ))}
                   </span>
-                  <span className="whitespace-nowrap text-right text-dialog-hint figures-table">{time === undefined ? '' : formatAgentTime(time)}</span>
+                  <TimeLabel className="text-right text-dialog-hint">{time === undefined ? '' : formatAgentTime(time)}</TimeLabel>
                   <StatusWord status={status} />
                 </Button>
               </li>

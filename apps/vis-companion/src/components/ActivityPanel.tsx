@@ -1,3 +1,4 @@
+import { TimeLabel } from './ui/time-label';
 import { IconText } from './ui/icon-text';
 import { cn } from '@/lib/utils';
 import { CircleCheckIcon, CircleSlashIcon, CircleXIcon } from './icons';
@@ -924,11 +925,7 @@ const testMarks = {
 
 function ActivityDuration({ duration, className }: { duration: string; className?: string }) {
   return (
-    <IconText as="time" aria-label={`Duration ${duration}`}
-      className={cn('emphasis-regular text-code-duration', className)}>
-      <AppIcon name="clock" />
-      {duration}
-    </IconText>
+    <TimeLabel clock aria-label={`Duration ${duration}`} className={className}>{duration}</TimeLabel>
   );
 }
 
