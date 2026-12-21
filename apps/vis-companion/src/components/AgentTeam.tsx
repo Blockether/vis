@@ -515,6 +515,28 @@ function DependencyMap({ rows, tracks, vertical }: {
   );
 }
 
+function AgentReply({ agent, label }: { agent: Subagent; label: string }) {
+  const [open, toggle] = useChunkDisclosure(`agent-reply-${agent.session_id}`);
+  const body = useId();
+  return (
+    <>
+      <Button variant="ghost" size="icon" aria-label={`Preview response from ${label}`}
+        aria-expanded={open} aria-controls={body} data-disclosure-toggle
+        className="col-start-1 row-start-1 self-center text-dialog-hint"
+        onClick={() => toggle(value => !value)}>
+        <ChevronIcon open={open} className="size-3" />
+      </Button>
+      <div className="col-start-2 row-start-2 min-w-0">
+        <CollapsibleContent id={body} open={open} className="pb-(--layout-sm)">
+          {() => <div className="line-clamp-3 text-left type-trace-caption text-dialog-hint [overflow-wrap:anywhere]">
+            <RowNote>{agentUpdate(agent)}</RowNote>
+          </div>}
+        </CollapsibleContent>
+      </div>
+    </>
+  );
+}
+
 function TeamTree({ rows, leader, now, onSelect, dock }: TableProps) {
   const mode = useContext(TeamArrows);
   const map = mode === 'horizontal' || mode === 'vertical';
@@ -533,16 +555,17 @@ function TeamTree({ rows, leader, now, onSelect, dock }: TableProps) {
         {rows.map((agent, index) => {
           const status = agentStatus(agent);
           const running = status.text === 'running';
-          const update = running ? agentUpdate(agent, rows) : undefined;
+          const update = running && (agent.note || agent.activity) ? agentUpdate(agent, rows) : undefined;
           const time = agentTime(agent, now);
           return (
-            <li key={agent.session_id} className="relative" style={{ paddingLeft: lines ? gutter : 0 }}>
+            <li key={agent.session_id} className="relative grid grid-cols-[1rem_minmax(0,1fr)] gap-x-(--layout-xs)" style={{ paddingLeft: lines ? gutter : 0 }}>
               {lines && <span className="absolute inset-y-0 left-0" style={{ width: gutter }}>
                 <DependencyLines tracks={tracks} index={index} rows={rows} />
               </span>}
+              {!isLive(agent) && agent.result?.trim() && <AgentReply agent={agent} label={agentKey(agent, index)} />}
               <Button variant="agent-row" type="button" disabled={!hasStarted(agent)}
                 data-agent-row={agent.session_id} onClick={() => onSelect(agent.session_id)}
-                className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-(--layout-gap) py-(--layout-compact) enabled:hover:bg-transparent!">
+                className="col-start-2 row-start-1 grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-(--layout-gap) py-(--layout-compact) enabled:hover:bg-transparent!">
                 <span title={status.text} className={`${status.ink} figures-table`}>{agentKey(agent, index)}</span>
                 <span className={`truncate group-enabled:group-hover:underline text-white ${running ? 'emphasis-strong' : ''}`}>{agentLabel(agent, rows)}</span>
                 <span className="flex items-center gap-(--layout-gap) whitespace-nowrap figures-table">
@@ -568,7 +591,7 @@ function TeamTree({ rows, leader, now, onSelect, dock }: TableProps) {
                   </span>
                 )}
                 {update && (
-                  <span className="col-start-2 col-end-4 min-w-0 whitespace-normal text-left type-trace-caption slant-aside text-dialog-hint [overflow-wrap:anywhere]">
+                  <span className="col-start-2 col-end-4 min-w-0 line-clamp-1 whitespace-normal text-left type-trace-caption slant-aside text-dialog-hint [overflow-wrap:anywhere]">
                     <RowNote>{update}</RowNote>
                   </span>
                 )}

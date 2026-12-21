@@ -55,6 +55,25 @@ const rowTexts = () => screen.getAllByRole('button').filter((row) => row.hasAttr
 
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
+it('previews a finished reply without opening its session and skips empty results', () => {
+  const onOpen = vi.fn();
+  const agent = { ...child, id: 'a1', title: 'Review', status: 'completed' as const, result: 'Checks **passed**.' };
+  renderOpen(<TeamViewContext.Provider value="mix">
+    <TurnAgents agents={[agent, { ...child, id: 'a2', session_id: 'second' }]} onOpen={onOpen} />
+  </TeamViewContext.Provider>);
+  const toggle = screen.getByRole('button', { name: 'Preview response from A1' });
+  expect(screen.queryByRole('button', { name: 'Preview response from A2' })).toBeNull();
+  expect(screen.queryByText('passed')).toBeNull();
+  fireEvent.click(toggle);
+  expect(screen.getByText('passed')).toBeVisible();
+  expect(document.getElementById(toggle.getAttribute('aria-controls')!)!.parentElement).toHaveClass('col-start-2');
+  expect(onOpen).not.toHaveBeenCalled();
+  fireEvent.click(toggle);
+  expect(screen.queryByText('passed')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /A1\s*Review/ }));
+  expect(onOpen).toHaveBeenCalledWith('child');
+});
+
 it('points from each dependent agent to its prerequisites', () => {
   const agents = [[], [], ['a1', 'a2'], [], ['a3', 'a4']].map((after, index) => ({
     ...child, session_id: String(index), id: 'a' + (index + 1), after, created_at: T0 + index,
