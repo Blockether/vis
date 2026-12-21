@@ -46,7 +46,10 @@ describe('Council reply', () => {
     fireEvent.click(screen.getByRole('button', { name: 'in reply to' }));
     const preview = screen.getByRole('dialog');
     expect(preview).toHaveClass('border-dialog-edge/40', 'shadow-float');
-    expect(preview.querySelector('[data-council-body]')).toHaveClass('slant-aside', 'type-request');
+    const body = preview.querySelector('[data-council-body]');
+    expect(body).toHaveClass('type-copy', 'text-justify');
+    expect(body).not.toHaveClass('slant-aside');
+    expect(body?.nextElementSibling).toHaveClass('type-copy', 'text-justify');
     expect(preview).toHaveTextContent('Keep target/injection-bench.');
     expect(preview).toHaveTextContent('T3');
     expect(preview).toHaveTextContent('Kept.');

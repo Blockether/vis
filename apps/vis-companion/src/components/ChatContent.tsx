@@ -6169,11 +6169,11 @@ function CouncilPreview({ turn }: { turn: TranscriptTurn }) {
       <p className="pr-(--layout-rail) type-trace-caption casing-heading spacing-group text-dialog-hint">
         {position != null && position > 0 && `T${position} · `}Council
       </p>
-      <div data-council-body className={`mt-(--layout-xs) type-request slant-aside text-dialog-foreground ${PROSE}`}>
+      <div data-council-body className={`mt-(--layout-xs) type-copy text-dialog-foreground ${PROSE}`}>
         <UserCouncilMessageBody council={council} content={content || 'Council message unavailable.'} />
       </div>
       {answer && (
-        <JustifiedProse className="mt-(--layout-sm) line-clamp-6 text-justify type-trace-detail text-dialog-hint">
+        <JustifiedProse className="mt-(--layout-sm) line-clamp-6 text-justify type-copy text-dialog-hint">
           {answer}
         </JustifiedProse>
       )}
