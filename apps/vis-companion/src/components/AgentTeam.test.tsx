@@ -111,6 +111,17 @@ it('links a stage to its row and all prerequisites on hover, click and focus', (
   expect(marked()).toEqual(chain);
   fireEvent.keyDown(last, { key: 'Escape' });
   expect(marked()).toEqual([]);
+  const row = container.querySelector('[data-agent-row="4"]')!.closest('li')!;
+  fireEvent.pointerEnter(row, { pointerType: 'mouse' });
+  expect(marked()).toEqual(chain);
+  expect(last).toHaveClass('underline');
+  expect(map.querySelectorAll('[data-stage-edge=direct]')).toHaveLength(2);
+  expect(map.querySelectorAll('[data-stage-edge=indirect]')).toHaveLength(2);
+  fireEvent.pointerLeave(row);
+  expect(marked()).toEqual([]);
+  expect(last).not.toHaveClass('underline');
+  fireEvent.pointerEnter(row, { pointerType: 'touch' });
+  expect(marked()).toEqual([]);
   fireEvent.focus(last);
   expect(marked()).toEqual(chain);
   fireEvent.blur(last);

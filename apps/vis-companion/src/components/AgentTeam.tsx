@@ -572,7 +572,7 @@ function TeamStages({ rows, highlight, active, sources }: {
           const after = agent.after?.length ? ', after ' + agent.after.join(', ').toUpperCase() : '';
           return (
             <Button style={style} key={node.key} type="button" variant="plain"
-              className={`absolute inline-flex min-h-11 min-w-11 justify-center items-center gap-(--layout-xs) mouse:min-h-6 hover:underline focus-visible:underline ${active && active !== agent && !upstream(agent) ? 'opacity-60' : ''} ${status.ink}`}
+              className={`absolute inline-flex min-h-11 min-w-11 justify-center items-center gap-(--layout-xs) mouse:min-h-6 hover:underline focus-visible:underline ${active === agent ? 'underline' : active && !upstream(agent) ? 'opacity-60' : ''} ${status.ink}`}
               aria-label={label + ', ' + status.text + after}
               onPointerEnter={event => { if (event.pointerType !== 'touch') highlight(agent); }}
               onPointerLeave={event => { if (event.pointerType !== 'touch') highlight(); }}
@@ -684,6 +684,12 @@ function TeamTree({ rows, leader, now, onSelect, dock }: TableProps) {
             : active && active.parent_id === agent.parent_id && agent.id && sources?.has(agent.id) ? 'source' : undefined;
           return (
             <li key={agent.session_id} data-highlight={highlight}
+              onPointerEnter={event => {
+                if (mode === 'stages' && event.pointerType !== 'touch') setActiveId(agent.session_id);
+              }}
+              onPointerLeave={event => {
+                if (mode === 'stages' && event.pointerType !== 'touch') setActiveId(undefined);
+              }}
               className="relative grid grid-cols-[minmax(0,1fr)_auto_1.5rem] gap-x-(--layout-sm) data-[highlight=target]:bg-accent-ink/15 data-[highlight=source]:bg-role-research/10" style={{ paddingLeft: lines ? gutter : 0 }}>
               {lines && <span className="absolute inset-y-0 left-0" style={{ width: gutter }}>
                 <DependencyLines tracks={tracks} index={index} rows={rows} />
