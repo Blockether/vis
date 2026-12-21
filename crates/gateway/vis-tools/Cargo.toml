@@ -30,7 +30,7 @@ vis-guest = { path = "../vis-guest" }
 
 [target.'cfg(any(unix, windows))'.dependencies]
 # The Blockether fork of FFF. docs/deps/vis-tools.md tells why.
-fff-search = { git = "https://github.com/Blockether/fff", rev = "6712d0317146aa7395829de4c8024d435c09aece", default-features = false, features = ["ripgrep"], optional = true }
+fff-search = { git = "https://github.com/Blockether/fff", rev = "2e59058222e90beeffbdfe6c33efccfb7e34d2c0", default-features = false, features = ["ripgrep"], optional = true }
 vis-engine = { path = "../vis-engine", optional = true }
 vis-policy = { path = "../vis-policy", optional = true }
 
