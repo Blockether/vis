@@ -184,7 +184,11 @@ fn check_clients<const N: usize>(
         let space = spaces.create_owned(owner).unwrap();
         let scope = space.as_str();
         let mut db = Archive::open(dir, &gateway).unwrap();
-        let council = SqliteStore::memory().unwrap();
+        let council = if matches!(scenario, Scenario::SeparateShares) {
+            SqliteStore::open(dir).unwrap()
+        } else {
+            SqliteStore::memory().unwrap()
+        };
         let store = SqliteStore::memory().unwrap();
         let active = std::cell::Cell::new(true);
         let pins =
@@ -473,33 +477,37 @@ fn check_clients<const N: usize>(
             let members = roster.resolve(&host, &spaces, all).unwrap();
             let other = members.iter().find(|row| row.session == session).unwrap();
             let other_access = || access(&subject, other.membership.get(), Fetch);
-            let read =
-                |db: &mut Archive, spaces: &mut Spaces, policy: &Policy, entry, client: usize| {
-                    let (sid, generation, request) = if client == 1 {
-                        (&to, rows[1].incarnation, access(&recipient, 2, Fetch))
-                    } else {
-                        (&third, other.incarnation, other_access())
-                    };
-                    let mut out = None;
-                    let result = db.dispatch(
-                        (
-                            clients.client(client),
-                            Caller {
-                                session: sid,
-                                incarnation: generation,
-                                access: request,
-                            },
-                        ),
-                        &host,
-                        spaces,
-                        all,
-                        || Ok(policy),
-                        |db| db.read_attachment(&council, entry, |bytes| out = Some(bytes)),
-                    );
-                    assert_eq!(result.is_ok(), out.is_some());
-                    out
+            let read = |db: &mut Archive,
+                        spaces: &mut Spaces,
+                        council: &SqliteStore,
+                        policy: &Policy,
+                        entry,
+                        client: usize| {
+                let (sid, generation, request) = if client == 1 {
+                    (&to, rows[1].incarnation, access(&recipient, 2, Fetch))
+                } else {
+                    (&third, other.incarnation, other_access())
                 };
-            assert_eq!(read(&mut db, &mut spaces, &policy, id, 2), None);
+                let mut out = None;
+                let result = db.dispatch(
+                    (
+                        clients.client(client),
+                        Caller {
+                            session: sid,
+                            incarnation: generation,
+                            access: request,
+                        },
+                    ),
+                    &host,
+                    spaces,
+                    all,
+                    || Ok(policy),
+                    |db| db.read_attachment(council, entry, |bytes| out = Some(bytes)),
+                );
+                assert_eq!(result.is_ok(), out.is_some());
+                out
+            };
+            assert_eq!(read(&mut db, &mut spaces, &council, &policy, id, 2), None);
             // Give the third person a separate message for the very same revision.
             let mut both = Policy::default();
             both.replace(&host, [review(&rows[0], &rows[1]), review(&rows[0], other)])
@@ -536,10 +544,45 @@ fn check_clients<const N: usize>(
             assert!(share_again(&mut db, &mut spaces, &project).is_err());
             for (client, own, foreign) in [(1, id, second), (2, second, id)] {
                 assert_eq!(
-                    read(&mut db, &mut spaces, &both, own, client).as_deref(),
+                    read(&mut db, &mut spaces, &council, &both, own, client).as_deref(),
                     Some(snapshot.bytes())
                 );
-                assert_eq!(read(&mut db, &mut spaces, &both, foreign, client), None);
+                assert_eq!(
+                    read(&mut db, &mut spaces, &council, &both, foreign, client),
+                    None
+                );
+            }
+            // Reopen the durable stores without carrying forward either approval.
+            drop((db, spaces, council, both, policy));
+            let mut db = Archive::open(dir, &gateway).unwrap();
+            let mut spaces = Spaces::open(dir, &gateway).unwrap();
+            let council = SqliteStore::open(dir).unwrap();
+            let mut renewed = Policy::default();
+            let mut fetch = |policy: &Policy, entry, client| {
+                read(&mut db, &mut spaces, &council, policy, entry, client)
+            };
+            assert_eq!(fetch(&renewed, id, 1), None);
+            assert_eq!(fetch(&renewed, second, 2), None);
+            for (client, own, reader, denied_client, denied_entry) in
+                [(1, id, &rows[1], 2, second), (2, second, other, 1, id)]
+            {
+                renewed
+                    .replace(
+                        &host,
+                        [Review {
+                            source_read_until: 0,
+                            publish_until: 0,
+                            ..review(&rows[0], reader)
+                        }],
+                    )
+                    .unwrap();
+                assert_eq!(
+                    fetch(&renewed, own, client).as_deref(),
+                    Some(snapshot.bytes())
+                );
+                assert_eq!(fetch(&renewed, denied_entry, client), None);
+                assert_eq!(fetch(&renewed, denied_entry, denied_client), None);
+                assert_eq!(fetch(&renewed, own, denied_client), None);
             }
             return;
         }
