@@ -30,7 +30,7 @@ describe('AgentDock', () => {
     const first = { ...base, id: 'a1', title: 'Review' };
     const view = render(live(first));
     fireEvent.click(screen.getByRole('button', { name: /^Team/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Dependencies', expanded: false }));
+    fireEvent.click(screen.getByRole('button', { name: 'Graph', expanded: false }));
     const map = screen.getByRole('group', { name: 'Team stages' });
     const key = within(map).getByRole('button', { name: 'A1, running' });
     expect(key).toHaveClass('text-accent-ink');
@@ -55,7 +55,7 @@ describe('AgentDock', () => {
     );
     const view = render(live(agents.slice(0, 3)));
     fireEvent.click(screen.getByRole('button', { name: /^Team/ }));
-    const button = screen.getByRole('button', { name: 'Dependencies' });
+    const button = screen.getByRole('button', { name: 'Graph' });
     fireEvent.click(button);
     const positions = () => Array.from(region().querySelectorAll('[data-graph] text'), node =>
       [node.getAttribute('x'), node.getAttribute('y')]);

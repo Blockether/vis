@@ -38,9 +38,9 @@ describe('the team of a stored turn', () => {
     const toggle = within(team).getByRole('button', { name: /^Team/, expanded: false });
     expect(team.compareDocumentPosition(screen.getByText('Both reviews pass.')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(toggle).toHaveAccessibleName(/^Team.*5/);
-    const graph = within(team).getByRole('button', { name: 'Dependencies', expanded: false });
+    const graph = within(team).getByRole('button', { name: 'Graph', expanded: false });
     expect(graph.closest('[data-team-line]')).toBe(toggle.closest('[data-team-line]'));
-    expect(graph).toHaveTextContent(/^Dependencies$/);
+    expect(graph).toHaveTextContent(/^Graph$/);
     expect(graph.querySelector('svg')).toBeTruthy();
     expect(graph).toHaveAttribute('data-disclosure-toggle');
     expect(within(team).queryByRole('group', { name: 'Team stages' })).toBeNull();

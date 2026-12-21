@@ -49,7 +49,7 @@ const props = { onOpen: vi.fn() };
 const renderOpen = (ui: ReactElement) => {
   const view = render(ui);
   for (const fold of screen.queryAllByRole('button', { expanded: false })) {
-    if (fold.getAttribute('aria-label') !== 'Dependencies') fireEvent.click(fold);
+    if (fold.getAttribute('aria-label') !== 'Graph') fireEvent.click(fold);
   }
   return view;
 };
@@ -94,7 +94,7 @@ it('links a stage to its row and all prerequisites on hover, click and focus', (
   const { container } = renderOpen(<TeamViewContext.Provider value="mix">
     <TurnAgents {...props} agents={agents} />
   </TeamViewContext.Provider>);
-  fireEvent.click(screen.getByRole('button', { name: 'Dependencies', expanded: false }));
+  fireEvent.click(screen.getByRole('button', { name: 'Graph', expanded: false }));
   const map = screen.getByRole('group', { name: 'Team stages' });
   expect(map.querySelectorAll('[data-stage-edge]')).toHaveLength(4);
   expect(screen.queryByRole('button', { name: /Dependencies for/ })).toBeNull();
@@ -160,7 +160,7 @@ it('draws shared inputs once across five stages', () => {
   renderOpen(<TeamViewContext.Provider value="mix">
     <TurnAgents {...props} agents={agents} />
   </TeamViewContext.Provider>);
-  fireEvent.click(screen.getByRole('button', { name: 'Dependencies', expanded: false }));
+  fireEvent.click(screen.getByRole('button', { name: 'Graph', expanded: false }));
   const map = screen.getByRole('group', { name: 'Team stages' });
   expect(within(map).getAllByRole('button')).toHaveLength(12);
   const graph = stageGraph(agents);
@@ -191,7 +191,7 @@ it('points from each dependent agent to its prerequisites', () => {
   expect(container.querySelector('[data-edge]')).toBeNull();
   expect(container.querySelector('[data-graph]')).toBeNull();
   expect(container.querySelector('[data-count-pair]')).toHaveTextContent('5');
-  fireEvent.click(screen.getByRole('button', { name: 'Dependencies' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Graph' }));
   const edges = Array.from(container.querySelectorAll('[data-link]'));
   expect(edges.map(edge => edge.getAttribute('data-link'))).toEqual(['2-0', '2-1', '4-2', '4-3']);
   const x = (id: string) => Number(screen.getByText(id, { selector: 'text' }).getAttribute('x'));

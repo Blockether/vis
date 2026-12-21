@@ -155,7 +155,7 @@ export function TeamDigest({ agents, open, body, onToggle, dock, clock, stages }
         <span id={label} className="text-code-duration">Team</span>
       </CollapsibleTrigger>
       {hasGraph && (
-        <Button type="button" variant="plain" aria-label="Dependencies"
+        <Button type="button" variant="plain" aria-label="Graph"
           data-disclosure-toggle aria-expanded={expanded} aria-controls={expanded ? stages.id : body}
           className="relative ml-auto inline-flex items-center gap-(--layout-xs) type-control-detail text-dialog-hint hover:text-white aria-expanded:text-accent-ink"
           onClick={() => {
@@ -163,10 +163,10 @@ export function TeamDigest({ agents, open, body, onToggle, dock, clock, stages }
             if (!open) onToggle();
           }}>
           <Workflow aria-hidden="true" className="size-3.5" />
-          <span className="hidden @min-[22rem]/team:inline">Dependencies</span>
+          <span className="hidden @min-[18rem]/team:inline">Graph</span>
         </Button>
       )}
-      <span id={tally} className={`pointer-events-none ${hasGraph ? '' : 'ml-auto'} flex items-center gap-(--layout-gap) pl-(--layout-sm) type-control-detail`}>
+      <span id={tally} className={`pointer-events-none ${hasGraph ? 'border-l border-code-duration/40' : 'ml-auto'} flex items-center gap-(--layout-gap) pl-(--layout-sm) type-control-detail`}>
         <MixProgress agents={agents} />
         {time !== undefined && <TimeLabel clock divided={agents.length > 0} data-team-time>{formatAgentTime(time)}</TimeLabel>}
       </span>
@@ -512,7 +512,7 @@ function DependencyMap({ rows, tracks, vertical }: {
     <div className="border-t border-edge">
       <CollapsibleTrigger variant="chronology" inlineChevron open={open} aria-controls={body}
         onClick={() => toggle(value => !value)}>
-        Dependencies
+        Graph
       </CollapsibleTrigger>
       <CollapsibleContent id={body} open={open}>
       <div className="max-h-36 overflow-auto">
