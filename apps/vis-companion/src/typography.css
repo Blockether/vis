@@ -1,4 +1,6 @@
 /* Ship upright and italic faces. The app disables synthetic italics. */
+@import '@fontsource-variable/atkinson-hyperlegible-mono';
+@import '@fontsource-variable/atkinson-hyperlegible-mono/wght-italic.css';
 @import '@fontsource-variable/atkinson-hyperlegible-next';
 @import '@fontsource-variable/atkinson-hyperlegible-next/wght-italic.css';
 @import '@fontsource-variable/inter';
@@ -261,7 +263,7 @@
 }
 [data-font='braille'] {
   --font-sans: 'Atkinson Hyperlegible Next Variable', 'Inter Variable', system-ui, sans-serif;
-  --font-mono: var(--font-fira-code);
+  --font-mono: 'Atkinson Hyperlegible Mono Variable', 'JetBrains Mono Variable', monospace;
 }
 [data-font='jetbrains-fira'] {
   --font-sans: var(--font-jetbrains);

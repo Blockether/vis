@@ -57,6 +57,7 @@ it('marks text spacing in the preset menu and finds fonts by family', async () =
   expect(screen.getByRole('option', { name: /Ember.*Sans/ })).toBeVisible();
   expect(screen.getByRole('option', { name: /Braille.*Sans/ })).toBeVisible();
   expect(appearanceMatches('atkinson hyperlegible', false).font).toBe(true);
+  expect(appearanceMatches('atkinson hyperlegible mono', false).font).toBe(true);
   expect(appearanceMatches('fira code', false).font).toBe(true);
   expect(appearanceMatches('dm sans', false).font).toBe(true);
   const option = screen.getByRole('option', { name: /Arcade/ });

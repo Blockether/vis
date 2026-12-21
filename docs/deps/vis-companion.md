@@ -29,6 +29,7 @@ The markdown renderer (`apps/vis-companion/src/lib/markdown-render.ts`) uses the
 
 | Package | Reason | Size cost |
 | --- | --- | --- |
+| `@fontsource-variable/atkinson-hyperlegible-mono@5.3.1` | Offline code face for the Braille preset | 59 KB of WOFF2 files |
 | `@fontsource-variable/atkinson-hyperlegible-next@5.3.1` | Offline text face for the Braille preset | 111 KB of WOFF2 files |
 | `@fontsource-variable/inter@5.3.2` | Fallback for missing glyphs | 453 KB of WOFF2 files |
 | `@fontsource-variable/dm-sans@5.3.1` | Offline text face for the DM Sans preset | 116 KB of font files |
