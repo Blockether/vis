@@ -224,6 +224,64 @@ describe('where "New session" lives', () => {
     );
   });
 
+  it.each(['denied', 'reply lost after save'])('keeps the original session on %s', async (failure) => {
+    const root = '/Users/dev/Work notes';
+    const opened: string[] = [];
+    const view = renderSessionsScreen({
+      machines: [{
+        ...alpha()[0],
+        routes: {
+          '/v1/fs': {
+            path: '/Users/dev',
+            parent: '/Users',
+            home: '/Users/dev',
+            is_truncated: false,
+            entries: [{ name: 'Work notes', path: root, is_repo: false, entry_count: 2 }],
+          },
+        },
+      }],
+      onOpen: (_conn, sid) => opened.push(sid),
+    });
+    restore = view.restore;
+    const ensure = GatewayClient.prototype.ensureProject;
+    const attempt = vi.spyOn(GatewayClient.prototype, 'ensureProject').mockImplementationOnce(
+      async function (this: GatewayClient, path) {
+        if (failure === 'denied') throw new GatewayError(403, failure);
+        await ensure.call(this, path);
+        throw new Error(failure);
+      },
+    );
+    try {
+      await screen.findByText('First');
+      await userEvent.click(screen.getByRole('button', { name: 'New project on alpha' }));
+      await userEvent.type(screen.getByLabelText('Filter folders or type a path'), root);
+      await screen.findByRole('button', { name: /Use project.*Work notes/ });
+      const choose = () => userEvent.click(screen.getByRole('button', { name: /^Use project/ }));
+      await choose();
+      expect(await screen.findByText(failure)).toBeVisible();
+      expect(attempt.mock.calls).toEqual([[root]]);
+      if (failure === 'denied') {
+        await userEvent.keyboard('{Escape}');
+        expect(screen.queryByLabelText('Work notes sessions')).toBeNull();
+      } else {
+        await choose();
+        expect(await screen.findByLabelText('Work notes sessions')).toBeVisible();
+        expect(attempt.mock.calls).toEqual([[root], [root]]);
+      }
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(opened).toEqual([]);
+      const writes = view.requests.filter(({ method }) => method !== 'GET');
+      expect(writes).toHaveLength(failure === 'denied' ? 0 : 2);
+      for (const write of writes) {
+        expect(write).toMatchObject({ method: 'POST', path: '/v1/projects/actions/ensure', body: { root } });
+      }
+      await userEvent.click(within(screen.getByLabelText('project sessions')).getByText('First'));
+      expect(opened).toEqual(['a1']);
+    } finally {
+      attempt.mockRestore();
+    }
+  });
+
   // Regression, user report: `Use project` said it added a project but created and opened
   // a session instead. A project may be empty; the gateway's idempotent ensure route owns it.
   it('adds the chosen folder as a project without inventing a session', async () => {
