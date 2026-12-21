@@ -398,10 +398,14 @@ pub fn real_or_missing(path: &Path) -> io::Result<PathBuf> {
         let canonical = canonical.map(windows::plain_disk_path);
         match canonical {
             Ok(mut parent) => {
+                // On Unix a canonical path has no dot components. Each
+                // missing suffix came from file_name(), a normal component.
                 for name in missing.into_iter().rev() {
                     parent.push(name);
                 }
-                return Ok(normalize(&parent));
+                #[cfg(windows)]
+                let parent = normalize(&parent);
+                return Ok(parent);
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 let (Some(parent), Some(name)) = (current.parent(), current.file_name()) else {

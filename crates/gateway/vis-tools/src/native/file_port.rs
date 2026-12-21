@@ -1,4 +1,4 @@
-use crate::{Access, Caller, EditFile, Error, Files, MAX_TEXT_BYTES, PathGrant, Policy, Random};
+use crate::{Access, Caller, EditFile, Error, Files, PathGrant, Policy, Random};
 #[cfg(unix)]
 use rustix::{
     fd::OwnedFd,
@@ -349,26 +349,24 @@ struct Edit<'a> {
     random: &'a dyn Random,
 }
 
-fn rewind(file: &mut File, name: &str) -> Result<(), Error> {
-    file.rewind().map_err(|e| io_error(e, name))
-}
-
 impl Edit<'_> {
     fn verify(
-        &mut self,
+        &self,
         policy: &dyn Policy,
         caller: &Caller,
         grant: &PathGrant,
+        scratch: &mut Vec<u8>,
     ) -> Result<(), Error> {
         self.opened.verify(grant)?;
         live(policy, caller, grant, Access::Read)?;
         live(policy, caller, grant, Access::Write)?;
-        rewind(&mut self.opened.file, &grant.display)?;
-        if self
-            .opened
-            .read_limited(MAX_TEXT_BYTES + 1, &grant.display)?
-            != self.before
-        {
+        let mut file = &self.opened.file;
+        file.rewind().map_err(|e| io_error(e, &grant.display))?;
+        scratch.clear();
+        file.take((self.before.len() + 1) as u64)
+            .read_to_end(scratch)
+            .map_err(|e| io_error(e, &grant.display))?;
+        if *scratch != self.before {
             return Err(Error::changed(&grant.display));
         }
         self.opened.verify(grant)
@@ -380,6 +378,7 @@ struct Temp<'a> {
     parent: &'a OwnedFd,
     name: &'a str,
     id: (u64, u64),
+    renamed: bool,
 }
 #[cfg(unix)]
 impl Temp<'_> {
@@ -391,7 +390,7 @@ impl Temp<'_> {
 #[cfg(unix)]
 impl Drop for Temp<'_> {
     fn drop(&mut self) {
-        if self.owned() {
+        if !self.renamed && self.owned() {
             let _ = fs::unlinkat(self.parent, self.name, AtFlags::empty());
         }
     }
@@ -403,7 +402,7 @@ impl EditFile for Edit<'_> {
     }
 
     fn commit(
-        mut self: Box<Self>,
+        self: Box<Self>,
         policy: &dyn Policy,
         caller: &Caller,
         grant: &PathGrant,
@@ -413,10 +412,12 @@ impl EditFile for Edit<'_> {
         let (device, inode) = identity(&self.opened.stat);
         #[cfg(windows)]
         let (device, inode) = self.opened.id;
+        // Both comparisons must reach EOF. One extra byte detects growth.
+        let mut scratch = Vec::with_capacity(self.before.len() + 1);
         let _lock = EDIT_LOCKS[((device ^ inode) as usize) % EDIT_LOCKS.len()]
             .lock()
             .map_err(|_| Error::tool("File edit lock is not available."))?;
-        self.verify(policy, caller, grant)?;
+        self.verify(policy, caller, grant, &mut scratch)?;
         #[cfg(windows)]
         use win::path_error;
         let (parent, _name) =
@@ -451,7 +452,7 @@ impl EditFile for Edit<'_> {
             out.write_all(replacement)
                 .map_err(|e| io_error(e, &grant.display))?;
             drop(out);
-            self.verify(policy, caller, grant)?;
+            self.verify(policy, caller, grant, &mut scratch)?;
             if !guard.owned() || !allowed(parent_name) || !allowed(temp_name) {
                 return Err(Error::changed(&grant.display));
             }
@@ -460,32 +461,30 @@ impl EditFile for Edit<'_> {
         }
         #[cfg(unix)]
         {
-            let safe_parent = self
-                .opened
-                .parent
-                .try_clone()
-                .map_err(|e| io_error(e, &grant.display))?;
+            let safe_parent = &self.opened.parent;
             let flags =
                 OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-            let fd = fs::openat(&safe_parent, leaf.as_str(), flags, Mode::RUSR | Mode::WUSR)
+            let fd = fs::openat(safe_parent, leaf.as_str(), flags, Mode::RUSR | Mode::WUSR)
                 .map_err(|e| path_error(e, &grant.path))?;
             let id = identity(&fs::fstat(&fd).map_err(|e| path_error(e, &grant.path))?);
-            let guard = Temp {
-                parent: &safe_parent,
+            let mut guard = Temp {
+                parent: safe_parent,
                 name: &leaf,
                 id,
+                renamed: false,
             };
             let mut out: File = fd.into();
             out.write_all(replacement)
                 .map_err(|e| io_error(e, &grant.display))?;
             fs::fchmod(&out, Mode::from_raw_mode(self.opened.stat.st_mode & 0o7777))
                 .map_err(|e| path_error(e, &grant.path))?;
-            self.verify(policy, caller, grant)?;
+            self.verify(policy, caller, grant, &mut scratch)?;
             if !guard.owned() || !allowed(parent_name) || !allowed(temp_name) {
                 return Err(Error::changed(&grant.display));
             }
-            fs::renameat(&safe_parent, leaf.as_str(), &safe_parent, _name)
+            fs::renameat(safe_parent, leaf.as_str(), safe_parent, _name)
                 .map_err(|e| path_error(e, &grant.path))?;
+            guard.renamed = true;
         }
         Ok(())
     }
@@ -511,4 +510,62 @@ fn directory_walk_rejects_parent_steps_and_links_at_any_depth() {
     assert!(open_dir(&temp.join("real/../real")).is_err());
     assert!(open_dir(Path::new(".")).is_err());
     std::fs::remove_dir_all(temp).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn edit_rechecks_bytes_after_preparing_the_replacement() {
+    use crate::tests::{Ids, caller};
+    use std::fs;
+
+    struct Local;
+    impl Policy for Local {
+        fn tool(&self, _: &Caller, _: &str) -> Result<(), Error> {
+            Ok(())
+        }
+        fn path(&self, _: &Caller, _: Access, requested: &str) -> Result<PathGrant, Error> {
+            Ok(PathGrant {
+                path: requested.into(),
+                display: requested.into(),
+            })
+        }
+    }
+
+    // The host asks for a temporary name between the two comparisons.
+    struct Race<'a>(&'a Path, &'a [u8]);
+    impl Random for Race<'_> {
+        fn fill(&self, bytes: &mut [u8]) -> bool {
+            fs::write(self.0, self.1).unwrap();
+            Ids::default().fill(bytes)
+        }
+    }
+
+    let dir = std::env::temp_dir().canonicalize().unwrap().join(format!(
+        "vis-verify-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&dir).unwrap();
+    let file = dir.join("a");
+    let caller = caller("native");
+    let grant = Local
+        .path(&caller, Access::Write, file.to_str().unwrap())
+        .unwrap();
+    for changed in [b"abc!".as_slice(), b"abd", b"ab", b""] {
+        fs::write(&file, b"abc").unwrap();
+        let race = Race(&file, changed);
+        let files = NativeFiles::new(&Local, &race);
+        let edit = files.open_edit(&caller, &grant, 16).unwrap();
+        assert_eq!(
+            edit.commit(&Local, &caller, &grant, b"replacement")
+                .unwrap_err(),
+            Error::changed(&grant.display)
+        );
+        assert_eq!(fs::read(&file).unwrap(), changed);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+    }
+    fs::remove_dir_all(dir).unwrap();
 }

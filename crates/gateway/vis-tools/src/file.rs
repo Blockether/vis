@@ -6,6 +6,16 @@ pub const MAX_TEXT_BYTES: usize = 16 * 1024 * 1024;
 
 /// Display spelling does not resolve links or `..`.
 pub fn spelling(path: &str) -> String {
+    if !path.is_empty()
+        && path != "."
+        && !path.ends_with('/')
+        && !path.starts_with("./")
+        && !path.ends_with("/.")
+        && !path.contains("//")
+        && !path.contains("/./")
+    {
+        return path.to_owned();
+    }
     let prefix = if path.starts_with("//") && !path.starts_with("///") {
         "//"
     } else if path.starts_with('/') {
