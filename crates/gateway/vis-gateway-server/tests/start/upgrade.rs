@@ -244,7 +244,30 @@ fn rehearse(prior: Option<&Path>) {
         201,
     );
     let sid = session["id"].as_str().unwrap();
+    // Seed through the original gateway, never through the upgraded store.
+    let entries = format!("/v1/sessions/{sid}/council/entries");
+    let wake = format!("/v1/sessions/{sid}/council/wake");
+    let publish = |body| send_json(port, "POST", &wake, body, 200);
+    let topic = publish(json!({"title":"Original topic", "content":"Before upgrade"}));
+    let thread = topic["entry_id"].as_i64().unwrap();
+    let reply = publish(json!({"thread_id":thread, "content":"Original reply"}));
+    let reply_id = reply["entry_id"].as_i64().unwrap();
+    assert_ne!(thread, reply_id);
     let check = |port| {
+        let page = send_json(port, "GET", &entries, Value::Null, 200);
+        assert_eq!(page["has_more"], false);
+        let rows = page["entries"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        for (row, id, text) in [
+            (&rows[0], thread, "Before upgrade"),
+            (&rows[1], reply_id, "Original reply"),
+        ] {
+            assert_eq!(row["entry_id"], id);
+            assert_eq!(row["thread_id"], thread);
+            assert_eq!(row["group_id"], gid);
+            assert_eq!(row["author_session_id"], sid);
+            assert_eq!(row["content"], text);
+        }
         settings::check(port, &gid, true);
         settings::check(port, &empty, false);
         settings::unchanged(&project);
@@ -296,16 +319,38 @@ fn rehearse(prior: Option<&Path>) {
     settings::unchanged(&project);
     settings::alias(&project, super::cli(&root));
     // These slots cannot be opened as files. Local navigation must still work.
-    let unavailable =
-        ["identity.sealed", "installation.pins", "activation.pending"].map(|name| home.join(name));
+    let unavailable = [
+        "identity.sealed",
+        "installation.pins",
+        "activation.pending",
+        "council-spaces.sqlite",
+    ]
+    .map(|name| home.join(name));
     for path in &unavailable {
         fs::create_dir(path).unwrap();
     }
-    let (daemon, port) = start_ready(&test.root, &project);
-    test.daemon = Some(daemon);
-    settings::save_awake(port);
-    check(port);
-    stop(&mut test);
+    // Reopen before rollback or any activation trial. No interactive input.
+    for first in [true, false] {
+        let mut command = super::cli(&root);
+        command.stdin(std::process::Stdio::null());
+        let (daemon, port) = super::start_command(command, &root, &project);
+        test.daemon = Some(daemon);
+        if first {
+            settings::save_awake(port);
+        } else {
+            settings::awake(port, true);
+        }
+        check(port);
+        let denied = send_json(
+            port,
+            "GET",
+            &format!("{entries}?group_id={empty}"),
+            Value::Null,
+            404,
+        );
+        assert_eq!(denied["error"]["type"], "group-not-found");
+        stop(&mut test);
+    }
     for path in unavailable {
         fs::remove_dir(path).unwrap();
     }
