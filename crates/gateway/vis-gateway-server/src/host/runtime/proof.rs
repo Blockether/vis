@@ -433,6 +433,21 @@ ext.expose(greet, name="greet")
     worker.join().unwrap();
 }
 
+fn disable_compiler_workers(home: &Path, extra: &[&str]) {
+    // The test executable cannot serve native compiler workers as the gateway does.
+    if let Some(target) = vis_guest::native::Target::host() {
+        let base = home.join("extensions/.native").join(target.tag());
+        for name in ["vis-lang-clojure", "vis-lang-rust"]
+            .into_iter()
+            .chain(extra.iter().copied())
+        {
+            let package = base.join(name);
+            fs::create_dir_all(&package).unwrap();
+            fs::write(package.join(".disabled"), []).unwrap();
+        }
+    }
+}
+
 const GUARD: &str = r#"from blockether import vis
 from blockether.vis import hooks
 ext = vis.Extension("guard", description="Refuse a block.")
@@ -443,7 +458,7 @@ def refuse(event):
 "#;
 
 const FRESH: &str = r#"from blockether import vis
-ext = vis.Extension("fresh", description="Added later.")
+ext = vis.Extension("fresh", description="Added later.", prompt="Use hello to greet.")
 async def hello() -> str:
     """Say hello."""
     return "hello from fresh"
@@ -476,6 +491,7 @@ async fn reload_during_a_turn() -> std::thread::JoinHandle<()> {
     let root = scratch.0.join("project");
     let sources = root.join(".vis/extensions");
     let runtime = installed_package(&path("VIS_TEST_SESSION_PACKAGE"), &home);
+    disable_compiler_workers(&home, &[]);
     fs::create_dir_all(&sources).unwrap();
     let guard = sources.join("guard.py");
     let tool = package_tool(runtime.descriptor(), true).unwrap().0.name;

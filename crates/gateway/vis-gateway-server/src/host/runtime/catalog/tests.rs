@@ -184,16 +184,21 @@ fn language_calls_bind_once_and_validate_only_the_selected_runner() {
 #[test]
 fn reuse_requires_the_same_tool_surface() {
     let mut cache = CatalogCache::default();
+    let mut resolve = |bindings: &Bindings, shell| {
+        cache
+            .resolve(bindings, bindings.declarations(), shell)
+            .unwrap()
+    };
     let mut bindings = Bindings::default();
-    let a = cache.resolve(&bindings, true).unwrap();
-    assert!(Rc::ptr_eq(&a, &cache.resolve(&bindings, true).unwrap()));
-    let b = cache.resolve(&bindings, false).unwrap();
+    let a = resolve(&bindings, true);
+    assert!(Rc::ptr_eq(&a, &resolve(&bindings, true)));
+    let b = resolve(&bindings, false);
     assert_ne!(a.tools(), b.tools());
     bindings.subagents = true;
-    let c = cache.resolve(&bindings, false).unwrap();
+    let c = resolve(&bindings, false);
     assert_ne!(b.tools(), c.tools());
     bindings.goal = true;
-    let d = cache.resolve(&bindings, false).unwrap();
+    let d = resolve(&bindings, false);
     assert_ne!(c.tools(), d.tools());
-    assert!(Rc::ptr_eq(&d, &cache.resolve(&bindings, false).unwrap()));
+    assert!(Rc::ptr_eq(&d, &resolve(&bindings, false)));
 }

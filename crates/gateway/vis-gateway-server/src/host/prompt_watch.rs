@@ -51,7 +51,7 @@ const NAMES: &[&str] = &[
 ];
 
 /// Folders whose contents can change a prompt.
-const FOLDERS: &[&str] = &["skills", "skill", "extensions", "plugins"];
+const FOLDERS: &[&str] = &["skills", "skill", "plugins"];
 
 /// Make each kept prompt part old.
 pub(crate) fn bump() {
@@ -85,7 +85,7 @@ pub(crate) fn generation() -> u64 {
 
 /// Whether a change of this path can change a prompt. In a `.git` folder only
 /// the index counts: it changes the list of nested projects.
-pub(crate) fn counts(path: &Path) -> bool {
+fn counts(path: &Path, global_extensions: &Path) -> bool {
     let parts: Vec<_> = path
         .components()
         .filter_map(|part| match part {
@@ -102,21 +102,29 @@ pub(crate) fn counts(path: &Path) -> bool {
     if parents.contains(&".git") {
         return parents.last() == Some(&".git") && *last == "index";
     }
-    NAMES.contains(last) || parts.iter().any(|part| FOLDERS.contains(part))
+    // Source trees can also have an "extensions" folder. Only the configured
+    // global directory and project .vis/extensions provide extension packages.
+    NAMES.contains(last)
+        || path.starts_with(global_extensions)
+        || parts.windows(2).any(|pair| pair == [".vis", "extensions"])
+        || parts.iter().any(|part| FOLDERS.contains(part))
 }
 
 /// Whether a watcher event can change a prompt. A lost event can hide a change.
-fn changes(event: &notify::Result<notify::Event>) -> bool {
+fn changes(event: &notify::Result<notify::Event>, global_extensions: &Path) -> bool {
     event.as_ref().map_or(true, |event| {
         !matches!(event.kind, notify::EventKind::Access(_))
-            && event.paths.iter().any(|path| counts(path))
+            && event
+                .paths
+                .iter()
+                .any(|path| counts(path, global_extensions))
     })
 }
 
 /// Invalidate prompt inputs and wake their background builder after a change.
-fn watcher() -> Option<notify::RecommendedWatcher> {
+fn watcher(global_extensions: PathBuf) -> Option<notify::RecommendedWatcher> {
     notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-        if changes(&event) {
+        if changes(&event, &global_extensions) {
             if let Ok(event) = &event {
                 // A new skill parent folder can add a nested project.
                 event
@@ -156,7 +164,7 @@ impl Watch {
 
     /// Watch each folder, with its subfolders when the flag is set. False when
     /// a folder cannot be watched: then the cache must not keep its parts long.
-    pub(crate) fn ensure(&self, paths: &[(PathBuf, bool)]) -> bool {
+    pub(crate) fn ensure(&self, paths: &[(PathBuf, bool)], global_extensions: &Path) -> bool {
         // A registration already in progress must not stall a session route.
         let Ok(mut state) = self.state.clone().try_lock_owned() else {
             return false;
@@ -171,17 +179,20 @@ impl Watch {
         }
         if pending.len() <= WATCH_LIMIT.saturating_sub(state.watched.len()) {
             // Until commit succeeds the caller uses the short, unwatched lifetime.
-            drop(super::spawn_blocking(move || state.register(pending)));
+            let global_extensions = global_extensions.to_owned();
+            drop(super::spawn_blocking(move || {
+                state.register(pending, global_extensions)
+            }));
         }
         false
     }
 }
 
 impl Registration {
-    fn register(&mut self, pending: Vec<(PathBuf, bool)>) {
+    fn register(&mut self, pending: Vec<(PathBuf, bool)>, global_extensions: PathBuf) {
         use notify::{RecursiveMode, Watcher};
         if self.watcher.is_none() {
-            self.watcher = watcher();
+            self.watcher = watcher(global_extensions);
         }
         let Some(active) = self.watcher.as_mut() else {
             return;
@@ -266,20 +277,22 @@ mod tests {
         let (kick, _changed) = tokio::sync::mpsc::unbounded_channel();
         let watch = Watch::new(kick);
         let paths = [(std::env::current_dir().unwrap(), false)];
+        let global = Path::new("/h/vis/extensions");
         // Use the short cache lifetime until registration completes.
-        assert!(!watch.ensure(&paths));
+        assert!(!watch.ensure(&paths, global));
         tokio::time::timeout(std::time::Duration::from_secs(15), async {
-            while !watch.ensure(&paths) {
+            while !watch.ensure(&paths, global) {
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             }
         })
         .await
         .unwrap();
-        assert!(watch.ensure(&paths));
+        assert!(watch.ensure(&paths, global));
     }
 
     #[test]
     fn only_prompt_inputs_count_as_changes() {
+        let global = Path::new("/h/custom/packages");
         for path in [
             "/r/AGENTS.md",
             "/r/apps/web/.claude/skills/check/SKILL.md",
@@ -287,19 +300,26 @@ mod tests {
             "/r/.vis/config.yml",
             "/r/.git/index",
             "/h/.vis/extensions/tool/extension.py",
+            "/r/apps/a/.vis/extensions",
+            "/r/apps/a/.vis/extensions/loose.py",
+            "/h/custom/packages",
+            "/h/custom/packages/tool.py",
             "/r/apps/.agents",
         ] {
-            assert!(counts(Path::new(path)), "{path}");
+            assert!(counts(Path::new(path), global), "{path}");
         }
         for path in [
             "/r/src/main.rs",
+            "/h/custom/packages-other/tool.py",
+            "/r/crates/server/src/host/extensions/package/session.rs",
+            "/r/src/extensions/.vis-edit-123.tmp",
             "/r/target/debug/build/out.o",
             "/r/.git/objects/ab/cd",
             "/r/.git/index.lock",
             "/h/.vis/vis.db-wal",
             "/",
         ] {
-            assert!(!counts(Path::new(path)), "{path}");
+            assert!(!counts(Path::new(path), global), "{path}");
         }
     }
 }

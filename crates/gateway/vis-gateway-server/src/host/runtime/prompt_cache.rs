@@ -364,11 +364,13 @@ impl Installed {
             user.join(".agents/skills"),
             user.join(".config/opencode"),
         ];
-        others.extend(
-            std::env::var_os("VIS_EXTENSIONS_DIR")
-                .filter(|dir| !dir.is_empty())
-                .map(PathBuf::from),
-        );
+        let Some((_, global)) = crate::host::extensions::directories(&home, &user, None).next()
+        else {
+            return false;
+        };
+        if !global.starts_with(&home) {
+            others.push(global.clone());
+        }
         others.extend(
             skills
                 .into_iter()
@@ -378,7 +380,7 @@ impl Installed {
         );
         let root = facts.root.as_deref().map(std::path::Path::new);
         prompt_watch::folders(root, &user, others)
-            .is_some_and(|folders| self.prompt_cache.watch.ensure(&folders))
+            .is_some_and(|folders| self.prompt_cache.watch.ensure(&folders, &global))
     }
 
     /// Build the parts of the recent sessions again after each change.

@@ -57,18 +57,7 @@ impl Rig {
         let scratch = Scratch(env::temp_dir().join(NativeRandom.uuid().unwrap()));
         let home = scratch.0.join("state");
         let root = scratch.0.join("project");
-        // The test executable cannot serve native compiler workers as the gateway does.
-        if let Some(target) = vis_guest::native::Target::host() {
-            let base = home.join("extensions/.native").join(target.tag());
-            for name in ["vis-lang-clojure", "vis-lang-rust"]
-                .into_iter()
-                .chain(extra.iter().copied())
-            {
-                let package = base.join(name);
-                fs::create_dir_all(&package).unwrap();
-                fs::write(package.join(".disabled"), []).unwrap();
-            }
-        }
+        disable_compiler_workers(&home, extra);
         let runtime = installed_package(&path("VIS_TEST_SESSION_PACKAGE"), &home);
         fs::create_dir_all(root.join(".vis/extensions")).unwrap();
         let root = root.canonicalize().unwrap();

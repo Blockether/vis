@@ -519,14 +519,13 @@ impl Installed {
         id: String,
         source: String,
     ) -> Result<(String, bool), ApiError> {
-        let (worker, definition, _, _, _) =
-            self.tool(&facts, &id, None, None).await?.ok_or_else(|| {
-                ApiError::new(
-                    503,
-                    "runtime-unavailable",
-                    "Select an available session runtime.",
-                )
-            })?;
+        let worker = self.worker(&facts, &id, None, None).await?.ok_or_else(|| {
+            ApiError::new(
+                503,
+                "runtime-unavailable",
+                "Select an available session runtime.",
+            )
+        })?;
         let result = worker
             .evaluate(
                 Invocation {
@@ -539,7 +538,7 @@ impl Installed {
                     index: 0,
                     call: vis_llm_providers::canonical::ToolCall {
                         id,
-                        name: definition.name,
+                        name: worker.tool_name.clone(),
                         input: Value::Null,
                     },
                     source,
@@ -567,13 +566,15 @@ impl Installed {
             .cloned()
     }
 
-    pub(super) async fn tool(
+    /// A direct block needs the live worker and its grants. Only a model turn
+    /// needs a tool description, standing prompt and extension prompt callbacks.
+    async fn worker(
         self: &Rc<Self>,
         facts: &SessionFacts,
         activation: &str,
         turn: Option<&vis_engine::queue::Turn>,
         sampling: Option<Rc<super::mcp::SamplingModel>>,
-    ) -> Result<Option<Tool>, ApiError> {
+    ) -> Result<Option<Rc<LazyWorker>>, ApiError> {
         let id = &facts.session.runtime_id;
         let Some(package) = self.package(id) else {
             return Ok(None);
@@ -584,9 +585,14 @@ impl Installed {
         let Some(resources) = &self.resources else {
             return Ok(None);
         };
-        let (mut definition, source_key, language, prompt) =
-            package_tool(package.descriptor(), self.shell_on(&facts.session.id).await)
-                .ok_or_else(|| runtime_unavailable(id))?;
+        let tool_name = package
+            .descriptor()
+            .session
+            .as_ref()
+            .ok_or_else(|| runtime_unavailable(id))?
+            .tool
+            .name
+            .clone();
         let gateway = self.gateway.borrow().clone();
 
         let base = self.prompt_base(facts).await?;
@@ -616,16 +622,11 @@ impl Installed {
                 ..Default::default()
             },
         };
-        if let Some(text) = &mut definition.description {
-            scope.extensions.description(text);
-        }
         let live = Rc::new(RefCell::new(None));
-        let folds = Rc::default();
-        let audit = Rc::default();
         let lazy = LazyWorker {
             host: Rc::downgrade(self),
             sources,
-            scope: RefCell::new(scope.clone()),
+            scope: RefCell::new(scope),
             notice: RefCell::default(),
             store: self.store.clone(),
             home: self.home.clone(),
@@ -633,7 +634,7 @@ impl Installed {
             facts: facts.clone(),
             package,
             resources: resources.clone(),
-            tool_name: definition.name.clone(),
+            tool_name,
             worker: Mutex::new(None),
             lease,
             prior: RefCell::new(prior),
@@ -645,12 +646,37 @@ impl Installed {
             session_context: Default::default(),
             shell_context: self.shell_context.clone(),
             live: live.clone(),
-            audit: Rc::clone(&audit),
-            folds: Rc::clone(&folds),
+            audit: Rc::default(),
+            folds: Rc::default(),
             fold_count: Rc::default(),
             sampling,
             skills: self.skill_gate(&facts.session.id),
         };
+        let mut active = self.active_prompts.borrow_mut();
+        active.retain(|_, entry| entry.strong_count() != 0);
+        active.insert(facts.session.id.clone(), Rc::downgrade(&live));
+        Ok(Some(Rc::new(lazy)))
+    }
+
+    pub(super) async fn tool(
+        self: &Rc<Self>,
+        facts: &SessionFacts,
+        activation: &str,
+        turn: Option<&vis_engine::queue::Turn>,
+        sampling: Option<Rc<super::mcp::SamplingModel>>,
+    ) -> Result<Option<Tool>, ApiError> {
+        let Some(lazy) = self.worker(facts, activation, turn, sampling).await? else {
+            return Ok(None);
+        };
+        let scope = lazy.scope.borrow().clone();
+        let (mut definition, source_key, language, prompt) = package_tool(
+            lazy.package.descriptor(),
+            self.shell_on(&facts.session.id).await,
+        )
+        .ok_or_else(|| runtime_unavailable(&facts.session.runtime_id))?;
+        if let Some(text) = &mut definition.description {
+            scope.extensions.description(text);
+        }
         let (base, mut input, standing) = self
             .prompt_parts(facts, &scope.extensions.guidance_roots)
             .await?;
@@ -664,24 +690,20 @@ impl Installed {
         }
         base.guides.add(&mut input, &prompt, &standing, false);
         prompt_inspector::apply_standing(&mut input, &standing, &prompt);
-        let mut active = self.active_prompts.borrow_mut();
-        active.retain(|_, entry| entry.strong_count() != 0);
-        active.insert(facts.session.id.clone(), Rc::downgrade(&live));
-        let lazy = Rc::new(lazy);
         if lazy.live_turn {
             lazy.prestart();
         }
         Ok(Some((
-            lazy,
+            Rc::clone(&lazy),
             definition,
             source_key,
             language,
             crate::turns::RuntimePrompt {
                 runtime: prompt,
                 input,
-                live,
-                audit,
-                folds,
+                live: Rc::clone(&lazy.live),
+                audit: Rc::clone(&lazy.audit),
+                folds: Rc::clone(&lazy.folds),
             },
         )))
     }
@@ -756,8 +778,7 @@ impl ShellStates {
 
 impl Installed {
     /// Whether the session setting `bash` lets the model run shell commands.
-    /// Unknown means on. Resolving the setting reads every setting, so the
-    /// answer is kept until a write that can change the prompt ends.
+    /// Prompt rendering keeps this until the next write. Worker admission reads it again.
     async fn shell_on(&self, sid: &str) -> bool {
         let generation = crate::host::prompt_watch::generation();
         if let Some(value) = self.shell_states.kept(sid, generation) {
@@ -1270,11 +1291,12 @@ impl LazyWorker {
             let link = worker.link.clone();
             bindings.handles = link.handles;
             bindings.mcp_roots = link.mcp_roots;
+            let declarations = bindings.declarations();
             if let Some(saved) = &mut worker.continuity {
-                saved.key.declarations = bindings.declarations();
+                saved.key.declarations.clone_from(&declarations);
             }
             let bound = match &worker.peer {
-                Some(live) => live.peer.bind(self, bindings, link.shell),
+                Some(live) => live.peer.bind(self, bindings, declarations, link.shell),
                 None => Err(io::Error::other("Missing session peer.")),
             };
             if let Err(error) = bound {
@@ -2096,7 +2118,7 @@ impl LazyWorker {
                     self.session_context.replace(saved.context.clone());
                     self.live.replace(saved.capabilities.take());
                     if let Some(peer) = &entry.worker.peer {
-                        peer.peer.bind(self, bindings, shell_on)?;
+                        peer.peer.bind(self, bindings, declarations, shell_on)?;
                     }
                     return Ok(entry.worker);
                 }
@@ -2304,7 +2326,7 @@ impl LazyWorker {
         let peer = started
             .take()
             .ok_or_else(|| io::Error::other("Session peer did not start."))?;
-        peer.bind(self, bindings, has_shell)?;
+        peer.bind(self, bindings, declarations, has_shell)?;
         let context = self.session_context.borrow().clone();
         peer.configure(context.runtime()).await?;
         let live = session_peer::live::Live::start(peer, self).await?;

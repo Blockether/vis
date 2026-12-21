@@ -2688,14 +2688,23 @@ async fn view_records_remain_in_their_scope_after_native_store_restart() {
 
 #[tokio::test]
 async fn settings_preserve_scope_lineage_and_session_sources() {
+    use vis_gateway_core::services::{HostSettings, SettingHost, SettingTarget};
+
+    #[derive(Default)]
+    struct CatalogReads(Cell<usize>);
+    impl SettingHost for CatalogReads {
+        fn catalog<'a>(&'a self, _: SettingTarget<'a>) -> ApiFuture<'a, HostSettings> {
+            self.0.set(self.0.get() + 1);
+            Box::pin(async { Ok(HostSettings::default()) })
+        }
+    }
+
+    let reads = Rc::new(CatalogReads::default());
     let home = Shadow::new();
     let root = home.0.join("project");
     std::fs::create_dir(&root).unwrap();
-    std::fs::write(
-        root.join("vis.yml"),
-        "toggles: {provider_fallback: false}\n",
-    )
-    .unwrap();
+    let authored = "toggles: {provider_fallback: false, bash: false}\n";
+    std::fs::write(root.join("vis.yml"), authored).unwrap();
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
     assert_eq!(opened.await.unwrap(), Ok(()));
     let store = Rc::new(store);
@@ -2711,12 +2720,12 @@ async fn settings_preserve_scope_lineage_and_session_sources() {
             store: store.clone(),
             routing: Rc::new(TestRouting),
             configuration: vis_gateway_core::services::Configuration {
+                settings: reads.clone(),
                 files: Rc::new(crate::config::NativeConfigFiles::default()),
                 paths: vis_config::ConfigPaths {
                     home: home.0.to_string_lossy().into_owned(),
                     root: None,
                 },
-                ..Default::default()
             },
             ..Services::default()
         },
@@ -2761,6 +2770,20 @@ async fn settings_preserve_scope_lineage_and_session_sources() {
     .await;
     let sid = normal["id"].as_str().unwrap();
     let isolated_id = isolated["id"].as_str().unwrap();
+    let before = reads.0.get();
+    for (id, expected) in [(sid, false), (isolated_id, true)] {
+        assert_eq!(
+            vis_gateway_core::session_setting(&g, id, "bash")
+                .await
+                .unwrap(),
+            expected
+        );
+    }
+    assert_eq!(
+        reads.0.get(),
+        before,
+        "a scalar read loaded the host catalog"
+    );
     let bad = call(
         &g,
         "POST",
@@ -2838,9 +2861,17 @@ async fn settings_preserve_scope_lineage_and_session_sources() {
     .await["items"]["provider_fallback"]["setting"]
         .clone();
     assert_eq!(project["enabled"], true);
+    for (id, expected) in [(sid, true), (isolated_id, false)] {
+        assert_eq!(
+            vis_gateway_core::session_setting(&g, id, "provider_fallback")
+                .await
+                .unwrap(),
+            expected
+        );
+    }
     assert_eq!(
         std::fs::read_to_string(root.join("vis.yml")).unwrap(),
-        "toggles: {provider_fallback: false}\n"
+        authored
     );
     drop(g);
     drop(store);

@@ -255,15 +255,7 @@ pub(crate) async fn effective_setting(
     let scope = if sid.is_some() { "session" } else { "global" };
     let target = target(gateway, scope, sid).await?;
     let inputs = SettingInputs::read(gateway, &target).await?;
-    let project = inputs.config.project_raw();
-    let layers = inputs.layers(&target, &project);
-    let spec = inputs.with_default(&target, spec.clone());
-    Ok(Some(
-        ToggleRow::resolve(spec, &layers, usize::MAX)
-            .current()
-            .value
-            .clone(),
-    ))
+    Ok(Some(inputs.builtin(&target, spec)))
 }
 
 /// Resolve routing and footer controls from one read, without loading the host catalog.
@@ -448,6 +440,22 @@ impl SettingInputs {
         })
     }
 
+    fn builtin(&self, target: &Target, spec: &vis_config::SettingSpec) -> Value {
+        let project = self.config.project_raw();
+        let layers = self.layers(target, &project);
+        let spec = self.with_default(target, spec.clone());
+        ToggleRow::resolve(spec, &layers, usize::MAX)
+            .current()
+            .value
+            .clone()
+    }
+
+    fn refresh_secrets(&self, g: &Gateway) {
+        // Redaction is global. Recheck the jail for each session on next use.
+        g.set_secrets_redact(crate::secrets::redact_setting(&self.config.global_raw()));
+        g.secrets().borrow_mut().reset();
+    }
+
     fn layers<'a>(&'a self, target: &Target, project: &'a Value) -> Vec<Layer<'a>> {
         let mut layers = vec![
             Layer {
@@ -517,34 +525,30 @@ impl SettingInputs {
 
 /// Read only a public, built-in scalar in the worker's own session.
 pub async fn session_setting(gateway: &Gateway, sid: &str, key: &str) -> Result<Value, ApiError> {
-    if !settings::builtins().iter().any(|spec| {
-        spec.id == key
-            && !spec.is_secret
-            && !spec.is_external
-            && matches!(spec.kind.as_str(), "boolean" | "string" | "select")
-    }) {
-        return Err(ApiError::new(
+    let missing = || {
+        ApiError::new(
             404,
             "unknown-setting",
             "No public session setting has this ID.",
-        ));
-    }
-    let target = target(gateway, "session", Some(sid)).await?;
-    let settings = Resolved::read(gateway, target).await?;
-    settings
-        .toggles
+        )
+    };
+    let spec = settings::builtins()
         .iter()
-        .find(|row| row.spec.id == key && !row.spec.is_secret && !row.spec.is_external)
-        .map(|row| &row.current().value)
-        .filter(|value| !value.is_array() && !value.is_object())
-        .cloned()
-        .ok_or_else(|| {
-            ApiError::new(
-                404,
-                "unknown-setting",
-                "No public session setting has this ID.",
-            )
+        .find(|spec| {
+            spec.id == key
+                && !spec.is_secret
+                && !spec.is_external
+                && matches!(spec.kind.as_str(), "boolean" | "string" | "select")
         })
+        .ok_or_else(missing)?;
+    let target = target(gateway, "session", Some(sid)).await?;
+    let inputs = SettingInputs::read(gateway, &target).await?;
+    inputs.refresh_secrets(gateway);
+    let value = inputs.builtin(&target, spec);
+    if value.is_array() || value.is_object() {
+        return Err(missing());
+    }
+    Ok(value)
 }
 
 /// The resolved values of the host settings of a session whose IDs start with
@@ -589,10 +593,7 @@ impl Resolved {
                 group,
                 session,
             } = &inputs;
-            // `jail.secrets_redact` is one switch for every session, from the global layer.
-            g.set_secrets_redact(crate::secrets::redact_setting(&config.global_raw()));
-            // `jail.enabled` may have changed: each session reads it again on next use.
-            g.secrets().borrow_mut().reset();
+            inputs.refresh_secrets(g);
             let own = session
                 .as_ref()
                 .or(group.as_ref())

@@ -245,12 +245,13 @@ impl Peer {
         &self,
         host: &LazyWorker,
         bindings: Bindings,
+        declarations: Vec<vis_guest::runtime::ToolBinding>,
         shell: bool,
     ) -> io::Result<()> {
         let catalog = self
             .catalogs
             .borrow_mut()
-            .resolve(&bindings, shell)
+            .resolve(&bindings, declarations, shell)
             .map_err(|error| io::Error::other(error.envelope().to_string()))?;
         let lease = host.lease.clone();
         let (bridge, scope) = callbacks::start(callbacks::Ports {

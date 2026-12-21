@@ -46,9 +46,9 @@ impl CatalogCache {
     pub(in crate::host) fn resolve(
         &mut self,
         bindings: &Bindings,
+        declarations: Vec<ToolBinding>,
         shell: bool,
     ) -> Result<Rc<Catalog>, ApiError> {
-        let declarations = bindings.declarations();
         let languages = declarations
             .iter()
             .filter_map(|row| {
