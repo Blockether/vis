@@ -18,8 +18,12 @@ use vis_gateway_server::{
 mod clients;
 #[path = "upgrade/concurrent.rs"]
 mod concurrent;
+#[path = "upgrade/interruption.rs"]
+mod interruption;
 #[path = "upgrade/settings.rs"]
 mod settings;
+
+use interruption::After;
 
 struct Trial<'a> {
     migration: Migration<'a>,
@@ -400,10 +404,16 @@ fn rehearse(prior: Option<&Path>) {
             .collect::<Vec<_>>()
     };
     let token_path = home.join("gateway.token");
+    let snapshot =
+        || [&pending, &keys[0], &keys[1]].map(|p| vis_codec::etag::sha256(&fs::read(p).unwrap()));
     for interrupted in [false, true] {
         assert!(!pending.exists() && !pins.exists() && keys.iter().all(|p| !p.exists()));
         if interrupted {
+            After::Pending.interrupt(&root);
+            let prepared = snapshot();
             assert!(staged().is_empty());
+            assert!(!pins.try_exists().unwrap());
+            assert!(trial(&mut host, false).is_err());
             assert_eq!(trial(&mut host, true), Err(StoreError::Locked));
             settings::unchanged(&project);
             assert_eq!(staged().len(), 1);
@@ -420,10 +430,8 @@ fn rehearse(prior: Option<&Path>) {
             assert_eq!(staged(), std::slice::from_ref(&path));
             assert_eq!(vis_codec::etag::sha256(&fs::read(path).unwrap()), digest);
             fs::rename(saved, &token_path).unwrap();
+            assert_eq!(snapshot(), prepared);
         }
-        let snapshot = || {
-            [&pending, &keys[0], &keys[1]].map(|p| vis_codec::etag::sha256(&fs::read(p).unwrap()))
-        };
         let before = interrupted.then(snapshot);
         let (daemon, port) = start_ready(&test.root, &project);
         test.daemon = Some(daemon);
@@ -461,13 +469,26 @@ fn rehearse(prior: Option<&Path>) {
     assert!(!pins.exists());
     fs::remove_dir(&project).unwrap();
     fs::rename(&saved_project, &project).unwrap();
-    let committed = trial(&mut host, true).unwrap();
-    settings::unchanged(&project);
-    assert_eq!(trial(&mut host, false), Ok(committed));
-    assert_eq!(trial(&mut host, true), Ok(committed));
+    let prepared = snapshot();
+    After::Verified.interrupt(&root);
+    assert_eq!(snapshot(), prepared);
+    assert_eq!(history(), frozen);
+    assert!(!pins.try_exists().unwrap());
+    assert!(trial(&mut host, false).is_err());
     assert_eq!(staged().len(), 1);
-    let path = staged().pop().unwrap();
+    let manifest = staged().pop().unwrap();
+    let verified = fs::read(&manifest).unwrap();
+    After::Committed.interrupt(&root);
+    let published = fs::read(&pins).unwrap();
+    let committed = trial(&mut host, false).unwrap();
+    settings::unchanged(&project);
+    assert_eq!(trial(&mut host, true), Ok(committed));
+    assert_eq!(snapshot(), prepared);
+    assert_eq!(fs::read(&pins).unwrap(), published);
+    assert_eq!(staged(), std::slice::from_ref(&manifest));
+    let path = manifest;
     let data = fs::read(&path).unwrap();
+    assert_eq!(data, verified);
     let graph: Value = serde_json::from_slice(&data).unwrap();
     let inventory = graph.as_array().unwrap().last().unwrap();
     let session = inventory["sessions"]
