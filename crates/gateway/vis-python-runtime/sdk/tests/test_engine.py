@@ -652,6 +652,43 @@ def test_real_snapshot_continues_on_another_engine(tmp_path, monkeypatch, engine
                 session.delete()
 
 
+def test_real_headless_restart_preserves_private_space(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    state = home / ".vis"
+    monkeypatch.setenv("VIS_HOME", str(state))
+    monkeypatch.setenv("CI", "true")
+    slots = [
+        state / name
+        for name in (
+            "installation.intent",
+            "identity.sealed",
+            "activation.pending",
+            "installation.pins",
+            "council-spaces.sqlite",
+        )
+    ]
+    with sdk_fixture(tmp_path, monkeypatch) as (client, work, _):
+        project = client.routes.post_projects(body={"name": "Private SDK project"})
+        session = Session.create(title="Headless", root=str(work))
+        session.update(project_id=project["id"])
+        space = Group.create("Release", project_id=project["id"], color="blue")
+        session.assign_group(space)
+        space.update(archived=True)
+        session_id, space_id = session.id, space.id
+
+    command = engine_command(monkeypatch, home)
+    # Exclusive creation also checks that first launch left each slot absent.
+    for slot in slots:
+        slot.mkdir()
+    for _ in range(2):
+        with real_client(command, work):
+            restored = Session.get(session_id)
+            group = restored.group()
+            assert group is not None and group.id == space_id and group.is_archived
+        for slot in slots:
+            assert not list(slot.iterdir())
+
+
 def test_real_session_group_reads_live_membership(tmp_path, monkeypatch, engines):
     with sdk_fixture(tmp_path, monkeypatch, engines=engines) as (client, work, _):
         session = Session.create(title="Private Space SDK", root=str(work))

@@ -203,6 +203,7 @@ def real_client(command, work, *, on_process=None):
                 str(token),
             ],
             cwd=work,
+            stdin=subprocess.DEVNULL,
             stdout=output,
             stderr=output,
             start_new_session=True,
