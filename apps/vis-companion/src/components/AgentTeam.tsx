@@ -1,3 +1,4 @@
+import { useTranscriptFold } from '../lib/transcript-fold';
 import { TimeLabel } from './ui/time-label';
 import { JustifiedProse } from './JustifiedProse';
 import { IconText } from './ui/icon-text';
@@ -959,45 +960,6 @@ export interface TeamProps {
   clock?: TeamClock;
 }
 
-const heldFeeds = new WeakMap<HTMLElement, () => void>();
-
-// A shorter feed clamps scrollTop at the bottom. Keep just the space below
-// the answer that the reader needs, and give it back as they scroll up.
-function holdTeamPosition(body: HTMLElement) {
-  const feed = body.closest<HTMLElement>('[role="feed"]');
-  const viewport = feed?.closest<HTMLElement>('[data-keeps-reading-position]');
-  if (!feed || !viewport) return;
-  heldFeeds.get(feed)?.();
-  const below = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
-  const height = body.getBoundingClientRect().height;
-  if (below >= height) return;
-  const minimum = feed.getBoundingClientRect().height - below;
-  const start = viewport.scrollTop;
-  let trimmed = 0;
-  const release = () => {
-    if (heldFeeds.get(feed) !== release) return;
-    heldFeeds.delete(feed);
-    viewport.removeEventListener('scroll', trim);
-    delete feed.dataset.teamFold;
-    feed.style.removeProperty('--team-fold-min');
-    feed.style.removeProperty('--team-fold-space');
-  };
-  const trim = () => {
-    const moved = start - viewport.scrollTop;
-    if (moved >= height - below) release();
-    else if (moved > trimmed) {
-      trimmed = moved;
-      feed.style.setProperty('--team-fold-min', `${minimum - moved}px`);
-    }
-  };
-  heldFeeds.set(feed, release);
-  feed.dataset.teamFold = '';
-  feed.style.setProperty('--team-fold-min', `${minimum}px`);
-  feed.style.setProperty('--team-fold-space', `${height}px`);
-  viewport.addEventListener('scroll', trim);
-  return release;
-}
-
 /**
  * The subagents of one turn: the team line with its time, then the row of the leader when it has a note, then one row for each agent in spawn order. An agent
  * row opens the session of its agent; the leader row opens nothing. The dock shows the table without the line. A subagent never asks a person: its
@@ -1016,14 +978,9 @@ export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcr
   const [isOwnTimeline, setOwnTimeline] = useChunkDisclosure('team-timeline');
   const [isOpen, setOpen] = useChunkDisclosure('team-open');
   const body = useId();
-  const fold = useRef<HTMLDivElement>(null);
-  const release = useRef<(() => void) | undefined>(undefined);
-  useEffect(() => () => release.current?.(), []);
+  const { fold, closing, opened } = useTranscriptFold();
   function toggleTeam() {
-    if (isOpen && fold.current) {
-      release.current?.();
-      release.current = holdTeamPosition(fold.current);
-    }
+    if (isOpen) closing();
     setOpen(value => !value);
   }
   const line = useId();
@@ -1066,7 +1023,7 @@ export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcr
             aria-expanded={isOpen}
             aria-controls={body}
             aria-labelledby={`${line}-team ${line}-time`}
-            onClick={() => setOpen((value) => !value)}
+            onClick={toggleTeam}
             variant="team-fold"
           />
           <span className="pointer-events-none relative flex min-w-0 flex-1 items-baseline gap-(--layout-gap)">
@@ -1077,7 +1034,7 @@ export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcr
       )}
       {/* Rows start under `TEAM`: past the chevron and its gap, less the own inset of a wide row. A phone
           chart cancels the inset on the left only; on the right it ends with the line. */}
-      <CollapsibleContent ref={fold} id={body} open={isOpen} className={layout.body} onOpened={() => release.current?.()}>
+      <CollapsibleContent ref={fold} id={body} open={isOpen} className={layout.body} onOpened={opened}>
         {table}
       </CollapsibleContent>
     </section>

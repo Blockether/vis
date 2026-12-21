@@ -1,5 +1,6 @@
 import { TimeLabel } from './ui/time-label';
 import { Dialog, DialogContent } from './ui/dialog';
+import { useTranscriptFold } from '../lib/transcript-fold';
 import { useStepDisclosure } from '../lib/step-disclosure';
 import { createTimer } from '../lib/timers';
 import { keyed } from '../lib/keyed';
@@ -13,6 +14,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -3233,6 +3235,7 @@ function StepDigest({
   attachments,
   chunks,
   live,
+  body,
   isOpen,
   onToggle,
   children,
@@ -3241,6 +3244,7 @@ function StepDigest({
   attachments: IterationAttachment[];
   chunks: Chunk[];
   live: boolean;
+  body: string;
   isOpen: boolean;
   onToggle: (button: HTMLElement) => void;
   /** The live control follows the counts in both disclosure states. */
@@ -3305,6 +3309,7 @@ function StepDigest({
         ]
           .filter(Boolean)
           .join(': ')}
+        aria-controls={body}
         data-step-digest
         onClick={(event) => onToggle(event.currentTarget)}
       >
@@ -3728,8 +3733,8 @@ function TraceMedia({ client, sid, strayViews, railAttachments, showStrays }: {
   );
 }
 
-function traceSectionClass(segment: TraceSegmentData, digest: boolean, open: boolean, enters: boolean) {
-  return `relative flow-root min-w-0 ${digest && open ? 'pb-(--layout-md)' : ''} ${digest && !segment.head.prose && !segment.head.userInput.length ? 'not-first:-mt-(--layout-md)' : ''} ${enters ? transcriptEnterClass : ''}`;
+function traceSectionClass(segment: TraceSegmentData, digest: boolean, enters: boolean) {
+  return `relative flow-root min-w-0 ${digest && !segment.head.prose && !segment.head.userInput.length ? 'not-first:-mt-(--layout-md)' : ''} ${enters ? transcriptEnterClass : ''}`;
 }
 
 const TraceSegment = memo(function TraceSegment({
@@ -3744,6 +3749,8 @@ const TraceSegment = memo(function TraceSegment({
   settled,
 }: TraceSegmentProps) {
 
+  const body = useId();
+  const { fold, closing, opened } = useTranscriptFold();
   const { open, waiting, ready, toggle } = useStepDisclosure(`trace:${segment.key}`);
   // The running turn is never skipped, so without this each resize lays out and paints
   // every step of a long turn. Only the newest step still moves.
@@ -3757,10 +3764,8 @@ const TraceSegment = memo(function TraceSegment({
   return (
     <section
       ref={paintSkip}
-      // An open digest ends in its panel. The bottom inset matches the inset of a closed digest row,
-      // so the next note or queued message keeps the same one gap after either.
       // A bare digest already has 12px above its icon. Count that inset only once.
-      className={traceSectionClass(segment, digest, open, enters)}
+      className={traceSectionClass(segment, digest, enters)}
       aria-busy={waiting || undefined}
       data-search-wait={waiting || undefined}
       data-transcript-part
@@ -3773,38 +3778,46 @@ const TraceSegment = memo(function TraceSegment({
           attachments={attachments}
           chunks={chunks}
           live={live}
+          body={body}
           isOpen={open}
-          onToggle={toggle}
+          onToggle={button => {
+            if (ready) closing();
+            toggle(button);
+          }}
         >
           {client && sid && (
             <DigestLive views={lives.views} records={lives.records} client={client} sid={sid} />
           )}
         </StepDigest>
       )}
-      {ready && digest && (
-        <DigestPanels chunks={chunks} hasRun={Boolean(client && sid && hasRun)} thinking={thinking}>
-          {(panel) => chunks.map((chunk) => {
-            return (
-              <div key={chunk.key} hidden={panel === 'failures'} className="relative min-w-0">
-                {chunk.kind === 'code' ? (
-                  <FormTrace
-                    forms={chunk.forms}
-                    formKeys={chunk.formKeys}
-                    live={live}
-                    rises={live && chunk.step > restoredThrough}
-                    liveViews={liveViews}
-                    attachments={attachments}
-                    client={client}
-                    sid={sid}
-                    panel={panel}
-                  />
-                ) : (
-                  <CardGrid cards={chunk.cards} rises={live && chunk.step > restoredThrough} />
-                )}
-              </div>
-            );
-          })}
-        </DigestPanels>
+      {digest && (
+        <CollapsibleContent ref={fold} id={body} open={ready} onOpened={opened} className="flow-root pb-(--layout-md)">
+          {() => (
+            <DigestPanels chunks={chunks} hasRun={Boolean(client && sid && hasRun)} thinking={thinking}>
+              {(panel) => chunks.map((chunk) => {
+                return (
+                  <div key={chunk.key} hidden={panel === 'failures'} className="relative min-w-0">
+                    {chunk.kind === 'code' ? (
+                      <FormTrace
+                        forms={chunk.forms}
+                        formKeys={chunk.formKeys}
+                        live={live}
+                        rises={live && chunk.step > restoredThrough}
+                        liveViews={liveViews}
+                        attachments={attachments}
+                        client={client}
+                        sid={sid}
+                        panel={panel}
+                      />
+                    ) : (
+                      <CardGrid cards={chunk.cards} rises={live && chunk.step > restoredThrough} />
+                    )}
+                  </div>
+                );
+              })}
+            </DigestPanels>
+          )}
+        </CollapsibleContent>
       )}
       {client && sid && (
         <TraceMedia

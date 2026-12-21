@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import runs from '../../../../contract/fixtures/trace-runs.json';
+import { useTranscriptFold } from '../lib/transcript-fold';
+import { TurnAgents } from './AgentTeam';
 import { IterationTrace } from './ChatContent';
 import { renderOpenSteps } from './trace-harness';
 import { reduceRunningTurnEvent } from '../lib/running-turn';
@@ -57,6 +59,50 @@ describe('gateway runs', () => {
       view.unmount();
       vi.useRealTimers();
     }
+  });
+
+  it('keeps the original space when a slide reverses before opening finishes', () => {
+    const { result } = renderHook(() => useTranscriptFold());
+    const viewport = document.createElement('div');
+    viewport.dataset.keepsReadingPosition = '';
+    const feed = viewport.appendChild(document.createElement('div'));
+    feed.setAttribute('role', 'feed');
+    const body = feed.appendChild(document.createElement('div'));
+    result.current.fold.current = body;
+    vi.spyOn(body, 'getBoundingClientRect')
+      .mockReturnValueOnce(new DOMRect(0, 0, 300, 80))
+      .mockReturnValueOnce(new DOMRect(0, 0, 300, 25));
+    result.current.closing();
+    result.current.closing();
+    expect(feed.style.getPropertyValue('--team-fold-space')).toBe('80px');
+  });
+
+  it('slides steps and Team without dropping space held by the other fold', () => {
+    const view = render(<div data-keeps-reading-position><div role="feed">
+      <IterationTrace whole iterations={[{ id: 'one', forms: [{ source: 'check()' }] }]} />
+      <TurnAgents agents={[{ session_id: 'a', team_id: 'one', parent_id: 'lead', leader_id: 'lead',
+        status: 'completed', task: 'Review', iteration_budget: 1, iterations_used: 1 }]} onOpen={vi.fn()} />
+    </div></div>);
+    const feed = view.getByRole('feed');
+    const viewport = feed.parentElement!;
+    Object.defineProperties(viewport, { clientHeight: { value: 500 }, scrollHeight: { value: 700 } });
+    viewport.scrollTop = 200;
+    vi.spyOn(feed, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, -200, 300, 700));
+    const steps = view.getByRole('button', { name: /Expand steps/ });
+    const team = view.getByRole('button', { name: /^team/i });
+    for (const button of [steps, team]) {
+      fireEvent.click(button);
+      const body = document.getElementById(button.getAttribute('aria-controls')!);
+      expect(body).toHaveAttribute('data-slot', 'collapsible-content');
+      vi.spyOn(body!, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 300, 80));
+    }
+    fireEvent.click(team);
+    fireEvent.click(steps);
+    expect(feed.style.getPropertyValue('--team-fold-space')).toBe('160px');
+    fireEvent.click(team);
+    expect(feed.style.getPropertyValue('--team-fold-space')).toBe('80px');
+    fireEvent.click(steps);
+    expect(feed).not.toHaveAttribute('data-team-fold');
   });
 
   it.each([false, true])('keeps the last complete summary heading beside the counts (live: %s)', (live) => {
