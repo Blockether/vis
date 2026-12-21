@@ -15,9 +15,20 @@ pub struct Spaces {
     gateway: String,
 }
 
+#[cfg(feature = "test-space-opens")]
+static OPENS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 impl Spaces {
+    /// Process-wide attempts, including calls rejected before SQLite opens.
+    #[cfg(feature = "test-space-opens")]
+    pub fn open_attempts() -> usize {
+        OPENS.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// Both arguments come from the host, never from a Council request.
     pub fn open(directory: &Path, gateway: &str) -> Result<Self> {
+        #[cfg(feature = "test-space-opens")]
+        OPENS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if gateway.is_empty() || gateway.trim() != gateway || gateway.chars().any(char::is_control)
         {
             return Err(Error::Invalid("Invalid Council gateway"));

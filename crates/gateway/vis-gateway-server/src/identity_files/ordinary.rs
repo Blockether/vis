@@ -14,6 +14,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use vis_store_sqlite::spaces::Spaces;
+
 pub(super) static FILES: AtomicUsize = AtomicUsize::new(0);
 pub(super) static PLATFORM: AtomicUsize = AtomicUsize::new(0);
 pub(super) static PROVIDER: AtomicUsize = AtomicUsize::new(0);
@@ -40,7 +42,10 @@ fn worker() {
     for count in [&FILES, &PLATFORM, &PROVIDER] {
         assert_eq!(count.load(Ordering::Relaxed), 0);
     }
+    assert_eq!(Spaces::open_attempts(), 0);
     // Count even rejected attempts. Never touch the real platform vault.
+    assert!(Spaces::open(Path::new("relative"), "").is_err());
+    assert_eq!(Spaces::open_attempts(), 1);
     assert!(LocalFiles::open(Path::new("relative"), Gateway).is_err());
     assert_eq!(FILES.load(Ordering::Relaxed), 1);
     assert!(Platform::private_group("").is_err());

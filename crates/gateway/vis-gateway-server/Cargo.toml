@@ -51,6 +51,7 @@ image = { workspace = true, features = ["gif", "jpeg", "webp", "ico"] }
 notify = { version = "=8.2.2", default-features = false, features = ["macos_fsevent"] }
 
 [dev-dependencies]
+vis-store-sqlite = { path = "../vis-store-sqlite", features = ["test-space-opens"] }
 vis-testkit = { path = "../../testkit" }
 
 [target.'cfg(unix)'.dependencies]
