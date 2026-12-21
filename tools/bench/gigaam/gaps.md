@@ -111,3 +111,21 @@ Each recording starts a fresh alignment. Partial runs use the common
 prefix. Stream fragments join before tokenization so late words can
 match across windows. The `*_window_edits` totals score windows separately.
 `edit_improved` and `edit_worse` count windows with fewer or more edits.
+
+## Check quiet audio
+
+Run the quiet check on complete logs. Use the same feed sizes in both
+arms. Set `--skip` to the number of tuning recordings at the start of
+the index.
+
+```sh
+"$P" gap_quiet.py "$ROOT" "$BASE_RESULTS" "$NEW_RESULTS" "$TIMED_RESULTS" "$PARAKEET_RESULTS" --skip 3
+```
+
+Count each delivery containing a word fragment once. All 40 consecutive
+100 ms blocks before delivery must have RMS below −50 dBFS. Exclude
+deliveries if either offline draft has a word midpoint from four seconds
+before through one second after delivery. This includes margin words.
+The check flags possible speech during quiet audio. It can miss soft
+speech or count late output. Exit 3 means at least one recording had
+more such deliveries than the baseline.
