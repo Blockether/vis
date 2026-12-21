@@ -1,7 +1,7 @@
 //! Local approvals only. The host replaces the complete set on policy changes.
 //! No recovery from messages, stored bytes, or space membership after restart.
 use super::*;
-use crate::store::backend::project::Pin;
+use crate::store::backend::project::{Assignment, Pin};
 
 /// A host review of one selected snapshot. Never construct from request fields.
 /// The publisher must have source access; the reader gets only the immutable copy.
@@ -102,8 +102,7 @@ impl Policy {
         author: (&message::Session<'_>, NonZeroU64),
         reader: (&message::Session<'_>, NonZeroU64),
         descriptor: &Descriptor,
-        project: &Project,
-        proof: &Interactive<'_>,
+        project: &Assignment<'_>,
     ) -> Result<[Grant; 2]> {
         let share = self
             .0
@@ -116,9 +115,7 @@ impl Policy {
             })
             .ok_or_else(denied)?;
         let mut publish = share.publish.grant.clone();
-        publish.expires_at = publish
-            .expires_at
-            .min(project.publication(proof, &share.project)?);
+        publish.expires_at = publish.expires_at.min(project.publication(&share.project)?);
         Ok([publish, share.fetch.grant.clone()])
     }
 

@@ -1,11 +1,11 @@
-//! One host-owned project assignment. Keep it under the authority lock and
+//! Host-owned project assignments. Keep them under the authority lock and
 //! replace rights on every policy change. No path, session or history access.
 use crate::client_proof::authority::Interactive;
-use std::{collections::BTreeMap, sync::Arc};
-use vis_crypto::{
-    IdentityId,
-    genesis::{Genesis, HumanId, Kind},
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
 };
+use vis_crypto::{IdentityId, genesis::HumanId};
 use vis_store::{Error, Result};
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
@@ -21,81 +21,110 @@ pub(in crate::store) enum Right {
 #[derive(Clone)]
 pub(in crate::store) struct Pin(Arc<()>);
 
-pub(in crate::store) struct Project {
-    gateway: IdentityId,
-    human: HumanId,
-    project: String,
+/// Owned by the single store worker, never supplied by a publication caller.
+/// Only trusted host decisions may replace rows. Restart starts empty.
+pub(in crate::store) struct Projects {
+    gateway: String,
+    rows: HashMap<(IdentityId, String), Project>,
+}
+
+impl Projects {
+    pub(in crate::store) fn new(gateway: &str) -> Self {
+        Self {
+            gateway: gateway.into(),
+            rows: HashMap::new(),
+        }
+    }
+
+    /// Remove first: a duplicate right or empty replacement revokes the old pin.
+    pub(in crate::store) fn replace(
+        &mut self,
+        human: HumanId,
+        project: &str,
+        rights: &[(Right, u64)],
+    ) -> Result<Pin> {
+        if !vis_codec::id::is_uuid(project) {
+            return Err(denied());
+        }
+        // Revoke across UUID spellings. Only canonical IDs may grant access:
+        // never translate a grant to another case-sensitive store key.
+        let key = (human.id(), project.to_ascii_lowercase());
+        self.rows.remove(&key);
+        if !rights.is_empty() && key.1 != project {
+            return Err(denied());
+        }
+        let mut next = BTreeMap::new();
+        for &(right, until) in rights {
+            if next.insert(right, until).is_some() {
+                return Err(denied());
+            }
+        }
+        let generation = Pin(Arc::new(()));
+        if !next.is_empty() {
+            self.rows.insert(
+                key,
+                Project {
+                    generation: generation.clone(),
+                    rights: next,
+                },
+            );
+        }
+        Ok(generation)
+    }
+
+    pub(in crate::store) fn resolve<'a>(
+        &'a self,
+        proof: &'a Interactive<'_>,
+        project: &str,
+    ) -> Result<Assignment<'a>> {
+        let target = proof.target();
+        if !proof.current()
+            || super::council::identity(target.gateway) != self.gateway
+            || !vis_codec::id::is_uuid(project)
+            || project.bytes().any(|b| b.is_ascii_uppercase())
+        {
+            return Err(denied());
+        }
+        let row = self
+            .rows
+            .get(&(target.human, project.to_owned()))
+            .ok_or_else(denied)?;
+        Ok(Assignment { proof, row })
+    }
+}
+
+struct Project {
     generation: Pin,
     rights: BTreeMap<Right, u64>,
+}
+
+/// The borrow prevents a grant replacement until commit or delivery.
+pub(in crate::store) struct Assignment<'a> {
+    proof: &'a Interactive<'a>,
+    row: &'a Project,
 }
 
 fn denied() -> Error {
     Error::Invalid("Project access denied")
 }
 
-impl Project {
-    pub(in crate::store) fn new(host: &Genesis, human: HumanId, project: &str) -> Result<Self> {
-        if host.kind() != Kind::Gateway || !vis_codec::id::is_uuid(project) {
-            return Err(denied());
-        }
-        Ok(Self {
-            gateway: host.id(),
-            human,
-            project: project.into(),
-            generation: Pin(Arc::new(())),
-            rights: BTreeMap::new(),
-        })
-    }
-
-    /// Empty or malformed replacement leaves no prior authority.
-    pub(in crate::store) fn replace(&mut self, rights: &[(Right, u64)]) -> Result<()> {
-        self.generation = Pin(Arc::new(()));
-        self.rights.clear();
-        for &(right, until) in rights {
-            if self.rights.insert(right, until).is_some() {
-                self.rights.clear();
-                return Err(denied());
-            }
-        }
-        Ok(())
-    }
-
-    pub(in crate::store) fn pin(&self) -> Pin {
-        self.generation.clone()
-    }
-
+impl Assignment<'_> {
     pub(in crate::store) fn current(&self, pin: &Pin) -> bool {
-        Arc::ptr_eq(&pin.0, &self.generation.0)
+        Arc::ptr_eq(&pin.0, &self.row.generation.0)
     }
 
-    /// The caller holds this borrow through the operation and checks the deadline
-    /// at delivery or commit. A project ID or a pin alone grants nothing.
-    pub(in crate::store) fn deadline(
-        &self,
-        proof: &Interactive<'_>,
-        project: &str,
-        pin: &Pin,
-        right: Right,
-    ) -> Result<u64> {
-        let target = proof.target();
+    pub(in crate::store) fn deadline(&self, pin: &Pin, right: Right) -> Result<u64> {
         let now = crate::server::wall_ms();
-        let until = self.rights.get(&right).copied().ok_or_else(denied)?;
-        if !proof.current()
-            || target.gateway != self.gateway
-            || target.human != self.human.id()
-            || self.project != project
-            || !self.current(pin)
-            || now == 0
-            || now >= until
-        {
+        let until = self.row.rights.get(&right).copied().ok_or_else(denied)?;
+        if !self.proof.current() || !self.current(pin) || now == 0 || now >= until {
             return Err(denied());
         }
         Ok(until)
     }
 
-    pub(in crate::store) fn publication(&self, proof: &Interactive<'_>, pin: &Pin) -> Result<u64> {
-        let read = self.deadline(proof, &self.project, pin, Right::Read)?;
-        let share = self.deadline(proof, &self.project, pin, Right::Share)?;
-        Ok(read.min(share))
+    pub(in crate::store) fn publication(&self, pin: &Pin) -> Result<u64> {
+        Ok(self
+            .deadline(pin, Right::Read)?
+            .min(self.deadline(pin, Right::Share)?))
     }
 }

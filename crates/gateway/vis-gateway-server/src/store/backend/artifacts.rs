@@ -70,6 +70,8 @@ pub(in crate::store) struct Request {
 }
 
 pub(in crate::store) struct Archive {
+    #[cfg(all(unix, feature = "identity-bootstrap"))]
+    projects: super::project::Projects,
     db: Artifacts,
     gateway: String,
     generation: Arc<()>,
@@ -90,6 +92,8 @@ fn live(expires_at: u64) -> bool {
 impl Archive {
     pub(in crate::store) fn open(private_dir: &Path, gateway: &str) -> Result<Self> {
         Ok(Self {
+            #[cfg(all(unix, feature = "identity-bootstrap"))]
+            projects: super::project::Projects::new(gateway),
             db: Artifacts::open(private_dir)?,
             gateway: gateway.into(),
             generation: Arc::new(()),

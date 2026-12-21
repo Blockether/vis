@@ -7,7 +7,6 @@ use crate::client_proof::{
     credentials::Approved,
 };
 use crate::store::backend::council::{Assigned, Locked, Ownership, Roster, identity, with_roster};
-use crate::store::backend::project::Project;
 pub(in crate::store) use policy::Policy;
 use vis_crypto::genesis::Genesis;
 use vis_store_sqlite::spaces::Spaces;
@@ -58,7 +57,7 @@ impl Attachments<'_> {
         recipient: (&str, Access<'_>),
         mut entry: vis_store::NewCouncilEntry,
         snapshot: &Snapshot,
-        project: &Project,
+        project_id: &str,
     ) -> Result<i64> {
         use vis_store::CouncilStore;
         separate_store(self.sessions, council)?;
@@ -70,12 +69,12 @@ impl Attachments<'_> {
         )?;
         let (mut recipient, receiver) = Self::admit(self.archive, &current, recipient)?;
         let descriptor = snapshot.descriptor();
+        let project = self.archive.projects.resolve(self.proof, project_id)?;
         self.archive.grants.extend(self.policy.pair(
             (&author, sender),
             (&recipient, receiver),
             descriptor,
-            project,
-            self.proof,
+            &project,
         )?);
         let deadline = self
             .archive
@@ -135,6 +134,16 @@ impl Drop for Reset<'_> {
 }
 
 impl Archive {
+    /// Only the host worker applies trusted decisions, outside request dispatch.
+    pub(in crate::store) fn replace_project(
+        &mut self,
+        human: vis_crypto::genesis::HumanId,
+        project: &str,
+        rights: &[(super::super::project::Right, u64)],
+    ) -> Result<super::super::project::Pin> {
+        self.projects.replace(human, project, rights)
+    }
+
     /// Authenticate first. Keep the client gate through roster checks and delivery.
     pub(in crate::store) fn dispatch<'p, 'a, T>(
         &mut self,
