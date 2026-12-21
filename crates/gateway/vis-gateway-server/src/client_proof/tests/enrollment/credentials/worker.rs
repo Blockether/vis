@@ -1,3 +1,4 @@
+mod peers;
 mod projects;
 use super::*;
 use crate::client_proof::{
@@ -311,6 +312,9 @@ fn exercise(resources: Option<PathBuf>) {
     if let Some(resources) = resources {
         probe(&dir, &policy.entry);
         let jail = Jail::load(&resources, &dir).unwrap();
+        // A malformed or foreign call must stop before policy lookup, not just
+        // return an error after starting a worker. The next lookup trips this latch.
+        policy.revoke_after.set(Some(0));
         for name in ["shell", "session.task_operation", "council", "extension"] {
             assert!(l.invoke(&call(name.into()), &left, &jail).is_err());
         }
@@ -334,6 +338,10 @@ fn exercise(resources: Option<PathBuf>) {
         ] {
             assert!(l.invoke(&bad, &left, &jail).is_err());
         }
+        assert!(l.invoke(&bc, &left, &jail).is_err());
+        assert!(r.invoke(&ac, &right, &jail).is_err());
+        assert!(child.invoke(&ac, &agent, &jail).is_err());
+        assert_eq!(policy.revoke_after.take(), Some(0));
         // Permit load, scratch, launch and input. Revoke before publish.
         // The next successful invocation must still see an empty checkpoint.
         policy.revoke_after.set(Some(4));
