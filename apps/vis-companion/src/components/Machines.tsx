@@ -317,7 +317,7 @@ export function MachineIdentity({ conn, onRename, onSelectAddress }: {
   const address = (
     <>
       <Text variant="label">Address<SaveIndicator status={bind.status} label="Address" /></Text>
-      <Text variant="meta" className="ml-auto truncate">{hostOf(conn.url)}</Text>
+      <Text variant="setting-value" className="ml-auto truncate">{hostOf(conn.url)}</Text>
       {conn.pinned && <Text variant="meta">(pinned)</Text>}
       {bindable && <DropdownChevronIcon className="size-3.5 text-dialog-hint" />}
     </>
@@ -329,7 +329,7 @@ export function MachineIdentity({ conn, onRename, onSelectAddress }: {
         <Button variant="plain" className={row} aria-label={`Rename ${name}`}
           disabled={rename.status === 'saving'} onClick={() => setDraft(typedLabel(conn) ?? '')}>
           <Text variant="label">Name<SaveIndicator status={rename.status} label="Name" /></Text>
-          <Text variant="meta" className="ml-auto truncate">{typedLabel(conn) || conn.name?.trim() || 'Automatic'}</Text>
+          <Text variant="setting-value" className="ml-auto truncate">{typedLabel(conn) || conn.name?.trim() || 'Automatic'}</Text>
           <PencilIcon className="size-3.5 text-dialog-hint" />
         </Button>
       ) : (

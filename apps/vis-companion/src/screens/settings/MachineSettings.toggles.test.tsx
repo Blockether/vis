@@ -88,6 +88,24 @@ it('shows skill tabs by installation and extension, not by name prefix', async (
   expect(screen.getByText('web-search')).toBeVisible();
 });
 
+it.each([
+  ['session_snapshot_limit', 'Session snapshot limit', ['256_mib', '512_mib', '1_gib'], ['256 MiB', '512 MiB', '1 GiB']],
+  ['session_order', 'Session order', ['created', 'name', 'recent'], ['Created', 'Name', 'Recent']],
+] as const)('shows readable %s choices but saves the original ID', async (id, label, choices, labels) => {
+  const setting: Toggle = { id, label, type: 'enum', choices: [...choices], value: choices[2] };
+  vi.mocked(GatewayClient.prototype.settings).mockResolvedValue({
+    revision: 'display', groups: [{ id: 'general', title: 'General', toggles: [backend, setting] }],
+  });
+  const save = vi.spyOn(GatewayClient.prototype, 'setSetting').mockResolvedValue({ ...setting, value: choices[0] });
+  await openSettings();
+  const picker = screen.getByRole('combobox', { name: label });
+  expect(picker).toHaveTextContent(labels[2]);
+  await userEvent.click(picker);
+  expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(labels);
+  await userEvent.click(screen.getByRole('option', { name: labels[0] }));
+  expect(save).toHaveBeenCalledWith(id, 'value', choices[0]);
+});
+
 it('reserves the same space for short and long enum values on phone and desktop', async () => {
   const trigger = await openSettings();
   expect(trigger).toHaveClass('w-28', 'sm:w-40');

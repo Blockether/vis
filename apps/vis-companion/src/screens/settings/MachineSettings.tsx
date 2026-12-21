@@ -64,6 +64,11 @@ import { ModelsField } from './ModelsField';
 import { scopeTitle, lockNote, settingTree, MODELS_TITLE, behaviorLabels, routingLabel, searchMachine, voiceLabel } from './machine-settings-model';
 
 /** Closed-choice setting: one shared picker, with saving disabling input. */
+const sessionChoiceLabels: Record<string, Record<string, string>> = {
+  session_snapshot_limit: { '256_mib': '256 MiB', '512_mib': '512 MiB', '1_gib': '1 GiB' },
+  session_order: { recent: 'Recent', created: 'Created', name: 'Name' },
+};
+
 export function EnumSetting({
   toggle,
   busy = false,
@@ -86,7 +91,7 @@ export function EnumSetting({
       onValueChange={onPick}
       options={(toggle.choices ?? []).map((choice) => ({
         value: choice,
-        label: toggle.choice_labels?.[choice] ?? choice,
+        label: toggle.choice_labels?.[choice] ?? sessionChoiceLabels[toggle.id]?.[choice] ?? choice,
       }))}
     />
   );

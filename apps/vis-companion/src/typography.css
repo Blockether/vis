@@ -150,11 +150,25 @@
 @utility type-session-copy { @apply text-body; }
 @utility type-session-detail { @apply text-ui; }
 .type-appearance,
-.settings-view :is(.type-navigation-detail, [data-slot="search-input"] input):not([data-transcript-preview] *),
-.settings-content [data-slot="select-trigger"]:not([data-transcript-preview] *) {
+.settings-view :is(.type-navigation-detail, [data-slot="search-input"] input):not([data-transcript-preview] *) {
   @apply text-title;
 }
-.settings-view > [data-slot="dialog-header"] .type-label { @apply text-message; }
+
+.type-setting-value,
+.settings-view [data-slot="item-choice-cell"][aria-pressed="false"] > [data-slot="text"]:is(.type-description, .type-description-compact),
+.settings-view :is([data-slot="select-trigger"], [data-slot="input"], [data-slot="commit-input"]):not([data-transcript-preview] *) {
+  @apply text-body emphasis-regular text-setting-value;
+}
+
+.settings-view [data-slot="item-choice-cell"][aria-pressed="true"] > [data-slot="text"]:is(.type-description, .type-description-compact) {
+  @apply text-body;
+}
+
+.settings-view [data-slot="select-trigger"] .type-appearance {
+  font-size: inherit;
+  line-height: inherit;
+}
+.settings-view > [data-slot="dialog-header"] [data-slot="text"].type-label { @apply text-message; }
 .settings-view .type-navigation-section { @apply text-ui; }
 @utility type-settings-detail { @apply text-ui; }
 @utility type-swipe-action { @apply text-[7px]; }
@@ -286,7 +300,7 @@
 pre, code, kbd, samp, .face-code { font-family: var(--font-mono); }
 code.bg-result-path:not(pre code) { font: inherit; }
 
-.settings-content [data-slot="text"]:not([data-transcript-preview] *):is(.type-label, .type-section, .type-page, .type-heading, .type-band) {
+.settings-view [data-slot="text"]:not([data-transcript-preview] *):is(.type-label, .type-label-compact, .type-section, .type-page, .type-heading, .type-band) {
   @apply text-title;
 }
 

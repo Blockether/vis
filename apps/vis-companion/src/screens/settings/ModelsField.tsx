@@ -93,7 +93,7 @@ export function ModelsField({
         <Text variant="label" className="min-w-0 flex-1 break-words">
           {toggle.label}<SettingTag />
         </Text>
-        <Text variant="meta">{summary}</Text>
+        <Text variant="setting-value">{summary}</Text>
         <ChevronIcon open={expanded} className="size-3.5 shrink-0 text-dialog-hint" />
       </Item>
       <CollapsibleContent id={body} open={expanded} className="settings-expanded">

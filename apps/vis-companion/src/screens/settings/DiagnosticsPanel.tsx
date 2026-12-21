@@ -16,10 +16,10 @@ function DiagnosticFact({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex min-h-(--layout-row) min-w-0 items-center gap-(--layout-gap) bg-panel px-(--layout-gutter)">
       <dt className="min-w-0 flex-1 break-words">
-        <Text variant="meta">{label}</Text>
+        <Text variant="label">{label}</Text>
       </dt>
       <dd className="max-w-[70%] break-words text-right text-white">
-        <Text variant="meta" ink="inherit">
+        <Text variant="setting-value">
           {value}
         </Text>
       </dd>

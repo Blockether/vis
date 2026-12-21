@@ -72,7 +72,7 @@ export function GenerationModelsPanel({ defaultOpen = false, client }: { default
                   {backend.reason && <span className="block">{backend.reason}</span>}
                 </>
               )} />
-              <Text variant="meta" className="ml-auto">{backend.available ? 'Ready' : 'Unavailable'}</Text>
+              <Text variant="setting-value" className="ml-auto">{backend.available ? 'Ready' : 'Unavailable'}</Text>
             </div>
           ))}
           {catalog?.models.length === 0 && (

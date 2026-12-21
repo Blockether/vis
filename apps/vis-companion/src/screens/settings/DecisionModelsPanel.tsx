@@ -149,7 +149,7 @@ export function DecisionModelsPanel({ defaultOpen = false, client, search }: {
                     {model.model_ref}
                   </Text>
                   {hasLicense && !isConfirming && <SettingInfo label={model.model_ref} hint={licence} />}
-                  <Text variant="meta" aria-live="polite" className="ml-auto pl-(--layout-sm) text-right">{status}</Text>
+                  <Text variant="setting-value" aria-live="polite" className="ml-auto pl-(--layout-sm) text-right">{status}</Text>
                   <div className="flex shrink-0 icon-row">
                     {model.residency !== 'ready' && !isConfirming && (
                       <Button variant="ghost" size="icon"

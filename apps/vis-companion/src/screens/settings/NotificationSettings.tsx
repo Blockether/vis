@@ -669,7 +669,7 @@ function NotifyConnectionSwitch({
     <span className="flex items-center gap-(--layout-gap)">
       {blockedHint && (
         <span className="flex items-center">
-          <Text variant="meta">Blocked</Text>
+          <Text variant="setting-value">Blocked</Text>
           <SettingInfo label="Notifications" hint={blockedHint} />
         </span>
       )}

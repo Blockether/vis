@@ -95,7 +95,7 @@ export function SettingsColumn({
       </Text>
       {meta && (
         <span className="ms-auto min-w-0 max-w-full break-words text-right">
-          <Text variant="meta">{meta}</Text>
+          <Text variant="setting-value">{meta}</Text>
         </span>
       )}
     </TitleContainer>
@@ -234,7 +234,7 @@ function panelTitle({ title, titleStatus, titleVariant, note, meta }: SettingsPa
       )}
       {meta && (
         <span className="ms-auto min-w-0 max-w-full break-words text-right">
-          <Text variant="meta">{meta}</Text>
+          <Text variant="setting-value">{meta}</Text>
         </span>
       )}
     </TitleContainer>

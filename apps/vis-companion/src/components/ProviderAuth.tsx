@@ -67,7 +67,7 @@ export function ProviderLimitMeters({
               <Text variant="meta" className="min-w-0 flex-1 truncate text-white">
                 {label}
               </Text>
-              <Text variant="meta" className="shrink-0 figures-table">
+              <Text variant="setting-value" className="shrink-0 figures-table">
                 {row.presentation?.value ?? legacyQuotaValue(row)}
                 {reset && ` · resets in ${reset}`}
               </Text>
@@ -128,7 +128,7 @@ export function ProviderSummary({
         )}
       </span>
       {mark && (
-        <Text variant="meta" className="shrink-0 figures-table">
+        <Text variant="setting-value" className="shrink-0 figures-table">
           {mark}
         </Text>
       )}
@@ -344,7 +344,7 @@ export function AddProviderButton({
     >
       <PlusIcon className="size-4 text-dialog-hint" />
       <Text variant="label">More providers</Text>
-      <Text variant="meta" className="ml-auto">{presets.length} available</Text>
+      <Text variant="setting-value" className="ml-auto">{presets.length} available</Text>
       <ChevronIcon open={isOpen} className="size-3.5 text-dialog-hint" />
     </Button>
   );
@@ -388,7 +388,7 @@ export function AddProviderPicker({ auth, onClose }: { auth: ProviderAuth; onClo
                 <Text variant="label" className="min-w-0 flex-1 [overflow-wrap:anywhere]" title={preset.label}>
                   {preset.label}
                 </Text>
-                <Text variant="meta" className="shrink-0">
+                <Text variant="setting-value" className="shrink-0">
                   {adding ? 'Adding…' : presetHint(preset)}
                 </Text>
               </span>

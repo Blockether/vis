@@ -55,7 +55,7 @@ export function SettingsChoiceDisclosure({
       >
         <span className="flex min-w-0 items-center gap-(--layout-gap) px-(--layout-gutter)">
           <Text variant="option" ink="inherit" className="min-w-0 truncate">{title}</Text>
-          <Text variant="meta" className="ml-auto min-w-0 truncate" aria-live="polite">{sub}</Text>
+          <Text variant="setting-value" className="ml-auto min-w-0 truncate" aria-live="polite">{sub}</Text>
         </span>
         <span className={cn(SETTINGS_CHOICE_DISCLOSURE_CLASS, 'text-dialog-hint')}>
           <ChevronIcon open={isOpen} className="mx-(--layout-pixel) size-3.5 shrink-0" />
@@ -223,7 +223,7 @@ export function SettingsDisclosure({
         <Text variant="label" ink="inherit" className="block">
           {label}<SaveIndicator status={status} label={label} />
         </Text>
-        <Text variant="meta" className="block truncate">
+        <Text variant="setting-value" className="block truncate">
           {value}
         </Text>
       </span>

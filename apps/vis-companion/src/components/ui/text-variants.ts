@@ -19,6 +19,7 @@ export const textVariants = cva('face-app', {
       option: [readingText, 'emphasis-regular'],
       description: [readingText, 'emphasis-regular'],
       meta: [readingText, 'emphasis-regular'],
+      'setting-value': [readingText, 'type-setting-value'],
       'band-label': ['select-none truncate type-group', BAND_NAME],
       tally: 'emphasis-regular spacing-default type-tally figures-table',
     },

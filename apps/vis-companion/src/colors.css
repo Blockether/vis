@@ -32,6 +32,7 @@
   --color-field-edge: var(--field-edge);
   --color-hover: var(--hover);
   --color-muted: var(--dim);
+  --color-setting-value: color-mix(in srgb, var(--fg) 82%, var(--surface));
   --color-accent: var(--primary);
   --color-accent-foreground: var(--primary-fg);
   --color-accent-2: var(--accent);
