@@ -11,6 +11,81 @@ const RIGHTS: [Right; 5] = [
     Right::Share,
 ];
 
+fn proposal(mask: u8) -> Vec<(Right, u64)> {
+    RIGHTS
+        .iter()
+        .enumerate()
+        .filter(|(bit, _)| mask & (1 << bit) != 0)
+        .map(|(_, &right)| (right, u64::MAX))
+        .collect()
+}
+
+#[test]
+fn delegated_rights_match_the_mandate_in_both_directions() {
+    const MANAGE: u8 = 0b01000;
+    const SHARE: u8 = 0b10000;
+    with_people(|clients, people| {
+        let gateway = super::council::identity(clients.client(0).target.gateway);
+        for actor in 0..2 {
+            let manager = clients.client(actor);
+            let peer = 1 - actor;
+            let recipient = clients.client(peer);
+            let mut projects = Projects::new(&gateway);
+            for held in 0..32 {
+                let mandate = proposal(held);
+                projects.replace(people[actor], PROJECT, &mandate).unwrap();
+                // No delegated row survives a new mandate, even a renewal.
+                let absent = |projects: &Projects| {
+                    recipient
+                        .authority
+                        .interactive(
+                            recipient.credential,
+                            recipient.target,
+                            recipient.parties,
+                            |proof| projects.resolve(proof, PROJECT).is_err(),
+                        )
+                        .unwrap()
+                };
+                assert!(absent(&projects));
+                manager
+                    .authority
+                    .interactive(
+                        manager.credential,
+                        manager.target,
+                        manager.parties,
+                        |proof| {
+                            // A nonempty proposal needs both powers. Manage cannot pass on.
+                            for requested in 1..32 {
+                                let expected = held & (MANAGE | SHARE) == (MANAGE | SHARE)
+                                    && requested & MANAGE == 0
+                                    && requested & !held == 0;
+                                let decision = projects.manage(
+                                    proof,
+                                    people[peer],
+                                    PROJECT,
+                                    &proposal(requested),
+                                );
+                                assert_eq!(
+                                    decision.is_ok(),
+                                    expected,
+                                    "actor={actor} held={held:05b} requested={requested:05b}"
+                                );
+                            }
+                        },
+                    )
+                    .unwrap();
+                // Share alone is a valid proposal whenever both powers are held.
+                assert_eq!(
+                    !absent(&projects),
+                    held & (MANAGE | SHARE) == (MANAGE | SHARE)
+                );
+                projects.replace(people[actor], PROJECT, &mandate).unwrap();
+                assert!(absent(&projects), "renewal actor={actor} held={held:05b}");
+            }
+        }
+    });
+}
+
 #[test]
 fn replacing_one_assignment_preserves_the_other_clients_rights() {
     with_people(|clients, people| {
