@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Subagent } from '../lib/types';
 import { agentHop, arrowsTaken } from './agent-navigation';
-import { TeamView } from './team-view';
+import { TeamArrows, TeamView } from './team-view';
 import { AgentDock } from './AgentDock';
 
 const base: Subagent = { session_id: 'a1', parent_id: 'lead', leader_id: 'lead', team_id: 'turn-1',
@@ -20,13 +20,33 @@ describe('AgentDock', () => {
   const region = () => screen.getByRole('region', { name: 'Subagents of this turn' });
   const rows = () => within(region()).queryAllByRole('button').filter((button) => button.hasAttribute('data-agent-row'));
 
+  it('updates dependencies in place as a live agent finishes', () => {
+    const live = (first: Subagent) => (
+      <TeamView.Provider value="mix">
+        <AgentDock agents={[first, { ...asking, id: 'a2', after: ['a1'] }]}
+          sid="lead" runningTurnId="turn-1" onOpen={vi.fn()} />
+      </TeamView.Provider>
+    );
+    const first = { ...base, id: 'a1', title: 'Review' };
+    const view = render(live(first));
+    fireEvent.click(screen.getByRole('button', { name: /^Team/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Dependencies for A2' }));
+    const panel = screen.getByRole('dialog');
+    expect(panel).toHaveTextContent('running');
+    view.rerender(live({ ...first, status: 'completed' }));
+    expect(screen.getByRole('dialog')).toBe(panel);
+    expect(panel).toHaveTextContent('done');
+  });
+
   it('keeps the live map open and prior nodes in place as agents join', () => {
     const agents = [[], [], ['a1', 'a2'], [], ['a3', 'a4']].map((after, index) => ({
       ...base, after, id: 'a' + (index + 1), session_id: String(index), created_at: index,
     }));
     const live = (members: Subagent[]) => (
       <TeamView.Provider value="mix">
-        <AgentDock agents={members} sid="lead" runningTurnId="turn-1" onOpen={vi.fn()} />
+        <TeamArrows.Provider value="horizontal">
+          <AgentDock agents={members} sid="lead" runningTurnId="turn-1" onOpen={vi.fn()} />
+        </TeamArrows.Provider>
       </TeamView.Provider>
     );
     const view = render(live(agents.slice(0, 3)));

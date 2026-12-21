@@ -8,4 +8,4 @@ import { createContext } from 'react';
 export const TeamView = createContext<'mix' | 'codex' | 'claude' | 'original' | 'progress' | 'focus' | 'time'>('original');
 
 export type ArrowMode = 'requires' | 'flow' | 'fork' | 'horizontal' | 'vertical' | 'inline';
-export const TeamArrows = createContext<ArrowMode>('horizontal');
+export const TeamArrows = createContext<ArrowMode>('inline');

@@ -2,8 +2,8 @@ import { TimeLabel } from './ui/time-label';
 import { JustifiedProse } from './JustifiedProse';
 import { IconText } from './ui/icon-text';
 import { TeamArrows, TeamView } from './team-view';
-import { ArrowUpRight, Clock, Hourglass, LoaderCircle, Lock, Users } from 'lucide-react';
-import { type ComponentType, type CSSProperties, type ReactNode, useContext, useEffect, useRef, useId } from 'react';
+import { ArrowUpRight, Clock, Hourglass, LoaderCircle, Lock, Users, X } from 'lucide-react';
+import { type ComponentType, type CSSProperties, type ReactNode, useContext, useEffect, useRef, useId, useState } from 'react';
 import type { Subagent, TeamClock } from '../lib/types';
 import { councilMarkdown } from '../lib/council-markdown';
 import { useChunkDisclosure } from '../lib/chunk-hold';
@@ -12,6 +12,9 @@ import { axisLabel, axisMarks, formatDuration as formatAgentTime } from '../lib/
 import { InlineMarkdown, Markdown } from './ChatContent';
 import { ChevronIcon, CircleCheckIcon, CircleSlashIcon, CircleXIcon, MARK_NUDGE, TimelineIcon } from './icons';
 import { Button } from '@/components/ui/button';
+import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
+import { MENU_WIDTH } from '@/components/ui/menu-sizes';
+import { Popover, PopoverContent } from '@/components/ui/popover';
 import { Tooltip } from '@/components/ui/tooltip';
 import { CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import {
@@ -522,6 +525,55 @@ function TeamProse({ text, className }: { text: string; className: string }) {
   );
 }
 
+function AgentDependencies({ agent, label, rows }: { agent: Subagent; label: string; rows: TableProps['rows'] }) {
+  const [at, setAt] = useState<MenuPosition | null>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const ids = agent.after ?? [];
+  if (!ids.length) return null;
+  const name = `Dependencies for ${label}`;
+  const summary = ids.length > 1 && (ids.length > 2 || ids.join(' ').length > 7) ? `${ids[0]} +${ids.length - 1}` : ids.join(' ');
+  const details = ids.map(id => {
+    const row = rows.find(row => row.parent_id === agent.parent_id && row.id === id);
+    const status = row && agentStatus(row);
+    return (
+      <span key={id} className="flex items-baseline gap-(--layout-sm)">
+        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+          {id.toUpperCase()} {row && (row.title?.trim() || row.task)}
+        </span>
+        {status && <span className={status.ink}>{status.text}</span>}
+      </span>
+    );
+  });
+  const close = () => {
+    setAt(null);
+    trigger.current?.focus({ preventScroll: true });
+  };
+  return (
+    <Popover open={!!at} onOpenChange={close}>
+      <Tooltip content={at ? null : details} className="min-w-0">
+        <Button ref={trigger} variant="plain" nativeClick type="button" aria-label={name}
+          aria-expanded={!!at} aria-haspopup="dialog"
+          className="block w-full truncate text-left text-dialog-hint hover:text-accent-ink focus-visible:underline"
+          onClick={event => setAt(menuPosition(event.currentTarget.getBoundingClientRect(), MENU_WIDTH))}>
+          ← {summary.toUpperCase()}
+        </Button>
+      </Tooltip>
+      <PopoverContent size="menu" label={name} at={at} className="p-(--layout-md) type-navigation-copy text-white"
+        onKeyDown={event => {
+          if (event.key === 'Escape') { event.stopPropagation(); close(); }
+        }}>
+        <div className="flex items-center justify-between gap-(--layout-sm) pb-(--layout-sm)">
+          {name}
+          <Button autoFocus variant="ghost" size="icon" aria-label="Close dependencies" onClick={close}>
+            <X className="size-3.5" />
+          </Button>
+        </div>
+        <div className="min-h-0 space-y-(--layout-xs) overflow-y-auto overscroll-contain">{details}</div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 function AgentReply({ agent, label, onSelect, children }: {
   agent: Subagent;
   label: string;
@@ -537,12 +589,12 @@ function AgentReply({ agent, label, onSelect, children }: {
       <Button variant="agent-row" type="button" disabled={!preview} data-agent-row={agent.session_id}
         aria-expanded={preview ? open : undefined} aria-controls={preview ? body : undefined}
         data-disclosure-toggle={preview || undefined} onClick={() => toggle(value => !value)}
-        className="relative col-start-1 row-start-1 grid w-full min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-(--layout-gap) py-(--layout-compact) pl-(--layout-xl) enabled:hover:bg-transparent! disabled:opacity-100">
+        className="relative col-start-1 row-start-1 grid w-full min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-(--layout-gap) py-(--layout-compact) pl-(--layout-xl) enabled:hover:bg-transparent! disabled:opacity-100">
         {children}
         {preview && <ChevronIcon open={open} className="absolute left-0 size-3 text-dialog-hint group-hover:text-accent-ink" />}
       </Button>
       {hasStarted(agent) && (
-        <span className="col-start-2 row-start-1 inline-flex items-center gap-(--layout-sm) self-center">
+        <span className="col-start-4 row-start-1 inline-flex items-center gap-(--layout-sm) self-center">
           <span role="separator" aria-orientation="vertical" className="h-3.5 border-l border-field-edge" />
           <Button variant="ghost" size="icon" aria-label={action} title={action}
             className="text-dialog-hint" onClick={() => onSelect(agent.session_id)}>
@@ -561,9 +613,10 @@ function AgentReply({ agent, label, onSelect, children }: {
 
 function TeamTree({ rows, leader, now, onSelect, dock }: TableProps) {
   const mode = useContext(TeamArrows);
+  const inline = mode === 'inline' && rows.some(agent => agent.after?.length);
   const map = mode === 'horizontal' || mode === 'vertical';
   const lines = !map && mode !== 'inline';
-  const tracks = dependencyTracks(rows, mode === 'fork');
+  const tracks = mode === 'inline' ? [] : dependencyTracks(rows, mode === 'fork');
   const graph = map && tracks.length > 0 && <DependencyMap rows={rows} tracks={tracks} vertical={mode === 'vertical'} />;
   const gutter = 26 + Math.max(0, ...tracks.map(track => track.lane)) * 10;
   const bars = agentBars(rows, now, leader);
@@ -584,41 +637,31 @@ function TeamTree({ rows, leader, now, onSelect, dock }: TableProps) {
           const running = status.text === 'running';
           const update = running && (agent.note || agent.activity) ? agentUpdate(agent, rows) : undefined;
           return (
-            <li key={agent.session_id} className="relative grid grid-cols-[minmax(0,1fr)_auto] gap-x-(--layout-sm)" style={{ paddingLeft: lines ? gutter : 0 }}>
+            <li key={agent.session_id} className={`relative grid gap-x-(--layout-sm) ${inline ? 'grid-cols-[minmax(0,1fr)_9ch_auto_1.5rem]' : 'grid-cols-[minmax(0,1fr)_0_auto_1.5rem]'}`} style={{ paddingLeft: lines ? gutter : 0 }}>
               {lines && <span className="absolute inset-y-0 left-0" style={{ width: gutter }}>
                 <DependencyLines tracks={tracks} index={index} rows={rows} />
               </span>}
               <AgentReply agent={agent} label={agentKey(agent, index)} onSelect={onSelect}>
                 <span title={status.text} className={`${status.ink} figures-table`}>{agentKey(agent, index)}</span>
                 <span className={`truncate group-enabled:group-hover:underline text-white ${running ? 'emphasis-strong' : ''}`}>{agentLabel(agent, rows)}</span>
-                <span className="flex items-center gap-(--layout-xs) whitespace-nowrap figures-table">
-                  <span className="sr-only">{status.text}</span>
-                  <span aria-hidden="true" className="relative h-1.5 w-[clamp(3rem,16vw,12rem)] bg-edge">
-                    {bars.get(agent.session_id)?.map(part => (
-                      <LanePart key={`${part.start}-${part.isWaiting}`} bar={part} ink={BAR_INK[part.status ?? status.text]} />
-                    ))}
-                  </span>
-                  <TimeLabel style={{ width: `${timeWidth}ch` }} className={`text-right ${running ? status.ink : 'text-dialog-hint'}`}>{times[index]}</TimeLabel>
-                </span>
-                {mode === 'inline' && !!agent.after?.length && (
-                  <span aria-hidden="true" className="col-start-2 col-end-4 text-left type-trace-caption text-dialog-hint">
-                    {agent.after.map(id => '→ ' + id.toUpperCase()).join('   ')}
-                  </span>
-                )}
-                {!!agent.after?.length && (
-                  <span className="sr-only">
-                    Depends on: {agent.after.map(id => {
-                      const parent = rows.find(row => row.parent_id === agent.parent_id && row.id === id);
-                      return parent ? agentLabel(parent, rows) : id;
-                    }).join(', ')}
-                  </span>
-                )}
+                <span className="sr-only">{status.text}</span>
                 {update && (
-                  <span className="col-start-2 col-end-4 min-w-0 line-clamp-1 whitespace-normal text-left type-trace-detail text-dialog-hint [overflow-wrap:anywhere]">
+                  <span className="col-start-2 min-w-0 line-clamp-1 whitespace-normal text-left type-trace-detail text-dialog-hint [overflow-wrap:anywhere]">
                     <RowNote>{update}</RowNote>
                   </span>
                 )}
               </AgentReply>
+              {inline && <span className="col-start-2 row-start-1 grid min-w-0 items-center">
+                <AgentDependencies agent={agent} label={agentKey(agent, index)} rows={rows} />
+              </span>}
+              <span className="col-start-3 row-start-1 flex items-center gap-(--layout-xs) whitespace-nowrap figures-table">
+                <span aria-hidden="true" className="relative h-1.5 w-[clamp(3rem,16vw,12rem)] bg-edge">
+                  {bars.get(agent.session_id)?.map(part => (
+                    <LanePart key={`${part.start}-${part.isWaiting}`} bar={part} ink={BAR_INK[part.status ?? status.text]} />
+                  ))}
+                </span>
+                <TimeLabel style={{ width: `${timeWidth}ch` }} className={`text-right ${running ? status.ink : 'text-dialog-hint'}`}>{times[index]}</TimeLabel>
+              </span>
             </li>
           );
         })}
