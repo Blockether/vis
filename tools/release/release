@@ -160,7 +160,7 @@ def check_glibc(root):
 
 def pack(root, output, epoch):
     if output.suffix == ".zip":
-        timestamp = dt.datetime.fromtimestamp(epoch, dt.timezone.utc).timetuple()[:6]
+        timestamp = dt.datetime.fromtimestamp(epoch, dt.UTC).timetuple()[:6]
         with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
             for path in bundle_files(root):
                 info = zipfile.ZipInfo(path.relative_to(root).as_posix(), timestamp)
@@ -232,11 +232,11 @@ def release(args):
         raise ValueError("Build a release from a clean checkout.")
     epoch = int(run("git", "show", "-s", "--format=%ct", "HEAD", capture_output=True))
     commit = run("git", "rev-parse", "HEAD", capture_output=True).strip()
-    instant = dt.datetime.fromtimestamp(epoch, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    instant = dt.datetime.fromtimestamp(epoch, dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     target_dir = Path(os.getenv("CARGO_TARGET_DIR", "target"))
     env = dict(os.environ, VIS_VERSION=version, VIS_BUILD_ID=commit,
                CARGO_TARGET_DIR=str((ROOT / target_dir).resolve()))
-    std = run(BASH, "tools/build", "--release-std", target, env=env, capture_output=True).strip()
+    run(BASH, "tools/build", "--release-std", target, env=env, capture_output=True)
     windows = target.endswith("-msvc")
     extension = ".zip" if windows else ".tar.gz"
     stamp = "beta" if "-" in version else "release"
@@ -340,7 +340,7 @@ def workspace_revision(source):
 
 
 def workspace_runtimes():
-    for script in sorted(ROOT.glob("crates/gateway/*/build-package")):
+    for script in sorted(ROOT.glob("crates/gateway/*-runtime/build-package")):
         yield script.parent
 
 
@@ -530,7 +530,7 @@ def bundle_runtimes(target, work):
     store = work / "runtimes"
     store.mkdir()
     installed, unavailable = [], []
-    for name, url, revision in runtime_pins():
+    for _, url, revision in runtime_pins():
         pin = {"repository": url, "revision": revision}
         if revision in UNAVAILABLE_RUNTIMES.get(tag, ()):
             unavailable.append(dict(pin, reason=f"No {tag} package at the runtime pin."))

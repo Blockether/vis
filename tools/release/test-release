@@ -61,8 +61,11 @@ class ReleaseTest(unittest.TestCase):
             package.mkdir(parents=True)
             (package / "vis-runtime.json").write_text(json.dumps(descriptor))
             pins.append({"id": name, "version": "1"})
-        release = dict(TARGET_TAGS={"host": "linux-x64"}, stage_jail=lambda *_: None,
-                       bundle_runtimes=lambda *_: (pins, []))
+        release = {
+            "TARGET_TAGS": {"host": "linux-x64"},
+            "stage_jail": lambda *_: None,
+            "bundle_runtimes": lambda *_: (pins, []),
+        }
         check = runpy.run_path("tools/session-home.py", init_globals={"release": release})["check"]
         with patch.object(subprocess, "check_output", return_value="host: host"), \
                 patch.object(subprocess, "run") as run:
@@ -75,7 +78,10 @@ class ReleaseTest(unittest.TestCase):
 
     def test_workspace_runtime_builds_without_fetch_and_tracks_inputs(self):
         root = self.work.resolve()
-        source = root / "crates/gateway/example"
+        mobile = root / "crates/gateway/vis-inference-ffi"
+        mobile.mkdir(parents=True)
+        (mobile / "build-package").touch()
+        source = root / "crates/gateway/example-runtime"
         source.mkdir(parents=True)
         script = source / "build-package"
         script.write_text("build")
@@ -98,7 +104,7 @@ class ReleaseTest(unittest.TestCase):
             work = root / name
             work.mkdir()
             (runtime, url, revision), = pins(lock)
-            self.assertEqual(runtime, "example")
+            self.assertEqual(runtime, "example-runtime")
             prepare(work, url, revision, "linux-x64")
 
         with patch.dict(prepare.__globals__, {"ROOT": root}), patch.object(subprocess, "run", build), \
@@ -122,7 +128,7 @@ class ReleaseTest(unittest.TestCase):
 
     def test_windows_dev_refresh_reuses_workspace_build(self):
         root = self.work.resolve()
-        source = root / "crates/gateway/example"
+        source = root / "crates/gateway/example-runtime"
         source.mkdir(parents=True)
         (source / "build-package").touch()
         (source / "build-package.py").write_text("# native builder")
@@ -324,7 +330,7 @@ class ReleaseTest(unittest.TestCase):
         definitions = "Version definition section\nName: GLIBC_2.40\n"
         for version in ("2.35", "2.39", "2.40", "ABI_DT_RELR"):
             with self.subTest(version=version), patch.dict(check.__globals__, {
-                "run": lambda *_, **_options: definitions + f"Version needs section\nName: GLIBC_{version}\n",
+                "run": lambda *_, version=version, **_options: definitions + f"Version needs section\nName: GLIBC_{version}\n",
             }):
                 if version in ("2.35", "2.39"):
                     check(self.work)
@@ -374,7 +380,7 @@ class ReleaseTest(unittest.TestCase):
                 missing = RELEASE["UNAVAILABLE_RUNTIMES"][tag]
                 built = []
 
-                def prepare(work, _url, revision, platform):
+                def prepare(work, _url, revision, platform, *, tag=tag, built=built):
                     self.assertEqual(platform, tag)
                     built.append(revision)
                     package = work / "package"
@@ -545,6 +551,8 @@ class ReleaseTest(unittest.TestCase):
                 manifest = json.load(packed.extractfile("manifest.json"))
                 native = packed.extractfile("vis-agent-native").read()
         self.assertEqual(manifest["edition"], "vis")
+        self.assertIn("THIRD_PARTY_NOTICES.txt", members)
+        self.assertIn("THIRD_PARTY_NOTICES.txt", {entry["file"] for entry in manifest["files"]})
         self.assertFalse(any(name.startswith("inference/") for name in members))
         self.assertEqual(native, (output / target / f"vis-agent-{target}{exe}").read_bytes())
         sums = (output / target / "SHA256SUMS").read_text()
