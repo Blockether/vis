@@ -48,25 +48,29 @@ function paint(rows: ActivityRow[]) {
   fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
 }
 
-it('shows one test run as a Tests (JS) group with its counts, no framed card', () => {
+it('shows one test run once without a disclosure for counts alone', () => {
+  paint([{ ...run('js', 'js.run_tests', 12, 0, 1), duration_ms: 125 }]);
+  const row = screen.getByText('Tests').closest('[data-activity-row]')!;
+  expect(row).toHaveTextContent('12 passed');
+  expect(row).toHaveTextContent('125ms');
+  expect(row.querySelector('button')).toBeNull();
+  expect(document.querySelectorAll('[data-language-logo]')).toHaveLength(1);
+  expect(document.querySelectorAll('[data-activity-tally]')).toHaveLength(1);
+});
+
+it('opens failure details directly from a single test row', () => {
   const js = run('js', 'js.run_tests', 23, 31, 1);
   js.presentation!.content!.push({ type: 'text', text: 'Failure details' });
   paint([js]);
-  const group = screen.getByRole('button', { name: /^Tests \(JS\)/ });
-  expect(group).toHaveTextContent('23 passed · 31 failed');
+  const head = screen.getByRole('button', { name: /^Tests/ });
+  expect(head).toHaveTextContent('23 passed · 31 failed');
   expect(document.querySelector('[data-activity-rich]')).toBeNull();
-  expect(document.querySelector('[data-tally-track]')).toBeNull();
-  fireEvent.click(group);
-  const row = document.querySelector<HTMLElement>('[data-activity-row="0:js"]')!;
-  expect(row).not.toHaveAttribute('data-activity-rich');
-  expect(row.querySelector('[data-activity-tally]')).toHaveTextContent('23 passed · 31 failed');
-  const head = screen.getByRole('button', { name: /JavaScript/ });
-  expect(head.querySelector('[data-tally-track]')).toBeNull();
   fireEvent.click(head);
-  expect(row.querySelector('[data-tally-track]')).toBeNull();
-  expect(row.textContent).not.toContain('54 / 54');
-  expect(row).toHaveTextContent('Failure details');
-  expect(row.textContent!.split('31 failed')).toHaveLength(2);
+  expect(screen.getByText('Failure details')).toBeVisible();
+  expect(document.querySelector('[data-tally-track]')).toBeNull();
+  expect(document.body).not.toHaveTextContent('54 / 54');
+  expect(document.body.textContent!.split('31 failed')).toHaveLength(2);
+  expect(document.querySelectorAll('[data-language-logo]')).toHaveLength(1);
 });
 
 it('joins runs of several languages into one Tests group', () => {
@@ -191,7 +195,6 @@ it('keeps the test target visible beside its logo and the language accessible', 
   const row = run('rust', 'rs.run_tests', 5, 0, 1);
   row.presentation!.headline = 'Rust · vis-core';
   paint([row]);
-  fireEvent.click(screen.getByRole('button', { name: /^Tests/ }));
   expect(screen.getByText('Rust')).toHaveClass('sr-only');
   expect(screen.getByText('vis-core')).toBeVisible();
 });

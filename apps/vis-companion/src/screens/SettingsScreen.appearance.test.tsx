@@ -81,8 +81,9 @@ it('updates the inline transcript and keeps the selected font when collapsed', a
   expect(feed.querySelector('[data-turn-id] pre')).toBeInTheDocument();
   openStepDigests(feed);
   const activity = await screen.findByRole('tab', { name: 'Activity' });
-  const tests = screen.getByRole('button', { name: /^Tests \(JS\)/ });
+  const tests = screen.getByText('Tests').closest('[data-activity-row]')!;
   expect(tests).toHaveTextContent('12 passed');
+  expect(tests.querySelector('button')).toBeNull();
   const settingsCss = readFileSync('src/screens/settings/settings.css', 'utf8');
   const style = document.createElement('style');
   style.textContent = '[role="tab"] { padding-inline: 0; border-bottom: 1px solid; } ' +

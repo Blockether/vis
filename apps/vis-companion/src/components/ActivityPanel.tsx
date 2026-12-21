@@ -1057,6 +1057,7 @@ function stepDetails(row: ActivityRow, depth: number, groupLabel?: string) {
   return {
     nested, running, cancelled, presentation, headline, error,
     firstTally, content, sections, testRun, rich,
+    singleTest: !nested && groupLabel === undefined && isTestRun(row),
     tone, caption, captionIsOutcome, aside, terminal,
     groupedShell, lead, linkedSummary, commandError, delta, duration,
     children, hasChildren, Headline, diffs, patch, outcome,
@@ -1177,6 +1178,7 @@ function StepLabel({ row, step, labelGivesWay }: StepProps & { labelGivesWay: bo
   const marked = row.presenter !== 'shell' && (rich || cancelled || testRun);
   return marked || languageKind(row) ? (
     <span className="flex min-w-0 max-w-full items-center gap-(--layout-gap)">
+      {step.singleTest && <span className="emphasis-heading">Tests</span>}
       {languageKind(row) && <LanguageLogo language={row.operation.split('.')[0]} />}
       {name}
       <span className="sr-only">, {stepWord(row, tone)}</span>
@@ -1911,6 +1913,9 @@ export function ActivityPanel({
 }
 
 function groupHeading(group: OperationGroup, parent?: OperationGroup) {
+  if (group.language === 'tests' && group.rows.length === 1) {
+    return { singleton: true, groupLabel: undefined, lone: undefined };
+  }
   const operation = parent ?? group;
   const groupLabel = operation.rows.length > 1 || operation.language ? operation.label : undefined;
   const singleton = group.rows.length === 1 && !group.language;
