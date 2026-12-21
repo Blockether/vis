@@ -37,6 +37,15 @@ pub(crate) mod guest_files;
 mod image_replay;
 pub(crate) use image_replay::ImageReplay;
 mod maintenance;
+#[cfg(all(unix, feature = "identity-bootstrap"))]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "host administration is private until authenticated routing is active"
+    )
+)]
+pub(crate) mod project_admin;
 pub(crate) mod restart;
 mod secrets;
 mod snapshots;
@@ -112,6 +121,8 @@ fn finish_fork(w: &Worker, id: &str, through: &str, root: &str) -> db::Result<St
 }
 
 struct Worker {
+    #[cfg(all(unix, feature = "identity-bootstrap"))]
+    hosted: Option<project_admin::Hosted>,
     contexts: context::Contexts,
     fold_views: context::cache::Cache<(u64, u64), vis_engine::fold::FoldSnapshot>,
     identities: BTreeMap<String, context::Identity>,
@@ -224,6 +235,8 @@ impl NativeStore {
                     }
                 };
                 let mut worker = Worker {
+                    #[cfg(all(unix, feature = "identity-bootstrap"))]
+                    hosted: None,
                     contexts: Default::default(),
                     fold_views: Default::default(),
                     identities: BTreeMap::new(),

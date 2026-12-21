@@ -109,6 +109,49 @@ impl Host {
     }
 }
 
+#[tokio::test]
+async fn project_admin_reopens_only_an_existing_host() {
+    use crate::store::{backend::Backend, project_admin::ProjectAdmin};
+    let host = Host::new("projects");
+    host.grant(true, true);
+    let bind = || {
+        with_host(
+            &host.root,
+            &host.home,
+            |_| Ok(&host.vault),
+            project_identity,
+        )
+    };
+    assert!(bind().is_err());
+    assert!(!host.root.join("installation.pins").exists());
+    host.provision();
+    let open = || ProjectAdmin::fixture(Backend::SqliteMemory, host.home.clone(), bind().unwrap());
+    assert!(open().await.is_err());
+    let private = host.home.join("council");
+    symlink(&host.owner, &private).unwrap();
+    assert!(open().await.is_err());
+    fs::remove_file(&private).unwrap();
+    fs::DirBuilder::new().mode(0o700).create(&private).unwrap();
+    fs::set_permissions(&private, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(open().await.is_err());
+    assert!(!private.join("council-artifacts.sqlite").exists());
+    fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).unwrap();
+    // The test installation is not the build's configured host. Runtime
+    // arguments alone must not select it, even with valid pins and mode.
+    assert!(
+        ProjectAdmin::open(Backend::SqliteMemory, host.home.clone())
+            .await
+            .is_err()
+    );
+    assert!(!private.join("council-artifacts.sqlite").exists());
+    let (store, admin, worker) = open().await.unwrap();
+    assert!(private.join("council-artifacts.sqlite").is_file());
+    drop((store, admin));
+    worker.join().unwrap();
+    fs::remove_file(host.root.join("installation.pins")).unwrap();
+    assert!(bind().is_err());
+}
+
 #[test]
 fn explicit_provisioning_creates_one_distinct_pair() {
     for upgrade in [false, true] {

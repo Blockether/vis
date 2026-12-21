@@ -259,6 +259,86 @@ fn managers_can_only_replace_their_own_bounded_grants() {
     });
 }
 
+#[tokio::test]
+async fn host_admin_controls_the_live_worker_and_restart_starts_empty() {
+    use crate::client_proof::tests::enrollment::credentials::council::with_clients;
+    use crate::store::{NativeStore, backend::Backend, project_admin::ProjectAdmin};
+    use Right::*;
+    let (_, dir) = crate::host::runtime::scratch::create("vis-ext-").unwrap();
+    let host = identity(Kind::Gateway, 1);
+    let manager = identity(Kind::Human, 3).human_id().unwrap();
+    let reader = identity(Kind::Human, 7).human_id().unwrap();
+    let id = "12345678-1234-1234-1234-123456789abc";
+    let rights = vec![(Read, u64::MAX), (Share, u64::MAX)];
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(dir.join("council"))
+        .unwrap();
+    let open = || ProjectAdmin::fixture(Backend::SqliteMemory, dir.clone(), host.id());
+    let (store, mut admin, worker) = open().await.unwrap();
+    assert!(open().await.is_err());
+    let grant = |store: NativeStore, offer| async move {
+        store
+            .call(move |w| {
+                let archive = w.project_archive()?;
+                let mut granted = false;
+                with_clients(|clients| {
+                    if archive
+                        .accept_project(clients.client(0), id, &offer)
+                        .is_ok()
+                    {
+                        granted = archive
+                            .manage_project(clients.client(0), reader, id, &[(Read, u64::MAX)])
+                            .is_ok();
+                    }
+                });
+                Ok(granted)
+            })
+            .await
+            .unwrap()
+    };
+    let active = |store: NativeStore| async move {
+        store
+            .call(move |w| {
+                let archive = w.project_archive()?;
+                let mut found = false;
+                with_clients(|clients| {
+                    let c = clients.client(1);
+                    found = c
+                        .authority
+                        .interactive(c.credential, c.target, c.parties, |proof| {
+                            archive.projects.resolve(proof, id).is_ok()
+                        })
+                        .unwrap();
+                });
+                Ok(found)
+            })
+            .await
+    };
+    let offer = admin
+        .appoint(manager, id, u64::MAX, rights.clone())
+        .await
+        .unwrap();
+    assert!(!active(store.clone()).await.unwrap());
+    assert!(grant(store.clone(), offer.clone()).await);
+    assert!(active(store.clone()).await.unwrap());
+    admin.withdraw(manager, id).await.unwrap();
+    assert!(!active(store.clone()).await.unwrap());
+    assert!(!grant(store.clone(), offer).await);
+    let pending = admin.appoint(manager, id, u64::MAX, rights).await.unwrap();
+    drop(admin);
+    assert!(active(store.clone()).await.is_err());
+    drop(store);
+    worker.join().unwrap();
+    let (store, admin, worker) = open().await.unwrap();
+    assert!(!grant(store.clone(), pending).await);
+    assert!(!active(store.clone()).await.unwrap());
+    drop((store, admin));
+    worker.join().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn host_requires_current_person_and_session_in_the_same_space() {
     crate::client_proof::tests::enrollment::credentials::council::with_clients(|clients| {

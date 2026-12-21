@@ -9,7 +9,7 @@ use vis_crypto::{IdentityId, genesis::HumanId};
 use vis_store::{Error, Result};
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
-pub(in crate::store) enum Right {
+pub(crate) enum Right {
     Read,
     Write,
     Execute,
@@ -19,7 +19,7 @@ pub(in crate::store) enum Right {
 
 /// A review pins this assignment generation, never a reusable authorization.
 #[derive(Clone)]
-pub(in crate::store) struct Pin(Arc<()>);
+pub(crate) struct Pin(Arc<()>);
 
 /// Owned by the single store worker, never supplied by a publication caller.
 /// Only trusted host decisions may replace rows. Restart starts empty.

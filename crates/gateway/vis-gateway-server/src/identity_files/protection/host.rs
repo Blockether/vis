@@ -115,6 +115,23 @@ pub(crate) fn start(
     launch(root, home, mode, store, Platform::private_group)
 }
 
+/// Reopen only an existing installation. No runtime override or first-use
+/// permission can turn a normal store into an administration endpoint.
+pub(crate) fn project_gateway(home: &Path) -> Result<vis_crypto::IdentityId, StoreError> {
+    let root = option_env!("VIS_BUILD_IDENTITY_ROOT").ok_or(Conflict)?;
+    with_host(
+        Path::new(root),
+        home,
+        Platform::private_group,
+        project_identity,
+    )
+}
+
+fn project_identity(mut host: Startup<'_>) -> Result<vis_crypto::IdentityId, StoreError> {
+    host.allow_first_use = false;
+    Ok(host.open(host.home, KeyStore::Auto)?.gateway)
+}
+
 fn launch<V: Vault>(
     root: &Path,
     home: &Path,

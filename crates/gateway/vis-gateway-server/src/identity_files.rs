@@ -127,7 +127,7 @@ fn safe_acl(file: &File, ancestor: bool) -> bool {
     safe
 }
 
-fn private(file: &File, directory: bool) -> Result<(), StoreError> {
+pub(crate) fn private(file: &File, directory: bool) -> Result<(), StoreError> {
     let m = file.metadata().map_err(|_| Unreadable)?;
     let mode = if directory { 0o700 } else { 0o600 };
     // SAFETY: geteuid has no preconditions.
