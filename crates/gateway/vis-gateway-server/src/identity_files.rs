@@ -9,6 +9,8 @@ pub mod protection;
 #[cfg(all(feature = "identity-bootstrap", target_os = "macos"))]
 pub(crate) mod worker_state;
 mod wrapping;
+#[cfg(all(test, feature = "identity-bootstrap"))]
+mod write_failures;
 use StoreError::{Corrupt, Unreadable};
 use std::{
     ffi::{CStr, CString},
@@ -214,6 +216,8 @@ impl LocalFiles {
             }
         };
         if result == 0 {
+            #[cfg(all(test, feature = "identity-bootstrap"))]
+            write_failures::check(write_failures::Point::Sync)?;
             return self.dir.sync_all().map_err(|_| Unreadable);
         }
         if io::Error::last_os_error().kind() == io::ErrorKind::AlreadyExists {
@@ -268,6 +272,8 @@ impl LocalFiles {
             .map_err(|_| Unreadable)?;
         let result = (|| {
             private(&file, false)?;
+            #[cfg(all(test, feature = "identity-bootstrap"))]
+            write_failures::check(write_failures::Point::Write)?;
             for part in parts {
                 file.write_all(part).map_err(|_| Unreadable)?;
             }

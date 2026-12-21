@@ -1,0 +1,186 @@
+//! Exercise both clean write failures and ambiguous publication errors.
+use super::{
+    Custodian::{Gateway, Human},
+    LocalFiles, StoreError, WrappingKey,
+    bootstrap::{Activation, ActivationHost, Installation, Migration, Slot, Startup, StoragePlan},
+    protection::{Policy, Protection, Secrets},
+};
+use crate::{IdentityMode, KeyStore};
+use std::{cell::Cell, collections::BTreeMap, fs, os::unix::fs::DirBuilderExt, path::Path};
+use vis_store::{NavigationStore, NewProject};
+use vis_store_sqlite::SqliteStore;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Point {
+    Write,
+    Sync,
+}
+
+thread_local! {
+    static FAIL: Cell<Option<(Point, usize)>> = const { Cell::new(None) };
+}
+
+pub(super) fn check(point: Point) -> Result<(), StoreError> {
+    if let Some((at, remaining)) = FAIL.get()
+        && point == at
+    {
+        FAIL.set(remaining.checked_sub(1).map(|n| (at, n)));
+        if remaining == 0 {
+            return Err(StoreError::Unreadable);
+        }
+    }
+    Ok(())
+}
+
+struct Host<'a>(Migration<'a>);
+impl ActivationHost for Host<'_> {
+    fn authorize(&mut self, plan: &StoragePlan<'_>) -> Result<(), StoreError> {
+        assert_eq!(plan.home, self.0.home);
+        assert_eq!(plan.store, KeyStore::External);
+        Ok(())
+    }
+    fn stage(&mut self, pair: Installation) -> Result<[u8; 32], StoreError> {
+        self.0.stage(pair)
+    }
+    fn verify(&self, activation: &Activation) -> Result<(), StoreError> {
+        self.0.verify(activation)
+    }
+}
+
+fn records(home: &Path, owner: &Path) -> BTreeMap<String, Vec<u8>> {
+    let mut files = BTreeMap::new();
+    for (slot, dir) in [("gateway", home), ("owner", owner)] {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_str().unwrap();
+            if slot == "gateway" && name == "vis.mdb" {
+                continue;
+            }
+            let key = if name.starts_with("ownership-") {
+                "manifest"
+            } else {
+                name
+            };
+            assert!(
+                files
+                    .insert(format!("{slot}/{key}"), fs::read(&path).unwrap())
+                    .is_none()
+            );
+        }
+    }
+    files
+}
+
+const ORDER: [&str; 7] = [
+    "gateway/installation.intent",
+    "owner/installation.intent",
+    "gateway/identity.sealed",
+    "owner/identity.sealed",
+    "gateway/activation.pending",
+    "gateway/manifest",
+    "gateway/installation.pins",
+];
+
+#[test]
+fn activation_write_failures_preserve_authority() {
+    for point in [Point::Write, Point::Sync] {
+        for index in 0..ORDER.len() {
+            exercise(point, index);
+        }
+    }
+}
+
+fn exercise(point: Point, index: usize) {
+    let (_, root) = crate::host::runtime::scratch::create("vis-write-").unwrap();
+    let [home, owner] = ["home", "owner"].map(|name| {
+        let path = root.canonicalize().unwrap().join(name);
+        fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+        path
+    });
+    let db = home.join("vis.mdb");
+    let store = SqliteStore::open(&db).unwrap();
+    store
+        .project_create(&NewProject {
+            name: "Private".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    drop(store);
+    let history = || {
+        let wal = db.join("store.db-wal");
+        let log = if wal.try_exists().unwrap() {
+            fs::read(wal).unwrap()
+        } else {
+            Vec::new()
+        };
+        [fs::read(db.join("store.db")).unwrap(), log].map(|bytes| vis_codec::etag::sha256(&bytes))
+    };
+    let original = history();
+    let policy = Policy {
+        ml_dsa65: Protection::Software,
+        ed25519: Protection::Software,
+    };
+    let keys = [1, 2].map(|n| WrappingKey::import(vec![n; 32]).unwrap());
+    let startup = Startup {
+        home: &home,
+        allow_first_use: true,
+        gateway: Slot {
+            files: &LocalFiles::open(&home, Gateway).unwrap(),
+            secrets: &Secrets::headless(Gateway, [1; 32], policy, &keys[0]).unwrap(),
+        },
+        local: Some(Slot {
+            files: &LocalFiles::open(&owner, Human).unwrap(),
+            secrets: &Secrets::headless(Human, [2; 32], policy, &keys[1]).unwrap(),
+        }),
+    };
+    let mut host = Host(Migration {
+        home: &home,
+        owner_slot: &owner,
+        approved: &[],
+    });
+    let activate = |host: &mut Host<'_>| startup.activate(&home, KeyStore::External, host);
+    FAIL.set(Some((point, index)));
+    assert_eq!(
+        activate(&mut host),
+        Err(StoreError::Unreadable),
+        "{point:?} at {}",
+        ORDER[index]
+    );
+    assert_eq!(FAIL.get(), None);
+    let saved = records(&home, &owner);
+    let published = index + usize::from(point == Point::Sync);
+    assert_eq!(saved.len(), published);
+    for name in &ORDER[..published] {
+        assert!(saved.contains_key(*name), "missing {name}");
+    }
+    let reopened = startup.activated(&home, &host);
+    assert_eq!(reopened.is_ok(), published == ORDER.len());
+    if published > 0 {
+        assert!(
+            startup
+                .start(&home, IdentityMode::Disabled, KeyStore::Auto)
+                .is_err()
+        );
+    }
+    assert_eq!(history(), original);
+    if !saved.is_empty() && !saved.contains_key("gateway/activation.pending") {
+        // Partial slots without a receipt must not be adopted or replaced.
+        assert!(activate(&mut host).is_err());
+        assert_eq!(records(&home, &owner), saved);
+    } else {
+        let committed = activate(&mut host).unwrap();
+        if let Ok(prior) = reopened {
+            assert_eq!(committed, prior);
+        }
+        assert_eq!(startup.activated(&home, &host), Ok(committed));
+        let complete = records(&home, &owner);
+        assert_eq!(complete.len(), ORDER.len());
+        for (name, data) in saved {
+            assert_eq!(complete[&name], data);
+        }
+        assert_eq!(activate(&mut host), Ok(committed));
+        assert_eq!(records(&home, &owner), complete);
+    }
+    assert_eq!(history(), original);
+    fs::remove_dir_all(root).unwrap();
+}
