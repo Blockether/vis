@@ -2177,6 +2177,11 @@ fn start_with_auth(
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
+    let port = wait_ready(&mut daemon, root, require_token);
+    (daemon, port)
+}
+
+fn wait_ready(daemon: &mut Child, root: &std::path::Path, require_token: bool) -> u16 {
     let stdout = daemon.stdout.take().unwrap();
     let (send, receive) = mpsc::channel();
     thread::spawn(move || {
@@ -2208,7 +2213,7 @@ fn start_with_auth(
     for _ in 0..200 {
         let wire = exchange(port, probe.as_bytes());
         if wire.starts_with("HTTP/1.1 200 ") {
-            return (daemon, port);
+            return port;
         }
         thread::sleep(Duration::from_millis(20));
     }

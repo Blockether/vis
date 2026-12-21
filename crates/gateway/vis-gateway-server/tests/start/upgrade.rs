@@ -16,6 +16,8 @@ use vis_gateway_server::{
 
 #[path = "upgrade/clients.rs"]
 mod clients;
+#[path = "upgrade/concurrent.rs"]
+mod concurrent;
 #[path = "upgrade/settings.rs"]
 mod settings;
 
@@ -319,22 +321,21 @@ fn rehearse(prior: Option<&Path>) {
     settings::unchanged(&project);
     settings::alias(&project, super::cli(&root));
     // These slots cannot be opened as files. Local navigation must still work.
-    let unavailable = [
-        "identity.sealed",
-        "installation.pins",
-        "activation.pending",
-        "council-spaces.sqlite",
-    ]
-    .map(|name| home.join(name));
+    let unavailable = concurrent::slots(&home);
     for path in &unavailable {
         fs::create_dir(path).unwrap();
     }
     // Reopen before rollback or any activation trial. No interactive input.
     for first in [true, false] {
-        let mut command = super::cli(&root);
-        command.stdin(std::process::Stdio::null());
-        let (daemon, port) = super::start_command(command, &root, &project);
-        test.daemon = Some(daemon);
+        let port = if first {
+            concurrent::start(&mut test)
+        } else {
+            let mut command = super::cli(&root);
+            command.stdin(std::process::Stdio::null());
+            let (daemon, port) = super::start_command(command, &root, &project);
+            test.daemon = Some(daemon);
+            port
+        };
         if first {
             settings::save_awake(port);
         } else {
