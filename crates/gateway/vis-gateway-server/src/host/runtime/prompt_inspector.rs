@@ -179,7 +179,7 @@ impl Installed {
             .as_ref()
             .map_or_else(Vec::new, |c| c.workers.guidance_roots.clone());
         let (base, mut rendered, standing) = self.prompt_parts(&facts, &projects).await?;
-        if let Some(catalog) = catalog {
+        if let Some(catalog) = &catalog {
             rendered.extensions = catalog
                 .prompts
                 .borrow()
@@ -224,6 +224,11 @@ impl Installed {
                     runtime.add_catalog(live);
                 }
                 let mut input = rendered.clone();
+                if let Some(catalog) = &catalog {
+                    catalog
+                        .workers
+                        .add_project_guide(&runtime.tool_name, &mut input.extensions);
+                }
                 base.guides.add(&mut input, &runtime, &standing, subagent);
                 apply_standing(&mut input, &standing, &runtime);
                 (runtime, input)

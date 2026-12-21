@@ -1,14 +1,14 @@
 # vis-lang-python
 
-Use `lang` with `language="python"` for Ruff formatting and checks, pytest,
-coverage and a managed REPL per project. Run `lang.check(language="python")` after edits.
+Use `py` for Ruff formatting and checks, pytest,
+coverage and a managed REPL per project. Run `py.check()` after edits.
 
-Use `lang.run_tests(language="python", paths="test_one.py", keyword="adds")`
+Use `py.run_tests(paths="test_one.py", keyword="adds")`
 to select tests by file and name. Omit both filters for pytest discovery.
 Check `is_passed` for the verdict.
 
 After editing a loaded module, call
-`lang.repl_refresh(language="python", modules="sample")`. Pass a list in
+`py.repl_refresh(modules="sample")`. Pass a list in
 dependency order to reload several modules. REPL globals survive a refresh.
 Existing imports and instances can still refer to old code.
 

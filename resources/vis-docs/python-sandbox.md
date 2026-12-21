@@ -22,39 +22,40 @@ line.
 ### File edits and formatting
 
 Writes take effect immediately, even if the block later fails. Vis leaves Python and Clojure
-files as written. Call `lang.check` with the project language to check them. Use `lang.format`
+files as written. Call `py.check()` to check Python files. Use `py.format`
 to change layout.
 
 ### Project language tools
 
-`lang` runs project checks, tests, formatters and REPLs.
+Use the project language prefix for checks, tests, formatters and REPLs.
 
 ```python
-print(await doc("lang.run_tests"))
-result = await lang.run_tests(language="python", paths="tests/test_parser.py", keyword="adds")
+print(await py.repl_status())
+result = await py.run_tests(paths="tests/test_parser.py", keyword="adds")
 print(result.is_passed)
 ```
 
-Name every argument, including `language`. Choose `"python"`, `"javascript"` (also TypeScript),
-`"rust"` or `"clojure"`. Use `await doc("lang.check")`, `await doc("lang.format")` or
-`await doc("lang.run_tests")` for the options each language accepts.
+Use named arguments. Pick `py` for Python, `js` for JavaScript and TypeScript,
+`rs` for Rust or `clj` for Clojure. See `await doc("py.run_tests")` for pytest options.
+In Babashka, use `@(py/repl_status {:cwd "."})` for one call or
+`(gather (py/repl_status) (rs/repl_status))` for two independent calls.
 [Tool filters](configuration.md#choose-single-tools) use the extension names.
 
 Use `paths` to select tests and `keyword` to filter their names. For Rust, choose a
 target root such as `src/lib.rs` or `tests/parser.rs` from the `test_paths` in
-`await lang.workspace(language="rust")`. Give paths relative to `cwd`, all from one
+`await rs.workspace()`. Give paths relative to `cwd`, all from one
 package. A keyword alone still lets Cargo build the package's default test targets.
 `is_passed` reports the test verdict. Vis does not track file changes during the run.
 
-At a Python project root, the first `await lang.repl_eval(language="python", code="import parser")`
+At a Python project root, the first `await py.repl_eval(code="import parser")`
 starts the REPL without installing packages. After stopping it, call
-`await lang.repl_start(language="python")` to start it again.
-After editing a loaded Python module, call `await lang.repl_refresh(language="python", modules="parser")`.
-For Clojure, pass `language="clojure"` and `namespaces=["app.parser"]`.
+`await py.repl_start()` to start it again.
+After editing a loaded Python module, call `await py.repl_refresh(modules="parser")`.
+For Clojure, call `await clj.repl_refresh(namespaces=["app.parser"])`.
 List dependencies first. The REPL keeps its state, so existing bindings may still
 refer to old code.
 
-For Rust, `await lang.repl_refresh(language="rust", restart=True)` discards the live
+For Rust, `await rs.repl_refresh(restart=True)` discards the live
 bindings. Each Rust REPL builds its own dependencies. Project checks and tests share
 the project's Cargo target directory.
 

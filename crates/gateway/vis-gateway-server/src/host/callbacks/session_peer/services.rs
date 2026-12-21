@@ -19,13 +19,10 @@ impl Services {
         let Invoke {
             id,
             tool: requested,
-            mut args,
+            args,
             ..
         } = call;
         let tool = scope.catalog.admit(&requested, &args)?;
-        if tool != requested {
-            args.remove("language");
-        }
         if !reply.live() || cancel.flag.is_cancelled() {
             return Err(stale());
         }

@@ -189,7 +189,7 @@ session.update(tools=["-py.repl_start", "-py.repl_stop"])
 ```
 
 This filter disables Python REPL start and stop. Use [extension names in filters](configuration.md#choose-single-tools)
-and [`lang` in session code](python-sandbox.md#project-language-tools).
+and [the same prefixes in session code](python-sandbox.md#project-language-tools).
 
 Use `agent.session.update(tools=[...])` for an `Agent`. The new list replaces the old one immediately if idle, or at the next step if busy. It survives resume. Send `["*"]` to enable every tool.
 

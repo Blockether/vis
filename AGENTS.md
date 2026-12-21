@@ -15,7 +15,8 @@
 - Companion control -> `apps/vis-companion/src/components/ui/` (shadcn/ui style, one family per file).
 - Python runtime and SDK -> `crates/gateway/vis-python-runtime`. Runtimes run blocks, keep state, show
   values, bind tools and interrupt. The gateway owns supervision, tasks, shells, checkpoints and validation.
-- Put shared instructions and tool lists in the system prompt. Keep tool descriptions execution-specific.
+- Generate project tool signatures from declarations in each runtime’s system prompt.
+  Keep shared rules there and tool descriptions execution-specific.
 - One interface. Drop the old one at cutover. No version names or compatibility shims.
 - Manual: `resources/vis-docs/`; read `.agents/skills/vis-docs/SKILL.md` first.
 
@@ -37,12 +38,12 @@
 - Release or deploy only when asked (`docs/RELEASE.md`).
 
 ## Checks
-- Use `lang.check` and `lang.run_tests` with named arguments.
-  - Rust -> `language="rust"` and `package` set to each touched crate. To select a test target,
-    pass a root from `lang.workspace(language="rust")` (`test_paths`) as `paths`.
-    Run `lang.format(language="rust", paths=...)` on the changed `.rs` files.
-  - Companion -> `language="javascript", cwd="apps/vis-companion"`.
-  - Python runtime -> `language="python", cwd="crates/gateway/vis-python-runtime"`.
+- Use each language's `check` and `run_tests` with named arguments.
+  - Rust -> `rs.check` and `rs.run_tests` with `package` set to each touched crate.
+    To select a test target, pass a root from `rs.workspace()` (`test_paths`) as `paths`.
+    Run `rs.format(paths=...)` on the changed `.rs` files.
+  - Companion -> `js.check` and `js.run_tests` with `cwd="apps/vis-companion"`.
+  - Python runtime -> `py.check` and `py.run_tests` with `cwd="crates/gateway/vis-python-runtime"`.
 - Edit in `contract/schema/`, `contract/engine/` or another `vis-gen` input -> `cargo run --bin vis-gen`
   in `bash`; commit its outputs in the same commit.
 - Workspace checks and `.github/scripts/` -> CI. Each run on `main` ends and takes every commit pushed

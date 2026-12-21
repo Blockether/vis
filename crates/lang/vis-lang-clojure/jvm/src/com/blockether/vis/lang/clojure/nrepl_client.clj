@@ -132,7 +132,7 @@
             (or host "localhost")
             ":"
             port
-            " — is the REPL running? Check lang.repl_status(language=\"clojure\"), or start one with lang.repl_start(language=\"clojure\").")
+            " — is the REPL running? Check clj.repl_status(), or start one with clj.repl_start().")
           {:type :clj/nrepl-connect-failed
            :host (or host "localhost")
            :port port

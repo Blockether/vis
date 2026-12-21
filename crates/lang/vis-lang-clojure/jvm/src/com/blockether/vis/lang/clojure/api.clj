@@ -199,7 +199,7 @@
                                 " — or {\"build\": \"app\"} to attach to the shadow-cljs watch"
                                 " running under \"cwd\" (it publishes its own port)."
                                 " Optional \"host\", \"cwd\" — e.g."
-                                " lang.repl_connect(language=\"clojure\", port=7888) /" " lang.repl_connect(language=\"clojure\", build=\"app\")")
+                                " clj.repl_connect(port=7888) /" " clj.repl_connect(build=\"app\")")
                            {:type :clj/bad-args :got opts})))
          (let [r (repl-manager/connect!
                    sid
@@ -231,9 +231,9 @@
                        {:type :clj/bad-args
                         :got op
                         :examples
-                        ["lang.repl_start(language=\"clojure\")" "lang.repl_status(language=\"clojure\")"
-                         "lang.repl_start(language=\"clojure\", cwd=\"apps/example\", aliases=[\"dev\", \"test\"])"
-                         "lang.repl_stop(language=\"clojure\")"]}))))))
+                        ["clj.repl_start()" "clj.repl_status()"
+                         "clj.repl_start(cwd=\"apps/example\", aliases=[\"dev\", \"test\"])"
+                         "clj.repl_stop()"]}))))))
 
 (defn- coerce-eval-arg
   "Accept the call shapes a caller is most likely to send:
@@ -248,8 +248,8 @@
                               {:type :clj/bad-args
                                :got arg
                                :examples
-                               ["lang.repl_eval(language=\"clojure\", code=\"(+ 1 1)\")"
-                                "lang.repl_eval(language=\"clojure\", code=\"...\", ns=\"user\", timeout_ms=5000)"]}))))
+                               ["clj.repl_eval(code=\"(+ 1 1)\")"
+                                "clj.repl_eval(code=\"...\", ns=\"user\", timeout_ms=5000)"]}))))
 
 (defn- strip-blank-repl-fields
   "Prune result fields the model gains nothing from seeing: nil, blank strings,
@@ -366,13 +366,13 @@
                                                   ;; `/Users/you/vis`.
                                                   (repl-manager/home-relativize (str (:dir (ex-data
                                                                                              e))))
-                                                  " — start one: lang.repl_start(language=\"clojure\")")
+                                                  " — start one: clj.repl_start()")
                                     :hint "then retry the eval"}})
 
              :clj/unknown-repl-id
              (host/failure {:error {:message (str "no REPL under id '"
                                                   (:id (ex-data e))
-                                                  "' — check lang.repl_status(language=\"clojure\")")
+                                                  "' — check clj.repl_status()")
                                     :hint "pass a live id, or omit it to use the default REPL"}})
 
              (throw e))))))))
@@ -580,7 +580,7 @@
       (merge {"before" code "after" out}))))
 
 (defn clj-format-fn
-  "Format Clojure source for the `format` verb (`lang.format`). Accepts:
+  "Format Clojure source for the `format` verb (`clj.format`). Accepts:
      - a raw code string / {\"code\": ...}   -> the formatted \"text\" + changed? + char delta
      - {\"path\": \"src/foo.clj\"}              -> format that file IN PLACE
      - {\"paths\": [\"src\" \"test\" ...]}        -> format those paths IN PLACE; a
@@ -710,7 +710,7 @@
          (lint/merge-results))))
 
 (defn clj-lint-fn
-  "clj-kondo lint for the `lint` verb (`lang.check`). Accepts:
+  "clj-kondo lint for the `lint` verb (`clj.check`). Accepts:
      - a raw code string / {\"code\": ...}  -> lint it on stdin
      - {\"path\": \"src/foo.clj\"}           -> lint that file
      - {\"paths\": [\"src\", \"test\"]}        -> lint those paths

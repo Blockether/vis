@@ -126,7 +126,7 @@ impl TestArgs {
                 .filter(|(_, root, _)| *root == source);
             let Some((pkg, _, flag)) = found.next() else {
                 return Err(failed(format!(
-                    "{path} is not a test target root. See test_paths in lang.workspace(language='rust')."
+                    "{path} is not a test target root. See test_paths in rs.workspace()."
                 )));
             };
             let name = pkg["name"]

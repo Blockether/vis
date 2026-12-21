@@ -1,6 +1,6 @@
 (ns com.blockether.vis.lang.clojure.format
   "Config-driven Clojure source formatter behind the `format` verb
-   (`lang.format`).
+   (`clj.format`).
 
    TWO backends live here, and the choice is TRANSPARENT to callers — they
    just format; this namespace picks the formatter from the

@@ -1130,7 +1130,7 @@
    Rules (the ownership contract):
      - explicit `id` → that REPL (throws :clj/unknown-repl-id if no such live REPL);
      - `id` = `default` (any case) → sentinel, treated as no explicit id (below);
-     - 0 REPLs       → throw :clj/no-repl (start one with lang.repl_start(language=\"clojure\"));
+     - 0 REPLs       → throw :clj/no-repl (start one with clj.repl_start());
      - 1 REPL        → use it (the implicit default);
      - >1 REPLs      → use the DEFAULT: the REPL owning `default-dir` (the
                        workspace root) when present, else the first (dir-sorted).
@@ -1158,12 +1158,12 @@
         (do (touch! session-id (:dir r)) r)
         (throw (ex-info (str "no nREPL registered under id '"
                              id
-                             "' in this session — check lang.repl_status(language=\"clojure\")")
+                             "' in this session — check clj.repl_status()")
                         {:type :clj/unknown-repl-id :id id})))
       (let [repls (session-repls session-id)]
         (if (zero? (count repls))
           (throw (ex-info (str "no running nREPL in this session — start one with "
-                               "lang.repl_start(language=\"clojure\"), "
+                               "clj.repl_start(), "
                                "then retry the eval")
                           {:type :clj/no-repl :dir default-dir}))
           ;; 1+ REPLs: the implicit default is the one owning `default-dir`
@@ -1200,6 +1200,6 @@
          "message" (str "Is `"
                         (shadow-watch-command (:dir target) build)
                         "` still running? Reattach with"
-                        " lang.repl_connect(language=\"clojure\", build=\""
+                        " clj.repl_connect(build=\""
                         build
                         "\") once it is.")}))))

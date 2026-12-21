@@ -1,9 +1,9 @@
 # vis-lang-javascript
 
-Use `lang` with `language="javascript"` for JavaScript and TypeScript checks,
+Use `js` for JavaScript and TypeScript checks,
 formatting, tests and a persistent Node or Bun REPL.
 
-Use `lang.run_tests(language="javascript", paths="one.test.js", keyword="adds")`
+Use `js.run_tests(paths="one.test.js", keyword="adds")`
 to select tests by file and name. Omit both filters for the runner's default
 discovery. Check `is_passed` for the verdict.
 

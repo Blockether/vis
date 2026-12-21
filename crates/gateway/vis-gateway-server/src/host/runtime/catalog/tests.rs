@@ -110,73 +110,31 @@ fn language_calls_bind_once_and_validate_only_the_selected_runner() {
         binding("py.repl_eval", &["code"], &[], "Evaluate code."),
         binding("other.run_tests", &[], &[], "Unrelated extension."),
     ];
-    let catalog = Catalog::compile(rows, |id| match id.split_once('.')?.0 {
-        "rs" => Some("rust"),
-        "py" => Some("python"),
-        _ => None,
-    })
-    .unwrap();
+    let catalog = Catalog::new(rows).unwrap();
     let tools = catalog.tools();
     let list = tools.as_array().unwrap();
-    assert_eq!(list.len(), 4);
-    let eval = list
-        .iter()
-        .find(|row| row["id"] == "lang.repl_eval")
-        .unwrap();
-    assert!(
-        eval["doc"]
-            .as_str()
-            .unwrap()
-            .contains(r#"lang.repl_eval(language="python", code=...)"#)
-    );
-    let tests = list
-        .iter()
-        .find(|row| row["id"] == "lang.run_tests")
-        .unwrap();
-    assert_eq!(tests["path"], json!(["lang", "run_tests"]));
-    assert_eq!(tests["params"][0]["name"], "language");
-    assert_eq!(tests["params"][0]["required"], true);
-    assert_eq!(
-        tests["params"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|p| p["name"] == "keyword")
-            .count(),
-        1
-    );
+    assert_eq!(list.len(), 5);
+    let eval = list.iter().find(|row| row["id"] == "py.repl_eval").unwrap();
+    assert_eq!(eval["path"], json!(["py", "repl_eval"]));
+    assert_eq!(eval["params"][0]["name"], "code");
+    assert_eq!(eval["params"][0]["required"], true);
     let route = |id, args: Value| catalog.admit(id, args.as_object().unwrap());
     assert_eq!(
-        route(
-            "lang.run_tests",
-            json!({"language":"rust","package":"sample"})
-        )
-        .unwrap(),
+        route("rs.run_tests", json!({"package":"sample"})).unwrap(),
         "rs.run_tests"
     );
     assert_eq!(
-        route(
-            "lang.run_tests",
-            json!({"language":"python","coverage":true})
-        )
-        .unwrap(),
+        route("py.run_tests", json!({"coverage":true})).unwrap(),
         "py.run_tests"
     );
     assert_eq!(
         route("other.run_tests", json!({})).unwrap(),
         "other.run_tests"
     );
-    for invalid in [
-        json!({}),
-        json!({"language":"go"}),
-        json!({"language":"rust","coverage":true}),
-        json!({"language":"rust","affected":true}),
-    ] {
-        assert!(route("lang.run_tests", invalid).is_err());
-    }
-    assert!(route("rs.run_tests", json!({})).is_err());
-    assert!(route("lang.repl_eval", json!({"language":"python"})).is_err());
-    assert!(route("lang.workspace", json!({"language":"python"})).is_err());
+    assert!(route("rs.run_tests", json!({"coverage":true})).is_err());
+    assert!(route("py.run_tests", json!({"language":"python"})).is_err());
+    assert!(route("py.repl_eval", json!({})).is_err());
+    assert!(route("lang.run_tests", json!({"language":"rust"})).is_err());
     let frame = json!({"id":7,"op":"configure","revision":3,"context":vis_testkit::load_fixture("session-context"),"tools":tools});
     vis_testkit::validate_schema("runtime-session", "configure", &frame).unwrap();
 }

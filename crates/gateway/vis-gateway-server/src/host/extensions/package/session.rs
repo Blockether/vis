@@ -2054,26 +2054,46 @@ impl Extensions {
     pub(in crate::host) fn declarations(&self) -> impl Iterator<Item = ToolBinding> + '_ {
         self.tools.iter().map(|(name, export)| {
             let row = &export.declaration;
+            let mut contract = binding_contract(name, row, export.binding.is_some());
+            if self.project_language(name).is_some() {
+                project_parameters(&mut contract);
+            }
             ToolBinding {
                 tool: export.binding.clone().unwrap_or_else(|| name.clone()),
-                contract: binding_contract(name, row, export.binding.is_some()),
+                contract,
                 summary: row["doc"].as_str().unwrap_or_default().into(),
                 public_contract: public_contract(row),
             }
         })
     }
 
+    pub(in crate::host) fn add_project_guide(
+        &self,
+        runtime: &str,
+        prompts: &mut [vis_engine::prompt::Extension],
+    ) {
+        let Some(row) = prompts
+            .iter_mut()
+            .find(|p| p.name == "vis-lang" && p.builtin)
+        else {
+            return;
+        };
+        let tools = self.declarations().filter_map(|tool| {
+            let language = self.project_language(&tool.tool)?;
+            (self.export(&tool.tool)?.declaration["hidden"] != true).then_some((language, tool))
+        });
+        row.common
+            .get_or_insert_default()
+            .push_str(&project_guide(runtime, tools));
+    }
+
     pub(in crate::host) fn description(&self, text: &mut String) {
         use std::fmt::Write as _;
-        let mut methods = BTreeMap::<_, Vec<_>>::new();
         for tool in self.declarations().filter(|tool| {
             self.export(&tool.tool)
                 .is_none_or(|export| export.declaration["hidden"] != true)
         }) {
-            if let Some(language) = self.project_language(&tool.tool)
-                && let Some((_, method)) = tool.tool.split_once(['.', '/'])
-            {
-                methods.entry(method.to_owned()).or_default().push(language);
+            if self.project_language(&tool.tool).is_some() {
                 continue;
             }
             let _ = write!(text, "\n\nCall {} in a session block", tool.tool);
@@ -2089,9 +2109,6 @@ impl Extensions {
                 ". {}\nParameters: {}",
                 tool.summary, tool.contract["parameters"]
             );
-        }
-        for (method, languages) in methods {
-            let _ = write!(text, "\nlang.{method} (language={})", languages.join(" | "));
         }
     }
 
@@ -2337,7 +2354,88 @@ fn context_text(reply: Option<Value>, owner: Option<&str>) -> Option<String> {
     }
 }
 
-/// Keep dynamic per-worker context together with the one shared language guide.
+// Schema order can put a required argument after a default, as in py.repl_refresh.
+fn project_parameters(contract: &mut Object) {
+    if let Some(params) = contract.get_mut("parameters").and_then(Value::as_array_mut) {
+        for param in params {
+            param["kind"] = json!("keyword_only");
+        }
+    }
+}
+
+fn project_guide(
+    runtime: &str,
+    tools: impl Iterator<Item = (&'static str, ToolBinding)>,
+) -> String {
+    use std::fmt::Write as _;
+    let bb = runtime == "bb";
+    let mut languages = BTreeMap::new();
+    let mut signatures = BTreeMap::<_, BTreeSet<_>>::new();
+    for (language, tool) in tools {
+        let Some((alias, method)) = tool.tool.split_once(['.', '/']) else {
+            continue;
+        };
+        languages.insert(alias.to_owned(), language);
+        let params = items(&tool.contract["parameters"])
+            .filter_map(|p| {
+                let name = p["name"].as_str()?;
+                let marker = if p["required"] == true { "!" } else { "?" };
+                Some(if bb {
+                    format!(":{name} {marker}")
+                } else {
+                    format!("{name}={marker}")
+                })
+            })
+            .collect::<Vec<_>>()
+            .join(if bb { " " } else { ", " });
+        signatures
+            .entry((method.to_owned(), params))
+            .or_default()
+            .insert(alias.to_owned());
+    }
+    if languages.is_empty() {
+        return String::new();
+    }
+    let names = languages
+        .iter()
+        .map(|(key, value)| format!("{key}={value}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut text = format!(
+        "\nProject tools. Replace {{lang}} with a prefix ({names}). Replace ! with a required value, ? with an optional value or omit that argument."
+    );
+    if bb {
+        text.push_str("\nPass a keyword map. Calls start immediately. Dereference with @ or use (gather a b) for results in order.");
+    } else {
+        text.push_str("\nUse named arguments. Await each call or use await gather(a, b) for results in order.");
+    }
+    for ((method, params), aliases) in signatures {
+        if method == "repl_status" && aliases.contains("py") && params.contains("cwd") {
+            text.push_str(if bb {
+                "\nExample: @(py/repl_status {:cwd \".\"})"
+            } else {
+                "\nExample: print(await py.repl_status(cwd=\".\"))"
+            });
+        }
+        let prefixes = if aliases.len() == languages.len() && languages.len() > 1 {
+            vec!["{lang}".to_owned()]
+        } else {
+            aliases.into_iter().collect()
+        };
+        for prefix in prefixes {
+            if !bb {
+                let _ = write!(text, "\n{prefix}.{method}({params})");
+            } else if params.is_empty() {
+                let _ = write!(text, "\n({prefix}/{method})");
+            } else {
+                let _ = write!(text, "\n({prefix}/{method} {{{params}}})");
+            }
+        }
+    }
+    text
+}
+
+/// Keep dynamic per-worker context together with the shared language guide.
 fn project_prompts(
     rows: impl IntoIterator<Item = vis_engine::prompt::Extension>,
 ) -> Vec<vis_engine::prompt::Extension> {
@@ -2358,7 +2456,8 @@ fn project_prompts(
             }
         } else {
             row.name = "vis-lang".into();
-            row.alias = Some("lang".into());
+            row.alias = None;
+            row.builtin = true;
             project = Some(row);
         }
     }
@@ -2449,6 +2548,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn project_parameters_allow_required_fields_after_defaults() {
+        let row = json!({"parameters":[{"name":"cwd","required":false},{"name":"modules","required":true}]});
+        let mut contract = binding_contract("py.repl_refresh", &row, false);
+        project_parameters(&mut contract);
+        assert_eq!(contract["parameters"][0]["kind"], "keyword_only");
+        assert_eq!(contract["parameters"][1]["kind"], "keyword_only");
+        assert_eq!(contract["parameters"][1]["required"], true);
+    }
+
+    #[test]
+    fn project_signatures_follow_the_runtime_and_declared_parameters() {
+        use vis_guest::runtime::services::binding;
+        let guide = |runtime| {
+            project_guide(
+                runtime,
+                [
+                    ("python", binding("py.repl_status", &[], &["cwd"], "")),
+                    ("rust", binding("rs.repl_status", &[], &["cwd"], "")),
+                    ("python", binding("py.run_tests", &["path"], &["extra"], "")),
+                    ("rust", binding("rs.workspace", &[], &[], "")),
+                ]
+                .into_iter(),
+            )
+        };
+        let py = guide("py3");
+        assert!(py.contains("{lang}.repl_status(cwd=?)"));
+        assert!(py.contains("py.run_tests(path=!, extra=?)"));
+        assert!(py.contains("rs.workspace()"));
+        assert!(!py.contains("py/"));
+        let bb = guide("bb");
+        assert!(bb.contains("({lang}/repl_status {:cwd ?})"));
+        assert!(bb.contains("(py/run_tests {:path ! :extra ?})"));
+        assert!(bb.contains("(rs/workspace)"));
+        assert!(bb.contains("(gather a b)"));
+        assert!(!bb.contains("await"));
+    }
+
+    #[test]
     fn project_prompts_keep_one_guide_and_each_live_context() {
         let prompt = |name: &str, body: &str| {
             extension_prompt(&json!({"name":name, "prompt":body}), false).unwrap()
@@ -2463,7 +2600,7 @@ mod tests {
         ]);
         assert_eq!(prompts.len(), 2);
         assert_eq!(prompts[0].common.as_deref(), Some("Other guide"));
-        assert_eq!(prompts[1].alias.as_deref(), Some("lang"));
+        assert!(prompts[1].alias.is_none());
         assert_eq!(
             prompts[1].common,
             Some(format!("{shared}\n\nPython ready\n\nRust ready"))

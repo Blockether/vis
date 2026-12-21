@@ -615,7 +615,7 @@ async fn execute(
     }
     session.stuck = true;
     Ok(Reply::failed(format!(
-        "{said}, and the code did not stop. It can wait in a blocking call. The REPL is busy until the code ends. Call lang.repl_stop(language='rust') to end it, and lose its state."
+        "{said}, and the code did not stop. It can wait in a blocking call. The REPL is busy until the code ends. Call rs.repl_stop() to end it, and lose its state."
     )))
 }
 

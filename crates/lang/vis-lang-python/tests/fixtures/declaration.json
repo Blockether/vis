@@ -568,7 +568,7 @@
             "label": "Evaluate in Python REPL",
             "presenter": "repl"
           },
-          "doc": "Evaluate code in the live interpreter, keeping globals between calls.\n\nThe value of a trailing expression comes back as its repr. The result also carries anything the code printed. The first eval in a recognized Python project starts the REPL without installing dependencies. Elsewhere or after a stop, call lang.repl_start(language='python') first.",
+          "doc": "Evaluate code in the live interpreter, keeping globals between calls.\n\nThe value of a trailing expression comes back as its repr. The result also carries anything the code printed. The first eval in a recognized Python project starts the REPL without installing dependencies. Elsewhere or after a stop, call py.repl_start() first.",
           "id": "repl_eval",
           "parameters": [
             {
@@ -957,7 +957,7 @@
             "label": "Run Python tests",
             "presenter": "tests"
           },
-          "doc": "Run pytest under the project's interpreter or system Python 3.12 or newer.\n\nCounts and failures come from the JUnit report pytest writes. With coverage, pytest runs under the project's coverage.py with branches. The result's coverage gives each file's covered lines and branches, and its gaps: the lines and branches that never ran. Read the original JSON with lang.read_coverage(language='python', report=result['coverage']['report']). Empty discovery and nonzero exit do not pass.",
+          "doc": "Run pytest under the project's interpreter or system Python 3.12 or newer.\n\nCounts and failures come from the JUnit report pytest writes. With coverage, pytest runs under the project's coverage.py with branches. The result's coverage gives each file's covered lines and branches, and its gaps: the lines and branches that never ran. Read the original JSON with py.read_coverage(report=result['coverage']['report']). Empty discovery and nonzero exit do not pass.",
           "id": "run_tests",
           "parameters": [
             {
@@ -1135,7 +1135,7 @@
       }
     ]
   },
-  "prompt": "Use lang for project tools. Pass language=\"rust\", \"python\", \"javascript\" or \"clojure\" to each method. Use await doc(\"lang.run_tests\") for arguments by language. Use lang.check, lang.run_tests and lang.format for verification. Select tests with paths and keyword. For Rust use package and target roots from lang.workspace(language=\"rust\"). Use lang.repl_eval for project code. Bindings persist until lang.repl_stop or restart.",
+  "prompt": "REPL bindings persist per project and language until stop or restart. Select tests with paths and keyword. For Rust use package and test_paths from workspace. Results: check returns is_clean and diagnostics, run_tests returns is_passed and failures, format returns changed or source, repl_eval returns value and output, repl_status returns state.",
   "settings": [
     {
       "default": false,

@@ -1094,12 +1094,12 @@
                               {:type :clj/bad-args
                                :got arg
                                :examples
-                               ["lang.run_tests(language=\"clojure\", paths=[\"test/com/example/thing_test.clj\"])"
-                                "lang.run_tests(language=\"clojure\", paths=[\"src/com/example/thing.clj\"])"
-                                "lang.run_tests(language=\"clojure\", paths=[\"test/com/example/thing_test.clj::adds-test\"])"
-                                "lang.run_tests(language=\"clojure\", paths=[\"::adds-test\"])"
-                                "lang.run_tests(language=\"clojure\", namespaces=[\"com.example.thing-test\"])"
-                                "lang.run_tests(language=\"clojure\", paths=[\"test\"], exclude=[\"slow\"])"]}))))
+                               ["clj.run_tests(paths=[\"test/com/example/thing_test.clj\"])"
+                                "clj.run_tests(paths=[\"src/com/example/thing.clj\"])"
+                                "clj.run_tests(paths=[\"test/com/example/thing_test.clj::adds-test\"])"
+                                "clj.run_tests(paths=[\"::adds-test\"])"
+                                "clj.run_tests(namespaces=[\"com.example.thing-test\"])"
+                                "clj.run_tests(paths=[\"test\"], exclude=[\"slow\"])"]}))))
 
 (defn- namespace-name?
   "True when a `paths` entry is spelled as a namespace (`a.core-test`): a dotted
@@ -1307,7 +1307,7 @@
                  "nREPL at localhost:" port
                  " went down mid-run (" (.getMessage e)
                  ") — the server is no longer reachable. Stop it, "
-                 "then start a fresh one (lang.repl_stop(language=\"clojure\"), then lang.repl_start(language=\"clojure\")), and retry.")
+                 "then start a fresh one (clj.repl_stop(), then clj.repl_start()), and retry.")
                "repl_unusable" true}
               (throw e))))))))
 
@@ -2298,7 +2298,7 @@
         (update result
                 "error"
                 (fn [e]
-                  (str e " Stop it (lang.repl_stop(language=\"clojure\")) — the next run then uses a clean JVM.")))
+                  (str e " Stop it (clj.repl_stop()) — the next run then uses a clean JVM.")))
         :else result))
 
 (defn- has-build-file?
@@ -2373,7 +2373,7 @@
           (case (str (get result "mode"))
             "repl"
             (str "the run REUSED this session's nREPL, which carries only the aliases"
-                 " `repl_start` booted it with — lang.repl_stop(language=\"clojure\") first for a clean"
+                 " `repl_start` booted it with — clj.repl_stop() first for a clean"
                  " JVM, or restart that REPL with these aliases")
 
             "this run did not invoke the deps.edn CLI")

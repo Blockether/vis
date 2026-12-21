@@ -695,6 +695,9 @@ impl Installed {
         if let Some(catalog) = &scope.catalog {
             catalog.prompts.replace(Some(input.extensions.clone()));
         }
+        scope
+            .extensions
+            .add_project_guide(&prompt.tool_name, &mut input.extensions);
         base.guides.add(&mut input, &prompt, &standing, false);
         prompt_inspector::apply_standing(&mut input, &standing, &prompt);
         if lazy.live_turn {
@@ -2674,10 +2677,6 @@ fn state_reads(state: &Path) -> Vec<PathBuf> {
 fn bound_roots(bindings: &super::callbacks::Bindings) -> std::collections::BTreeSet<String> {
     let rows = bindings::with_session_services(bindings.declarations(), true);
     let services = bindings::session_services(true);
-    // Reserve both the public namespace and the worker names used for dispatch.
-    let lang = rows
-        .iter()
-        .any(|row| bindings.project_language(&row.tool).is_some());
     rows.iter()
         .chain(&services)
         .flat_map(|row| {
@@ -2693,7 +2692,6 @@ fn bound_roots(bindings: &super::callbacks::Bindings) -> std::collections::BTree
             [root, member, domain]
         })
         .filter(|name| !name.is_empty())
-        .chain(lang.then(|| "lang".to_owned()))
         .collect()
 }
 

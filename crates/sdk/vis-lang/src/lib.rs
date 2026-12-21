@@ -27,4 +27,4 @@ pub use results::*;
 pub use run::{DEFAULT_TIMEOUT, Run, RunError, ToolRun, run};
 
 /// Shared guidance for the built-in project tools.
-pub const PROMPT: &str = "Use lang for project tools. Pass language=\"rust\", \"python\", \"javascript\" or \"clojure\" to each method. Use await doc(\"lang.run_tests\") for arguments by language. Use lang.check, lang.run_tests and lang.format for verification. Select tests with paths and keyword. For Rust use package and target roots from lang.workspace(language=\"rust\"). Use lang.repl_eval for project code. Bindings persist until lang.repl_stop or restart.";
+pub const PROMPT: &str = "REPL bindings persist per project and language until stop or restart. Select tests with paths and keyword. For Rust use package and test_paths from workspace. Results: check returns is_clean and diagnostics, run_tests returns is_passed and failures, format returns changed or source, repl_eval returns value and output, repl_status returns state.";

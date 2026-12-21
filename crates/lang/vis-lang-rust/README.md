@@ -1,17 +1,17 @@
 # vis-lang-rust
 
-Rust tools under `lang` with `language="rust"`. Each REPL uses a separate compiler driver. Cargo and rustfmt run in the project.
+Rust tools under `rs`. Each REPL uses a separate compiler driver. Cargo and rustfmt run in the project.
 
 The gateway runs this worker in the native package jail. No extension install is needed.
 
 ## Test scope
 
-For a single target, use one of the `test_paths` from `lang.workspace(language="rust")`. The list
+For a single target, use one of the `test_paths` from `rs.workspace()`. The list
 is relative to the workspace root. Pass paths relative to `cwd` when setting it.
 
 ```python
-await lang.run_tests(language="rust", cwd="crates/gateway/vis-gateway-server", paths="src/lib.rs", keyword="session")
-await lang.run_tests(language="rust", cwd="crates/gateway/vis-gateway-server", paths="tests/start.rs")
+await rs.run_tests(cwd="crates/gateway/vis-gateway-server", paths="src/lib.rs", keyword="session")
+await rs.run_tests(cwd="crates/gateway/vis-gateway-server", paths="tests/start.rs")
 ```
 
 A path must name a test target root. All roots in one call must belong to one
@@ -24,4 +24,4 @@ target directory. Cargo controls access to the build files across sessions.
 The driver builds REPL dependencies in its own scratch directory. A second
 session can compile the same dependency again. Reuse a live session to keep
 bindings and loaded crates. To discard them and load edited code, call
-`await lang.repl_refresh(language="rust", restart=True)`.
+`await rs.repl_refresh(restart=True)`.

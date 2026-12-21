@@ -346,14 +346,6 @@ impl Bindings {
         }
     }
 
-    /// Only installed built-ins participate. A client can shadow the same binding.
-    pub(super) fn project_language(&self, id: &str) -> Option<&'static str> {
-        if self.tools.iter().any(|row| same_binding(&row.tool, id)) {
-            return None;
-        }
-        self.installed.as_ref()?.project_language(id)
-    }
-
     /// The exact tool IDs bound in the session and admitted on its return path.
     fn extension_tools(&self) -> impl Iterator<Item = ToolBinding> + '_ {
         self.tools.iter().cloned().chain(

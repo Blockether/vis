@@ -168,9 +168,9 @@ vis-agent -p "List the available tools" --tools 'py.repl_*'                 # on
 ```
 
 `--tools` uses extension tool names. For example, `py.check` controls access to
-`await lang.check(language="python")` in the [sandbox](python-sandbox.md#project-language-tools).
+`await py.check()` in the [sandbox](python-sandbox.md#project-language-tools).
 Use `py` for Python, `js` for JavaScript and TypeScript, `rs` for Rust and `clj` for Clojure
-in filters. Use `lang` for calls and help, such as `await doc("lang.check")`.
+in filters, calls and help, such as `await doc("py.check")`.
 
 `*` matches any part of a name.
 Give either names to keep or `-names` to skip. A keep list affects only named extensions.
@@ -772,10 +772,10 @@ interpreter they use system `python3` (3.12 or later).
 install dependencies in the project `.venv` instead. For example, run `uv sync` in a uv project.
 Run `python` from your environment or use `uv run`.
 
-To let `await lang.repl_start(language="python")` install project dependencies with uv
+To let `await py.repl_start()` install project dependencies with uv
 or Poetry, turn on **Sync Python project dependencies** (`sync_dependencies`) in global
 settings. It defaults to off. With sync off or a live REPL,
-`await lang.repl_start(language="python", upgrade=True)` fails.
+`await py.repl_start(upgrade=True)` fails.
 
 Python extensions can read `runtime_settings.python.dependency_sync` with
 [`python.dependency_sync()`](extension-api.md#python-environment). The default is `auto`.

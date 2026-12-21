@@ -205,7 +205,7 @@
                       (expect (= root (:root (run-capturing root {"paths" ["test"]}))))))))
 
 (defdescribe clj-test-fn-timeout-test
-             ;; Session 0cda7bd9-d55b-43e0-97ad-a0c033c2247c: `lang.run_tests(language="clojure", timeout_s=3000)`
+             ;; Session 0cda7bd9-d55b-43e0-97ad-a0c033c2247c: `clj.run_tests(timeout_s=3000)`
              ;; stopped a full suite after the fixed ten minutes.
              (it "gives the caller's timeout_ms to the run, and the default budget without it"
                  (with-project

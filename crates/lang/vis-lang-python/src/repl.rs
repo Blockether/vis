@@ -301,7 +301,7 @@ impl Session {
 fn closed(text: &str) -> Error {
     let said = tail_lines(text, STDERR_TAIL_LINES);
     errors::failed(format!(
-        "Python REPL closed the connection; start it again with lang.repl_start(language='python').{}",
+        "Python REPL closed the connection; start it again with py.repl_start().{}",
         if said.is_empty() {
             String::new()
         } else {
@@ -311,9 +311,7 @@ fn closed(text: &str) -> Error {
 }
 
 fn gone() -> Error {
-    errors::failed(
-        "The Python REPL is not running; start it with lang.repl_start(language='python').",
-    )
+    errors::failed("The Python REPL is not running; start it with py.repl_start().")
 }
 
 fn session_of(dir: &Path, session: Option<&Session>, state: &str, detail: &str) -> ReplSession {
@@ -337,7 +335,7 @@ fn session_of(dir: &Path, session: Option<&Session>, state: &str, detail: &str) 
 fn live_upgrade() -> Error {
     Error::fault(
         "repl-live",
-        "this directory has a live REPL. Its globals are the work, so it is never replaced. Call lang.repl_stop(language='python'), then lang.repl_start(language='python', upgrade=True).",
+        "this directory has a live REPL. Its globals are the work, so it is never replaced. Call py.repl_stop(), then py.repl_start(upgrade=True).",
         None,
     )
 }
@@ -371,7 +369,7 @@ pub async fn start(cx: &CallContext, cwd: &str, upgrade: bool) -> Result<ReplSes
     if upgrade && !can_sync {
         return Err(Error::fault(
             "dependency-sync-off",
-            "upgrade needs dependency sync. It is off for this session, so no installer runs. Turn dependency sync on, then call lang.repl_start(language='python', upgrade=True).",
+            "upgrade needs dependency sync. It is off for this session, so no installer runs. Turn dependency sync on, then call py.repl_start(upgrade=True).",
             None,
         ));
     }
@@ -678,7 +676,7 @@ async fn run_request(
             session.stuck = true;
             let answer = result_of(
                 session,
-                &json!({"exc": format!("{said}, and the code did not stop on KeyboardInterrupt. It can wait in a C call or catch the interrupt. The REPL is busy until the code ends. Call lang.repl_stop(language='python') to end it, and lose its globals.")}),
+                &json!({"exc": format!("{said}, and the code did not stop on KeyboardInterrupt. It can wait in a C call or catch the interrupt. The REPL is busy until the code ends. Call py.repl_stop() to end it, and lose its globals.")}),
                 code,
                 began,
             );
