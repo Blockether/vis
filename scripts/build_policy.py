@@ -35,7 +35,7 @@ def readers(raw):
     require(fd is None, "incomplete lsof output")
 
 
-def busy(paths, control, deadline, *, pin=None):
+def busy(paths, control, deadline, *, pins=()):
     """Check only named files. Visibility is limited to the caller's lsof view."""
     require(sys.platform == "darwin", "open-file probe not validated on this OS")
     found = set()
@@ -78,12 +78,14 @@ def busy(paths, control, deadline, *, pin=None):
                 continue
             require(key in keys, "unexpected open file")
             seen.add(key)
-            if (pid, fd, key) != pin:
+            if (pid, fd, key) not in pins:
                 found.add(key)
         # lsof returns one when at least one requested file has no users.
         require(result.returncode == int(seen != keys), "inconsistent lsof result")
-        if pin is not None:
-            require(pin in records, "missing pinned descriptor")
+        require(
+            {pin for pin in pins if pin[2] in keys} <= records,
+            "missing pinned descriptor",
+        )
     return found
 
 
@@ -106,11 +108,15 @@ def eligible(target, rows, deadline, control):
     return kept, skipped
 
 
-def check_object(path, info, handle, control, deadline):
-    key = info.st_dev, info.st_ino
-    require(info.st_mtime_ns < time.time_ns() - MIN_AGE_NS, "object too recent")
-    pin = os.getpid(), str(handle).encode(), key
-    require(not busy([(path, key)], control, deadline, pin=pin), "object now open")
+def check_objects(paths, control, deadline):
+    pins = set()
+    targets = []
+    for path, info, handle in paths:
+        key = info.st_dev, info.st_ino
+        require(info.st_mtime_ns < time.time_ns() - MIN_AGE_NS, "object too recent")
+        pins.add((os.getpid(), str(handle).encode(), key))
+        targets.append((path, key))
+    require(not busy(targets, control, deadline, pins=pins), "object now open")
 
 
 def batch_digest(plan, selected):

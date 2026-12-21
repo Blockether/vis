@@ -1,8 +1,11 @@
 """Exercise the preview only in disposable workspaces."""
 
 import os
+import subprocess
+import sys
 import time
 from contextlib import ExitStack, contextmanager
+from pathlib import Path
 
 import build_cleanup
 import build_policy
@@ -38,7 +41,14 @@ def put(path):
 @pytest.fixture
 def candidate(tree, monkeypatch):
     if build_policy.sys.platform != "darwin":
-        monkeypatch.setattr(build_cleanup, "move", os.rename)
+
+        def portable(name, dest, *, src_dir_fd, dst_dir_fd):
+            if dest in os.listdir(dst_dir_fd):
+                raise FileExistsError
+            os.rename(name, dest, src_dir_fd=src_dir_fd, dst_dir_fd=dst_dir_fd)
+
+        monkeypatch.setattr(build_cleanup, "move", portable)
+        monkeypatch.setattr(build_cleanup, "exclusive_move", portable)
         # Portable fixture tests simulate closed files. No such fallback in the CLI.
         monkeypatch.setattr(build_policy, "busy", lambda *args, **kwargs: set())
     root, _, out = tree
@@ -102,18 +112,136 @@ def removal_trial(candidate):
     return root, out, root / build_cleanup.STAGE, selected, apply, removed
 
 
+def test_all_batches_are_aggregate(candidate, monkeypatch):
+    root, path = candidate
+    for number in range(258):
+        put(path.with_name(path.name.replace(".abc.", f".x{number}.")))
+    plan = {}
+    build_cleanup.run(root, plan)
+    assert plan["eligible"] == 259 and "files" not in plan
+    assert path.name not in str(plan)
+    monkeypatch.setattr(build_cleanup, "BATCH_SIZE", 16)
+    result = {}
+    build_cleanup.run(root, result, apply=plan["manifest"])
+    assert result["removed"] == 259 and result["batches"] == 17
+    assert result["estimated_removed_bytes"] == plan["allocated_bytes"]
+    assert path.name not in str(result) and not path.exists()
+    empty = {}
+    build_cleanup.run(root, empty)
+    assert empty["eligible"] == 0 and "files" not in empty
+
+
+def test_interrupt_stage_creation(candidate, monkeypatch):
+    root, path = candidate
+    plan = {}
+    build_cleanup.run(root, plan)
+    mkdir = os.mkdir
+
+    def stop(*args, **kwargs):
+        mkdir(*args, **kwargs)
+        raise KeyboardInterrupt
+
+    result = {}
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "mkdir", stop)
+        with pytest.raises(KeyboardInterrupt):
+            build_cleanup.run(root, result, apply=plan["manifest"])
+    assert result["stage_retained"] and path.exists()
+    build_cleanup.recover(root, {})
+    assert not (root / build_cleanup.STAGE).exists()
+
+
+@pytest.mark.parametrize("operation", ["recover", "apply", "rollback"])
+def test_moved_unit_preserves_stage(candidate, monkeypatch, operation):
+    root, path = candidate
+    stage = root / build_cleanup.STAGE
+    expected = path.read_bytes()
+    if operation == "recover":
+        stage.mkdir(mode=0o700)
+        os.link(path, stage / path.name)
+    plan = {}
+    build_cleanup.run(root, plan)
+    scan = build_preview.inventory
+
+    def replace(*args, **kwargs):
+        result = scan(*args, **kwargs)
+        if (stage / path.name).exists() and (operation != "recover" or replace.seen):
+            path.parent.parent.rename(root / "moved")
+            if operation == "rollback":
+                raise OSError("abort")
+        replace.seen = True
+        return result
+
+    replace.seen = False
+    monkeypatch.setattr(build_preview, "inventory", replace)
+    with pytest.raises(OSError):
+        if operation == "recover":
+            build_cleanup.recover(root, {})
+        else:
+            build_cleanup.run(root, {}, apply=plan["manifest"])
+    assert (stage / path.name).read_bytes() == expected
+
+
+def test_legacy_recovery(candidate):
+    root, path = candidate
+    stage = root / build_cleanup.STAGE
+    stage.mkdir(mode=0o700)
+    os.link(path, stage / path.name)
+    expected = path.read_bytes()
+    result = {}
+    build_cleanup.recover(root, result)
+    assert (
+        not stage.exists()
+        and path.read_bytes() == expected
+        and path.stat().st_nlink == 1
+    )
+    assert result["recovered"] == 1
+
+
+@pytest.mark.parametrize(
+    "kind", ["single", "conflict", "extra", "symlink", "foreign", "binary", "lock"]
+)
+def test_ambiguous_stage_refused(candidate, kind):
+    root, path = candidate
+    stage = root / build_cleanup.STAGE
+    stage.mkdir(mode=0o700)
+    saved = stage / path.name
+    if kind == "symlink":
+        saved.symlink_to(path)
+    else:
+        os.link(path, saved)
+        if kind == "single":
+            path.unlink()
+        if kind == "conflict":
+            path.unlink()
+            put(path)
+        if kind == "extra":
+            put(stage / "other")
+        if kind == "foreign":
+            path.rename(path.parent / "foreign")
+            saved.rename(stage / "foreign")
+        if kind == "binary":
+            path.chmod(0o700)
+        if kind == "lock":
+            (root / "target/debug" / LOCKS[0]).unlink()
+    before = snapshot(root)
+    with pytest.raises(OSError):
+        build_cleanup.recover(root, {})
+    assert snapshot(root) == before
+
+
 def test_cleanup_preview_and_apply(candidate):
     root, path = candidate
     before = snapshot(root)
     plan = {}
     build_cleanup.run(root, plan)
     assert before == snapshot(root) and not plan["allowed"]
-    assert plan["allocated_bytes"] == plan["files"][0]["allocated"]
-    assert plan["target"] == str(root / "target")
+    assert plan["allocated_bytes"] == path.stat().st_blocks * 512
+    assert plan["eligible"] == 1
     result = {}
     build_cleanup.run(root, result, apply=plan["manifest"])
-    assert not path.exists() and result["removed"] == [plan["files"][0]["path"]]
-    assert result["estimated_removed_bytes"] == plan["files"][0]["allocated"]
+    assert not path.exists() and result["removed"] == 1
+    assert result["estimated_removed_bytes"] == plan["allocated_bytes"]
     with pytest.raises(OSError):
         build_cleanup.run(root, {}, apply=plan["manifest"])
 
@@ -181,6 +309,50 @@ def test_open_before_manifest(candidate):
     with path.open("rb"):
         report = locked_manifest(root)
     assert not report["files"] and list(report["skipped"].values()) == ["open"]
+
+
+@mac_probe
+def test_termination_restores_batch(candidate):
+    root, path = candidate
+    expected = path.read_bytes()
+    program = """
+import os, signal, sys
+from pathlib import Path
+sys.path.insert(0,sys.argv[1])
+import build_cleanup as cleanup
+root=Path.cwd()
+assert root==Path(sys.argv[2])
+signal.signal(signal.SIGTERM,cleanup.interrupt)
+plan={}
+cleanup.run(root,plan)
+move=cleanup.move
+def stop(*args,**kwargs):
+    move(*args,**kwargs)
+    os.kill(os.getpid(),signal.SIGTERM)
+cleanup.move=stop
+result={}
+try:
+    cleanup.run(root,result,apply=plan['manifest'])
+except KeyboardInterrupt:
+    assert result['removed']==0 and not result['stage_retained']
+else:
+    raise AssertionError('missing interrupt')
+"""
+    subprocess.run(
+        [
+            sys.executable,
+            "-IB",
+            "-c",
+            program,
+            str(Path(build_cleanup.__file__).parent),
+            str(root),
+        ],
+        cwd=root,
+        timeout=30,
+        check=True,
+    )
+    assert path.read_bytes() == expected and path.stat().st_nlink == 1
+    assert not (root / build_cleanup.STAGE).exists()
 
 
 @mac_probe
@@ -286,7 +458,7 @@ def test_trial_source_swap(removal_trial, monkeypatch, collision):
         assert (stage / name).read_bytes() == b"replacement"
     else:
         assert (out / name).read_bytes() == b"replacement"
-        assert (stage / name).samefile(out / name)
+        assert not stage.exists()
 
 
 @pytest.mark.parametrize("recorded", [False, True])
@@ -336,47 +508,43 @@ def test_interrupt_after_move(removal_trial, monkeypatch, after):
     assert (root / "target" / selected[1]).exists()
     if after == "rename":
         assert not removed and (root / "target" / selected[0]).exists()
-        assert list(stage.iterdir())
+        assert not stage.exists()
     else:
         assert removed == [os.path.basename(selected[0])]
 
 
 def test_rollback_does_not_unlink_replacement(removal_trial, monkeypatch):
-    _, out, stage, selected, apply, _ = removal_trial
-    original = os.link
+    _, out, stage, selected, apply, removed = removal_trial
+    name = os.path.basename(selected[0])
+    original = (out / name).read_bytes()
 
-    def replace(name, *args, **kwargs):
-        original(name, *args, **kwargs)
-        (stage / name).rename(stage / "saved")
-        (stage / name).write_bytes(b"new")
-
-    def reject(path, *args):
-        if path.parent == stage:
+    def reject(paths, *args):
+        if paths[0][0].parent == stage:
+            (out / name).write_bytes(b"new")
             raise OSError("abort")
 
-    with monkeypatch.context() as patch:
-        patch.setattr(os, "link", replace)
-        patch.setattr(build_policy, "check_object", reject)
-        with pytest.raises(OSError, match="abort"):
-            apply(selected)
-    name = os.path.basename(selected[0])
-    assert (stage / name).read_bytes() == b"new"
-    assert (out / name).samefile(stage / "saved")
+    monkeypatch.setattr(build_policy, "check_objects", reject)
+    with pytest.raises(OSError, match="retained in stage"):
+        apply(selected)
+    assert not removed and (out / name).read_bytes() == b"new"
+    assert (stage / name).read_bytes() == original
+    assert (out / os.path.basename(selected[1])).exists()
 
 
 def test_changed_during_stage_probe(removal_trial, monkeypatch):
-    root, _, stage, selected, apply, removed = removal_trial
-    probe = build_policy.check_object
+    root, out, stage, selected, apply, removed = removal_trial
+    probe = build_policy.check_objects
 
-    def change(path, *args):
-        probe(path, *args)
-        if path.parent == stage:
-            (root / "target" / selected[1]).write_bytes(b"new output")
+    def change(paths, *args):
+        probe(paths, *args)
+        if paths[0][0].parent == stage:
+            put(out / "another-output")
 
-    monkeypatch.setattr(build_policy, "check_object", change)
+    monkeypatch.setattr(build_policy, "check_objects", change)
     with pytest.raises(OSError):
         apply(selected)
-    assert not removed and (root / "target" / selected[0]).exists()
+    assert not removed and all((root / "target" / name).exists() for name in selected)
+    assert not stage.exists()
 
 
 def test_trial_partial_failure(removal_trial, monkeypatch):
@@ -395,8 +563,7 @@ def test_trial_partial_failure(removal_trial, monkeypatch):
     assert removed == [os.path.basename(selected[0])]
     assert apply.report["failure"] and selected[1] in apply.report["skipped"]
     assert (out / os.path.basename(selected[1])).exists()
-    assert (stage / os.path.basename(selected[1])).exists()
-    assert apply.report["stage"] == os.path.basename(selected[1])
+    assert not stage.exists() and "stage_directory" not in apply.report
     with pytest.raises(OSError, match="spent selection"):
         apply(selected)
     with build_preview.profile(root) as debug, build_preview.cargo_locks(debug):

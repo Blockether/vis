@@ -134,7 +134,7 @@ def identity(info):
     return (*stamp(info), info.st_mode, info.st_size, info.st_blocks, info.st_nlink)
 
 
-def inventory(server, deadline):
+def inventory(server, deadline, *, links=1):
     """Compare all observed outputs, including binaries and excluded links."""
     observed = {}
     candidates = []
@@ -199,7 +199,7 @@ def inventory(server, deadline):
                 continue  # Cargo check does not necessarily produce a binary.
             require(files[stem].st_mode & 0o111, "unexpected test binary")
             for name, item in files.items():
-                if item.st_nlink != 1 or item.st_mode & 0o111:
+                if item.st_nlink != links or item.st_mode & 0o111:
                     continue
                 if re.fullmatch(
                     re.escape(stem) + r"\.[a-z0-9]+\.[a-z0-9]+\.rcgu\.o", name
@@ -345,7 +345,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--manifest",
         action="store_true",
-        help="list closed single-link gateway test objects older than 2h under Cargo locks; never delete",
+        help="summarize closed single-link gateway test objects older than 2h under Cargo locks; never delete",
     )
     args = parser.parse_args()
     try:
@@ -354,4 +354,7 @@ if __name__ == "__main__":
         )
     except OSError as error:
         raise SystemExit(f"Preview unavailable; cleanup refused: {error}") from error
+    if args.manifest:
+        del report["files"]
+        report["skipped"] = len(report["skipped"])
     print(json.dumps(report, indent=2))
