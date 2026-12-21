@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Subagent } from '../lib/types';
 import { agentHop, arrowsTaken } from './agent-navigation';
 import { TeamArrows, TeamView } from './team-view';
-import { AgentDock } from './AgentDock';
+import { AgentDock, TeamPhase } from './AgentDock';
 
 const base: Subagent = { session_id: 'a1', parent_id: 'lead', leader_id: 'lead', team_id: 'turn-1',
   task: 'Read the logs', role: 'research', status: 'running', iteration_budget: 30, iterations_used: 12 };
@@ -19,6 +19,32 @@ describe('AgentDock', () => {
     render(<AgentDock agents={agents} sid="lead" runningTurnId={runningTurnId} onOpen={vi.fn()} />);
   const region = () => screen.getByRole('region', { name: 'Subagents of this turn' });
   const rows = () => within(region()).queryAllByRole('button').filter((button) => button.hasAttribute('data-agent-row'));
+
+  it('keeps the phase and its own clock above the team when folded or open', () => {
+    const now = 1_700_000_100_000;
+    vi.spyOn(Date, 'now').mockReturnValue(now);
+    const view = (agents: Subagent[]) => (
+      <TeamView.Provider value="mix">
+        <AgentDock agents={agents} sid="lead" runningTurnId="turn-1" onOpen={vi.fn()}
+          renderPhase={joined => joined
+            ? <TeamPhase phase="Vis is running python code (iter 5)" startedAt={now - 125000}
+                busy={{ receivedAt: now, busyMs: 3000 }} />
+            : <span>Standalone phase</span>} />
+      </TeamView.Provider>
+    );
+    const tree = render(view([]));
+    expect(screen.getByText('Standalone phase')).toBeVisible();
+    tree.rerender(view([base]));
+    const header = region().previousElementSibling as HTMLElement;
+    expect(header).toHaveAttribute('data-live-phase');
+    expect(within(header).getByRole('status')).toHaveTextContent('Vis is running python code (iter 5)');
+    expect(header.querySelector('time')).toHaveTextContent('2m 05s');
+    expect(header).toHaveTextContent('No tool call for');
+    fireEvent.click(within(region()).getByRole('button', { name: /^Team/ }));
+    expect(region().previousElementSibling).toBe(header);
+    tree.rerender(view([]));
+    expect(screen.getByText('Standalone phase')).toBeVisible();
+  });
 
   it('updates dependencies in place as a live agent finishes', () => {
     const live = (first: Subagent) => (

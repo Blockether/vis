@@ -1,13 +1,38 @@
-import { useContext, useId, useState } from 'react';
+import { type ReactNode, useContext, useId, useState } from 'react';
+import { blockBusyDetail, providerWaitDetail, type BlockBusy, type ProviderWait } from '../lib/running-turn';
+import { TimeLabel } from './ui/time-label';
 import { useClock } from '../lib/clock';
 import { useCommands } from '../lib/command-registry';
 import type { Subagent, TeamClock } from '../lib/types';
 import { TeamView } from './team-view';
 import { TeamDigest, TeamLine, TurnAgents, useTeamStages, type TeamProps } from './AgentTeam';
-import { currentTurn, dockTeams, hasTimeline, longestClock } from './agent-team';
-import { ChevronIcon, MARK_NUDGE, TimelineIcon } from './icons';
+import { currentTurn, dockTeams, formatAgentTime, hasTimeline, longestClock } from './agent-team';
+import { ChevronIcon, LoadingIcon, MARK_NUDGE, TimelineIcon } from './icons';
 import { Button } from '@/components/ui/button';
 import { CollapsibleContent } from '@/components/ui/collapsible';
+
+export function TeamPhase({ phase, startedAt, wait, busy }: {
+  phase: string;
+  startedAt?: number;
+  wait?: ProviderWait;
+  busy?: BlockBusy;
+}) {
+  const now = useClock(startedAt !== undefined || !!wait || !!busy);
+  const detail = wait ? providerWaitDetail(wait, now) : busy ? blockBusyDetail(busy, now) : null;
+  return (
+    <div data-live-phase className="min-w-0 select-none border border-b-0 border-edge-strong px-(--layout-md) face-app type-team text-code-duration">
+      <div className="flex h-(--layout-header) items-center gap-(--layout-gap)" aria-hidden="true">
+        <LoadingIcon className="size-3.5 shrink-0 text-white" />
+        <span className="truncate">{phase}...</span>
+        {startedAt !== undefined && (
+          <TimeLabel clock className="ml-auto shrink-0">{formatAgentTime(Math.max(0, now - startedAt))}</TimeLabel>
+        )}
+      </div>
+      {detail && <div aria-hidden="true" className="truncate pb-(--layout-xs) pl-(--layout-counter) type-trace-detail text-footer-muted">{detail}</div>}
+      <span className="sr-only" role="status">{phase}</span>
+    </div>
+  );
+}
 
 /**
  * The subagents of the running turn, above the composer, folded to one line: the time of
@@ -17,9 +42,10 @@ import { CollapsibleContent } from '@/components/ui/collapsible';
  * one of its agents still works after its turn ended; then it stands in that turn of the
  * transcript.
  */
-export function AgentDock({ agents, sid, runningTurnId, leader, clocks, ...team }: Omit<TeamProps, 'agents' | 'clock'> & {
+export function AgentDock({ agents, sid, runningTurnId, leader, clocks, renderPhase, ...team }: Omit<TeamProps, 'agents' | 'clock'> & {
   agents: readonly Subagent[];
   sid: string;
+  renderPhase?: (joined: boolean) => ReactNode;
   runningTurnId?: string | null;
   clocks?: ReadonlyMap<string, TeamClock>;
 }) {
@@ -44,7 +70,7 @@ export function AgentDock({ agents, sid, runningTurnId, leader, clocks, ...team 
     'toggle-agent-timeline': !mix && teams.length > 0 && switchTimeline,
     'agent-team': teams.length > 0 && (() => setOpen(true)),
   });
-  if (teams.length === 0) return null;
+  if (teams.length === 0) return renderPhase?.(false) ?? null;
   // One table for all docked teams, so each child has one row and one key. The leader of the
   // running turn heads it only when that turn started a team.
   const members = teams.flat();
@@ -55,7 +81,7 @@ export function AgentDock({ agents, sid, runningTurnId, leader, clocks, ...team 
       <TimelineIcon className="size-3.5" />
     </Button>
   ) : undefined;
-  return (
+  const dock = (
     <section
       aria-label="Subagents of this turn"
       className={mix ? "relative z-10 w-full border border-edge-strong px-(--layout-md) face-app type-team text-white shadow-[0_4px_8px_-4px_rgb(0_0_0/0.35)]" : "mb-(--layout-compact) border border-edge-strong bg-panel face-app type-team text-white"}
@@ -85,4 +111,5 @@ export function AgentDock({ agents, sid, runningTurnId, leader, clocks, ...team 
       </CollapsibleContent>
     </section>
   );
+  return <>{renderPhase?.(mix)}{dock}</>;
 }

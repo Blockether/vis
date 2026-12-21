@@ -1,6 +1,6 @@
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import { AgentDock } from '../../components/AgentDock';
+import { AgentDock, TeamPhase } from '../../components/AgentDock';
 import { TurnPhaseLine } from '../../components/ChatContent';
 import { QueueEditDialog } from '../../components/QueueEditDialog';
 import { QueuedTurnsTray } from '../../components/QueuedTurnsTray';
@@ -18,35 +18,27 @@ const JUMP_TO_LATEST_CLASS =
 
 const LiveVoicePanel = liveVoicePanel.Screen;
 
-function PhaseStatus({ model }: { model: SessionViewModel }) {
+function PhaseStatus({ model, joined }: { model: SessionViewModel; joined: boolean }) {
   const { sessionAgentName, connected, runningTurn } = model.turnState;
-  const { paintedRunningTurn } = model.visibleTurns;
-  const { watching } = model.recordingUpdates;
-  const { sessionRoots } = model.sessionFiles;
-
+  if (runningTurn?.status !== 'running') return null;
+  const progress = connected && !runningTurn.cancelling ? runningTurn.progress : undefined;
+  const props = {
+    phase: runningTurnPhase(
+      model.visibleTurns.paintedRunningTurn ?? runningTurn,
+      connected,
+      model.sessionFiles.sessionRoots,
+      model.recordingUpdates.watching,
+      sessionAgentName ?? 'Vis',
+    ),
+    wait: progress?.wait,
+    busy: progress?.busy,
+    startedAt: progress?.extensionWaitStartedAt ?? runningTurn.startedAt,
+  };
+  if (joined) return <TeamPhase {...props} />;
   return (
-    <>
-      {runningTurn?.status === 'running' && (
-        <div data-live-phase className="w-full min-w-0 pb-(--layout-sm)">
-          <TurnPhaseLine
-            docked
-            phase={runningTurnPhase(
-              paintedRunningTurn ?? runningTurn,
-              connected,
-              sessionRoots,
-              watching,
-              sessionAgentName ?? 'Vis',
-            )}
-            wait={connected && !runningTurn.cancelling ? runningTurn.progress?.wait : undefined}
-            busy={connected && !runningTurn.cancelling ? runningTurn.progress?.busy : undefined}
-            startedAt={
-              (connected && !runningTurn.cancelling ? runningTurn.progress?.extensionWaitStartedAt : undefined) ??
-              runningTurn.startedAt
-            }
-          />
-        </div>
-      )}
-    </>
+    <div data-live-phase className="w-full min-w-0 pb-(--layout-sm)">
+      <TurnPhaseLine docked {...props} />
+    </div>
   );
 }
 
@@ -177,10 +169,9 @@ export function SessionFooter({ model }: { model: SessionViewModel }) {
           </Button>
         )}
 
-        <PhaseStatus model={model} />
-
         {/* The live team of this session, above the composer. */}
         <AgentDock
+          renderPhase={joined => <PhaseStatus model={model} joined={joined} />}
           agents={agents}
           clocks={clocks}
           sid={sid}
