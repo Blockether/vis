@@ -1,3 +1,4 @@
+mod isolation;
 use super::*;
 use crate::client_proof::{
     enrollment::Target,
