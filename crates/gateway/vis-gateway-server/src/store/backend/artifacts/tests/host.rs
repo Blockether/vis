@@ -157,6 +157,79 @@ fn project_permissions_are_independent_and_bound_to_the_current_actor() {
 }
 
 #[test]
+fn managers_can_only_replace_their_own_bounded_grants() {
+    use Right::*;
+    crate::client_proof::tests::enrollment::credentials::council::enrolled([5, 9, 13], |clients| {
+        archive(|dir, unused| {
+            drop(unused);
+            let gateway = key(identity(Kind::Gateway, 1).id());
+            let mut db = Archive::open(dir, &gateway).unwrap();
+            let manager = identity(Kind::Human, 3).human_id().unwrap();
+            let reader = identity(Kind::Human, 7).human_id().unwrap();
+            let peer = identity(Kind::Human, 11).human_id().unwrap();
+            let id = "12345678-1234-1234-1234-123456789abc";
+            let other = "12345678-1234-1234-1234-123456789abd";
+            let until = u64::MAX - 1;
+            let mandate = [(Manage, until), (Share, until), (Read, until)];
+            let rights = [(Read, until), (Share, until)];
+            let change = |db: &mut Archive, actor, target, rights: &[(Right, u64)]| {
+                db.manage_project(clients.client(actor), target, id, rights)
+            };
+            let can_publish = |db: &Archive, pin: &crate::store::backend::project::Pin| {
+                let c = clients.client(1);
+                c.authority
+                    .interactive(c.credential, c.target, c.parties, |proof| {
+                        db.projects
+                            .resolve(proof, id)
+                            .and_then(|row| row.publication(pin))
+                            .is_ok()
+                    })
+                    .unwrap()
+            };
+            db.replace_project(manager, other, &mandate).unwrap();
+            assert!(change(&mut db, 0, reader, &rights).is_err());
+            for missing in 0..3 {
+                let mut limited = mandate;
+                limited[missing].1 = 0;
+                db.replace_project(manager, id, &limited).unwrap();
+                assert!(change(&mut db, 0, reader, &rights).is_err());
+                // Each of Manage, Share and the requested right bounds Read.
+                limited[missing].1 = until - 1;
+                db.replace_project(manager, id, &limited).unwrap();
+                assert!(change(&mut db, 0, reader, &[(Read, until)]).is_err());
+                change(&mut db, 0, reader, &[(Read, until - 1)]).unwrap();
+            }
+            db.replace_project(manager, id, &mandate).unwrap();
+            db.replace_project(peer, id, &mandate).unwrap();
+            assert!(change(&mut db, 0, manager, &[]).is_err());
+            assert!(change(&mut db, 0, peer, &rights).is_err());
+            let first = change(&mut db, 0, reader, &rights).unwrap();
+            for right in [Write, Execute, Manage] {
+                assert!(change(&mut db, 0, reader, &[(right, until)]).is_err());
+            }
+            assert!(change(&mut db, 0, reader, &[(Read, u64::MAX)]).is_err());
+            assert!(change(&mut db, 0, reader, &[(Read, 0)]).is_err());
+            assert!(change(&mut db, 0, reader, &[rights[0]; 2]).is_err());
+            assert!(change(&mut db, 2, reader, &[]).is_err());
+            assert!(change(&mut db, 1, peer, &rights).is_err());
+            assert!(can_publish(&db, &first));
+            change(&mut db, 0, reader, &[]).unwrap();
+            assert!(!can_publish(&db, &first));
+            let second = change(&mut db, 0, reader, &rights).unwrap();
+            assert!(!can_publish(&db, &first));
+            assert!(can_publish(&db, &second));
+            db.replace_project(manager, &id.to_ascii_uppercase(), &[])
+                .unwrap();
+            assert!(!can_publish(&db, &second));
+            db.replace_project(manager, id, &mandate).unwrap();
+            assert!(!can_publish(&db, &second));
+            clients.logout(0);
+            assert!(change(&mut db, 0, reader, &rights).is_err());
+        });
+    });
+}
+
+#[test]
 fn host_requires_current_person_and_session_in_the_same_space() {
     crate::client_proof::tests::enrollment::credentials::council::with_clients(|clients| {
         check_clients(clients, Scenario::Logout)
@@ -390,7 +463,19 @@ fn check_clients<const N: usize>(
         )
         .unwrap();
         db.replace_project(owner, project_id, &[]).unwrap();
-        let pin = db.replace_project(owner, project_id, &rights).unwrap();
+        let pin = if matches!(scenario, Scenario::SeparateShares) {
+            let manager = identity(Kind::Human, 11).human_id().unwrap();
+            db.replace_project(
+                manager,
+                project_id,
+                &[rights[0], rights[1], (Right::Manage, u64::MAX)],
+            )
+            .unwrap();
+            db.manage_project(clients.client(2), owner, project_id, &rights)
+                .unwrap()
+        } else {
+            db.replace_project(owner, project_id, &rights).unwrap()
+        };
         assert!(send(&mut db, &mut spaces, &old, 0).is_err());
         assert!(send(&mut db, &mut spaces, &policy, 0).is_err());
         let review = |author, reader| Review {
@@ -550,8 +635,13 @@ fn check_clients<const N: usize>(
             let second = share_again(&mut db, &mut spaces).unwrap();
             assert_ne!(id, second);
             // Revoking publication does not retract separately approved immutable copies.
-            db.replace_project(owner, &project_id.to_ascii_uppercase(), &[])
-                .unwrap();
+            db.manage_project(
+                clients.client(2),
+                owner,
+                &project_id.to_ascii_uppercase(),
+                &[],
+            )
+            .unwrap();
             assert!(share_again(&mut db, &mut spaces).is_err());
             for (client, own, foreign) in [(1, id, second), (2, second, id)] {
                 assert_eq!(

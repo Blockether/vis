@@ -49,7 +49,16 @@ impl Projects {
         // Revoke across UUID spellings. Only canonical IDs may grant access:
         // never translate a grant to another case-sensitive store key.
         let key = (human.id(), project.to_ascii_lowercase());
-        self.rows.remove(&key);
+        // Delegation is one level deep. Rotate all grants from this mandate,
+        // including on a failed replacement or a same-rights renewal.
+        if self
+            .rows
+            .remove(&key)
+            .is_some_and(|row| row.rights.contains_key(&Right::Manage))
+        {
+            self.rows
+                .retain(|(_, id), row| id != &key.1 || row.issuer != Some(human.id()));
+        }
         if !rights.is_empty() && key.1 != project {
             return Err(denied());
         }
@@ -64,6 +73,63 @@ impl Projects {
             self.rows.insert(
                 key,
                 Project {
+                    issuer: None,
+                    generation: generation.clone(),
+                    rights: next,
+                },
+            );
+        }
+        Ok(generation)
+    }
+
+    /// Only direct host assignments can delegate. A manager may withdraw an
+    /// existing grant even after Share expires, but cannot edit a peer's row.
+    pub(in crate::store) fn manage(
+        &mut self,
+        proof: &Interactive<'_>,
+        target: HumanId,
+        project: &str,
+        rights: &[(Right, u64)],
+    ) -> Result<Pin> {
+        let actor = proof.target().human;
+        let key = (target.id(), project.to_ascii_lowercase());
+        if actor == target.id()
+            || (!rights.is_empty() && key.1 != project)
+            || self
+                .rows
+                .get(&key)
+                .is_some_and(|row| row.issuer != Some(actor))
+        {
+            return Err(denied());
+        }
+        let manager = self.resolve(proof, &key.1)?;
+        let pin = &manager.row.generation;
+        let mut limit = manager.deadline(pin, Right::Manage)?;
+        let mut next = BTreeMap::new();
+        if !rights.is_empty() {
+            limit = limit.min(manager.deadline(pin, Right::Share)?);
+            for &(right, until) in rights {
+                if right == Right::Manage
+                    || until > limit.min(manager.deadline(pin, right)?)
+                    || next.insert(right, until).is_some()
+                {
+                    return Err(denied());
+                }
+            }
+        }
+        // Validate the entire proposal before changing the recipient's row.
+        let now = crate::server::wall_ms();
+        if !proof.current() || now == 0 || now >= limit || next.values().any(|&end| end <= now) {
+            return Err(denied());
+        }
+        let generation = Pin(Arc::new(()));
+        if next.is_empty() {
+            self.rows.remove(&key);
+        } else {
+            self.rows.insert(
+                key,
+                Project {
+                    issuer: Some(actor),
                     generation: generation.clone(),
                     rights: next,
                 },
@@ -94,6 +160,7 @@ impl Projects {
 }
 
 struct Project {
+    issuer: Option<IdentityId>,
     generation: Pin,
     rights: BTreeMap<Right, u64>,
 }

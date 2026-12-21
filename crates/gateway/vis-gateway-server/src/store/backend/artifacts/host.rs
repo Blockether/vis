@@ -144,6 +144,23 @@ impl Archive {
         self.projects.replace(human, project, rights)
     }
 
+    /// Apply a host-reviewed decision under the manager's live client gate.
+    /// Replace the full set; an empty set withdraws the manager's grant.
+    pub(in crate::store) fn manage_project(
+        &mut self,
+        client: Client<'_, impl Approved>,
+        target: vis_crypto::genesis::HumanId,
+        project: &str,
+        rights: &[(super::super::project::Right, u64)],
+    ) -> Result<super::super::project::Pin> {
+        client
+            .authority
+            .interactive(client.credential, client.target, client.parties, |proof| {
+                self.projects.manage(proof, target, project, rights)
+            })
+            .map_err(|_| denied())?
+    }
+
     /// Authenticate first. Keep the client gate through roster checks and delivery.
     pub(in crate::store) fn dispatch<'p, 'a, T>(
         &mut self,
