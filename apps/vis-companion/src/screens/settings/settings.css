@@ -42,10 +42,8 @@
   background-color: transparent;
 }
 
-/* The group supplies the outer spacing normally owned by the session. */
 [data-transcript-preview] .transcript-column {
-  padding-inline: var(--layout-gutter);
-  padding-bottom: 0;
+  padding: var(--layout-gutter);
 }
 
 [data-transcript-preview] [data-transcript-message][data-search-side="request"] {

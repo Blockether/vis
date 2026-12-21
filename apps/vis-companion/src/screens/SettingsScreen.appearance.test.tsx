@@ -70,6 +70,7 @@ it('updates the inline transcript and keeps the selected font when collapsed', a
   await user.click(toggle);
   expect(screen.queryByText(/sample conversation/i)).toBeNull();
   const preview = screen.getByRole('region', { name: 'Transcript preview' });
+  expect(preview).toHaveClass('border', 'border-edge-strong', 'bg-ink', 'mx-(--layout-gutter)');
   const feed = screen.getByRole('feed', { name: 'Session turns' });
   expect(preview).toContainElement(feed);
   const group = preview.closest('.settings-expanded');
