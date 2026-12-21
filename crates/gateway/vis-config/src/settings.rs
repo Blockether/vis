@@ -408,6 +408,51 @@ pub struct Layer<'a> {
     pub raw: &'a Value,
     pub stored: Option<&'a Values>,
 }
+/// Global files, authored project, merged project, then stored overrides.
+pub fn layers<'a>(
+    config: &'a Config,
+    project: Option<&'a Value>,
+    group: Option<&'a Values>,
+    session: Option<&'a Values>,
+) -> Vec<Layer<'a>> {
+    let mut layers = vec![
+        Layer {
+            scope: "global",
+            raw: config.layer(Tier::GlobalYaml),
+            stored: None,
+        },
+        Layer {
+            scope: "global",
+            raw: config.layer(Tier::State),
+            stored: None,
+        },
+    ];
+    if let Some(project) = project {
+        layers.extend([
+            Layer {
+                scope: "project",
+                raw: config.layer(Tier::ProjectYaml),
+                stored: None,
+            },
+            Layer {
+                scope: "project",
+                raw: project,
+                stored: None,
+            },
+        ]);
+    }
+    for (scope, stored) in [("group", group), ("session", session)] {
+        if let Some(stored) = stored {
+            layers.push(Layer {
+                scope,
+                raw: &Value::Null,
+                stored: Some(stored),
+            });
+        }
+    }
+    layers
+}
+
 impl<'a> Layer<'a> {
     fn toggle(&self, spec: &SettingSpec) -> Option<Value> {
         if let Some(stored) = self.stored {
@@ -428,6 +473,47 @@ impl<'a> Layer<'a> {
         } else {
             self.raw[field.section].get(field.key).cloned()
         }
+    }
+}
+
+/// A single cached decision for the current six layers. Never keep file
+/// contents, session IDs or secrets. A missing scope has no override.
+#[derive(Debug, Default)]
+pub struct ShellSwitch {
+    last: Option<([Option<bool>; 6], bool)>,
+}
+
+impl ShellSwitch {
+    pub fn resolve(
+        &mut self,
+        config: &Config,
+        group: Option<&Values>,
+        session: &Values,
+    ) -> Option<bool> {
+        let spec = builtins().iter().find(|spec| spec.id == "bash")?;
+        let project = config.project_raw();
+        let empty = Values::new();
+        let layers = layers(
+            config,
+            Some(&project),
+            Some(group.unwrap_or(&empty)),
+            Some(session),
+        );
+        let mut key = [None; 6];
+        for (index, layer) in layers.iter().enumerate() {
+            if let Some(value) = layer.toggle(spec) {
+                key[index] = Some(value.as_bool()?);
+            }
+        }
+        if let Some((prior, enabled)) = self.last
+            && prior == key
+        {
+            return Some(enabled);
+        }
+        let row = ToggleRow::resolve(spec.clone(), &layers, usize::MAX);
+        let enabled = row.current().value.as_bool()?;
+        self.last = Some((key, enabled));
+        Some(enabled)
     }
 }
 

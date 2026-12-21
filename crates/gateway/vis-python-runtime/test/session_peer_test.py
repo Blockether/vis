@@ -2030,6 +2030,45 @@ print(a.stdout, b.stdout)
         self.evaluate(host, 9, "print(callable(edit))", revision=5)
         self.assertEqual(self.terminal(host, 9)[1], "True\n")
 
+    def test_only_negotiated_peers_reuse_the_last_accepted_tools(self):
+        def receive(client: Host):
+            frame = client.read()
+            assert isinstance(frame, dict)
+            return frame
+
+        update = self.valid["configure with retained tools"]
+        plain = self.host()
+        plain.send(update)
+        self.assertEqual(receive(plain)["error"]["code"], "configure")
+
+        host = self.host(hello=False)
+        host.send(dict(self.valid["hello"], features=["reuse-tools"]))
+        self.assertEqual(receive(host)["value"]["features"], ["reuse-tools"])
+        host.send(dict(update, id=2, revision=1))
+        self.assertEqual(receive(host)["error"]["code"], "configure")
+        host.send(dict(self.valid["configure"], id=3))
+        self.assertEqual(receive(host), {"id": 3, "value": {}})
+        self.evaluate(host, 4, "alias = demo.say; demo.say = None; taken = 1")
+        self.terminal(host, 4)
+        collision = [{"id": "test", "path": ["taken"], "params": []}]
+        host.send(dict(update, id=5, tools=collision))
+        self.assertEqual(receive(host)["error"]["code"], "configure")
+        host.send(dict(update, id=6))
+        self.assertEqual(receive(host), {"id": 6, "value": {}})
+        self.evaluate(host, 7, 'await alias("late")', revision=2)
+        self.assertEqual(self.terminal(host, 7)[0]["fault"]["code"], "revision")
+        self.evaluate(host, 8, 'print(await demo.say("now"))', revision=2)
+        call = receive(host)
+        self.assertEqual((call["tool"], call["revision"]), ("say", 2))
+        host.send({"id": call["id"], "value": "ok"})
+        self.assertEqual(self.terminal(host, 8)[1], "ok\n")
+        host.send(dict(update, id=9, revision=3, tools=[]))
+        self.assertEqual(receive(host), {"id": 9, "value": {}})
+        host.send(dict(update, id=10, revision=4))
+        self.assertEqual(receive(host), {"id": 10, "value": {}})
+        self.evaluate(host, 11, 'print("demo" in globals())', revision=4)
+        self.assertEqual(self.terminal(host, 11)[1], "False\n")
+
     def test_revision_collision_is_atomic_and_aliases_expire(self):
         host = self.host()
         self.evaluate(host, 3, "alias = demo.say; test_name = 7")

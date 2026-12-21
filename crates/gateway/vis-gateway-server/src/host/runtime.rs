@@ -78,7 +78,7 @@ use vis_tools::native::{Scope, Session, ToolPorts};
 use {vis_guest::native::LaunchPurpose, vis_policy::WorkerPaths};
 
 use crate::store::{
-    NativeStore,
+    BlockInputs, NativeStore,
     guest_files::{Active as AttachmentOwner, GuestFiles},
 };
 
@@ -210,6 +210,7 @@ impl Installed {
         drop(self.shell_context.owner_ended(id).await);
         self.retained.release(id);
         self.prompt_cache.release(id);
+        self.shell_states.rows.borrow_mut().remove(id);
         self.skill_gates.release(id);
         self.shells.release(|(_, session)| session == id);
         super::extensions::release_worker_views(id);
@@ -756,6 +757,7 @@ fn public_descriptor(d: &Descriptor, tool_name: &str, persistent: bool, availabl
 /// The session setting `bash` of each session, kept until the configuration changes.
 #[derive(Default)]
 struct ShellStates {
+    admission: RefCell<vis_config::settings::ShellSwitch>,
     rows: RefCell<BTreeMap<String, (u64, bool)>>,
 }
 
@@ -1320,11 +1322,12 @@ impl LazyWorker {
             if slot.is_some() {
                 return;
             }
-            let Ok(files) = lazy.files().await else {
+            let Ok((inputs, config, shell_on)) = lazy.block_inputs().await else {
                 return;
             };
             lazy.live.replace(None);
-            match lazy.start(&files).await {
+            let files = inputs.files();
+            match lazy.start(&files, config, shell_on).await {
                 Ok(worker) => *slot = Some((worker, files)),
                 Err(error) => lazy.log_start_failure("prestart", &error),
             }
@@ -1355,20 +1358,18 @@ impl LazyWorker {
         slot: &'a mut Option<(retained::Worker, Value)>,
         call: &Invocation,
     ) -> Result<&'a mut retained::Worker, Box<ToolResult>> {
-        let Ok(files) = self.files().await else {
+        let Ok((inputs, config, shell_on)) = self.block_inputs().await else {
             self.prior.replace(None);
             *slot = None;
-            return Err(Box::new(failed(
-                "Cannot load the session file grants.".into(),
-            )));
+            return Err(Box::new(failed("Cannot load the session grants.".into())));
         };
-        if slot
-            .as_ref()
-            .is_none_or(|(worker, applied)| worker.is_stopped() || applied != &files)
-        {
+        let files = inputs.files();
+        if slot.as_ref().is_none_or(|(worker, applied)| {
+            worker.is_stopped() || applied != &files || worker.link.shell != shell_on
+        }) {
             *slot = None;
             self.live.replace(None);
-            match self.start(&files).await {
+            match self.start(&files, config, shell_on).await {
                 Ok(worker) => *slot = Some((worker, files)),
                 Err(error) => {
                     self.log_start_failure("evaluate", &error);
@@ -1380,7 +1381,10 @@ impl LazyWorker {
             .as_mut()
             .ok_or_else(|| Box::new(failed("Session worker is unavailable.".into())))?;
         worker.saved = false;
-        if let Err(error) = self.refresh_session_context(worker, call).await {
+        if let Err(error) = self
+            .refresh_session_context(worker, call, inputs.agent.as_ref())
+            .await
+        {
             glog!(session = self.facts.session.id; "Cannot bind the session context: {error}");
             *slot = None;
             self.live.replace(None);
@@ -1946,31 +1950,38 @@ impl LazyWorker {
         &self,
         worker: &retained::Worker,
         call: &Invocation,
+        child: Option<&Value>,
     ) -> io::Result<()> {
         let Some(gw) = self.gateway.upgrade() else {
             return Ok(());
         };
         let sid = &self.facts.session.id;
-        let snapshot = self
-            .store
-            .session_context(sid.clone())
-            .await
-            .map_err(|error| io::Error::other(format!("{error:?}")))?;
+        // The worker sets the project root. Sampling it does not depend on the
+        // store snapshot, shell status or Council membership.
+        let root = self
+            .session_context
+            .borrow()
+            .project_root()
+            .map(PathBuf::from);
+        let (snapshot, _, environment, group) = tokio::join!(
+            self.store.session_context(sid.clone()),
+            self.shell_context.sample(sid),
+            session_facts::environment(root, ToolClock(Instant::now()).wall_ms()),
+            vis_gateway_core::council::group(&gw, sid, None),
+        );
+        let snapshot = snapshot.map_err(|error| io::Error::other(format!("{error:?}")))?;
         let mut data = snapshot
             .as_ref()
             .and_then(Value::as_object)
             .map(SessionContext::from_snapshot)
             .unwrap_or_default()
             .with_worker(&self.session_context.borrow());
-        let root = data.project_root().map(PathBuf::from);
-        self.shell_context.sample(sid).await;
         data.set_shells(self.shell_context.current(sid))?;
         if let Some(position) = self.position {
             data.set_scope(position, call.iteration, call.index.saturating_add(1));
         }
-        let child = self.store.agent_get(sid.clone()).await.ok().flatten();
-        data.set_agent(self.facts.session.channel != "cli", child.as_ref());
-        if let Ok(group) = vis_gateway_core::council::group(&gw, sid, None).await {
+        data.set_agent(self.facts.session.channel != "cli", child);
+        if let Ok(group) = group {
             let mut pending = self
                 .store
                 .guest_council_replies(sid.clone(), self.activation.clone(), group.clone())
@@ -1982,7 +1993,7 @@ impl LazyWorker {
             data.set_council(group, pending);
         }
         data.set_environment(
-            session_facts::environment(root, ToolClock(Instant::now()).wall_ms()).await,
+            environment,
             extension_scope::context_digest(self.scope.borrow().catalog.as_deref()),
         )?;
         if !self.live_turn {
@@ -1996,16 +2007,46 @@ impl LazyWorker {
         .await
     }
 
-    async fn files(&self) -> Result<Value, ApiError> {
-        let Some(gw) = self.gateway.upgrade() else {
-            return Ok(Value::Null);
+    /// Check the actual store and file inputs before reusing a worker. Watcher
+    /// events may arrive after the next block has already started.
+    async fn block_inputs(&self) -> io::Result<(BlockInputs, Config, bool)> {
+        let mut paths = self.configuration.paths.clone();
+        paths.root = self.facts.root.clone();
+        let files = self.configuration.files.clone();
+        let (inputs, config) = tokio::join!(
+            self.store.block_inputs(self.facts.session.id.clone()),
+            Config::read(files.clone(), paths.clone(), ConfigSources::default()),
+        );
+        let inputs = inputs.map_err(|error| io::Error::other(format!("{error:?}")))?;
+        let config = config.map_err(io::Error::other)?;
+        let sources = ConfigSources::from_saved(inputs.session.get(vis_config::SESSION_SOURCES));
+        let scoped;
+        let settings = if sources == ConfigSources::default() && inputs.root == paths.root {
+            &config
+        } else {
+            paths.root.clone_from(&inputs.root);
+            scoped = Config::read(files, paths, sources)
+                .await
+                .map_err(io::Error::other)?;
+            &scoped
         };
-        Ok(gw
-            .services()
-            .store
-            .agent_get(self.facts.session.id.clone())
-            .await?
-            .map_or(Value::Null, |mut row| row["files"].take()))
+        if let Some(gw) = self.gateway.upgrade() {
+            gw.set_secrets_redact(vis_gateway_core::secrets::redact_setting(
+                &settings.global_raw(),
+            ));
+            gw.secrets().borrow_mut().reset();
+        }
+        let host = self
+            .host
+            .upgrade()
+            .ok_or_else(|| io::Error::other("Session host stopped."))?;
+        let shell_on = host
+            .shell_states
+            .admission
+            .borrow_mut()
+            .resolve(settings, inputs.group.as_ref(), &inputs.session)
+            .ok_or_else(|| io::Error::other("Invalid bash setting."))?;
+        Ok((inputs, config, shell_on))
     }
 
     async fn bindings(&self, scope: &TurnScope) -> super::callbacks::Bindings {
@@ -2041,21 +2082,18 @@ impl LazyWorker {
                     super::mcp::bindings::tool_bindings(&gw.services().mcp, &owners, &taken).await;
                 bindings.mcp = Some(owners);
             }
+        } else {
+            bindings.installed = Some(scope.extensions.clone());
         }
-        bindings.installed = Some(scope.extensions.clone());
         bindings
     }
 
-    async fn start(&self, files: &Value) -> io::Result<retained::Worker> {
-        let mut paths = self.configuration.paths.clone();
-        paths.root = self.facts.root.clone();
-        let config = Config::read(
-            self.configuration.files.clone(),
-            paths,
-            ConfigSources::default(),
-        )
-        .await
-        .map_err(io::Error::other)?;
+    async fn start(
+        &self,
+        files: &Value,
+        config: Config,
+        shell_on: bool,
+    ) -> io::Result<retained::Worker> {
         let global = config.global_raw();
         let raw = config.raw();
         let package = interpreter::bind_scope(self.package.clone(), &self.home).await?;
@@ -2065,17 +2103,13 @@ impl LazyWorker {
         let root_dir = self.facts.root.as_ref().map(PathBuf::from);
         let sid = self.facts.session.id.clone();
         let files = files.clone();
-        {
-            let package = self.package.clone();
-            let store = self.home.join("runtimes");
-            crate::host::spawn_blocking(move || session_peer::review(&package, &store))
-                .await
-                .map_err(io::Error::other)??
-        };
+        let reviewed = self.package.clone();
+        let store = self.home.join("runtimes");
+        let review = crate::host::spawn_blocking(move || session_peer::review(&reviewed, &store));
         let scope = self.scope.borrow().clone();
         let mut bindings = self.bindings(&scope).await;
+        review.await.map_err(io::Error::other)??;
         let declarations = bindings.declarations();
-        let shell_on = read_shell_on(&self.gateway, &sid).await;
         let reusable = files.is_null();
         let prior = self.prior.take();
         if let Some(mut entry) = prior

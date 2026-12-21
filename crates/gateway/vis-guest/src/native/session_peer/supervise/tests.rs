@@ -92,7 +92,7 @@ fn make_session(
                     version: 1,
                 },
                 limits: Limits::default(),
-                features: vec![],
+                features: vec![REUSE_TOOLS.into()],
                 required_features: vec![],
             },
             handler,
@@ -106,11 +106,53 @@ fn make_session(
         .configure(
             1,
             vis_testkit::load_fixture("session-context"),
-            json!([]),
+            Some(json!([])),
             deadline(),
         )
         .unwrap();
     (session, fake)
+}
+
+#[test]
+fn configure_omits_tools_only_after_negotiation_and_ack() {
+    for reuse in [true, false] {
+        let (tx, _) = mpsc::channel();
+        let (session, fake) = make_session(Arc::new(Calls(tx)), move |mut peer| {
+            let hello = peer.recv("hello");
+            let features = if reuse {
+                hello["features"].clone()
+            } else {
+                json!([])
+            };
+            peer.send(
+                json!({"id":hello["id"],"value":{"protocol_version":2,"role":"session",
+                "limits":hello["limits"],"features":features,"codec":{"id":"fake","version":1}}}),
+            );
+            let first = peer.recv("configure");
+            assert_eq!(first["tools"], json!([]));
+            peer.send(json!({"id":first["id"],"value":{}}));
+            let next = peer.recv("configure");
+            assert_eq!(next.get("tools").is_none(), reuse);
+            assert_eq!(next["revision"], 2);
+            peer.send(json!({"id":next["id"],"value":{}}));
+            let done = peer.recv("shutdown");
+            peer.send(json!({"id":done["id"],"value":{}}));
+        });
+        assert_eq!(session.reuses_tools(), reuse);
+        let context = json!({"cwd":"."});
+        if !reuse {
+            assert!(
+                session
+                    .configure(2, context.clone(), None, deadline())
+                    .is_err()
+            );
+        }
+        session
+            .configure(2, context, (!reuse).then(|| json!([])), deadline())
+            .unwrap();
+        session.shutdown(deadline()).unwrap();
+        fake.join().unwrap();
+    }
 }
 
 #[test]

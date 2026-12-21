@@ -236,6 +236,32 @@ async fn run(test: impl Future<Output = ()>) {
         .await;
 }
 
+#[tokio::test]
+#[ignore = "Needs the pinned runtime package and OS jail resources"]
+async fn shell_access_tracks_setting_changes_in_a_running_turn() {
+    use vis_gateway_core::store::SettingOwner;
+    run(Box::pin(async {
+        let rig = Rig::new().await;
+        let probe = "print('bash' in globals())";
+        assert_eq!(rig.block(probe).await.trim(), "True");
+        let store = &rig.host.store;
+        let owner = SettingOwner::Session(rig.facts.session.id.clone());
+        for (value, expected) in [(Some(json!(false)), "False"), (None, "True")] {
+            let current = store.settings_read(owner.clone()).await.unwrap();
+            store
+                .settings_write(
+                    owner.clone(),
+                    current,
+                    BTreeMap::from([("bash".into(), value)]),
+                )
+                .await
+                .unwrap();
+            assert_eq!(rig.block(probe).await.trim(), expected);
+        }
+    }))
+    .await;
+}
+
 /// One reload after the renewal and before the `before` hooks.
 #[tokio::test]
 #[ignore = "Needs the pinned runtime package and OS jail resources"]

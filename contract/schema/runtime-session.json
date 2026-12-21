@@ -353,8 +353,8 @@
           }
         }
       },
-      "required": ["id", "op", "revision", "context", "tools"],
-      "description": "Replace context and tools atomically while idle. A collision fails the update. The encoded frame fits configure_bytes."
+      "required": ["id", "op", "revision", "context"],
+      "description": "Replace context and tools atomically while idle. Only after both sides select reuse-tools in hello may the host omit tools to retain the last accepted declarations in this peer. The first update must include tools. An empty array removes all tools. Each revision replaces the bindings. A collision fails the update. The encoded frame fits configure_bytes."
     },
     "eval": {
       "type": "object",

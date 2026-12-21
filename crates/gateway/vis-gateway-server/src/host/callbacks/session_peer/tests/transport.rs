@@ -163,7 +163,7 @@ fn connect(bridge: Bridge, tools: Value) -> Session {
         .configure(
             1,
             vis_testkit::load_fixture("session-context"),
-            tools,
+            Some(tools),
             Instant::now() + IO_LIMIT,
         )
         .unwrap();

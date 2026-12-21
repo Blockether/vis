@@ -530,6 +530,50 @@ impl vis_inference::DictationLanguageStore for NativeStore {
     }
 }
 
+/// One store read supplies the agent grants and the setting owners for a block.
+pub(crate) struct BlockInputs {
+    pub agent: Option<Value>,
+    pub root: Option<String>,
+    pub group: Option<Settings>,
+    pub session: Settings,
+}
+
+impl BlockInputs {
+    pub(crate) fn files(&self) -> Value {
+        self.agent
+            .as_ref()
+            .map_or(Value::Null, |row| row["files"].clone())
+    }
+}
+
+impl NativeStore {
+    pub(crate) fn block_inputs(&self, id: String) -> StoreFuture<'_, BlockInputs> {
+        self.call(move |w| {
+            let page = w
+                .session_page(&id)?
+                .ok_or(db::Error::Invalid("Missing session"))?;
+            let project = if let Some(pid) = page.session.project_id {
+                w.db.project_get(&pid)?
+            } else if let Some(root) = &page.root {
+                w.db.project_get_by_root(None, root)?
+            } else {
+                None
+            };
+            let group = page
+                .session
+                .group_id
+                .map(|gid| w.db.scoped_settings(db::SettingScope::Group, &gid))
+                .transpose()?;
+            Ok(BlockInputs {
+                agent: page.agent.map(serde_json::to_value).transpose()?,
+                root: project.and_then(|p| p.root).or(page.root),
+                group,
+                session: w.db.scoped_settings(db::SettingScope::Session, &id)?,
+            })
+        })
+    }
+}
+
 fn editable(scope: db::SettingScope, mut settings: Settings) -> Settings {
     if scope == db::SettingScope::Session {
         settings.remove(DICTATION_LANGUAGE);

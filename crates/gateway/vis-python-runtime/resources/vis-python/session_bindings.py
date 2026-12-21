@@ -160,7 +160,9 @@ async def read_attachment(invoke, revision, args):
 def stub(tool, revision, invoke, facts):
     params = []
     wire_names = {}
-    discovery = tool["id"] in {"session.doc", "session.apropos"}
+    # Keep the declaration out of the stub closure. It can span revisions.
+    tool_id = tool["id"]
+    discovery = tool_id in {"session.doc", "session.apropos"}
     for spec in tool["params"]:
         if discovery and spec["name"] == "facts":
             continue
@@ -174,7 +176,7 @@ def stub(tool, revision, invoke, facts):
     signature = inspect.Signature(params)
 
     def call(*args, **kwargs):
-        if tool["id"] == "session.grep":
+        if tool_id == "session.grep":
             if len(args) > 1:
                 raise TypeError("grep takes one query or search map")
             if args:
@@ -182,7 +184,7 @@ def stub(tool, revision, invoke, facts):
                 if spec.keys() & kwargs.keys():
                     raise TypeError("Duplicate grep argument")
                 kwargs = {**spec, **kwargs}
-            return invoke(revision, tool["id"], kwargs)
+            return invoke(revision, tool_id, kwargs)
         try:
             bound = signature.bind_partial(*args, **kwargs)
         except TypeError:
@@ -194,13 +196,13 @@ def stub(tool, revision, invoke, facts):
                 ) from None
             raise
         if discovery:
-            return invoke(revision, tool["id"], dict(bound.arguments, facts=facts))
+            return invoke(revision, tool_id, dict(bound.arguments, facts=facts))
         payload = {wire_names[k]: v for k, v in bound.arguments.items()}
-        if tool["id"] == "session.read_attachment":
+        if tool_id == "session.read_attachment":
             return read_attachment(invoke, revision, payload)
-        if tool["id"] == "session.read_session":
-            return history.read(invoke(revision, tool["id"], payload))
-        return invoke(revision, tool["id"], payload)
+        if tool_id == "session.read_session":
+            return history.read(invoke(revision, tool_id, payload))
+        return invoke(revision, tool_id, payload)
 
     call.__signature__ = signature
     call.__name__ = name(public_path(tool)[-1])

@@ -86,28 +86,27 @@ pub(crate) fn generation() -> u64 {
 /// Whether a change of this path can change a prompt. In a `.git` folder only
 /// the index counts: it changes the list of nested projects.
 fn counts(path: &Path, global_extensions: &Path) -> bool {
-    let parts: Vec<_> = path
-        .components()
-        .filter_map(|part| match part {
-            Component::Normal(name) => name.to_str(),
-            Component::Prefix(_)
-            | Component::RootDir
-            | Component::CurDir
-            | Component::ParentDir => None,
-        })
-        .collect();
-    let Some((last, parents)) = parts.split_last() else {
+    let mut parts = path.components().rev().filter_map(|part| match part {
+        Component::Normal(name) => Some(name),
+        _ => None,
+    });
+    let Some(mut child) = parts.next() else {
         return false;
     };
-    if parents.contains(&".git") {
-        return parents.last() == Some(&".git") && *last == "index";
+    let folder = |part: &std::ffi::OsStr| part.to_str().is_some_and(|s| FOLDERS.contains(&s));
+    let mut relevant = path.starts_with(global_extensions)
+        || child.to_str().is_some_and(|s| NAMES.contains(&s))
+        || folder(child);
+    // Inspect adjacent components without allocating a list on every file event.
+    // A project extension lives under .vis/extensions, never src/extensions.
+    for parent in parts {
+        if parent == ".git" {
+            return path.ends_with(".git/index");
+        }
+        relevant |= folder(parent) || (parent == ".vis" && child == "extensions");
+        child = parent;
     }
-    // Source trees can also have an "extensions" folder. Only the configured
-    // global directory and project .vis/extensions provide extension packages.
-    NAMES.contains(last)
-        || path.starts_with(global_extensions)
-        || parts.windows(2).any(|pair| pair == [".vis", "extensions"])
-        || parts.iter().any(|part| FOLDERS.contains(part))
+    relevant
 }
 
 /// Whether a watcher event can change a prompt. A lost event can hide a change.
@@ -310,6 +309,10 @@ mod tests {
         }
         for path in [
             "/r/src/main.rs",
+            "/r/extensions/tool.py",
+            "/r/.vis/other/extensions/file.py",
+            "/r/.vis/extensions-old/tool.py",
+            "/r/.vis/extensions/tool/.git/objects/id",
             "/h/custom/packages-other/tool.py",
             "/r/crates/server/src/host/extensions/package/session.rs",
             "/r/src/extensions/.vis-edit-123.tmp",

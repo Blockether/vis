@@ -126,7 +126,7 @@ fn launch_session(
             run_dir: &scratch,
             offer: Offer {
                 codec: codec.clone(),
-                features: vec![],
+                features: vec![vis_guest::native::session_peer::supervise::REUSE_TOOLS.into()],
                 required_features: vec![],
                 limits: Limits::default(),
             },
@@ -144,10 +144,10 @@ fn launch_session(
     peer.configure(
         1,
         context,
-        json!([{
+        Some(json!([{
             "id":"test.echo", "path":["test_echo"],
             "params":[{"name":"name","required":true,"kind":"positional_or_keyword"}]
-        }]),
+        }])),
         Instant::now() + Duration::from_secs(8),
     )
     .unwrap();
@@ -234,7 +234,8 @@ fn real_session_context_replaces_roots_and_grants_together() {
         .as_object_mut()
         .unwrap()
         .remove("lib");
-    peer.configure(2, next, json!([]), deadline()).unwrap();
+    let tools = (!peer.reuses_tools()).then(|| json!([]));
+    peer.configure(2, next, tools, deadline()).unwrap();
     check("example absent absent");
     peer.shutdown(deadline()).unwrap();
 }

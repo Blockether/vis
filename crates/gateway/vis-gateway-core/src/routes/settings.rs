@@ -457,45 +457,12 @@ impl SettingInputs {
     }
 
     fn layers<'a>(&'a self, target: &Target, project: &'a Value) -> Vec<Layer<'a>> {
-        let mut layers = vec![
-            Layer {
-                scope: "global",
-                raw: self.config.layer(Tier::GlobalYaml),
-                stored: None,
-            },
-            Layer {
-                scope: "global",
-                raw: self.config.layer(Tier::State),
-                stored: None,
-            },
-        ];
-        if target.root.is_some() {
-            layers.extend([
-                Layer {
-                    scope: "project",
-                    raw: self.config.layer(Tier::ProjectYaml),
-                    stored: None,
-                },
-                Layer {
-                    scope: "project",
-                    raw: project,
-                    stored: None,
-                },
-            ]);
-        }
-        for (scope, stored) in [
-            ("group", self.group.as_ref()),
-            ("session", self.session.as_ref()),
-        ] {
-            if let Some(stored) = stored {
-                layers.push(Layer {
-                    scope,
-                    raw: &Value::Null,
-                    stored: Some(stored),
-                });
-            }
-        }
-        layers
+        settings::layers(
+            &self.config,
+            target.root.as_ref().map(|_| project),
+            self.group.as_ref(),
+            self.session.as_ref(),
+        )
     }
 
     fn with_default(

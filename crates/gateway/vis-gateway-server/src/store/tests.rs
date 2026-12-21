@@ -2770,14 +2770,31 @@ async fn settings_preserve_scope_lineage_and_session_sources() {
     .await;
     let sid = normal["id"].as_str().unwrap();
     let isolated_id = isolated["id"].as_str().unwrap();
-    let before = reads.0.get();
-    for (id, expected) in [(sid, false), (isolated_id, true)] {
+    let cached = std::cell::RefCell::new(vis_config::settings::ShellSwitch::default());
+    let check_shell = async |id: &str, expected: bool| {
+        let inputs = store.block_inputs(id.into()).await.unwrap();
+        let service = &g.services().configuration;
+        let mut paths = service.paths.clone();
+        paths.root.clone_from(&inputs.root);
+        let sources =
+            vis_config::ConfigSources::from_saved(inputs.session.get(vis_config::SESSION_SOURCES));
+        let config = vis_config::Config::read(service.files.clone(), paths, sources)
+            .await
+            .unwrap();
+        let value = cached
+            .borrow_mut()
+            .resolve(&config, inputs.group.as_ref(), &inputs.session);
+        assert_eq!(value, Some(expected));
         assert_eq!(
             vis_gateway_core::session_setting(&g, id, "bash")
                 .await
                 .unwrap(),
             expected
         );
+    };
+    let before = reads.0.get();
+    for (id, expected) in [(sid, false), (sid, false), (isolated_id, true)] {
+        check_shell(id, expected).await;
     }
     assert_eq!(
         reads.0.get(),
@@ -2869,6 +2886,32 @@ async fn settings_preserve_scope_lineage_and_session_sources() {
             expected
         );
     }
+    call(
+        &g,
+        "POST",
+        "/v1/settings",
+        json!({"scope":"group","target_id":gid,"id":"bash","action":"value","value":false}),
+        200,
+        Some("setting"),
+    )
+    .await;
+    check_shell(isolated_id, false).await;
+    call(
+        &g,
+        "POST",
+        "/v1/settings",
+        json!({"scope":"session","target_id":sid,"id":"bash","action":"value","value":true}),
+        200,
+        Some("setting"),
+    )
+    .await;
+    check_shell(sid, true).await;
+    check_shell(isolated_id, false).await;
+    store
+        .session_patch(isolated_id.into(), SessionPatch::Group(None))
+        .await
+        .unwrap();
+    check_shell(isolated_id, true).await;
     assert_eq!(
         std::fs::read_to_string(root.join("vis.yml")).unwrap(),
         authored

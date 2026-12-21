@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use std::{
     cell::{Cell, RefCell},
     io,
-    rc::Rc,
+    rc::{Rc, Weak},
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicU64, Ordering},
@@ -23,7 +23,7 @@ use vis_guest::{
             bulk::Seal,
             supervise::{
                 Call, CallHandler, CallReply, EvalKey, EvalReport, InterruptReason, Launch, Offer,
-                Session, SessionError,
+                REUSE_TOOLS, Session, SessionError,
             },
             wire::{Codec, Limits, PeerError},
         },
@@ -120,7 +120,7 @@ impl Runtime for RuntimeStart {
             // Advertise only implementable features. The currently shipped peers require none.
             let offer = Offer {
                 codec: codec.clone(),
-                features: vec![],
+                features: vec![REUSE_TOOLS.into()],
                 required_features: features,
                 limits: Limits::default(),
             };
@@ -161,6 +161,7 @@ impl Runtime for RuntimeStart {
                 interrupt_requested: Cell::new(false),
                 binding: RefCell::new(None),
                 catalogs: RefCell::default(),
+                configured: Cell::default(),
                 generation,
             });
             self.slot.replace(Some(peer.clone()));
@@ -221,6 +222,7 @@ pub(in super::super) struct Peer {
     interrupt_requested: Cell<bool>,
     binding: RefCell<Option<Binding>>,
     catalogs: RefCell<CatalogCache>,
+    configured: Cell<Weak<Catalog>>,
     generation: u64,
 }
 
@@ -288,16 +290,23 @@ impl Peer {
             .get()
             .checked_add(1)
             .ok_or_else(|| io::Error::other("Session revision limit reached."))?;
-        let tools = self
+        let catalog = self
             .binding
             .borrow()
             .as_ref()
             .ok_or_else(|| io::Error::other("The session peer has no binding."))?
             .catalog
-            .tools();
+            .clone();
+        // Only an acknowledged catalog in this process can be retained. A failed
+        // or cancelled update forces the next configure to send all declarations.
+        let previous = self.configured.take();
+        let current = Rc::downgrade(&catalog);
+        let tools =
+            (!self.session.reuses_tools() || !previous.ptr_eq(&current)).then(|| catalog.tools());
         let session = self.session.clone();
         blocking(move || session.configure(revision, context, tools, deadline(CONTROL_LIMIT)))
             .await?;
+        self.configured.set(current);
         self.revision.set(revision);
         Ok(())
     }

@@ -72,6 +72,9 @@
       ]
     }
   },
+  "configure with retained tools": {
+    "frame": {"id": 3, "op": "configure", "revision": 2, "context": {"cwd": "."}}
+  },
   "configure ack": {"definition": "ack", "frame": {"id": 2, "value": {}}},
   "inline eval": {
     "frame": {"id": 3, "op": "eval", "revision": 1, "source": {"text": "print(\"hé\")"}, "name": "example"}

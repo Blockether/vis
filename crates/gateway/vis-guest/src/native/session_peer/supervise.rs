@@ -34,6 +34,9 @@ mod tests;
 mod transfer;
 pub use calls::{Call, CallHandler, CallReply};
 
+/// A configure frame may retain the last acknowledged tool declarations.
+pub const REUSE_TOOLS: &str = "reuse-tools";
+
 const START_LIMIT: Duration = Duration::from_secs(10);
 // A first jailed worker start on a fresh Windows ARM64 runner took over 10 s.
 const LAUNCH_LIMIT: Duration = Duration::from_secs(60);
@@ -174,6 +177,7 @@ impl Drop for Permit {
 
 pub struct Session {
     core: Arc<Core>,
+    reuse_tools: bool,
     codec: Codec,
     operation: Mutex<()>,
 }
@@ -527,8 +531,9 @@ impl Session {
             working_calls: AtomicUsize::new(0),
             permit: Arc::new(config.permit),
         });
-        let session = Self {
+        let mut session = Self {
             core,
+            reuse_tools: false,
             codec: config.offer.codec.clone(),
             operation: Mutex::new(()),
         };
@@ -537,10 +542,17 @@ impl Session {
         Ok(session)
     }
 
-    fn hello(&self, offer: &Offer, deadline: Instant) -> Result<()> {
+    fn hello(&mut self, offer: &Offer, deadline: Instant) -> Result<()> {
         let id = self.core.enqueue("hello", "hello_reply", json!({"protocol_version":2,"role":"session","limits":offer.limits,"features":offer.features}))?;
-        self.core.wait_reply(id, deadline)?;
+        let reply = self.core.wait_reply(id, deadline)?;
+        self.reuse_tools = reply["features"]
+            .as_array()
+            .is_some_and(|features| features.iter().any(|f| f == REUSE_TOOLS));
         Ok(())
+    }
+
+    pub fn reuses_tools(&self) -> bool {
+        self.reuse_tools
     }
 
     pub fn is_active(&self) -> bool {
@@ -565,19 +577,26 @@ impl Session {
         &self,
         revision: u64,
         context: Value,
-        tools: Value,
+        tools: Option<Value>,
         deadline: Instant,
     ) -> Result<()> {
         let _op = self.operation()?;
-        if revision <= self.core.state().revision {
+        let previous = self.core.state().revision;
+        if revision <= previous {
             return Err(wire::invalid("invalid configure revision").into());
         }
-        let fields = Value::Object(Map::from_iter([
+        let mut fields = Map::from_iter([
             ("revision".into(), revision.into()),
             ("context".into(), context),
-            ("tools".into(), tools),
-        ]));
-        let id = self.core.enqueue("configure", "ack", fields)?;
+        ]);
+        if let Some(tools) = tools {
+            fields.insert("tools".into(), tools);
+        } else if previous == 0 || !self.reuse_tools {
+            return Err(wire::invalid("missing tool declarations").into());
+        }
+        let id = self
+            .core
+            .enqueue("configure", "ack", Value::Object(fields))?;
         self.core.wait_reply(id, deadline)?;
         let mut state = self.core.state();
         state.revision = revision;

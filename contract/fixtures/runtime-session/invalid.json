@@ -150,6 +150,7 @@
       "features": ["stacks", "extra"]
     }
   },
+  "null tools": {"frame": {"id": 3, "op": "configure", "revision": 2, "context": {"cwd": "."}, "tools": null}},
   "configure missing revision": {"frame": {"id": 2, "op": "configure", "context": {}, "tools": []}},
   "invalid binding kind": {
     "frame": {

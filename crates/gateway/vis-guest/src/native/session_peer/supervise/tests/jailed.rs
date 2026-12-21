@@ -91,7 +91,7 @@ fn exercise(
     session.configure(
         1,
         vis_testkit::load_fixture("session-context"),
-        json!([]),
+        Some(json!([])),
         deadline(),
     )?;
     let bytes = b"checkpoint";

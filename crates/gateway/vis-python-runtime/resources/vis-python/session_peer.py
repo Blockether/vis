@@ -79,9 +79,10 @@ MAX_ID = (1 << 53) - 1
 MAX_CONTROL = 20 << 20
 BULK_BYTES = 64 << 10
 BULK_HEADER = struct.Struct(">QI")
+OPTIONAL = {"eval": {"name"}, "configure": {"tools"}}
 FIELDS = {
     "hello": {"protocol_version", "role", "limits", "features"},
-    "configure": {"revision", "context", "tools"},
+    "configure": {"revision", "context"},
     "eval": {"revision", "source"},
     "interrupt": {"eval", "reason"},
     "capture": {"sink"},
@@ -233,7 +234,7 @@ def validate(frame, limits):
         else:
             shape(frame, {"id", "value"})
         return
-    shape(frame, FIELDS[op] | {"id", "op"}, {"name"} if op == "eval" else ())
+    shape(frame, FIELDS[op] | {"id", "op"}, OPTIONAL.get(op, ()))
     if op == "hello":
         number(frame["protocol_version"], 2, 2)
         require(frame["role"] == "session")
@@ -248,8 +249,11 @@ def validate(frame, limits):
         require(len(features) == len(set(features)))
     elif op == "configure":
         number(frame["revision"], 1, MAX_ID)
-        require(type(frame["context"]) is dict and type(frame["tools"]) is list)
+        require(type(frame["context"]) is dict)
         require(len(encode(frame)) <= limits["configure_bytes"])
+        if "tools" not in frame:
+            return
+        require(type(frame["tools"]) is list)
         for tool in frame["tools"]:
             shape(tool, {"id", "path", "params"}, {"doc"})
             string(tool["id"], 128)
@@ -613,6 +617,8 @@ class Peer:
         self.hello = False
         self.active = None
         self.revision = self.sent = 0
+        self.reuse_tools = False
+        self.tools = None
         self.namespace = {"__name__": "__vis_session__"}
         self.injected = dict(self.namespace)
         self.definitions = {}
@@ -938,6 +944,10 @@ class Peer:
         if revision <= self.revision:
             self.reject(frame, "revision", "Configure revisions must increase.")
             return
+        tools = frame.get("tools", self.tools)
+        if tools is None:
+            self.reject(frame, "configure", "Missing tool declarations.")
+            return
         try:
             retained = {
                 k for k, v in self.injected.items() if self.namespace.get(k) is v
@@ -947,7 +957,8 @@ class Peer:
             existing = (
                 self.namespace.keys() - self.injected.keys() - self.active_imports()
             )
-            names = bindings.build(frame["tools"], revision, self.invoke, existing)
+            # New stubs expire aliases and discard edits to the old tool tree.
+            names = bindings.build(tools, revision, self.invoke, existing)
             read, write = self.platform.grants(frame["context"])
         except (ValueError, KeyError, TypeError) as error:
             self.reject(frame, "configure", error)
@@ -965,19 +976,22 @@ class Peer:
             self.namespace.setdefault(key, value)
         self.platform.policy.read = read
         self.platform.policy.write = write
-        shell = processes.SERVICES <= {tool["id"] for tool in frame["tools"]}
+        ids = {tool["id"] for tool in tools}
+        shell = processes.SERVICES <= ids
         processes.install(
             self.call_sync if shell else None,
             (lambda tool, args: self.invoke(self.revision, tool, args))
             if shell
             else None,
         )
-        reader = "session.read_text" in {tool["id"] for tool in frame["tools"]}
+        reader = "session.read_text" in ids
         bindings.history.install(
             (lambda args: self.invoke(self.revision, "session.read_text", args))
             if reader
             else None
         )
+        if self.reuse_tools:
+            self.tools = tools
         self.revision = revision
         self.reply(frame, {})
 
@@ -1033,6 +1047,7 @@ class Peer:
             if not self.hello:
                 if op != "hello":
                     EXIT(1)
+                self.reuse_tools = "reuse-tools" in frame["features"]
                 self.wire.limits = {
                     key: min(offer, PEER_LIMITS[key])
                     for key, offer in frame["limits"].items()
@@ -1042,7 +1057,7 @@ class Peer:
                     {
                         "protocol_version": 2,
                         "role": "session",
-                        "features": [],
+                        "features": ["reuse-tools"] if self.reuse_tools else [],
                         "codec": CODEC,
                         "limits": self.wire.limits,
                     },
