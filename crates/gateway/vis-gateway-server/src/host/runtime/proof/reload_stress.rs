@@ -6,7 +6,7 @@ use super::*;
 const PROBE: &str = r#"import time
 from blockether import vis
 from blockether.vis import hooks, state
-ext = vis.Extension("NAME", description="Log each hook call.")
+ext = vis.Extension("NAME", description="Log each hook call.", prompt="Use NAME_who to check the version.")
 def log(when, event):
     last = event["args"][0].strip().splitlines()[-1]
     state.set(f"{time.time_ns():020d} {when}", f"NAME VERSION {when} {last}")
@@ -49,10 +49,26 @@ struct Rig {
 
 impl Rig {
     async fn new() -> Self {
+        Self::with_disabled(&[]).await
+    }
+
+    async fn with_disabled(extra: &[&str]) -> Self {
         let path = |name| PathBuf::from(env::var_os(name).expect("Set the session proof paths"));
         let scratch = Scratch(env::temp_dir().join(NativeRandom.uuid().unwrap()));
         let home = scratch.0.join("state");
         let root = scratch.0.join("project");
+        // The test executable cannot serve native compiler workers as the gateway does.
+        if let Some(target) = vis_guest::native::Target::host() {
+            let base = home.join("extensions/.native").join(target.tag());
+            for name in ["vis-lang-clojure", "vis-lang-rust"]
+                .into_iter()
+                .chain(extra.iter().copied())
+            {
+                let package = base.join(name);
+                fs::create_dir_all(&package).unwrap();
+                fs::write(package.join(".disabled"), []).unwrap();
+            }
+        }
         let runtime = installed_package(&path("VIS_TEST_SESSION_PACKAGE"), &home);
         fs::create_dir_all(root.join(".vis/extensions")).unwrap();
         let root = root.canonicalize().unwrap();
@@ -494,13 +510,15 @@ async fn an_unreadable_directory_does_not_drop_the_guard() {
 #[ignore = "Needs the pinned runtime package and OS jail resources"]
 async fn a_failed_load_does_not_run_old_tools() {
     run(Box::pin(async {
-        let rig = Rig::new().await;
-        let text = "from blockether import vis\next = vis.Extension(\"guard\", description=\"Give a version.\")\nasync def old_tool() -> str:\n    \"\"\"Give the version.\"\"\"\n    return \"old code\"\next.expose(old_tool, name=\"old_tool\")\n";
+        // A before hook refuses the whole block instead of stopping stale tools.
+        let rig = Rig::with_disabled(&["vis-lang-python"]).await;
+        let text = "from blockether import vis\next = vis.Extension(\"guard\", description=\"Give a version.\", prompt=\"Use old_tool to check the version.\")\nasync def old_tool() -> str:\n    \"\"\"Give the version.\"\"\"\n    return \"old code\"\next.expose(old_tool, name=\"old_tool\")\n";
         fs::write(rig.file("guard"), text).unwrap();
         rig.reload().await;
         let call = "print(await old_tool())";
         assert_eq!(rig.block(call).await.trim(), "old code");
         let old = rig.turn.extensions();
+        assert!(!old.guards(&rig.tool));
         let _hook = old.hold();
         rig.reload().await;
         let config = rig.root.join("vis.yml");
@@ -511,7 +529,7 @@ async fn a_failed_load_does_not_run_old_tools() {
         .unwrap();
         let out = self::text(rig.raw(call).await);
         assert!(!out.contains("old code"), "{out}");
-        assert!(old.is_revoked());
+        assert!(old.is_revoked(), "{out}");
     }))
     .await;
 }
