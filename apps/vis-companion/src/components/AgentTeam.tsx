@@ -671,8 +671,9 @@ function TeamTree({ rows, leader, now, onSelect, dock }: TableProps) {
         <TeamProse text={leader.note} className="py-(--layout-sm)" />
       )}
       {dock && graph}
-      <ul data-disclosure-group className={lines ? 'ml-(--layout-sm)' : undefined}>
+      <ul data-disclosure-group style={{ '--role': `${ROLE_WIDTH}ch` } as CSSProperties} className={lines ? '@container ml-(--layout-sm)' : '@container'}>
         {rows.map((agent, index) => {
+          const role = agentRole(agent);
           const status = agentStatus(agent);
           const running = status.text === 'running';
           const update = running && (agent.note || agent.activity) ? agentUpdate(agent, rows) : undefined;
@@ -683,7 +684,10 @@ function TeamTree({ rows, leader, now, onSelect, dock }: TableProps) {
               </span>}
               <AgentReply agent={agent} label={agentKey(agent, index)} onSelect={onSelect}>
                 <span title={status.text} className={`${status.ink} figures-table`}>{agentKey(agent, index)}</span>
-                <span className={`truncate group-enabled:group-hover:underline text-white ${running ? 'emphasis-strong' : ''}`}>{agentLabel(agent, rows)}</span>
+                <span className="flex min-w-0 flex-col @md:flex-row @md:items-baseline @md:gap-(--layout-gap)">
+                  <span className={`shrink-0 truncate casing-heading @md:w-(--role) ${role.ink}`}>{role.text}</span>
+                  <span className={`truncate group-enabled:group-hover:underline text-white ${running ? 'emphasis-strong' : ''}`}>{agentLabel(agent, rows)}</span>
+                </span>
                 <span className="sr-only">{status.text}</span>
                 {update && (
                   <span className="col-start-2 min-w-0 line-clamp-1 whitespace-normal text-left type-trace-detail text-dialog-hint [overflow-wrap:anywhere]">

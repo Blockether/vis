@@ -1,4 +1,3 @@
-import { PathStep, type AgentStep } from './AgentCrumb';
 import { iconSize } from '@/components/ui/classes';
 import { sessionBarClass } from './session-bar';
 import { Input } from '@/components/ui/input';
@@ -52,7 +51,6 @@ function GoalMark({ goal }: { goal: SessionGoal }) {
 }
 
 export type SessionHeaderModel = Readonly<{
-  agentPath?: Readonly<{ parent: AgentStep; self: AgentStep }>;
   title: string;
   sessionId: string;
   connected: boolean;
@@ -108,13 +106,7 @@ function SessionTitle({ model, rename, stopRename, openMenu, expanded }: {
       ) : (
         <Button type="button" variant="plain" className="min-w-0 truncate text-left"
           aria-haspopup="dialog" aria-expanded={expanded} onClick={openMenu}>
-          {model.agentPath ? (
-            <span data-agent-path>
-              <PathStep step={model.agentPath.parent} />
-              {' → '}
-              <PathStep step={model.agentPath.self} />
-            </span>
-          ) : model.title}
+          {model.title}
         </Button>
       )}
       {goal && <GoalMark key={goal.id} goal={goal} />}
