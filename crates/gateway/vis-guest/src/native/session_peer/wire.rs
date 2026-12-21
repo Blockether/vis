@@ -13,15 +13,15 @@ use std::{
 };
 
 static SCHEMA: LazyLock<Value> = LazyLock::new(|| {
-    serde_json::from_str(include_str!(
-        "../../../../../../contract/schema/runtime-session.json"
-    ))
+    serde_json::from_slice(&vis_codec::compression::embedded(include_bytes!(
+        "runtime-session.gen.json.zst"
+    )))
     .expect("session peer schema")
 });
 static PACKAGE: LazyLock<Value> = LazyLock::new(|| {
-    serde_json::from_str(include_str!(
-        "../../../../../../contract/schema/runtime-package.json"
-    ))
+    serde_json::from_slice(&vis_codec::compression::embedded(include_bytes!(
+        "runtime-package.gen.json.zst"
+    )))
     .expect("runtime package schema")
 });
 

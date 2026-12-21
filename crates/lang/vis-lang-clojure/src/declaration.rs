@@ -7,7 +7,8 @@ use vis_extension::{Error, Result};
 
 /// The tools, as `vis-extension.json` declares them.
 pub static ROWS: LazyLock<Vec<Value>> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("tools.json")).expect("the tool rows are valid JSON")
+    serde_json::from_str(vis_lang::language_text!("src/tools.json"))
+        .expect("the tool rows are valid JSON")
 });
 
 /// The declaration row of one tool.

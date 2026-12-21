@@ -9,7 +9,10 @@ pub(crate) const DEPTH: usize = 192;
 pub(crate) fn bundled() -> &'static [Value] {
     static DOCS: OnceLock<Vec<Value>> = OnceLock::new();
     DOCS.get_or_init(|| {
-        serde_json::from_str(include_str!("meta.json")).expect("bundled meta-schema JSON")
+        serde_json::from_slice(&vis_codec::compression::embedded(include_bytes!(
+            "meta.gen.json.zst"
+        )))
+        .expect("bundled meta-schema JSON")
     })
 }
 

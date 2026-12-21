@@ -94,13 +94,10 @@ fn timeout(args: &Value, default: f64) -> Result<Duration> {
     Duration::try_from_secs_f64(seconds)
         .map_err(|_| fault("timeout must be a positive number of seconds"))
 }
-/// The package declaration, without `implementations`; the host adds its own.
-const DECLARATION: &str = include_str!("../declaration.json");
-
 /// The package declaration: name, alias, prompt, permissions and tool groups.
 pub fn declaration() -> Value {
-    let mut value: Value =
-        serde_json::from_str(DECLARATION).expect("declaration.json is valid JSON");
+    let mut value: Value = serde_json::from_str(vis_lang::language_text!("declaration.json"))
+        .expect("declaration.json is valid JSON");
     value["version"] = env!("CARGO_PKG_VERSION").into();
     value["prompt"] = vis_lang::PROMPT.into();
     value

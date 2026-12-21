@@ -84,6 +84,34 @@ fn generate(root: &Path, check: bool) -> std::io::Result<()> {
             media(&openapi::read_schema(root, "media"))?.into_bytes(),
         ),
         (
+            root.join("crates/gateway/vis-guest/src/native/session_peer/runtime-session.gen.json.zst"),
+            asset("contract/schema/runtime-session.json")?,
+        ),
+        (
+            root.join("crates/gateway/vis-guest/src/native/session_peer/runtime-package.gen.json.zst"),
+            asset("contract/schema/runtime-package.json")?,
+        ),
+        (
+            root.join("crates/gateway/vis-gateway-core/src/model-presets.gen.json.zst"),
+            asset("contract/engine/model-presets.json")?,
+        ),
+        (
+            root.join("crates/wire/vis-schema/src/meta.gen.json.zst"),
+            asset("crates/wire/vis-schema/src/meta.json")?,
+        ),
+        (
+            root.join("crates/gateway/vis-inference/src/speech-manifest.gen.json.zst"),
+            asset("crates/gateway/vis-inference/speech-manifest.json")?,
+        ),
+        (
+            root.join("crates/gateway/vis-inference/src/decisions-manifest.gen.json.zst"),
+            asset("crates/gateway/vis-inference/decisions-manifest.json")?,
+        ),
+        (
+            root.join("crates/gateway/vis-inference/src/injection-manifest.gen.json.zst"),
+            asset("crates/gateway/vis-inference/injection-manifest.json")?,
+        ),
+        (
             root.join("crates/gateway/vis-guest/src/runtime/session_peer_limits_gen.rs"),
             session_peer_limits.into_bytes(),
         ),

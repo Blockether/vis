@@ -157,6 +157,15 @@ pub fn decompress(frame: &[u8], max_size: usize) -> Result<Vec<u8>, Error> {
     Ok(out)
 }
 
+/// Expand a small asset packed by vis-gen.
+#[expect(
+    clippy::expect_used,
+    reason = "vis-gen checks the embedded frame against its source"
+)]
+pub fn embedded(frame: &'static [u8]) -> Vec<u8> {
+    decompress(frame, 128 * 1024).expect("valid generated asset")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

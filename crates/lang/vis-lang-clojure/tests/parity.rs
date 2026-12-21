@@ -377,7 +377,7 @@ fn keyword_selects_one_var() {
 }
 
 #[test]
-fn test_scope_comes_from_explicit_selectors() {
+fn scope_comes_from_explicit_selectors() {
     let row = declaration::row("run_tests").unwrap();
     assert!(declaration::normalize(row, json!({"affected": true})).is_err());
     let args = declaration::normalize(row, json!({"paths": "test/a_test.clj", "keyword": "adds"}))

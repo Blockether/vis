@@ -3,6 +3,8 @@ mod pack;
 
 fn main() -> std::io::Result<()> {
     pack::pack(&[
+        "src/tools.json",
+        "src/package.json",
         "jvm/src/com/blockether/vis/lang/clojure/api.clj",
         "jvm/src/com/blockether/vis/lang/clojure/cli.clj",
         "jvm/src/com/blockether/vis/lang/clojure/coverage.clj",

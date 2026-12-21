@@ -4087,6 +4087,7 @@ dependencies = [
  "fancy-regex 0.14.0",
  "regex-automata",
  "serde_json",
+ "vis-codec",
 ]
 
 [[package]]

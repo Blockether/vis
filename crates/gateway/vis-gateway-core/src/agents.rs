@@ -1088,9 +1088,9 @@ async fn agent_view(gw: &Gateway, row: &Value) -> Result<Value, ApiError> {
 
 fn priority_list(setting: &Value) -> &Value {
     static PRESETS: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
-        serde_json::from_str(include_str!(
-            "../../../../contract/engine/model-presets.json"
-        ))
+        serde_json::from_slice(&vis_codec::compression::embedded(include_bytes!(
+            "model-presets.gen.json.zst"
+        )))
         .unwrap_or_default()
     });
     if setting["mode"] == "custom" && setting["custom"].is_array() {

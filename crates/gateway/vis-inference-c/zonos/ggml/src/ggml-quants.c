@@ -1,3 +1,4 @@
+#define GGML_DEFINE_IQ_GRIDS
 #define GGML_COMMON_IMPL_C
 #include "ggml-common.h"
 

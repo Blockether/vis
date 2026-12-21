@@ -4,22 +4,30 @@ use serde_json::Value;
 use vis_codec::etag::Sha256Hex;
 
 pub(crate) fn speech() -> Vec<Value> {
-    serde_json::from_str(include_str!("../speech-manifest.json")).expect("pinned speech manifest")
+    serde_json::from_slice(&vis_codec::compression::embedded(include_bytes!(
+        "speech-manifest.gen.json.zst"
+    )))
+    .expect("pinned speech manifest")
 }
 
 /// The pinned prompt-injection classifier. One model, one pin.
 pub(crate) fn injection() -> &'static Value {
     static MODEL: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
     MODEL.get_or_init(|| {
-        serde_json::from_str(include_str!("../injection-manifest.json")).unwrap_or_default()
+        serde_json::from_slice(&vis_codec::compression::embedded(include_bytes!(
+            "injection-manifest.gen.json.zst"
+        )))
+        .unwrap_or_default()
     })
 }
 
 fn decisions() -> &'static [Value] {
     static MODELS: std::sync::OnceLock<Vec<Value>> = std::sync::OnceLock::new();
     MODELS.get_or_init(|| {
-        serde_json::from_str(include_str!("../decisions-manifest.json"))
-            .expect("pinned decision manifest")
+        serde_json::from_slice(&vis_codec::compression::embedded(include_bytes!(
+            "decisions-manifest.gen.json.zst"
+        )))
+        .expect("pinned decision manifest")
     })
 }
 

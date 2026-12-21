@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+vis-codec = { path = "../vis-codec" }
 fancy-regex = "=0.14.0"
 regex-automata = { version = "=0.4.19", default-features = false, features = ["std", "meta", "unicode"] }
 serde_json = { version = "=1.0.157", features = ["arbitrary_precision", "preserve_order"] }

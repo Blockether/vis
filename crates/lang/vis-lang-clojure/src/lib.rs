@@ -55,7 +55,7 @@ pub fn extension() -> Extension {
 
 pub fn declaration() -> Value {
     let mut metadata: Value =
-        serde_json::from_str(include_str!("package.json")).expect("valid metadata");
+        serde_json::from_str(vis_lang::language_text!("src/package.json")).expect("valid metadata");
     metadata["version"] = env!("CARGO_PKG_VERSION").into();
     manifest::declaration(&extension(), metadata).expect("valid Clojure tools")
 }
