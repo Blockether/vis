@@ -113,7 +113,7 @@ def check_object(path, info, handle, control, deadline):
     require(not busy([(path, key)], control, deadline, pin=pin), "object now open")
 
 
-def announcement(plan, selected):
+def batch_digest(plan, selected):
     rows = {row["path"]: row for row in plan["files"]}
     require(
         selected
@@ -123,19 +123,13 @@ def announcement(plan, selected):
     )
     scope = [rows[name] for name in selected]
     binding = [plan["target"], plan["inventory_sha256"], scope]
-    digest = hashlib.sha256(json.dumps(binding, sort_keys=True).encode()).hexdigest()
-    notice = (
-        f"Cargo cleanup in {plan['target']}: {len(scope)} vis-gateway-server test objects "
-        f"older than 2 hours, estimated {sum(row['allocated'] for row in scope)} bytes, "
-        f"manifest SHA256 {digest}. Start immediately after publication and revalidation."
-    )
-    return digest, notice
+    return hashlib.sha256(json.dumps(binding, sort_keys=True).encode()).hexdigest()
 
 
 @contextmanager
-def announced(plan, selected, publish, report):
-    """The host supplies Council publication. A receipt is not a user ACK."""
-    digest, notice = announcement(plan, selected)
+def track_batch(plan, selected, report):
+    """Record partial progress even if cleanup is interrupted."""
+    digest = batch_digest(plan, selected)
     rows = {row["path"]: row for row in plan["files"]}
     report.clear()
     report.update(
@@ -150,9 +144,6 @@ def announced(plan, selected, publish, report):
         measured_reclaimed_bytes=None,
     )
     try:
-        receipt = publish(notice, ping="all")
-        require(type(receipt) is int and receipt > 0, "Council publication failed")
-        report["entry"] = receipt
         yield report["removed"]
     except BaseException as error:
         report["failure"] = str(error) or type(error).__name__

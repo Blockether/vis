@@ -1,7 +1,6 @@
 """Preview one small batch of gateway test objects on macOS.
 
-Publish notice to Council (ping all) before --apply SHA256 --entry NUMBER.
-The operator attests publication; this tool cannot verify Council. Never schedule
+Use --apply SHA256 with the exact digest from this preview. Never schedule
 or auto-retry. Advisory locks and lsof cannot exclude direct writers. Trust the
 local account and its private stage. Inspect a retained stage manually.
 """
@@ -158,9 +157,9 @@ def remove(root, server, stage_fd, before, relative, verify, deadline, report):
         require(os.fstat(fd).st_nlink == 0, "unexpected surviving link")
 
 
-def execute(root, plan, selected, publish, report):
+def execute(root, plan, selected, report):
     require(0 < len(selected) <= LIMIT, "invalid batch size")
-    with build_policy.announced(plan, selected, publish, report):
+    with build_policy.track_batch(plan, selected, report):
         deadline = time.monotonic() + 60
         with (
             build_preview.profile(root) as debug,
@@ -215,38 +214,33 @@ def execute(root, plan, selected, publish, report):
                 verify()
 
 
-def run(root, report, *, apply=None, entry=None):
-    require((apply is None) == (entry is None), "supply both --apply and --entry")
+def run(root, report, *, apply=None):
     plan = build_preview.locked_manifest(root)
     batch = sorted(plan["files"], key=lambda row: -row["allocated"])[:LIMIT]
     selected = tuple(row["path"] for row in batch)
     if not selected and apply is None:
         report.update(plan)
         return
-    digest, notice = build_policy.announcement(plan, selected)
+    digest = build_policy.batch_digest(plan, selected)
     if apply is None:
         report.update(
             allowed=False,
             manifest=digest,
-            notice=notice,
+            target=plan["target"],
+            allocated_bytes=sum(row["allocated"] for row in batch),
             files=batch,
             eligible=plan["count"],
             skipped=plan["skipped"],
         )
         return
-    require(digest == apply, "announcement mismatch")
-
-    def attested(message, *, ping):
-        require(message == notice and ping == "all", "changed notice")
-        return entry
-
-    execute(root, plan, selected, attested, report)
+    require(digest == apply, "manifest mismatch")
+    execute(root, plan, selected, report)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--apply", metavar="SHA256")
-    parser.add_argument("--entry", type=int, metavar="NUMBER")
+
     args = parser.parse_args()
     result = {}
     try:

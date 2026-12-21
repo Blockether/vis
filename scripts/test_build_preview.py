@@ -89,16 +89,12 @@ def removal_trial(candidate):
     selected = tuple(str(p.relative_to(root / "target")) for p in paths)
     spent = False
 
-    def fake_publish(notice, *, ping):
-        assert ping == "all" and "2 vis-gateway-server" in notice
-        return 42
-
-    def apply(selection, publish=fake_publish):
+    def apply(selection):
         nonlocal spent
         require(not spent and selection == selected, "changed or spent selection")
         spent = True
         try:
-            build_cleanup.execute(root, plan, selection, publish, apply.report)
+            build_cleanup.execute(root, plan, selection, apply.report)
         finally:
             removed.extend(os.path.basename(p) for p in apply.report["removed"])
 
@@ -112,31 +108,23 @@ def test_cleanup_preview_and_apply(candidate):
     plan = {}
     build_cleanup.run(root, plan)
     assert before == snapshot(root) and not plan["allowed"]
-    assert plan["manifest"] in plan["notice"]
-    for digest, entry in (
-        (None, 1),
-        (plan["manifest"], None),
-        (plan["manifest"], 0),
-        ("bad", 1),
-    ):
-        with pytest.raises(OSError):
-            build_cleanup.run(root, {}, apply=digest, entry=entry)
-        assert before == snapshot(root)
+    assert plan["allocated_bytes"] == plan["files"][0]["allocated"]
+    assert plan["target"] == str(root / "target")
     result = {}
-    build_cleanup.run(root, result, apply=plan["manifest"], entry=11)
+    build_cleanup.run(root, result, apply=plan["manifest"])
     assert not path.exists() and result["removed"] == [plan["files"][0]["path"]]
     assert result["estimated_removed_bytes"] == plan["files"][0]["allocated"]
     with pytest.raises(OSError):
-        build_cleanup.run(root, {}, apply=plan["manifest"], entry=11)
+        build_cleanup.run(root, {}, apply=plan["manifest"])
 
 
-def test_announcement_binds_unselected_outputs(candidate):
+def test_manifest_binds_unselected_outputs(candidate):
     root, path = candidate
     plan = {}
     build_cleanup.run(root, plan)
     put(path.parent / "foreign")
     with pytest.raises(OSError, match="mismatch"):
-        build_cleanup.run(root, {}, apply=plan["manifest"], entry=1)
+        build_cleanup.run(root, {}, apply=plan["manifest"])
     assert path.exists()
 
 
@@ -152,27 +140,21 @@ def test_move_never_replaces(candidate):
     assert snapshot(root) == before
 
 
-@pytest.mark.parametrize("receipt", [None, False, True, 0, -1])
-def test_failed_publication(removal_trial, receipt):
-    root, _, _, selected, apply, removed = removal_trial
+@pytest.mark.parametrize("digest", ["", "bad", "0" * 63, "0" * 64, "0" * 65])
+def test_invalid_manifest(candidate, digest):
+    root, _ = candidate
     before = snapshot(root)
-    with pytest.raises(OSError, match="publication failed"):
-        apply(selected, lambda notice, ping: receipt)
-    assert snapshot(root) == before and not removed
-    assert apply.report["failure"] and apply.report["estimated_removed_bytes"] == 0
+    with pytest.raises(OSError, match="manifest mismatch"):
+        build_cleanup.run(root, {}, apply=digest)
+    assert snapshot(root) == before
 
 
-def test_publication_precedes_validation(removal_trial):
+def test_stale_plan_before_execution(removal_trial):
     root, _, _, selected, apply, removed = removal_trial
-
-    def publish(notice, *, ping):
-        assert ping == "all" and "manifest SHA256" in notice
-        (root / "target" / selected[1]).write_bytes(b"changed during announcement")
-        return 9
-
+    (root / "target" / selected[1]).write_bytes(b"changed after preview")
     with pytest.raises(OSError, match="stale plan"):
-        apply(selected, publish)
-    assert not removed and apply.report["entry"] == 9
+        apply(selected)
+    assert not removed and apply.report["estimated_removed_bytes"] == 0
 
 
 @pytest.mark.parametrize("offset", [-1, 0, 1])
@@ -235,9 +217,7 @@ def test_selective_trial(removal_trial):
     before = snapshot(root)
     apply(selected)
     assert removed == [os.path.basename(name) for name in selected]
-    assert apply.report["entry"] == 42 and list(apply.report["skipped"].values()) == [
-        "outside batch"
-    ]
+    assert list(apply.report["skipped"].values()) == ["outside batch"]
     assert apply.report["measured_reclaimed_bytes"] is None
     after = snapshot(root)
     assert before.keys() - after.keys() == {root / "target" / name for name in selected}
@@ -312,7 +292,7 @@ def test_trial_source_swap(removal_trial, monkeypatch, collision):
 @pytest.mark.parametrize("recorded", [False, True])
 def test_interrupted_accounting(removal_trial, monkeypatch, recorded):
     _, _, _, selected, apply, removed = removal_trial
-    announce = build_policy.announced
+    tracking = build_policy.track_batch
 
     class Interrupted(list):
         interrupted = False
@@ -326,12 +306,12 @@ def test_interrupted_accounting(removal_trial, monkeypatch, recorded):
             raise KeyboardInterrupt
 
     @contextmanager
-    def inject(plan, selection, publish, report):
-        with announce(plan, selection, publish, report):
+    def inject(plan, selection, report):
+        with tracking(plan, selection, report):
             report["removed"] = Interrupted()
             yield report["removed"]
 
-    monkeypatch.setattr(build_policy, "announced", inject)
+    monkeypatch.setattr(build_policy, "track_batch", inject)
     with pytest.raises(KeyboardInterrupt):
         apply(selected)
     assert removed == [os.path.basename(selected[0])]
