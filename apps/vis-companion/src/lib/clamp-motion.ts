@@ -128,6 +128,9 @@ export function measureClamped(element: HTMLElement): { height: number; overflow
  * body then stays under the finger.
  */
 export function disclosureAnchor(viewport: Element, toggle: Element): Element {
+  // A sibling may still be opening above this toggle. Hold the list through both slides.
+  const group = toggle.closest('[data-disclosure-group]');
+  if (group && viewport.contains(group)) return group;
   const id = toggle.getAttribute('aria-controls');
   const controlled = id ? toggle.ownerDocument.getElementById(id) : null;
   if (!controlled || !viewport.contains(controlled)) return toggle;

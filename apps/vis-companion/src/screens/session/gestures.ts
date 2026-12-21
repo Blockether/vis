@@ -64,7 +64,8 @@ export function buildTranscriptGestures({
         }
         const activeViewport = scrollRef.current;
         if (!activeViewport) return;
-        followingRef.current = isAtBottom(activeViewport);
+        // The usual 64px slack would scroll a short reply away from its toggle.
+        followingRef.current = isAtBottom(activeViewport, 1);
         syncJump();
       });
     };

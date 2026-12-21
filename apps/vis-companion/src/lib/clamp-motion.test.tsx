@@ -108,6 +108,17 @@ describe('useClampMotion', () => {
 describe('disclosureAnchor', () => {
   afterEach(() => vi.restoreAllMocks());
 
+  it('holds the group when an earlier reply is still moving the next toggle', () => {
+    const view = render(
+      <div data-viewport>
+        <ul data-disclosure-group>
+          <li><button type="button" aria-controls="reply" /><div id="reply" /></li>
+        </ul>
+      </div>,
+    );
+    expect(disclosureAnchor(view.container, view.getByRole('button'))).toBe(view.getByRole('list'));
+  });
+
   // The same report: the transcript kept the toggle under the body in place, so opening
   // the body pushed the whole transcript up.
   it.each([

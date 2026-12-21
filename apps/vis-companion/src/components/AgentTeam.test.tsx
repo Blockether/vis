@@ -70,7 +70,9 @@ it('previews a finished reply without opening its session and skips empty result
   expect(onOpen).not.toHaveBeenCalled();
   fireEvent.click(toggle);
   expect(screen.queryByText('passed')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Open session for A1' }));
+  const jump = screen.getByRole('button', { name: 'Open session for A1' });
+  expect(jump.previousElementSibling).toHaveAttribute('role', 'separator');
+  fireEvent.click(jump);
   expect(onOpen).toHaveBeenCalledWith('child');
 });
 

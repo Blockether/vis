@@ -542,11 +542,13 @@ function AgentReply({ agent, label, onSelect, children }: {
         {preview && <ChevronIcon open={open} className="absolute left-0 size-3 text-dialog-hint group-hover:text-accent-ink" />}
       </Button>
       {hasStarted(agent) && (
-        <Button variant="ghost" size="icon" aria-label={action} title={action}
-          className="col-start-2 row-start-1 self-center justify-self-end text-dialog-hint"
-          onClick={() => onSelect(agent.session_id)}>
-          <ArrowUpRight className="size-3.5" />
-        </Button>
+        <span className="col-start-2 row-start-1 inline-flex items-center gap-(--layout-sm) self-center">
+          <span role="separator" aria-orientation="vertical" className="h-3.5 border-l border-field-edge" />
+          <Button variant="ghost" size="icon" aria-label={action} title={action}
+            className="text-dialog-hint" onClick={() => onSelect(agent.session_id)}>
+            <ArrowUpRight className="size-3.5" />
+          </Button>
+        </span>
       )}
       {preview && <div className="col-span-full row-start-2 min-w-0 pl-(--layout-xl)">
         <CollapsibleContent id={body} open={open} className="pb-(--layout-sm)">
@@ -576,13 +578,13 @@ function TeamTree({ rows, leader, now, onSelect, dock }: TableProps) {
         <TeamProse text={leader.note} className="py-(--layout-sm)" />
       )}
       {dock && graph}
-      <ul className={lines ? 'ml-(--layout-sm)' : undefined}>
+      <ul data-disclosure-group className={lines ? 'ml-(--layout-sm)' : undefined}>
         {rows.map((agent, index) => {
           const status = agentStatus(agent);
           const running = status.text === 'running';
           const update = running && (agent.note || agent.activity) ? agentUpdate(agent, rows) : undefined;
           return (
-            <li key={agent.session_id} className="relative grid grid-cols-[minmax(0,1fr)_1rem] gap-x-(--layout-md)" style={{ paddingLeft: lines ? gutter : 0 }}>
+            <li key={agent.session_id} className="relative grid grid-cols-[minmax(0,1fr)_auto] gap-x-(--layout-sm)" style={{ paddingLeft: lines ? gutter : 0 }}>
               {lines && <span className="absolute inset-y-0 left-0" style={{ width: gutter }}>
                 <DependencyLines tracks={tracks} index={index} rows={rows} />
               </span>}

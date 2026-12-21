@@ -22,6 +22,13 @@ describe('the "Latest" offer', () => {
     clientHeight,
   });
 
+  it('keeps a short disclosure from restarting end follow', () => {
+    const expanded = box(176, 700, 500);
+    expect(isAtBottom(expanded)).toBe(true);
+    expect(isAtBottom(expanded, 1)).toBe(false);
+    expect(isAtBottom(box(199.5, 700, 500), 1)).toBe(true);
+  });
+
   it.each([
     ['at the end', box(4200, 5000, 800), false, false],
     ['with the end in view', box(4160, 5000, 800), false, false],

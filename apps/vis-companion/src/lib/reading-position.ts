@@ -19,8 +19,8 @@ function distanceFromEnd(box: ScrollBox): number {
 }
 
 /** Whether the end of `box` is already on screen. */
-export function isAtBottom(box: ScrollBox): boolean {
-  return distanceFromEnd(box) <= AT_BOTTOM_PX;
+export function isAtBottom(box: ScrollBox, tolerance = AT_BOTTOM_PX): boolean {
+  return distanceFromEnd(box) <= tolerance;
 }
 
 /** The largest `scrollTop` this box can hold: where its end is. */

@@ -134,16 +134,22 @@ describe('Council reply', () => {
       </SessionEventsContext.Provider>,
     );
     const status = (live: boolean) => act(() => receive({ type: 'session.status', session_id: 'anti', is_live: live }));
-    expect(await screen.findByText('Running')).toBeVisible();
+    const running = await screen.findByRole('img', { name: 'Running' });
+    expect(running.querySelector('svg')).toHaveClass('lucide-loader-circle');
+    expect(running).toHaveAttribute('title', 'Running');
+    expect(screen.queryByText('Running')).toBeNull();
     status(false);
     const done = await screen.findByRole('img', { name: 'Completed' });
     expect(done.querySelector('svg')).toBeVisible();
     expect(done).toHaveAttribute('title', 'Completed');
     expect(screen.queryByText('Completed')).toBeNull();
     status(true);
-    expect(screen.getByText('Running')).toBeVisible();
+    expect(screen.getByRole('img', { name: 'Running' })).toBeVisible();
     status(false);
-    expect(await screen.findByText('Failed')).toBeVisible();
+    const failed = await screen.findByRole('img', { name: 'Failed' });
+    expect(failed.querySelector('svg')).toHaveClass('lucide-circle-x');
+    expect(failed).toHaveAttribute('title', 'Failed');
+    expect(screen.queryByText('Failed')).toBeNull();
     view.unmount();
     expect(off).toHaveBeenCalled();
   });
