@@ -3,7 +3,7 @@ import { useClock } from '../lib/clock';
 import { useCommands } from '../lib/command-registry';
 import type { Subagent, TeamClock } from '../lib/types';
 import { TeamView } from './team-view';
-import { TeamDigest, TeamLine, TurnAgents, type TeamProps } from './AgentTeam';
+import { TeamDigest, TeamLine, TurnAgents, useTeamStages, type TeamProps } from './AgentTeam';
 import { currentTurn, dockTeams, hasTimeline, longestClock } from './agent-team';
 import { ChevronIcon, MARK_NUDGE, TimelineIcon } from './icons';
 import { Button } from '@/components/ui/button';
@@ -23,6 +23,7 @@ export function AgentDock({ agents, sid, runningTurnId, leader, clocks, ...team 
   runningTurnId?: string | null;
   clocks?: ReadonlyMap<string, TeamClock>;
 }) {
+  const stages = useTeamStages();
   const mix = useContext(TeamView) === 'mix';
   const [open, setOpen] = useState(false);
   const [isTimeline, setTimeline] = useState(false);
@@ -62,7 +63,7 @@ export function AgentDock({ agents, sid, runningTurnId, leader, clocks, ...team 
     >
       {/* The fold control lies under the whole line, so the timeline control can stand inside it. */}
       {mix ? (
-        <TeamDigest dock clock={clock} agents={members} open={open} body={body} onToggle={() => setOpen(value => !value)} />
+        <TeamDigest stages={stages} dock clock={clock} agents={members} open={open} body={body} onToggle={() => setOpen(value => !value)} />
       ) : (
         <div className={"relative flex min-w-0 items-baseline gap-(--layout-gap) px-(--layout-md) py-(--layout-xs)"}>
           <Button
@@ -80,7 +81,7 @@ export function AgentDock({ agents, sid, runningTurnId, leader, clocks, ...team 
         </div>
       )}
       <CollapsibleContent id={body} open={open} className={mix ? "max-h-[55dvh] overflow-y-auto" : "max-h-[40dvh] space-y-(--layout-sm) overflow-y-auto border-t border-edge-strong px-(--layout-md) sm:px-0"}>
-        <TurnAgents agents={members} placement="dock" isTimeline={isTimeline} leader={head} {...team} />
+        <TurnAgents dockStages={stages} agents={members} placement="dock" isTimeline={isTimeline} leader={head} {...team} />
       </CollapsibleContent>
     </section>
   );

@@ -37,17 +37,22 @@ describe('the team of a stored turn', () => {
     const team = await screen.findByRole('region', { name: 'Subagents' });
     const toggle = within(team).getByRole('button', { name: /^Team/, expanded: false });
     expect(team.compareDocumentPosition(screen.getByText('Both reviews pass.')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    fireEvent.click(toggle);
-    expect(toggle).toHaveTextContent('5');
-    expect(team.querySelector('[data-graph]')).toBeNull();
+    expect(toggle).toHaveAccessibleName(/^Team.*5/);
     const graph = within(team).getByRole('button', { name: 'Dependencies', expanded: false });
+    expect(graph.closest('[data-team-line]')).toBe(toggle.closest('[data-team-line]'));
+    expect(graph).toHaveTextContent(/^$/);
+    expect(graph).toHaveAttribute('data-disclosure-toggle');
     expect(within(team).queryByRole('group', { name: 'Team stages' })).toBeNull();
     fireEvent.click(graph);
     expect(within(team).getByRole('button', { name: /A3, .*after A1, A2/ })).toBeVisible();
     expect(within(team).queryByRole('button', { name: 'Timeline' })).toBeNull();
+    fireEvent.click(graph);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(graph).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(graph);
     fireEvent.click(toggle);
     fireEvent.click(toggle);
-    expect(toggle).toHaveTextContent('5');
+    expect(toggle).toHaveAccessibleName(/^Team.*5/);
     expect(within(team).getByRole('button', { name: /A5, .*after A3, A4/ })).toBeVisible();
   });
 

@@ -48,7 +48,9 @@ const props = { onOpen: vi.fn() };
 // The transcript folds a team to its line (user decision), so a test of its table opens it first.
 const renderOpen = (ui: ReactElement) => {
   const view = render(ui);
-  for (const fold of screen.queryAllByRole('button', { expanded: false })) fireEvent.click(fold);
+  for (const fold of screen.queryAllByRole('button', { expanded: false })) {
+    if (fold.getAttribute('aria-label') !== 'Dependencies') fireEvent.click(fold);
+  }
   return view;
 };
 

@@ -123,7 +123,15 @@ function MixProgress({ agents }: { agents: readonly Subagent[] }) {
   );
 }
 
-export function TeamDigest({ agents, open, body, onToggle, dock, clock }: {
+export function useTeamStages() {
+  const [open, setOpen] = useChunkDisclosure('team-stages');
+  return { id: useId(), open, setOpen };
+}
+
+type StageControl = ReturnType<typeof useTeamStages>;
+
+export function TeamDigest({ agents, open, body, onToggle, dock, clock, stages }: {
+  stages: StageControl;
   clock?: TeamClock;
   dock?: boolean;
   agents: readonly Subagent[];
@@ -131,21 +139,36 @@ export function TeamDigest({ agents, open, body, onToggle, dock, clock }: {
   body: string;
   onToggle: () => void;
 }) {
+  const label = useId();
+  const tally = useId();
+  const hasGraph = useContext(TeamArrows) === 'stages' && agents.some(agent => agent.after?.length);
+  const expanded = open && stages.open;
   const now = useClock(clock?.busy_started_at !== undefined);
   const time = teamClockTime(clock, now);
   return (
-    <div data-digest-row data-team-line className={`isolate flex ${dock ? '-mx-(--layout-md) px-(--layout-md) box-content h-[calc(var(--layout-header)-2*var(--layout-pixel))]' : 'relative h-(--layout-header)'} min-w-0 items-center gap-x-(--layout-gap) ${dock && open ? 'border-b border-edge-strong' : ''}`}>
+    <div data-digest-row data-team-line className={`relative isolate flex ${dock ? '-mx-(--layout-md) px-(--layout-md) box-content h-[calc(var(--layout-header)-2*var(--layout-pixel))]' : 'h-(--layout-header)'} min-w-0 items-center gap-x-(--layout-gap) ${dock && open ? 'border-b border-edge-strong' : ''}`}>
       {!dock && open && <span aria-hidden="true" className="pointer-events-none absolute left-(--layout-indent) right-0 bottom-0 border-b border-edge-strong" />}
       <CollapsibleTrigger variant="chronology" size="lg" open={open} inlineChevron
-        aria-controls={body} onClick={onToggle} data-step-digest
-        className="relative min-h-6 flex-1 rhythm-trace"
-        tally={<span className="ml-auto flex items-center gap-(--layout-gap) pl-(--layout-sm)">
-          <MixProgress agents={agents} />
-          {time !== undefined && <TimeLabel clock divided={agents.length > 0} data-team-time>{formatAgentTime(time)}</TimeLabel>}
-        </span>}>
+        aria-controls={body} aria-labelledby={`${label} ${tally}`} onClick={onToggle} data-step-digest
+        className="w-auto min-h-6 rhythm-trace after:absolute after:inset-0">
         <Users className="size-3.5 shrink-0 text-white" />
-        <span className="text-code-duration">Team</span>
+        <span id={label} className="text-code-duration">Team</span>
       </CollapsibleTrigger>
+      {hasGraph && (
+        <Button type="button" variant="ghost" size="icon" aria-label="Dependencies"
+          data-disclosure-toggle aria-expanded={expanded} aria-controls={expanded ? stages.id : body}
+          className="relative text-dialog-hint aria-expanded:text-accent-ink"
+          onClick={() => {
+            stages.setOpen(!expanded);
+            if (!open) onToggle();
+          }}>
+          <Workflow aria-hidden="true" className="size-3.5" />
+        </Button>
+      )}
+      <span id={tally} className="pointer-events-none ml-auto flex items-center gap-(--layout-gap) pl-(--layout-sm) type-control-detail">
+        <MixProgress agents={agents} />
+        {time !== undefined && <TimeLabel clock divided={agents.length > 0} data-team-time>{formatAgentTime(time)}</TimeLabel>}
+      </span>
     </div>
   );
 }
@@ -278,6 +301,7 @@ function taskNote(task: string): ReactNode {
 }
 
 interface TableProps {
+  stageControl: StageControl;
   dock?: boolean;
   rows: readonly Subagent[];
   now: number;
@@ -649,10 +673,8 @@ function stageSources(rows: readonly Subagent[], active: Subagent) {
   return sources;
 }
 
-function TeamTree({ rows, leader, now, onSelect, dock }: TableProps) {
+function TeamTree({ rows, leader, now, onSelect, dock, stageControl }: TableProps) {
   const mode = useContext(TeamArrows);
-  const [stagesOpen, toggleStages] = useChunkDisclosure('team-stages');
-  const stagesId = useId();
   const stages = useMemo(() => mode === 'stages' ? stageGraph(rows) : null, [mode, rows]);
   const [activeId, setActiveId] = useState<string>();
   const active = rows.find(row => row.session_id === activeId);
@@ -670,17 +692,11 @@ function TeamTree({ rows, leader, now, onSelect, dock }: TableProps) {
   const timeWidth = Math.max(...times.map(time => time.length));
   return (
     <div className="pb-(--layout-sm)">
-      {stages && stages.levels.length > 1 && <>
-        <CollapsibleTrigger variant="chronology" inlineChevron open={stagesOpen} aria-controls={stagesId}
-          className="w-full border-b border-edge-strong px-(--layout-md) py-(--layout-sm)"
-          onClick={() => { setActiveId(undefined); toggleStages(value => !value); }}>
-          <Workflow aria-hidden="true" className="size-3.5" />
-          <span className="type-team">Dependencies</span>
-        </CollapsibleTrigger>
-        <CollapsibleContent id={stagesId} open={stagesOpen}>
+      {stages && stages.levels.length > 1 && (
+        <CollapsibleContent id={stageControl.id} open={stageControl.open}>
           <TeamStages graph={stages} active={active} sources={sources} highlight={agent => setActiveId(agent?.session_id)} />
         </CollapsibleContent>
-      </>}
+      )}
       {leader?.note && leader.end == null && (
         <TeamProse text={leader.note} className="py-(--layout-sm)" />
       )}
@@ -989,7 +1005,8 @@ export interface TeamProps {
  * leader answers it, so a row has no question and no control for one. In the transcript the team starts folded to its line (user decision);
  * the line opens the table, and Timeline opens it with the time bars.
  */
-export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcript', isTimeline }: TeamProps & {
+export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcript', isTimeline, dockStages }: TeamProps & {
+  dockStages?: StageControl;
   /** The dock above the composer while the team works, or the turn of the transcript after. */
   placement?: 'dock' | 'transcript';
   /** The dock owns the timeline switch of its teams; the transcript owns its own. */
@@ -998,6 +1015,7 @@ export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcr
   const view = useContext(TeamView);
   const mix = view === 'mix';
   const framed = view !== 'original';
+  const stages = useTeamStages();
   const [isOwnTimeline, setOwnTimeline] = useChunkDisclosure('team-timeline');
   const [isOpen, setOpen] = useChunkDisclosure('team-open');
   const body = useId();
@@ -1010,7 +1028,7 @@ export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcr
   const now = useClock(teamRunning(agents, leader));
   if (agents.length === 0) return null;
   const rows = spawnOrder(agents);
-  const table = <AgentTable dock={placement === 'dock'} rows={rows} now={now} onSelect={onOpen} isTimeline={isTimeline ?? isOwnTimeline} leader={leader} />;
+  const table = <AgentTable stageControl={dockStages ?? stages} dock={placement === 'dock'} rows={rows} now={now} onSelect={onOpen} isTimeline={isTimeline ?? isOwnTimeline} leader={leader} />;
   const isTimelineOn = isOpen && isOwnTimeline;
   const toggle = !mix && isOpen && hasTimeline(rows, leader) ? (
     <Button
@@ -1038,7 +1056,7 @@ export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcr
     >
       {/* The fold control lies under the whole line, so the timeline control can stand inside it. */}
       {mix ? (
-        <TeamDigest clock={clock} agents={rows} open={isOpen} body={body} onToggle={toggleTeam} />
+        <TeamDigest stages={stages} clock={clock} agents={rows} open={isOpen} body={body} onToggle={toggleTeam} />
       ) : (
         <div className={`relative flex min-w-0 items-baseline gap-(--layout-gap) py-(--layout-xs) ${framed ? "px-(--layout-md)" : ""}`}>
           <Button
