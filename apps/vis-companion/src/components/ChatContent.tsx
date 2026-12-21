@@ -2959,7 +2959,13 @@ const NOTHING_ANSWERED: ReadonlySet<string> = new Set<string>();
  */
 function traceProse(iteration: TranscriptIteration, answered: ReadonlySet<string>): string {
   if (iteration.presentation_content) return '';
-  const prose = iteration.assistant_prose?.trim() ?? '';
+  const raw = iteration.assistant_prose?.trim() ?? '';
+  if (answered.has(raw)) return '';
+  // Older Astra traces lost message boundaries. Only split joined sentences in plain prose.
+  const model = iteration.llm_actual?.model ?? iteration.model;
+  const prose = typeof model === 'string' && model.includes('astra') && !/[`/\\]/.test(raw)
+    ? raw.replace(/(\p{Ll}{3,}[.!?])(?=\p{Lu}\p{Ll}{2,}\b)/gu, '$1\n\n')
+    : raw;
   return answered.has(prose) ? '' : prose.replace(/^(?::|&(?![A-Za-z][A-Za-z0-9]*;))[ \t]*(?=\p{L})/u, '');
 }
 
@@ -3229,6 +3235,7 @@ function DigestPanels({ chunks, hasRun, thinking, children }: {
  * Open the row to see thinking, code, Activity and errors. Mirrors `render/step-digest-entries`.
  */
 function StepDigest({
+  progress,
   thinking,
   attachments,
   chunks,
@@ -3238,6 +3245,7 @@ function StepDigest({
   onToggle,
   children,
 }: {
+  progress: string;
   thinking: string;
   attachments: IterationAttachment[];
   chunks: Chunk[];
@@ -3277,7 +3285,7 @@ function StepDigest({
         : [],
     ),
   ];
-  const { icon, title } = digestCaption(thinking, activity.rows, forms, attachments, counts);
+  const { icon, title } = digestCaption(thinking, activity.rows, forms, attachments, counts, progress);
   // Total measured time of the steps, not wall time across concurrent calls.
   const measured = forms.reduce(
     (total, form) => total + (formatDuration(form.duration_ms) == null ? 0 : form.duration_ms!),
@@ -3783,6 +3791,7 @@ const TraceSegment = memo(function TraceSegment({
       <GoalUpdates segment={segment} live={live} open={ready} />
       {digest && (
         <StepDigest
+          progress={segment.head.prose}
           thinking={thinking}
           attachments={attachments}
           chunks={chunks}

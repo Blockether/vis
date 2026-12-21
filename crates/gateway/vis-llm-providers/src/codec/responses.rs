@@ -620,6 +620,7 @@ pub struct Stream {
     item_ids: BTreeMap<String, u64>,
     inferred: BTreeMap<&'static str, u64>,
     summary: BTreeMap<u64, SummaryPart>,
+    commentary: std::collections::BTreeSet<u64>,
 }
 
 #[derive(Debug)]
@@ -729,6 +730,26 @@ impl Stream {
             .unwrap_or_default()
     }
 
+    // A commentary message can arrive as many deltas, a snapshot, or both.
+    fn message_text(&mut self, i: u64, text: &str, snapshot: bool, events: &mut Vec<StreamEvent>) {
+        if text.is_empty() {
+            return;
+        }
+        let separate = self.commentary.contains(&i)
+            && self
+                .commentary
+                .range(..i)
+                .any(|prior| self.output.slots.contains_key(prior));
+        if separate && (snapshot || !self.output.slots.contains_key(&i)) {
+            self.output
+                .fill_text(i, &format!("\n\n{text}"), false, events);
+        } else if snapshot {
+            self.output.fill_text(i, text, false, events);
+        } else {
+            self.output.text(i, text, false, events);
+        }
+    }
+
     fn item(&mut self, n: u64, item: &Value, complete: bool, events: &mut Vec<StreamEvent>) {
         let i = index(n, 0);
         let id = str_at(item, "id");
@@ -764,14 +785,16 @@ impl Stream {
                 }
             }
             "message" => {
+                if item["phase"] == "commentary" {
+                    self.commentary.insert(i);
+                }
                 if complete {
                     for (n, part) in array(item, "content").enumerate() {
                         let i = index(i >> 32, n as u64);
                         if part["type"] == "refusal" {
                             self.output.data.continuation.stop_details = Some(part.clone());
                         } else {
-                            self.output
-                                .fill_text(i, str_at(part, "text"), false, events);
+                            self.message_text(i, str_at(part, "text"), true, events);
                         }
                     }
                 }
@@ -894,12 +917,10 @@ impl StreamCodec for Stream {
                 }
             }
             "response.output_text.delta" => {
-                self.output
-                    .text(i, str_at(&data, "delta"), false, &mut events);
+                self.message_text(i, str_at(&data, "delta"), false, &mut events);
             }
             "response.output_text.done" => {
-                self.output
-                    .fill_text(i, str_at(&data, "text"), false, &mut events);
+                self.message_text(i, str_at(&data, "text"), true, &mut events);
             }
             "response.reasoning_summary_part.added"
             | "response.reasoning_summary_part.done"

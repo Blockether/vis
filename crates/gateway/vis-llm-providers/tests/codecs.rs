@@ -895,3 +895,34 @@ fn codex_replays_tool_preambles_as_commentary() {
     ));
     assert_eq!(wire["input"][0]["phase"], "commentary");
 }
+
+#[test]
+fn commentary_messages_are_paragraphs_across_deltas_and_snapshots() {
+    let mut stream = responses::Stream::default();
+    let mut live = String::new();
+    for (n, line) in [(0, "One."), (2, "Two."), (3, "Three.")] {
+        let item = json!({"type":"message","phase":"commentary","content":[{"type":"output_text","text":line}]});
+        let mut frames =
+            vec![json!({"type":"response.output_item.added","output_index":n,"item":item})];
+        if n != 3 {
+            for delta in [&line[..1], &line[1..]] {
+                frames.push(
+                    json!({"type":"response.output_text.delta","output_index":n,"delta":delta}),
+                );
+            }
+        }
+        frames.push(json!({"type":"response.output_item.done","output_index":n,"item":item}));
+        for data in frames {
+            for event in stream.feed(Event::Json { name: None, data }) {
+                if let StreamEvent::TextDelta { text, .. } = event {
+                    live.push_str(&text);
+                }
+            }
+        }
+    }
+    assert_eq!(live, "One.\n\nTwo.\n\nThree.");
+    assert_eq!(
+        stream.response().parts,
+        vec![text("One."), text("\n\nTwo."), text("\n\nThree.")]
+    );
+}

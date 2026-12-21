@@ -2041,11 +2041,11 @@ describe('steps between progress notes', () => {
     const noted = painted.getByText(note);
     expect(digests(painted.container).map((row) => row.getAttribute('aria-label'))).toEqual([
       'Expand steps: Code execution',
-      'Expand steps: Code execution',
+      'Expand steps: Sources read',
     ]);
     // Regression, user report: the row names what the calls did, not how many steps ran.
     const counted = digests(painted.container).map((row) => row.textContent);
-    expect(counted).toEqual(['Code execution', 'Code execution']);
+    expect(counted).toEqual(['Code execution', 'Sources read']);
     // The measured time of the steps stands on the right of each row.
     expect(digests(painted.container).map((row) => row.nextElementSibling?.textContent)).toEqual([
       '20ms',

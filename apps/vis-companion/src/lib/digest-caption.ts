@@ -94,6 +94,7 @@ export function digestCaption(
   forms: TranscriptForm[],
   attachments: IterationAttachment[],
   counts?: { running: number; failed: number; cancelled: number },
+  progress = '',
 ): { icon: 'image' | 'edit' | ReturnType<typeof operationIcon>; title: string } {
   if (thinking && !forms.length && !rows.length && !attachments.length) {
     const first = thinking.trimStart().split(/\r?\n/, 1)[0].trim();
@@ -124,6 +125,11 @@ export function digestCaption(
   }
   const edit = row?.presenter === 'patch' || operation === 'patch' || operation === 'edit' ||
     (row?.signal === 'mutation' && row.presenter !== 'shell');
+  // Untitled code still has a public progress note in many saved turns.
+  if (!title && !row && source && progress) {
+    const clause = progress.trim().split(/\r?\n|[.!?](?:\s|$)|[,;:]\s|\s+\(/, 1)[0].trim();
+    if (clause) return { icon: 'terminal', title: clause };
+  }
   let fallback = rows.length ? 'Activity' : source ? 'Code execution' : thinking ? 'Thinking' : 'Output';
   if (edit) fallback = 'Editing files';
   else if (counts?.running || counts?.failed || counts?.cancelled) {
