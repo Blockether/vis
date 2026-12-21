@@ -58,7 +58,7 @@ export function AgentDock({ agents, sid, runningTurnId, leader, clocks, ...team 
   return (
     <section
       aria-label="Subagents of this turn"
-      className={mix ? "w-full border border-edge-strong px-(--layout-md) face-app type-team text-white" : "mb-(--layout-compact) border border-edge-strong bg-panel face-app type-team text-white"}
+      className={mix ? "relative z-10 w-full border border-edge-strong px-(--layout-md) face-app type-team text-white shadow-[0_4px_8px_-4px_rgb(0_0_0/0.35)]" : "mb-(--layout-compact) border border-edge-strong bg-panel face-app type-team text-white"}
       data-agent-dock
     >
       {/* The fold control lies under the whole line, so the timeline control can stand inside it. */}
