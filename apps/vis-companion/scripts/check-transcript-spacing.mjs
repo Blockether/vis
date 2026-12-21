@@ -35,12 +35,20 @@ try {
     await page.goto(`${server.resolvedUrls.local[0]}look.html?scene=RunCases&state=messages&theme=blockether-dark`);
     await page.waitForSelector('body[data-look-ready="messages"]');
     await page.evaluate(() => document.fonts.ready);
-    const offset = await page.locator('.type-answer .markdown-list + [aria-label="Table"]').evaluate((table) => {
-      const item = table.previousElementSibling.lastElementChild;
-      return table.getBoundingClientRect().left - item.getBoundingClientRect().left
-        - parseFloat(getComputedStyle(item).paddingLeft);
+    const offsets = await page.locator('.type-answer').first().evaluate((answer) => {
+      const textLeft = (item) => item.getBoundingClientRect().left + parseFloat(getComputedStyle(item).paddingLeft);
+      return {
+        markers: Array.from(answer.querySelectorAll('.markdown-list > li > .markdown-list'), (list) =>
+          list.firstElementChild.getBoundingClientRect().left - textLeft(list.parentElement)),
+        tables: Array.from(answer.querySelectorAll('.markdown-list + [aria-label="Table"]'), (table) =>
+          table.getBoundingClientRect().left - textLeft(table.previousElementSibling.lastElementChild)),
+      };
     });
-    assert.ok(Math.abs(offset) < 1, `${device}: table misses list text by ${offset}px`);
+    assert.equal(offsets.markers.length, 4);
+    assert.equal(offsets.tables.length, 2);
+    for (const [kind, values] of Object.entries(offsets)) {
+      for (const offset of values) assert.ok(Math.abs(offset) < 1, `${device}: ${kind} miss list text by ${offset}px`);
+    }
     const metrics = (selector) => page.locator(selector).first().evaluate((node) => {
       const style = getComputedStyle(node);
       return [style.fontSize, style.lineHeight];

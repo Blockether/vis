@@ -437,21 +437,26 @@ ol.markdown-list > li::before {
   margin-block: var(--layout-hairline) 0;
 }
 
-/* A table after a list starts under the text. Mouse layouts add an outer gutter. */
+/* Only the outer list gets a mouse gutter. Each item already reserves its marker. */
+.markdown-list .markdown-list {
+  padding-left: 0;
+}
+
 .markdown-list + [aria-label="Table"] {
-  margin-left: var(--layout-marker);
+  --list-gutter: 0px;
+  margin-left: calc(var(--list-gutter) + var(--layout-marker));
 
   @variant mouse {
-    margin-left: calc(2 * var(--layout-marker));
+    --list-gutter: var(--layout-marker);
   }
 }
 
-ol.markdown-list + [aria-label="Table"] {
-  margin-left: var(--layout-counter);
+.markdown-list .markdown-list + [aria-label="Table"] {
+  --list-gutter: 0px;
+}
 
-  @variant mouse {
-    margin-left: calc(var(--layout-marker) + var(--layout-counter));
-  }
+ol.markdown-list + [aria-label="Table"] {
+  margin-left: calc(var(--list-gutter) + var(--layout-counter));
 }
 
 /* In Chrome device emulation the sandbox raster is clipped to the root
