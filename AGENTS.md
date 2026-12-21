@@ -15,6 +15,7 @@
 - Companion control -> `apps/vis-companion/src/components/ui/` (shadcn/ui style, one family per file).
 - Python runtime and SDK -> `crates/gateway/vis-python-runtime`. Runtimes run blocks, keep state, show
   values, bind tools and interrupt. The gateway owns supervision, tasks, shells, checkpoints and validation.
+- Put shared instructions and tool lists in the system prompt. Keep tool descriptions execution-specific.
 - One interface. Drop the old one at cutover. No version names or compatibility shims.
 - Manual: `resources/vis-docs/`; read `.agents/skills/vis-docs/SKILL.md` first.
 
