@@ -97,6 +97,8 @@ import { EXTENSION_LANGUAGES } from './file-types';
 // The table of file types names the grammar of each extension; these are the other names.
 const languageAliases: Record<string, string> = {
   ...EXTENSION_LANGUAGES,
+  'c++': 'cpp',
+  'c#': 'csharp',
   cc: 'cpp',
   cjs: 'javascript',
   clj: 'clojure',
@@ -177,10 +179,22 @@ function flattenSyntax(
   }
 }
 
+const pseudocode: Prism.Grammar = {
+  comment: /(?:#|\/\/).*/,
+  string: /"[^"\n]*"|'[^'\n]*'/,
+  keyword: /(?<![\p{L}\w])(?:funkcja|procedura|jeśli|wtedy|inaczej|dla|każdego|dopóki|zwróć|przerwij|kontynuuj|oraz|lub|function|procedure|if|then|else|for|each|while|return|break|continue|and|or|end)(?![\p{L}\w])/iu,
+  function: /[\p{L}_][\p{L}\w]*(?=\()/u,
+  number: /\b\d+(?:\.\d+)?\b/,
+  operator: /<-|:=|[+*/<>=←≤≥≠∈∉∪∩-]/,
+};
+
 export function highlightSegments(value: string, language: string): SyntaxSegment[] {
   const key = language.toLowerCase();
   const normalized = Object.hasOwn(languageAliases, key) ? languageAliases[key] : key;
-  const grammar = Object.hasOwn(Prism.languages, normalized) ? Prism.languages[normalized] : undefined;
+  // Models often label pseudocode as text. Require a declaration before colouring plain text.
+  const pseudo = key === 'pseudo' || key === 'pseudocode' ||
+    (['', 'text', 'plaintext'].includes(key) && /^\s*(?:funkcja|procedura|function|procedure)\s+\w+\(/iu.test(value));
+  const grammar = pseudo ? pseudocode : Object.hasOwn(Prism.languages, normalized) ? Prism.languages[normalized] : undefined;
   if (!grammar) return [{ text: value, className: CODE_DEFAULT_CLASS }];
   const out: SyntaxSegment[] = [];
   flattenSyntax(Prism.tokenize(value, grammar), CODE_DEFAULT_CLASS, out);
