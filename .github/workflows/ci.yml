@@ -19,6 +19,8 @@ env:
   CARGO_TERM_COLOR: never
 jobs:
   check:
+    outputs:
+      license: ${{ steps.license.outputs.license }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -29,7 +31,8 @@ jobs:
       - run: cargo test --locked -p vis-store-sqlite --features authority --test authority
       - run: cargo fmt --all -- --check
       - run: .github/scripts/check-layout
-      - run: cargo run --bin vis-gen -- --check
+      - id: generated
+        run: cargo run --bin vis-gen -- --check
       - run: cargo test --locked -p vis-testkit --test schedules
       - run: cargo test --locked -p vis-gateway-server --test identity_files
       - run: cargo test --locked -p vis-gateway-server --test admission_races
@@ -48,7 +51,13 @@ jobs:
       - run: npm install -g @ast-grep/cli@0.51.3
       - run: ast-grep test --skip-snapshot-tests
       - run: ast-grep scan
-      - run: tools/release/test-release
+      - id: packer
+        run: tools/release/test-release
+      - id: license
+        env:
+          GENERATED: ${{ steps.generated.outcome }}
+          PACKER: ${{ steps.packer.outcome }}
+        run: python3 tools/release/license_ci.py record
   python-runtime:
     name: ${{ matrix.platform }} / Python ${{ matrix.python }}
     strategy:
@@ -125,6 +134,8 @@ jobs:
         if: matrix.platform == 'linux-x64'
         run: '"$VENV_PYTHON" sdk/check_sdk.py'
   deps:
+    outputs:
+      license: ${{ steps.license.outputs.license }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -133,8 +144,15 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-deny@0.22.3,cargo-shear,cargo-hack
-      - run: cargo deny --locked check
-      - run: python3 tests/test_cargo_licenses.py
+      - id: cargo_policy
+        run: cargo deny --locked check
+      - id: cargo_fixtures
+        run: python3 tests/test_cargo_licenses.py
+      - id: license
+        env:
+          CARGO_POLICY: ${{ steps.cargo_policy.outcome }}
+          CARGO_FIXTURES: ${{ steps.cargo_fixtures.outcome }}
+        run: python3 tools/release/license_ci.py record
       - run: cargo shear
       - run: cargo hack check --locked -j2 --each-feature -p vis-gateway-server
   vis-agent:
@@ -192,6 +210,8 @@ jobs:
       - run: rustup toolchain install nightly --profile minimal --component miri,rust-src
       - run: cargo +nightly miri test -j2 -p vis-policy --lib
   companion:
+    outputs:
+      license: ${{ steps.license.outputs.license }}
     name: companion / tsc
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -207,13 +227,53 @@ jobs:
           cache-dependency-path: apps/vis-companion/package-lock.json
       - run: npm ci
       - name: Test Companion license checks
+        id: use_fixtures
         run: npm test -- scripts/license-check.test.mjs
       - name: Check packaged Companion web assets
+        id: web_assets
         run: |
           node scripts/version.mjs
           node scripts/license-check.mjs web-builds "$RUNNER_TEMP/companion-license"
+      - id: license
+        working-directory: .
+        env:
+          USE_FIXTURES: ${{ steps.use_fixtures.outcome }}
+          WEB_ASSETS: ${{ steps.web_assets.outcome }}
+        run: python3 tools/release/license_ci.py record
       - name: Type check the Companion
         run: npm run typecheck
+  license-tests:
+    outputs:
+      license: ${{ steps.license.outputs.license }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - id: inventory
+        run: python3 -m unittest tests/test_release_sbom.py
+      - id: notices
+        run: python3 -m unittest tests/test_release_notices.py
+      - id: binding
+        run: python3 -m unittest tests/test_release_license_ci.py
+      - id: license
+        env:
+          INVENTORY: ${{ steps.inventory.outcome }}
+          NOTICES: ${{ steps.notices.outcome }}
+          BINDING: ${{ steps.binding.outcome }}
+        run: python3 tools/release/license_ci.py record
+  license-evidence:
+    needs: [check, deps, companion, license-tests]
+    if: ${{ always() && github.event_name == 'push' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+      - name: Verify license checks for the pushed tree
+        env:
+          LICENSE_JOBS: ${{ toJSON(needs) }}
+        run: python3 tools/release/license_ci.py verify
   full-check:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
     runs-on: ubuntu-24.04-arm
