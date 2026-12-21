@@ -288,7 +288,8 @@ impl Factories for Scripted {
                         .map(|_| canonical::ToolDefinition {
                             name: "shell".into(),
                             description: None,
-                            schema: json!({"type":"object","properties":{"code":{"type":"string"}}}),
+                            schema: json!({"type":"object","properties":{"code":{"type":"string"}},
+                                "required":["code"],"additionalProperties":false}),
                         })
                         .collect(),
                     stream: true,
@@ -984,7 +985,16 @@ fn a_running_child_keeps_the_streamed_answer_as_progress() {
 }
 
 #[test]
-fn web_leader_alone_gets_progress_tools() {
+fn web_leader_and_council_agents_get_progress_tools() {
+    check_council_progress(false);
+}
+
+#[test]
+fn web_automation_keeps_council_agents_quiet() {
+    check_council_progress(true);
+}
+
+fn check_council_progress(automation: bool) {
     run(async {
         let home = Home::new();
         let script = Rc::new(Script {
@@ -1016,8 +1026,25 @@ fn web_leader_alone_gets_progress_tools() {
         for (sid, expected) in [
             (api.as_str(), false),
             (leader, true),
-            (child.as_str(), false),
+            (child.as_str(), !automation),
         ] {
+            if sid == child && automation {
+                h.until(async || !h.turns.0.active.borrow().contains_key(leader))
+                    .await;
+                let row = h.store.agent_get(child.clone()).await.unwrap().unwrap();
+                assert_eq!(row["leader_id"], leader);
+                h.turns.0.active.borrow_mut().insert(
+                    leader.into(),
+                    ActiveRun {
+                        automation: true,
+                        turn_id: "team".into(),
+                        run_id: "run".into(),
+                        cancel: Rc::new(Cancel::default()),
+                        landed: false,
+                        inspection: Default::default(),
+                    },
+                );
+            }
             script.reply("Done.");
             let receipt = h.submit(sid, json!({"request":"Check."})).await;
             let tid = receipt["turn_id"].as_str().unwrap();
@@ -1025,10 +1052,15 @@ fn web_leader_alone_gets_progress_tools() {
                 .await;
             let calls = script.calls.borrow();
             let request = calls.last().unwrap();
-            let fields = &request.request.tools[0].schema["properties"];
+            let schema = &request.request.tools[0].schema;
+            assert_eq!(schema["required"], json!(["code"]));
+            let fields = &schema["properties"];
             for key in ["progress", "title"] {
                 assert_eq!(fields.get(key).is_some(), expected, "{sid} {key}");
             }
+        }
+        if automation {
+            h.turns.0.active.borrow_mut().remove(leader);
         }
         h.stop().await;
     });

@@ -282,6 +282,7 @@ impl CouncilRun {
 }
 
 struct ActiveRun {
+    automation: bool,
     turn_id: String,
     run_id: String,
     cancel: Rc<Cancel>,
@@ -594,6 +595,7 @@ impl NativeTurns {
         self.0.active.borrow_mut().insert(
             sid.clone(),
             ActiveRun {
+                automation: turn.input.automation,
                 turn_id: turn.turn_id.clone(),
                 run_id: run_id.clone(),
                 cancel: cancel.clone(),
@@ -638,8 +640,14 @@ impl NativeTurns {
             let mut standing = None;
             let mut standing_fields = None;
             let mut roots = Vec::new();
-            let interactive = !turn.input.automation
-                && vis_gateway_core::store::context::interactive(&facts.session.channel, child.is_some());
+            // Council can label work for the leader without asking the user for input.
+            let leader = child.as_ref().and_then(|row| row["leader_id"].as_str());
+            let automated = turn.input.automation || leader.is_some_and(|id| {
+                this.0.active.borrow().get(id).is_some_and(|run| run.automation)
+            });
+            let public_work = !automated
+                && vis_gateway_core::store::context::interactive(&facts.session.channel, false);
+            let interactive = public_work && child.is_none();
             let runtime = execution.runtime_prompt.as_ref().map(|prompt| prompt.runtime.clone());
             let folds = execution.runtime_prompt.as_ref().map(|prompt| Rc::clone(&prompt.folds))
                 .or_else(|| execution.route.as_ref().map(|_| Rc::default()));
@@ -733,8 +741,8 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                     attachment_descriptors.push(Value::Object(descriptor));
                 }
             }
-            let (updates, summaries) = if interactive && let Some(gw) = this.gateway() {
-                gw.progress_visibility(&sid).await.unwrap_or_default()
+            let (updates, summaries) = if public_work && let Some(gw) = this.gateway() {
+                gw.progress_visibility(leader.unwrap_or(&sid)).await.unwrap_or_default()
             } else {
                 (false, false)
             };
@@ -756,7 +764,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                 }
             }
             turn.input.turn_features.get_or_insert_with(Default::default)
-                .entry("thinking_display").or_insert_with(|| json!(thinking_display(summaries)));
+                .entry("thinking_display").or_insert_with(|| json!(thinking_display(interactive && summaries)));
             let base = std::sync::Arc::new(base);
             let (cache_state, cache) = if let Some(position) = turn.position
                 && let Some(baseline) = standing_fields
@@ -3493,6 +3501,7 @@ mod tests {
         turns.0.active.borrow_mut().insert(
             sid.clone(),
             ActiveRun {
+                automation: false,
                 turn_id: run.turn_id.clone(),
                 run_id: run.run_id.clone(),
                 cancel: Rc::new(Cancel::default()),
