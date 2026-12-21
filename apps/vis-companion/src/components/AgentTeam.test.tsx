@@ -64,6 +64,7 @@ it('previews a finished reply without opening its session and skips empty result
   const toggle = screen.getByRole('button', { name: /A1\s*research\s*Review/ });
   const icon = within(toggle).getByRole('img', { name: 'research' });
   expect(icon).toHaveClass('text-role-research');
+  expect(icon.previousElementSibling).toHaveClass('border-l', 'border-field-edge');
   expect(icon.nextElementSibling).toHaveTextContent('Review');
   expect(icon.closest('[data-slot="tooltip-trigger"], [title]')).toBeNull();
   expect(toggle.closest('.pl-\\(--layout-indent\\)')).not.toBeNull();
@@ -97,7 +98,9 @@ it('shows all prerequisites on hover or click without toggling the reply', async
   expect(peek).toHaveTextContent('A3 Test');
   expect(within(peek).getByRole('img', { name: 'research' }).nextElementSibling).toHaveTextContent('Read');
   for (const name of ['research', 'implement', 'verify']) {
-    expect(within(peek).getByRole('img', { name })).toBeVisible();
+    const icon = within(peek).getByRole('img', { name });
+    expect(icon).toBeVisible();
+    expect(icon.previousElementSibling).toHaveClass('border-l', 'border-field-edge');
   }
   expect(within(peek).getAllByRole('img', { name: 'done' })).toHaveLength(3);
   expect(peek).not.toHaveTextContent('done');

@@ -662,9 +662,12 @@ function AgentRoleIcon({ agent }: { agent: Subagent }) {
   const role = agentRole(agent);
   if (role.text === NO_ROLE) return null;
   const Icon = ROLE_ICONS.get(role.text) ?? User;
-  return <span role="img" aria-label={role.text} className={role.ink}>
-    <Icon aria-hidden="true" className="size-3" />
-  </span>;
+  return <>
+    <span aria-hidden="true" className="h-3.5 shrink-0 border-l border-field-edge" />
+    <span role="img" aria-label={role.text} className={role.ink}>
+      <Icon aria-hidden="true" className="size-3" />
+    </span>
+  </>;
 }
 
 function TeamTree({ rows, leader, now, onSelect, dock }: TableProps) {
