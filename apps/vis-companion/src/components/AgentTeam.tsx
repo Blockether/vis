@@ -116,19 +116,25 @@ function MixProgress({ agents }: { agents: readonly Subagent[] }) {
   );
 }
 
-export function TeamDigest({ agents, open, body, onToggle, dock }: {
+export function TeamDigest({ agents, open, body, onToggle, dock, clock }: {
+  clock?: TeamClock;
   dock?: boolean;
   agents: readonly Subagent[];
   open: boolean;
   body: string;
   onToggle: () => void;
 }) {
+  const now = useClock(clock?.busy_started_at !== undefined);
+  const time = teamClockTime(clock, now);
   return (
     <div data-digest-row data-team-line className={`isolate flex ${dock ? '-mx-(--layout-md) px-(--layout-md) box-content h-[calc(var(--layout-header)-2*var(--layout-pixel))]' : 'h-(--layout-header)'} min-w-0 items-center gap-x-(--layout-gap) ${open ? 'border-b border-edge-strong' : ''}`}>
       <CollapsibleTrigger variant="chronology" size="lg" open={open} inlineChevron
         aria-controls={body} onClick={onToggle} data-step-digest
         className="relative min-h-6 flex-1 rhythm-trace"
-        tally={!open && <span className="ml-auto pl-(--layout-sm)"><MixProgress agents={agents} /></span>}>
+        tally={<span className="ml-auto flex items-center gap-(--layout-md) pl-(--layout-sm)">
+          {!open && <MixProgress agents={agents} />}
+          {time !== undefined && <span data-team-time className="whitespace-nowrap text-code-duration figures-table">{formatAgentTime(time)}</span>}
+        </span>}>
         <Users className="size-3.5 shrink-0 text-code-duration" />
         <span className="text-code-duration">Team</span>
       </CollapsibleTrigger>
@@ -483,7 +489,6 @@ function TeamTree({ rows, leader, now, onSelect }: TableProps) {
         {rows.map((agent, index) => {
           const status = agentStatus(agent);
           const running = status.text === 'running';
-          const done = status.text === 'done';
           const update = running ? agentUpdate(agent, rows) : undefined;
           const time = agentTime(agent, now);
           return (
@@ -495,7 +500,7 @@ function TeamTree({ rows, leader, now, onSelect }: TableProps) {
                 data-agent-row={agent.session_id} onClick={() => onSelect(agent.session_id)}
                 className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-(--layout-gap) py-(--layout-compact) enabled:hover:bg-transparent!">
                 <span className="text-dialog-hint figures-table">{agentKey(agent, index)}</span>
-                <span className={`truncate group-enabled:group-hover:underline ${done ? 'text-dialog-hint' : 'emphasis-strong'}`}>{agentLabel(agent, rows)}</span>
+                <span title={status.text} className={`truncate group-enabled:group-hover:underline ${status.ink} ${running ? 'emphasis-strong' : ''}`}>{agentLabel(agent, rows)}</span>
                 <span className="flex items-center gap-(--layout-gap) whitespace-nowrap figures-table">
                   <span className="sr-only">{status.text}</span>
                   <span aria-hidden="true" className="relative h-1.5 w-[clamp(3rem,16vw,12rem)] bg-edge">
@@ -504,9 +509,6 @@ function TeamTree({ rows, leader, now, onSelect }: TableProps) {
                     ))}
                   </span>
                   <span className={`min-w-[7ch] text-right ${running ? status.ink : 'text-dialog-hint'}`}>{time !== undefined && formatAgentTime(time)}</span>
-                  <span title={status.text} className={`flex h-5 w-4 items-center justify-end ${status.ink}`} aria-hidden="true">
-                    <StateIcon state={status.text} />
-                  </span>
                 </span>
                 {mode === 'inline' && !!agent.after?.length && (
                   <span aria-hidden="true" className="col-start-2 col-end-4 text-left type-trace-caption text-dialog-hint">
@@ -834,7 +836,7 @@ export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcr
     >
       {/* The fold control lies under the whole line, so the timeline control can stand inside it. */}
       {mix ? (
-        <TeamDigest agents={rows} open={isOpen} body={body} onToggle={() => setOpen(value => !value)} />
+        <TeamDigest clock={clock} agents={rows} open={isOpen} body={body} onToggle={() => setOpen(value => !value)} />
       ) : (
         <div className={`relative flex min-w-0 items-baseline gap-(--layout-gap) py-(--layout-xs) ${framed ? "px-(--layout-md)" : ""}`}>
           <Button
