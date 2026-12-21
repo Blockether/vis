@@ -87,6 +87,10 @@ def test_council_session_handle_and_thread_workflow():
                 "idempotency_key": "retry",
             },
         ]
+        with pytest.raises(ValueError, match="ping"):
+            council.publish("Wrong", ping={"paths": ["a.txt"]})
+        assert len(publications) == 2
+        assert not hasattr(council, "owners")
         with pytest.raises(TypeError):
             council.publish("Wrong", parent_id=142)
         assert sum(path == "/v1/sessions/A/council" for _, path, _, _ in calls) == 1

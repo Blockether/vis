@@ -18,7 +18,6 @@ pub(super) const ROUTES: &[(Method, &str, Handler)] = &[
         council_get,
     ),
     (Method::Post, "/v1/sessions/:sid/council/entries", publish),
-    (Method::Post, "/v1/sessions/:sid/council/owners", owners),
     (
         Method::Get,
         "/v1/sessions/:sid/council/entries/:entry-id",
@@ -150,23 +149,6 @@ fn publish<'a>(
         let value =
             council::publish(gw, &sid, opts, request.path.ends_with("/wake"), "sdk").await?;
         Ok(Response::json(200, &value))
-    })
-}
-
-fn owners<'a>(
-    gw: &'a Gateway,
-    request: &'a Request,
-    params: Params<'a>,
-) -> ApiFuture<'a, Response> {
-    Box::pin(async move {
-        let sid = path_id(params, "sid");
-        let Value::Object(opts) = request.body_json().await.unwrap_or_default() else {
-            return Err(council::invalid("Expected a Council owners object"));
-        };
-        Ok(Response::json(
-            200,
-            &council::owners(gw, &sid, &opts).await?,
-        ))
     })
 }
 

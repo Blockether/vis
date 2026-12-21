@@ -3560,17 +3560,6 @@ class CouncilMemberRecord(TypedDict):
 CouncilMembers: TypeAlias = list[CouncilMemberRecord]
 
 
-class CouncilOwner(TypedDict):
-    session_id: str | None
-    paths: list[str]
-    source: Literal["journal", "revision", "metadata", "unknown"]
-    confidence: float
-    last_change_at: int | None
-
-
-CouncilOwners: TypeAlias = list[CouncilOwner]
-
-
 class CouncilThreadRecord(TypedDict):
     thread_id: CouncilEntryId
     title: str
@@ -4116,6 +4105,11 @@ ViewLog = TypedDict(
 
 
 McpAppRpcAnswer: TypeAlias = JSONValue
+
+
+class DictationStart(TypedDict):
+    media_path: str
+    ticket: str
 
 
 class VoiceState(TypedDict):
@@ -6090,7 +6084,6 @@ RESPONSE_TYPES: dict[str, str] = {
     "POST /v1/sessions/:sid/client-calls/:call_id/result": "EmptyObject",
     "POST /v1/sessions/:sid/council/changed": "CouncilWatchTask",
     "POST /v1/sessions/:sid/council/entries": "CouncilEntryRecord",
-    "POST /v1/sessions/:sid/council/owners": "CouncilOwners",
     "POST /v1/sessions/:sid/council/wake": "CouncilEntryRecord",
     "POST /v1/sessions/:sid/drain-queue": "TurnQueueStep",
     "POST /v1/sessions/:sid/forks": "SessionWrapped",
@@ -6135,6 +6128,7 @@ RESPONSE_TYPES: dict[str, str] = {
     "POST /v1/sessions/:sid/views/live/:view-id/validated": "AppDoorAnswer",
     "POST /v1/sessions/:sid/views/live/:view-id/watch": "SdkViewWatchReply",
     "POST /v1/sessions/:sid/voice": "VoiceJob",
+    "POST /v1/sessions/:sid/voice/dictation": "DictationStart",
     "POST /v1/sessions/:sid/voice/live": "VoiceLiveStart",
     "POST /v1/sessions/actions/archive": "SessionArchive",
     "POST /v1/sessions/actions/import": "SessionRecord",

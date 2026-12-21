@@ -2008,16 +2008,13 @@ pub async fn host_council_read(
 ) -> Result<Value, ApiError> {
     if !matches!(
         name,
-        "council.read" | "council.get" | "council.members" | "council.owners" | "council.threads"
+        "council.read" | "council.get" | "council.members" | "council.threads"
     ) {
         return Err(invalid("Give a Council read operation"));
     }
     let opts = args
         .as_object()
         .ok_or_else(|| invalid("Expected a Council argument object"))?;
-    if name == "council.owners" {
-        return council::owners(gw, sid, opts).await;
-    }
     let gid = council::group(gw, sid, opts.get("group_id").and_then(Value::as_str)).await?;
     if name == "council.get" {
         council::fields(opts, &["entry_id", "group_id"])?;
@@ -2087,8 +2084,9 @@ pub async fn host_call_observed(
             opts.insert("activation_id".into(), activation.into());
             council::publish(gw, sid, opts, false, "host").await
         }
-        "council.read" | "council.get" | "council.members" | "council.owners"
-        | "council.threads" => host_council_read(gw, sid, name, args).await,
+        "council.read" | "council.get" | "council.members" | "council.threads" => {
+            host_council_read(gw, sid, name, args).await
+        }
         "council.cancel" => cancel_by_id(gw, sid, args).await,
         "council.changed" => {
             allowed_fields(&args, &["after"])?;

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Generator
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import blockether.vis as _vis
 from blockether.vis import _binding, errors
@@ -13,7 +13,6 @@ from blockether.vis.types import (
     AgentsTimeline,
     CouncilEntryPage,
     CouncilEntryRecord,
-    CouncilOwner,
     CouncilThreadPage,
 )
 
@@ -157,22 +156,6 @@ class Council(Entity):
         """List the sessions in this council."""
         ...
 
-    @operation(
-        "Council.owners",
-        kind="method",
-        validate=_request("owners_request", "paths", "revision", contract="council"),
-    )
-    def owners(
-        self, paths: list[str] | None = None, *, revision: str | None = None
-    ) -> list[CouncilOwner]:
-        """Name the sessions that changed paths in this workspace.
-
-        Rows are candidates, never one culprit, highest confidence first.
-        `source` is journal (Review journal), revision (content at the Git
-        revision), metadata (a Vis-Session commit trailer) or unknown.
-        """
-        ...
-
     @operation("Council.publish", kind="method", result=_entry)
     def publish(
         self,
@@ -180,13 +163,13 @@ class Council(Entity):
         *,
         thread_id: int | None = None,
         title: str | None = None,
-        ping: list[str] | dict[str, list[str]] | str | None = None,
+        ping: list[str] | Literal["all"] | None = None,
         idempotency_key: str | None = None,
         reply_required: bool = False,
         reply_to: int | None = None,
         files: dict[str, list[str]] | None = None,
     ) -> CouncilEntry:
-        """Send a message to the council."""
+        """Send a message. Set ping to a list of session IDs or "all"."""
         ...
 
     @operation("Council.get", kind="method", result=_entry, validate=_get_request)

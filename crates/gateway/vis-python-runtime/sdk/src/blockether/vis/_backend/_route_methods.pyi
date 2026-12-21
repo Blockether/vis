@@ -348,6 +348,15 @@ class Routes:
         query: Query = ...,
         timeout: float | None = ...,
     ) -> _client.Response: ...
+    def get_session_iterations_attachments_visualization(
+        self,
+        session_id: str,
+        iid: str,
+        idx: str,
+        *,
+        query: Query = ...,
+        timeout: float | None = ...,
+    ) -> _types.VisualizationState: ...
     def get_session_prompt(
         self, session_id: str, *, query: Query = ..., timeout: float | None = ...
     ) -> _types.SessionPrompt: ...
@@ -1056,14 +1065,6 @@ class Routes:
         query: Query = ...,
         timeout: float | None = ...,
     ) -> _types.CouncilEntryRecord: ...
-    def post_session_council_owners(
-        self,
-        session_id: str,
-        *,
-        body: JSONValue = ...,
-        query: Query = ...,
-        timeout: float | None = ...,
-    ) -> _types.CouncilOwners: ...
     def post_session_council_wake(
         self,
         session_id: str,
@@ -1393,6 +1394,9 @@ class Routes:
         timeout: float | None = ...,
         content: bytes | None,
     ) -> _types.VoiceJob: ...
+    def post_session_voice_dictation(
+        self, session_id: str, *, query: Query = ..., timeout: float | None = ...
+    ) -> _types.DictationStart: ...
     def post_session_voice_live(
         self,
         session_id: str,
@@ -1484,6 +1488,16 @@ class Routes:
         timeout: float | None = ...,
         body: JSONValue = ...,
     ) -> _types.AgentNote: ...
+    def put_session_iterations_attachments_visualization(
+        self,
+        session_id: str,
+        iid: str,
+        idx: str,
+        *,
+        body: JSONValue = ...,
+        query: Query = ...,
+        timeout: float | None = ...,
+    ) -> _types.VisualizationState: ...
     def put_session_read(
         self,
         session_id: str,
@@ -1829,6 +1843,15 @@ class AsyncRoutes:
         query: Query = ...,
         timeout: float | None = ...,
     ) -> _client.Response: ...
+    async def get_session_iterations_attachments_visualization(
+        self,
+        session_id: str,
+        iid: str,
+        idx: str,
+        *,
+        query: Query = ...,
+        timeout: float | None = ...,
+    ) -> _types.VisualizationState: ...
     async def get_session_prompt(
         self, session_id: str, *, query: Query = ..., timeout: float | None = ...
     ) -> _types.SessionPrompt: ...
@@ -2537,14 +2560,6 @@ class AsyncRoutes:
         query: Query = ...,
         timeout: float | None = ...,
     ) -> _types.CouncilEntryRecord: ...
-    async def post_session_council_owners(
-        self,
-        session_id: str,
-        *,
-        body: JSONValue = ...,
-        query: Query = ...,
-        timeout: float | None = ...,
-    ) -> _types.CouncilOwners: ...
     async def post_session_council_wake(
         self,
         session_id: str,
@@ -2874,6 +2889,9 @@ class AsyncRoutes:
         timeout: float | None = ...,
         content: bytes | None,
     ) -> _types.VoiceJob: ...
+    async def post_session_voice_dictation(
+        self, session_id: str, *, query: Query = ..., timeout: float | None = ...
+    ) -> _types.DictationStart: ...
     async def post_session_voice_live(
         self,
         session_id: str,
@@ -2965,6 +2983,16 @@ class AsyncRoutes:
         timeout: float | None = ...,
         body: JSONValue = ...,
     ) -> _types.AgentNote: ...
+    async def put_session_iterations_attachments_visualization(
+        self,
+        session_id: str,
+        iid: str,
+        idx: str,
+        *,
+        body: JSONValue = ...,
+        query: Query = ...,
+        timeout: float | None = ...,
+    ) -> _types.VisualizationState: ...
     async def put_session_read(
         self,
         session_id: str,

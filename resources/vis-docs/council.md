@@ -86,12 +86,6 @@ print(await council.members())
 | `council.members()` | Uses `session_id`. Running, queued, and tool-waiting sessions count as active. Held queues show `held`. Opening a session in the UI leaves its state alone. |
 | `group_id` | Only `ctx["council"]["group"]` is accepted. |
 
-### Find who changed a file
-
-`council.owners(paths)` and `ping={"paths": [...]}` are temporarily unavailable.
-Use `await council.members()` to list active sessions. If you know the session,
-[notify it by ID](#choose-who-to-notify) with `ping=[session_id]`.
-
 ### Ask another session
 
 Include the question, files or revision, checks run, and what you need the answer for.

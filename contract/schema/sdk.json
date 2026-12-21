@@ -289,31 +289,6 @@
         "host_mode": "background"
       },
       {
-        "id": "Council.owners",
-        "kind": "method",
-        "scope": "session",
-        "params": [
-          "paths",
-          "revision"
-        ],
-        "returns": "list[CouncilOwner]",
-        "stream": false,
-        "route": "POST /v1/sessions/:sid/council/owners",
-        "path": {
-          "sid": "self.session_id"
-        },
-        "query": [],
-        "body": [
-          "paths",
-          "revision",
-          "group_id"
-        ],
-        "derived": {
-          "group_id": []
-        },
-        "host_mode": "background"
-      },
-      {
         "id": "Council.publish",
         "kind": "method",
         "scope": "session",

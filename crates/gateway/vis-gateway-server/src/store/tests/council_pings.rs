@@ -1,4 +1,4 @@
-//! Review and path-based pings must fail closed when ownership is unavailable.
+//! Council accepts session IDs and broadcasts while Review stays offline.
 
 use super::*;
 use crate::review::Review;
@@ -29,7 +29,7 @@ async fn publish(g: &Gateway, sid: &str, mut body: Value, status: u16) -> Value 
 }
 
 #[tokio::test]
-async fn review_and_path_ownership_are_unavailable_but_direct_pings_work() {
+async fn review_stays_offline_and_council_only_accepts_direct_pings_and_broadcasts() {
     let home = Shadow::new();
     let root = home.0.join("project");
     std::fs::create_dir(&root).unwrap();
@@ -77,16 +77,14 @@ async fn review_and_path_ownership_are_unavailable_but_direct_pings_work() {
     }
 
     let path = format!("/v1/sessions/{sid}/council/owners");
-    let owners = call(&g, "POST", &path, json!({"paths":["a.txt"]}), 503, None).await;
-    assert_unavailable(&owners);
-    let ping = publish(
+    call(&g, "POST", &path, json!({"paths":["a.txt"]}), 404, None).await;
+    publish(
         &g,
         sid,
         json!({"content":"Check a.txt","ping":{"paths":["a.txt"]}}),
-        503,
+        400,
     )
     .await;
-    assert_unavailable(&ping);
 
     let entry = publish(
         &g,
@@ -96,6 +94,8 @@ async fn review_and_path_ownership_are_unavailable_but_direct_pings_work() {
     )
     .await;
     assert_eq!(entry["ping"], json!([ids[1]]), "{entry}");
+    let broadcast = publish(&g, sid, json!({"content":"Ready","ping":"all"}), 200).await;
+    assert_eq!(broadcast["ping"], json!([ids[1]]), "{broadcast}");
     assert!(!home.0.join("review").exists());
     drop(g);
     drop(store);

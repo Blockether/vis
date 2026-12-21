@@ -1075,15 +1075,6 @@ pub trait ReviewHost {
         facts: SessionFacts,
         request: Value,
     ) -> ApiFuture<'a, Value>;
-
-    /// Candidate owners of paths in `root`, from the journals of `sessions` (id, root).
-    fn owners<'a>(
-        &'a self,
-        root: String,
-        sessions: Vec<(String, String)>,
-        paths: Option<Vec<String>>,
-        revision: Option<String>,
-    ) -> ApiFuture<'a, Value>;
 }
 
 impl Default for Services {

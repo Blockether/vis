@@ -11,7 +11,7 @@ use vis_testkit::assert_schema;
 
 mod context_reopen;
 mod council_changed;
-mod council_owners;
+mod council_pings;
 mod council_scope;
 
 #[test]

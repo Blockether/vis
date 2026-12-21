@@ -5782,28 +5782,6 @@
     {
       "audience": "sdk",
       "operations": {
-        "post": {
-          "request": "json",
-          "response": "json",
-          "extension": "background",
-          "request_schema": "council.json#/$defs/owners_request",
-          "response_schema": "council_owners",
-          "tag": "observation",
-          "summary": "Name who changed paths",
-          "description": "List candidate sessions that changed paths in this session's workspace. Review journals are the source of truth; Git revision content and Vis-Session trailers add signals when present. Each row has its source and confidence. Only sessions of the same owner and Council group are named.",
-          "section": "Council",
-          "statuses": {
-            "200": {
-              "description": "The candidate owners, highest confidence first."
-            }
-          }
-        }
-      },
-      "path": "/v1/sessions/:sid/council/owners"
-    },
-    {
-      "audience": "sdk",
-      "operations": {
         "get": {
           "request": "none",
           "response": "json",
@@ -19224,12 +19202,6 @@
       "type": "array",
       "items": {
         "$ref": "council.json#/$defs/member"
-      }
-    },
-    "council_owners": {
-      "type": "array",
-      "items": {
-        "$ref": "council.json#/$defs/owner"
       }
     },
     "app_list": {

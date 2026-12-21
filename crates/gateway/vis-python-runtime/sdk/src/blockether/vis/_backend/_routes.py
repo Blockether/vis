@@ -108,7 +108,6 @@ class RouteDispatch:
         if op_id in {
             "Council.get",
             "Council.members",
-            "Council.owners",
             "Council.publish",
             "Council.read",
             "Council.threads",
