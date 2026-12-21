@@ -64,6 +64,7 @@ describe('simplified thinking modes in the Application column', () => {
     expect(screen.queryByText(/Offer quick, balanced and deep/)).toBeNull();
     const info = screen.getByRole('button', { name: 'About Simplified thinking modes' });
     await userEvent.click(info);
+    expect(screen.getByRole('note', { name: 'About Simplified thinking modes' })).toHaveClass('border', 'border-edge-strong');
     expect(screen.getByText(/Offer quick, balanced and deep/)).toBeVisible();
     await userEvent.keyboard('{Escape}');
     expect(screen.queryByText(/Offer quick, balanced and deep/)).toBeNull();

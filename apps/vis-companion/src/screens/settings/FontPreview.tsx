@@ -56,7 +56,7 @@ export function FontPreview({ font }: { font: string }) {
         <StoredTurnRow turn={turn} feedPosition={1} feedSize={1} settled whole />
       </div>
       <div className="transcript-column mx-auto max-w-3xl pb-(--layout-sm) text-right type-navigation-caption slant-aside text-dialog-hint mouse:max-w-6xl">
-        <span id={caption} className="inline-block border border-edge-strong px-(--layout-xs) py-(--layout-pixel)">* sample conversation</span>
+        <span id={caption}>* sample conversation</span>
       </div>
     </div>
   );
