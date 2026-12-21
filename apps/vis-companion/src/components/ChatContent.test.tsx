@@ -1325,6 +1325,21 @@ describe('Activity follows the combined Python source', () => {
     expect(rendered).not.toContain('finished 2/2');
   });
 
+  it('only separates the digest clock when counts precede it', () => {
+    for (const failed of [false, true]) {
+      const painted = renderOpenSteps(
+        <AssistantMessage turn={turnOf([{
+          source: 'work()', stdout: 'done', duration_ms: 4100,
+          ...(failed ? { error: { message: 'boom' } } : {}),
+        }])} />,
+      );
+      const clock = painted.container.querySelector('[data-digest-row] .type-digest-time');
+      expect(clock).toHaveTextContent('4.1s');
+      expect(clock?.classList.contains('border-l')).toBe(failed);
+      painted.unmount();
+    }
+  });
+
   // Regression, T137: one duration must not appear on two nested bands.
   it('prints elapsed once on the result rather than a redundant execution band', () => {
     const painted = renderOpenSteps(

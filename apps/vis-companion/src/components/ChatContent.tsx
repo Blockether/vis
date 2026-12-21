@@ -3314,7 +3314,10 @@ function StepDigest({
       {children}
       {/* The live control continues the counts, so only the time stands at the right. */}
       {duration && (
-        <IconText className="ml-auto border-l border-code-duration/40 pl-(--layout-sm) face-app type-digest-time text-code-duration">
+        <IconText className={cn(
+          'ml-auto face-app type-digest-time text-code-duration',
+          parts.length > 0 && 'border-l border-code-duration/40 pl-(--layout-sm)',
+        )}>
           <AppIcon name="clock" />
           {duration}
         </IconText>
