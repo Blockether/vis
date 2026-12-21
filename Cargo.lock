@@ -722,35 +722,21 @@ dependencies = [
 [[package]]
 name = "fff-grep"
 version = "0.11.0"
-source = "git+https://github.com/Blockether/fff?rev=2e59058222e90beeffbdfe6c33efccfb7e34d2c0#2e59058222e90beeffbdfe6c33efccfb7e34d2c0"
+source = "git+https://github.com/Blockether/fff?rev=50c43b59d877a149e1010f2e9d3adb051aa3e1ac#50c43b59d877a149e1010f2e9d3adb051aa3e1ac"
 dependencies = [
  "bstr",
  "memchr",
 ]
 
 [[package]]
-name = "fff-notify-debouncer-full"
-version = "0.9.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "29a4ebea7b8a2840cd59358bbf396f6f04313ce8eae84ac79703ce80298b8731"
-dependencies = [
- "file-id",
- "log",
- "notify 9.0.0-rc.8",
- "notify-types",
- "rustc-hash",
- "walkdir",
-]
-
-[[package]]
 name = "fff-query-parser"
 version = "0.11.0"
-source = "git+https://github.com/Blockether/fff?rev=2e59058222e90beeffbdfe6c33efccfb7e34d2c0#2e59058222e90beeffbdfe6c33efccfb7e34d2c0"
+source = "git+https://github.com/Blockether/fff?rev=50c43b59d877a149e1010f2e9d3adb051aa3e1ac#50c43b59d877a149e1010f2e9d3adb051aa3e1ac"
 
 [[package]]
 name = "fff-search"
 version = "0.11.0"
-source = "git+https://github.com/Blockether/fff?rev=2e59058222e90beeffbdfe6c33efccfb7e34d2c0#2e59058222e90beeffbdfe6c33efccfb7e34d2c0"
+source = "git+https://github.com/Blockether/fff?rev=50c43b59d877a149e1010f2e9d3adb051aa3e1ac#50c43b59d877a149e1010f2e9d3adb051aa3e1ac"
 dependencies = [
  "ahash",
  "aho-corasick",
@@ -758,7 +744,6 @@ dependencies = [
  "blake3",
  "dunce",
  "fff-grep",
- "fff-notify-debouncer-full",
  "fff-query-parser",
  "glidesort",
  "globset",
@@ -767,7 +752,8 @@ dependencies = [
  "libc",
  "memchr",
  "neo_frizbee",
- "notify 9.0.0-rc.8",
+ "notify 9.0.1",
+ "notify-debouncer-full",
  "parking_lot",
  "pathdiff",
  "rayon",
@@ -1396,7 +1382,7 @@ dependencies = [
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -1449,7 +1435,7 @@ dependencies = [
  "simd_cesu8",
  "thiserror",
  "walkdir",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -1838,9 +1824,9 @@ dependencies = [
 
 [[package]]
 name = "notify"
-version = "9.0.0-rc.8"
+version = "9.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9eba4aae18a1495cd8eb448bdca59fd348db884b1cd7b6a899a8c82d78f9f0f6"
+checksum = "e881f5cf1b314c98756a76a7e169f7108228ab74654c749b1c7bcf9127ce257f"
 dependencies = [
  "bitflags",
  "inotify",
@@ -1852,8 +1838,22 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-core-services",
  "walkdir",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
  "xxhash-rust",
+]
+
+[[package]]
+name = "notify-debouncer-full"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6b4029a4d8d71c0c466e412c30a0bf3bfb009677f6c4172a76a02d11f8d39047"
+dependencies = [
+ "file-id",
+ "log",
+ "notify 9.0.1",
+ "notify-types",
+ "rustc-hash",
+ "walkdir",
 ]
 
 [[package]]
@@ -2034,7 +2034,7 @@ dependencies = [
  "libc",
  "redox_syscall",
  "smallvec",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -4364,6 +4364,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
 
 [[package]]
+name = "windows-link"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4"
+
+[[package]]
 name = "windows-sys"
 version = "0.52.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4387,7 +4393,16 @@ version = "0.61.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
+]
+
+[[package]]
+name = "windows-sys"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eed2df9f5f458664c87437f6758f0d93085b06433bf66b2b84c23c19f3d2012c"
+dependencies = [
+ "windows-link 0.101.0",
 ]
 
 [[package]]
@@ -4412,7 +4427,7 @@ version = "0.53.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4945f9f551b88e0d65f3db0bc25c33b8acea4d9e41163edf90dcd0b19f9069f3"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
  "windows_aarch64_gnullvm 0.53.1",
  "windows_aarch64_msvc 0.53.1",
  "windows_i686_gnu 0.53.1",

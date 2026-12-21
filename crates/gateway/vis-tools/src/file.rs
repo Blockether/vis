@@ -212,9 +212,10 @@ pub(crate) fn edit(
     let permit = policy.path(caller, Access::Write, &path)?;
     let file = files.open_edit(caller, &permit, MAX_TEXT_BYTES)?;
     let before = decode(&permit.display, file.bytes())?;
-    let after = vis_guest::runtime::file_text::edit_text(before, changes)
+    let edited = vis_guest::runtime::file_text::edit_text(before, changes)
         .map_err(|error| Error::file(error.kind, error.message))?;
-    let (preview, evidence) = edit_preview(requested, before, &after, verbose);
+    let after = edited.text;
+    let (preview, evidence) = edit_preview(requested, before, &after, edited.first_change, verbose);
     if after != before {
         let current = policy.path(caller, Access::Write, &path)?;
         if current.path != permit.path {
@@ -237,10 +238,68 @@ fn diffstat(path: &str, added: usize, removed: usize) -> String {
     format!("{path} | {total} {plus}{minus}")
 }
 
-fn edit_preview(path: &str, before: &str, after: &str, verbose: bool) -> (String, Option<Value>) {
+// A single replacement with distinct neighbours has no alignment choices.
+// Keep Myers for insertions, deletions and ambiguous runs of equal lines.
+fn line_preview(
+    path: &str,
+    before: &str,
+    after: &str,
+    first_change: usize,
+) -> Option<(String, Value)> {
+    use similar::{DiffOp, udiff::UnifiedHunkHeader};
+
+    let prefix = before.get(..first_change)?;
+    let start = prefix.rfind('\n').map_or(0, |i| i + 1);
+    let mut old = before.get(start..)?.split_inclusive('\n');
+    let mut new = after.get(start..)?.split_inclusive('\n');
+    let (removed, added) = (old.next()?, new.next()?);
+    let tail = before.get(start + removed.len()..)?;
+    if tail != after.get(start + added.len()..)? || before.contains('\r') || added.contains('\r') {
+        return None;
+    }
+    let head = before.get(..start)?;
+    let previous = head.split_inclusive('\n').next_back();
+    let next = old.clone().next();
+    if [previous, next]
+        .into_iter()
+        .flatten()
+        .any(|row| row == removed || row == added)
+    {
+        return None;
+    }
+    let index = vis_guest::runtime::file_text::line_count(head);
+    let first = index.saturating_sub(3);
+    let len = index - first + 1 + old.take(3).count();
+    let header = UnifiedHunkHeader::new(&[DiffOp::Replace {
+        old_index: first,
+        old_len: len,
+        new_index: first,
+        new_len: len,
+    }])
+    .to_string();
+    let text = format!("{}\n{header}", diffstat(path, 1, 1));
+    let mut truncated = false;
+    let lines = vec![
+        json!({"kind":"hunk","text":header}),
+        activity_line("deletion", removed, &mut truncated),
+        activity_line("addition", added, &mut truncated),
+    ];
+    Some((text, activity_diff(path, lines, 1, 1, truncated)))
+}
+
+fn edit_preview(
+    path: &str,
+    before: &str,
+    after: &str,
+    first_change: usize,
+    verbose: bool,
+) -> (String, Option<Value>) {
     use std::time::{Duration, Instant};
     if before == after {
         return ("No changes.".into(), None);
+    }
+    if !verbose && let Some((text, activity)) = line_preview(path, before, after, first_change) {
+        return (text, Some(activity));
     }
     let old = vis_guest::runtime::file_text::diff_lines(before);
     let new = vis_guest::runtime::file_text::diff_lines(after);
@@ -387,7 +446,7 @@ fn edit_preview_matches_the_full_diff_across_line_endings_and_context_boundaries
                 let full = similar::TextDiff::from_lines(&before, &after);
                 for verbose in [false, true] {
                     assert_eq!(
-                        edit_preview("src", &before, &after, verbose),
+                        edit_preview("src", &before, &after, index * "same\n".len(), verbose),
                         render_preview(
                             "src",
                             full.old_slices(),
@@ -407,11 +466,53 @@ fn edit_preview_bounds_activity_and_summary_for_many_hunks() {
     let before = (0..540).map(|i| format!("line {i}\n")).collect::<String>();
     let after = before.replace("line 0\n", "changed\n");
     let after = after.replace("0\n", "x\n");
-    let (summary, activity) = edit_preview("file", &before, &after, false);
-    let (full, verbose_activity) = edit_preview("file", &before, &after, true);
+    let (summary, activity) = edit_preview("file", &before, &after, 0, false);
+    let (full, verbose_activity) = edit_preview("file", &before, &after, 0, true);
     assert_eq!(activity, verbose_activity);
     assert_eq!(summary.matches("\n@@").count(), 50);
     assert!(summary.ends_with("… more hunks."));
     assert_eq!(full.matches("\n@@").count(), 54);
     assert!(full.contains("+line 53x"));
+}
+
+#[test]
+fn edit_preview_matches_myers_for_local_replacements_and_shifted_lines() {
+    for size in [1, 2, 4, 7, 10, 153] {
+        let rows: Vec<_> = (0..size).map(|i| format!("row {i} λ\n")).collect();
+        let before = rows.concat();
+        for index in 0..size {
+            let at = rows[..index].concat().len();
+            let start = at + "row ".len();
+            let mut changed = before.clone();
+            changed.replace_range(start..at + rows[index].len() - 1, "changed 🦀");
+            let (summary, activity) = line_preview("src", &before, &changed, start).unwrap();
+            let expected = edit_preview("src", &before, &changed, start, true);
+            assert_eq!(Some(activity), expected.1);
+            let header = expected.0.lines().nth(2).unwrap();
+            assert_eq!(summary, format!("src | 2 +-\n{header}"));
+        }
+    }
+    for (before, after, at) in [
+        ("a\nb\nc\n", "a\na\nc\n", 2),
+        ("a\nb\nc\n", "a\nc\nc\n", 2),
+        ("a\nb\nc\n", "a\nc\n", 2),
+        ("a\nb\r\n", "a\nb\n", 3),
+        ("a\nb\n", "a\nb", 3),
+        ("a\nb", "a\n", 2),
+        ("a\nb\nc\n", "a\nb\nx\nc\n", 4),
+        ("a\nold", "a\nnew", 2),
+        ("a\n💡\nx", "a\n💡\ny", "a\n💡\n".len()),
+    ] {
+        let full = similar::TextDiff::from_lines(before, after);
+        assert_eq!(
+            edit_preview("src", before, after, at, false),
+            render_preview(
+                "src",
+                full.old_slices(),
+                full.new_slices(),
+                full.ops().to_vec(),
+                None
+            )
+        );
+    }
 }

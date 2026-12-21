@@ -26,7 +26,7 @@ fn lines_inclusive(mut text: &str) -> impl Iterator<Item = &str> {
             return None;
         }
         let stop = if mixed {
-            text.find(['\n', '\r'])
+            memchr::memchr2(b'\n', b'\r', text.as_bytes())
         } else {
             text.find('\n')
         };
@@ -77,7 +77,14 @@ struct Span<'a> {
     index: usize,
 }
 
-pub fn edit_text(before: &str, changes: &[Value]) -> Result<String, FileFault> {
+#[derive(Debug)]
+pub struct EditedText {
+    pub text: String,
+    /// Everything before this byte is identical in both strings.
+    pub first_change: usize,
+}
+
+pub fn edit_text(before: &str, changes: &[Value]) -> Result<EditedText, FileFault> {
     let mut spans = Vec::new();
     for (i, change) in changes.iter().enumerate() {
         let index = i.saturating_add(1);
@@ -140,6 +147,7 @@ pub fn edit_text(before: &str, changes: &[Value]) -> Result<String, FileFault> {
             ));
         }
     }
+    let first_change = spans.first().map_or(0, |span| span.start);
     let mut after = String::with_capacity(before.len());
     let mut at = 0;
     for span in spans {
@@ -148,7 +156,10 @@ pub fn edit_text(before: &str, changes: &[Value]) -> Result<String, FileFault> {
         at = span.end;
     }
     after.push_str(before.get(at..).ok_or_else(invalid_span)?);
-    Ok(after)
+    Ok(EditedText {
+        text: after,
+        first_change,
+    })
 }
 
 #[cfg(test)]
@@ -202,9 +213,8 @@ mod tests {
         assert!(error.message.ends_with("expected one match, found 2"));
         let error = edit_text("aaaa", &[json!(["aa", ""])]).unwrap_err();
         assert!(error.message.ends_with("expected one match, found 3"));
-        assert_eq!(
-            edit_text("é🙃a終", &[json!(["🙃", "x"]), json!(["終", "!"])]).unwrap(),
-            "éxa!"
-        );
+        let edited = edit_text("é🙃a終", &[json!(["終", "!"]), json!(["🙃", "x"])]).unwrap();
+        assert_eq!(edited.first_change, "é".len());
+        assert_eq!(edited.text, "éxa!");
     }
 }
