@@ -30,6 +30,7 @@ describe('SessionHeader', () => {
     expect(document.querySelector('.lucide-ellipsis-vertical')).toBeNull();
     const title = within(heading).getByRole('button', { name: model.title });
     expect(title).toHaveAttribute('aria-haspopup', 'dialog');
+    vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue(new DOMRect(320, 10, 12, 12));
     fireEvent.click(title);
     const menu = screen.getByRole('dialog', { name: 'Session actions' });
     expect(menu.style.getPropertyValue('--menu-left')).toBe('320px');
