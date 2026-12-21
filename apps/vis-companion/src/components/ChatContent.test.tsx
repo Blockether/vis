@@ -2086,6 +2086,17 @@ describe('steps between progress notes', () => {
     expect(painted.container.textContent).not.toContain('wait_for_seal()');
   });
 
+  it.each([
+    ['Checking routes, then tests', 'Checking routes, then tests'],
+    ['Checking routes, then reviewing every remaining test across all supported platforms.', 'Checking routes'],
+    ['Checking 1,000 routes, then reviewing every remaining test across all supported platforms.', 'Checking 1,000 routes'],
+  ])('shortens only long thinking captions at a comma: %s', (thinking, title) => {
+    const view = render(<IterationTrace whole iterations={[{ id: 'solo', thinking, forms: [] }]} />);
+    const button = view.getByRole('button', { name: 'Expand steps: ' + title });
+    fireEvent.click(button);
+    expect(view.container).toHaveTextContent(thinking);
+  });
+
   it('uses the first nonblank summary line and leaves the rest folded', () => {
     const thinking = '\n  **Checking routes**\r\n\n## Later heading\nDetails here.';
     const view = render(<IterationTrace whole iterations={[{ id: 'solo', thinking, forms: [] }]} />);

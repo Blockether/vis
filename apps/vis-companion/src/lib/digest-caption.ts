@@ -97,7 +97,9 @@ export function digestCaption(
 ): { icon: 'image' | 'edit' | ReturnType<typeof operationIcon>; title: string } {
   if (thinking && !forms.length && !rows.length && !attachments.length) {
     const first = thinking.trimStart().split(/\r?\n/, 1)[0].trim();
-    return { icon: 'terminal', title: summaryHeading(first) || first || 'Thinking' };
+    const label = summaryHeading(first) || first || 'Thinking';
+    const comma = label.length > 64 ? label.search(/,(?!\d)/) : -1;
+    return { icon: 'terminal', title: comma > 0 ? label.slice(0, comma).trimEnd() : label };
   }
   const source = blockSource(forms.at(-1));
   const step = forms.reduce((title, form) => form.step_title?.trim() || title, '') || blockTitle(source);

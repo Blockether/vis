@@ -1262,23 +1262,15 @@ function turnRouting(turn: TranscriptTurn) {
   };
 }
 
-const usageBrands = new Map([
-  ['openai', 'OpenAI'], ['openai-codex', 'OpenAI'],
-  ['anthropic', 'Anthropic'], ['anthropic-coding-plan', 'Anthropic'],
-  ['google', 'Google'], ['openrouter', 'OpenRouter'], ['deepseek', 'DeepSeek'],
-]);
-
 function splitFooterSummary(meta: string) {
   const [route, ...stats] = meta.split(/\s+·\s+/).map(part => part.trim());
-  const provider = route.split('/')[0];
-  const brand = usageBrands.get(provider) ?? provider;
   const tokens = stats.find(part => part.includes('→'))?.split(' ↺')[0];
   const cost = stats.find(part => /^~?\$/.test(part));
   const duration = stats.find(part => /^(<1ms|\d+(\.\d+)?(ms|s)|\d+m \d+s)$/.test(part));
   return {
     full: [route, ...stats].join(', '),
-    tablet: [brand, tokens, cost, duration].filter(Boolean).join(', '),
-    phone: [brand, cost, duration].filter(Boolean).join(', '),
+    tablet: [route, tokens, cost, duration].filter(Boolean).join(', '),
+    phone: [route, cost, duration].filter(Boolean).join(', '),
   };
 }
 
@@ -1298,8 +1290,8 @@ function FooterStats({ meta }: { meta: string }) {
     <>
       <div className="overflow-hidden text-ellipsis whitespace-nowrap max-lg:hidden" title={full}>{full}</div>
       <div className="flex min-w-0 items-center justify-end gap-(--layout-xs) lg:hidden" title={full}>
-        <span className="min-w-0 truncate sm:hidden">{phone}</span>
-        <span className="hidden min-w-0 truncate sm:block">{tablet}</span>
+        <span className="min-w-0 wrap-anywhere text-balance sm:hidden">{phone}</span>
+        <span className="hidden min-w-0 wrap-anywhere text-balance sm:block">{tablet}</span>
         {full !== phone && <Button
           variant="ghost"
           size="icon"

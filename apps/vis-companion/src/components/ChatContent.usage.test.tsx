@@ -19,16 +19,16 @@ const goalTurn: TranscriptTurn = {
 };
 
 describe('goal usage footer', () => {
-  it.each([['openai-codex', 'OpenAI'], ['anthropic-coding-plan', 'Anthropic']])(
-    'keeps the full %s route in details and uses the brand on smaller screens',
-    (provider, brand) => {
+  it.each(['openai-codex', 'anthropic-coding-plan', 'google', 'custom'])(
+    'keeps the complete %s route at every width',
+    (provider) => {
       const meta_summary = provider + '/model · 100→20 (cached 70) · 42.6 tok/s · ~$0.0123 · 1.2s';
       const view = render(<AssistantMessage turn={{ ...goalTurn, meta_summary }} />);
       const full = provider + '/model, 100→20 ↺ 70, 42.6 tok/s, ~$0.0123, 1.2s';
       expect(view.container.querySelector('footer > div')).toHaveClass('max-lg:hidden');
       expect(view.container.querySelector('footer > div')).toHaveTextContent(full);
-      expect(view.getByText(brand + ', ~$0.0123, 1.2s')).toHaveClass('sm:hidden');
-      expect(view.getByText(brand + ', 100→20, ~$0.0123, 1.2s')).toHaveClass('hidden', 'sm:block');
+      expect(view.getByText(provider + '/model, ~$0.0123, 1.2s')).toHaveClass('sm:hidden');
+      expect(view.getByText(provider + '/model, 100→20, ~$0.0123, 1.2s')).toHaveClass('hidden', 'sm:block');
       const button = view.getByRole('button', { name: 'Usage details' });
       expect(button.parentElement).toHaveClass('lg:hidden');
       fireEvent.click(button);
@@ -74,7 +74,7 @@ describe('goal usage footer', () => {
     const meta_summary = 'anthropic/claude-opus-5-5  ·  414.3k→5.2k (cached 404k)  ·  89.3 tok/s  ·  ~$0.7816  ·  3m 46s';
     const view = render(<AssistantMessage turn={{ ...goalTurn, meta_summary }} />);
     const phone = view.getByRole('button', { name: 'Usage details' }).parentElement!;
-    expect(phone.firstElementChild).toHaveTextContent('Anthropic, ~$0.7816, 3m 46s');
+    expect(phone.firstElementChild).toHaveTextContent('anthropic/claude-opus-5-5, ~$0.7816, 3m 46s');
   });
 
   // Regression: on phones the stats wrapped onto a second line.
