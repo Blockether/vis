@@ -141,6 +141,8 @@ describe('Council reply', () => {
     status(false);
     const done = await screen.findByRole('img', { name: 'Completed' });
     expect(done.querySelector('svg')).toBeVisible();
+    expect(done.querySelector('svg')).toHaveClass('lucide-circle-check');
+    expect(done.querySelector('svg')).toHaveAttribute('fill', 'none');
     expect(done).toHaveAttribute('title', 'Completed');
     expect(screen.queryByText('Completed')).toBeNull();
     status(true);

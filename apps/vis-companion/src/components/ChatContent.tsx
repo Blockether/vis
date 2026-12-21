@@ -72,6 +72,7 @@ import {
 import { digestCaption, operationIcon } from '../lib/digest-caption';
 import {
   AlertIcon,
+  CircleCheckIcon,
   CircleXIcon,
   LoadingIcon,
   AppIcon,
@@ -6278,7 +6279,7 @@ function CouncilStatus({ client, sid }: { client: GatewayClient; sid: string }) 
     };
   }, [client, hub, sid]);
   if (!status) return null;
-  const Icon = status === 'Running' ? LoadingIcon : status === 'Failed' ? CircleXIcon : CheckIcon;
+  const Icon = status === 'Running' ? LoadingIcon : status === 'Failed' ? CircleXIcon : CircleCheckIcon;
   return (
     <span role="img" aria-label={status} title={status} className={`inline-flex shrink-0 ${councilStates[status]}`}>
       <Icon className={iconSize.md} />
