@@ -62,7 +62,7 @@ export function AgentDock({ agents, sid, runningTurnId, leader, clocks, ...team 
     >
       {/* The fold control lies under the whole line, so the timeline control can stand inside it. */}
       {mix ? (
-        <TeamDigest agents={members} open={open} body={body} onToggle={() => setOpen(value => !value)} />
+        <TeamDigest dock agents={members} open={open} body={body} onToggle={() => setOpen(value => !value)} />
       ) : (
         <div className={"relative flex min-w-0 items-baseline gap-(--layout-gap) px-(--layout-md) py-(--layout-xs)"}>
           <Button

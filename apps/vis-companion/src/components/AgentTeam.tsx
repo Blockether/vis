@@ -116,14 +116,15 @@ function MixProgress({ agents }: { agents: readonly Subagent[] }) {
   );
 }
 
-export function TeamDigest({ agents, open, body, onToggle }: {
+export function TeamDigest({ agents, open, body, onToggle, dock }: {
+  dock?: boolean;
   agents: readonly Subagent[];
   open: boolean;
   body: string;
   onToggle: () => void;
 }) {
   return (
-    <div data-digest-row data-team-line className={`isolate -mx-(--layout-md) flex h-(--layout-header) min-w-0 items-center gap-x-(--layout-gap) px-(--layout-md) ${open ? 'border-b border-edge-strong' : ''}`}>
+    <div data-digest-row data-team-line className={`isolate -mx-(--layout-md) flex ${dock ? 'box-content h-[calc(var(--layout-header)-2*var(--layout-pixel))]' : 'h-(--layout-header)'} min-w-0 items-center gap-x-(--layout-gap) px-(--layout-md) ${open ? 'border-b border-edge-strong' : ''}`}>
       <CollapsibleTrigger variant="chronology" size="lg" open={open} inlineChevron
         aria-controls={body} onClick={onToggle} data-step-digest
         className="relative min-h-6 flex-1 rhythm-trace"
@@ -861,7 +862,7 @@ export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcr
 
 function teamLayout(mix: boolean, framed: boolean) {
   return {
-    section: mix ? "w-full border border-edge-strong px-(--layout-md) face-app type-team text-white" : framed ? "border border-edge-strong bg-panel face-app type-team text-white" : "my-(--layout-lg) face-app type-team text-white",
+    section: mix ? "w-full px-(--layout-md) face-app type-team text-white" : framed ? "border border-edge-strong bg-panel face-app type-team text-white" : "my-(--layout-lg) face-app type-team text-white",
     body: mix ? "" : framed ? "border-t border-edge-strong px-(--layout-md) sm:px-0" : "pl-(--layout-indent) [&_[data-team-chart]]:mr-0",
   };
 }
