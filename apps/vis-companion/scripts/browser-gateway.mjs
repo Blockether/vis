@@ -1,4 +1,4 @@
-// Only the ignored companion_private_gateway test owns these pipes.
+// Pipes carry test setup and simulated camera scans, never the enrollment POSTs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
@@ -11,6 +11,8 @@ const watchdog = setTimeout(() => { throw new Error('Gateway test timed out'); }
 const lines = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
 const receive = async () => JSON.parse((await lines.next()).value);
 const send = data => process.stdout.write(JSON.stringify(data) + '\n');
+const origin = await receive();
+assert.match(origin, /^http:\/\/127\.0\.0\.1:[0-9]+\/$/);
 const root = fileURLToPath(new URL('../', import.meta.url));
 const wasm = readFileSync(new URL('../../../target/wasm32-unknown-unknown/release/examples/browser_join.wasm', import.meta.url));
 const decoder = readFileSync(new URL('../node_modules/jsqr/dist/jsQR.js', import.meta.url), 'utf8');
@@ -19,22 +21,39 @@ import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Enrollment } from './src/components/Enrollment';
 import { connectBrowser } from './src/lib/browser-channel';
-window.mount = async function({ scan, link, id, epoch, expiry, scenario }) {
+window.mount = async function({ scan, link, id, epoch, expiry, scenario, ticket }) {
   const module = await WebAssembly.compile(await (await fetch('/join.wasm')).arrayBuffer());
   const lease = new AbortController();
+  const post = (key, args) => fetch('/exchange', {
+    method: 'POST', mode: 'same-origin', credentials: 'omit', redirect: 'error',
+    signal: lease.signal, cache: 'no-store',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
+    body: JSON.stringify(args),
+  });
+  const exchange = async (key, args) => {
+    try {
+      const response = await post(key, args);
+      if (!response.ok) throw new Error('Rejected');
+      return await response.json();
+    } catch (error) {
+      lease.abort();
+      throw error;
+    }
+  };
+  let next;
   const prompt = await connectBrowser(scan, {
     scan: link, mode: 'person', gatewayId: new Uint8Array(id), gatewayEpoch: epoch,
     expiresAt: expiry, inviter: 'Alice', machine: 'Test', closed: lease.signal,
     active: () => Date.now() < expiry,
     async begin(...args) {
-      const doc = await window.exchange(args);
-      if (scenario === 'disconnect') lease.abort();
+      if (scenario === 'approve' && (await post('invalid', [])).status !== 403) throw new Error('Accepted invalid ticket');
+      const [doc, key] = await exchange(ticket, args);
+      next = key;
       return doc;
     },
     async apply(...args) {
-      const receipt = await window.exchange(args);
-      if (scenario === 'lost-reply') lease.abort();
-      return receipt;
+      if (scenario === 'approve' && (await post(ticket, [])).status !== 403) throw new Error('Accepted spent ticket');
+      return exchange(next, scenario === 'bad-proof' ? args.reverse() : args);
     },
   }, module);
   if (!prompt) throw new Error('Invalid prompt');
@@ -55,26 +74,26 @@ async function run(engine) {
   try {
     const context = await browser.newContext({ serviceWorkers: 'block' });
     const page = await context.newPage();
-    const origin = 'https://join.invalid/';
+    let denied, dropped;
+    page.on('requestfailed', request => { if (request.url() === origin + 'exchange') dropped++; });
+    page.on('response', response => { if (response.status() === 403) denied++; });
+    let calls;
     let unexpected = false;
     await page.route('**/*', route => {
       const url = route.request().url();
       if (url === origin) return route.fulfill({ contentType: 'text/html', body: '<!doctype html><main></main>' });
       if (url === origin + 'join.wasm') return route.fulfill({ contentType: 'application/wasm', body: wasm });
+      if (url === origin + 'exchange' && route.request().method() === 'POST') {
+        calls++;
+        return route.continue();
+      }
       unexpected = true;
       return route.abort();
     });
-    let calls, scenario;
-    await page.exposeFunction('exchange', async args => {
-      calls++;
-      if (calls === 2 && scenario === 'bad-proof') args.reverse();
-      send(args);
-      return receive();
-    });
     for (const expected of ['disconnect', 'bad-proof', 'bad-receipt', 'lost-reply', 'decline', 'approve', 'new-pair', 'old-approval']) {
-      const [name, id, epoch, expiry, link, modules] = await receive();
+      const [name, id, epoch, expiry, link, modules, ticket] = await receive();
+      denied = dropped = 0;
       assert.equal(name, expected);
-      scenario = name;
       calls = 0;
       await page.goto(origin);
       if (name === 'new-pair') {
@@ -87,7 +106,7 @@ async function run(engine) {
       await page.addScriptTag({ content: decoder });
       await page.addScriptTag({ content: script, type: 'module' });
       const scan = await decode(page, modules);
-      await page.evaluate(data => window.mount(data), { scan, link, id, epoch, expiry, scenario: name });
+      await page.evaluate(data => window.mount(data), { scan, link, id, epoch, expiry, ticket, scenario: name });
       const join = page.getByRole('button', { name: 'Join' });
       assert.ok(await join.isDisabled());
       assert.equal(calls, 0);
@@ -114,7 +133,9 @@ async function run(engine) {
         assert.equal(await qr.count(), 0);
         send(null);
       }
-      assert.equal(calls, name === 'disconnect' ? 1 : 2);
+      assert.equal(calls, name === 'approve' ? 4 : name === 'disconnect' ? 1 : 2);
+      assert.equal(denied, name === 'approve' ? 2 : 0);
+      assert.equal(dropped, ['disconnect', 'lost-reply'].includes(name) ? 1 : 0);
       assert.equal(unexpected, false);
     }
   } finally {

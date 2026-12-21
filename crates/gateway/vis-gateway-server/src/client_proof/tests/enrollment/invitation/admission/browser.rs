@@ -1,5 +1,6 @@
-//! Test-only framing on inherited pipes. No listener or grant to the renderer.
+//! Pipes control the QR rehearsal. The ignored browser test joins via loopback.
 mod preview;
+mod transport;
 use super::*;
 use serde_json::json;
 use std::{
@@ -37,6 +38,7 @@ fn browser_requires_unpinned_person_and_exact_scan() {
 #[test]
 #[ignore = "requires browser_join WASM, Companion dependencies, Chromium and WebKit"]
 fn companion_private_gateway() {
+    let transport = transport::Transport::bind();
     let mut child = Command::new("node")
         .current_dir(workspace())
         .arg("apps/vis-companion/scripts/browser-gateway.mjs")
@@ -45,6 +47,7 @@ fn companion_private_gateway() {
         .spawn()
         .unwrap();
     let mut input = child.stdin.take().unwrap();
+    writeln!(input, "{}", json!(transport.origin())).unwrap();
     let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
     let mut receive = || lines.next().unwrap().unwrap();
     for _engine in 0..2 {
@@ -75,15 +78,40 @@ fn companion_private_gateway() {
                     .into_iter()
                     .map(|c| c == qrcode::Color::Dark)
                     .collect();
+                let start = transport::ticket();
+                let next = transport::ticket();
                 writeln!(
                     input,
                     "{}",
-                    json!([case, gateway.id().as_bytes(), epoch, expiry, link, modules])
+                    json!([
+                        case,
+                        gateway.id().as_bytes(),
+                        epoch,
+                        expiry,
+                        link,
+                        modules,
+                        start
+                    ])
                 )
                 .unwrap();
-                let (scan, human, client, nonce): (String, String, String, [u8; 32]) =
-                    serde_json::from_str(&receive()).unwrap();
-                let keys = [sha256(human.as_bytes()), sha256(client.as_bytes())];
+                let (challenge, keys) = transport.post(&start, |body| {
+                    let (scan, human, client, nonce): (String, String, String, [u8; 32]) =
+                        serde_json::from_slice(body).unwrap();
+                    let keys = [sha256(human.as_bytes()), sha256(client.as_bytes())];
+                    let challenge = slot
+                        .browser(
+                            gateway,
+                            db,
+                            &scan,
+                            human.as_bytes(),
+                            client.as_bytes(),
+                            nonce,
+                        )
+                        .unwrap();
+                    let doc = std::str::from_utf8(challenge.document().unwrap()).unwrap();
+                    let reply = (case != "disconnect").then(|| json!([doc, next]));
+                    ((challenge, keys), reply)
+                });
                 let original = first.get_or_insert(keys);
                 if case == "new-pair" {
                     assert_ne!(original[0], keys[0]);
@@ -94,39 +122,33 @@ fn companion_private_gateway() {
                 } else {
                     assert_eq!(*original, keys);
                 }
-                let challenge = slot
-                    .browser(
-                        gateway,
-                        db,
-                        &scan,
-                        human.as_bytes(),
-                        client.as_bytes(),
-                        nonce,
-                    )
-                    .unwrap();
-                writeln!(
-                    input,
-                    "{}",
-                    json!(std::str::from_utf8(challenge.document().unwrap()).unwrap())
-                )
-                .unwrap();
                 if case == "disconnect" {
                     assert_eq!(receive(), "null");
+                    assert!(open().decision(id).is_err());
                     continue;
                 }
-                let (h, c): (String, String) = serde_json::from_str(&receive()).unwrap();
-                let result = challenge.submit(gateway, db, h.as_bytes(), c.as_bytes());
+                let result = transport.post(&next, |body| {
+                    let (h, c): (String, String) = serde_json::from_slice(body).unwrap();
+                    let result = challenge.submit(gateway, db, h.as_bytes(), c.as_bytes());
+                    let reply = match &result {
+                        Err(_) => Some(json!(null)),
+                        Ok(_) if case == "lost-reply" => None,
+                        Ok((_, _, receipt)) => {
+                            let mut sent = *receipt;
+                            if case == "bad-receipt" {
+                                sent[0] ^= 1;
+                            }
+                            Some(json!(sent))
+                        }
+                    };
+                    (result, reply)
+                });
                 if case == "bad-proof" {
                     assert!(result.is_err());
-                    writeln!(input, "null").unwrap();
                     assert_eq!(receive(), "null");
                     continue;
                 }
-                let (pair, applicant, mut receipt) = result.unwrap();
-                if case == "bad-receipt" {
-                    receipt[0] ^= 1;
-                }
-                writeln!(input, "{}", json!(receipt)).unwrap();
+                let (pair, applicant, receipt) = result.unwrap();
                 let qr = receive();
                 assert!(open().decision(id).is_err());
                 assert!(db.rows.is_empty());
