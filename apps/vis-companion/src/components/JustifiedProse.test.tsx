@@ -217,6 +217,17 @@ describe('justified prose', () => {
     expect(reads).not.toHaveBeenCalled();
   });
 
+  it('lets measured lines wrap while a wider font is loading', async () => {
+    const view = render(<Markdown>{coded}</Markdown>);
+    await settle();
+    const prose = view.getByRole('paragraph');
+    expect(prose).toHaveAttribute('data-justified-lines');
+    for (const line of prose.children) {
+      expect((line as HTMLElement).style.whiteSpace).toBe('normal');
+      expect((line as HTMLElement).style.overflowWrap).toBe('anywhere');
+    }
+  });
+
   // #282 follow-up: opening Markdown must not paint native text, then reflow it.
   it('sets a hole beside inline code ragged before the first frame, on the native breaks', async () => {
     vi.stubGlobal('requestAnimationFrame', () => 0);

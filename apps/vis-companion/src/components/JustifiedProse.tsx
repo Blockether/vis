@@ -895,7 +895,8 @@ export function JustifiedProse({
                 style={{
                   display: 'inline-block',
                   width: '100%',
-                  whiteSpace: 'nowrap',
+                  whiteSpace: 'normal',
+                  overflowWrap: 'anywhere',
                   textAlignLast: line.ragged || index === lines.length - 1 ? 'start' : 'justify',
                 }}
               >

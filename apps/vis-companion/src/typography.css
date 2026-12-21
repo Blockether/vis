@@ -148,7 +148,7 @@
 @utility type-session-caption { @apply text-meta; }
 @utility type-session-copy { @apply text-body; }
 @utility type-session-detail { @apply text-ui; }
-.type-appearance { @apply text-message; }
+.type-appearance { @apply text-ui; }
 @utility type-settings-detail { @apply text-ui; }
 @utility type-swipe-action { @apply text-[7px]; }
 @utility type-team { @apply text-meta sm:text-ui; }
