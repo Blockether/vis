@@ -35,7 +35,7 @@
 .settings-view .settings-expanded:not(:empty) {
   padding-inline-start: var(--layout-md);
   background-color: color-mix(in srgb, var(--fg) 3%, var(--surface));
-  border-bottom: var(--layout-pixel) solid var(--color-edge-strong);
+  border-block: var(--layout-pixel) solid var(--color-edge-strong);
 }
 
 .settings-view .settings-expanded :where(section, div).bg-panel:not(.settings-expanded, .sticky, [data-transcript-preview] *) {
