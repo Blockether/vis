@@ -428,6 +428,6 @@ impl Search for NativeSearch<'_> {
     }
 
     fn changed(&self, path: &str) {
-        index::changed(&[PathBuf::from(path)]);
+        index::edited(Path::new(path));
     }
 }

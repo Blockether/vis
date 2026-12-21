@@ -365,6 +365,34 @@ impl Index {
         }
     }
 
+    // An edit replaces a regular file at the same path. Refresh its content
+    // under the picker lock without rebuilding the walker's ignore rules.
+    // The watcher still handles the event and updates the file's rank.
+    fn replace_indexed(&self, path: &Path) -> bool {
+        if matches!(
+            path.file_name().and_then(|n| n.to_str()),
+            Some(".gitignore" | ".ignore" | ".rgignore")
+        ) {
+            return false;
+        }
+        let Ok(mut guard) = self.picker.write() else {
+            return false;
+        };
+        let Some(picker) = guard.as_mut() else {
+            return false;
+        };
+        if picker.is_scan_active()
+            || !picker.is_watcher_ready()
+            || picker
+                .get_file_by_path(path)
+                .is_none_or(|item| item.is_deleted())
+            || !path.symlink_metadata().is_ok_and(|m| m.is_file())
+        {
+            return false;
+        }
+        picker.handle_create_or_modify(path).is_some()
+    }
+
     fn refresh(&self, paths: &[PathBuf]) {
         let _ = self.picker.refresh_paths(frecency(), paths, REFRESH);
     }
@@ -620,6 +648,14 @@ pub fn accessed(path: &Path) {
     }
 }
 
+pub(super) fn edited(path: &Path) {
+    for index in covering(path) {
+        if !index.replace_indexed(path) {
+            index.refresh(&[path.to_owned()]);
+        }
+    }
+}
+
 /// A tool changed these files. The next search sees the change.
 pub fn changed(paths: &[PathBuf]) {
     for path in paths {
@@ -717,6 +753,42 @@ mod tests {
         changed(&[root.join("file")]);
         let (_, used) = pool().slots.remove(&key).unwrap();
         assert!(used >= now, "a file update did not refresh the idle clock");
+    }
+
+    #[test]
+    fn edit_refreshes_only_live_indexed_files() {
+        use std::fs;
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("vis-index-edit-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let file = root.join("code.rs");
+        let rules = root.join(".gitignore");
+        let ignored = root.join("ignored.rs");
+        fs::write(&rules, "ignored.rs\n").unwrap();
+        fs::write(&ignored, "excluded").unwrap();
+        fs::write(&file, "old_token").unwrap();
+        let index = Index::open(&root, &Settings::default(), Kind::Pooled).unwrap();
+        let wait = Duration::from_secs(10);
+        assert!(index.picker.wait_for_indexing_complete(wait));
+        assert!(index.picker.wait_for_watcher(wait));
+        let finds = |term: &str| {
+            let hits = index.grep(&[term.to_owned()], false, "", wait).unwrap();
+            assert!(hits.complete);
+            hits.files.contains("code.rs")
+        };
+        assert!(finds("old_token"));
+        fs::write(&file, "new_token").unwrap();
+        assert!(index.replace_indexed(&file));
+        assert!(finds("new_token"));
+        assert!(!finds("old_token"));
+        assert!(!index.replace_indexed(&rules));
+        assert!(!index.replace_indexed(&ignored));
+        fs::remove_file(&file).unwrap();
+        assert!(!index.replace_indexed(&file));
+        drop(index);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
