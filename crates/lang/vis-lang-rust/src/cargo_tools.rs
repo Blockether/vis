@@ -33,9 +33,9 @@ struct CargoArgs {
     /// Use the optimized release profile.
     #[serde(default)]
     release: bool,
-    /// Target triple, or empty for Cargo's configured default.
+    /// Compilation platform (e.g. wasm32-wasip1). Omit for Cargo's configured default.
     #[serde(default)]
-    target: String,
+    platform: String,
     /// Select all Cargo targets (libraries, bins, examples, tests and benches).
     #[serde(default)]
     all_targets: bool,
@@ -51,7 +51,7 @@ impl CargoArgs {
         ]
         .map(str::to_owned)
         .to_vec();
-        for (flag, value) in [("package", &self.package), ("target", &self.target)] {
+        for (flag, value) in [("package", &self.package), ("target", &self.platform)] {
             if !value.is_empty() {
                 argv.push(format!("--{flag}={value}"));
             }
@@ -74,17 +74,17 @@ impl CargoArgs {
     }
 
     fn target_error(&self, stderr: &str) -> Option<Error> {
-        if self.target.is_empty()
+        if self.platform.is_empty()
             || !stderr.contains(&format!(
                 "could not find specification for target \"{}\"",
-                self.target
+                self.platform
             ))
         {
             return None;
         }
         Some(failed(format!(
-            "Unknown compilation target {:?}. Omit target for Cargo's default. To select tests, pass paths from workspace().packages[].test_paths to run_tests.",
-            self.target
+            "Unknown compilation target {:?}. Omit platform for Cargo's default. To select tests, pass paths from workspace().packages[].test_paths to run_tests.",
+            self.platform
         )))
     }
 
@@ -405,7 +405,7 @@ fn build_result(args: &CargoArgs, done: &ToolRun) -> Result<BuildResult, Error> 
         .collect();
     Ok(BuildResult {
         language: "rust".into(),
-        target: args.target.clone(),
+        target: args.platform.clone(),
         artifacts,
         diagnostics: checked.diagnostics,
         errors: checked.errors,
@@ -491,7 +491,7 @@ mod tests {
     #[test]
     fn unknown_target_explains_test_selection() {
         let args = CargoArgs {
-            target: "ledger".into(),
+            platform: "ledger".into(),
             ..Default::default()
         };
         let log = r#"error: error loading target specification: could not find specification for target "ledger""#;
@@ -501,6 +501,31 @@ mod tests {
                 .is_none()
         );
         assert!(CargoArgs::default().target_error(log).is_none());
+    }
+
+    #[test]
+    fn cargo_tools_separate_compilation_platform_from_test_paths() {
+        for declaration in [
+            CheckTool.declaration(),
+            BuildTool.declaration(),
+            TestTool.declaration(),
+        ] {
+            let declaration = declaration.unwrap();
+            let params = declaration["parameters"].as_array().unwrap();
+            assert!(params.iter().any(|p| p["name"] == "platform"));
+            assert!(!params.iter().any(|p| p["name"] == "target"));
+        }
+        let args: TestArgs = vis_extension::decode_args(json!({
+            "platform": "wasm32-wasip1", "paths": ["tests/ledger.rs"]
+        }))
+        .unwrap();
+        assert!(
+            args.argv()
+                .unwrap()
+                .iter()
+                .any(|arg| arg == "--target=wasm32-wasip1")
+        );
+        assert_eq!(args.paths.0.len(), 1);
     }
 
     #[test]
@@ -651,7 +676,7 @@ mod tests {
             json!({"reason":"compiler-message","message":{"level":"warning","message":"unused","spans":[{"is_primary":true,"file_name":"src/main.rs","line_start":4,"column_start":2}]}}),
         ].map(|event| event.to_string()).join("\n"), ..Default::default() };
         let args = CargoArgs {
-            target: "wasm32-wasip1".into(),
+            platform: "wasm32-wasip1".into(),
             release: true,
             ..Default::default()
         };

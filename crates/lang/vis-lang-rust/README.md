@@ -6,7 +6,10 @@ The gateway runs this worker in the native package jail. No extension install is
 
 ## Test scope
 
-For a single target, use one of the `test_paths` from `rs.workspace()`. The list
+For `rs.check`, `rs.build` and `rs.run_tests`, set `platform` to a Rust target
+triple such as `aarch64-apple-darwin`. Omit it to use Cargo's configured platform.
+
+For a single test target, use one of the `test_paths` from `rs.workspace()`. The list
 is relative to the workspace root. Pass paths relative to `cwd` when setting it.
 
 ```python
