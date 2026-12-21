@@ -4,6 +4,7 @@ use super::super::{
 };
 use super::*;
 use crate::store::backend::council::{Assigned, Ownership, Roster, identity as key};
+use crate::store::backend::project::{Project, Right};
 use vis_crypto::{
     Algorithm, IdentityId, Material, SecretSeed,
     genesis::{Genesis, Kind, Participant, body},
@@ -77,6 +78,67 @@ fn identity(kind: Kind, seed: u8) -> Genesis {
             .unwrap(),
     )
     .unwrap()
+}
+
+#[test]
+fn project_permissions_are_independent_and_bound_to_the_current_actor() {
+    use Right::*;
+    crate::client_proof::tests::enrollment::credentials::council::with_clients(|clients| {
+        let host = identity(Kind::Gateway, 1);
+        let owner = identity(Kind::Human, 3).human_id().unwrap();
+        let id = "12345678-1234-1234-1234-123456789abc";
+        assert!(Project::new(&host, owner, "/private").is_err());
+        let mut project = Project::new(&host, owner, id).unwrap();
+        let client = clients.client(0);
+        client
+            .authority
+            .interactive(client.credential, client.target, client.parties, |proof| {
+                let all = [Read, Write, Execute, Manage, Share];
+                for granted in all {
+                    project.replace(&[(granted, u64::MAX)]).unwrap();
+                    let pin = project.pin();
+                    for requested in all {
+                        assert_eq!(
+                            project.deadline(proof, id, &pin, requested).is_ok(),
+                            granted == requested
+                        );
+                    }
+                    assert!(
+                        project
+                            .deadline(proof, "12345678-1234-1234-1234-123456789abd", &pin, granted)
+                            .is_err()
+                    );
+                    assert!(
+                        project
+                            .replace(&[(granted, 1), (granted, u64::MAX)])
+                            .is_err()
+                    );
+                    assert!(
+                        project
+                            .deadline(proof, id, &project.pin(), granted)
+                            .is_err()
+                    );
+                }
+                project
+                    .replace(&[(Read, u64::MAX), (Share, u64::MAX - 1)])
+                    .unwrap();
+                assert_eq!(
+                    project.publication(proof, &project.pin()).unwrap(),
+                    u64::MAX - 1
+                );
+                let mut foreign = Project::new(&identity(Kind::Gateway, 15), owner, id).unwrap();
+                foreign.replace(&[(Read, u64::MAX)]).unwrap();
+                assert!(foreign.deadline(proof, id, &foreign.pin(), Read).is_err());
+            })
+            .unwrap();
+        let other = clients.client(1);
+        other
+            .authority
+            .interactive(other.credential, other.target, other.parties, |proof| {
+                assert!(project.publication(proof, &project.pin()).is_err());
+            })
+            .unwrap();
+    });
 }
 
 #[test]
@@ -179,7 +241,13 @@ fn check_clients<const N: usize>(
         let snapshot =
             Snapshot::first(&gateway, publish.actor, "notes", "text/plain", b"shared").unwrap();
         let d = snapshot.descriptor();
+        let project_id = "12345678-1234-1234-1234-123456789abc";
+        let mut project = Project::new(&host, owner, project_id).unwrap();
+        let rights = [(Right::Read, u64::MAX), (Right::Share, u64::MAX)];
+        project.replace(&rights).unwrap();
+        let pin = project.pin();
         let review = |author, reader| Review {
+            project: pin.clone(),
             author,
             reader,
             snapshot: &snapshot,
@@ -249,29 +317,69 @@ fn check_clients<const N: usize>(
             content: "review".into(),
             ..Default::default()
         };
-        let send = |db: &mut Archive, spaces: &mut Spaces, policy: &Policy, client| {
-            db.dispatch(
-                (
-                    clients.client(client),
-                    Caller {
-                        session: &from,
-                        incarnation: n(3),
-                        access: access(&author, 1, Publish),
+        let publish_from =
+            |db: &mut Archive, spaces: &mut Spaces, policy: &Policy, client, project: &Project| {
+                db.dispatch(
+                    (
+                        clients.client(client),
+                        Caller {
+                            session: &from,
+                            incarnation: n(3),
+                            access: access(&author, 1, Publish),
+                        },
+                    ),
+                    &host,
+                    spaces,
+                    assigned,
+                    || Ok(policy),
+                    |db| {
+                        db.attach(
+                            &council,
+                            (to.as_str(), access(&recipient, 2, Fetch)),
+                            message("once"),
+                            &snapshot,
+                            project,
+                        )
                     },
-                ),
-                &host,
-                spaces,
-                assigned,
-                || Ok(policy),
-                |db| {
-                    db.attach(
-                        &council,
-                        (to.as_str(), access(&recipient, 2, Fetch)),
-                        message("once"),
-                        &snapshot,
-                    )
-                },
-            )
+                )
+            };
+        let mut limited = Project::new(&host, owner, project_id).unwrap();
+        for grants in [
+            vec![],
+            vec![rights[0]],
+            vec![rights[1]],
+            vec![(Right::Read, 0), rights[1]],
+            vec![rights[0], (Right::Share, 0)],
+        ] {
+            limited.replace(&grants).unwrap();
+            let mut reviewed = Policy::default();
+            reviewed
+                .replace(
+                    &host,
+                    [Review {
+                        project: limited.pin(),
+                        ..review(&rows[0], &rows[1])
+                    }],
+                )
+                .unwrap();
+            assert!(publish_from(&mut db, &mut spaces, &reviewed, 0, &limited).is_err());
+        }
+        limited.replace(&rights).unwrap();
+        let mut old = Policy::default();
+        old.replace(
+            &host,
+            [Review {
+                project: limited.pin(),
+                ..review(&rows[0], &rows[1])
+            }],
+        )
+        .unwrap();
+        let previous_pin = limited.pin();
+        limited.replace(&[]).unwrap();
+        limited.replace(&rights).unwrap();
+        assert!(publish_from(&mut db, &mut spaces, &old, 0, &limited).is_err());
+        let send = |db: &mut Archive, spaces: &mut Spaces, policy: &Policy, client| {
+            publish_from(db, spaces, policy, client, &project)
         };
         let mut stale = Policy::default();
         let previous = Ownership {
@@ -321,6 +429,26 @@ fn check_clients<const N: usize>(
                 .is_err()
         );
         if matches!(scenario, Scenario::SeparateShares) {
+            for stale_first in [true, false] {
+                let mut decisions = [previous_pin.clone(), limited.pin()];
+                if !stale_first {
+                    decisions.reverse();
+                }
+                let mut mixed = Policy::default();
+                mixed
+                    .replace(
+                        &host,
+                        decisions.map(|project| Review {
+                            project,
+                            ..review(&rows[0], &rows[1])
+                        }),
+                    )
+                    .unwrap();
+                assert_eq!(
+                    publish_from(&mut db, &mut spaces, &mixed, 0, &limited).unwrap(),
+                    id
+                );
+            }
             let outsider = identity(Kind::Human, 11).human_id().unwrap();
             let subject = key(outsider.id());
             let third = create(&pins, &store, host.id(), outsider.id());
@@ -376,8 +504,8 @@ fn check_clients<const N: usize>(
             let mut both = Policy::default();
             both.replace(&host, [review(&rows[0], &rows[1]), review(&rows[0], other)])
                 .unwrap();
-            let second = db
-                .dispatch(
+            let share_again = |db: &mut Archive, spaces: &mut Spaces, project: &Project| {
+                db.dispatch(
                     (
                         clients.client(0),
                         Caller {
@@ -387,7 +515,7 @@ fn check_clients<const N: usize>(
                         },
                     ),
                     &host,
-                    &mut spaces,
+                    spaces,
                     all,
                     || Ok(&both),
                     |db| {
@@ -396,11 +524,16 @@ fn check_clients<const N: usize>(
                             (&third, other_access()),
                             message("second"),
                             &snapshot,
+                            project,
                         )
                     },
                 )
-                .unwrap();
+            };
+            let second = share_again(&mut db, &mut spaces, &project).unwrap();
             assert_ne!(id, second);
+            // Revoking publication does not retract separately approved immutable copies.
+            project.replace(&[]).unwrap();
+            assert!(share_again(&mut db, &mut spaces, &project).is_err());
             for (client, own, foreign) in [(1, id, second), (2, second, id)] {
                 assert_eq!(
                     read(&mut db, &mut spaces, &both, own, client).as_deref(),

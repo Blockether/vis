@@ -1,6 +1,7 @@
 //! Local approvals only. The host replaces the complete set on policy changes.
 //! No recovery from messages, stored bytes, or space membership after restart.
 use super::*;
+use crate::store::backend::project::Pin;
 
 /// A host review of one selected snapshot. Never construct from request fields.
 /// The publisher must have source access; the reader gets only the immutable copy.
@@ -8,6 +9,7 @@ pub(in crate::store) struct Review<'a> {
     pub author: &'a Ownership<'a>,
     pub reader: &'a Ownership<'a>,
     pub snapshot: &'a Snapshot,
+    pub project: Pin,
     pub source_read_until: u64,
     pub publish_until: u64,
     pub fetch_until: u64,
@@ -33,6 +35,7 @@ impl Approval {
 }
 
 struct Share {
+    project: Pin,
     publish: Approval,
     fetch: Approval,
 }
@@ -82,7 +85,11 @@ impl Policy {
             )?;
             let fetch = approve(review.reader, Action::Fetch, review.fetch_until)?;
             if live(fetch.grant.expires_at) {
-                next.push(Share { publish, fetch });
+                next.push(Share {
+                    project: review.project,
+                    publish,
+                    fetch,
+                });
             }
         }
         self.0 = next;
@@ -95,17 +102,24 @@ impl Policy {
         author: (&message::Session<'_>, NonZeroU64),
         reader: (&message::Session<'_>, NonZeroU64),
         descriptor: &Descriptor,
+        project: &Project,
+        proof: &Interactive<'_>,
     ) -> Result<[Grant; 2]> {
         let share = self
             .0
             .iter()
             .find(|s| {
-                &s.publish.grant.descriptor == descriptor
+                project.current(&s.project)
+                    && &s.publish.grant.descriptor == descriptor
                     && s.publish.matches(author.0, author.1)
                     && s.fetch.matches(reader.0, reader.1)
             })
             .ok_or_else(denied)?;
-        Ok([share.publish.grant.clone(), share.fetch.grant.clone()])
+        let mut publish = share.publish.grant.clone();
+        publish.expires_at = publish
+            .expires_at
+            .min(project.publication(proof, &share.project)?);
+        Ok([publish, share.fetch.grant.clone()])
     }
 
     pub(super) fn reads(

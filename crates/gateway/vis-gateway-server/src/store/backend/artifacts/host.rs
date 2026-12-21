@@ -7,6 +7,7 @@ use crate::client_proof::{
     credentials::Approved,
 };
 use crate::store::backend::council::{Assigned, Locked, Ownership, Roster, identity, with_roster};
+use crate::store::backend::project::Project;
 pub(in crate::store) use policy::Policy;
 use vis_crypto::genesis::Genesis;
 use vis_store_sqlite::spaces::Spaces;
@@ -57,6 +58,7 @@ impl Attachments<'_> {
         recipient: (&str, Access<'_>),
         mut entry: vis_store::NewCouncilEntry,
         snapshot: &Snapshot,
+        project: &Project,
     ) -> Result<i64> {
         use vis_store::CouncilStore;
         separate_store(self.sessions, council)?;
@@ -72,6 +74,8 @@ impl Attachments<'_> {
             (&author, sender),
             (&recipient, receiver),
             descriptor,
+            project,
+            self.proof,
         )?);
         let deadline = self
             .archive
