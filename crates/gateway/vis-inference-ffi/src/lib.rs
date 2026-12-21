@@ -205,3 +205,46 @@ unsafe extern "C" fn vis_transcribe_free(json: *mut c_char) {
         drop(unsafe { CString::from_raw(json) });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn take(reply: *mut c_char) -> Value {
+        // The FFI returns a fresh string for each call.
+        let text = unsafe { CString::from_raw(reply) };
+        serde_json::from_slice(text.as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn altered_license_blocks_status_and_open() {
+        let root = std::env::temp_dir().join(format!("vis-ffi-notice-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let dir = CString::new(root.to_str().unwrap()).unwrap();
+        let models: Value =
+            serde_json::from_str(include_str!("../../vis-inference/speech-manifest.json")).unwrap();
+        let vad = models
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["engine"] == "fireredvad")
+            .unwrap();
+        let path = root.join(vad["install-dir"].as_str().unwrap());
+        fs::create_dir(&path).unwrap();
+        for entry in vad["sources"][0]["files"].as_array().unwrap() {
+            fs::File::create(path.join(entry["path"].as_str().unwrap()))
+                .unwrap()
+                .set_len(entry["bytes"].as_u64().unwrap())
+                .unwrap();
+        }
+        let mut handle = ptr::dangling_mut();
+        // The directory string and output slot live through both calls.
+        let status = take(unsafe { vis_transcribe_status(dir.as_ptr()) });
+        let error = take(unsafe { vis_transcribe_open(dir.as_ptr(), &raw mut handle) });
+        fs::remove_dir_all(root).unwrap();
+        assert_eq!(status["vad_model_installed"], false);
+        assert_eq!(error["code"], "model_corrupt");
+        assert!(handle.is_null());
+    }
+}

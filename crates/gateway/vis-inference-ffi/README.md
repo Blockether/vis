@@ -30,7 +30,10 @@ Use the packaged artifacts below. A raw Cargo archive includes unrelated native 
 | --- | --- |
 | `VisTranscribe.xcframework` | Static arm64 libraries for iOS 15.1+ and the Apple Silicon simulator. Link without embedding. Set the pod's `vendored_frameworks` to this bundle. The headers include a module map for `import VisTranscribe`. |
 | `jniLibs/arm64-v8a/libvis_transcribe.so`, `jniLibs/x86_64/libvis_transcribe.so` | Android API 24+, 16 KiB ELF alignment. Copy `jniLibs` into `android/src/main/`. |
-| `models.json` | Bundle this manifest with the app. Both builds generate it from [speech-manifest.json](../vis-inference/speech-manifest.json). |
+| `models.json` | Both builds generate this manifest from [speech-manifest.json](../vis-inference/speech-manifest.json). |
+| `LICENSE`, `THIRD_PARTY_NOTICES.txt` | Keep both with the manifest. Show them offline in the app’s license screen. |
+
+Copy all three files into the iOS app’s main resources or Android’s `src/main/assets/`. Keep them on each update. Run `python3 crates/gateway/vis-inference-ffi/package_notices.py --check PATH` on the SDK directory and the final `.ipa` or `.aab`. This checks the resources, not the signature or linked code.
 
 Copy [VisTranscribe.java](android/VisTranscribe.java) into `android/src/main/java/dev/vis/transcribe/`. Keep its package name and apply [consumer-rules.pro](android/consumer-rules.pro) with Gradle's `consumerProguardFiles`. JNI is already linked. The public [C header](include/vis_transcribe.h) works on both platforms.
 
@@ -53,7 +56,7 @@ The four files total 823,594,158 bytes. Each manifest entry has an `id`, a `vers
     LICENSE.txt
 ```
 
-Keep the model licenses and attributions with the downloads. GigaAM Multilingual v2 INT8 uses MIT. FireRedVAD Stream uses Apache-2.0. Include the [Vis license](../../../LICENSE), the [tstt notice](../vis-inference-c/NOTICE) and [MIT license](../vis-inference-c/LICENSE-tstt). Vis embeds Facebook AI Research's unchanged [fastText lid.176.ftz](https://fasttext.cc/docs/en/language-identification.html) under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). It identifies text for language rules and requires no download.
+Keep each `LICENSE.txt` and the matching conversion credit with its weights, including on export. Remove the model files together. Keep the SDK notices in the app even after model removal. GigaAM Multilingual v2 INT8 uses MIT. FireRedVAD Stream uses Apache-2.0. Include the [Vis license](../../../LICENSE), the [tstt notice](../vis-inference-c/NOTICE) and [MIT license](../vis-inference-c/LICENSE-tstt). Vis embeds Facebook AI Research's unchanged [fastText lid.176.ftz](https://fasttext.cc/docs/en/language-identification.html) under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). It identifies text for language rules and requires no download.
 
 ## Calls and ownership
 
@@ -61,7 +64,7 @@ Every operation is synchronous. Run opening, decoding and closing off the UI thr
 
 | C call | Java method | Return or effect |
 | --- | --- | --- |
-| `vis_transcribe_status(dir)` | `VisTranscribe.status(dir)` | Checks names and byte counts without loading. Returns `{"event":"status","asr_model_installed":true,"vad_model_installed":true}`. This does not check hashes. |
+| `vis_transcribe_status(dir)` | `VisTranscribe.status(dir)` | Checks names, sizes and license text without loading. Returns `{"event":"status","asr_model_installed":true,"vad_model_installed":true}`. Only `open` verifies the weight hashes. |
 | `vis_transcribe_open(dir, &handle)` | `engine.open(dir)` | Verifies hashes, loads both models and warms the decoder. Returns `{"event":"ready"}` or an error with a null output handle. |
 | `vis_transcribe_wav(handle, path, language, mode, progress, context)` | `engine.wav(path, language, mode, progress)` | Decodes one WAV by reading ranges. |
 | `vis_transcribe_pcm(handle, samples, count, language, mode, progress, context)` | `engine.pcm(samples, language, mode, progress)` | Accepts 1 to 57,600,000 finite mono float32 samples at 16 kHz, normalized to ±1. The count is in samples. Java takes a `FloatArray`. |

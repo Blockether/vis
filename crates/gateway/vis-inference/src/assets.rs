@@ -96,7 +96,13 @@ impl Assets {
     pub(crate) fn start(self: &Arc<Self>, asset: &Value) {
         let id = field(asset, "id").to_owned();
         let mut jobs = self.downloads.lock().expect("model download lock");
-        if self.installed(asset)
+        let ready = self.installed(asset)
+            && (transcription_license(asset).is_none()
+                || matches_text(
+                    &self.dir(asset).join("MODEL-NOTICE.txt"),
+                    model_notice(asset).as_bytes(),
+                ));
+        if ready
             || jobs
                 .get(&id)
                 .is_some_and(|job| job["status"] == "downloading")
@@ -133,7 +139,28 @@ fn rows<'a>(value: &'a Value, key: &str) -> &'a Vec<Value> {
     value[key].as_array().expect("pinned manifest array")
 }
 
+fn transcription_license(asset: &Value) -> Option<&'static [u8]> {
+    match asset["id"].as_str()? {
+        crate::asr::ASSET => Some(include_bytes!("../licenses/gigaam.txt")),
+        crate::vad::ASSET => Some(include_bytes!("../licenses/fireredvad.txt")),
+        _ => None,
+    }
+}
+
+fn matches_text(path: &Path, text: &[u8]) -> bool {
+    path.metadata()
+        .is_ok_and(|m| m.is_file() && m.len() == text.len() as u64)
+        && fs::read(path).is_ok_and(|bytes| bytes == text)
+}
+
 pub(crate) fn complete(asset: &Value, dir: &Path) -> bool {
+    inventory_present(asset, dir)
+        && transcription_license(asset)
+            .is_none_or(|text| matches_text(&dir.join("LICENSE.txt"), text))
+}
+
+// The C API distinguishes incomplete downloads from same-size corrupt files.
+pub(crate) fn inventory_present(asset: &Value, dir: &Path) -> bool {
     let revision = asset["revision"].as_str();
     if let Some(revision) = revision
         && !fs::read_to_string(dir.join(".vis-verified")).is_ok_and(|text| text.trim() == revision)
@@ -171,6 +198,38 @@ pub(crate) fn complete(asset: &Value, dir: &Path) -> bool {
         .all(|file| dir.join(file.as_str().expect("pinned path")).is_file())
 }
 
+fn model_notice(asset: &Value) -> String {
+    let file = &asset["sources"][0]["files"][0];
+    format!(
+        "Modified file: {}\n{}\nSource: {}\n",
+        field(file, "path"),
+        field(asset, "attribution"),
+        field(asset, "source-url")
+    )
+}
+
+// Publish through a new file, never truncate a link to a shared cache.
+fn publish_text(dir: &Path, name: &str, text: &[u8]) -> io::Result<()> {
+    let path = dir.join(name);
+    if matches_text(&path, text) {
+        return Ok(());
+    }
+    let temp = dir.join(format!(".vis-notice-{}", nonce()?));
+    let mut file = File::create_new(&temp)?;
+    let result = file.write_all(text).and_then(|()| fs::rename(&temp, path));
+    if result.is_err() {
+        let _ = fs::remove_file(temp);
+    }
+    result
+}
+
+fn publish_credits(asset: &Value, dir: &Path) -> io::Result<()> {
+    if transcription_license(asset).is_some() {
+        publish_text(dir, "MODEL-NOTICE.txt", model_notice(asset).as_bytes())?;
+    }
+    Ok(())
+}
+
 fn transfer(phase: &str, progress: u64) -> Value {
     json!({"status":"downloading", "phase":phase, "progress": progress})
 }
@@ -200,8 +259,16 @@ pub(crate) fn install(
         .truncate(false)
         .open(partials.join("lock"))?;
     lock.lock()?;
+    if let Some(text) = transcription_license(asset)
+        && !matches_text(&destination.join("LICENSE.txt"), text)
+    {
+        let weight = &asset["sources"][0]["files"][0];
+        if pinned(&destination.join(field(weight, "path")), weight)? {
+            publish_text(destination, "LICENSE.txt", text)?;
+        }
+    }
     if complete(asset, destination) {
-        return Ok(());
+        return publish_credits(asset, destination);
     }
     let scratch = Scratch(parent.join(format!(".vis-model-{}", nonce()?)));
     fs::create_dir(&scratch.0)?;
@@ -271,6 +338,7 @@ pub(crate) fn install(
             fs::write(content.join(".vis-verified"), format!("{revision}\n"))?;
         }
         if complete(asset, &content) {
+            publish_credits(asset, &content)?;
             report("extracting", 99);
             if !complete(asset, destination) && destination.exists() {
                 fs::remove_dir_all(destination)?;
@@ -585,6 +653,47 @@ mod tests {
     }
 
     #[test]
+    fn transcription_rejects_replaced_licenses_and_backfills_missing_credits() {
+        let scratch = Scratch(std::env::temp_dir().join(format!("vis-asset-{}", nonce().unwrap())));
+        let store = Assets::at(scratch.0.clone());
+        for (id, license) in [
+            (
+                crate::vad::ASSET,
+                include_bytes!("../licenses/fireredvad.txt").as_slice(),
+            ),
+            (
+                crate::asr::ASSET,
+                include_bytes!("../licenses/gigaam.txt").as_slice(),
+            ),
+        ] {
+            let mut fixture = store.entry(id).clone();
+            let bytes = b"fixture weights";
+            fixture["sources"][0]["files"][0]["bytes"] = json!(bytes.len());
+            fixture["sources"][0]["files"][0]["sha256"] = json!(vis_codec::etag::sha256_hex(bytes));
+            let asset = &fixture;
+            let dir = store.dir(asset);
+            fs::create_dir_all(&dir).unwrap();
+            let weight = &asset["sources"][0]["files"][0];
+            let weights = dir.join(field(weight, "path"));
+            fs::write(&weights, bytes).unwrap();
+            let path = dir.join("LICENSE.txt");
+            assert!(!store.installed(asset));
+            fs::write(&path, vec![0; license.len()]).unwrap();
+            assert!(!store.installed(asset));
+            install(asset, &dir, |_, _| panic!("no transfer needed")).unwrap();
+            assert!(store.installed(asset));
+            assert_eq!(fs::read(&path).unwrap(), license);
+            assert!(pinned(&path, &asset["sources"][0]["files"][1]).unwrap());
+            fs::remove_file(dir.join("MODEL-NOTICE.txt")).unwrap();
+            install(asset, &dir, |_, _| panic!("no transfer needed")).unwrap();
+            assert_eq!(fs::read(&weights).unwrap(), bytes);
+            let notice = fs::read_to_string(dir.join("MODEL-NOTICE.txt")).unwrap();
+            assert!(notice.contains(field(asset, "attribution")));
+            assert!(notice.contains(field(weight, "path")));
+        }
+    }
+
+    #[test]
     fn a_truncated_speech_model_needs_installation_even_with_its_license() {
         let scratch = Scratch(std::env::temp_dir().join(format!("vis-asset-{}", nonce().unwrap())));
         let store = Assets::at(scratch.0.clone());
@@ -597,6 +706,11 @@ mod tests {
                 .set_len(file["bytes"].as_u64().unwrap())
                 .unwrap();
         }
+        fs::write(
+            dir.join("LICENSE.txt"),
+            include_bytes!("../licenses/fireredvad.txt"),
+        )
+        .unwrap();
         assert!(store.installed(vad));
         #[cfg(unix)]
         {

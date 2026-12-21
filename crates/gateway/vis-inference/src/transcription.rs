@@ -28,7 +28,7 @@ pub fn verify(dir: &Path) -> Result<(), Value> {
     let store = Assets::at(dir.to_owned());
     for id in [vad::ASSET, asr::ASSET] {
         let asset = store.entry(id);
-        if !store.installed(asset) {
+        if !assets::inventory_present(asset, &store.dir(asset)) {
             return Err(error(
                 "models_missing",
                 &format!("Missing or incomplete model: {id}"),

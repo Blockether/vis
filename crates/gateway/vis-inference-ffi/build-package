@@ -3,23 +3,7 @@ set -euo pipefail
 src="$(cd "$(dirname "$0")" && pwd)"
 cd "$src/../../.."
 out="$PWD/target/vis-transcribe"
-mkdir -p "$out"
-python3 - "$out/models.json" <<'PY'
-import json, sys
-from pathlib import Path
-pins = json.loads(Path("crates/gateway/vis-inference/speech-manifest.json").read_text())
-models = []
-for engine in ("gigaam", "fireredvad"):
-    pin, = (p for p in pins if p["engine"] == engine)
-    source, = pin["sources"]
-    assert source["kind"] == "files"
-    assert sorted(pin["requires"]) == sorted(f["path"] for f in source["files"])
-    model = {k: pin[k] for k in ("id", "install-dir", "license", "source-url", "attribution")}
-    model["version"] = pin["source-url"].split("/tree/")[1]
-    model["files"] = source["files"]
-    models.append(model)
-Path(sys.argv[1]).write_text(json.dumps(models, indent=2) + "\n")
-PY
+python3 "$src/package_notices.py" "$out"
 
 library() {
     tools/build --locked -p vis-inference-ffi --profile ffi --target "$1"

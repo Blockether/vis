@@ -8,7 +8,7 @@ The gateway includes the unchanged [fastText lid.176.ftz model](https://fasttext
 | Model | License | Commercial use | Source | Installation |
 | --- | --- | --- | --- | --- |
 | `gigaam-multilingual-v2-q8` | MIT | yes | the Vis assets release | automatically |
-| `fireredvad-stream-q8` | Apache-2.0 | yes | the Vis assets release | only when asked for by name |
+| `fireredvad-stream-q8` | Apache-2.0 | yes | the Vis assets release | automatically with GigaAM |
 | `zonos3-mini` | Apache-2.0 | yes | the Vis assets release | automatically |
 | `d3-edge` | Apache-2.0 | yes | ggml-org on Hugging Face | on request |
 | `d1-omni-600M` | LFM Open License 1.0 | subject to revenue threshold | Liquid AI on Hugging Face | after license acceptance |
