@@ -34,3 +34,5 @@ install these packages separately. Model files stay outside the workspace.
 | mlx and mlx-metal 0.33.0 | Optional Apple GPU inference for offline comparison | 251.57 |
 | mlx-whisper 0.4.3 | Local timed-word control on Apple GPU | 1.87 |
 | Whisper large-v3-turbo MLX | Alternative local FP16 weights | 1539.21 |
+| sherpa-onnx and sherpa-onnx-core 2.0.4 | Local offline TDT control and ONNX runtime | 42.38 |
+| Parakeet TDT 0.6B v3 INT8 | Optional local encoder, predictor, joiner and vocabulary | 639.42 |
