@@ -813,7 +813,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
     h1: ({ children: heading1 }) => (
       <h1
         aria-level={headingLevel}
-        className={`${heading('mb-(--layout-xs) mt-(--layout-md) type-group', 'mb-(--layout-compact) mt-(--layout-lg) type-band', 'mb-(--layout-sm) mt-(--layout-xxl) type-page')} border-b border-edge-strong pb-(--layout-xs) emphasis-heading spacing-headline text-heading-1`}
+        className={`${heading('mb-(--layout-xs) mt-(--layout-md) type-group', 'mb-(--layout-compact) mt-(--layout-lg) type-band', 'mb-(--layout-sm) mt-(--layout-xxl) type-page')} emphasis-heading spacing-headline text-heading-1`}
       >
         {heading1}
       </h1>
@@ -821,7 +821,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
     h2: ({ children: heading2 }) => (
       <h2
         aria-level={headingLevel}
-        className={`${heading('mb-(--layout-xs) mt-(--layout-md) type-group', 'mb-(--layout-xs) mt-(--layout-wide) type-heading', 'mb-(--layout-compact) mt-(--layout-xl) type-band')} border-b border-edge-strong pb-(--layout-hairline) emphasis-heading spacing-heading text-heading-2`}
+        className={`${heading('mb-(--layout-xs) mt-(--layout-md) type-group', 'mb-(--layout-xs) mt-(--layout-wide) type-heading', 'mb-(--layout-compact) mt-(--layout-xl) type-band')} emphasis-heading spacing-heading text-heading-2`}
       >
         {heading2}
       </h2>
@@ -858,7 +858,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
         {heading6}
       </h6>
     ),
-    hr: () => <hr className={`${compact ? 'my-(--layout-md)' : 'my-(--layout-xl)'} border-edge-strong`} />,
+    hr: () => null,
     // A task item shows its box in the marker column, as the TUI shows `[✓]`.
     li: ({ children: item, className }) => (
       <JustifiedProse
