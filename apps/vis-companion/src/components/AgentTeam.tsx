@@ -559,7 +559,7 @@ function AgentDependencies({ agent, label, rows }: { agent: Subagent; label: str
   const compact = ids.length > 1 && (ids.length > 2 || ids.join(' ').length > 7);
   const dependencies = ids.map(id => {
     const row = rows.find(row => row.parent_id === agent.parent_id && row.id === id);
-    return { id: id.toUpperCase(), title: row?.title?.trim() || row?.task, status: row && agentStatus(row) };
+    return { row, id: id.toUpperCase(), title: row?.title?.trim() || row?.task, status: row && agentStatus(row) };
   });
   const show = () => {
     const box = trigger.current?.getBoundingClientRect();
@@ -602,11 +602,12 @@ function AgentDependencies({ agent, label, rows }: { agent: Subagent; label: str
         onKeyDown={event => {
           if (event.key === 'Escape') { event.stopPropagation(); close(); }
         }}>
-        {dependencies.map(({ id, title, status }) => (
-          <div key={id} className="flex items-baseline gap-(--layout-sm) py-(--layout-xs)">
+        {dependencies.map(({ row, id, title, status }) => (
+          <div key={id} className="flex items-center gap-(--layout-sm) py-(--layout-xs)">
             <span className={status?.ink}>{id}</span>{' '}
             <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{title}</span>
-            {status && <span className={status.ink}>{status.text}</span>}
+            {row && <AgentRoleIcon agent={row} />}
+            {status && <span role="img" aria-label={status.text} className={status.ink}><StateIcon state={status.text} /></span>}
           </div>
         ))}
       </PopoverContent>
@@ -657,6 +658,15 @@ const ROLE_ICONS = new Map([
   ['verify', Eye],
 ]);
 
+function AgentRoleIcon({ agent }: { agent: Subagent }) {
+  const role = agentRole(agent);
+  if (role.text === NO_ROLE) return null;
+  const Icon = ROLE_ICONS.get(role.text) ?? User;
+  return <span role="img" aria-label={role.text} className={role.ink}>
+    <Icon aria-hidden="true" className="size-3" />
+  </span>;
+}
+
 function TeamTree({ rows, leader, now, onSelect, dock }: TableProps) {
   const mode = useContext(TeamArrows);
   const inline = mode === 'inline' && rows.some(agent => agent.after?.length);
@@ -679,8 +689,6 @@ function TeamTree({ rows, leader, now, onSelect, dock }: TableProps) {
       {dock && graph}
       <ul data-disclosure-group className={lines ? 'ml-(--layout-sm)' : undefined}>
         {rows.map((agent, index) => {
-          const role = agentRole(agent);
-          const RoleIcon = ROLE_ICONS.get(role.text) ?? User;
           const status = agentStatus(agent);
           const running = status.text === 'running';
           const update = running && (agent.note || agent.activity) ? agentUpdate(agent, rows) : undefined;
@@ -690,12 +698,7 @@ function TeamTree({ rows, leader, now, onSelect, dock }: TableProps) {
                 <DependencyLines tracks={tracks} index={index} rows={rows} />
               </span>}
               <AgentReply agent={agent} label={agentKey(agent, index)} onSelect={onSelect}>
-                <span className={`inline-flex items-center gap-(--layout-compact) ${status.ink} figures-table`}>
-                  {role.text !== NO_ROLE && <span role="img" aria-label={role.text} className={role.ink}>
-                    <RoleIcon aria-hidden="true" className="size-3" />
-                  </span>}
-                  <span title={status.text}>{agentKey(agent, index)}</span>
-                </span>
+                <span title={status.text} className={`${status.ink} figures-table`}>{agentKey(agent, index)}</span>
                 <span className={`truncate group-enabled:group-hover:underline text-white ${running ? 'emphasis-strong' : ''}`}>{agentLabel(agent, rows)}</span>
                 <span className="sr-only">{status.text}</span>
                 {update && (
@@ -708,6 +711,7 @@ function TeamTree({ rows, leader, now, onSelect, dock }: TableProps) {
                 <AgentDependencies agent={agent} label={agentKey(agent, index)} rows={rows} />
               </span>}
               <span className="col-start-3 row-start-1 flex items-center gap-(--layout-xs) whitespace-nowrap figures-table">
+                <AgentRoleIcon agent={agent} />
                 <span aria-hidden="true" className="relative h-1.5 w-[clamp(3rem,16vw,12rem)] bg-edge">
                   {bars.get(agent.session_id)?.map(part => (
                     <LanePart key={`${part.start}-${part.isWaiting}`} bar={part} ink={BAR_INK[part.status ?? status.text]} />

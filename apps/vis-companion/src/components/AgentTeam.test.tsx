@@ -61,10 +61,11 @@ it('previews a finished reply without opening its session and skips empty result
   renderOpen(<TeamViewContext.Provider value="mix">
     <TurnAgents agents={[agent, { ...child, id: 'a2', session_id: 'second' }]} onOpen={onOpen} />
   </TeamViewContext.Provider>);
-  const toggle = screen.getByRole('button', { name: /research\s*A1\s*Review/ });
-  const icon = within(toggle).getByRole('img', { name: 'research' });
+  const toggle = screen.getByRole('button', { name: /A1\s*Review/ });
+  const icon = within(toggle.closest('li')!).getByRole('img', { name: 'research' });
   expect(icon).toHaveClass('text-role-research');
-  expect(within(toggle).queryByText('research')).toBeNull();
+  expect(toggle).not.toContainElement(icon);
+  expect(icon.nextElementSibling).toHaveClass('bg-edge');
   expect(icon.closest('[data-slot="tooltip-trigger"], [title]')).toBeNull();
   expect(toggle.closest('.pl-\\(--layout-indent\\)')).not.toBeNull();
   expect(toggle).toHaveAttribute('aria-expanded', 'false');
@@ -84,7 +85,7 @@ it('previews a finished reply without opening its session and skips empty result
 it('shows all prerequisites on hover or click without toggling the reply', async () => {
   const agents = ['Read', 'Write', 'Test', 'Report'].map((title, i) => ({
     ...child, session_id: String(i), id: 'a' + (i + 1), title, created_at: T0 + i,
-    after: i === 3 ? ['a1', 'a2', 'a3'] : [], status: 'completed' as const, result: 'Done',
+    role: ['research', 'implement', 'verify'][i], after: i === 3 ? ['a1', 'a2', 'a3'] : [], status: 'completed' as const, result: 'Done',
   }));
   renderOpen(<TeamViewContext.Provider value="mix">
     <TurnAgents {...props} agents={agents} />
@@ -95,6 +96,11 @@ it('shows all prerequisites on hover or click without toggling the reply', async
   fireEvent.pointerEnter(deps, { pointerType: 'mouse', buttons: 0 });
   const peek = await screen.findByRole('tooltip');
   expect(peek).toHaveTextContent('A3 Test');
+  for (const name of ['research', 'implement', 'verify']) {
+    expect(within(peek).getByRole('img', { name })).toBeVisible();
+  }
+  expect(within(peek).getAllByRole('img', { name: 'done' })).toHaveLength(3);
+  expect(peek).not.toHaveTextContent('done');
   fireEvent.pointerLeave(deps, { pointerType: 'mouse' });
   fireEvent.click(deps);
   const panel = screen.getByRole('dialog', { name: 'Dependencies for A4' });

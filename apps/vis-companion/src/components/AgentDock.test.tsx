@@ -35,13 +35,14 @@ describe('AgentDock', () => {
     expect(key).toHaveClass('text-accent-ink');
     fireEvent.click(deps);
     const panel = screen.getByRole('dialog');
-    expect(panel).toHaveTextContent('running');
+    expect(within(panel).getByRole('img', { name: 'running' })).toBeVisible();
     view.rerender(live({ ...first, status: 'completed' }));
     expect(screen.getByRole('dialog')).toBe(panel);
-    expect(panel).toHaveTextContent('done');
+    expect(within(panel).getByRole('img', { name: 'done' })).toBeVisible();
     expect(key).toHaveClass('text-ok-ink');
     view.rerender(live({ ...first, status: 'failed' }));
     expect(key).toHaveClass('text-err-ink');
+    expect(within(panel).getByRole('img', { name: 'failed' })).toBeVisible();
     expect(within(panel).getByText('A1')).toHaveClass('text-err-ink');
   });
 
