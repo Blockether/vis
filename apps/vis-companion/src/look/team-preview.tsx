@@ -176,7 +176,7 @@ function Preview() {
                 </> : <span className="text-dialog-hint">{hint}</span>}
               </div>
               {view === 'mix' && <div className="flex flex-wrap gap-(--layout-md) text-dialog-hint">
-                {([['horizontal', 'Mapa pozioma'], ['vertical', 'Mapa pionowa'], ['inline', 'Skróty'], ['requires', 'Czeka na'], ['flow', 'Odblokowuje'], ['fork', 'Rozgałęzienie']] as const).map(([id, title]) =>
+                {([['horizontal', 'Mapa pozioma'], ['vertical', 'Mapa pionowa'], ['stages', 'Etapy'], ['requires', 'Czeka na'], ['flow', 'Odblokowuje'], ['fork', 'Rozgałęzienie']] as const).map(([id, title]) =>
                   <Button key={id} nativeClick variant="plain" aria-pressed={arrows === id}
                     className="cursor-pointer aria-pressed:text-accent-ink aria-pressed:underline" onClick={() => setArrows(id)}>{title}</Button>)}
               </div>}

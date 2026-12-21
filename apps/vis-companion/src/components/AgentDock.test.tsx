@@ -30,20 +30,15 @@ describe('AgentDock', () => {
     const first = { ...base, id: 'a1', title: 'Review' };
     const view = render(live(first));
     fireEvent.click(screen.getByRole('button', { name: /^Team/ }));
-    const deps = screen.getByRole('button', { name: 'Dependencies for A2' });
-    const key = within(deps).getByText('A1');
+    const map = screen.getByRole('group', { name: 'Team stages' });
+    const key = within(map).getByRole('button', { name: 'A1, running' });
     expect(key).toHaveClass('text-accent-ink');
-    fireEvent.click(deps);
-    const panel = screen.getByRole('dialog');
-    expect(within(panel).getByRole('img', { name: 'running' })).toBeVisible();
     view.rerender(live({ ...first, status: 'completed' }));
-    expect(screen.getByRole('dialog')).toBe(panel);
-    expect(within(panel).getByRole('img', { name: 'done' })).toBeVisible();
+    expect(key).toHaveAccessibleName('A1, done');
     expect(key).toHaveClass('text-ok-ink');
     view.rerender(live({ ...first, status: 'failed' }));
+    expect(key).toHaveAccessibleName('A1, failed');
     expect(key).toHaveClass('text-err-ink');
-    expect(within(panel).getByRole('img', { name: 'failed' })).toBeVisible();
-    expect(within(panel).getByText('A1')).toHaveClass('text-err-ink');
   });
 
   it('keeps the live map open and prior nodes in place as agents join', () => {

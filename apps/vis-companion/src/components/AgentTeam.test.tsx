@@ -82,38 +82,28 @@ it('previews a finished reply without opening its session and skips empty result
   expect(onOpen).toHaveBeenCalledWith('child');
 });
 
-it('shows all prerequisites on hover or click without toggling the reply', async () => {
-  const agents = ['Read', 'Write', 'Test', 'Report'].map((title, i) => ({
-    ...child, session_id: String(i), id: 'a' + (i + 1), title, created_at: T0 + i,
-    role: ['research', 'implement', 'verify'][i], after: i === 3 ? ['a1', 'a2', 'a3'] : [], status: 'completed' as const, result: 'Done',
+it('links a stage to its row and direct prerequisites on hover and focus', () => {
+  const agents = [[], [], ['a3', 'a4'], [], ['a5', 'a6']].map((after, i) => ({
+    ...child, session_id: String(i), id: 'a' + (i + 3), after, created_at: T0 + i,
   }));
-  renderOpen(<TeamViewContext.Provider value="mix">
+  const { container } = renderOpen(<TeamViewContext.Provider value="mix">
     <TurnAgents {...props} agents={agents} />
   </TeamViewContext.Provider>);
-  const deps = screen.getByRole('button', { name: 'Dependencies for A4' });
-  const reply = screen.getByRole('button', { name: /^A4/ });
-  expect(deps).toHaveTextContent('← A1 +2');
-  fireEvent.pointerEnter(deps, { pointerType: 'mouse', buttons: 0 });
-  const peek = await screen.findByRole('tooltip');
-  expect(peek).toHaveTextContent('A3 Test');
-  expect(within(peek).getByRole('img', { name: 'research' }).nextElementSibling).toHaveTextContent('Read');
-  for (const name of ['research', 'implement', 'verify']) {
-    const icon = within(peek).getByRole('img', { name });
-    expect(icon).toBeVisible();
-    expect(icon.previousElementSibling).toHaveClass('border-l', 'border-field-edge');
-  }
-  expect(within(peek).getAllByRole('img', { name: 'done' })).toHaveLength(3);
-  expect(peek).not.toHaveTextContent('done');
-  fireEvent.pointerLeave(deps, { pointerType: 'mouse' });
-  fireEvent.click(deps);
-  const panel = screen.getByRole('dialog', { name: 'Dependencies for A4' });
-  expect(panel).toBe(peek);
-  expect(panel).toHaveTextContent('A1 Read');
-  expect(panel).toHaveTextContent('A2 Write');
-  expect(panel).toHaveTextContent('A3 Test');
-  expect(reply).toHaveAttribute('aria-expanded', 'false');
-  fireEvent.keyDown(panel, { key: 'Escape' });
-  expect(screen.queryByRole('dialog')).toBeNull();
+  const map = screen.getByRole('group', { name: 'Team stages' });
+  expect(map).toHaveTextContent('A3A4A5+A6A7');
+  expect(screen.queryByRole('button', { name: /Dependencies for/ })).toBeNull();
+  const node = within(map).getByRole('button', { name: /A5, .*after A3, A4/ });
+  const marked = () => [...container.querySelectorAll('li[data-highlight]')].map(el => el.getAttribute('data-highlight'));
+  fireEvent.pointerEnter(node, { pointerType: 'mouse' });
+  expect(marked()).toEqual(['source', 'source', 'target']);
+  fireEvent.pointerLeave(node);
+  expect(marked()).toEqual([]);
+  const last = within(map).getByRole('button', { name: /A7, .*after A5, A6/ });
+  fireEvent.focus(last);
+  expect(marked()).toEqual(['source', 'source', 'target']);
+  expect(container.querySelector('[data-agent-row="2"]')?.closest('li')).toHaveAttribute('data-highlight', 'source');
+  fireEvent.blur(last);
+  expect(marked()).toEqual([]);
 });
 
 it('points from each dependent agent to its prerequisites', () => {

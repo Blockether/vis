@@ -29,7 +29,7 @@ function turn(agents: Subagent[]) {
 // User report 2026-11-05: on open, the team block of a turn came after the rest of the
 // transcript. The block waited for a second read of the team; the transcript turn holds it.
 describe('the team of a stored turn', () => {
-  it('keeps the team count and shows dependencies beside each title before the final answer', async () => {
+  it('keeps the team count and shows stages above the agent rows before the final answer', async () => {
     const session = sessionFixture({ team: { active: 0, total: 5 } });
     const agents = [[], [], ['a1', 'a2'], [], ['a3', 'a4']].map((after, index) =>
       child(session.id, { id: 'a' + (index + 1), session_id: 'child-' + index, after }));
@@ -41,12 +41,12 @@ describe('the team of a stored turn', () => {
     expect(toggle).toHaveTextContent('5');
     expect(team.querySelector('[data-graph]')).toBeNull();
     expect(within(team).queryByRole('button', { name: 'Dependencies' })).toBeNull();
-    expect(within(team).getByRole('button', { name: 'Dependencies for A3' })).toHaveTextContent('← A1 A2');
+    expect(within(team).getByRole('button', { name: /A3, .*after A1, A2/ })).toBeVisible();
     expect(within(team).queryByRole('button', { name: 'Timeline' })).toBeNull();
     fireEvent.click(toggle);
     fireEvent.click(toggle);
     expect(toggle).toHaveTextContent('5');
-    expect(within(team).getByRole('button', { name: 'Dependencies for A5' })).toHaveTextContent('← A3 A4');
+    expect(within(team).getByRole('button', { name: /A5, .*after A3, A4/ })).toBeVisible();
   });
 
   it('paints with its turn', async () => {
