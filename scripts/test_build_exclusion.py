@@ -9,10 +9,9 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 import pytest
-from build_preview import opened, require
+from build_preview import LOCKS, cargo_locks, opened, require
 
 fcntl = pytest.importorskip("fcntl")
-LOCKS = (".cargo-build-lock", ".cargo-lock", ".cargo-artifact-lock")
 
 
 @contextmanager
@@ -26,25 +25,14 @@ def hold(debug):
             ancestor = parent
             parent = stack.enter_context(opened(parent, part, ancestor=True))
             chain.append((ancestor, part, parent))
-        held = {}
-        for name in LOCKS:
-            fd = stack.enter_context(opened(parent, name, False))
-            info = os.fstat(fd)
-            require(info.st_nlink == 1 and not info.st_size, "ambiguous lock")
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            held[name] = info
+        check = stack.enter_context(cargo_locks(parent))
 
         def verify():
+            check()
             for ancestor, part, child in chain:
                 current = os.stat(part, dir_fd=ancestor, follow_symlinks=False)
                 require(os.path.samestat(current, os.fstat(child)), "moved profile")
-            for name, info in held.items():
-                now = os.stat(name, dir_fd=parent, follow_symlinks=False)
-                require(
-                    os.path.samestat(info, now) and now.st_nlink == 1, "replaced lock"
-                )
 
-        verify()
         yield verify
         verify()
 

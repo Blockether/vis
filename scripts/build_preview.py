@@ -1,6 +1,6 @@
 """Estimate selected Cargo output in bytes. Run python3 scripts/build_preview.py.
 
-This is not a deletion plan. No lock excludes builders or new starts. A scan
+The default takes no locks. --manifest briefly holds advisory Cargo locks. A scan
 can race with writes; snapshots, clones and open files can retain blocks.
 """
 
@@ -74,12 +74,177 @@ def workspace(root):
         raise OSError("invalid workspace manifest") from error
 
 
-def preview(root, timeout=30):
-    deadline = time.monotonic() + timeout
+@contextmanager
+def profile(root):
     require(
         root.anchor == "/" and ".." not in root.parts and len(root.parts) > 1,
         "ambiguous workspace path",
     )
+    with ExitStack() as stack:
+
+        def directory(parent, name):
+            return stack.enter_context(opened(parent, name))
+
+        parent = None
+        for part in root.parts[:-1]:
+            parent = stack.enter_context(opened(parent, part, ancestor=True))
+        base = stack.enter_context(opened(parent, root.name, ancestor=True))
+        workspace(base)
+        target = directory(base, "target")
+        marker = stack.enter_context(opened(target, "CACHEDIR.TAG", False))
+        require(
+            os.read(marker, len(SIGNATURE) + 1) == SIGNATURE + b"\n",
+            "invalid Cargo cache marker",
+        )
+        debug = directory(target, "debug")
+        yield debug
+        workspace(base)
+
+
+LOCKS = (".cargo-build-lock", ".cargo-lock", ".cargo-artifact-lock")
+
+
+@contextmanager
+def cargo_locks(parent):
+    """Block cooperative debug builds only, without creating or waiting on locks."""
+    import fcntl
+
+    with ExitStack() as stack:
+        held = {}
+        for name in LOCKS:
+            fd = stack.enter_context(opened(parent, name, False))
+            info = os.fstat(fd)
+            require(info.st_nlink == 1 and not info.st_size, "ambiguous lock")
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            held[name] = info
+
+        def verify():
+            for name, info in held.items():
+                now = os.stat(name, dir_fd=parent, follow_symlinks=False)
+                require(
+                    stamp(info) == stamp(now) and now.st_nlink == 1, "replaced lock"
+                )
+
+        verify()
+        yield verify
+        verify()
+
+
+def identity(info):
+    return (*stamp(info), info.st_mode, info.st_size, info.st_blocks, info.st_nlink)
+
+
+def inventory(server, deadline):
+    """Compare all observed outputs, including binaries and excluded links."""
+    observed = {}
+    candidates = []
+    device = os.fstat(server).st_dev
+
+    def entries(fd):
+        with os.scandir(fd) as rows:
+            for row in rows:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("manifest timed out")
+                info = row.stat(follow_symlinks=False)
+                require(info.st_dev == device, "unexpected volume")
+                yield row.name, info
+
+    for key, info in entries(server):
+        require(
+            re.fullmatch(r"[a-f0-9]{16}", key) and stat.S_ISDIR(info.st_mode),
+            "unexpected unit",
+        )
+        observed[key] = identity(info)
+        with opened(server, key) as unit, opened(unit, "out") as out:
+            require(identity(os.fstat(unit)) == observed[key], "unit changed")
+            observed[key, "out"] = identity(os.fstat(out))
+            files = {}
+            for name, item in entries(out):
+                require(stat.S_ISREG(item.st_mode), "unexpected output type")
+                observed[key, "out", name] = identity(item)
+                files[name] = item
+            if not files:
+                continue
+            with opened(unit, "fingerprint") as fp:
+                observed[key, "fingerprint"] = identity(os.fstat(fp))
+                fingerprints = {}
+                for name, item in entries(fp):
+                    require(stat.S_ISREG(item.st_mode), "unexpected fingerprint type")
+                    observed[key, "fingerprint", name] = identity(item)
+                    fingerprints[name] = item
+                test = "test-lib-vis_gateway_server.json"
+                if test not in fingerprints:
+                    continue
+                require(
+                    [n for n in fingerprints if n.endswith(".json")] == [test],
+                    "ambiguous unit",
+                )
+                with opened(fp, test, False) as source:
+                    with os.fdopen(source, "rb", closefd=False) as data:
+                        require(
+                            0 < os.fstat(source).st_size <= 1024 * 1024,
+                            "invalid fingerprint size",
+                        )
+                        try:
+                            metadata = json.loads(data.read(1024 * 1024 + 1))
+                        except (ValueError, RecursionError) as error:
+                            raise OSError("invalid fingerprint") from error
+                        require(
+                            isinstance(metadata, dict)
+                            and type(metadata.get("target")) is int,
+                            "invalid fingerprint",
+                        )
+            stem = f"vis_gateway_server-{key}"
+            if stem not in files:
+                continue  # Cargo check does not necessarily produce a binary.
+            require(files[stem].st_mode & 0o111, "unexpected test binary")
+            for name, item in files.items():
+                if item.st_nlink != 1 or item.st_mode & 0o111:
+                    continue
+                if re.fullmatch(
+                    re.escape(stem) + r"\.[a-z0-9]+\.[a-z0-9]+\.rcgu\.o", name
+                ):
+                    candidates.append(
+                        {
+                            "path": f"debug/build/{SERVER}/{key}/out/{name}",
+                            "device": item.st_dev,
+                            "inode": item.st_ino,
+                            "mtime_ns": item.st_mtime_ns,
+                            "ctime_ns": item.st_ctime_ns,
+                            "mode": item.st_mode,
+                            "links": item.st_nlink,
+                            "size": item.st_size,
+                            "allocated": item.st_blocks * 512,
+                        }
+                    )
+    return observed, sorted(candidates, key=lambda row: row["path"])
+
+
+def locked_manifest(root, timeout=30):
+    """Review only. Two matching scans cannot exclude arbitrary direct writers."""
+    deadline = time.monotonic() + timeout
+    with profile(root) as debug, cargo_locks(debug) as verify:
+        with opened(debug, "build") as build, opened(build, SERVER) as server:
+            before, files = inventory(server, deadline)
+            verify()
+            require(
+                (before, files) == inventory(server, deadline),
+                "outputs changed under Cargo locks",
+            )
+            if time.monotonic() >= deadline:
+                raise TimeoutError("manifest timed out")
+    return {
+        "allowed": False,
+        "reason": "Cargo locks do not exclude direct writers. Review only.",
+        "target": str(root / "target"),
+        "files": files,
+        "count": len(files),
+        "allocated_bytes": sum(row["allocated"] for row in files),
+    }
+
+
+def preview(root, timeout=30):
+    deadline = time.monotonic() + timeout
     totals = {
         "incremental_only": 0,
         "objects_only": 0,
@@ -123,23 +288,11 @@ def preview(root, timeout=30):
             elif name.endswith((".o", ".bin")):
                 count(info, "incremental_only")
 
-    with ExitStack() as stack:
+    with profile(root) as debug, ExitStack() as stack:
 
         def directory(parent, name):
             return stack.enter_context(opened(parent, name))
 
-        parent = None
-        for part in root.parts[:-1]:
-            parent = stack.enter_context(opened(parent, part, ancestor=True))
-        base = stack.enter_context(opened(parent, root.name, ancestor=True))
-        workspace(base)
-        target = directory(base, "target")
-        marker = stack.enter_context(opened(target, "CACHEDIR.TAG", False))
-        require(
-            os.read(marker, len(SIGNATURE) + 1) == SIGNATURE + b"\n",
-            "invalid Cargo cache marker",
-        )
-        debug = directory(target, "debug")
         device = os.fstat(debug).st_dev
         cache(directory(debug, "incremental"))
         server = directory(directory(debug, "build"), SERVER)
@@ -174,9 +327,17 @@ def preview(root, timeout=30):
 
 
 if __name__ == "__main__":
-    argparse.ArgumentParser(description=__doc__).parse_args()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--manifest",
+        action="store_true",
+        help="list single-link gateway test objects under Cargo locks; never delete",
+    )
+    args = parser.parse_args()
     try:
-        report = preview(Path(__file__).absolute().parents[1])
+        report = (locked_manifest if args.manifest else preview)(
+            Path(__file__).absolute().parents[1]
+        )
     except OSError as error:
         raise SystemExit(f"Preview unavailable; cleanup refused: {error}") from error
     print(json.dumps(report, indent=2))
