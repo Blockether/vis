@@ -2,6 +2,7 @@
 
 import base64
 import contextlib
+import inspect
 import io
 import json
 import pickle
@@ -139,6 +140,41 @@ FORMAT = {
     "lines_added": 12,
     "lines_removed": 4,
 }
+
+
+class BindingHelpTest(unittest.TestCase):
+    def test_shell_exposes_its_callable_interface(self):
+        shell = session_processes.shell
+        self.assertIn("async def __call__", inspect.getsource(shell))
+        self.assertEqual(inspect.getdoc(shell), inspect.getdoc(shell.__call__))
+        self.assertEqual(inspect.signature(shell), inspect.signature(shell.__call__))
+
+    def test_source_and_help_describe_the_selected_tool(self):
+        def bind(doc):
+            tool = {
+                "id": "council.run",
+                "path": ["council", "run"],
+                "params": [
+                    {"name": "tasks", "kind": "positional_or_keyword", "required": True}
+                ],
+                "doc": doc,
+            }
+            catalog = session_bindings.prepare([tool])
+            return session_bindings.build(catalog, 1, lambda *args: args, {})[
+                "council"
+            ].run
+
+        run = bind("Start children. Use after for dependencies.")
+        other = bind("Different catalog.")
+        source = inspect.getsource(run)
+        self.assertIn("council.run(tasks)", source)
+        self.assertIn("Use after", source)
+        self.assertNotIn("grep", source)
+        self.assertIn("Different catalog", inspect.getsource(other))
+        self.assertEqual(run.__qualname__, "council.run")
+        self.assertIn("Use after", inspect.getdoc(run))
+        self.assertEqual(str(inspect.signature(run)), "(tasks)")
+        self.assertEqual(run(["one"]), (1, "council.run", {"tasks": ["one"]}))
 
 
 class PrintedTest(unittest.TestCase):
@@ -486,7 +522,7 @@ class ToolSummaryTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             bind(2, {"demo"})
         second = bind(2)
-        self.assertEqual(second["demo"].echo.__doc__, "")
+        self.assertEqual(second["demo"].echo.__doc__, "demo.echo()")
         self.assertEqual(str(second["demo"].echo.__signature__), "()")
         second["doc"]()
         self.assertEqual(calls[-1][2]["facts"]["names"], ["demo.echo", "doc"])

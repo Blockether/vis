@@ -6,10 +6,12 @@ import builtins
 import inspect
 import keyword
 import unicodedata
-from types import MappingProxyType, SimpleNamespace
+from itertools import count
+from types import CodeType, MappingProxyType, SimpleNamespace
 from typing import NamedTuple
 
 import session_display
+import session_eval
 import session_history as history
 import session_processes as processes
 from session_contract import PARAM_KINDS
@@ -164,12 +166,31 @@ class Binding(NamedTuple):
     signature: inspect.Signature
     wire_names: MappingProxyType
     doc: str
+    code: CodeType
 
 
 class Catalog(NamedTuple):
     bindings: tuple
     ids: frozenset
     facts: dict
+
+
+_sources = count()
+
+
+def binding_code(path, signature, doc):
+    # Keep argument forwarding exact: omitted options differ from explicit None.
+    # Only the checked Python identifier is syntax. The help is a string literal.
+    qualified = ".".join(path)
+    source = (
+        f"def {path[-1]}(*args, **kwargs):  # {qualified}{signature}\n"
+        f"    {doc!r}\n"
+        "    return __dispatch(*args, **kwargs)\n"
+    )
+    filename = f"<Vis {qualified} {next(_sources)}>"
+    code = compile(source, filename, "exec")
+    session_eval.remember_source(code, source)
+    return code
 
 
 def declaration(tool):
@@ -187,17 +208,21 @@ def declaration(tool):
             default = None
         params.append(inspect.Parameter(python_name, kind, default=default))
         wire_names[python_name] = spec["name"]
+    path = tuple(name(part) for part in public_path(tool))
+    signature = inspect.Signature(params)
+    doc = tool.get("doc") or f"{'.'.join(path)}{signature}"
     return Binding(
         tool_id,
-        tuple(name(part) for part in public_path(tool)),
-        inspect.Signature(params),
+        path,
+        signature,
         MappingProxyType(wire_names),
-        tool.get("doc", ""),
+        doc,
+        binding_code(path, signature, doc),
     )
 
 
 def stub(binding, revision, invoke, facts):
-    tool_id, path, signature, wire_names, doc = binding
+    tool_id, path, signature, wire_names, _, code = binding
     discovery = tool_id in {"session.doc", "session.apropos"}
 
     def call(*args, **kwargs):
@@ -216,7 +241,7 @@ def stub(binding, revision, invoke, facts):
             old = sorted(kwargs.keys() & OLD_TIMEOUTS)
             if old and "timeout" in signature.parameters:
                 raise TypeError(
-                    f"{call.__name__}() got an unexpected keyword argument"
+                    f"{path[-1]}() got an unexpected keyword argument"
                     f" {old[0]!r}; use timeout=<seconds>"
                 ) from None
             raise
@@ -229,10 +254,12 @@ def stub(binding, revision, invoke, facts):
             return history.read(invoke(revision, tool_id, payload))
         return invoke(revision, tool_id, payload)
 
-    call.__signature__ = signature
-    call.__name__ = path[-1]
-    call.__doc__ = doc
-    return call
+    namespace = {"__builtins__": {}, "__dispatch": call}
+    exec(code, namespace)
+    public = namespace.pop(path[-1])
+    public.__signature__ = signature
+    public.__qualname__ = ".".join(path)
+    return public
 
 
 def prepare(tools):

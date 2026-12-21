@@ -36,7 +36,7 @@ const CALLS: &[(&str, &[&str], &str)] = &[
     (
         "council.run",
         &["tasks"],
-        "Start children from strings or {\"task\": ..., \"role\": \"research|implement|verify\", \"title\": ...}. Call again in the same turn to add children. Returns one handle per child; pass handles to council.publish as ping.",
+        "Start children from strings or {\"task\": ..., \"role\": \"research|implement|verify\", \"title\": ...}. Returns one handle per child. To wait for earlier children, call again in the same turn with {\"task\": \"Summarize\", \"after\": [kids[0], kids[1]]} in tasks. The child starts when all listed tasks complete. Omit after for independent tasks. Pass handles to council.publish as ping.",
     ),
     (
         "council.cancel",
@@ -1147,6 +1147,7 @@ mod tests {
             .iter()
             .find(|row| row.tool == "council.run")
             .unwrap();
+        assert!(run.summary.contains("\"after\""));
         assert!(
             run.summary.contains("\"task\"") && run.summary.contains("research|implement|verify")
         );

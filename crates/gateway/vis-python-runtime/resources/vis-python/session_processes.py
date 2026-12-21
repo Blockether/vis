@@ -983,6 +983,9 @@ class Shell:
             await job.wait(wait)
         return job
 
+    __wrapped__ = __call__
+    __doc__ = __call__.__doc__
+
     async def wait(self, tasks, timeout=None, *, mode="first"):
         """Return (done, pending) in input order. Mode is first or all."""
         _duration(timeout)
