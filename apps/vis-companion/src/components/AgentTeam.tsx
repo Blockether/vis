@@ -3,7 +3,7 @@ import { TimeLabel } from './ui/time-label';
 import { JustifiedProse } from './JustifiedProse';
 import { IconText } from './ui/icon-text';
 import { TeamArrows, TeamView } from './team-view';
-import { ArrowUpRight, Clock, Hourglass, LoaderCircle, Lock, Users } from 'lucide-react';
+import { ArrowUpRight, Clock, Eye, Hourglass, LoaderCircle, Lock, Search, User, Users, Wrench } from 'lucide-react';
 import { type ComponentType, type CSSProperties, type ReactNode, useContext, useEffect, useRef, useId, useState } from 'react';
 import type { Subagent, TeamClock } from '../lib/types';
 import { councilMarkdown } from '../lib/council-markdown';
@@ -651,6 +651,12 @@ function AgentReply({ agent, label, onSelect, children }: {
   );
 }
 
+const ROLE_ICONS = new Map([
+  ['research', Search],
+  ['implement', Wrench],
+  ['verify', Eye],
+]);
+
 function TeamTree({ rows, leader, now, onSelect, dock }: TableProps) {
   const mode = useContext(TeamArrows);
   const inline = mode === 'inline' && rows.some(agent => agent.after?.length);
@@ -671,9 +677,10 @@ function TeamTree({ rows, leader, now, onSelect, dock }: TableProps) {
         <TeamProse text={leader.note} className="py-(--layout-sm)" />
       )}
       {dock && graph}
-      <ul data-disclosure-group style={{ '--role': `${ROLE_WIDTH}ch` } as CSSProperties} className={lines ? '@container ml-(--layout-sm)' : '@container'}>
+      <ul data-disclosure-group className={lines ? 'ml-(--layout-sm)' : undefined}>
         {rows.map((agent, index) => {
           const role = agentRole(agent);
+          const RoleIcon = ROLE_ICONS.get(role.text) ?? User;
           const status = agentStatus(agent);
           const running = status.text === 'running';
           const update = running && (agent.note || agent.activity) ? agentUpdate(agent, rows) : undefined;
@@ -684,8 +691,10 @@ function TeamTree({ rows, leader, now, onSelect, dock }: TableProps) {
               </span>}
               <AgentReply agent={agent} label={agentKey(agent, index)} onSelect={onSelect}>
                 <span title={status.text} className={`${status.ink} figures-table`}>{agentKey(agent, index)}</span>
-                <span className="flex min-w-0 flex-col @md:flex-row @md:items-baseline @md:gap-(--layout-gap)">
-                  <span className={`shrink-0 truncate casing-heading @md:w-(--role) ${role.ink}`}>{role.text}</span>
+                <span className="flex min-w-0 items-center gap-(--layout-gap)">
+                  {role.text !== NO_ROLE && <Tooltip role="img" aria-label={role.text} content={role.text} className={`shrink-0 ${role.ink}`}>
+                    <RoleIcon aria-hidden="true" className="size-3" />
+                  </Tooltip>}
                   <span className={`truncate group-enabled:group-hover:underline text-white ${running ? 'emphasis-strong' : ''}`}>{agentLabel(agent, rows)}</span>
                 </span>
                 <span className="sr-only">{status.text}</span>
