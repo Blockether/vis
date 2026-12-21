@@ -700,7 +700,7 @@ dependencies = [
 [[package]]
 name = "fff-grep"
 version = "0.11.0"
-source = "git+https://github.com/Blockether/fff?rev=f07f4d8f66f3840ab74611f6210a975844138cec#f07f4d8f66f3840ab74611f6210a975844138cec"
+source = "git+https://github.com/Blockether/fff?rev=6712d0317146aa7395829de4c8024d435c09aece#6712d0317146aa7395829de4c8024d435c09aece"
 dependencies = [
  "bstr",
  "memchr",
@@ -723,12 +723,12 @@ dependencies = [
 [[package]]
 name = "fff-query-parser"
 version = "0.11.0"
-source = "git+https://github.com/Blockether/fff?rev=f07f4d8f66f3840ab74611f6210a975844138cec#f07f4d8f66f3840ab74611f6210a975844138cec"
+source = "git+https://github.com/Blockether/fff?rev=6712d0317146aa7395829de4c8024d435c09aece#6712d0317146aa7395829de4c8024d435c09aece"
 
 [[package]]
 name = "fff-search"
 version = "0.11.0"
-source = "git+https://github.com/Blockether/fff?rev=f07f4d8f66f3840ab74611f6210a975844138cec#f07f4d8f66f3840ab74611f6210a975844138cec"
+source = "git+https://github.com/Blockether/fff?rev=6712d0317146aa7395829de4c8024d435c09aece#6712d0317146aa7395829de4c8024d435c09aece"
 dependencies = [
  "ahash",
  "aho-corasick",

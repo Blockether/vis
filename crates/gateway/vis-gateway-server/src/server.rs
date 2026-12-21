@@ -1057,6 +1057,7 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
     worker
         .join()
         .map_err(|_| io::Error::other("The store worker stopped."))?;
+    vis_tools::native::index::flush_frecency();
     // Shutdown still cancels work and closes the workers. Its last step
     // writes turn state, which cannot succeed after the store is gone.
     match shutdown {

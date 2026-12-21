@@ -23,7 +23,7 @@ use std::{
     collections::{HashMap, HashSet},
     fmt,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, mpsc},
     time::{Duration, Instant},
 };
 
@@ -436,16 +436,93 @@ fn frecency() -> &'static SharedFrecency {
     FRECENCY.get_or_init(SharedFrecency::default)
 }
 
+// A single LMDB commit can flush the device cache on macOS. Share it across
+// sessions and cap both the backlog and the time we wait for more opens.
+const ACCESS_QUEUE: usize = 1024;
+const ACCESS_BATCH: usize = 256;
+const ACCESS_WINDOW: Duration = Duration::from_millis(100);
+
+enum Access {
+    Open(PathBuf),
+    Flush(mpsc::Sender<()>),
+}
+
+static ACCESSES: OnceLock<Option<mpsc::SyncSender<Access>>> = OnceLock::new();
+
 /// Keep the frecency history in `directory`. Only the first call has an effect.
 pub fn open_frecency(directory: &Path) {
-    static OPENED: OnceLock<()> = OnceLock::new();
-    OPENED.get_or_init(|| {
-        if std::fs::create_dir_all(directory).is_ok()
-            && let Ok(tracker) = FrecencyTracker::open(directory)
-        {
-            let _ = frecency().init(tracker);
-        }
+    ACCESSES.get_or_init(|| {
+        std::fs::create_dir_all(directory).ok()?;
+        frecency()
+            .init(FrecencyTracker::open(directory).ok()?)
+            .ok()?;
+        let (send, receive) = mpsc::sync_channel(ACCESS_QUEUE);
+        std::thread::Builder::new()
+            .name("vis-search-frecency".into())
+            .spawn(move || record_accesses(receive, update_scores))
+            .ok()?;
+        Some(send)
     });
+}
+
+/// Give the last opens a chance to reach disk during gateway shutdown.
+pub fn flush_frecency() {
+    if let Some(Some(send)) = ACCESSES.get() {
+        let (done, wait) = mpsc::channel();
+        if send.try_send(Access::Flush(done)).is_ok() {
+            let _ = wait.recv_timeout(Duration::from_secs(1));
+        }
+    }
+}
+
+fn record_accesses(receive: mpsc::Receiver<Access>, mut save: impl FnMut(&mut Vec<PathBuf>)) {
+    let mut batch = Vec::new();
+    while let Ok(mut event) = receive.recv() {
+        let start = Instant::now();
+        let reply = loop {
+            match event {
+                Access::Open(path) => batch.push(path),
+                Access::Flush(reply) => break Some(reply),
+            }
+            if batch.len() == ACCESS_BATCH {
+                break None;
+            }
+            let Some(left) = ACCESS_WINDOW.checked_sub(start.elapsed()) else {
+                break None;
+            };
+            let Ok(next) = receive.recv_timeout(left) else {
+                break None;
+            };
+            event = next;
+        };
+        if !batch.is_empty() {
+            save(&mut batch);
+            batch.clear();
+        }
+        if let Some(reply) = reply {
+            let _ = reply.send(());
+        }
+    }
+}
+
+fn update_scores(batch: &mut Vec<PathBuf>) {
+    let Ok(guard) = frecency().read() else {
+        return;
+    };
+    let Some(tracker) = guard.as_ref() else {
+        return;
+    };
+    if tracker.track_accesses(batch).is_err() {
+        return;
+    }
+    // Count every open in the history. Refresh each in-memory score once.
+    batch.sort_unstable();
+    batch.dedup();
+    for path in batch {
+        for index in covering(path) {
+            index.track(path, tracker);
+        }
+    }
 }
 
 /// Set the search settings of a session root. An index with other settings
@@ -533,25 +610,14 @@ fn covering(path: &Path) -> Vec<Arc<Index>> {
         .collect()
 }
 
-/// A person or the model opened or attached this file. Rank it higher.
+/// A slow or full history queue must never block a file read.
 pub fn accessed(path: &Path) {
-    let path = path.to_owned();
-    let _ = std::thread::Builder::new()
-        .name("vis-search-frecency".into())
-        .spawn(move || {
-            let Ok(guard) = frecency().read() else {
-                return;
-            };
-            let Some(tracker) = guard.as_ref() else {
-                return;
-            };
-            if tracker.track_access(&path).is_err() {
-                return;
-            }
-            for index in covering(&path) {
-                index.track(&path, tracker);
-            }
-        });
+    // FFF keys are UTF-8. One invalid path would abort the whole transaction.
+    if let Some(Some(send)) = ACCESSES.get()
+        && path.to_str().is_some()
+    {
+        let _ = send.try_send(Access::Open(path.to_owned()));
+    }
 }
 
 /// A tool changed these files. The next search sees the change.
@@ -567,6 +633,45 @@ pub fn changed(paths: &[PathBuf]) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn history_flush_counts_repeats_and_keeps_later_opens_separate() {
+        let (send, receive) = mpsc::channel();
+        let (done, wait) = mpsc::channel();
+        for path in ["a", "b", "a"] {
+            send.send(Access::Open(path.into())).unwrap();
+        }
+        send.send(Access::Flush(done)).unwrap();
+        send.send(Access::Open("c".into())).unwrap();
+        drop(send);
+        let mut batches = Vec::new();
+        record_accesses(receive, |paths| {
+            batches.push(paths.clone());
+            if batches.len() == 1 {
+                assert!(wait.try_recv().is_err());
+            }
+        });
+        wait.try_recv().unwrap();
+        assert_eq!(
+            batches,
+            [
+                vec![PathBuf::from("a"), "b".into(), "a".into()],
+                vec!["c".into()]
+            ]
+        );
+    }
+
+    #[test]
+    fn history_bounds_a_burst_and_drains_on_disconnect() {
+        let (send, receive) = mpsc::channel();
+        for _ in 0..=ACCESS_BATCH {
+            send.send(Access::Open("a".into())).unwrap();
+        }
+        drop(send);
+        let mut sizes = Vec::new();
+        record_accesses(receive, |paths| sizes.push(paths.len()));
+        assert_eq!(sizes, [ACCESS_BATCH, 1]);
+    }
 
     #[test]
     fn idle_sweep_without_an_insert_keeps_only_indexes_still_in_use() {
