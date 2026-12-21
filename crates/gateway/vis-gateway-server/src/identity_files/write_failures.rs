@@ -14,6 +14,7 @@ use vis_store_sqlite::SqliteStore;
 pub(super) enum Point {
     Write,
     Sync,
+    Exit,
 }
 
 thread_local! {
@@ -22,10 +23,13 @@ thread_local! {
 
 pub(super) fn check(point: Point) -> Result<(), StoreError> {
     if let Some((at, remaining)) = FAIL.get()
-        && point == at
+        && (point == at || (at == Point::Exit && point == Point::Sync))
     {
         FAIL.set(remaining.checked_sub(1).map(|n| (at, n)));
         if remaining == 0 {
+            if at == Point::Exit {
+                std::process::exit(74);
+            }
             return Err(StoreError::Unreadable);
         }
     }
@@ -90,6 +94,38 @@ fn activation_write_failures_preserve_authority() {
     }
 }
 
+#[test]
+fn death_after_each_intent_and_sealed_key() {
+    for index in 0..4 {
+        exercise(Point::Exit, index);
+    }
+}
+
+#[test]
+#[ignore = "child of death_after_each_intent_and_sealed_key"]
+fn worker() {
+    let root = std::env::current_dir().unwrap();
+    assert!(
+        root.file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("vis-write-")
+    );
+    assert_eq!(std::env::var_os("HOME").unwrap(), root);
+    let index: usize = std::env::var("VIS_TEST_PUBLICATION")
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(index < 4);
+    run(
+        Point::Exit,
+        index,
+        root.join("home"),
+        root.join("owner"),
+        true,
+    );
+}
+
 fn exercise(point: Point, index: usize) {
     let (_, root) = crate::host::runtime::scratch::create("vis-write-").unwrap();
     let [home, owner] = ["home", "owner"].map(|name| {
@@ -97,8 +133,7 @@ fn exercise(point: Point, index: usize) {
         fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
         path
     });
-    let db = home.join("vis.mdb");
-    let store = SqliteStore::open(&db).unwrap();
+    let store = SqliteStore::open(home.join("vis.mdb")).unwrap();
     store
         .project_create(&NewProject {
             name: "Private".into(),
@@ -106,6 +141,18 @@ fn exercise(point: Point, index: usize) {
         })
         .unwrap();
     drop(store);
+    run(point, index, home, owner, false);
+    fs::remove_dir_all(root).unwrap();
+}
+
+fn run(
+    point: Point,
+    index: usize,
+    home: std::path::PathBuf,
+    owner: std::path::PathBuf,
+    child: bool,
+) {
+    let db = home.join("vis.mdb");
     let history = || {
         let wal = db.join("store.db-wal");
         let log = if wal.try_exists().unwrap() {
@@ -116,6 +163,22 @@ fn exercise(point: Point, index: usize) {
         [fs::read(db.join("store.db")).unwrap(), log].map(|bytes| vis_codec::etag::sha256(&bytes))
     };
     let original = history();
+    if point == Point::Exit && !child {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "identity_files::write_failures::worker",
+                "--ignored",
+            ])
+            .env_clear()
+            .current_dir(home.parent().unwrap())
+            .env("HOME", home.parent().unwrap())
+            .env("VIS_TEST_PUBLICATION", index.to_string())
+            .stdin(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(74), "{}", ORDER[index]);
+    }
     let policy = Policy {
         ml_dsa65: Protection::Software,
         ed25519: Protection::Software,
@@ -139,16 +202,18 @@ fn exercise(point: Point, index: usize) {
         approved: &[],
     });
     let activate = |host: &mut Host<'_>| startup.activate(&home, KeyStore::External, host);
-    FAIL.set(Some((point, index)));
-    assert_eq!(
-        activate(&mut host),
-        Err(StoreError::Unreadable),
-        "{point:?} at {}",
-        ORDER[index]
-    );
-    assert_eq!(FAIL.get(), None);
+    if point != Point::Exit || child {
+        FAIL.set(Some((point, index)));
+        assert_eq!(
+            activate(&mut host),
+            Err(StoreError::Unreadable),
+            "{point:?} at {}",
+            ORDER[index]
+        );
+        assert_eq!(FAIL.get(), None);
+    }
     let saved = records(&home, &owner);
-    let published = index + usize::from(point == Point::Sync);
+    let published = index + usize::from(point != Point::Write);
     assert_eq!(saved.len(), published);
     for name in &ORDER[..published] {
         assert!(saved.contains_key(*name), "missing {name}");
@@ -182,5 +247,4 @@ fn exercise(point: Point, index: usize) {
         assert_eq!(records(&home, &owner), complete);
     }
     assert_eq!(history(), original);
-    fs::remove_dir_all(root).unwrap();
 }

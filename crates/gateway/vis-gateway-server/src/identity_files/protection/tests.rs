@@ -54,13 +54,15 @@ const OS: Policy = Policy {
 struct Fake {
     reads: Cell<usize>,
     locked: Cell<bool>,
+    #[cfg(feature = "identity-bootstrap")]
+    missing: Cell<bool>,
     revision: Cell<u8>,
     item: RefCell<Option<Zeroizing<Vec<u8>>>>,
 }
 impl Vault for Fake {
     #[cfg(feature = "identity-bootstrap")]
     fn namespace(&self) -> &'static str {
-        "test-vault"
+        if self.missing.get() { "" } else { "test-vault" }
     }
     fn find(&self, _: Slot) -> Result<Option<Item>, StoreError> {
         self.reads.set(self.reads.get() + 1);
@@ -208,14 +210,19 @@ fn activation_denial_precedes_platform_access() {
         },
     };
     use std::{fs, os::unix::fs::DirBuilderExt};
-    struct Consent(bool);
+    enum Consent {
+        Cancel,
+        Deny,
+        Allow,
+    }
     impl ActivationHost for Consent {
         fn authorize(&mut self, plan: &StoragePlan<'_>) -> Result<(), StoreError> {
             assert!(plan.notice().contains("keychain"));
-            if self.0 {
-                Ok(())
-            } else {
-                Err(StoreError::Conflict)
+            match self {
+                Self::Allow => Ok(()),
+                Self::Deny => Err(StoreError::Conflict),
+                // The host withdrew consent before returning approval.
+                Self::Cancel => Err(Locked),
             }
         }
         fn stage(&mut self, _: Installation) -> Result<[u8; 32], StoreError> {
@@ -234,7 +241,6 @@ fn activation_denial_precedes_platform_access() {
         fs::DirBuilder::new().mode(0o700).create(path).unwrap();
     }
     let vault = Fake::default();
-    vault.locked.set(true);
     let g = Secrets::bind(
         Slot {
             owner: Custodian::Gateway,
@@ -258,14 +264,30 @@ fn activation_denial_precedes_platform_access() {
             secrets: &h,
         }),
     };
-    let activate = |allow| host.activate(&home, KeyStore::Platform, &mut Consent(allow));
-    assert_eq!(activate(false), Err(StoreError::Conflict));
-    assert_eq!(vault.reads.get(), 0);
-    assert_eq!(activate(true), Err(Locked));
+    let activate = |mut answer| host.activate(&home, KeyStore::Platform, &mut answer);
+    let clean = || {
+        assert_eq!(fs::read_dir(&home).unwrap().count(), 1);
+        assert_eq!(fs::read_dir(&human).unwrap().count(), 0);
+        assert_eq!((vault.revision.get(), second.revision.get()), (0, 0));
+        crate::unconfigured(crate::IdentityMode::Auto, KeyStore::Auto).unwrap();
+    };
+    assert_eq!(activate(Consent::Cancel), Err(Locked));
+    clean();
+    assert_eq!(activate(Consent::Deny), Err(StoreError::Conflict));
+    clean();
+    // Missing provider binding, not a missing item in a working vault.
+    second.missing.set(true);
+    assert_eq!(activate(Consent::Allow), Err(Locked));
+    clean();
+    second.missing.set(false);
+    vault.locked.set(true);
+    assert_eq!((vault.reads.get(), second.reads.get()), (0, 0));
+    assert_eq!(activate(Consent::Allow), Err(Locked));
+    clean();
     assert_eq!(vault.reads.get(), 1);
     assert_eq!(fs::read_dir(&home).unwrap().count(), 1);
     vault.locked.set(false);
-    assert_eq!(activate(true), Err(StoreError::Unreadable));
+    assert_eq!(activate(Consent::Allow), Err(StoreError::Unreadable));
     assert!(home.join("activation.pending").exists());
     assert!(!home.join("installation.pins").exists());
     let before = (vault.reads.get(), second.reads.get());

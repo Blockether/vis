@@ -126,18 +126,10 @@ fn check_private_read(committed: &Activation, inventory: &Value, session: &Value
     use vis_gateway_core::membership::{Action, Actor, Role, allows};
     let gateway = json!(committed.installation.gateway.as_bytes()).to_string();
     let owner = json!(committed.installation.owner.unwrap().as_bytes()).to_string();
-    let project = inventory["projects"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|p| p["id"] == session["project"])
-        .unwrap();
-    assert!(
-        inventory["groups"]
-            .as_array()
-            .unwrap()
-            .contains(&json!([session["group"], project["id"]]))
-    );
+    let [project] = inventory["projects"].as_array().unwrap().as_slice() else {
+        panic!("expected exactly one project");
+    };
+    assert_eq!(project["id"], session["project"]);
     for resource in [project, session] {
         let subject = resource["owner"]["Installation"].to_string();
         let read = Action::ReadPrivate {
@@ -377,6 +369,35 @@ fn rehearse(prior: Option<&Path>) {
             stop(&mut test);
         }
     }
+    let private_data = || {
+        use vis_store::{ArchiveFilter, CouncilStore, NavigationStore};
+        let store = vis_store_sqlite::SqliteStore::open(home.join("vis.mdb")).unwrap();
+        let mut groups = store.group_list(None, ArchiveFilter::Include).unwrap();
+        groups.sort_by(|a, b| a.id.cmp(&b.id));
+        let pages = [&gid, &empty, &archived]
+            .map(|group| store.council_page(group, None, false, 0, 3).unwrap());
+        (groups, pages)
+    };
+    let original_data = private_data();
+    let mut ids = [&gid, &empty, &archived];
+    ids.sort();
+    assert_eq!(
+        original_data.0.iter().map(|g| &g.id).collect::<Vec<_>>(),
+        ids
+    );
+    let [
+        vis_store::CouncilPage::Entries(rows),
+        vis_store::CouncilPage::Entries(blank),
+        vis_store::CouncilPage::Entries(old),
+    ] = &original_data.1
+    else {
+        panic!("expected Council entries")
+    };
+    assert_eq!(
+        rows.iter().map(|row| row.entry_id).collect::<Vec<_>>(),
+        [thread, reply_id]
+    );
+    assert!(blank.is_empty() && old.is_empty());
     let pending = home.join("activation.pending");
     let keys = [home.join("identity.sealed"), owner.join("identity.sealed")];
     let pins = home.join("installation.pins");
@@ -491,12 +512,11 @@ fn rehearse(prior: Option<&Path>) {
     assert_eq!(data, verified);
     let graph: Value = serde_json::from_slice(&data).unwrap();
     let inventory = graph.as_array().unwrap().last().unwrap();
-    let session = inventory["sessions"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["id"] == sid)
-        .unwrap();
+    assert_eq!(inventory["groups"], json!(ids.map(|id| [id, &pid])));
+    let [session] = inventory["sessions"].as_array().unwrap().as_slice() else {
+        panic!("expected exactly one session");
+    };
+    assert_eq!(session["id"], sid);
     assert_eq!(session["group"], gid);
     assert_eq!(session["project"], pid);
     let owner_id = committed.installation.owner.unwrap();
@@ -519,6 +539,7 @@ fn rehearse(prior: Option<&Path>) {
     assert_eq!(authority(), before);
     assert!(!token_path.exists());
     assert_eq!(trial(&mut host, false), Ok(committed));
+    assert_eq!(private_data(), original_data);
     let mut wrong = committed;
     wrong.installation.owner = Some(committed.installation.gateway);
     assert!(host.migration.verify(&wrong).is_err());
