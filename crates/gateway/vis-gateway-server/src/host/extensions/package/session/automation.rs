@@ -21,6 +21,48 @@ pub(in crate::host) struct AutomationCall {
     pub watch: Watch,
 }
 
+async fn resolve_owner(
+    home: &Path,
+    root: Option<&Path>,
+    resources: &Path,
+    exact: ConfigSources,
+    runtime: &Arc<Package>,
+    owner: &Owner,
+) -> Option<(Arc<Package>, PathBuf, Snapshot)> {
+    let (mut reviewed, user) = scan_reviewed(
+        home.to_owned(),
+        root.map(Path::to_owned),
+        exact,
+        vec![runtime.clone()],
+        false,
+    )
+    .await
+    .ok()?;
+    let Reviewed { runtime, packages } = reviewed.pop()?;
+    let packages = packages.ok()?;
+    // Installed packages shadow loose files, even when the key is absent.
+    let owns = |row: &Snapshot| row.name() == owner.extension;
+    let (runtime, snapshot) = if let Some(installed) = packages.snapshots.into_iter().find(owns) {
+        (runtime, installed)
+    } else {
+        if !packages.failed.is_empty() || !can_extend(&runtime) {
+            return None;
+        }
+        let runtime = interpreter::bind_scope(runtime, home).await.ok()?;
+        let (rows, failed) = loose::pick(home, &user, root, exact, &runtime, resources)
+            .await
+            .ok()?;
+        if !failed.is_empty() {
+            return None;
+        }
+        (runtime, rows.into_iter().find(owns)?)
+    };
+    items(&snapshot.declaration["automations"])
+        .any(|row| row["key"] == owner.key)
+        .then_some(())?;
+    Some((runtime, user, snapshot))
+}
+
 pub(in crate::host) fn run_automation<'a>(
     home: PathBuf,
     resources: &'a Path,
@@ -39,7 +81,7 @@ pub(in crate::host) fn run_automation<'a>(
             watch,
         } = call;
         let target = format!("automations/{}", owner.key);
-        let root_dir = owner.root;
+        let root_dir = &owner.root;
         let exact = ConfigSources {
             global: root_dir.is_empty(),
             project: !root_dir.is_empty(),
@@ -50,26 +92,15 @@ pub(in crate::host) fn run_automation<'a>(
         );
         let missing = || problem.clone();
         if !(exact.global && sources.global || exact.project && sources.project)
-            || exact.project && root.as_deref() != Some(Path::new(&root_dir))
+            || exact.project && root.as_deref() != Some(Path::new(root_dir))
         {
             return Err(missing());
         }
         let worker_settings =
             hello_settings(&home, root.as_deref(), exact, &runtime.descriptor().id).await;
-        let find = async || {
-            let runtimes = vec![runtime.clone()];
-            let (mut reviewed, user) =
-                scan_reviewed(home.clone(), root.clone(), exact, runtimes, false)
-                    .await
-                    .ok()?;
-            let Reviewed { runtime, packages } = reviewed.pop()?;
-            let snapshot = packages.ok()?.snapshots.into_iter().find(|row| {
-                row.declaration["name"] == owner.extension
-                    && items(&row.declaration["automations"]).any(|row| row["key"] == owner.key)
-            })?;
-            Some((runtime, user, snapshot))
-        };
+        let find = || resolve_owner(&home, root.as_deref(), resources, exact, &runtime, &owner);
         let (bound, user, snapshot) = find().await.ok_or_else(missing)?;
+        let source = snapshot.loose_review.clone();
         let asked = Arc::new(AtomicBool::new(false));
         let specs = services::settings::declarations(&snapshot.declaration, snapshot.project);
         let (worker, _, _) = start(
@@ -88,7 +119,10 @@ pub(in crate::host) fn run_automation<'a>(
             },
         )
         .await
-        .map_err(|_| missing())?;
+        .map_err(|_| format!(
+            "The extension \"{}\" could not start for automation \"{}\". Check its runtime and requested paths.",
+            owner.extension, owner.key,
+        ))?;
         let scope = Rc::new(Extensions {
             session: Some(host.session.clone()),
             workers: vec![Rc::new(worker)],
@@ -96,8 +130,37 @@ pub(in crate::host) fn run_automation<'a>(
         });
         let _hold = scope.hold();
         watch(&scope);
-        // A reload during the start did not see this worker. Read the approval again.
-        find().await.ok_or_else(missing)?;
+        // The worker was not visible to reload during start. Check its owner again.
+        let (bound, user, checked) = find().await.ok_or_else(missing)?;
+        if checked.loose_review != source {
+            return Err(missing());
+        }
+        if let Some((state, identity)) = source {
+            // Loose discovery can await other workers. Check package precedence
+            // and the frozen file together after discovery, before dispatch.
+            let current = crate::host::spawn_blocking(move || {
+                let installed = pick(
+                    &state,
+                    &user,
+                    root.as_deref(),
+                    exact,
+                    Some(&bound),
+                    (false, true),
+                );
+                installed.is_ok_and(|review| {
+                    review.failed.is_empty()
+                        && !review
+                            .snapshots
+                            .iter()
+                            .any(|row| row.name() == identity.extension)
+                        && identity.source_current()
+                })
+            })
+            .await;
+            if !matches!(current, Ok(true)) {
+                return Err(missing());
+            }
+        }
         let reply = scope
             .workers
             .first()

@@ -320,6 +320,88 @@ async fn a_session_reload_refreshes_the_automations() {
     .await;
 }
 
+#[tokio::test]
+#[ignore = "Needs the pinned runtime package and OS jail resources"]
+async fn a_loose_project_automation_runs_only_in_its_scope() {
+    use crate::host::extensions::{AutomationCall, InstalledContext, run_automation};
+    use vis_gateway_core::automation::Owner;
+    use vis_guest::CallId;
+
+    run(Box::pin(async {
+        let rig = Rig::new().await;
+        fs::remove_file(rig.root.join(".vis/extensions/guard.py")).unwrap();
+        let file = rig.root.join(".vis/extensions/clock.py");
+        fs::write(
+            &file,
+            r#"from blockether import vis
+ext = vis.Extension("clock", description="Run on time.", permissions={
+    "files": [{"path": "${root}/target", "mode": "read", "reason": "Measure build output."}]
+})
+@ext.automation(key="tick", triggers=[{"kind":"every", "seconds":1800}], session="temporary")
+def tick(event):
+    """Do one tick."""
+    return "ticked"
+"#,
+        )
+        .unwrap();
+        let report = rig.reload_session().await;
+        assert!(
+            rig.host
+                .automation_runtimes
+                .borrow()
+                .get(rig.root.to_str().unwrap())
+                .is_some_and(|rows| rows.contains_key(&("clock".into(), "tick".into()))),
+            "{:?}",
+            report.scopes
+        );
+        let host = InstalledContext {
+            store: rig.host.store.clone(),
+            session: rig.facts.session.id.clone(),
+            attachments: Default::default(),
+            gateway: rig.host.gateway.borrow().clone(),
+        };
+        let invoke = |project, change| {
+            let path = file.clone();
+            run_automation(
+                rig.host.home.clone(),
+                rig.host.resources.as_deref().unwrap(),
+                rig.host.package(&rig.facts.session.runtime_id).unwrap(),
+                &host,
+                AutomationCall {
+                    owner: Owner {
+                        extension: "clock".into(),
+                        key: "tick".into(),
+                        root: rig.root.to_string_lossy().into_owned(),
+                    },
+                    root: Some(rig.root.clone()),
+                    sources: ConfigSources {
+                        global: false,
+                        project,
+                    },
+                    id: CallId(NativeRandom.uuid().unwrap()),
+                    payload: Default::default(),
+                    timeout_ms: 10000,
+                    watch: Box::new(move |_| {
+                        if change {
+                            let source = fs::read_to_string(&path).unwrap();
+                            fs::write(&path, source.replace("ticked", "changed")).unwrap();
+                        }
+                    }),
+                },
+            )
+        };
+        assert!(invoke(false, false).await.is_err());
+        let error = invoke(true, false).await.unwrap_err();
+        assert!(error.contains("could not start"), "{error}");
+        fs::create_dir(rig.root.join("target")).unwrap();
+        assert_eq!(invoke(true, false).await.unwrap(), json!("ticked"));
+        assert!(invoke(true, true).await.is_err());
+        fs::remove_file(&file).unwrap();
+        assert!(invoke(true, false).await.is_err());
+    }))
+    .await;
+}
+
 /// The worker checks no trigger itself: its interpreter has no `jsonschema`.
 #[tokio::test]
 #[ignore = "Needs the pinned runtime package and OS jail resources"]
