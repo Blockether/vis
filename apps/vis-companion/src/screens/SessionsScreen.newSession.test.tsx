@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { GatewayClient, GatewayError } from '../lib/gateway';
+import type { GatewayOverview } from '../lib/types';
 import { listSession, renderSessionsScreen } from './sessions-screen-harness';
 
 let restore = () => {};
@@ -280,6 +281,46 @@ describe('where "New session" lives', () => {
     } finally {
       attempt.mockRestore();
     }
+  });
+
+  it('recovers a saved external project on relaunch without replaying the write', async () => {
+    const root = '/Volumes/Work disk/Notes';
+    const machines = alpha();
+    const first = renderSessionsScreen({ machines });
+    restore = first.restore;
+    await screen.findByText('First');
+    first.unmount();
+
+    // The gateway committed the folder, but the list closed before it could refresh.
+    const [conn] = first.conns;
+    const client = new GatewayClient(conn);
+    const saved = await client.ensureProject(root);
+    expect(client.cachedProjectsOverview()?.projects.map((p) => p.root)).toEqual(['/Users/dev/project']);
+    const response = await fetch(new URL('/v1/projects/overview', conn.url));
+    const { projects }: GatewayOverview = await response.json();
+    expect(projects).toContainEqual(expect.objectContaining({ root, project_id: saved.id }));
+    first.restore();
+
+    const opened: string[] = [];
+    const again = renderSessionsScreen({
+      at: first.conns,
+      machines: [{ ...machines[0], projects, holdsList: true }],
+      onOpen: (_conn, sid) => opened.push(sid),
+    });
+    restore = again.restore;
+    expect(screen.queryByLabelText('Notes sessions')).toBeNull();
+    again.releasePages();
+    const notes = await screen.findByLabelText('Notes sessions');
+    expect(screen.getByRole('button', { name: 'New project on alpha' })).toBeVisible();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(again.requests.filter(({ method }) => method !== 'GET')).toEqual([]);
+    expect(opened).toEqual([]);
+    await userEvent.click(within(screen.getByLabelText('project sessions')).getByText('First'));
+    expect(opened).toEqual(['a1']);
+    await userEvent.click(within(notes).getByRole('button', { name: 'New session in Notes' }));
+    expect(again.requests.filter(({ method }) => method !== 'GET')).toMatchObject([
+      { method: 'POST', path: '/v1/sessions?include=model', body: { root } },
+    ]);
   });
 
   // Regression, user report: `Use project` said it added a project but created and opened
