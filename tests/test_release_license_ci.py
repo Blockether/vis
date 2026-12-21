@@ -75,10 +75,18 @@ class LicenseCI(unittest.TestCase):
                 ).strip()
 
             git("init", "-q")
-            for name in ("Cargo.lock", "tools/check", "native/bundle", "generator.rs"):
+            solver = "tools/solver.lock"
+            for name, content in (
+                ("Cargo.lock", "new"),
+                ("tools/check", "new"),
+                ("native/bundle", "new"),
+                ("generator.rs", "new"),
+                (solver, "fixture-solver 1.0 sha256:" + "a" * 64),
+                (solver, "fixture-solver 1.0 sha256:" + "b" * 64),
+            ):
                 path = Path(folder, name)
                 path.parent.mkdir(exist_ok=True)
-                path.write_text("new")
+                path.write_text(content)
                 git("add", name)
                 git(
                     "-c",
@@ -99,7 +107,7 @@ class LicenseCI(unittest.TestCase):
                 path.write_text("dirty")
                 with self.assertRaises(ValueError):
                     self.api["context"](folder, sha, "123", "1")
-                path.write_text("new")
+                path.write_text(content)
                 self.context = current
                 for job, checks in self.api["CHECKS"].items():
                     record = self.api["receipt"](
