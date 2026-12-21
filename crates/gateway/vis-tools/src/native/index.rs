@@ -468,7 +468,7 @@ fn frecency() -> &'static SharedFrecency {
 // sessions and cap both the backlog and the time we wait for more opens.
 const ACCESS_QUEUE: usize = 1024;
 const ACCESS_BATCH: usize = 256;
-const ACCESS_WINDOW: Duration = Duration::from_millis(100);
+const ACCESS_WINDOW: Duration = Duration::from_millis(500);
 
 enum Access {
     Open(PathBuf),
