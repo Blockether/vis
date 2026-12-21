@@ -1262,72 +1262,68 @@ function turnRouting(turn: TranscriptTurn) {
   };
 }
 
-function footerSummary(meta: string) {
-  const prefix = meta.match(/^[^/\s]+\/(?=\S)/)?.[0];
-  if (!prefix) return meta;
-  return (
-    <>
-      <span className="hidden sm:inline">{prefix}</span>
-      {meta.slice(prefix.length)}
-    </>
-  );
-}
+const usageBrands = new Map([
+  ['openai', 'OpenAI'], ['openai-codex', 'OpenAI'],
+  ['anthropic', 'Anthropic'], ['anthropic-coding-plan', 'Anthropic'],
+  ['google', 'Google'], ['openrouter', 'OpenRouter'], ['deepseek', 'DeepSeek'],
+]);
 
-/** The phone line (model without provider, cost, duration) and the stats it leaves out. */
-function splitFooterSummary(meta: string): { line: string; rest: string[] } {
-  // The gateway joins with two spaces around the dot, this side with one.
-  const parts = meta.split(/\s+·\s+/).map((part) => part.trim());
-  const model = parts[0].replace(/^[^/\s]+\//, '');
-  const stats = parts.slice(1);
-  const cost = stats.find((part) => /^~?\$/.test(part));
-  const last = stats.at(-1);
-  const duration = last && /^(<1ms|\d+(\.\d+)?(ms|s)|\d+m \d+s)$/.test(last) ? last : undefined;
+function splitFooterSummary(meta: string) {
+  const [route, ...stats] = meta.split(/\s+·\s+/).map(part => part.trim());
+  const provider = route.split('/')[0];
+  const brand = usageBrands.get(provider) ?? provider;
+  const tokens = stats.find(part => part.includes('→'))?.split(' ↺')[0];
+  const cost = stats.find(part => /^~?\$/.test(part));
+  const duration = stats.find(part => /^(<1ms|\d+(\.\d+)?(ms|s)|\d+m \d+s)$/.test(part));
   return {
-    line: [model, cost, duration].filter(Boolean).join(META_SEPARATOR),
-    rest: stats.filter((part) => part !== cost && part !== duration),
+    full: [route, ...stats].join(', '),
+    tablet: [brand, tokens, cost, duration].filter(Boolean).join(', '),
+    phone: [brand, cost, duration].filter(Boolean).join(', '),
   };
 }
 
-/** The first guess at the phone details width, before the panel measures its line. */
 const MIN_DETAILS_WIDTH = 160;
 
-/** On a phone, model, cost and time stay on the line; the icon opens only the stats it leaves out. */
-function PhoneFooterStats({ meta }: { meta: string }) {
+function FooterStats({ meta }: { meta: string }) {
   const [at, setAt] = useState<MenuPosition | null>(null);
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
   const panel = useRef<HTMLDivElement>(null);
-  const { line, rest } = splitFooterSummary(meta);
+  const { full, phone, tablet } = splitFooterSummary(meta);
   // The panel is as wide as its one line, so it right-aligns to the icon from its measured width.
   useLayoutEffect(() => {
     const width = panel.current?.offsetWidth;
     if (anchor && width) setAt(menuPosition(anchor, width));
   }, [anchor]);
   return (
-    <div className="flex min-w-0 items-center justify-end gap-(--layout-xs) sm:hidden">
-      <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{line}</span>
-      {rest.length > 0 && <Button
-        variant="ghost"
-        size="icon"
-        className={messageAction}
-        aria-label="Usage details"
-        aria-haspopup="dialog"
-        aria-expanded={!!at}
-        onClick={(event) => {
-          const box = event.currentTarget.getBoundingClientRect();
-          setAnchor(box);
-          setAt(menuPosition(box, MIN_DETAILS_WIDTH));
-        }}
-      >
-        <MoreIcon />
-      </Button>}
-      {at && rest.length > 0 && (
-        <Popover open onOpenChange={(open) => { if (!open) { setAt(null); setAnchor(null); } }}>
-          <PopoverContent ref={panel} size="menu" label="Usage details" at={at} className="w-max max-w-[calc(100vw-1.5rem)] px-(--layout-md) py-(--layout-sm) face-app type-trace-caption rhythm-note text-footer-muted">
-            <div className="overflow-hidden text-ellipsis whitespace-nowrap">{rest.join(META_SEPARATOR)}</div>
-          </PopoverContent>
-        </Popover>
-      )}
-    </div>
+    <>
+      <div className="overflow-hidden text-ellipsis whitespace-nowrap max-lg:hidden" title={full}>{full}</div>
+      <div className="flex min-w-0 items-center justify-end gap-(--layout-xs) lg:hidden" title={full}>
+        <span className="min-w-0 truncate sm:hidden">{phone}</span>
+        <span className="hidden min-w-0 truncate sm:block">{tablet}</span>
+        {full !== phone && <Button
+          variant="ghost"
+          size="icon"
+          className={messageAction}
+          aria-label="Usage details"
+          aria-haspopup="dialog"
+          aria-expanded={!!at}
+          onClick={(event) => {
+            const box = event.currentTarget.getBoundingClientRect();
+            setAnchor(box);
+            setAt(menuPosition(box, MIN_DETAILS_WIDTH));
+          }}
+        >
+          <MoreIcon />
+        </Button>}
+        {at && full !== phone && (
+          <Popover open onOpenChange={(open) => { if (!open) { setAt(null); setAnchor(null); } }}>
+            <PopoverContent ref={panel} size="menu" label="Usage details" at={at} className="w-max max-w-[calc(100vw-1.5rem)] px-(--layout-md) py-(--layout-sm) face-app type-trace-caption rhythm-note text-footer-muted">
+              <div className="wrap-anywhere">{full}</div>
+            </PopoverContent>
+          </Popover>
+        )}
+      </div>
+    </>
   );
 }
 
@@ -5787,10 +5783,7 @@ function AssistantFooter({ metadata, copyText, onFork, isForking = false }:
       {!inFlight && <MessageActions text={copyText} onFork={onFork} isForking={isForking} />}
       {meta && (
         <footer className="ml-auto min-w-0 text-right face-app type-turn-meta text-footer-muted">
-          <div className="overflow-hidden text-ellipsis whitespace-nowrap max-sm:hidden" title={meta}>
-            {footerSummary(meta)}
-          </div>
-          <PhoneFooterStats meta={meta} />
+          <FooterStats meta={meta} />
           {fallbackNote && (
             <div
               className="overflow-hidden text-ellipsis whitespace-nowrap slant-aside text-footer-muted"

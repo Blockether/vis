@@ -4,7 +4,7 @@ import type { IterationAttachment, TranscriptForm } from './types';
 
 const testNames = new Intl.ListFormat('en');
 
-// Only a standalone heading can leave the folded summary. Keep the last
+// With activity, only a standalone heading can replace its label. Keep the last
 // complete heading while the next paragraph streams in.
 function summaryHeading(text: string): string {
   let heading = '';
@@ -95,6 +95,10 @@ export function digestCaption(
   attachments: IterationAttachment[],
   counts?: { running: number; failed: number; cancelled: number },
 ): { icon: 'image' | 'edit' | ReturnType<typeof operationIcon>; title: string } {
+  if (thinking && !forms.length && !rows.length && !attachments.length) {
+    const first = thinking.trimStart().split(/\r?\n/, 1)[0].trim();
+    return { icon: 'terminal', title: summaryHeading(first) || first || 'Thinking' };
+  }
   const source = blockSource(forms.at(-1));
   const step = forms.reduce((title, form) => form.step_title?.trim() || title, '') || blockTitle(source);
   const title = step || summaryHeading(thinking);

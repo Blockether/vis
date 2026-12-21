@@ -2086,6 +2086,15 @@ describe('steps between progress notes', () => {
     expect(painted.container.textContent).not.toContain('wait_for_seal()');
   });
 
+  it('uses the first nonblank summary line and leaves the rest folded', () => {
+    const thinking = '\n  **Checking routes**\r\n\n## Later heading\nDetails here.';
+    const view = render(<IterationTrace whole iterations={[{ id: 'solo', thinking, forms: [] }]} />);
+    const button = view.getByRole('button', { name: 'Expand steps: Checking routes' });
+    expect(view.queryByText('Later heading')).toBeNull();
+    fireEvent.click(button);
+    expect(view.container).toHaveTextContent('Details here.');
+  });
+
   // Regression, user report: thinking without code painted loose, then jumped into the digest
   // once code came. The digest keeps the thought folded when code arrives.
   it.each([false, true])('keeps thinking without code inside a closed digest (live: %s)', (live) => {
@@ -2094,9 +2103,8 @@ describe('steps between progress notes', () => {
       <IterationTrace whole live={live} iterations={[{ id: 'think', thinking: thought, forms: [] }]} />,
     );
     expect(painted.container.querySelectorAll('[data-step-digest]')).toHaveLength(1);
-    expect(painted.getByRole('button', { name: 'Expand steps: Thinking' })).toBeInTheDocument();
-    expect(painted.queryByText('THINKING')).toBeNull();
-    expect(painted.container.textContent).not.toContain(thought);
+    expect(painted.getByRole('button', { name: 'Expand steps: Plan the queue change.' })).toBeInTheDocument();
+    expect(painted.getByText(thought)).toBeVisible();
     painted.rerender(
       <IterationTrace
         whole
@@ -2147,7 +2155,7 @@ describe('steps between progress notes', () => {
       <IterationTrace whole iterations={[{ ...failed, thinking: 'Plan the call.' }]} />,
     );
     // Thinking alone still gets its digest; the row never says `reasoning`.
-    expect(painted.getAllByRole('button', { name: 'Expand steps: Thinking' })).toHaveLength(1);
+    expect(painted.getAllByRole('button', { name: 'Expand steps: Plan the call.' })).toHaveLength(1);
     expect(painted.container.textContent).not.toContain('reasoning');
   });
 

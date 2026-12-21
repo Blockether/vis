@@ -19,33 +19,22 @@ const goalTurn: TranscriptTurn = {
 };
 
 describe('goal usage footer', () => {
-  it.each([undefined, 'openai/gpt-test · 42.6 tok/s'])(
-    'hides only the provider prefix on phones (summary: %s)',
-    (meta_summary) => {
+  it.each([['openai-codex', 'OpenAI'], ['anthropic-coding-plan', 'Anthropic']])(
+    'keeps the full %s route in details and uses the brand on smaller screens',
+    (provider, brand) => {
+      const meta_summary = provider + '/model · 100→20 (cached 70) · 42.6 tok/s · ~$0.0123 · 1.2s';
       const view = render(<AssistantMessage turn={{ ...goalTurn, meta_summary }} />);
-      const prefix = view.container.querySelector('footer span');
-      expect(prefix).toHaveClass('hidden', 'sm:inline');
-      expect(prefix?.textContent).toBe('openai/');
-      expect(prefix?.nextSibling?.textContent).toMatch(/^gpt-test · /);
+      const full = provider + '/model, 100→20 ↺ 70, 42.6 tok/s, ~$0.0123, 1.2s';
+      expect(view.container.querySelector('footer > div')).toHaveClass('max-lg:hidden');
+      expect(view.container.querySelector('footer > div')).toHaveTextContent(full);
+      expect(view.getByText(brand + ', ~$0.0123, 1.2s')).toHaveClass('sm:hidden');
+      expect(view.getByText(brand + ', 100→20, ~$0.0123, 1.2s')).toHaveClass('hidden', 'sm:block');
+      const button = view.getByRole('button', { name: 'Usage details' });
+      expect(button.parentElement).toHaveClass('lg:hidden');
+      fireEvent.click(button);
+      expect(view.getByRole('dialog')).toHaveTextContent(full);
     },
   );
-
-  // User request 2026-12-18: on a phone the line shows model and time; an icon opens every stat.
-  it('shows only model and time on a phone and opens every stat from the icon', () => {
-    const view = render(<AssistantMessage turn={goalTurn} />);
-    const desktop = view.container.querySelector('footer > div');
-    expect(desktop).toHaveClass('max-sm:hidden');
-    const button = view.getByRole('button', { name: 'Usage details' });
-    const phone = button.parentElement!;
-    expect(phone).toHaveClass('sm:hidden');
-    expect(phone).toHaveTextContent(/^gpt-test · ~\$0\.0123 · 1\.2s$/);
-    fireEvent.click(button);
-    const dialog = view.getByRole('dialog');
-    // User request 2026-12-18: the details read at footer size, with room around their text.
-    expect(dialog).toHaveClass('type-trace-caption', 'rhythm-note', 'px-(--layout-md)', 'py-(--layout-sm)');
-    // User request 2026-12-18: the details add only what the line leaves out.
-    expect(dialog).toHaveTextContent(/^100→20 ↺ 70$/);
-  });
 
   afterEach(() => vi.restoreAllMocks());
 
@@ -64,18 +53,18 @@ describe('goal usage footer', () => {
     expect(dialog.style.getPropertyValue('--menu-left')).toBe('156px');
   });
 
-  it('lists only the stats the phone line leaves out', () => {
+  it('includes the full route in compact details', () => {
     const meta_summary = 'anthropic/claude-opus-5-5  ·  414.3k→5.2k (cached 404k)  ·  89.3 tok/s  ·  ~$0.7816  ·  3m 46s';
     const view = render(<AssistantMessage turn={{ ...goalTurn, meta_summary }} />);
     fireEvent.click(view.getByRole('button', { name: 'Usage details' }));
     // User request 2026-12-18: the details read as one line, not a list.
     const rows = [...view.getByRole('dialog').children].map((row) => row.textContent);
-    expect(rows).toEqual(['414.3k→5.2k ↺ 404k · 89.3 tok/s']);
-    expect(view.getByRole('dialog').firstElementChild).toHaveClass('whitespace-nowrap');
+    expect(rows).toEqual(['anthropic/claude-opus-5-5, 414.3k→5.2k ↺ 404k, 89.3 tok/s, ~$0.7816, 3m 46s']);
+    expect(view.getByRole('dialog').firstElementChild).toHaveClass('wrap-anywhere');
   });
 
   it('drops the details icon when the phone line already shows every stat', () => {
-    const view = render(<AssistantMessage turn={{ ...goalTurn, meta_summary: 'openai/gpt-test  ·  ~$0.01  ·  2s' }} />);
+    const view = render(<AssistantMessage turn={{ ...goalTurn, meta_summary: 'Local  ·  ~$0.01  ·  2s' }} />);
     expect(view.queryByRole('button', { name: 'Usage details' })).toBeNull();
   });
 
@@ -85,7 +74,7 @@ describe('goal usage footer', () => {
     const meta_summary = 'anthropic/claude-opus-5-5  ·  414.3k→5.2k (cached 404k)  ·  89.3 tok/s  ·  ~$0.7816  ·  3m 46s';
     const view = render(<AssistantMessage turn={{ ...goalTurn, meta_summary }} />);
     const phone = view.getByRole('button', { name: 'Usage details' }).parentElement!;
-    expect(phone).toHaveTextContent(/^claude-opus-5-5 · ~\$0\.7816 · 3m 46s$/);
+    expect(phone.firstElementChild).toHaveTextContent('Anthropic, ~$0.7816, 3m 46s');
   });
 
   // Regression: on phones the stats wrapped onto a second line.
@@ -117,7 +106,7 @@ describe('goal usage footer', () => {
 
   it('shows the measured generation rate before cost on a completed reply', () => {
     const view = render(<AssistantMessage turn={{ ...goalTurn, request: 'Hello', tokens_per_second: 42.56 }} />);
-    expect(view.container.querySelector('footer')).toHaveTextContent('100→20 ↺ 70 · 42.6 tok/s · ~$0.0123');
+    expect(view.container.querySelector('footer')).toHaveTextContent('100→20 ↺ 70, 42.6 tok/s, ~$0.0123');
   });
 
   it.each([undefined, 0, -1, Infinity])('omits unavailable generation rate %s', (tokens_per_second) => {
@@ -153,7 +142,7 @@ describe('goal usage footer', () => {
     );
     expect(view.container.querySelector('footer')).toHaveClass('type-turn-meta');
     expect(view.container.querySelector('footer')).toHaveTextContent(
-      'openai/gpt-actual · 100→20 ↺ 70 · 42.6 tok/s · ~$0.0123 · 1.2s',
+      'openai/gpt-actual, 100→20 ↺ 70, 42.6 tok/s, ~$0.0123, 1.2s',
     );
   });
 

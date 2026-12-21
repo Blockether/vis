@@ -67,7 +67,7 @@ describe('a queued message delivered into the turn', () => {
     expect(band?.querySelectorAll(':scope > div')).toHaveLength(2);
     expect(band?.textContent).toContain('Also check the lint config.');
     // The reasoning sits in the digest of the step, below the message.
-    expect(container.textContent).not.toContain('Checking the lint config too.');
+    expect(container.textContent?.split('Checking the lint config too.')).toHaveLength(2);
     const digests = container.querySelectorAll('[data-step-digest]');
     fireEvent.click(digests[digests.length - 1]);
     const text = container.textContent ?? '';
