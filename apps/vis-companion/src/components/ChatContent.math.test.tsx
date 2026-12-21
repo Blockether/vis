@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { render } from '@testing-library/react';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { Markdown } from './ChatContent';
 
 it('renders inline and display math alongside lists and tables', () => {
@@ -34,4 +34,30 @@ it('displays one-line double dollars and keeps TeX links untrusted', () => {
 $\href{https://example.org}{link}$`}</Markdown>);
   expect(container.querySelector('.katex-display .katex')).toBeTruthy();
   expect(container.querySelector('a')).toBeNull();
+});
+
+it('skips display math only after measuring it and releases the observer', () => {
+  const stop = vi.fn();
+  type Report = (entries: { contentRect: { height: number } }[]) => void;
+  const reports = new Map<Element, Report>();
+  vi.stubGlobal('ResizeObserver', class {
+    callback: Report;
+    constructor(callback: Report) { this.callback = callback; }
+    observe(target: Element) { reports.set(target, this.callback); }
+    unobserve = stop;
+  });
+  try {
+    const { container, unmount } = render(<Markdown>{'$$ x^2 $$'}</Markdown>);
+    const block = container.querySelector<HTMLElement>('.katex-display')!;
+    const size = (height: number) => reports.get(block)?.([{ contentRect: { height } }]);
+    size(0);
+    expect(block.style.contentVisibility).toBe('');
+    size(46.5);
+    expect(block.style.containIntrinsicHeight).toBe('auto 46.5px');
+    expect(block.style.contentVisibility).toBe('auto');
+    unmount();
+    expect(stop).toHaveBeenCalledWith(block);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

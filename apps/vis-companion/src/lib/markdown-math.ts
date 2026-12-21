@@ -21,3 +21,21 @@ export function remarkMathDelimiters() {
     });
   };
 }
+
+// A single answer can cover many screens. Skip offscreen equations only once
+// their actual content height is known. KaTeX display lines scroll, never wrap.
+export function measureEquation(block: HTMLElement | null) {
+  if (!block || typeof ResizeObserver === 'undefined') return;
+  const observer = new ResizeObserver(([entry]) => {
+    const height = entry?.contentRect.height;
+    if (!height) return;
+    block.style.containIntrinsicHeight = `auto ${height}px`;
+    block.style.contentVisibility = 'auto';
+  });
+  observer.observe(block);
+  return () => {
+    observer.unobserve(block);
+    block.style.contentVisibility = '';
+    block.style.containIntrinsicHeight = '';
+  };
+}

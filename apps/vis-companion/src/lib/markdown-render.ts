@@ -6,7 +6,7 @@ import { Fragment, jsx, jsxs } from 'react/jsx-runtime';
 import { defaultUrlTransform, type Components, type Options } from 'react-markdown';
 import rehypeKatex from 'rehype-katex';
 import remarkMath from 'remark-math';
-import { remarkMathDelimiters } from './markdown-math';
+import { measureEquation, remarkMathDelimiters } from './markdown-math';
 import remarkParse from 'remark-parse';
 import remarkRehype from 'remark-rehype';
 import { unified } from 'unified';
@@ -87,6 +87,11 @@ function finish(tree: Root, settings: MarkdownSettings): void {
       return index;
     }
     if (node.type !== 'element') return undefined;
+    const classes = node.properties.className;
+    if (node.tagName === 'span' && Array.isArray(classes) && classes.includes('katex-display')) {
+      // The JSX runtime forwards this ref. A new tree resets the old measurement.
+      Object.assign(node.properties, { ref: (block: HTMLElement | null) => measureEquation(block) });
+    }
     for (const key in urlAttributes) {
       if (Object.hasOwn(urlAttributes, key) && Object.hasOwn(node.properties, key)) {
         const test = urlAttributes[key];

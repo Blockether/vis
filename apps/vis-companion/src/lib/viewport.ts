@@ -362,6 +362,7 @@ type AnchorElement = {
   // `data-anchor="skip"` marks chrome that sits above the content it mutates —
   // the "load earlier" row — whose position says nothing about the reader.
   dataset?: { anchor?: string };
+  classList?: DOMTokenList;
   nextElementSibling?: Element | null;
   querySelectorAll?(selectors: string): ArrayLike<Element>;
 };
@@ -502,6 +503,29 @@ function nextInFlow(node: AnchorElement): AnchorElement | null {
   return next ?? null;
 }
 
+// A long answer can have thousands of math nodes. Keep only the marks, never
+// their coordinates. The reader moves past them on every frame.
+const markLists = new WeakMap<Element, { observer: MutationObserver; marks?: NodeListOf<Element> }>();
+
+function skipMarks(container: AnchorElement): ArrayLike<Element> {
+  const selector = '[data-anchor="skip"]';
+  if (typeof MutationObserver === 'undefined' || typeof Element === 'undefined' || !(container instanceof Element)) {
+    return container.querySelectorAll?.(selector) ?? [];
+  }
+  let entry = markLists.get(container);
+  if (!entry) {
+    const observer = new MutationObserver(() => {
+      if (entry) entry.marks = undefined;
+    });
+    observer.observe(container, { subtree: true, childList: true, attributeFilter: ['data-anchor'] });
+    entry = { observer };
+    markLists.set(container, entry);
+  }
+  // A layout effect can read the fold before the observer callback runs.
+  if (entry.observer.takeRecords().length) entry.marks = undefined;
+  return entry.marks ??= container.querySelectorAll(selector);
+}
+
 /**
  * The line that the anchor holds: the fold, or the bottom of a `skip` mark in the upper
  * half of the view. Content lands under such a mark. Held at the fold, it pushed down the
@@ -513,7 +537,7 @@ function nextInFlow(node: AnchorElement): AnchorElement | null {
 function anchorLine(view: AnchorRect, container: AnchorElement): number {
   let line = view.top;
   const middle = (view.top + view.bottom) / 2;
-  const marks = container.querySelectorAll?.('[data-anchor="skip"]') ?? [];
+  const marks = skipMarks(container);
   for (let index = 0; index < marks.length; index += 1) {
     const { top, bottom } = marks[index].getBoundingClientRect();
     if (top >= view.top && top < middle) line = Math.max(line, bottom);
@@ -533,6 +557,8 @@ export function scrollAnchorFor(
   if (!node) return null;
   const chain = [node];
   for (let depth = 0; depth < ANCHOR_MAX_DEPTH; depth += 1) {
+    // A formula's glyphs overlap and do not stack in reading order.
+    if (node.classList?.contains('katex')) break;
     const deeper = crossingChild(node, target);
     if (!deeper) break;
     node = deeper;
