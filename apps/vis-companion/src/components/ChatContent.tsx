@@ -6552,7 +6552,7 @@ function InlineChip({
           setPinned(true);
         }}
         className={kind === 'council'
-          ? `whitespace-nowrap max-sm:max-w-full max-sm:truncate max-sm:min-h-11 group-hover/reply:underline focus-visible:outline-accent ${sender ? 'shrink-0' : 'text-accent-ink'}`
+          ? `whitespace-nowrap max-sm:max-w-full max-sm:truncate max-sm:min-h-11 group-hover/reply:underline focus-visible:outline-accent ${sender ? 'shrink-0 max-sm:inline-flex max-sm:items-center' : 'text-accent-ink'}`
           : inlineChip({ className: `mr-(--layout-hairline) hover:underline data-[expanded=true]:underline ${SELECTED_CHIP}` })}
       >
         {icon}

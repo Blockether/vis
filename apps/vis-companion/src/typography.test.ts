@@ -89,6 +89,9 @@ it('keeps icon classes and parent overrides on the shared size scale', () => {
   expect(violations).toEqual([]);
 });
 
-it('sizes speaker names independently of turn timestamps', () => {
-  expect(catalog).toMatch(/\.type-turn-meta\.emphasis-strong > span:first-child\s*\{\s*@apply text-title;/);
+it('keeps Council and speaker labels on the session title scale at every width', () => {
+  expect(catalog).toMatch(/@utility type-navigation-copy\s*\{\s*@apply text-body;/);
+  expect(catalog).toMatch(/\.type-turn-meta\.emphasis-strong\s*\{\s*@apply text-body;/);
+  expect(catalog).not.toContain('.type-turn-meta.emphasis-strong > span:first-child');
+  expect(catalog).toMatch(/\.type-turn-meta\s*\{\s*@apply text-ui;/);
 });

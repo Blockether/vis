@@ -68,8 +68,8 @@
 
   .type-request .type-literal { @apply text-ui sm:text-body; }
 
-  .type-turn-meta     { @apply text-meta sm:text-meta lg:text-ui; }
-  .type-turn-meta.emphasis-strong > span:first-child { @apply text-title; }
+  .type-turn-meta     { @apply text-ui; }
+  .type-turn-meta.emphasis-strong { @apply text-body; }
   .type-thinking      { @apply text-ui   sm:text-ui   lg:text-ui; }
   .type-composer      { @apply text-body sm:text-body lg:text-title; }
   .type-transcript    { @apply text-body sm:text-body lg:text-title; }

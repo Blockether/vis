@@ -100,6 +100,7 @@ describe('Council reply', () => {
       );
       expect(session).not.toHaveBeenCalled();
       const reply = screen.getByRole('button', { name: 'in reply to' });
+      expect(reply.closest('label')).toHaveClass('max-sm:inline-flex', 'max-sm:items-center');
       expect(reply.closest('label')?.querySelector('svg')).toHaveClass('lucide-reply');
       const sender = screen.getByRole('button', { name: 'Anti injection' });
       expect(sender.querySelector('svg')).toBeNull();
