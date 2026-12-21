@@ -148,7 +148,13 @@
 @utility type-session-caption { @apply text-meta; }
 @utility type-session-copy { @apply text-body; }
 @utility type-session-detail { @apply text-ui; }
-.type-appearance { @apply text-ui; }
+.type-appearance,
+.settings-view :is(.type-navigation-detail, [data-slot="search-input"] input):not([data-transcript-preview] *),
+.settings-content [data-slot="select-trigger"]:not([data-transcript-preview] *) {
+  @apply text-title;
+}
+.settings-view > [data-slot="dialog-header"] .type-label { @apply text-message; }
+.settings-view .type-navigation-section { @apply text-ui; }
 @utility type-settings-detail { @apply text-ui; }
 @utility type-swipe-action { @apply text-[7px]; }
 @utility type-team { @apply text-meta sm:text-ui; }
@@ -279,15 +285,15 @@
 pre, code, kbd, samp, .face-code { font-family: var(--font-mono); }
 code.bg-result-path:not(pre code) { font: inherit; }
 
-.settings-content [data-slot="text"]:is(.type-label, .type-section, .type-page, .type-heading, .type-band) {
-  @apply type-settings-detail;
+.settings-content [data-slot="text"]:not([data-transcript-preview] *):is(.type-label, .type-section, .type-page, .type-heading, .type-band) {
+  @apply text-title;
 }
 
 .settings-content :is(h3, h4, h5, h6)[data-slot="text"]:is(.type-group, .type-band, .type-section) {
-  @apply type-navigation-section;
+  @apply text-ui;
 }
 
-.settings-content [data-slot="text"].type-description {
+.settings-content [data-slot="text"].type-description:not([data-transcript-preview] *) {
   @apply text-meta;
 }
 

@@ -12,14 +12,18 @@ import { AUTO_THEME_PREF, THEMES } from '../../lib/themes.generated';
 const palettes = [
   { value: AUTO_THEME_PREF, label: 'Auto' },
   ...THEMES.map(({ id, label }) => ({ value: id, label })),
-];
+].map(({ value, label }) => ({
+  value,
+  label,
+  content: <span className="type-appearance">{label}</span>,
+}));
 
 const fonts = FONT_PAIRS.map(({ value, label, spacing }) => ({
   value,
   label,
   content: (
     <span className="inline-flex max-w-full items-baseline gap-(--layout-gap)">
-      <span data-font={value} className="truncate face-app">{label}</span>
+      <span data-font={value} className="truncate face-app type-appearance">{label}</span>
       <span className="shrink-0 type-settings-detail">{spacing}</span>
     </span>
   ),
@@ -49,7 +53,8 @@ export function AppearanceRows({ searching, show, theme, value, status, onTheme,
   onTheme: (theme: string) => void;
   onFont: (font: string) => void;
 }) {
-  const [open, setOpen] = useState(searching);
+  const [expanded, setOpen] = useState<boolean>();
+  const open = expanded ?? searching;
   return (
     <div className="min-w-0 bg-panel">
       <CollapsibleTrigger open={open} onOpenChange={setOpen} inlineChevron size="lg"

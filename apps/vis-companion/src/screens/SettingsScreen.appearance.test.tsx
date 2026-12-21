@@ -68,7 +68,10 @@ it('updates the inline transcript and keeps the selected font when collapsed', a
   expect(screen.queryByRole('feed')).toBeNull();
   expect(toggle).toHaveClass('type-appearance');
   await user.click(toggle);
+  const preview = screen.getByRole('region', { name: 'Sample conversation' });
+  expect(screen.getByText('Sample conversation')).toBeVisible();
   const feed = screen.getByRole('feed', { name: 'Session turns' });
+  expect(preview).toContainElement(feed);
   expect(feed.querySelector('[data-turn-id] .type-request')).toBeInTheDocument();
   expect(feed.querySelector('[data-turn-id] pre')).toBeInTheDocument();
   openStepDigests(feed);
