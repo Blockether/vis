@@ -178,12 +178,27 @@ fn managers_can_only_replace_their_own_bounded_grants() {
             let until = u64::MAX - 1;
             let mandate = [(Manage, until), (Share, until), (Read, until)];
             let rights = [(Read, until), (Share, until)];
+            // A live decision reads the recipient revision at request time.
+            let revision = |db: &Archive, actor, target| {
+                db.recipient_revision(clients.client(actor), target, id)
+                    .unwrap_or(u64::MAX)
+            };
             let change = |db: &mut Archive,
                           actor,
                           pin: &crate::store::backend::project::Pin,
                           target,
                           rights: &[(Right, u64)]| {
-                db.manage_project(clients.client(actor), target, id, pin, rights)
+                let seen = revision(db, actor, target);
+                db.manage_project(clients.client(actor), target, id, pin, seen, rights)
+            };
+            // A queued decision keeps the revision it saw when it was prepared.
+            let queued = |db: &mut Archive,
+                          actor,
+                          pin: &crate::store::backend::project::Pin,
+                          seen: u64,
+                          target,
+                          rights: &[(Right, u64)]| {
+                db.manage_project(clients.client(actor), target, id, pin, seen, rights)
             };
             let can_publish = |db: &Archive, pin: &crate::store::backend::project::Pin| {
                 let c = clients.client(1);
@@ -230,7 +245,11 @@ fn managers_can_only_replace_their_own_bounded_grants() {
             let peer_pin = db.accept_project(clients.client(2), id, &peer_pin).unwrap();
             assert!(change(&mut db, 0, &accepted, manager, &[]).is_err());
             assert!(change(&mut db, 0, &accepted, peer, &rights).is_err());
+            let queued_grant = accepted.clone();
+            let grant_seen = revision(&db, 0, reader);
             let first = change(&mut db, 0, &accepted, reader, &rights).unwrap();
+            let queued_withdrawal = accepted.clone();
+            let withdrawal_seen = revision(&db, 0, reader);
             for right in [Write, Execute, Manage] {
                 assert!(change(&mut db, 0, &accepted, reader, &[(right, until)]).is_err());
             }
@@ -242,15 +261,36 @@ fn managers_can_only_replace_their_own_bounded_grants() {
             assert!(can_publish(&db, &first));
             change(&mut db, 0, &accepted, reader, &[]).unwrap();
             assert!(!can_publish(&db, &first));
+            assert!(queued(&mut db, 0, &queued_grant, grant_seen, reader, &rights).is_err());
             let second = change(&mut db, 0, &accepted, reader, &rights).unwrap();
+            assert!(queued(&mut db, 0, &queued_withdrawal, withdrawal_seen, reader, &[]).is_err());
             assert!(!can_publish(&db, &first));
             assert!(can_publish(&db, &second));
+            let before_cascade = db
+                .recipient_revision(clients.client(2), reader, id)
+                .unwrap();
             db.replace_project(manager, &id.to_ascii_uppercase(), &[])
                 .unwrap();
             assert!(!can_publish(&db, &second));
+            assert!(queued(&mut db, 2, &peer_pin, before_cascade, reader, &rights).is_err());
             let offer = db.replace_project(manager, id, &mandate).unwrap();
             let accepted = db.accept_project(clients.client(0), id, &offer).unwrap();
             assert!(!can_publish(&db, &second));
+            let peer_seen = db
+                .recipient_revision(clients.client(2), reader, id)
+                .unwrap();
+            let delegated = change(&mut db, 0, &accepted, reader, &rights).unwrap();
+            // Queue a grant before a host withdrawal, then verify it cannot restore access.
+            let host_seen = db
+                .recipient_revision(clients.client(0), reader, id)
+                .unwrap();
+            db.replace_project(reader, id, &[]).unwrap();
+            assert!(!can_publish(&db, &delegated));
+            assert!(queued(&mut db, 0, &accepted, host_seen, reader, &rights).is_err());
+
+            assert!(queued(&mut db, 2, &peer_pin, peer_seen, reader, &rights).is_err());
+            let restored = change(&mut db, 2, &peer_pin, reader, &rights).unwrap();
+            assert!(can_publish(&db, &restored));
             let other_offer = db.replace_project(manager, other, &mandate).unwrap();
             clients.logout(0);
             assert!(
@@ -299,18 +339,23 @@ async fn host_admin_controls_the_live_worker_and_restart_starts_empty() {
     let grant = |store: ProjectStore, offer| async move {
         store
             .call(move |mut requests| {
-                let mut last = None;
+                let mut last: Option<(
+                    crate::store::backend::project::Pin,
+                    crate::store::backend::project::Pin,
+                )> = None;
                 with_clients(|clients| {
                     let Ok(mandate) = requests.accept(clients.client(0), id, &offer) else {
                         return;
                     };
                     for right in [Write, Execute, Read] {
+                        let seen = requests.revision(clients.client(0), reader, id).unwrap();
                         let pin = requests
                             .manage(
                                 clients.client(0),
                                 reader,
                                 id,
                                 &mandate,
+                                seen,
                                 &[(right, u64::MAX)],
                             )
                             .unwrap();
@@ -333,29 +378,75 @@ async fn host_admin_controls_the_live_worker_and_restart_starts_empty() {
                                 .perform(clients.client(0), id, &pin, Action::Read, || panic!())
                                 .is_err()
                         );
-                        last = Some(pin);
+                        last = Some((pin, mandate.clone()));
                     }
+                    let seen = requests.revision(clients.client(0), reader, id).unwrap();
                     let renewed = requests
-                        .manage(clients.client(0), reader, id, &mandate, &[(Read, u64::MAX)])
+                        .manage(
+                            clients.client(0),
+                            reader,
+                            id,
+                            &mandate,
+                            seen,
+                            &[(Read, u64::MAX)],
+                        )
                         .unwrap();
                     assert!(
                         requests
                             .perform(
                                 clients.client(1),
                                 id,
-                                last.as_ref().unwrap(),
+                                &last.as_ref().unwrap().0,
                                 Action::Read,
                                 || panic!()
                             )
                             .is_err()
                     );
-                    last = Some(renewed);
+                    last = Some((renewed, mandate));
                 });
                 Ok(last)
             })
             .await
             .unwrap()
     };
+    let restore =
+        |store: ProjectStore, (mandate, stale_seen): (crate::store::backend::project::Pin, u64)| async move {
+            store
+                .call(move |mut requests| {
+                    let mut restored = None;
+                    with_clients(|clients| {
+                        assert!(
+                            requests
+                                .manage(
+                                    clients.client(0),
+                                    reader,
+                                    id,
+                                    &mandate,
+                                    stale_seen,
+                                    &[(Read, u64::MAX)]
+                                )
+                                .is_err()
+                        );
+                        // A fresh live request reads the new recipient revision.
+                        let seen = requests.revision(clients.client(0), reader, id).unwrap();
+                        restored = Some(
+                            requests
+                                .manage(
+                                    clients.client(0),
+                                    reader,
+                                    id,
+                                    &mandate,
+                                    seen,
+                                    &[(Read, u64::MAX)],
+                                )
+                                .unwrap(),
+                        );
+                    });
+                    Ok(restored.unwrap())
+                })
+                .await
+                .unwrap()
+        };
     let active = |store: ProjectStore, pin| async move {
         store
             .call(move |mut requests| {
@@ -378,8 +469,26 @@ async fn host_admin_controls_the_live_worker_and_restart_starts_empty() {
         .await
         .unwrap();
     assert!(!active(store.clone(), offer.clone()).await);
-    let pin = grant(store.clone(), offer.clone()).await.unwrap();
+    let (pin, mandate) = grant(store.clone(), offer.clone()).await.unwrap();
     assert!(active(store.clone(), pin.clone()).await);
+    // The host withdraws only the reader's delegated row; the manager's mandate stays.
+    let stale_seen = store
+        .clone()
+        .call(move |mut requests| {
+            let mut seen = None;
+            with_clients(|clients| {
+                seen = Some(requests.revision(clients.client(0), reader, id).unwrap())
+            });
+            Ok(seen.unwrap())
+        })
+        .await
+        .unwrap();
+    admin.withdraw(reader, id).await.unwrap();
+    assert!(!active(store.clone(), pin.clone()).await);
+    let restored = restore(store.clone(), (mandate, stale_seen)).await;
+    assert!(active(store.clone(), restored.clone()).await);
+    assert!(!active(store.clone(), pin.clone()).await);
+    let pin = restored;
     admin.withdraw(manager, id).await.unwrap();
     assert!(!active(store.clone(), pin).await);
     assert!(grant(store.clone(), offer).await.is_none());
@@ -387,7 +496,7 @@ async fn host_admin_controls_the_live_worker_and_restart_starts_empty() {
         .appoint(manager, id, u64::MAX, rights.clone())
         .await
         .unwrap();
-    let pin = grant(store.clone(), renewed).await.unwrap();
+    let (pin, _mandate) = grant(store.clone(), renewed).await.unwrap();
     let other = "12345678-1234-1234-1234-123456789abd";
     let pending = admin
         .appoint(manager, other, u64::MAX, rights)
@@ -659,9 +768,19 @@ fn check_clients<const N: usize>(
             let accepted = db
                 .accept_project(clients.client(2), project_id, &offer)
                 .unwrap();
+            let seen = db
+                .recipient_revision(clients.client(2), owner, project_id)
+                .unwrap();
             (
-                db.manage_project(clients.client(2), owner, project_id, &accepted, &rights)
-                    .unwrap(),
+                db.manage_project(
+                    clients.client(2),
+                    owner,
+                    project_id,
+                    &accepted,
+                    seen,
+                    &rights,
+                )
+                .unwrap(),
                 Some(accepted),
             )
         } else {
@@ -829,11 +948,16 @@ fn check_clients<const N: usize>(
             let second = share_again(&mut db, &mut spaces).unwrap();
             assert_ne!(id, second);
             // Revoking publication does not retract separately approved immutable copies.
+            let mandate = mandate.as_ref().unwrap();
+            let seen = db
+                .recipient_revision(clients.client(2), owner, project_id)
+                .unwrap();
             db.manage_project(
                 clients.client(2),
                 owner,
                 &project_id.to_ascii_uppercase(),
-                mandate.as_ref().unwrap(),
+                mandate,
+                seen,
                 &[],
             )
             .unwrap();

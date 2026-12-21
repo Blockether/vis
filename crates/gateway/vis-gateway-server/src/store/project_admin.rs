@@ -47,11 +47,23 @@ impl Requests<'_> {
         target: HumanId,
         project: &str,
         mandate: &Pin,
+        revision: u64,
         rights: &[(Right, u64)],
     ) -> vis_store::Result<Pin> {
         self.0
             .project_archive()?
-            .manage_project(client, target, project, mandate, rights)
+            .manage_project(client, target, project, mandate, revision, rights)
+    }
+
+    pub(crate) fn revision(
+        &mut self,
+        client: Client<'_, impl Approved>,
+        target: HumanId,
+        project: &str,
+    ) -> vis_store::Result<u64> {
+        self.0
+            .project_archive()?
+            .recipient_revision(client, target, project)
     }
 
     /// The trusted adapter chooses the operation. Commit synchronously under

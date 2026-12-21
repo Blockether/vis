@@ -21,11 +21,21 @@ pub(crate) enum Right {
 #[derive(Clone)]
 pub(crate) struct Pin(Arc<()>);
 
+impl Pin {
+    fn fresh() -> Self {
+        Self(Arc::new(()))
+    }
+}
+
 /// Owned by the single store worker, never supplied by a publication caller.
 /// Only trusted host decisions may replace rows. Restart starts empty.
 pub(in crate::store) struct Projects {
     gateway: String,
     rows: HashMap<(IdentityId, String), Project>,
+    /// Recipient revision, kept after a row is removed. A manager decision
+    /// names the revision it was prepared against; any host or peer change
+    /// to that recipient makes it stale.
+    revisions: HashMap<(IdentityId, String), u64>,
 }
 
 impl Projects {
@@ -33,7 +43,31 @@ impl Projects {
         Self {
             gateway: gateway.into(),
             rows: HashMap::new(),
+            revisions: HashMap::new(),
         }
+    }
+
+    fn revision(&self, key: &(IdentityId, String)) -> u64 {
+        self.revisions.get(key).copied().unwrap_or(0)
+    }
+
+    fn bump(&mut self, key: (IdentityId, String)) -> Result<()> {
+        let revision = self.revisions.entry(key).or_default();
+        *revision = revision.checked_add(1).ok_or_else(denied)?;
+        Ok(())
+    }
+
+    /// The revision a manager must name for a decision on this recipient.
+    /// Only a live Manage holder may read it; it grants nothing by itself.
+    pub(in crate::store) fn recipient_revision(
+        &self,
+        proof: &Interactive<'_>,
+        target: HumanId,
+        project: &str,
+    ) -> Result<u64> {
+        let manager = self.resolve(proof, project)?;
+        manager.deadline(&manager.row.generation, Right::Manage)?;
+        Ok(self.revision(&(target.id(), project.to_owned())))
     }
 
     /// Remove first: a duplicate right or empty replacement revokes the old pin.
@@ -49,15 +83,29 @@ impl Projects {
         // Revoke across UUID spellings. Only canonical IDs may grant access:
         // never translate a grant to another case-sensitive store key.
         let key = (human.id(), project.to_ascii_lowercase());
+        // Every host decision changes this recipient's revision, so decisions
+        // prepared against the old recipient become stale.
+        self.bump(key.clone())?;
         // Delegation is one level deep. Rotate all grants from this mandate,
-        // including on a failed replacement or a same-rights renewal.
-        if self
-            .rows
-            .remove(&key)
+        // including on a failed replacement or a same-rights renewal. A new
+        // pin already rejects this manager's queued edits. Removed delegated
+        // rows change revision too, so peer decisions on them are stale.
+        let removed = self.rows.remove(&key);
+        if removed
+            .as_ref()
             .is_some_and(|row| row.rights.contains_key(&Right::Manage))
         {
-            self.rows
-                .retain(|(_, id), row| id != &key.1 || row.issuer != Some(human.id()));
+            let mut stale = Vec::new();
+            self.rows.retain(|(id, project), row| {
+                let drop = project == &key.1 && row.issuer == Some(human.id());
+                if drop {
+                    stale.push((*id, project.clone()));
+                }
+                !drop
+            });
+            for key in stale {
+                self.bump(key)?;
+            }
         }
         if !rights.is_empty() && key.1 != project {
             return Err(denied());
@@ -68,7 +116,7 @@ impl Projects {
                 return Err(denied());
             }
         }
-        let generation = Pin(Arc::new(()));
+        let generation = Pin::fresh();
         if !next.is_empty() {
             self.rows.insert(
                 key,
@@ -108,7 +156,7 @@ impl Projects {
         {
             return Err(denied());
         }
-        row.generation = Pin(Arc::new(()));
+        row.generation = Pin::fresh();
         row.pending = false;
         Ok(row.generation.clone())
     }
@@ -121,6 +169,7 @@ impl Projects {
         target: HumanId,
         project: &str,
         pin: &Pin,
+        revision: u64,
         rights: &[(Right, u64)],
     ) -> Result<Pin> {
         let actor = proof.target().human;
@@ -154,7 +203,14 @@ impl Projects {
         if !proof.current() || now == 0 || now >= limit || next.values().any(|&end| end <= now) {
             return Err(denied());
         }
-        let generation = Pin(Arc::new(()));
+        // Bind the decision to the recipient revision it was prepared against.
+        // Any earlier host or peer edit, including a withdrawal that left no
+        // row, makes it stale. A failed proposal consumes nothing.
+        if self.revision(&key) != revision {
+            return Err(denied());
+        }
+        self.bump(key.clone())?;
+        let generation = Pin::fresh();
         if next.is_empty() {
             self.rows.remove(&key);
         } else {

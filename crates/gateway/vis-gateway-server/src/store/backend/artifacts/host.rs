@@ -167,6 +167,20 @@ impl Archive {
             .map_err(|_| denied())?
     }
 
+    pub(in crate::store) fn recipient_revision(
+        &self,
+        client: Client<'_, impl Approved>,
+        target: vis_crypto::genesis::HumanId,
+        project: &str,
+    ) -> Result<u64> {
+        client
+            .authority
+            .interactive(client.credential, client.target, client.parties, |proof| {
+                self.projects.recipient_revision(proof, target, project)
+            })
+            .map_err(|_| denied())?
+    }
+
     /// Apply a host-reviewed decision under the manager's live client gate.
     /// Replace the full set; an empty set withdraws the manager's grant.
     pub(in crate::store) fn manage_project(
@@ -175,13 +189,14 @@ impl Archive {
         target: vis_crypto::genesis::HumanId,
         project: &str,
         mandate: &super::super::project::Pin,
+        revision: u64,
         rights: &[(super::super::project::Right, u64)],
     ) -> Result<super::super::project::Pin> {
         client
             .authority
             .interactive(client.credential, client.target, client.parties, |proof| {
                 self.projects
-                    .manage(proof, target, project, mandate, rights)
+                    .manage(proof, target, project, mandate, revision, rights)
             })
             .map_err(|_| denied())?
     }

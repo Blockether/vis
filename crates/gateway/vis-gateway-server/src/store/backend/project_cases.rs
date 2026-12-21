@@ -39,17 +39,38 @@ fn queued_changes_cannot_follow_a_renewed_mandate() {
                     let offer = projects.replace(people[0], PROJECT, &mandate).unwrap();
                     projects.accept(proof, PROJECT, &offer).unwrap()
                 };
+                // A decision names the recipient revision it was prepared against.
                 let change = |projects: &mut Projects,
                               pin: &super::project::Pin,
+                              revision: u64,
                               rights: &[(Right, u64)]| {
-                    projects.manage(proof, people[1], PROJECT, pin, rights)
+                    projects.manage(proof, people[1], PROJECT, pin, revision, rights)
                 };
                 let old = appoint(&mut projects);
                 let current = appoint(&mut projects);
-                assert!(change(&mut projects, &old, &rights).is_err());
-                change(&mut projects, &current, &rights).unwrap();
-                assert!(change(&mut projects, &old, &[]).is_err());
-                change(&mut projects, &current, &[]).unwrap();
+                let seen = projects
+                    .recipient_revision(proof, people[1], PROJECT)
+                    .unwrap();
+                assert!(change(&mut projects, &old, seen, &rights).is_err());
+                let review = current.clone();
+                assert!(
+                    change(&mut projects, &current, seen, &[(Right::Execute, u64::MAX)]).is_err()
+                );
+                // A rejected proposal consumes nothing: the same revision still works.
+                change(&mut projects, &current, seen, &rights).unwrap();
+                assert!(
+                    projects
+                        .resolve(proof, PROJECT)
+                        .unwrap()
+                        .publication(&review)
+                        .is_ok()
+                );
+                assert!(change(&mut projects, &current, seen, &[]).is_err());
+                let seen = projects
+                    .recipient_revision(proof, people[1], PROJECT)
+                    .unwrap();
+                assert!(change(&mut projects, &old, seen, &[]).is_err());
+                change(&mut projects, &current, seen, &[]).unwrap();
             })
             .unwrap();
     });
@@ -99,11 +120,17 @@ fn delegated_rights_match_the_mandate_in_both_directions() {
                                 let expected = held & (MANAGE | SHARE) == (MANAGE | SHARE)
                                     && requested & MANAGE == 0
                                     && requested & !held == 0;
+                                // Live request: read the recipient revision now.
+                                let revision =
+                                    projects.recipient_revision(proof, people[peer], PROJECT);
+                                assert_eq!(revision.is_ok(), held & MANAGE != 0);
+                                let seen = revision.unwrap_or(0);
                                 let decision = projects.manage(
                                     proof,
                                     people[peer],
                                     PROJECT,
                                     &pin,
+                                    seen,
                                     &proposal(requested),
                                 );
                                 assert_eq!(
