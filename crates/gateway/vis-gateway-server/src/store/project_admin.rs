@@ -5,6 +5,7 @@ use super::{
     NativeStore, StoreError, StoreResult, Worker,
     backend::{Backend, artifacts::Archive, council::identity},
 };
+use crate::client_proof::{authority::Client, credentials::Approved};
 use std::{
     fs::File,
     path::PathBuf,
@@ -12,6 +13,80 @@ use std::{
     thread::JoinHandle,
 };
 use vis_crypto::genesis::HumanId;
+
+/// A request may queue project work, never legacy Store or raw worker jobs.
+#[derive(Clone)]
+pub(crate) struct ProjectStore(NativeStore);
+
+pub(crate) struct Requests<'a>(&'a mut Worker);
+
+impl ProjectStore {
+    pub(crate) async fn call<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(Requests<'_>) -> vis_store::Result<T> + Send + 'static,
+    ) -> StoreResult<T> {
+        self.0.call(move |worker| work(Requests(worker))).await
+    }
+}
+
+impl Requests<'_> {
+    pub(crate) fn accept(
+        &mut self,
+        client: Client<'_, impl Approved>,
+        project: &str,
+        offer: &Pin,
+    ) -> vis_store::Result<Pin> {
+        self.0
+            .project_archive()?
+            .accept_project(client, project, offer)
+    }
+
+    pub(crate) fn manage(
+        &mut self,
+        client: Client<'_, impl Approved>,
+        target: HumanId,
+        project: &str,
+        rights: &[(Right, u64)],
+    ) -> vis_store::Result<Pin> {
+        self.0
+            .project_archive()?
+            .manage_project(client, target, project, rights)
+    }
+
+    /// The trusted adapter chooses the operation. Commit synchronously under
+    /// the credential gate. Never wait for a peer or return a reusable permit.
+    pub(crate) fn perform(
+        &mut self,
+        client: Client<'_, impl Approved>,
+        project: &str,
+        pin: &Pin,
+        action: Action,
+        commit: impl FnOnce() -> vis_store::Result<()>,
+    ) -> vis_store::Result<()> {
+        client
+            .authority
+            .interactive(client.credential, client.target, client.parties, |proof| {
+                let archive = self.0.project_archive()?;
+                let grant = archive.assignment(proof, project)?;
+                grant.deadline(
+                    pin,
+                    match action {
+                        Action::Read => Right::Read,
+                        Action::Write => Right::Write,
+                        Action::Execute => Right::Execute,
+                    },
+                )?;
+                commit()
+            })
+            .map_err(|_| vis_store::Error::Closed)?
+    }
+}
+
+pub(crate) enum Action {
+    Read,
+    Write,
+    Execute,
+}
 
 pub(crate) struct ProjectAdmin {
     store: NativeStore,
@@ -26,7 +101,7 @@ pub(super) struct Hosted {
 
 impl Worker {
     /// A surviving store clone cannot keep the host's grants alive.
-    pub(in crate::store) fn project_archive(&mut self) -> vis_store::Result<&mut Archive> {
+    fn project_archive(&mut self) -> vis_store::Result<&mut Archive> {
         self.hosted
             .as_mut()
             .filter(|h| h.live.strong_count() != 0)
@@ -42,7 +117,7 @@ impl ProjectAdmin {
     pub(crate) async fn open(
         backend: Backend,
         home: PathBuf,
-    ) -> StoreResult<(NativeStore, Self, JoinHandle<()>)> {
+    ) -> StoreResult<(ProjectStore, Self, JoinHandle<()>)> {
         Self::start(backend, home, |home| {
             crate::identity_files::protection::host::project_gateway(home)
                 .map_err(|_| StoreError::Failed)
@@ -54,7 +129,7 @@ impl ProjectAdmin {
         backend: Backend,
         home: PathBuf,
         bind: impl FnOnce(&std::path::Path) -> StoreResult<vis_crypto::IdentityId>,
-    ) -> StoreResult<(NativeStore, Self, JoinHandle<()>)> {
+    ) -> StoreResult<(ProjectStore, Self, JoinHandle<()>)> {
         use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
         let private = home.join("council");
         let lock = File::options()
@@ -99,7 +174,7 @@ impl ProjectAdmin {
             store: store.clone(),
             _live: owner,
         };
-        Ok((store, admin, worker))
+        Ok((ProjectStore(store), admin, worker))
     }
 
     #[cfg(test)]
@@ -107,7 +182,7 @@ impl ProjectAdmin {
         backend: Backend,
         home: PathBuf,
         gateway: vis_crypto::IdentityId,
-    ) -> StoreResult<(NativeStore, Self, JoinHandle<()>)> {
+    ) -> StoreResult<(ProjectStore, Self, JoinHandle<()>)> {
         Self::start(backend, home, |_| Ok(gateway)).await
     }
 

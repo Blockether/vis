@@ -69,7 +69,7 @@ impl Attachments<'_> {
         )?;
         let (mut recipient, receiver) = Self::admit(self.archive, &current, recipient)?;
         let descriptor = snapshot.descriptor();
-        let project = self.archive.projects.resolve(self.proof, project_id)?;
+        let project = self.archive.assignment(self.proof, project_id)?;
         self.archive.grants.extend(self.policy.pair(
             (&author, sender),
             (&recipient, receiver),
@@ -134,6 +134,14 @@ impl Drop for Reset<'_> {
 }
 
 impl Archive {
+    pub(in crate::store) fn assignment<'a>(
+        &'a self,
+        proof: &'a Interactive<'a>,
+        project: &str,
+    ) -> Result<super::super::project::Assignment<'a>> {
+        self.projects.resolve(proof, project)
+    }
+
     /// Only the host worker applies trusted decisions, outside request dispatch.
     pub(in crate::store) fn replace_project(
         &mut self,

@@ -262,14 +262,22 @@ fn managers_can_only_replace_their_own_bounded_grants() {
 #[tokio::test]
 async fn host_admin_controls_the_live_worker_and_restart_starts_empty() {
     use crate::client_proof::tests::enrollment::credentials::council::with_clients;
-    use crate::store::{NativeStore, backend::Backend, project_admin::ProjectAdmin};
+    use crate::store::{
+        backend::Backend,
+        project_admin::{Action, ProjectAdmin, ProjectStore},
+    };
     use Right::*;
     let (_, dir) = crate::host::runtime::scratch::create("vis-ext-").unwrap();
     let host = identity(Kind::Gateway, 1);
     let manager = identity(Kind::Human, 3).human_id().unwrap();
     let reader = identity(Kind::Human, 7).human_id().unwrap();
     let id = "12345678-1234-1234-1234-123456789abc";
-    let rights = vec![(Read, u64::MAX), (Share, u64::MAX)];
+    let rights = vec![
+        (Read, u64::MAX),
+        (Write, u64::MAX),
+        (Execute, u64::MAX),
+        (Share, u64::MAX),
+    ];
     use std::os::unix::fs::DirBuilderExt;
     std::fs::DirBuilder::new()
         .mode(0o700)
@@ -277,63 +285,120 @@ async fn host_admin_controls_the_live_worker_and_restart_starts_empty() {
         .unwrap();
     let open = || ProjectAdmin::fixture(Backend::SqliteMemory, dir.clone(), host.id());
     let (store, mut admin, worker) = open().await.unwrap();
+    // If the request handle implements the legacy Store, both impls match.
+    trait Restricted<Marker> {
+        fn check(&self) {}
+    }
+    impl<T> Restricted<()> for T {}
+    impl<T: vis_gateway_core::store::Store> Restricted<u8> for T {}
+    Restricted::check(&store);
     assert!(open().await.is_err());
-    let grant = |store: NativeStore, offer| async move {
+    let grant = |store: ProjectStore, offer| async move {
         store
-            .call(move |w| {
-                let archive = w.project_archive()?;
-                let mut granted = false;
+            .call(move |mut requests| {
+                let mut last = None;
                 with_clients(|clients| {
-                    if archive
-                        .accept_project(clients.client(0), id, &offer)
-                        .is_ok()
-                    {
-                        granted = archive
-                            .manage_project(clients.client(0), reader, id, &[(Read, u64::MAX)])
-                            .is_ok();
+                    if requests.accept(clients.client(0), id, &offer).is_err() {
+                        return;
                     }
+                    for right in [Write, Execute, Read] {
+                        let pin = requests
+                            .manage(clients.client(0), reader, id, &[(right, u64::MAX)])
+                            .unwrap();
+                        for (needed, action) in [
+                            (Read, Action::Read),
+                            (Write, Action::Write),
+                            (Execute, Action::Execute),
+                        ] {
+                            let mut committed = false;
+                            let result =
+                                requests.perform(clients.client(1), id, &pin, action, || {
+                                    committed = true;
+                                    Ok(())
+                                });
+                            assert_eq!(result.is_ok(), needed == right);
+                            assert_eq!(committed, needed == right);
+                        }
+                        assert!(
+                            requests
+                                .perform(clients.client(0), id, &pin, Action::Read, || panic!())
+                                .is_err()
+                        );
+                        last = Some(pin);
+                    }
+                    let renewed = requests
+                        .manage(clients.client(0), reader, id, &[(Read, u64::MAX)])
+                        .unwrap();
+                    assert!(
+                        requests
+                            .perform(
+                                clients.client(1),
+                                id,
+                                last.as_ref().unwrap(),
+                                Action::Read,
+                                || panic!()
+                            )
+                            .is_err()
+                    );
+                    last = Some(renewed);
                 });
-                Ok(granted)
+                Ok(last)
             })
             .await
             .unwrap()
     };
-    let active = |store: NativeStore| async move {
+    let active = |store: ProjectStore, pin| async move {
         store
-            .call(move |w| {
-                let archive = w.project_archive()?;
-                let mut found = false;
+            .call(move |mut requests| {
+                let mut committed = false;
                 with_clients(|clients| {
-                    let c = clients.client(1);
-                    found = c
-                        .authority
-                        .interactive(c.credential, c.target, c.parties, |proof| {
-                            archive.projects.resolve(proof, id).is_ok()
-                        })
-                        .unwrap();
+                    let result =
+                        requests.perform(clients.client(1), id, &pin, Action::Read, || {
+                            committed = true;
+                            Ok(())
+                        });
+                    assert_eq!(result.is_ok(), committed);
                 });
-                Ok(found)
+                Ok(committed)
             })
             .await
+            .unwrap()
     };
     let offer = admin
         .appoint(manager, id, u64::MAX, rights.clone())
         .await
         .unwrap();
-    assert!(!active(store.clone()).await.unwrap());
-    assert!(grant(store.clone(), offer.clone()).await);
-    assert!(active(store.clone()).await.unwrap());
+    assert!(!active(store.clone(), offer.clone()).await);
+    let pin = grant(store.clone(), offer.clone()).await.unwrap();
+    assert!(active(store.clone(), pin.clone()).await);
     admin.withdraw(manager, id).await.unwrap();
-    assert!(!active(store.clone()).await.unwrap());
-    assert!(!grant(store.clone(), offer).await);
-    let pending = admin.appoint(manager, id, u64::MAX, rights).await.unwrap();
+    assert!(!active(store.clone(), pin).await);
+    assert!(grant(store.clone(), offer).await.is_none());
+    let renewed = admin
+        .appoint(manager, id, u64::MAX, rights.clone())
+        .await
+        .unwrap();
+    let pin = grant(store.clone(), renewed).await.unwrap();
+    let other = "12345678-1234-1234-1234-123456789abd";
+    let pending = admin
+        .appoint(manager, other, u64::MAX, rights)
+        .await
+        .unwrap();
     drop(admin);
-    assert!(active(store.clone()).await.is_err());
+    assert!(!active(store.clone(), pin.clone()).await);
     drop(store);
     worker.join().unwrap();
     let (store, admin, worker) = open().await.unwrap();
-    assert!(!grant(store.clone(), pending).await);
-    assert!(!active(store.clone()).await.unwrap());
+    store
+        .call(move |mut requests| {
+            with_clients(|clients| {
+                assert!(requests.accept(clients.client(0), other, &pending).is_err())
+            });
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(!active(store.clone(), pin).await);
     drop((store, admin));
     worker.join().unwrap();
     std::fs::remove_dir_all(dir).unwrap();
