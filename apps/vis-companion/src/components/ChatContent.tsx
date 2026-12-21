@@ -5672,7 +5672,7 @@ function AssistantHeading({ turn, startedAt, agentName = 'Vis', client, cancelle
     <div
       className={`mb-(--layout-hairline) ${turn.request_kind === 'council' ? 'max-sm:mb-0' : ''} flex min-h-6 sm:flex-wrap items-center justify-start gap-(--layout-gap) face-app type-turn-meta emphasis-strong ${cancelled ? 'text-dialog-hint' : 'text-vis-role'}`}
     >
-      {turn.request_kind !== 'council' && <span className="min-w-0 truncate">{agentName}</span>}
+      <span className="min-w-0 truncate">{agentName}</span>
       {turn.request_kind === 'council' && (
         <span className="flex min-w-0 max-sm:flex-1 items-center gap-(--layout-character)">
           <CouncilReply turn={turn} client={client} compact={compact} />

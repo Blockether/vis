@@ -532,7 +532,7 @@ describe('request speaker labels', () => {
       />,
     );
     const header = view.container.querySelector('article')!.firstElementChild!;
-    expect(header).toHaveTextContent(/^in reply to Analiza padających…/);
+    expect(header).toHaveTextContent(/^Vis in reply to Analiza padających…/);
   });
 
   // User report 2026-10-31, Council thread #8805: the request showed raw backticks and
