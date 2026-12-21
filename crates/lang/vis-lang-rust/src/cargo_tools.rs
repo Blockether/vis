@@ -73,9 +73,33 @@ impl CargoArgs {
         argv
     }
 
+    fn target_error(&self, stderr: &str) -> Option<Error> {
+        if self.target.is_empty()
+            || !stderr.contains(&format!(
+                "could not find specification for target \"{}\"",
+                self.target
+            ))
+        {
+            return None;
+        }
+        Some(failed(format!(
+            "Unknown compilation target {:?}. Omit target for Cargo's default. To select tests, pass paths from workspace().packages[].test_paths to run_tests.",
+            self.target
+        )))
+    }
+
+    fn checked_target(&self, done: ToolRun) -> Result<ToolRun, Error> {
+        if !done.is_ok()
+            && let Some(error) = self.target_error(&done.err)
+        {
+            return Err(error);
+        }
+        Ok(done)
+    }
+
     async fn run(&self, cx: &CallContext, argv: Vec<String>) -> Result<ToolRun, Error> {
         let cwd = directory(cx, &self.cwd).await?;
-        Ok(run(cx, argv).cwd(cwd).await?)
+        self.checked_target(run(cx, argv).cwd(cwd).await?)
     }
 }
 
@@ -256,7 +280,7 @@ async fn run_tests(cx: &CallContext, args: TestArgs) -> Result<Value, Error> {
         }
         scope_args(&mut argv, args.targets(&meta, &cwd)?);
     }
-    let done = run(cx, argv).cwd(cwd).await?;
+    let done = args.cargo.checked_target(run(cx, argv).cwd(cwd).await?)?;
     crate::encoded(test_result(&done))
 }
 
@@ -463,6 +487,21 @@ fn output_tail(stderr: &str, stdout: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unknown_target_explains_test_selection() {
+        let args = CargoArgs {
+            target: "ledger".into(),
+            ..Default::default()
+        };
+        let log = r#"error: error loading target specification: could not find specification for target "ledger""#;
+        assert!(args.target_error(log).is_some());
+        assert!(
+            args.target_error("error: could not compile finance")
+                .is_none()
+        );
+        assert!(CargoArgs::default().target_error(log).is_none());
+    }
 
     #[test]
     fn arguments_are_flat_and_scope_the_run() {

@@ -178,6 +178,12 @@ class BindingHelpTest(unittest.TestCase):
 
 
 class PrintedTest(unittest.TestCase):
+    def test_project_format_prints_sdk_text(self):
+        raw = {"changed": ["a.py"], "unchanged": [], "text": "1 file changed"}
+        result = session_display.result("py.format", raw)
+        self.assertEqual(str(result), raw["text"])
+        self.assertEqual(result, raw)
+
     def test_flat_language_results_print_sdk_text_and_keep_fields(self):
         cases = [
             ("py.run_tests", PASSED, "passed", 128),

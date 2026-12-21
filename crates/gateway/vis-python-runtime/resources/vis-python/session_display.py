@@ -149,6 +149,7 @@ LANGUAGE_FIELDS = {
     "lint_code": ("files", "diagnostics"),
     "run_tests": ("total", "passed"),
     "build": ("is_built", "artifacts"),
+    "format": ("changed", "unchanged"),
     "format_code": ("changed", "unchanged"),
     "workspace": ("root", "packages"),
 }
@@ -403,7 +404,11 @@ def formatted(value):
 
 def rows_of(value):
     """The mappings of a list answer; anything else is no row at all."""
-    return [row for row in value if isinstance(row, dict)] if isinstance(value, list) else []
+    return (
+        [row for row in value if isinstance(row, dict)]
+        if isinstance(value, list)
+        else []
+    )
 
 
 def line_of(*parts):
@@ -461,15 +466,22 @@ def members(value):
 
 def reason(value):
     """A fault is a mapping of its own; its message is what a summary shows."""
-    return one_line(value) or one_line(value.get("message") if isinstance(value, dict) else "")
+    return one_line(value) or one_line(
+        value.get("message") if isinstance(value, dict) else ""
+    )
 
 
 def record_lines(value):
     spent = ""
-    used, budget = count(value.get("iterations_used")), count(value.get("iteration_budget"))
+    used, budget = (
+        count(value.get("iterations_used")),
+        count(value.get("iteration_budget")),
+    )
     if used is not None and budget:
         spent = f"{used}/{budget} iterations"
-    head = line_of(text_of(value.get("session_id")), text_of(value.get("status")), spent)
+    head = line_of(
+        text_of(value.get("session_id")), text_of(value.get("status")), spent
+    )
     lines = [head] if head else []
     for key in ("result", "answer"):
         text = one_line(value.get(key))
@@ -486,7 +498,9 @@ def record_lines(value):
 
 
 def records(value):
-    return listing([line for row in rows_of(value) for line in record_lines(row)], "records")
+    return listing(
+        [line for row in rows_of(value) for line in record_lines(row)], "records"
+    )
 
 
 def published(value):
@@ -499,12 +513,14 @@ def published(value):
     lines = [
         line_of(
             f"published #{entry}",
-            f"thread {count(value.get('thread_id'))}" if count(value.get("thread_id")) else "",
-            "pinged all"
-            if ping == "all"
-            else (f"pinged {targets}" if targets else ""),
+            f"thread {count(value.get('thread_id'))}"
+            if count(value.get("thread_id"))
+            else "",
+            "pinged all" if ping == "all" else (f"pinged {targets}" if targets else ""),
             "reply required" if value.get("reply_required") is True else "",
-            noun(len(tasks), "task", "tasks") if isinstance(tasks, list) and tasks else "",
+            noun(len(tasks), "task", "tasks")
+            if isinstance(tasks, list) and tasks
+            else "",
         )
     ]
     title = one_line(value.get("title"))
@@ -647,7 +663,9 @@ def waited(value):
     done = value.get("done")
     if not isinstance(done, list):
         return None
-    pending = [index for index in value.get("pending") or [] if not isinstance(index, bool)]
+    pending = [
+        index for index in value.get("pending") or [] if not isinstance(index, bool)
+    ]
     lines = [
         line_of(
             noun(len(done), "done", "done"),
@@ -709,7 +727,8 @@ def repl_eval(value):
     repairs = value.get("repairs")
     if isinstance(repairs, list) and repairs:
         lines.append(
-            "↳ repaired: " + SEPARATOR.join(one_line(item) for item in repairs if one_line(item))
+            "↳ repaired: "
+            + SEPARATOR.join(one_line(item) for item in repairs if one_line(item))
         )
     if lines:
         return "\n".join(lines)

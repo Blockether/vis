@@ -29,7 +29,16 @@ fn evaluation(value: &Value) -> String {
             output.push_str(&part);
         }
     }
-    output
+    if let Some(repairs) = value.get("repairs").and_then(Value::as_array) {
+        for repair in repairs.iter().filter_map(Value::as_str) {
+            output.push_str("\n↳ repaired: ");
+            output.push_str(repair);
+        }
+    }
+    if output.trim().is_empty() {
+        return "finished".into();
+    }
+    crate::run::excerpt(output.trim_end()).into_owned()
 }
 
 fn formatted(value: &Value) -> String {
@@ -45,7 +54,23 @@ fn formatted(value: &Value) -> String {
         "would change"
     };
     if source.is_empty() {
-        format!("{changed} files {verb}")
+        let noun = if changed == 1 { "file" } else { "files" };
+        let mut line = format!("{changed} {noun} {verb}");
+        let added = count(value, "lines_added");
+        let removed = count(value, "lines_removed");
+        if added != 0 || removed != 0 {
+            line.push_str(&format!(" (+{added} -{removed})"));
+        }
+        if let Some(paths) = value.get("changed").and_then(Value::as_array) {
+            for path in paths.iter().take(10).filter_map(Value::as_str) {
+                line.push('\n');
+                line.push_str(path);
+            }
+            if changed > 10 {
+                line.push_str(&format!("\n… {} more in result[\"changed\"]", changed - 10));
+            }
+        }
+        line
     } else {
         source
     }
@@ -77,25 +102,19 @@ fn heading(value: &Value) -> Option<(&'static str, String)> {
     let result = if value.get("state").is_some() {
         (
             "ReplSession",
-            format!(
-                "{}: {} ({})",
-                text(value, "language"),
-                text(value, "state"),
-                text(value, "directory")
-            ),
+            format!("{} · {}", text(value, "language"), text(value, "state")),
         )
     } else if value.get("is_running").is_some() {
         return Some(("ReplResult", evaluation(value)));
     } else if value.get("passed").is_some() {
-        (
-            "TestResult",
-            format!(
-                "{} passed, {} failed, {} skipped",
-                count(value, "passed"),
-                count(value, "failed"),
-                count(value, "skipped")
-            ),
-        )
+        let mut line = format!("{} passed", count(value, "passed"));
+        for field in ["failed", "skipped"] {
+            let n = count(value, field);
+            if n > 0 {
+                line.push_str(&format!(", {n} {field}"));
+            }
+        }
+        ("TestResult", line)
     } else if value.get("is_built").is_some() {
         (
             "BuildResult",
@@ -119,15 +138,30 @@ fn heading(value: &Value) -> Option<(&'static str, String)> {
         ("FormatResult", formatted(value))
     } else {
         let packages = value.get("packages").unwrap_or(&Value::Null).as_array()?;
-        let names = packages
-            .iter()
-            .map(|p| text(p, "name"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        (
-            "WorkspaceResult",
-            format!("{}: {names}", text(value, "root")),
-        )
+        let mut lines = Vec::new();
+        for package in packages.iter().take(12) {
+            let mut line = text(package, "name");
+            if let Some(paths) = package.get("test_paths").and_then(Value::as_array) {
+                for (i, path) in paths.iter().take(6).filter_map(Value::as_str).enumerate() {
+                    line.push_str(if i == 0 { "  " } else { ", " });
+                    line.push_str(path);
+                }
+                if paths.len() > 6 {
+                    line.push_str(&format!(", … {} more test_paths", paths.len() - 6));
+                }
+            }
+            lines.push(line);
+        }
+        if packages.len() > 12 {
+            lines.push(format!(
+                "… {} more in result[\"packages\"]",
+                packages.len() - 12
+            ));
+        }
+        if lines.is_empty() {
+            lines.push(format!("{}: no packages", text(value, "root")));
+        }
+        ("WorkspaceResult", lines.join("\n"))
     };
     Some(result)
 }
@@ -152,7 +186,17 @@ fn summary(value: &Value) -> Option<(&'static str, String)> {
             } else {
                 "No tests ran.".into()
             };
-        } else if failed && count(value, "failed") == 0 {
+        }
+        let ms = count(value, "duration_ms");
+        if ms >= 1000 {
+            line.push_str(&format!(" · {}.{:02}s", ms / 1000, (ms % 1000) / 10));
+        } else if ms > 0 {
+            line.push_str(&format!(" · {ms}ms"));
+        }
+        if failed
+            && count(value, "failed") == 0
+            && value.get("total").and_then(Value::as_u64) != Some(0)
+        {
             line.push_str("\nTest run did not pass.");
         }
     }
@@ -201,7 +245,7 @@ mod tests {
     use super::*;
     use serde_json::json;
     #[test]
-    fn test_output_preserves_the_runner_verdict() {
+    fn output_preserves_the_runner_verdict() {
         for passed in [true, false] {
             let shown = present(json!({"total":1,"passed":1,"failed":0,"is_passed":passed}));
             assert_eq!(shown["is_passed"], passed);
@@ -240,6 +284,36 @@ mod tests {
                 "{printed}"
             );
         }
+    }
+
+    #[test]
+    fn project_summaries_expose_selection_and_keep_raw_data() {
+        let session = present(
+            json!({"language":"python","state":"ready","detail":"running","directory":"/repo"}),
+        );
+        assert_eq!(session["text"], "python · ready");
+        assert_eq!(session["directory"], "/repo");
+        let workspace = present(
+            json!({"root":"/repo","packages":[{"name":"finance","test_paths":["core/tests/ledger.rs"]}]}),
+        );
+        assert_eq!(workspace["text"], "finance  core/tests/ledger.rs");
+        let formatted = present(
+            json!({"changed":["sample.py"],"lines_added":2,"lines_removed":1,"is_written":false}),
+        );
+        assert_eq!(formatted["text"], "1 file would change (+2 -1)\nsample.py");
+        let pass = present(json!({"passed":2,"total":2,"is_passed":true,"duration_ms":840}));
+        assert_eq!(pass["text"], "2 passed · 840ms");
+    }
+
+    #[test]
+    fn evaluation_summary_is_bounded_and_never_blank() {
+        let empty = present(json!({"is_running":false,"output":"","value":""}));
+        assert_eq!(empty["text"], "finished");
+        let output = "x".repeat(4000);
+        let long = present(json!({"is_running":false,"output":output,"error":"trace end"}));
+        assert_eq!(long["output"], output);
+        let printed = text(&long, "text");
+        assert!(printed.len() < 1100 && printed.ends_with("trace end"));
     }
 
     #[test]

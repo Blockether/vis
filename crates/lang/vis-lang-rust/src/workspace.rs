@@ -334,7 +334,7 @@ mod tests {
     }
 
     #[test]
-    fn test_paths_require_the_workspace_and_local_dependencies_inside_the_session() {
+    fn paths_require_the_workspace_and_local_dependencies_inside_the_session() {
         let meta = json!({"workspace_root":"/r/project", "packages":[
             {"manifest_path":"/r/project/Cargo.toml","dependencies":[{"path":"/r/local"},{}]}
         ]});
