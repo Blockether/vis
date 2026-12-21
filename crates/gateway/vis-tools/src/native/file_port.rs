@@ -250,19 +250,32 @@ fn io_error(error: std::io::Error, path: &str) -> Error {
     Error::file("OSError", format!("{path}: {error}"))
 }
 
-fn read_limited(file: &mut File, max: usize, path: &str) -> Result<Vec<u8>, Error> {
-    let mut bytes = Vec::new();
-    file.take(max as u64)
-        .read_to_end(&mut bytes)
-        .map_err(|e| io_error(e, path))?;
-    Ok(bytes)
+impl Opened {
+    fn initial_size(&self) -> u64 {
+        #[cfg(unix)]
+        let size = self.stat.st_size.max(0) as u64;
+        #[cfg(windows)]
+        let size = self.size;
+        size
+    }
+
+    fn read_limited(&mut self, max: usize, path: &str) -> Result<Vec<u8>, Error> {
+        // Leave space to probe EOF. The size from open is only a hint.
+        let hint = self.initial_size().min(1024 * 1024) as usize;
+        let mut bytes = Vec::with_capacity(max.min(hint + 1));
+        (&mut self.file)
+            .take(max as u64)
+            .read_to_end(&mut bytes)
+            .map_err(|e| io_error(e, path))?;
+        Ok(bytes)
+    }
 }
 
 impl Files for NativeFiles<'_> {
     fn read(&self, caller: &Caller, grant: &PathGrant, max: usize) -> Result<Vec<u8>, Error> {
         live(self.policy, caller, grant, Access::Read)?;
         let mut open = open(grant, false)?;
-        let data = read_limited(&mut open.file, max.saturating_add(1), &grant.display)?;
+        let data = open.read_limited(max.saturating_add(1), &grant.display)?;
         open.verify(grant)?;
         live(self.policy, caller, grant, Access::Read)?;
         Ok(data)
@@ -276,16 +289,13 @@ impl Files for NativeFiles<'_> {
     ) -> Result<(Vec<u8>, u64), Error> {
         live(self.policy, caller, grant, Access::Read)?;
         let mut open = open(grant, false)?;
-        #[cfg(unix)]
-        let initial_size = open.stat.st_size.max(0) as u64;
-        #[cfg(windows)]
-        let initial_size = open.size;
+        let initial_size = open.initial_size();
         let read = if initial_size > max as u64 {
             16388
         } else {
             max.saturating_add(1)
         };
-        let mut body = read_limited(&mut open.file, read, &grant.display)?;
+        let mut body = open.read_limited(read, &grant.display)?;
         let is_prefix = initial_size > max as u64 || body.len() > max;
         let actual_size = if is_prefix {
             body.truncate(16388);
@@ -321,7 +331,7 @@ impl Files for NativeFiles<'_> {
         live(self.policy, caller, grant, Access::Read)?;
         live(self.policy, caller, grant, Access::Write)?;
         let mut opened = open(grant, true)?;
-        let before = read_limited(&mut opened.file, max.saturating_add(1), &grant.display)?;
+        let before = opened.read_limited(max.saturating_add(1), &grant.display)?;
         opened.verify(grant)?;
         live(self.policy, caller, grant, Access::Read)?;
         live(self.policy, caller, grant, Access::Write)?;
@@ -354,7 +364,11 @@ impl Edit<'_> {
         live(policy, caller, grant, Access::Read)?;
         live(policy, caller, grant, Access::Write)?;
         rewind(&mut self.opened.file, &grant.display)?;
-        if read_limited(&mut self.opened.file, MAX_TEXT_BYTES + 1, &grant.display)? != self.before {
+        if self
+            .opened
+            .read_limited(MAX_TEXT_BYTES + 1, &grant.display)?
+            != self.before
+        {
             return Err(Error::changed(&grant.display));
         }
         self.opened.verify(grant)

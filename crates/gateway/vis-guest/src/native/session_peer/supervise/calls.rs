@@ -54,12 +54,16 @@ impl CallReply {
         if !current(&state, lease) {
             return false;
         }
-        let alive = state
-            .eval
-            .as_mut()
-            .and_then(|eval| eval.clock.as_mut())
-            .is_some_and(|clock| clock.waiting(lease.id, waiting, Instant::now()));
-        core.changed.notify_all();
+        let Some(clock) = state.eval.as_mut().and_then(|eval| eval.clock.as_mut()) else {
+            return false;
+        };
+        // Most calls finish without parking. Only wake the supervisor when
+        // its deadline moves or the clock has expired.
+        let deadline = clock.deadline();
+        let alive = clock.waiting(lease.id, waiting, Instant::now());
+        if !alive || deadline != clock.deadline() {
+            core.changed.notify_all();
+        }
         alive
     }
 

@@ -218,6 +218,14 @@ opt-level = 3
 [profile.dev.package.crc32fast]
 opt-level = 3
 
+# File edits update the bigram index under its write lock.
+[profile.dev.package.fff-search]
+opt-level = 2
+
+# Session replies encode JSON on the gateway event loop.
+[profile.dev.package.vis-guest]
+opt-level = 2
+
 # The secret scanner runs on every tool result: speed over size, still under 1 MB.
 [profile.release.package.vis-secrets-masking]
 opt-level = 3

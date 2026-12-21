@@ -2,6 +2,7 @@
 
 | Name | Reason | Size cost |
 | --- | --- | --- |
+| memchr | Count line breaks and find edit matches in UTF-8 files. | Already in the gateway through regex-automata. No new transitive crates. |
 | serde | Typed guest frames, descriptors, worker values and jail capabilities | Build-only derives, shared runtime code |
 | serde_json | JSON Lines, descriptor JSON, capability JSON and JSON text in Python replies | Shared JSON code only |
 | tempfile (test only) | Remove package review fixtures on test exit | None in releases. |

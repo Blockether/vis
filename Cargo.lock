@@ -3879,6 +3879,7 @@ name = "vis-guest"
 version = "1.10.0"
 dependencies = [
  "libc",
+ "memchr",
  "rustix",
  "serde",
  "serde_json",

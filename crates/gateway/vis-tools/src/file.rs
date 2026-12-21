@@ -130,14 +130,8 @@ pub(crate) fn show(
             let _ = write!(body, "\n{total}│ {row}");
         }
     }
-    // Count the rest without splitting every line in an LF-only file.
-    // The shared iterator also handles lone CR and mixed line endings.
-    if total == stop {
-        total = if text.contains('\r') {
-            total + rows.count()
-        } else {
-            text.matches('\n').count() + usize::from(!text.is_empty() && !text.ends_with('\n'))
-        };
+    if let Some((offset, _)) = rows.next() {
+        total += vis_guest::runtime::file_text::line_count(&text[offset..]);
     }
     let stop = stop.min(total);
     let region = if start <= stop {
@@ -252,9 +246,8 @@ fn edit_preview(path: &str, before: &str, after: &str, verbose: bool) -> (String
     if before == after {
         return ("No changes.".into(), None);
     }
-    let lines = vis_guest::runtime::file_text::lines_inclusive;
-    let old: Vec<_> = lines(before).collect();
-    let new: Vec<_> = lines(after).collect();
+    let old = vis_guest::runtime::file_text::diff_lines(before);
+    let new = vis_guest::runtime::file_text::diff_lines(after);
     if !verbose && let Some((text, activity)) = single_line_preview(path, &old, &new) {
         return (text, Some(activity));
     }

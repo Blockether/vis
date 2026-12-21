@@ -18,7 +18,7 @@ impl FileFault {
 }
 
 /// Keep the original line endings for unified diffs, including standalone CR.
-pub fn lines_inclusive(mut text: &str) -> impl Iterator<Item = &str> {
+fn lines_inclusive(mut text: &str) -> impl Iterator<Item = &str> {
     // A single delimiter lets str search by byte on the common LF-only path.
     let mixed = text.contains('\r');
     std::iter::from_fn(move || {
@@ -39,6 +39,20 @@ pub fn lines_inclusive(mut text: &str) -> impl Iterator<Item = &str> {
         text = rest;
         Some(row)
     })
+}
+
+/// Count display lines without splitting an LF-only tail into slices.
+pub fn line_count(text: &str) -> usize {
+    if text.contains('\r') {
+        return lines_inclusive(text).count();
+    }
+    memchr::memchr_iter(b'\n', text.as_bytes()).count()
+        + usize::from(!text.is_empty() && !text.ends_with('\n'))
+}
+
+/// Keep the line endings for both sides of an edit.
+pub fn diff_lines(text: &str) -> Vec<&str> {
+    lines_inclusive(text).collect()
 }
 
 /// Iterate over display lines and their first byte offsets.
@@ -86,7 +100,9 @@ pub fn edit_text(before: &str, changes: &[Value]) -> Result<String, FileFault> {
         let mut start = 0;
         let mut at = 0;
         let mut count = 0_usize;
-        while let Some(found) = before.get(at..).and_then(|rest| rest.find(old)) {
+        // A nonempty UTF-8 needle can only match at a character boundary.
+        let finder = memchr::memmem::Finder::new(old);
+        while let Some(found) = finder.find(&before.as_bytes()[at..]) {
             let found = at.checked_add(found).ok_or_else(invalid_span)?;
             if count == 0 {
                 start = found;
@@ -162,8 +178,33 @@ mod tests {
     }
 
     #[test]
+    fn line_count_matches_display_rows() {
+        for tail in [
+            "",
+            "\n",
+            "\r",
+            "\r\n",
+            "a",
+            "é\n\n終",
+            "\r\n\r\n\r",
+            "a\rb\nc",
+        ] {
+            for n in [0, 1, 15, 16, 31, 32, 63, 64, 4096] {
+                let text = format!("{}{tail}", "β\n".repeat(n));
+                assert_eq!(line_count(&text), lines(&text).count());
+            }
+        }
+    }
+
+    #[test]
     fn edit_counts_overlaps() {
         let error = edit_text("ééé", &[json!(["éé", "x"])]).unwrap_err();
         assert!(error.message.ends_with("expected one match, found 2"));
+        let error = edit_text("aaaa", &[json!(["aa", ""])]).unwrap_err();
+        assert!(error.message.ends_with("expected one match, found 3"));
+        assert_eq!(
+            edit_text("é🙃a終", &[json!(["🙃", "x"]), json!(["終", "!"])]).unwrap(),
+            "éxa!"
+        );
     }
 }
