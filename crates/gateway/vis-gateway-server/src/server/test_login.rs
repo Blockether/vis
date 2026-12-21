@@ -7,7 +7,7 @@ use tokio::sync::oneshot;
 
 pub(crate) struct Post {
     pub proof: Vec<u8>,
-    pub accepted: oneshot::Sender<()>,
+    pub accepted: oneshot::Sender<Vec<u8>>,
 }
 type Accept = dyn Fn(&HttpRequest<Incoming>) -> bool;
 struct Login {
@@ -68,14 +68,16 @@ pub(super) async fn answer(request: HttpRequest<Incoming>) -> HttpResponse<WireB
             accepted,
         })
         .is_err()
-        || confirmed.await.is_err()
     {
         return denied();
     }
+    let Ok(body) = confirmed.await else {
+        return denied();
+    };
     HttpResponse::builder()
         .header("cache-control", "no-store")
         .header("connection", "close")
         .header("content-type", "application/json")
-        .body(WireBody(Body::Bytes(b"true".to_vec())))
+        .body(WireBody(Body::Bytes(body)))
         .unwrap()
 }

@@ -24,6 +24,7 @@ import { Enrollment } from './src/components/Enrollment';
 import { connectBrowser } from './src/lib/browser-channel';
 import { browserLogin } from './src/lib/browser-join';
 import { loadConnections, saveConnections } from './src/lib/storage';
+import { HeaderTally, HeaderTitle, SectionHeader } from './src/components/SessionNavigator';
 window.saved = loadConnections;
 window.remember = label => saveConnections([{ url: location.origin, label }]);
 window.login = async function({ id, epoch, doc, key }) {
@@ -51,7 +52,15 @@ window.login = async function({ id, epoch, doc, key }) {
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
     body: proof,
   });
-  if (!response.ok || await response.json() !== true) throw new Error('Login failed');
+  if (!response.ok) throw new Error('Login failed');
+  const project = await response.json();
+  if (project === true) return null;
+  if (Object.keys(project).sort().join() !== 'count,id,name' || project.name !== 'Personal' ||
+      typeof project.id !== 'string' || !project.id || project.count !== 0) throw new Error('Invalid project');
+  createRoot(document.querySelector('main')).render(createElement(SectionHeader, { key: project.id },
+    createElement(HeaderTitle, { name: project.name }),
+    createElement(HeaderTally, { count: project.count, unit: 'session' })));
+  return project.id;
 };
 window.mount = async function({ scan, link, id, epoch, expiry, scenario, ticket }) {
   const module = await WebAssembly.compile(await (await fetch('/join.wasm')).arrayBuffer());
@@ -195,14 +204,24 @@ async function run(engine) {
       assert.equal(calls, name === 'approve' ? 4 : name === 'disconnect' ? 1 : 2);
       assert.equal(denied, name === 'approve' ? 2 : 0);
       assert.equal(dropped, ['disconnect', 'lost-reply'].includes(name) ? 1 : 0, engine.name() + ':' + name);
+      assert.equal(await page.getByText('Personal', { exact: true }).count(), 0);
       if (name === 'approve') {
+        let personal;
         for (let i = 0; i < 4; i++) {
           const [doc, key] = await receive();
           await page.goto(origin);
           await load();
-          await page.evaluate(data => window.login(data), { id, epoch, doc, key });
+          const project = await page.evaluate(data => window.login(data), { id, epoch, doc, key });
           await checkSaved();
-          if (i >= 2) send(true);
+          if (i < 2) {
+            assert.equal(project, null);
+          } else {
+            await page.getByText('Personal', { exact: true }).waitFor();
+            await page.getByText(/^0 sessions$/i).waitFor();
+            if (i === 2) personal = project;
+            assert.equal(project, personal);
+            send(true);
+          }
         }
         assert.equal(calls, 8);
       }

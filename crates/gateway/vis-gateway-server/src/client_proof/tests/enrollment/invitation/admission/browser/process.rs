@@ -1,6 +1,7 @@
 //! A supervisor keeps the browser origin, public evidence and test anchors.
 //! The browser posts to each restarted gateway on the original port. The
 //! inherited socket carries fixture control and previous credentials only.
+mod personal;
 use super::*;
 use crate::client_proof::{authority::Authority, invitation::admission::restore_browser};
 use std::{
@@ -206,7 +207,9 @@ fn serve_login(
         let current = a.finish(login, target, &p, &post.proof).unwrap();
         assert!(a.resume(target, &p, &prior).is_err());
         assert!(a.resume(target, &p, current.ticket()).is_ok());
-        post.accepted.send(()).unwrap();
+        let page = || personal::page(&a, &current, target, &p, &ledger, state.member);
+        assert!(personal::page(&a, &current, target, &p, &ledger, scope.owner).is_err());
+        post.accepted.send(page().unwrap()).unwrap();
         let mut ack = [0];
         pipe.read_exact(&mut ack).unwrap();
         assert_eq!(ack, [1]);
@@ -214,6 +217,7 @@ fn serve_login(
         send(&mut pipe, &post.proof);
         if phase == 1 {
             a.revoke(target).unwrap();
+            assert!(page().is_err());
             assert!(a.resume(target, &p, current.ticket()).is_err());
         }
     }
