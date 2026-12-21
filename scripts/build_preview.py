@@ -5,6 +5,7 @@ can race with writes; snapshots, clones and open files can retain blocks.
 """
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -14,13 +15,10 @@ import tomllib
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
+from build_policy import eligible, require
+
 SIGNATURE = b"Signature: 8a477f597d28d172789f06886806bc55"
 SERVER = "vis-gateway-server"
-
-
-def require(ok, reason):
-    if not ok:
-        raise OSError(reason)
 
 
 def stamp(info):
@@ -125,6 +123,8 @@ def cargo_locks(parent):
                     stamp(info) == stamp(now) and now.st_nlink == 1, "replaced lock"
                 )
 
+            return LOCKS[-1], fd
+
         verify()
         yield verify
         verify()
@@ -220,12 +220,24 @@ def inventory(server, deadline):
     return observed, sorted(candidates, key=lambda row: row["path"])
 
 
+def inventory_digest(observed):
+    ordered = sorted(
+        (key if isinstance(key, tuple) else (key,), value)
+        for key, value in observed.items()
+    )
+    return hashlib.sha256(json.dumps(ordered).encode()).hexdigest()
+
+
 def locked_manifest(root, timeout=30):
     """Review only. Two matching scans cannot exclude arbitrary direct writers."""
     deadline = time.monotonic() + timeout
     with profile(root) as debug, cargo_locks(debug) as verify:
         with opened(debug, "build") as build, opened(build, SERVER) as server:
             before, files = inventory(server, deadline)
+            name, fd = verify()
+            kept, skipped = eligible(
+                root / "target", files, deadline, (root / "target/debug" / name, fd)
+            )
             verify()
             require(
                 (before, files) == inventory(server, deadline),
@@ -237,9 +249,11 @@ def locked_manifest(root, timeout=30):
         "allowed": False,
         "reason": "Cargo locks do not exclude direct writers. Review only.",
         "target": str(root / "target"),
-        "files": files,
-        "count": len(files),
-        "allocated_bytes": sum(row["allocated"] for row in files),
+        "inventory_sha256": inventory_digest(before),
+        "files": kept,
+        "skipped": skipped,
+        "count": len(kept),
+        "allocated_bytes": sum(row["allocated"] for row in kept),
     }
 
 
@@ -331,7 +345,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--manifest",
         action="store_true",
-        help="list single-link gateway test objects under Cargo locks; never delete",
+        help="list closed single-link gateway test objects older than 2h under Cargo locks; never delete",
     )
     args = parser.parse_args()
     try:

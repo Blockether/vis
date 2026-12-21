@@ -2,8 +2,9 @@
 
 import os
 import time
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 
+import build_policy
 import build_preview
 import pytest
 from build_preview import LOCKS, locked_manifest, opened, preview, require
@@ -29,11 +30,15 @@ def tree(tmp_path):
 
 def put(path):
     path.write_bytes(os.urandom(16384))
+    os.utime(path, ns=(1, 1))
     return path.stat().st_blocks * 512
 
 
 @pytest.fixture
-def candidate(tree):
+def candidate(tree, monkeypatch):
+    if build_policy.sys.platform != "darwin":
+        # Portable fixture tests simulate closed files. No such fallback in the CLI.
+        monkeypatch.setattr(build_policy, "busy", lambda *args, **kwargs: set())
     root, _, out = tree
     for name in LOCKS:
         (root / "target/debug" / name).touch()
@@ -81,10 +86,13 @@ def removal_trial(candidate):
         owned = {}
         for suffix in ("one", "two"):
             path = out / retained.name.replace(".abc.", f".{suffix}.")
-            handle = stack.enter_context(path.open("xb", buffering=0))
-            handle.write(os.urandom(4096))
-            owned[path.name] = handle.fileno()
+            with path.open("xb") as handle:
+                handle.write(os.urandom(4096))
+            os.utime(path, ns=(1, 1))
+            owned[path.name] = None
         plan = locked_manifest(root)
+        for name in owned:
+            owned[name] = stack.enter_context((out / name).open("rb")).fileno()
         key = out.parent.name
         expected = {
             name: build_preview.identity(os.fstat(fd)) for name, fd in owned.items()
@@ -99,10 +107,25 @@ def removal_trial(candidate):
         output = stack.enter_context(opened(None, out, ancestor=True))
         spent = False
 
-        def apply(selection):
+        def fake_publish(notice, *, ping):
+            assert ping == "all" and "2 vis-gateway-server" in notice
+            return 42
+
+        def apply(selection, publish=fake_publish):
             nonlocal spent
-            require(not spent and selection == selected, "unapproved selection")
+            require(not spent and selection == selected, "changed or spent selection")
             spent = True
+            try:
+                with build_policy.announced(
+                    plan, selection, publish, apply.report
+                ) as deleted:
+                    execute(deleted)
+            finally:
+                removed.extend(os.path.basename(p) for p in apply.report["removed"])
+
+        apply.report = {}
+
+        def execute(deleted):
             with (
                 build_preview.profile(root) as debug,
                 build_preview.cargo_locks(debug) as verify,
@@ -111,12 +134,15 @@ def removal_trial(candidate):
                     opened(debug, "build") as build,
                     opened(build, build_preview.SERVER) as server,
                 ):
-                    run(server, verify)
+                    run(server, verify, deleted)
 
-        def run(server, verify):
+        def run(server, verify, deleted):
             deadline = time.monotonic() + 10
-            before, rows = build_preview.inventory(server, deadline)
-            require(rows == plan["files"], "stale plan")
+            before, _ = build_preview.inventory(server, deadline)
+            require(
+                build_preview.inventory_digest(before) == plan["inventory_sha256"],
+                "stale plan",
+            )
             with (
                 opened(server, key) as unit,
                 opened(unit, "out", ancestor=True) as current,
@@ -137,11 +163,20 @@ def removal_trial(candidate):
                         build_preview.identity(source) == expected[name],
                         "changed source",
                     )
+                    lock, lock_fd = verify()
+                    control = root / "target/debug" / lock, lock_fd
+                    build_policy.check_object(out / name, source, fd, control, deadline)
+                    require(
+                        build_preview.identity(
+                            os.stat(name, dir_fd=output, follow_symlinks=False)
+                        )
+                        == expected[name],
+                        "changed during probe",
+                    )
                     verify()
-                    os.rename(name, name, src_dir_fd=output, dst_dir_fd=stage_fd)
-                    # Rename changes ctime. Check the pinned inode and every other
-                    # field again. Never unlink from the mutable source directory.
+                    relative = str((out / name).relative_to(root / "target"))
                     try:
+                        os.rename(name, name, src_dir_fd=output, dst_dir_fd=stage_fd)
                         staged = os.stat(name, dir_fd=stage_fd, follow_symlinks=False)
                         require(
                             os.path.samestat(staged, os.fstat(fd)), "wrong staged inode"
@@ -150,9 +185,26 @@ def removal_trial(candidate):
                             build_preview.identity(staged)[3:] == expected[name][3:],
                             "changed staged file",
                         )
+                        build_policy.check_object(
+                            stage / name, staged, fd, control, deadline
+                        )
+                        require(
+                            build_preview.identity(
+                                os.stat(name, dir_fd=stage_fd, follow_symlinks=False)
+                            )
+                            == build_preview.identity(staged),
+                            "changed during probe",
+                        )
                         verify()
                         os.unlink(name, dir_fd=stage_fd)
-                    except OSError:
+                        deleted.append(relative)
+                    except BaseException:
+                        if not os.listdir(stage_fd):
+                            # Interrupted after unlink or before rename.
+                            if os.fstat(fd).st_nlink == 0 and relative not in deleted:
+                                deleted.append(relative)
+                            raise
+                        apply.report["stage"] = name
                         # Restore without replacing a concurrent writer's entry.
                         # A failed restore leaves the object in private staging.
                         try:
@@ -165,14 +217,8 @@ def removal_trial(candidate):
                             )
                         except OSError as error:
                             raise OSError(f"{name} retained in stage") from error
-                        try:
-                            os.unlink(name, dir_fd=stage_fd)
-                        except OSError as error:
-                            raise OSError(
-                                f"{name} restored but retained in stage: {error}"
-                            ) from error
+                        # Never unlink a second time on the error path.
                         raise
-                    removed.append(name)
                     require(os.fstat(fd).st_nlink == 0, "unexpected surviving link")
                     del before[key, "out", name]
                     before[key, "out"] = build_preview.identity(os.fstat(output))
@@ -184,11 +230,91 @@ def removal_trial(candidate):
         yield root, out, stage, selected, apply, removed
 
 
+@pytest.mark.parametrize("receipt", [None, False, True, 0, -1])
+def test_failed_publication(removal_trial, receipt):
+    root, _, _, selected, apply, removed = removal_trial
+    before = snapshot(root)
+    with pytest.raises(OSError, match="publication failed"):
+        apply(selected, lambda notice, ping: receipt)
+    assert snapshot(root) == before and not removed
+    assert apply.report["failure"] and apply.report["estimated_removed_bytes"] == 0
+
+
+def test_publication_precedes_validation(removal_trial):
+    root, _, _, selected, apply, removed = removal_trial
+
+    def publish(notice, *, ping):
+        assert ping == "all" and "manifest SHA256" in notice
+        (root / "target" / selected[1]).write_bytes(b"changed during announcement")
+        return 9
+
+    with pytest.raises(OSError, match="stale plan"):
+        apply(selected, publish)
+    assert not removed and apply.report["entry"] == 9
+
+
+@pytest.mark.parametrize("offset", [-1, 0, 1])
+def test_age_boundary(candidate, monkeypatch, offset):
+    root, path = candidate
+    now = time.time_ns()
+    modified = now - build_policy.MIN_AGE_NS + offset
+    os.utime(path, ns=(modified, modified))
+    monkeypatch.setattr(time, "time_ns", lambda: now)
+    report = locked_manifest(root)
+    assert report["count"] == int(offset < 0)
+    if offset >= 0:
+        assert list(report["skipped"].values()) == ["age"]
+
+
+mac_probe = pytest.mark.skipif(
+    build_policy.sys.platform != "darwin", reason="macOS lsof probe"
+)
+
+
+@mac_probe
+def test_open_before_manifest(candidate):
+    root, path = candidate
+    with path.open("rb"):
+        report = locked_manifest(root)
+    assert not report["files"] and list(report["skipped"].values()) == ["open"]
+
+
+@mac_probe
+def test_open_after_manifest(removal_trial):
+    root, _, _, selected, apply, removed = removal_trial
+    with (
+        (root / "target" / selected[0]).open("rb"),
+        pytest.raises(OSError, match="now open"),
+    ):
+        apply(selected)
+    assert not removed
+
+
+@mac_probe
+def test_missing_control(candidate, monkeypatch):
+    root, _ = candidate
+
+    def empty(*args, **kwargs):
+        return build_policy.subprocess.CompletedProcess([], 1, b"", b"")
+
+    monkeypatch.setattr(build_policy.subprocess, "run", empty)
+    with pytest.raises(OSError, match="control"):
+        locked_manifest(root)
+
+
+def test_unknown_platform_refuses(monkeypatch):
+    monkeypatch.setattr(build_policy.sys, "platform", "unsupported")
+    with pytest.raises(OSError, match="not validated"):
+        build_policy.busy([], None, 0)
+
+
 def test_selective_trial(removal_trial):
     root, out, stage, selected, apply, removed = removal_trial
     before = snapshot(root)
     apply(selected)
     assert removed == [os.path.basename(name) for name in selected]
+    assert apply.report["entry"] == 42 and not apply.report["skipped"]
+    assert apply.report["measured_reclaimed_bytes"] is None
     after = snapshot(root)
     assert before.keys() - after.keys() == {root / "target" / name for name in selected}
     assert not list(stage.iterdir())
@@ -197,7 +323,7 @@ def test_selective_trial(removal_trial):
         for path, value in after.items()
         if path not in (out, stage)
     )
-    with pytest.raises(OSError, match="unapproved"):
+    with pytest.raises(OSError, match="spent selection"):
         apply(selected)
 
 
@@ -255,7 +381,81 @@ def test_trial_source_swap(removal_trial, monkeypatch, collision):
         assert (stage / name).read_bytes() == b"replacement"
     else:
         assert (out / name).read_bytes() == b"replacement"
-        assert not list(stage.iterdir())
+        assert (stage / name).samefile(out / name)
+
+
+@pytest.mark.parametrize("recorded", [False, True])
+def test_interrupted_accounting(removal_trial, monkeypatch, recorded):
+    _, _, _, selected, apply, removed = removal_trial
+    announce = build_policy.announced
+
+    class Interrupted(list):
+        interrupted = False
+
+        def append(self, value):
+            if self.interrupted:
+                return super().append(value)
+            self.interrupted = True
+            if recorded:
+                super().append(value)
+            raise KeyboardInterrupt
+
+    @contextmanager
+    def inject(plan, selection, publish, report):
+        with announce(plan, selection, publish, report):
+            report["removed"] = Interrupted()
+            yield report["removed"]
+
+    monkeypatch.setattr(build_policy, "announced", inject)
+    with pytest.raises(KeyboardInterrupt):
+        apply(selected)
+    assert removed == [os.path.basename(selected[0])]
+    assert selected[0] not in apply.report["skipped"]
+
+
+@pytest.mark.parametrize("after", ["rename", "unlink"])
+def test_interrupt_after_move(removal_trial, monkeypatch, after):
+    root, _, stage, selected, apply, removed = removal_trial
+    original = getattr(os, after)
+
+    def interrupt(*args, **kwargs):
+        original(*args, **kwargs)
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, after, interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            apply(selected)
+    assert apply.report["failure"] == "KeyboardInterrupt"
+    assert (root / "target" / selected[1]).exists()
+    if after == "rename":
+        assert not removed and (root / "target" / selected[0]).exists()
+        assert list(stage.iterdir())
+    else:
+        assert removed == [os.path.basename(selected[0])]
+
+
+def test_rollback_does_not_unlink_replacement(removal_trial, monkeypatch):
+    _, out, stage, selected, apply, _ = removal_trial
+    original = os.link
+
+    def replace(name, *args, **kwargs):
+        original(name, *args, **kwargs)
+        (stage / name).rename(stage / "saved")
+        (stage / name).write_bytes(b"new")
+
+    def reject(path, *args):
+        if path.parent == stage:
+            raise OSError("abort")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "link", replace)
+        patch.setattr(build_policy, "check_object", reject)
+        with pytest.raises(OSError, match="abort"):
+            apply(selected)
+    name = os.path.basename(selected[0])
+    assert (stage / name).read_bytes() == b"new"
+    assert (out / name).samefile(stage / "saved")
 
 
 def test_trial_partial_failure(removal_trial, monkeypatch):
@@ -263,20 +463,20 @@ def test_trial_partial_failure(removal_trial, monkeypatch):
     original = os.unlink
 
     def fail_second(name, **kwargs):
-        if removed:
+        if apply.report["removed"]:
             raise PermissionError("injected failure")
         original(name, **kwargs)
 
     with monkeypatch.context() as patch:
         patch.setattr(os, "unlink", fail_second)
-        with pytest.raises(
-            OSError, match="restored but retained in stage: injected failure"
-        ):
+        with pytest.raises(PermissionError, match="injected failure"):
             apply(selected)
     assert removed == [os.path.basename(selected[0])]
+    assert apply.report["failure"] and selected[1] in apply.report["skipped"]
     assert (out / os.path.basename(selected[1])).exists()
     assert (stage / os.path.basename(selected[1])).exists()
-    with pytest.raises(OSError, match="unapproved"):
+    assert apply.report["stage"] == os.path.basename(selected[1])
+    with pytest.raises(OSError, match="spent selection"):
         apply(selected)
     with build_preview.profile(root) as debug, build_preview.cargo_locks(debug):
         pass
