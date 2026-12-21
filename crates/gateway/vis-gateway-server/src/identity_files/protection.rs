@@ -62,6 +62,8 @@ pub struct Platform {
 }
 impl Platform {
     pub fn private_group(group: &str) -> Result<Self, StoreError> {
+        #[cfg(all(test, feature = "identity-bootstrap"))]
+        super::ordinary::PLATFORM.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let (prefix, app) = group.split_once('.').ok_or(Locked)?;
         if prefix.len() != 10
             || !prefix
@@ -329,6 +331,8 @@ impl<'a> Secrets<'a> {
         self.provider.provision(self.slot)
     }
     fn check(&self) -> Result<(), StoreError> {
+        #[cfg(all(test, feature = "identity-bootstrap"))]
+        super::ordinary::PROVIDER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if self.policy != self.provider.policy() {
             return Err(Locked);
         }

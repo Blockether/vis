@@ -3,6 +3,8 @@
 //! Framing is not authentication. Authenticate with `WrappingKey::unlock`.
 #[cfg(feature = "identity-bootstrap")]
 pub mod bootstrap;
+#[cfg(all(test, feature = "identity-bootstrap"))]
+mod ordinary;
 pub mod protection;
 #[cfg(all(feature = "identity-bootstrap", target_os = "macos"))]
 pub(crate) mod worker_state;
@@ -146,6 +148,8 @@ fn private(file: &File, directory: bool) -> Result<(), StoreError> {
 
 impl LocalFiles {
     pub fn open(root: &Path, owner: Custodian) -> Result<Self, StoreError> {
+        #[cfg(all(test, feature = "identity-bootstrap"))]
+        ordinary::FILES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut parts = root.components();
         if parts.next() != Some(Component::RootDir) || parts.as_path().as_os_str().is_empty() {
             return Err(Unreadable);
