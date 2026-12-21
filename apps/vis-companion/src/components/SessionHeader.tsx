@@ -4,13 +4,12 @@ import { Input } from '@/components/ui/input';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { GOAL_STATUSES } from '../lib/gateway-vocabulary.generated';
 import type { SessionGoal } from '../lib/types';
-import { PathStep, type AgentPath } from './AgentCrumb';
-import { menuPosition, type AnchorBox, type MenuPosition } from '../lib/anchored-menu';
+import { EDGE_MARGIN, menuPosition, type AnchorBox, type MenuPosition } from '../lib/anchored-menu';
 import { useClock } from '../lib/clock';
 import { appStateWord, canOpenApp } from '../lib/app-view';
 import { copiedSessionId } from '../lib/session-id';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
-import { MENU_WIDTH } from '@/components/ui/menu-sizes';
+import { layoutViewport } from '../lib/viewport-metrics';
 import {
   AlertIcon,
   AppIcon,
@@ -53,8 +52,6 @@ function GoalMark({ goal }: { goal: SessionGoal }) {
 
 export type SessionHeaderModel = Readonly<{
   title: string;
-  /** The path of a subagent session from its leader. It replaces the title, like the TUI header. */
-  agentPath?: AgentPath;
   sessionId: string;
   connected: boolean;
   /** `provider@label/model`, when the session runs on one of several accounts of a provider. */
@@ -87,10 +84,9 @@ function SessionTitle({ model, rename, stopRename, openMenu, expanded }: {
   expanded: boolean;
 }) {
   const goal = model.goal?.status === 'cleared' || model.goal?.status === 'complete' ? null : model.goal;
-  const path = model.agentPath;
   return (
     <h1 className="flex min-w-0 items-center type-navigation-copy emphasis-heading text-white">
-      {rename && !path ? (
+      {rename ? (
         <Input
           autoFocus
           aria-label="Session title"
@@ -107,12 +103,6 @@ function SessionTitle({ model, rename, stopRename, openMenu, expanded }: {
             if (next && next !== model.title) rename(next);
           }}
         />
-      ) : path ? (
-        <span data-agent-path className="min-w-0 truncate">
-          <PathStep step={path.parent} />
-          {' → '}
-          <PathStep step={path.self} />
-        </span>
       ) : (
         <Button type="button" variant="plain" className="min-w-0 truncate text-left"
           aria-haspopup="dialog" aria-expanded={expanded} onClick={openMenu}>
@@ -124,8 +114,15 @@ function SessionTitle({ model, rename, stopRename, openMenu, expanded }: {
   );
 }
 
-/** The session menu is narrow, like the menu it copies: verbs, not sentences. */
-const SESSION_MENU_WIDTH = 240;
+function sessionMenuPosition(trigger: HTMLButtonElement) {
+  const box = trigger.getBoundingClientRect();
+  const viewport = layoutViewport();
+  const width = Math.min(240, viewport.width - 2 * EDGE_MARGIN);
+  const right = box.left + width <= viewport.width - EDGE_MARGIN ? box.left + width : box.right;
+  const bottom = trigger.closest('header')?.getBoundingClientRect().bottom || box.bottom;
+  const at = menuPosition({ top: box.top, bottom, right }, width, viewport);
+  return at && { ...at, width };
+}
 
 /**
  * The row that lists what the session keeps in secret. It stands as its own component so
@@ -180,7 +177,7 @@ export function SessionHeader({
   useEffect(() => {
     if (answered.current === asked) return;
     answered.current = asked;
-    if (kebab.current) setMenu(menuPosition(kebab.current.getBoundingClientRect(), MENU_WIDTH));
+    if (kebab.current) setMenu(sessionMenuPosition(kebab.current));
   }, [asked]);
   // WHAT THE CLIPBOARD ANSWERED, worn by the row that asked it. Copying is silent, so
   // the row leaves the menu standing and reports in its own mark for a moment; a verb
@@ -188,19 +185,13 @@ export function SessionHeader({
   const [copy, setCopy] = useState<'copied' | 'failed' | null>(null);
   const copyReset = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(copyReset.current), []);
-  // The menu hangs from the chevron, also when the title opened it.
-  const titleRow = useRef<HTMLDivElement>(null);
   const [renaming, setRenaming] = useState(false);
   const [deleteArmed, setDeleteArmed] = useState(false);
-  // The menu drops under the title, from its left edge.
   const openMenu = () => {
     if (!kebab.current) return;
     commands.onMenuOpen?.();
-    const box = kebab.current.getBoundingClientRect();
-    const left = titleRow.current?.getBoundingClientRect().left ?? box.right - SESSION_MENU_WIDTH;
-    const at = menuPosition({ top: box.top, bottom: box.bottom, right: left + SESSION_MENU_WIDTH }, SESSION_MENU_WIDTH);
     setDeleteArmed(false);
-    setMenu(at && { ...at, width: SESSION_MENU_WIDTH });
+    setMenu(sessionMenuPosition(kebab.current));
   };
   const closeMenu = useCallback(() => {
     window.clearTimeout(copyReset.current);
@@ -266,9 +257,7 @@ export function SessionHeader({
     >
       {navigation}
       <div className="flex min-w-0 flex-1 flex-col justify-center px-(--layout-md) py-(--layout-xs) mouse:py-0">
-        {/* Like Codex, the session menu hangs from a down chevron beside the title, always
-            shown. A press on the title opens it too; a path step keeps its own press. */}
-        <div ref={titleRow} className="flex min-w-0 items-center gap-(--layout-xs)" data-session-title>
+        <div className="flex min-w-0 items-center gap-(--layout-xs)" data-session-title>
           <SessionTitle model={model} rename={renaming ? commands.rename : undefined}
             stopRename={() => setRenaming(false)} openMenu={openMenu} expanded={menu !== null} />
         <Button
@@ -305,7 +294,7 @@ export function SessionHeader({
         )}
       </div>
       {menu && (
-        <DropdownMenu open onOpenChange={closeMenu}><DropdownMenuContent label="Session actions" at={menu}>
+        <DropdownMenu open onOpenChange={closeMenu}><DropdownMenuContent label="Session actions" at={menu} className="border border-edge py-(--layout-xs)">
           <SessionMenuLinks {...{ commands, closeMenu, setRenaming, apps }} />
           <SessionMenuArtifacts {...{ model, produced, closeMenu, commands, shortId, copy, copySessionId }} />
           <SessionMenuActions {...{ commands, kebab, closeMenu, deleteArmed, setDeleteArmed }} />

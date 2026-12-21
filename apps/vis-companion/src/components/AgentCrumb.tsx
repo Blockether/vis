@@ -1,5 +1,5 @@
 import { type AgentStep } from './agent-path';
-export type { AgentStep, AgentPath } from './agent-path';
+export type { AgentStep } from './agent-path';
 
 /** One step of the path: the role word, then `·` and the name, like `IMPLEMENT · Fix parser`. */
 export function PathStep({ step }: { step: AgentStep }) {

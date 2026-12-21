@@ -103,27 +103,27 @@ describe('the composer under an open artifacts sheet', () => {
 // that changed the title block moved the whole band on a phone and nowhere else.
 // `DialogHeader isUnderNotch` clears a notch the same way.
 
-// User request: only the leader gives a subagent work. The subagent header shows its path.
+// User request: only the leader gives a subagent work.
 describe('a subagent session', () => {
-  it('has no composer, and its header names the path from the leader', async () => {
+  it('has no composer, and its header shows only the session title', async () => {
     renderSessionScreen({
       session: sessionFixture({ title: 'Fix the parser', agent: { role: 'subagent', parent_id: 'lead', leader_id: 'lead' } }),
       client: {},
     });
-    expect(await screen.findByRole('heading', { name: 'leader → Fix the parser' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Fix the parser' })).toBeInTheDocument();
     expect(screen.queryByRole('textbox', { name: 'Message Vis' })).toBeNull();
     expect(screen.queryByRole('button', { name: /^(Send|Queue) message$/ })).toBeNull();
   });
 
-  it('opens the parent with ←, and its path is no link', async () => {
+  it('opens the parent with ←', async () => {
     const opened: string[] = [];
     renderSessionScreen({
       session: sessionFixture({ title: 'Fix the parser', agent: { role: 'subagent', parent_id: 'lead', leader_id: 'lead' } }),
       client: {},
       onOpenSession: (sid) => void opened.push(sid),
     });
-    await screen.findByRole('heading', { name: 'leader → Fix the parser' });
-    expect(screen.queryByRole('button', { name: 'leader → Fix the parser' })).toBeNull();
+    await screen.findByRole('heading', { name: 'Fix the parser' });
+    expect(screen.getByRole('button', { name: 'Fix the parser' })).toHaveAttribute('aria-haspopup', 'dialog');
     fireEvent.keyDown(document.body, { key: 'ArrowLeft' });
     expect(opened).toEqual(['lead']);
     expect(screen.queryByRole('button', { name: 'Back to sessions' })).toBeNull();

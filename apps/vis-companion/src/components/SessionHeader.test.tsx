@@ -31,7 +31,18 @@ describe('SessionHeader', () => {
     const title = within(heading).getByRole('button', { name: model.title });
     expect(title).toHaveAttribute('aria-haspopup', 'dialog');
     fireEvent.click(title);
-    expect(screen.getByRole('dialog', { name: 'Session actions' })).toBeInTheDocument();
+    const menu = screen.getByRole('dialog', { name: 'Session actions' });
+    expect(menu.style.getPropertyValue('--menu-left')).toBe('320px');
+  });
+
+  it('aligns the right edges when the menu cannot fit to the right', () => {
+    render(<SessionHeader model={model} commands={{ toggleArtifacts: vi.fn() }} />);
+    const trigger = screen.getByRole('button', { name: /^Session actions/ });
+    const right = window.innerWidth - 24;
+    vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue(new DOMRect(right - 12, 10, 12, 12));
+    fireEvent.click(trigger);
+    const menu = screen.getByRole('dialog', { name: 'Session actions' });
+    expect(menu.style.getPropertyValue('--menu-left')).toBe(`${right - 240}px`);
   });
 
   it('names the account the session runs on under the title', () => {

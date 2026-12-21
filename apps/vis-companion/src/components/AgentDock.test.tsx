@@ -3,7 +3,6 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Subagent } from '../lib/types';
 import { agentHop, arrowsTaken } from './agent-navigation';
-import { agentPath } from './agent-path';
 import { TeamView } from './team-view';
 import { AgentDock } from './AgentDock';
 
@@ -78,34 +77,6 @@ describe('AgentDock', () => {
     fireEvent.click(line);
     expect(rows()).toHaveLength(1);
     expect(rows()[0]).toHaveTextContent(/^researchA1Read the logsrunning$/);
-  });
-});
-
-// User report: a subagent session had two headers. One header shows the session path.
-describe('agentPath', () => {
-  const lead = { parent_id: 'lead', leader_id: 'lead' };
-
-  it('keeps the way back before the team rows arrive', () => {
-    expect(agentPath('a2', lead, [], 'Fix the bug')).toEqual({
-      parentId: 'lead', parent: { role: { text: 'leader', ink: 'text-role-leader' } }, self: { label: 'Fix the bug' } });
-  });
-
-  it('names a child of the leader with its role and its #N', () => {
-    expect(agentPath('a2', lead, [base, asking], 'title')).toEqual({ parentId: 'lead', parent: { role: { text: 'leader', ink: 'text-role-leader' } },
-      self: { role: { text: 'implement', ink: 'text-role-implement' }, label: 'A2' } });
-  });
-
-  it('names the parent of a grandchild by its role and name', () => {
-    const grandchild: Subagent = { ...base, session_id: 'g1', parent_id: 'a1', team_id: 'a1-turn', title: 'Grep logs' };
-    expect(agentPath('g1', { parent_id: 'a1', leader_id: 'lead' }, [base, grandchild], 'title')).toEqual({
-      parentId: 'a1',
-      parent: { role: { text: 'research', ink: 'text-role-research' }, label: 'A1' },
-      self: { role: { text: 'research', ink: 'text-role-research' }, label: 'Grep logs' },
-    });
-  });
-
-  it('gives no path to a leader session', () => {
-    expect(agentPath('lead', { leader_id: 'lead' }, [base], 'title')).toBeUndefined();
   });
 });
 

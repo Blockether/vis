@@ -1,5 +1,4 @@
 import { useEffect, useEffectEvent, useRef } from 'react';
-import { agentPath } from '../../components/agent-path';
 import { waitLine } from '../../components/agent-team';
 import type { SessionHeaderCommands, SessionHeaderModel } from '../../components/SessionHeader';
 import { agentHop, arrowsTaken } from '../../components/agent-navigation';
@@ -39,7 +38,6 @@ export function buildHeaderModel({
     goal: sessionGoal,
     // Only a route on one of several accounts names one (`provider@label/model`).
     route: modelLabel?.includes('@') ? modelLabel : null,
-    agentPath: isSubagent && session?.agent ? agentPath(sid, session.agent, team.agents, title) : undefined,
   };
 
   return { isSubagent, waitNote, headerModel };
