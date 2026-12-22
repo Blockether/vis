@@ -156,6 +156,8 @@ describe('ImageViewer', () => {
     act(() => control('Pen colour').click());
     expect(document.querySelector('input[type="color"]')).toBeNull();
     expect(document.querySelector('[aria-label="Hex colour"]')).toHaveValue('#dc2626');
+    expect(document.querySelector('[aria-label="Image colours"] input[type="range"]')).toBeNull();
+    expect(document.querySelector('[aria-label="Colour spectrum"]')).toHaveClass('aspect-square');
     const hex = () => document.querySelector<HTMLInputElement>('input[aria-label="Hex colour"]')!;
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(hex(), '#12ab34');
@@ -234,7 +236,7 @@ describe('ImageViewer', () => {
       const dialog = document.querySelector('dialog[open]')!;
       const bar = dialog.querySelector('[data-slot="viewer-bar"]');
       expect(bar).toHaveClass('h-(--layout-header)');
-      expect(bar?.querySelector('button')).toHaveClass('text-white');
+      expect(bar?.querySelector('button[aria-label^="Close "], button[aria-label="Cancel crop"]')).toHaveClass('text-white');
       expect(bar?.closest('[class*="mix-blend-difference"]')).toBeNull();
       for (const element of dialog.querySelectorAll('[class]')) {
         expect(element.getAttribute('class')).not.toMatch(/(?:^|[ :])rounded(?!-none)(?:-| |$)/);
@@ -261,8 +263,9 @@ describe('ImageViewer', () => {
       expect(strip).toContainElement(control(tool));
       expect(control(tool)).toBeVisible();
     }
-    expect(strip?.parentElement).toHaveClass('h-(--layout-header)');
-    expect(document.querySelector('[data-slot="viewer-stage"]')).toHaveClass('[--tools-height:var(--layout-header)]');
+    expect(strip?.closest('[data-slot="viewer-bar"]')).toContainElement(control('Save changes'));
+    expect(control('Save changes')).toHaveTextContent('Save');
+
     expect(strip?.className).not.toContain('mix-blend');
     for (const name of ['Move', 'Pen', 'Text', 'Rectangle', 'Eraser', 'Crop', 'Adjustments']) {
       expect(control(name)).toHaveClass('text-white');

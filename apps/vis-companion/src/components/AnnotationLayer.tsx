@@ -820,7 +820,7 @@ function ShapePicker({ tool, onTool, shapesOpen, onShapes }: ToolPickerProps) {
       </Button>
       {shapesOpen && (
         <DropdownMenuContent size="sm" label="Shapes" style={{ width: COMPACT_MENU.width }}
-          className="absolute bottom-full left-1/2 z-30 mb-(--layout-xxl) max-w-[80cqw] -translate-x-1/2">
+          className="absolute top-full left-1/2 z-30 mt-(--layout-xxl) max-w-[80cqw] -translate-x-1/2 @max-xl:top-auto @max-xl:bottom-full @max-xl:mb-(--layout-xxl)">
           {figures.map((item) => (
             <DropdownMenuItem key={item.tool} size="sm" className={COMPACT_MENU.item}
               aria-label={item.label} aria-pressed={current === item} onSelect={() => { setLastShape(item); onTool(item.tool); }}>

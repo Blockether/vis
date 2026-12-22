@@ -28,7 +28,8 @@ function clamp(value: number) {
   return Math.max(0, Math.min(1, value));
 }
 
-function ColourEditor({ color, onColor, onPick }: {
+function ColourEditor({ color, onColor, onPick, wheel = false }: {
+  wheel?: boolean;
   color: string;
   onColor: (value: string) => void;
   onPick?: () => void;
@@ -43,18 +44,32 @@ function ColourEditor({ color, onColor, onPick }: {
     const hex = toHex(next);
     if (commit && hex !== color) onColor(hex);
   }
+  const angle = hsv.hue * Math.PI / 180;
+  // Radius is inverse HSL lightness. Pure hues sit halfway to the black rim.
+  const radius = 1 - hsv.value * (1 - hsv.saturation / 2);
+  function wheelColour(hue: number, distance: number): HSV {
+    return { hue, saturation: clamp(2 * distance), value: clamp(2 * (1 - distance)) };
+  }
   function point(event: PointerEvent<HTMLDivElement>, commit: boolean) {
     const rect = event.currentTarget.getBoundingClientRect();
+    if (wheel) {
+      const x = 2 * (event.clientX - rect.left) / rect.width - 1;
+      const y = 2 * (event.clientY - rect.top) / rect.height - 1;
+      const hue = (Math.atan2(x, -y) * 180 / Math.PI + 360) % 360;
+      update(wheelColour(hue, Math.hypot(x, y)), commit);
+      return;
+    }
     update({ ...hsv, saturation: clamp((event.clientX - rect.left) / rect.width),
       value: 1 - clamp((event.clientY - rect.top) / rect.height) }, commit);
   }
 
   return (
-    <div role="group" aria-label="Custom colour settings" className="grid min-w-0 basis-full gap-(--layout-xs) bg-menu face-app type-control-detail text-white">
-      <div role="slider" aria-label="Colour spectrum" tabIndex={0} aria-valuenow={Math.round(hsv.saturation * 100)}
-        aria-valuetext={preview} aria-description="Left and right adjust saturation. Up and down adjust brightness."
-        className="relative h-[clamp(3rem,15dvh,7rem)] touch-none cursor-crosshair overflow-clip focus-visible:outline focus-visible:outline-accent"
-        style={{ background: `linear-gradient(transparent,black),linear-gradient(to right,white,hsl(${hsv.hue} 100% 50%))` }}
+    <div role="group" aria-label="Custom colour settings" className={cn('grid min-w-0 basis-full gap-(--layout-xs) bg-menu face-app type-control-detail text-white', wheel && 'pt-(--layout-md)')}>
+      <div role="slider" aria-label="Colour spectrum" tabIndex={0} aria-valuenow={Math.round((wheel ? radius : hsv.saturation) * 100)}
+        aria-valuetext={preview} aria-description={wheel ? 'Left and right adjust hue. Up and down adjust lightness.' : 'Left and right adjust saturation. Up and down adjust brightness.'}
+        className={cn('relative touch-none cursor-crosshair focus-visible:outline focus-visible:outline-accent',
+          wheel ? 'mx-auto aspect-square w-[min(100%,26dvh,12rem)]' : 'h-[clamp(3rem,15dvh,7rem)] overflow-clip')}
+        style={wheel ? undefined : { background: `linear-gradient(transparent,black),linear-gradient(to right,white,hsl(${hsv.hue} 100% 50%))` }}
         onPointerDown={(event) => {
           if (!event.isPrimary || event.button !== 0) return;
           event.currentTarget.setPointerCapture(event.pointerId);
@@ -68,12 +83,19 @@ function ColourEditor({ color, onColor, onPick }: {
           const dy = Number(event.key === 'ArrowUp') - Number(event.key === 'ArrowDown');
           if (!dx && !dy) return;
           event.preventDefault();
-          update({ ...hsv, saturation: clamp(hsv.saturation + dx / 100), value: clamp(hsv.value + dy / 100) }, true);
+          update(wheel
+            ? wheelColour((hsv.hue + dx + 360) % 360, radius - dy / 100)
+            : { ...hsv, saturation: clamp(hsv.saturation + dx / 100), value: clamp(hsv.value + dy / 100) }, true);
         }}>
+        {wheel && <span aria-hidden="true" className="pointer-events-none absolute inset-0 [clip-path:circle(50%)]"
+          style={{ background: 'radial-gradient(circle closest-side, white, transparent 50%, black), var(--hue-swatch)' }} />}
         <span className="pointer-events-none absolute size-2.5 -translate-x-1/2 -translate-y-1/2 border border-white outline outline-1 outline-black"
-          style={{ left: `clamp(6px,${100 * hsv.saturation}%,100% - 6px)`, top: `clamp(6px,${100 * (1 - hsv.value)}%,100% - 6px)` }} />
+          style={wheel ? {
+            left: `${50 + 50 * radius * Math.sin(angle)}%`,
+            top: `${50 - 50 * radius * Math.cos(angle)}%`,
+          } : { left: `clamp(6px,${100 * hsv.saturation}%,100% - 6px)`, top: `clamp(6px,${100 * (1 - hsv.value)}%,100% - 6px)` }} />
       </div>
-      <RangeSlider aria-label="Hue" min={0} max={360} value={Math.round(hsv.hue)}
+      {!wheel && <RangeSlider aria-label="Hue" min={0} max={360} value={Math.round(hsv.hue)}
         className="min-h-6 mouse:min-h-5" style={{ '--range-gradient': 'var(--hue-track)' } as CSSProperties}
         onPointerDown={() => { draggingHue.current = true; }}
         onPointerCancel={() => { draggingHue.current = false; setHsv(fromHex(color)); }}
@@ -82,7 +104,7 @@ function ColourEditor({ color, onColor, onPick }: {
           update({ ...hsv, hue: event.currentTarget.valueAsNumber }, true);
         }}
         onBlur={() => { draggingHue.current = false; }}
-        onChange={(event) => update({ ...hsv, hue: event.currentTarget.valueAsNumber }, !draggingHue.current)} />
+        onChange={(event) => update({ ...hsv, hue: event.currentTarget.valueAsNumber }, !draggingHue.current)} />}
       <div className="flex min-h-11 items-center gap-(--layout-md) mouse:min-h-8">
         <span className="size-5 shrink-0 border border-edge-strong" style={{ backgroundColor: preview }} />
         <Input aria-label="Hex colour" value={draft ?? preview} aria-invalid={draft !== null} spellCheck={false}
@@ -108,7 +130,7 @@ export function ColorPicker({ color, onColor, label, presets, onPick, inline = f
   onPick?: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  if (inline) return <ColourEditor color={color} onColor={onColor} onPick={onPick} />;
+  if (inline) return <ColourEditor wheel color={color} onColor={onColor} onPick={onPick} />;
   return (
     <>
       <div className={cn('flex min-w-0 items-center gap-(--layout-md)', presets && 'min-h-(--layout-menu-row) flex-1')}>

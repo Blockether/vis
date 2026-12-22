@@ -386,14 +386,15 @@ export function ImageViewer({
             <ImageActions {...{
               editor, shown, onClose, editable, gallery, stepTo, step, hasEdits, applyName, applyEdit, busy, run,
               file,
-            }} />
+            }}>
+              <ImageTools {...{
+                editor, widthSlider, zoomShare, zoomTo, scale, reset, labelRef, editable, colours, busy, setError,
+              }} />
+            </ImageActions>
             <div className="pointer-events-none absolute inset-x-0 top-[calc(4rem+env(safe-area-inset-top))] z-30">
               {file.notice}
             </div>
 
-            <ImageTools {...{
-              editor, widthSlider, zoomShare, zoomTo, scale, reset, labelRef, editable, colours, busy, setError,
-            }} />
           </>
         )}
       </div>
@@ -599,7 +600,7 @@ function ImageViewport({
         'absolute inset-0 grid cursor-grab place-items-center active:cursor-grabbing',
         editable && 'bg-edge-strong/80',
         (panel === 'sample' || redrawing) && 'cursor-crosshair [&_*]:cursor-crosshair',
-        crop ? '[--tools-height:0px]' : '[--tools-height:var(--layout-header)]',
+        crop ? '[--tools-height:0px]' : '[--tools-height:0px] @max-xl:[--tools-height:var(--layout-header)]',
         'top-[calc(var(--layout-header)+env(safe-area-inset-top))] bottom-[calc(var(--tools-height)+env(safe-area-inset-bottom))]',
         ZOOM_FRAME_CLASS,
       )}
@@ -673,10 +674,12 @@ function ImageViewport({
 }
 
 function ImageActions({
+  children,
   editor, shown, onClose, editable, gallery, stepTo, step, hasEdits, applyName, applyEdit, busy, run,
   file,
 }: {
   editor: ReturnType<typeof useImageEditor>;
+  children: ReactNode;
   shown: { src: string; name: string; };
   onClose: () => void;
   editable: boolean;
@@ -694,14 +697,10 @@ function ImageActions({
   return (
     <div
       data-slot="viewer-bar"
-      className={viewerBar}
+      className={cn(viewerBar, 'justify-center @max-xl:justify-between')}
     >
-      <Button size="icon" variant="outline"
-        aria-label={redrawing ? 'Cancel redraw' : `Close ${shown.name}`}
-        title={redrawing ? 'Cancel redraw' : 'Close'}
-        onClick={redrawing ? () => setPanel(null) : onClose}>
-        <CloseIcon className="size-4" />
-      </Button>
+      {children}
+      {editable && <span aria-hidden="true" className="h-4 border-l border-edge @max-xl:hidden" />}
       {editable && (
         <HistoryButtons
           canUndo={canUndo}
@@ -711,7 +710,7 @@ function ImageActions({
         />
       )}
       <h2 className="sr-only">{shown.name}</h2>
-      <div className="ml-auto" />
+
       {gallery && (
         <div className="flex items-center icon-row type-picture-count figures-table" role="group" aria-label="Pictures">
           <Button size="icon" variant="outline" aria-label="Previous picture" title="Previous picture" onClick={() => stepTo(step - 1)} disabled={hasEdits || step === 0}>
@@ -723,14 +722,22 @@ function ImageActions({
           </Button>
         </div>
       )}
+      {editable && <span aria-hidden="true" className="h-4 border-l border-edge @max-xl:hidden" />}
       <Button size="icon" variant="outline" aria-label="More actions" title="More actions" aria-expanded={panel === 'files'} onClick={() => togglePanel('files')}>
         <MoreIcon className={iconSize.lg} />
       </Button>
       {editable && (
-        <Button size="icon" aria-label={applyName} title={applyName} onClick={() => void applyEdit()} disabled={busy !== null}>
-          {busy === 'apply' ? <Spinner /> : <CheckIcon className={iconSize.lg} />}
+        <Button variant="plain" nativeClick className="text-accent-ink enabled:hover:text-white face-app type-control-detail emphasis-strong"
+          aria-label={applyName} title={applyName} onClick={() => void applyEdit()} disabled={busy !== null}>
+          {busy === 'apply' ? <Spinner /> : applyName === 'Attach to message' ? 'Attach' : 'Save'}
         </Button>
       )}
+      <Button size="icon" variant="outline"
+        aria-label={redrawing ? 'Cancel redraw' : `Close ${shown.name}`}
+        title={redrawing ? 'Cancel redraw' : 'Close'}
+        onClick={redrawing ? () => setPanel(null) : onClose}>
+        <CloseIcon className="size-4" />
+      </Button>
       <div hidden={panel !== 'files'} className="absolute top-full right-0 mt-(--layout-xxl)">
         <div data-slot="viewer-file-actions" className="flex items-center icon-row [&_.icon-control:has(svg)]:mix-blend-difference">
           <Button size="icon" variant="ghost" aria-label="Copy image" title="Copy image"
@@ -760,8 +767,8 @@ function ImageTools({ editor, widthSlider, zoomShare, zoomTo, scale, reset, labe
 }) {
   const { panel, selectionOpen, tool, setPanel, annotationRef, setTextColor, setTool, setCrop, togglePanel } = editor;
   return (
-    <div className="absolute inset-x-0 bottom-[env(safe-area-inset-bottom)] mx-auto flex h-(--layout-header) w-fit items-center">
-      <div className="absolute bottom-full left-1/2 -translate-x-1/2">
+    <div className="flex h-(--layout-header) w-fit items-center @max-xl:absolute @max-xl:left-1/2 @max-xl:-translate-x-1/2 @max-xl:top-[calc(100cqh-var(--layout-header)-env(safe-area-inset-bottom)-env(safe-area-inset-top))]">
+      <div className="absolute top-full left-1/2 -translate-x-1/2 @max-xl:top-auto @max-xl:bottom-full">
         <DropdownMenuContent hidden={panel !== 'settings'} size="sm" label="Image adjustments"
           className={settingsClass}>
           {!selectionOpen && widthSlider}
