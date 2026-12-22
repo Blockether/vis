@@ -1,10 +1,8 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { GatewayClient, SESSION_CACHE_LIMIT } from '../../lib/gateway';
-import { machineKey } from '../../lib/fleet';
-import { groupFoldKey, writeProjectFold } from '../../lib/project-fold';
 import type { Session } from '../../lib/types';
 import { ProjectGroup } from './SessionProjectGroups';
 
@@ -74,7 +72,6 @@ async function project(name: string) {
     }));
     return new Response(JSON.stringify({ sessions: loose, grouped, total: loose.length }));
   }));
-  writeProjectFold(groupFoldKey(machineKey(conn), ROOT, GROUP), false);
   const view = render(
     <ProjectGroup
       group={{ root: ROOT, label: 'Project', projectId: 'project', sessions: [],
@@ -90,18 +87,17 @@ async function project(name: string) {
       initiallyOpen
     />,
   );
-  await screen.findByRole('button', { name: 'Expand Ready group' });
+  await screen.findByRole('button', { name: 'Space Ready group' });
   await waitFor(() => expect(client.cachedTranscript(loose[9].id)).toEqual(turns));
   const poll = () => client.listProjectPage(ROOT, 10, '', new Map(), undefined, true, 'exclude', undefined, true);
   return { client, loose, grouped, bodies, poll, ...view };
 }
 
-// Regression: loose NEW rows used the cache budget; expanding or scrolling a group did not warm its rows.
+// Regression: loose NEW rows used the cache budget; scrolling a Space did not warm its rows.
 describe('NEW answers inside session groups', () => {
-  it('warms expanded and scrolled rows beyond the initial ten without a press', async () => {
+  it('warms visible and scrolled rows beyond the initial ten without a press', async () => {
     const { client, grouped, bodies } = await project('group-scroll');
     expect(client.cachedTranscript(grouped[0].id)).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Expand Ready group' }));
     nearRow(grouped[0].id, true);
     await waitFor(() => expect(client.cachedTranscript(grouped[0].id)).toEqual(turns));
     expect(client.cachedTranscript(grouped[13].id)).toBeNull();
@@ -117,9 +113,8 @@ describe('NEW answers inside session groups', () => {
     expect(rowObservers).toHaveLength(1);
   });
 
-  it('keeps visible answers through list polls and releases them when the group folds', async () => {
+  it('keeps visible answers through list polls and releases them when they leave the viewport', async () => {
     const { client, grouped, loose, bodies, poll, unmount } = await project('group-retain');
-    fireEvent.click(screen.getByRole('button', { name: 'Expand Ready group' }));
     nearRow(grouped[13].id, true);
     await waitFor(() => expect(client.cachedTranscript(grouped[13].id)).toEqual(turns));
     await act(async () => { await poll(); await poll(); });
@@ -127,7 +122,7 @@ describe('NEW answers inside session groups', () => {
     expect(bodies.filter((path) => path.includes(`/${grouped[13].id}/`))).toHaveLength(1);
     expect([...loose, ...grouped].filter((row) => client.cachedTranscript(row.id))).toHaveLength(SESSION_CACHE_LIMIT);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Collapse Ready group' }));
+    nearRow(grouped[13].id, false);
     await act(async () => { await poll(); });
     expect(client.cachedTranscript(grouped[13].id)).toBeNull();
     unmount();

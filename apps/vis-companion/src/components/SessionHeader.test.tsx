@@ -3,6 +3,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { STORY_GOAL } from '../dev/story-data';
+import { onSpaceChange } from '../lib/space-changes';
 import { SessionHeader } from './SessionHeader';
 
 const model = {
@@ -111,7 +112,7 @@ describe('SessionHeader', () => {
     fireEvent.click(
       within(screen.getByRole('dialog', { name: 'Session actions' })).getByRole('button', { name: /^Export/ }),
     );
-    expect(exportSession).toHaveBeenCalledExactlyOnceWith(kebab.getBoundingClientRect());
+    expect(exportSession).toHaveBeenCalledExactlyOnceWith(kebab.getBoundingClientRect(), expect.any(Function));
     // The formats replace this menu.
     expect(screen.queryByRole('dialog', { name: 'Session actions' })).toBeNull();
   });
@@ -279,5 +280,75 @@ describe('SessionHeader', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('Private Spaces in the open session menu', () => {
+  function mount(group: string | null = null) {
+    const session = { id: model.sessionId, root: '/work', project_id: 'p', group_id: group, favorite_rank: 1, live: false, current_turn_id: null, server_time_ms: 1, turn_count: 0 };
+    const space = { project_id: 'p', id: 'notes', name: 'Notes', color: 'blue', session_count: 0 };
+    const client = {
+      base: 'https://local.test',
+      session: vi.fn(async () => session),
+      listSessionGroups: vi.fn(async () => ({
+        project_id: 'p', total: 4, limit: null, offset: 0, has_more: false, session_total: 1,
+        groups: [space, { ...space, id: 'old', name: 'Old' },
+          { ...space, id: 'wrong', project_id: 'other', name: 'Foreign' },
+          { ...space, id: 'archive', archived_at: 1, name: 'Archive' }],
+      })),
+      assignSessionGroup: vi.fn(async (_id: string, group_id: string | null) => ({ ...session, group_id })),
+    };
+    const update = vi.fn();
+    const commands = { toggleArtifacts: vi.fn(), pin: { isPinned: true, toggle: vi.fn() }, spaces: { client, session, update } };
+    const view = render(<SessionHeader model={model} commands={commands} />);
+    fireEvent.click(screen.getByRole('button', { name: /^Session actions/ }));
+    return { client, update, session, view };
+  }
+
+  it.each([null, 'old'])('links a pinned session from %s to a live Space in its own project', async group => {
+    const { client, update, session } = mount(group);
+    expect(client.listSessionGroups).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText(group ? 'Move to Space…' : 'Add to Space…'));
+    const choice = await screen.findByText('Notes');
+    expect(client.listSessionGroups).toHaveBeenCalledWith('/work', expect.any(AbortSignal));
+    expect(screen.queryByText('Foreign')).toBeNull();
+    expect(screen.queryByText('Archive')).toBeNull();
+    if (group) expect(screen.queryByText('Old')).toBeNull();
+    fireEvent.click(choice);
+    await waitFor(() => expect(update).toHaveBeenCalledWith({ ...session, group_id: 'notes' }));
+    expect(client.assignSessionGroup).toHaveBeenCalledExactlyOnceWith(session.id, 'notes');
+  });
+
+  it('removes only the link from a pinned session', async () => {
+    const { client, session, update } = mount('old');
+    fireEvent.click(screen.getByText('Remove from Space'));
+    await waitFor(() => expect(update).toHaveBeenCalledWith({ ...session, group_id: null }));
+    expect(client.assignSessionGroup).toHaveBeenCalledExactlyOnceWith(session.id, null);
+  });
+
+  it('does not publish a late response after leaving the session', async () => {
+    const { client, session, view } = mount('old');
+    let finish!: (row: typeof session) => void;
+    client.assignSessionGroup.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const receive = vi.fn();
+    const unsubscribe = onSpaceChange(receive);
+    try {
+      fireEvent.click(screen.getByText('Remove from Space'));
+      await waitFor(() => expect(client.assignSessionGroup).toHaveBeenCalled());
+      view.unmount();
+      await act(async () => { finish({ ...session, group_id: null }); });
+      expect(receive).not.toHaveBeenCalled();
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('refuses a stale selection after a project change', async () => {
+    const { client, session } = mount();
+    fireEvent.click(screen.getByText('Add to Space…'));
+    client.session.mockResolvedValueOnce({ ...session, project_id: 'other' });
+    fireEvent.click(await screen.findByText('Notes'));
+    expect(await screen.findByText(/session changed/i)).toBeVisible();
+    expect(client.assignSessionGroup).not.toHaveBeenCalled();
   });
 });

@@ -3,6 +3,7 @@ import { archiveRefusal } from '../../components/archive-refusal';
 import type { SessionRowCommands } from '../../components/SessionList';
 import { MENU_WIDTH } from '@/components/ui/menu-sizes';
 import { menuPosition, type MenuPosition } from '../../lib/anchored-menu';
+import { notifySpaceChange, onSpaceChange } from '../../lib/space-changes';
 import { sessionIsArchived } from '../../lib/fleet';
 import type { GatewayConn, Session } from '../../lib/types';
 import type { useProjectSource, useDisclosure, useGroupPages } from './project-pages';
@@ -10,15 +11,26 @@ import type { useProjectRows, useVisibleRows, useGroupBands } from './project-ro
 import type { useSelectionScope, useSelectionEvents } from './project-selection';
 
 export function useSessionFiling(
-  { conn, getClient, rowActions }: ReturnType<typeof useProjectSource>,
+  { base, root, conn, getClient, rowActions }: ReturnType<typeof useProjectSource>,
   { setGroupsRead }: ReturnType<typeof useGroupPages>,
   { searching }: ReturnType<typeof useDisclosure>,
   { setRefiled, setPendingArchives }: ReturnType<typeof useProjectRows>,
   { setPendingMoves }: ReturnType<typeof useVisibleRows>,
   { latestSelectedIds, latestPainted }: ReturnType<typeof useSelectionEvents>,
 ) {
-  // Overlay only the destination. On refusal the latest row (including live updates) wins.
   const filing = useRef(new Set<string>());
+  const activeConnection = useRef<GatewayConn | null>(conn);
+  useLayoutEffect(() => {
+    activeConnection.current = conn;
+    return () => { activeConnection.current = null; };
+  }, [conn]);
+  // The open conversation and the sidebar can both change this link.
+  useEffect(() => onSpaceChange((source, project, moved) => {
+    if (source !== base || project !== root) return;
+    setRefiled(held => new Map(held).set(moved.id, moved));
+    if (!filing.current.has(moved.id)) setGroupsRead(read => read + 1);
+  }), [base, root, setRefiled, setGroupsRead]);
+  // Overlay only the destination. On refusal the latest row (including live updates) wins.
   const assignGroup = useCallback(
     async (session: Session, gid: string | null) => {
       const id = session.id;
@@ -27,7 +39,7 @@ export function useSessionFiling(
       setPendingMoves((held) => new Map(held).set(id, gid));
       return (async () => {
         const moved = await getClient(conn).assignSessionGroup(id, gid);
-        setRefiled((held) => new Map(held).set(id, moved));
+        if (activeConnection.current === conn) notifySpaceChange(base, root, moved);
       })().finally(() => {
         filing.current.delete(id);
         setPendingMoves((held) => {
@@ -37,7 +49,7 @@ export function useSessionFiling(
         });
       });
     },
-    [conn, getClient, setPendingMoves, setRefiled],
+    [base, root, conn, getClient, setPendingMoves],
   );
   // A row's Archive applies to the whole selection.
   const putAway = rowActions.commands.archive;
@@ -140,7 +152,7 @@ export function useBulkDrop(
   { setGroupsRead }: ReturnType<typeof useGroupPages>,
   { painted }: ReturnType<typeof useVisibleRows>,
   {
-    isGroupOpen, selectionScope, selection, setSelection, setMovingSelection,
+    selectionScope, selection, setSelection, setMovingSelection,
   }: ReturnType<typeof useSelectionScope>,
   { assignGroup, putAwaySession, setDropFailure }: ReturnType<typeof useSessionFiling>,
 ) {
@@ -176,15 +188,14 @@ export function useBulkDrop(
       });
       const failed = unique.length - completed.size;
       // Keep a successful visible move selected. A partial failure keeps only the
-      // failed rows for retry; a closed destination cannot display moved rows.
-      const targetOpen = gid === null || isGroupOpen(gid);
+      // failed rows for retry.
       // A whole move keeps its rows selected in the section they moved to.
-      if (completed.size > 0 && failed === 0 && targetOpen) {
+      if (completed.size > 0 && failed === 0) {
         setSelection((held) =>
           held && held === selection && held.scope === selectionScope && held.section !== undefined ? { ...held, section: gid } : held,
         );
       }
-      if (completed.size > 0 && (failed > 0 || !targetOpen)) {
+      if (completed.size > 0 && failed > 0) {
         setSelection((held) => {
           if (!held || held !== selection || held.scope !== selectionScope) return held;
           const remaining = held.ids.filter((id) => !completed.has(id));

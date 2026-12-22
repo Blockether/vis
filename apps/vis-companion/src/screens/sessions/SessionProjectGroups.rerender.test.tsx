@@ -4,9 +4,7 @@ import { memo, type ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { STORY_FLEET_CONNS, STORY_NEWER_PROJECT } from '../../dev/story-data';
-import { machineKey } from '../../lib/fleet';
 import type { GatewayClient } from '../../lib/gateway';
-import { groupFoldKey, writeProjectFold } from '../../lib/project-fold';
 import type { Session, SessionGroup } from '../../lib/types';
 import { ProjectGroup, type SessionRowsContext } from './SessionProjectGroups';
 
@@ -80,7 +78,6 @@ function mount({ carried = false } = {}) {
     />
   );
   // The reader opened the group: its rows are what these tests count.
-  writeProjectFold(groupFoldKey(machineKey(conn), ROOT, GROUP), true);
   const view = render(project());
   return {
     server, client,

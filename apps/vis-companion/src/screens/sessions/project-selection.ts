@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 import { isFavorite } from '../../lib/favorites';
-import { machineKey } from '../../lib/fleet';
 import { isIosAppOnMac } from '../../lib/host';
 import { hasHardwarePointer } from '../../lib/pointer';
-import { groupFoldKey, readProjectFold, writeProjectFold } from '../../lib/project-fold';
 import { isKeyboardInputElement } from '../../lib/viewport';
 import { SHELF_ROWS, nestAgentSessions, shelfRows } from './agent-nesting';
 import { NO_ROWS, type useProjectSource, type usePageWindow, type useDisclosure } from './project-pages';
@@ -27,54 +25,27 @@ function selectedSectionIds(
   listed: Session[],
   searching: boolean,
   bands: GroupBandView[],
-  isGroupOpen: (id: string) => boolean,
   groupShelf: (id: string) => ReturnType<typeof shelfRows>,
 ) {
   if (section === null) return nestAgentSessions(listed).map(({ session }) => session.id);
-  if (section === undefined || searching || !isGroupOpen(section) || !bands.some((band) => band.id === section)) return [];
+  if (section === undefined || searching || !bands.some((band) => band.id === section)) return [];
   return groupShelf(section).shown.map(({ session }) => session.id);
 }
 
 export function useSelectionScope(
-  { root, conn, needle }: ReturnType<typeof useProjectSource>,
+  { needle }: ReturnType<typeof useProjectSource>,
   { isSessionRevealing, archived, groupArchived, groupPage, shelfLimits }: ReturnType<typeof usePageWindow>,
   { isShowing, searching }: ReturnType<typeof useDisclosure>,
   { painted }: ReturnType<typeof useVisibleRows>,
   { bands }: ReturnType<typeof useGroupBands>,
   { filed }: ReturnType<typeof useFiledRows>,
 ) {
-  // A GROUP FOLDS ON ITS OWN, out of the store the project's fold lives in, so a band
-  // this reader shut stays shut on the next screen. A group nobody shut is open: a
-  // name and a count with nothing under them say less than the rows do.
-  const [groupFolds, setGroupFolds] = useState<Record<string, boolean>>({});
-  // A GROUP STARTS FOLDED. Opening a project shows its group names, not every filed row:
-  // the reader opens the group they came for. A fold the reader chose is kept per device.
-  const isGroupOpen = (gid: string) =>
-    groupFolds[gid] ?? readProjectFold(groupFoldKey(machineKey(conn), root, gid)) ?? false;
   const selectionScope = JSON.stringify([
     groupPage, needle, archived, groupArchived, isShowing,
   ]);
   const anchor = useRef<{ id: string; scope: string } | null>(null);
   const clearAnchor = useCallback(() => { anchor.current = null; }, []);
   const markAnchor = useCallback((id: string) => { anchor.current = { id, scope: selectionScope }; }, [selectionScope]);
-  const foldGroup = (gid: string, open: boolean) => {
-    if (!open) {
-      // Folding hides only this band's rows; a selection in another band stays put.
-      const hidden = new Set((filed.byGroup.get(gid) ?? NO_ROWS).map((row) => row.id));
-      setSelection((held) => {
-        if (!held || held.scope !== selectionScope) return held;
-        if (held.section !== undefined) return held.section === gid ? null : held;
-        const remaining = held.ids.filter((id) => !hidden.has(id));
-        if (remaining.length === held.ids.length) return held;
-        return remaining.length > 0 ? { ...held, ids: remaining } : null;
-      });
-      if (anchor.current && hidden.has(anchor.current.id)) anchor.current = null;
-    }
-    writeProjectFold(groupFoldKey(machineKey(conn), root, gid), open);
-    setGroupFolds((held) => ({ ...held, [gid]: open }));
-  };
-  // A range belongs to what this project actually paints, not to rows on another page
-  // or a folded shelf. Keep its anchor even though the first plain click opens a session.
   // A starred row stands in Pinned, above the projects; a search still finds it here.
   const listed = searching || isSessionRevealing
     ? (searching ? painted : filed.loose)
@@ -85,11 +56,7 @@ export function useSelectionScope(
   const visibleIds = searching
     ? nestAgentSessions(listed).map(({ session }) => session.id)
     : [
-        ...bands.flatMap((band) =>
-          isGroupOpen(band.id)
-            ? nestAgentSessions(filed.byGroup.get(band.id) ?? NO_ROWS).map(({ session }) => session.id)
-            : [],
-        ),
+        ...bands.flatMap((band) => groupShelf(band.id).shown.map(({ session }) => session.id)),
         ...nestAgentSessions(listed).map(({ session }) => session.id),
       ];
   const [selection, setSelection] = useState<{
@@ -100,7 +67,7 @@ export function useSelectionScope(
   // Keep the source selection until the batch settles, even if every row has left it.
   const [movingSelection, setMovingSelection] = useState<typeof selection>(null);
   const section = selection?.section;
-  const sectionIds = selectedSectionIds(section, listed, searching, bands, isGroupOpen, groupShelf);
+  const sectionIds = selectedSectionIds(section, listed, searching, bands, groupShelf);
   const requestedIds = new Set(selection?.ids);
   const selectedIds = selection?.scope === selectionScope
     ? (section === undefined ? visibleIds : sectionIds).filter((id) => requestedIds.has(id))
@@ -111,7 +78,7 @@ export function useSelectionScope(
   if (section !== undefined && selecting === undefined && selection !== movingSelection) setSelection(null);
 
   return {
-    isGroupOpen, foldGroup, listed, groupShelf, selectionScope, anchor, markAnchor, clearAnchor, selection,
+    listed, groupShelf, selectionScope, anchor, markAnchor, clearAnchor, selection,
     sectionIds, selectedIds, selecting, selectedSet, setSelection, setMovingSelection,
   };
 }
@@ -122,7 +89,7 @@ export function getRowSelection(
   { searching }: ReturnType<typeof useDisclosure>,
   { bands }: ReturnType<typeof useGroupBands>,
   {
-    isGroupOpen, listed, groupShelf, sectionIds, selectedIds, selecting, selectedSet, selectionScope, markAnchor, clearAnchor, setSelection,
+    listed, groupShelf, sectionIds, selectedIds, selecting, selectedSet, selectionScope, markAnchor, clearAnchor, setSelection,
   }: ReturnType<typeof useSelectionScope>,
 ) {
   // A project selection and a session selection never stand together, so one Delete key
@@ -171,7 +138,7 @@ export function getRowSelection(
   const sectionOf = (id: string): SelectionSection | undefined => {
     if (new Set(sectionIdsOf(null)).has(id)) return null;
     if (searching) return undefined;
-    return bands.find((band) => isGroupOpen(band.id) && new Set(sectionIdsOf(band.id)).has(id))?.id;
+    return bands.find((band) => new Set(sectionIdsOf(band.id)).has(id))?.id;
   };
   return {
     sectionIds, selectedIds, selecting, selectedSet, pickedRoots, hasPicks, clearPicks,

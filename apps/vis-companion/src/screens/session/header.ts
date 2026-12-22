@@ -1,3 +1,4 @@
+import { onSpaceChange } from '../../lib/space-changes';
 import { removeInBackground } from '../sessions/background-delete';
 import { useEffect, useEffectEvent, useRef } from 'react';
 import { waitLine } from '../../components/agent-team';
@@ -44,6 +45,23 @@ export function buildHeaderModel({
   return { isSubagent, waitNote, headerModel };
 }
 
+function useSessionSpaces(
+  client: SessionParts['route']['client'],
+  sid: string,
+  session: SessionParts['conversation']['session'],
+  setSession: SessionParts['conversation']['setSession'],
+  disabled: boolean,
+) {
+  useEffect(() => onSpaceChange((base, _root, row) => {
+    if (client.base === base && row.id === sid) {
+      setSession(held => held && held.id === sid && held.project_id === row.project_id
+        ? { ...held, group_id: row.group_id } : held);
+    }
+  }), [client, sid, setSession]);
+  return session?.id === sid && session.project_id && session.root && !disabled
+    ? { client, session, update: setSession } : undefined;
+}
+
 export function useHeaderActions({
   route: { client, sid, onBack, onOpenSession, searchTarget },
   conversation: {
@@ -79,7 +97,9 @@ export function useHeaderActions({
     shownSearchTarget.current = searchTarget;
     revealSearchTarget(searchTarget);
   }, [isActive, loading, searchTarget]);
+  const spaces = useSessionSpaces(client, sid, session, setSession, isArchived || isSubagent);
   const headerCommands: SessionHeaderCommands = {
+    spaces,
     exportSession: canExport ? askExport : undefined,
     onMenuOpen: () => { refreshSlashCommands(); void refreshAppLaunchers(); },
     promptAudit: devGateway ? () => setPromptAuditSid(sid) : undefined,

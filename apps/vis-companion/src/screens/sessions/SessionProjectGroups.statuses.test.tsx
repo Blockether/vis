@@ -3,9 +3,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { STORY_FLEET_CONNS, STORY_NEWER_PROJECT } from '../../dev/story-data';
-import { machineKey, sessionRowKey } from '../../lib/fleet';
+import { sessionRowKey } from '../../lib/fleet';
 import type { GatewayClient } from '../../lib/gateway';
-import { groupFoldKey, writeProjectFold } from '../../lib/project-fold';
 import type { Session } from '../../lib/types';
 import { ProjectGroup, type SessionRowsContext } from './SessionProjectGroups';
 
@@ -87,9 +86,6 @@ function mount(initialRows = statusRows()) {
       initiallyOpen
     />
   );
-  for (const id of [GROUP, 'other-group', 'empty-group']) {
-    writeProjectFold(groupFoldKey(machineKey(conn), ROOT, id), false);
-  }
   const view = render(project());
   return {
     server, client,
@@ -101,14 +97,14 @@ function mount(initialRows = statusRows()) {
   };
 }
 
-function heading(name = NAME, expanded = false) {
-  return screen.getByRole('button', { name: `${expanded ? 'Collapse' : 'Expand'} ${name}` });
+function heading(name = NAME) {
+  return screen.getByRole('button', { name: `Space ${name}` });
 }
 
 function expectCounts(
-  input: number, live: number, unread: number, name = NAME, expanded = false, stopped = 0,
+  input: number, live: number, unread: number, name = NAME, stopped = 0,
 ) {
-  const scope = within(heading(name, expanded));
+  const scope = within(heading(name));
   const labels = [['HITL', input], ['LIVE', live], ['STOPPED', stopped], ['NEW', unread]] as const;
   for (const [label, count] of labels) {
     if (count > 0) expect(scope.getByText(`${count} ${label}`)).toBeVisible();
@@ -124,22 +120,16 @@ function expectCounts(
 beforeEach(() => { localStorage.clear(); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
-// Regression: folding a group hid every HITL, LIVE and NEW indication inside it.
 describe('session group status counts', () => {
 
-  it('counts the complete group once while collapsed, without reading conversations', async () => {
+  it('counts the complete group once alongside its rows, without reading conversations', async () => {
     const { client } = mount();
     await waitFor(() => expectCounts(2, 1, 2));
     expectCounts(0, 1, 0, 'Other work');
     expectCounts(0, 0, 0, 'Empty work');
-    expect(document.querySelector('[data-session-id="input-a"]')).toBeNull();
+    expect(document.querySelector('[data-session-id="input-a"]')).toBeVisible();
     expect(client.prefetchTranscript).not.toHaveBeenCalled();
-
-    fireEvent.click(heading());
-    expectCounts(2, 1, 2, NAME, true);
-    expect(document.querySelector('[data-session-id="input-a"]')).toHaveAttribute('data-session-id', 'input-a');
-    fireEvent.click(heading(NAME, true));
-    expectCounts(2, 1, 2);
+    expect(heading()).not.toHaveAttribute('aria-expanded');
   });
 
   it('keeps complete counts in a grown loose list and refreshes HITL after an answer', async () => {
@@ -202,10 +192,10 @@ describe('session group status counts', () => {
       // A stopped turn that the reader has seen is not news.
       row('read', { was_interrupted: true }),
     ]);
-    await waitFor(() => expectCounts(0, 0, 1, NAME, false, 2));
+    await waitFor(() => expectCounts(0, 0, 1, NAME, 2));
 
     // The reader opens one stopped conversation: it leaves STOPPED, and NEW stays.
     update({ openRow: sessionRowKey(conn, 'stopped') });
-    expectCounts(0, 0, 1, NAME, false, 1);
+    expectCounts(0, 0, 1, NAME, 1);
   });
 });

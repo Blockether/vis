@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import type { SessionRowCommands } from '../../components/SessionList';
@@ -227,13 +227,9 @@ function mount(
   return { client, user: userEvent.setup(), unmount: () => view.unmount() };
 }
 
-/** The band and the rows filed under it, as one block inside the project's list. A band
- * starts folded, so this opens it as the reader does. */
 async function band(name: string): Promise<HTMLElement> {
-  const names = [`Expand ${name}`, `Collapse ${name}`];
-  const disclosure = await screen.findByRole('button', { name: (label) => names.includes(label) });
-  if (disclosure.getAttribute('aria-label') === names[0]) fireEvent.click(disclosure);
-  return disclosure.closest('div')!.parentElement as HTMLElement;
+  const title = await screen.findByRole('button', { name: `Space ${name}` });
+  return title.closest('div')!.parentElement as HTMLElement;
 }
 
 /** Let the reads a paint asks for start and answer, so a read too many is counted. */
@@ -331,7 +327,7 @@ describe('a project shows the sessions it archived', () => {
 
     const again = mount();
     await waitFor(() => expect(painted()).toEqual([AWAY_FILED.id]));
-    expect(screen.queryByRole('button', { name: 'Collapse Wallet work' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Space Wallet work' })).toBeNull();
     expect(again.client.listProjectPage).toHaveBeenCalledWith(
       ROOT,
       10,
@@ -438,7 +434,7 @@ describe('a project shows the sessions it archived', () => {
     await user.click(screen.getByRole('button', { name: 'Actions for Wallet work' }));
     await user.click(within(screen.getByRole('dialog', { name: MENU })).getByText('Archive Space'));
     await waitFor(() => expect(client.updateSessionGroup).toHaveBeenCalledWith(WALLET.id, { archived: true }));
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Collapse Wallet work' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Space Wallet work' })).toBeNull());
     expect(painted()).toEqual([]);
 
     await press(user, 'Show archived Private Spaces');
@@ -513,7 +509,7 @@ describe('a project shows the sessions it archived', () => {
     // The gateway answers it beside the window, because it IS archived. The project still
     // does not paint it: it was put away inside a group that is still on the live list,
     // and inventing a band here would file it under a shelf this view does not have.
-    expect(screen.queryByRole('button', { name: 'Collapse Wallet work' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Space Wallet work' })).toBeNull();
     expect(painted()).not.toContain(AWAY_IN_ACTIVE.id);
 });
 

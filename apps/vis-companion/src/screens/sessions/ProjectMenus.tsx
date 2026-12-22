@@ -96,7 +96,7 @@ export function MoveSessionMenu({ view }: { view: ProjectView }) {
       if (!moving.current) setMoveMenu(null);
     }}>
       <DropdownMenuContent
-        label={`Move ${rowTitle(moveSource)} to Space`}
+        label={`${moveSource.group_id ? 'Move' : 'Add'} ${rowTitle(moveSource)} to Space`}
         at={moveMenu.at}
       >
         <div
@@ -174,7 +174,7 @@ function SelectionMenu({ view, step }: { view: ProjectView; step: Extract<MenuSt
   return (
     <>
       <DropdownMenuItem
-        title="Move to Space…"
+        title={step.section === null ? 'Add to Space…' : 'Move to Space…'}
         icon={<FolderPlusIcon className="size-3.5" />}
         isNavigation
         disabled={!hasSelection || choices.length === 0}

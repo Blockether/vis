@@ -46,7 +46,7 @@ describe('the export action of a session row', () => {
       expect(item.classList.contains('[&_svg]:size-3')).toBe(true);
     }
     const lines = screen.getAllByRole('separator');
-    expect(lines.map((line) => line.nextElementSibling?.textContent)).toEqual(['Move', 'Fork', 'Archive']);
+    expect(lines.map((line) => line.nextElementSibling?.textContent)).toEqual(['Add to Space…', 'Fork', 'Archive']);
   });
 
   it('keeps Delete separate when it is the only final action', async () => {

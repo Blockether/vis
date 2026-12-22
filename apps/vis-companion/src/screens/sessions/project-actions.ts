@@ -49,7 +49,7 @@ function placeMenu(step: MenuStep, anchor: AnchorBox, point?: { x: number; y: nu
 export function useGroupMenu(
   { setGroupsRead }: ReturnType<typeof useGroupPages>,
   {
-    isGroupOpen, foldGroup, selectionScope, clearAnchor, setSelection,
+    selectionScope, clearAnchor, setSelection,
   }: ReturnType<typeof useSelectionScope>,
   { selectedIds, selecting, clearPicks, exitSelectMode }: ReturnType<typeof getRowSelection>,
 ) {
@@ -64,7 +64,6 @@ export function useGroupMenu(
   const startSelectMode = (target: SelectionSection) => {
     clearPicks();
     clearAnchor();
-    if (target !== null && !isGroupOpen(target)) foldGroup(target, true);
     setSelection({ scope: selectionScope, section: target, ids: [] });
     setMenu(null);
   };

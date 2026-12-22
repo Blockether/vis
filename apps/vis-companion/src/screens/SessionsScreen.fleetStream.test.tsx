@@ -422,7 +422,7 @@ describe('a session list carried by the fleet stream', () => {
     restore = view.restore;
     fleet.hub.gatewayUrl = view.conns[0]!.url;
     await settle(500);
-    const band = () => screen.getByRole('button', { name: /^(Collapse|Expand) Waiting work$/ });
+    const band = () => screen.getByRole('button', { name: 'Space Waiting work' });
     expect(band()).toHaveTextContent('HITL');
 
     view.setVisible(false);

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, fireEvent, screen } from '@testing-library/react';
+import { act, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { listSession, renderSessionsScreen } from './sessions-screen-harness';
@@ -179,10 +179,8 @@ describe('the order the reader is looking at', () => {
     });
     restore = view.restore;
     await settle(50);
-    // A group starts folded: the reader opens it first.
-    fireEvent.click(screen.getByRole('button', { name: 'Expand Forks' }));
     expect(rowOrder()).toEqual(['source']);
-    expect(screen.getByRole('button', { name: 'Collapse Forks' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Space Forks' })).toBeVisible();
 
     const fork = { ...row('fork', 20), group_id: groupId, title: 'Session source (fork)' };
     view.setOpenSession({ conn: view.conns[0]!, sid: fork.id, fresh: true });

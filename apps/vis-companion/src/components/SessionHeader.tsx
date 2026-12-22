@@ -1,3 +1,4 @@
+import { SessionSpaceActions, type SessionSpaces } from './SessionSpaceActions';
 import { iconSize } from '@/components/ui/classes';
 import { sessionBarClass } from './session-bar';
 import { Input } from '@/components/ui/input';
@@ -67,6 +68,7 @@ export type SessionHeaderCommands = Readonly<{
   onMenuOpen?: () => void;
   promptAudit?: () => void;
   settings?: () => void;
+  spaces?: SessionSpaces;
   /** Pin or unpin: a pinned session leads the list. */
   pin?: Readonly<{ isPinned: boolean; toggle: () => void }>;
   rename?: (title: string) => void;
@@ -316,6 +318,14 @@ function SessionMenuLinks({ commands, closeMenu, setRenaming, apps }: {
         <DropdownMenuItem size="sm" title={commands.pin.isPinned ? 'Unpin' : 'Pin'} meta="P"
           icon={<PinIcon filled={commands.pin.isPinned} className="size-3.5" />}
           onSelect={() => { closeMenu(); commands.pin?.toggle(); }} />
+      )}
+      {commands.spaces && (
+        <SessionSpaceActions
+          key={JSON.stringify([commands.spaces.client.base, commands.spaces.session.id, commands.spaces.session.project_id,
+            commands.spaces.session.root, commands.spaces.session.group_id])}
+          spaces={commands.spaces}
+          onClose={closeMenu}
+        />
       )}
       {commands.rename && (
         <DropdownMenuItem size="sm" title="Rename" meta="R" icon={<PencilIcon className="size-3.5" />}

@@ -16,14 +16,6 @@ export function projectFoldKey(machine: string, root: string): string {
   return `${machine}\u0000${root}`;
 }
 
-/**
- * A GROUP inside that project: the same store, one segment deeper. A group folds on
- * its own, so opening a project does not have to unroll every band the reader keeps shut.
- */
-export function groupFoldKey(machine: string, root: string, groupId: string): string {
-  return `${projectFoldKey(machine, root)}\u0000${groupId}`;
-}
-
 /** Each list chooses its archive independently. Keep the key outside the group-id namespace. */
 export function projectRevealKey(machine: string, root: string, set: 'groups' | 'sessions'): string {
   return `${projectFoldKey(machine, root)}\u0000\u0000archived\u0000${set}`;

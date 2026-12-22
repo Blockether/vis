@@ -161,21 +161,25 @@ describe('folding a project', () => {
 });
 
 it('keeps a colored Space above Projects when its project is folded', async () => {
+  const opened: string[] = [];
   const view = renderSessionsScreen({
+    onOpen: (_, id) => { opened.push(id); },
     machines: [{
       sessions: [{ ...rows[0]!, group_id: 'brief' }],
       groups: [{ id: 'brief', name: 'Brief', color: 'blue', project_id: null, session_count: 1 }],
     }],
   });
   try {
-    const space = await view.findByLabelText('Expand Brief');
+    const space = await view.findByLabelText('Space Brief');
     const spaces = await view.findByRole('region', { name: 'Spaces' });
     const project = view.getByLabelText('Collapse alpha');
     expect(spaces.contains(space)).toBe(true);
     expect(spaces.compareDocumentPosition(project) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(spaces.querySelector('.bg-group-blue')).toBeVisible();
     fireEvent.click(project);
-    fireEvent.click(space);
+    expect(space).not.toHaveAttribute('aria-expanded');
+    fireEvent.click(view.getByText('alpha 0'));
+    expect(opened).toEqual(['a0']);
     await waitFor(() => expect(view.getByText('alpha 0')).toBeVisible());
     expect(view.getByLabelText('Expand alpha')).toBeVisible();
     fireEvent.click(view.getByLabelText('Collapse Spaces'));
@@ -205,8 +209,8 @@ it('loads linked sessions and empty Spaces on a cold start with a folded project
   const view = renderSessionsScreen({ machines: [machine], at: first.conns });
   try {
     expect(await view.findByLabelText('Expand alpha')).toBeVisible();
-    expect(await view.findByLabelText('Expand Ideas')).toBeVisible();
-    fireEvent.click(view.getByLabelText('Expand Brief'));
+    expect(await view.findByLabelText('New session in Ideas')).toBeVisible();
+    expect(view.getByLabelText('Space Brief')).not.toHaveAttribute('aria-expanded');
     expect(await view.findByText('alpha 0')).toBeVisible();
     expect(view.getByText('In Space Brief')).toBeInTheDocument();
     expect(view.getByLabelText('Expand alpha')).toBeVisible();

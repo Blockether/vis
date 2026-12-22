@@ -20,8 +20,7 @@ import {
 } from '../../components/SessionNavigator';
 import { LIST_EDGE_END, sessionStatusTone } from '../../components/navigator-style';
 import { Checkbox } from '@/components/ui/checkbox';
-import { ChevronIcon, DotsIcon, LoadingIcon, FolderIcon, NewSessionIcon } from '../../components/icons';
-import { CollapsibleContent } from '@/components/ui/collapsible';
+import { DotsIcon, LoadingIcon, FolderIcon, NewSessionIcon } from '../../components/icons';
 import { Button, LoadMore } from '@/components/ui/button';
 import { GatewayError } from '../../lib/gateway';
 import { groupSwatch } from '../../lib/group-colors';
@@ -38,7 +37,7 @@ import type { SectionSelection } from './project-selection';
 import type { ProjectView } from './SessionProjectGroups';
 
 // Put the focus ring inside the group band.
-const GROUP_DISCLOSURE_CLASS =
+const SPACE_LABEL_CLASS =
   'flex min-w-0 items-center gap-0 py-(--layout-compact) pl-(--layout-md) text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-white';
 
 /** Read a desktop batch, or the single id a one-row drag carries. */
@@ -367,24 +366,14 @@ function NameField({
   );
 }
 
-/**
- * One group's own band, inside its project's list.
- *
- * A level quieter than the project header above it, and deliberately so: the project owns
- * the boundary rule, while a group owns its name, its colour and its own fold. The gateway
- * reads a band whole, and the band paints at most `SHELF_ROWS` rows until the reader asks
- * for more. Live bands are never paged; only the ARCHIVED wall is, and its steps stand on
- * the `Groups` header.
- */
 function GroupBand({
   name,
   project,
   color,
   status,
-  isOpen,
+  create,
   isRenaming,
   selection,
-  onToggle,
   onActions,
   onRename,
   onCancelRename,
@@ -393,10 +382,9 @@ function GroupBand({
   project: string;
   color: string | null;
   status: GroupStatusCounts;
-  isOpen: boolean;
+  create?: ReactNode;
   isRenaming: boolean;
   selection?: SectionSelection;
-  onToggle: () => void;
   onActions: (anchor: HTMLElement, point?: { x: number; y: number }) => void;
   onRename: (name: string) => Promise<void>;
   onCancelRename: () => void;
@@ -443,16 +431,12 @@ function GroupBand({
         variant="plain"
         nativeClick
         type="button"
-        aria-expanded={isOpen}
-        aria-label={`${isOpen ? 'Collapse' : 'Expand'} ${name}`}
+        aria-haspopup="dialog"
+        aria-label={`Space ${name}`}
         aria-describedby={!isRenaming && statuses.length > 0 ? statusId : undefined}
-        onClick={onToggle}
-        className={cn(GROUP_DISCLOSURE_CLASS, isRenaming ? undefined : 'flex-1')}
+        onClick={event => onActions(event.currentTarget)}
+        className={cn(SPACE_LABEL_CLASS, isRenaming ? undefined : 'flex-1')}
       >
-        {/* The child fold sits beside the leading rail; its name lines up with the project title. */}
-        <span className={`mr-(--layout-gap) ${LIST_MARK}`}>
-          <ChevronIcon open={isOpen} className="size-3.5 justify-self-start text-dialog-hint" />
-        </span>
         {!isRenaming && (
           <span className="flex min-w-0 flex-1 items-center gap-(--layout-gap)">
             <span className="flex min-w-0 flex-1 items-center">
@@ -480,6 +464,7 @@ function GroupBand({
       </Button>
       {isRenaming && <NameField name={name} onRename={onRename} onCancel={onCancelRename} />}
       <HeaderActions align="center">
+        {create}
         <Button
           size="icon"
           className={CONTEXT_TRIGGER}
@@ -570,12 +555,12 @@ export function ProjectHeader({ view }: { view: ProjectView }) {
 }
 
 export function ProjectBands({ view }: { view: ProjectView }) {
-  const { root, conn, getClient } = view.projectSource;
+  const { root, conn, getClient, onNewSession, creating, base } = view.projectSource;
   const { isGroupRevealing, setShelfLimits } = view.pageWindow;
   const { setGroupsRead, setPresentedGroups, setGroups } = view.groupPages;
   const { bands } = view.groupBands;
   const { filed } = view.filedRows;
-  const { isGroupOpen, foldGroup, groupShelf } = view.selectionScope;
+  const { groupShelf } = view.selectionScope;
   const { selecting, sectionSelection } = view.rowSelection;
   const { renamingGroupId, setRenamingGroupId, menu, openMenu } = view.groupMenu;
   const { dropSessions } = view.bulkDrop;
@@ -595,7 +580,9 @@ export function ProjectBands({ view }: { view: ProjectView }) {
         }}
       />}
       {bands.map((band) => {
-        const isBandOpen = isGroupOpen(band.id);
+        const shelf = groupShelf(band.id);
+        const hidden = shelf.hidden + (filed.rest.get(band.id)?.sessions ?? 0);
+        const busy = creating?.at === creationKey(base, root, band.id);
         return (
           <SessionDropArea
             key={band.id}
@@ -607,10 +594,15 @@ export function ProjectBands({ view }: { view: ProjectView }) {
               project={view.projectSource.project}
               color={band.color}
               status={filed.statuses.get(band.id)!}
-              isOpen={isBandOpen}
+              create={!band.archived && !shelf.shown.length && !hidden && (
+                <Button size="icon" variant="ghost" aria-label={`New session in ${band.name}`}
+                  disabled={busy} aria-busy={busy || undefined}
+                  onClick={() => void onNewSession(conn, root, band.id)}>
+                  {busy ? <LoadingIcon className="size-3.5" /> : <NewSessionIcon className="size-3.5" />}
+                </Button>
+              )}
               isRenaming={renamingGroupId === band.id}
               selection={selecting === band.id ? sectionSelection : undefined}
-              onToggle={() => foldGroup(band.id, !isBandOpen)}
               onActions={(anchor, point) => openMenu(anchor, selecting === band.id
                 ? { kind: 'bulk', section: band.id }
                 : { kind: 'group', id: band.id }, point)}
@@ -624,11 +616,6 @@ export function ProjectBands({ view }: { view: ProjectView }) {
               }}
               onCancelRename={() => setRenamingGroupId(null)}
             />
-            <CollapsibleContent open={isBandOpen}>{() => {
-              const shelf = groupShelf(band.id);
-              // The rows the gateway kept back are hidden as well.
-              const hidden = shelf.hidden + (filed.rest.get(band.id)?.sessions ?? 0);
-              return (<>
             {shelf.shown.map(nestedRow)}
             {hidden > 0 && (
               <LoadMore
@@ -643,8 +630,6 @@ export function ProjectBands({ view }: { view: ProjectView }) {
                 Show {Math.min(hidden, SHELF_ROWS)} more · {hidden} hidden
               </LoadMore>
             )}
-              </>);
-            }}</CollapsibleContent>
           </SessionDropArea>
         );
       })}

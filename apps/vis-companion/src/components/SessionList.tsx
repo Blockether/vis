@@ -1075,8 +1075,7 @@ function filingActions({ commands, groupIsArchived, isPutAway, toggleArchive, se
           {
             key: 'group',
             menuGroup: 1,
-            label: 'Move...',
-            name: 'Move',
+            label: session.group_id ? 'Move to Space…' : 'Add to Space…',
             icon: <FolderPlusIcon className="size-4" />,
             onSelect: (anchor, onBack) => commands.moveToGroup?.(session, conn, anchor, onBack),
           },
