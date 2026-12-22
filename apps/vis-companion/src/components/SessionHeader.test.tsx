@@ -226,7 +226,10 @@ describe('SessionHeader', () => {
     fireEvent.click(screen.getByTitle(/^Goal:/));
     const list = within(screen.getByRole('dialog')).getByRole('list');
     expect(list.querySelectorAll('p')).toHaveLength(1);
-    expect(list).toHaveTextContent('Missing test data.');
+    expect(list).toHaveClass('face-app', 'type-team');
+    const note = within(list).getByText('Missing test data.');
+    expect(note).toHaveClass('type-trace-detail', 'text-justify', 'text-dialog-hint');
+    expect(note.previousElementSibling).toHaveClass('py-(--layout-compact)', 'gap-x-(--layout-gap)');
     expect(goalExcerpt).toHaveBeenCalledWith('t3');
     expect(goalExcerpt).not.toHaveBeenCalledWith('t2');
   });

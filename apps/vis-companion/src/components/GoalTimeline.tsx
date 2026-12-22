@@ -5,6 +5,7 @@ import { GOAL_STATUSES } from '../lib/gateway-vocabulary.generated';
 import { formatDuration } from '../lib/time-axis';
 import { Button } from './ui/button';
 import { JustifiedProse } from './JustifiedProse';
+import { TraceProse, traceRowSpacing } from './TraceProse';
 import { PROSE } from './ui/text';
 import { TimeLabel } from './ui/time-label';
 
@@ -90,12 +91,12 @@ export function GoalTimeline({ goal, now, jump, excerpt }: {
       {history[0].reason !== 'goal_set' && (
         <p className="type-trace-detail text-dialog-hint">Earlier changes unavailable</p>
       )}
-      <ol className="mt-(--layout-xs)">
+      <ol className="face-app type-team">
         {rows.map(({ entry, next, ended, ms, date, ink, label, open, note }, i) => {
           const Icon = icons[entry.status];
           return (
-            <li key={i} className="py-(--layout-xs)" title={label}>
-              <div className="flex items-center gap-(--layout-sm)">
+            <li key={i} title={label}>
+              <div className={`flex ${traceRowSpacing}`}>
                 <Icon className={`size-3.5 shrink-0 ${ink}`} aria-label={entry.status} />
                 <TimeLabel className="text-dialog-hint">{stamp.format(date)}</TimeLabel>
                 {open && <Button variant="plain" size="icon" aria-label={`Go to message · ${label}`}
@@ -104,7 +105,7 @@ export function GoalTimeline({ goal, now, jump, excerpt }: {
                 </Button>}
                 <TimeLabel className="ml-auto text-dialog-hint">{next ? (ms < 1000 ? '<1s' : formatDuration(ms)) : ended ? '' : 'Now'}</TimeLabel>
               </div>
-              {note && <JustifiedProse className={`mt-0.5 ${PROSE} [overflow-wrap:anywhere]`}>{note}</JustifiedProse>}
+              {note && <TraceProse className="pb-(--layout-sm) text-dialog-hint">{note}</TraceProse>}
             </li>
           );
         })}

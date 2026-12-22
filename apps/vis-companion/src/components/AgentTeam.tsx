@@ -1,6 +1,6 @@
 import { useTranscriptFold } from '../lib/transcript-fold';
 import { TimeLabel } from './ui/time-label';
-import { JustifiedProse } from './JustifiedProse';
+import { TraceProse, traceRowSpacing } from './TraceProse';
 import { IconText } from './ui/icon-text';
 import { TeamArrows, TeamView } from './team-view';
 import { stageGraph, stageLayout } from './team-stages';
@@ -547,9 +547,9 @@ function DependencyMap({ rows, tracks, vertical }: {
 
 function TeamProse({ text, className }: { text: string; className: string }) {
   return (
-    <JustifiedProse className={`m-0 text-justify type-trace-detail [overflow-wrap:anywhere] ${className}`}>
+    <TraceProse className={className}>
       {/[*_`~\\[\]]/.test(text) ? <RowNote>{text}</RowNote> : text}
-    </JustifiedProse>
+    </TraceProse>
   );
 }
 
@@ -628,7 +628,7 @@ function AgentReply({ agent, label, onSelect, children }: {
       <Button variant="agent-row" type="button" disabled={!preview} data-agent-row={agent.session_id}
         aria-expanded={preview ? open : undefined} aria-controls={preview ? body : undefined}
         data-disclosure-toggle={preview || undefined} onClick={() => toggle(value => !value)}
-        className="relative col-start-1 row-start-1 grid w-full min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-(--layout-gap) py-(--layout-compact) pl-(--layout-xl) enabled:hover:bg-transparent! disabled:opacity-100">
+        className={`relative col-start-1 row-start-1 grid w-full min-w-0 grid-cols-[auto_minmax(0,1fr)] ${traceRowSpacing} pl-(--layout-xl) enabled:hover:bg-transparent! disabled:opacity-100`}>
         {children}
         {preview && <ChevronIcon open={open} className="absolute left-0 size-3 text-dialog-hint group-hover:text-accent-ink" />}
       </Button>
