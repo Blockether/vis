@@ -2487,3 +2487,9 @@ describe('durable presentation history', () => {
     expect(view.getAllByText(answer.text)).toHaveLength(1);
   });
 });
+
+it('keeps internal blank lines but omits trailing blank rows in a request', () => {
+  const view = render(<UserMessage>{'One\n\nTwo\r\n  \r\n'}</UserMessage>);
+  const lines = view.container.querySelectorAll('.type-request p');
+  expect(Array.from(lines, line => line.textContent)).toEqual(['One', '', 'Two']);
+});

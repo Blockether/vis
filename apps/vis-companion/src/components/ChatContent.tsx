@@ -6348,7 +6348,9 @@ function UserRequestText({ text, openPath }: { text: string; openPath: OpenPath 
   let fence = '';
   // Authored lines never reorder; a repeated line counts its copies for its key.
   const seen = new Map<string, number>();
-  return text.split(/\r?\n/).map((line) => {
+  const lines = text.split(/\r?\n/);
+  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+  return lines.map((line) => {
     const copy = seen.get(line) ?? 0;
     seen.set(line, copy + 1);
     const key = `${copy}:${line}`;
