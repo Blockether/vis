@@ -185,6 +185,8 @@ describe('ImageViewer', () => {
       act(() => option.click());
     };
     expect(field('Hex colour')).toHaveClass('h-6');
+    expect(document.querySelector('[aria-label="Image colours"]')?.textContent?.match(/HEX/g)).toHaveLength(1);
+    expect(control('Colour format')).toHaveTextContent('HEX');
     enter('Hex colour', '#ff0000');
     choose('RGB');
     expect(field('Red')).toHaveClass('h-6');

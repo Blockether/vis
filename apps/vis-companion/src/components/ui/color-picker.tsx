@@ -174,20 +174,17 @@ function ColourEditor({ color, onColor, onPick }: {
         <span className="mt-0.5 size-5 shrink-0 border border-edge-strong"
           style={{ backgroundColor: preview }} />
         {format === 'HEX' ? (
-          <label className="grid min-w-0 flex-1 gap-1">
-            <Input aria-label="Hex colour" value={draft ?? preview} aria-invalid={draft !== null} spellCheck={false}
-              inputClassName={cn(fieldInk, 'casing-heading text-left')} onBlur={() => setDraft(null)}
-              onFocus={event => event.currentTarget.select()}
-              onKeyDown={event => {
-                if (event.key === 'Enter' || event.key === 'Escape') event.currentTarget.blur();
-              }}
-              onChange={event => {
-                const text = event.currentTarget.value;
-                if (/^#?[0-9a-f]{6}$/i.test(text)) update(fromHex('#' + text.replace(/^#/, ''), hsv.hue), true);
-                else setDraft(text);
-              }} />
-            <span aria-hidden="true" className="text-center text-dialog-hint">HEX</span>
-          </label>
+          <Input className="flex-1" aria-label="Hex colour" value={draft ?? preview} aria-invalid={draft !== null} spellCheck={false}
+            inputClassName={cn(fieldInk, 'casing-heading text-left')} onBlur={() => setDraft(null)}
+            onFocus={event => event.currentTarget.select()}
+            onKeyDown={event => {
+              if (event.key === 'Enter' || event.key === 'Escape') event.currentTarget.blur();
+            }}
+            onChange={event => {
+              const text = event.currentTarget.value;
+              if (/^#?[0-9a-f]{6}$/i.test(text)) update(fromHex('#' + text.replace(/^#/, ''), hsv.hue), true);
+              else setDraft(text);
+            }} />
         ) : (
           <ChannelFields key={format} format={format} hsv={hsv} onChange={next => update(next, true)} />
         )}
