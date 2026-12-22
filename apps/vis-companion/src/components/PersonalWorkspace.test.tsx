@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { personalWorkspace } from '../lib/personal-workspace';
 import { PersonalWorkspace } from './PersonalWorkspace';
@@ -109,6 +109,26 @@ it('filters only approved names and confirms one folder without reading host pat
   await screen.findByText('Selected Reports');
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(exchange.mock.calls).toEqual([[{ hostFolders: true }], [{ chooseFolder: 'Reports' }]]);
+});
+
+it('drops an owner folder confirmation that arrives after switching to a member', async () => {
+  let finish!: (value: boolean) => void;
+  const pending = new Promise<boolean>(resolve => { finish = resolve; });
+  const exchange = vi.fn().mockResolvedValueOnce({ folders: ['Reports'] }).mockReturnValueOnce(pending);
+  const view = render(<PersonalWorkspace workspace={login(operator, true, exchange)} />);
+  chooseHost();
+  fireEvent.click(await screen.findByRole('button', { name: /^Reports\// }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Use folder /Reports' }));
+  await waitFor(() => expect(exchange).toHaveBeenNthCalledWith(2, { chooseFolder: 'Reports' }));
+
+  const memberExchange = vi.fn();
+  view.rerender(<PersonalWorkspace workspace={login({ ...base, recipient: 'Alice' }, false, memberExchange)} />);
+  await act(async () => finish(true));
+  expect(screen.getByText('Check shared projects')).toBeVisible();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.queryByText(/Reports|Choose host folder|Host folders unavailable/)).toBeNull();
+  expect(memberExchange).not.toHaveBeenCalled();
+  expect(exchange).toHaveBeenCalledTimes(2);
 });
 
 it('drops denied choices and reopens with a fresh listing', async () => {
