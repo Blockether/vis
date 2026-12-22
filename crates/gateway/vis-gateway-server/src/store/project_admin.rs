@@ -23,6 +23,8 @@ pub(crate) mod note_share;
 pub(crate) mod picker;
 #[path = "project_files.rs"]
 mod project_files;
+#[path = "project_sharing.rs"]
+pub(crate) mod sharing;
 
 /// A request may queue project work, never legacy Store or raw worker jobs.
 #[derive(Clone)]

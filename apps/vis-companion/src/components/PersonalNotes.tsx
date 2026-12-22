@@ -25,6 +25,7 @@ export interface NoteAccess {
   personal: string;
   save: (text: string) => Promise<string>;
   shared?: SharedFile;
+  discover?: () => Promise<SharedFile | null>;
   preview: (project: string, path: string) => Promise<string>;
 }
 
@@ -82,14 +83,23 @@ function Editor({ access }: { access: NoteAccess }) {
     pending(false);
   }
 
-  async function run(read?: { project: string; path: string }) {
+  async function discover() {
+    const file = await access.discover?.();
+    share(file ?? undefined);
+    if (!file) display('No shared projects');
+  }
+
+  async function run(read?: 'discover' | { project: string; path: string }) {
     if (flight.current) return;
+    if (read === 'discover' && !access.discover) return;
     flight.current = true;
     pending(true);
     display('');
     show(undefined);
     try {
-      if (read) {
+      if (read === 'discover') {
+        await discover();
+      } else if (read) {
         display(await access.preview(read.project, read.path));
       } else {
         const note = await access.save(text);
@@ -98,7 +108,7 @@ function Editor({ access }: { access: NoteAccess }) {
         display('Note saved');
       }
     } catch {
-      if (read && read.project === access.personal) remember('');
+      if (read && read !== 'discover' && read.project === access.personal) remember('');
       else if (read) share(undefined);
       display('Project unavailable');
     }
@@ -113,6 +123,11 @@ function Editor({ access }: { access: NoteAccess }) {
       {saved && (
         <Button disabled={busy || !!review} onClick={() => void run({ project: access.personal, path: saved })}>
           Open saved note
+        </Button>
+      )}
+      {!shared && access.discover && (
+        <Button disabled={busy || !!review} onClick={() => void run('discover')}>
+          Check shared projects
         </Button>
       )}
       {shared && (

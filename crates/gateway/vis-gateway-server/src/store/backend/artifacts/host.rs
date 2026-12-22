@@ -171,6 +171,21 @@ impl Archive {
             .map_err(|_| denied())?
     }
 
+    pub(in crate::store) fn accept_for_recipient(
+        &mut self,
+        client: Client<'_, impl Approved>,
+        project: &str,
+        offer: &super::super::project::Pin,
+        recipient: vis_crypto::genesis::HumanId,
+    ) -> Result<(super::super::project::Pin, u64)> {
+        client
+            .authority
+            .interactive(client.credential, client.target, client.parties, |proof| {
+                self.projects.accept_for(proof, project, offer, recipient)
+            })
+            .map_err(|_| denied())?
+    }
+
     pub(in crate::store) fn recipient_revision(
         &self,
         client: Client<'_, impl Approved>,

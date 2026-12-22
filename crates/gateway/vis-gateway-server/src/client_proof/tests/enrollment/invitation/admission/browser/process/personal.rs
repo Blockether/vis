@@ -309,8 +309,16 @@ impl Owner {
                 assert!(db.session_update_title(&id, Some(name)).unwrap());
             }
         }
-        let page = overview(a, &c, self.target, &p, policy, next).unwrap();
-        request.accepted.send(page).unwrap();
+        let mut page: serde_json::Value =
+            serde_json::from_slice(&overview(a, &c, self.target, &p, policy, next).unwrap())
+                .unwrap();
+        if next.is_some() {
+            page["management"] = json!({"project":"Analytics","person":"Bob"});
+        }
+        request
+            .accepted
+            .send(serde_json::to_vec(&page).unwrap())
+            .unwrap();
         let mut ack = [0];
         pipe.read_exact(&mut ack).unwrap();
         assert_eq!(ack, [1]);

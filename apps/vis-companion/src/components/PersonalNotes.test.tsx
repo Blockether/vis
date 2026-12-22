@@ -17,6 +17,53 @@ function access(): NoteAccess {
 const note = () => screen.getByRole('textbox') as HTMLTextAreaElement;
 const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 
+it('checks shared projects on request without sending or losing the draft', async () => {
+  const discover = vi.fn().mockResolvedValueOnce(null).mockRejectedValueOnce(new Error('/private/path'))
+    .mockResolvedValue(access().shared);
+  const host = { ...access(), shared: undefined, discover };
+  render(<PersonalNotes access={host} />);
+  fireEvent.change(note(), { target: { value: 'private draft' } });
+  expect(discover).not.toHaveBeenCalled();
+  click('Check shared projects');
+  await screen.findByText('No shared projects');
+  expect(note().value).toBe('private draft');
+  click('Check shared projects');
+  await screen.findByText('Project unavailable');
+  expect(screen.queryByText('/private/path')).toBeNull();
+  expect(note().value).toBe('private draft');
+  click('Check shared projects');
+  await screen.findByText('Analytics / report');
+  expect(screen.queryByText('Check shared projects')).toBeNull();
+  expect(discover.mock.calls).toEqual([[], [], []]);
+  expect(host.save).not.toHaveBeenCalled();
+  expect(host.preview).not.toHaveBeenCalled();
+  expect(note().value).toBe('private draft');
+  vi.mocked(host.preview).mockRejectedValueOnce(new Error('denied'));
+  click('Analytics / report');
+  await screen.findByText('Project unavailable');
+  expect(host.preview).toHaveBeenCalledWith('shared', 'report');
+  expect(screen.queryByText('Analytics / report')).toBeNull();
+  expect(note().value).toBe('private draft');
+  click('Check shared projects');
+  await screen.findByText('Analytics / report');
+});
+
+it('blocks duplicate checks and discards late project names after login changes', async () => {
+  type Result = NonNullable<NoteAccess['shared']> | null;
+  let resolve!: (file: Result) => void;
+  const discover = vi.fn(() => new Promise<Result>(done => { resolve = done; }));
+  const host = { ...access(), shared: undefined, discover };
+  const view = render(<PersonalNotes access={host} />);
+  click('Check shared projects');
+  click('Check shared projects');
+  expect(discover).toHaveBeenCalledTimes(1);
+  expect(note().disabled).toBe(true);
+  view.rerender(<PersonalNotes access={{ ...host }} />);
+  await act(async () => resolve(access().shared ?? null));
+  expect(note().disabled).toBe(false);
+  expect(screen.queryByText('Analytics / report')).toBeNull();
+});
+
 it('drops drafts, file names and late replies on login replacement', async () => {
   const first = access();
   let resolve!: (value: string) => void;

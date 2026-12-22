@@ -210,7 +210,7 @@ fn serve_login(
         let replay = a.issue(target, &p, None).unwrap();
         assert!(a.finish(replay, target, &p, &read(&mut pipe)).is_err());
         let alice = if phase == 0 {
-            let credential = owner.login(&a, &gateway, &mut pipe, &post, &key, Some(&tickets[7]));
+            let credential = owner.login(&a, &gateway, &mut pipe, &post, &key, Some(&tickets[5]));
             Some(credential)
         } else {
             None
@@ -254,7 +254,7 @@ fn serve_login(
                 create,
                 response,
                 &post,
-                &tickets[3..22],
+                &tickets[3..28],
             );
             let mut ack = [0];
             pipe.read_exact(&mut ack).unwrap();
@@ -297,7 +297,7 @@ fn gateway_child() {
     options.host = "127.0.0.1".into();
     let rt = crate::gateway_runtime().unwrap();
     tokio::task::LocalSet::new().block_on(&rt, async move {
-        let tickets:Vec<_>=(0..22).map(|_|transport::ticket()).collect();
+        let tickets:Vec<_>=(0..28).map(|_|transport::ticket()).collect();
         let host=format!("127.0.0.1:{port}");
         let (ready,post)=crate::server::test_login::install(move |request,key|transport::accepts(request,&host,key),tickets.clone());
         tokio::select! {

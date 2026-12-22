@@ -23,6 +23,7 @@ import { PersonalNotes } from './src/components/PersonalNotes';
 import { createRoot } from 'react-dom/client';
 import { Enrollment } from './src/components/Enrollment';
 import { connectBrowser } from './src/lib/browser-channel';
+import { ProjectSharing } from './src/components/ProjectSharing';
 import { CouncilNote } from './src/components/CouncilNote';
 import { enrollOwner, browserLogin } from './src/lib/browser-join';
 import { loadConnections, saveConnections } from './src/lib/storage';
@@ -90,6 +91,8 @@ window.login = async function({ id, epoch, doc, key, owner }) {
       if (!response.ok) throw new Error('Project request failed');
       const reply = await response.json();
       if (body.open) {
+        token = reply.next;
+        delete reply.next;
         if (Object.keys(reply).join() !== 'text' || typeof reply.text !== 'string') throw new Error('Invalid attachment');
         return reply.text;
       }
@@ -99,6 +102,13 @@ window.login = async function({ id, epoch, doc, key, owner }) {
       return value;
     };
     if (owner) return {
+      sharing: {
+        project: data.management.project,
+        person: data.management.person,
+        accept: () => exchange({ manage: true }),
+        share: () => exchange({ share: true }),
+        withdraw: () => exchange({ withdraw: true }),
+      },
       check: () => exchange({ check: true }),
       decide: (ticket, session) => exchange({ ticket, session }),
       open: () => exchange({ open: true }),
@@ -106,7 +116,7 @@ window.login = async function({ id, epoch, doc, key, owner }) {
     const request = (project, action) => exchange({ project, action });
     return {
       personal: data.id,
-      shared: data.shared,
+      discover: async () => (await exchange({ discover: true })).shared,
       council: {
         recipient: data.recipient,
         invite: () => exchange({ invite: true }),
@@ -124,7 +134,7 @@ window.login = async function({ id, epoch, doc, key, owner }) {
     };
   }
   function show(data) {
-    if (!['count,id,name,next,sessions', 'count,id,name,next,recipient,sessions,shared'].includes(Object.keys(data).sort().join()) || data.name !== 'Personal' ||
+    if (!['count,id,name,next,sessions', 'count,id,name,next,recipient,sessions', 'count,id,management,name,next,sessions'].includes(Object.keys(data).sort().join()) || data.name !== 'Personal' ||
         typeof data.id !== 'string' || !data.id || data.id !== project.id ||
         !Array.isArray(data.sessions) || data.sessions.length !== data.count ||
         data.sessions.some(id => typeof id !== 'string' || !id)) throw new Error('Invalid project');
@@ -142,11 +152,13 @@ window.login = async function({ id, epoch, doc, key, owner }) {
       show(await result.json());
     };
     window.sessionIds = data.sessions;
+    const actions = data.next && data.count === (owner ? 2 : 1) ? access(data) : null;
     root.render(createElement('div', null, createElement(SectionHeader, { key: data.id },
       createElement(HeaderTitle, { name: data.name }),
       createElement(HeaderTally, { count: data.count, unit: 'session' }),
       data.next && !data.count && createElement(NewSessionButton, { machine: data.name, onPress: create })),
-      data.next && data.count === (owner ? 2 : 1) && createElement(owner ? CouncilNote : PersonalNotes, { access: access(data) })));
+      owner && actions && createElement(ProjectSharing, { access: actions.sharing }),
+      actions && createElement(owner ? CouncilNote : PersonalNotes, { access: actions })));
   }
   show(project);
   return project.id;
@@ -349,6 +361,16 @@ async function run(engine) {
               };
               const report = notes.getByRole('button', { name: 'Analytics / report.txt' });
               await save('Private draft');
+              const discover = notes.getByRole('button', { name: 'Check shared projects' });
+              assert.equal(await page.getByText(/Analytics|report.txt/).count(), 0);
+              await press(discover);
+              await notes.getByText('No shared projects', { exact: true }).waitFor();
+              const sharing = alice.getByRole('region', { name: 'Project sharing' });
+              const manage = name => sharing.getByRole('button', { name, exact: true }).click();
+              await manage('Manage Analytics');
+              await manage('Share read-only with Bob');
+              await sharing.getByText('Shared read-only with Bob', { exact: true }).waitFor();
+              await press(discover);
               await press(report);
               await notes.getByText('42', { exact: true }).waitFor();
               await save('Result 42');
@@ -383,16 +405,25 @@ async function run(engine) {
               await notes.getByText('Result 42', { exact: true }).waitFor();
               await press(notes.getByRole('button', { name: 'Send to Alice' }));
               await notes.getByText('Sent to Alice', { exact: true }).waitFor();
+              assert.equal(await alice.getByText('Result 42', { exact: true }).count(), 0);
+              await openNote.click();
+              await council.getByText('Result 42', { exact: true }).waitFor();
+              await manage('Stop sharing with Bob');
+              await manage('Cancel');
+              await manage('Stop sharing with Bob');
+              await manage('Confirm stop sharing');
+              await sharing.getByText('Stopped sharing with Bob', { exact: true }).waitFor();
               await press(report);
               await notes.getByText('Project unavailable', { exact: true }).waitFor();
               assert.equal(await report.count(), 0);
+              await press(discover);
+              await notes.getByText('No shared projects', { exact: true }).waitFor();
+              assert.equal(await page.getByText(/Analytics|report.txt/).count(), 0);
               await press(notes.getByRole('button', { name: 'Open saved note' }));
               await notes.getByText('Result 42', { exact: true }).waitFor();
               await save('Still private');
               assert.notEqual(personal, ownerProject);
-              assert.equal(await alice.getByText('Result 42', { exact: true }).count(), 0);
-              await council.getByRole('button', { name: 'Open shared note' }).click();
-              await council.getByText('Result 42', { exact: true }).waitFor();
+              assert.equal(await council.getByText('Result 42', { exact: true }).count(), 1);
               assert.equal(await alice.getByText(/Still private|Private draft|report.txt/).count(), 0);
             }
             const ids = await page.evaluate(() => window.sessionIds);
@@ -405,8 +436,8 @@ async function run(engine) {
         }
         await loginOwner();
         assert.ok(!ownerSession.includes(session));
-        assert.equal(ownerCalls, 9);
-        assert.equal(calls, 23);
+        assert.equal(ownerCalls, 12);
+        assert.equal(calls, 26);
       }
       // Keep the first attempt fresh. Model an existing private label on retry.
       if (name === 'disconnect') await page.evaluate(label => window.remember(label), privateLabel);

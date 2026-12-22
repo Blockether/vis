@@ -15,6 +15,7 @@ use crate::{
                 tests::{PUBLICATION, Pair},
             },
             picker::{Picker, Query, Reply},
+            sharing::Offer as ProjectOffer,
         },
     },
 };
@@ -110,7 +111,22 @@ pub(super) fn exercise(
         .unwrap();
     let reader = owner.reader(&browser.authority, &browser.gateway, &alice);
     assert_ne!(reader.person, person);
+    let manager_id = reader.person;
     assert_ne!(reader.project, own);
+    let until = crate::server::wall_ms() + 300_000;
+    let offer = ProjectOffer {
+        project: ANALYTICS.into(),
+        recipient: person,
+        until,
+        mandate: rt
+            .block_on(admin.appoint(
+                reader.person,
+                ANALYTICS,
+                until,
+                vec![(Read, until), (Share, until)],
+            ))
+            .unwrap(),
+    };
     let mut pair = Pair::new(
         &home,
         person,
@@ -122,50 +138,210 @@ pub(super) fn exercise(
     );
     let mut browser = browser;
     let mut picker = Picker::default();
-    rt.block_on(admin.grant(person, ANALYTICS, vec![(Read, u64::MAX)]))
+    let mut page: serde_json::Value = serde_json::from_slice(&response).unwrap();
+    page["recipient"] = json!("Alice");
+    create
+        .accepted
+        .send(serde_json::to_vec(&page).unwrap())
         .unwrap();
-    // Discover the shared file under the same grant used to read it.
-    browser = rt
-        .block_on(store.call(move |mut requests| {
-            let parties = Parties {
-                gateway: &browser.gateway,
-                human: &browser.human,
-                client: &browser.client,
-            };
-            let caller = || Client {
-                authority: &browser.authority,
-                credential: &browser.current,
-                target: browser.target,
-                parties: &parties,
-            };
-            let mut listing = Picker::default();
-            let selection = listing.select(&mut requests, caller(), ANALYTICS)?;
-            let mut page: serde_json::Value = serde_json::from_slice(&response).unwrap();
-            listing.request(
-                &mut requests,
-                caller(),
-                ANALYTICS,
-                &selection,
-                Query::Search(""),
-                |reply| {
-                    let Reply::Names(paths) = reply else {
-                        panic!("expected a listing")
-                    };
-                    assert_eq!(paths, ["report.txt"]);
-                    page["recipient"] = json!("Alice");
-                    page["shared"] =
-                        json!({"project":ANALYTICS,"name":"Analytics","path":paths[0]});
-                    create
-                        .accepted
-                        .send(serde_json::to_vec(&page).unwrap())
-                        .unwrap();
-                },
-            )?;
-            Ok(browser)
-        }))
-        .unwrap();
-    let mut unselected = None;
+    let mut manager = None;
+    let mut pending = Some(offer);
+    let mut owner = owner;
+    let mut alice = alice;
+    let mut unselected: Option<String> = None;
     for step in 0..10 {
+        if step == 7 {
+            let request = post.recv_timeout(WAIT).unwrap();
+            assert_eq!(request.proof, br#"{"open":true}"#);
+            let next = tickets[20].clone();
+            let other = unselected.take().unwrap();
+            (browser, owner, alice, pair) = rt
+                .block_on(store.call(move |mut requests| {
+                    let p = Parties {
+                        gateway: &browser.gateway,
+                        human: &browser.human,
+                        client: &browser.client,
+                    };
+                    assert!(
+                        pair.read(
+                            &mut requests,
+                            Client {
+                                authority: &browser.authority,
+                                credential: &browser.current,
+                                target: browser.target,
+                                parties: &p
+                            },
+                            |_| panic!("sender must not read as recipient")
+                        )
+                        .is_err()
+                    );
+                    let parties = owner.parties(&browser.gateway);
+                    let client = |credential| Client {
+                        authority: &browser.authority,
+                        credential,
+                        target: owner.target,
+                        parties: &parties,
+                    };
+                    assert!(
+                        pair.read(&mut requests, client(&browser.current), |_| panic!(
+                            "wrong login"
+                        ))
+                        .is_err()
+                    );
+                    assert!(
+                        pair.read_as(&mut requests, client(&alice), &other, |_| panic!(
+                            "unselected session"
+                        ))
+                        .is_err()
+                    );
+                    pair.read(&mut requests, client(&alice), |bytes| {
+                        assert_eq!(bytes, b"Result 42");
+                        request
+                            .accepted
+                            .send(
+                                serde_json::to_vec(
+                                    &json!({"text":String::from_utf8(bytes).unwrap(),"next":next}),
+                                )
+                                .unwrap(),
+                            )
+                            .unwrap();
+                    })?;
+                    pair.remove_reader();
+                    assert!(
+                        pair.read(&mut requests, client(&alice), |_| panic!("removed reader"))
+                            .is_err()
+                    );
+                    pair.rejoin_reader();
+                    assert!(
+                        pair.read(&mut requests, client(&alice), |_| panic!("rejoined reader"))
+                            .is_err()
+                    );
+                    assert!(
+                        pair.invitation(
+                            &Client {
+                                authority: &browser.authority,
+                                credential: &browser.current,
+                                target: browser.target,
+                                parties: &p
+                            },
+                            Invite::Status
+                        )
+                        .is_err()
+                    );
+                    Ok((browser, owner, alice, pair))
+                }))
+                .unwrap();
+        }
+        if matches!(step, 1 | 7 | 8) {
+            let actions: &[(&str, usize)] = match step {
+                1 => &[
+                    ("discover", 4),
+                    ("manage", 3),
+                    ("share", 8),
+                    ("discover", 5),
+                ],
+                7 => &[("withdraw", 0)],
+                _ => &[("discover", 23)],
+            };
+            for &(command, index) in actions {
+                let request = post.recv_timeout(WAIT).unwrap();
+                assert_eq!(
+                    serde_json::from_slice::<serde_json::Value>(&request.proof).unwrap(),
+                    json!({(command):true})
+                );
+                let next = (index != 0).then(|| tickets[index].clone());
+                let change = move |mut requests: crate::store::project_admin::Requests<'_>| {
+                    let peers = owner.parties(&browser.gateway);
+                    let alice_client = || Client {
+                        authority: &browser.authority,
+                        credential: &alice,
+                        target: owner.target,
+                        parties: &peers,
+                    };
+                    let p = Parties {
+                        gateway: &browser.gateway,
+                        human: &browser.human,
+                        client: &browser.client,
+                    };
+                    let bob = || Client {
+                        authority: &browser.authority,
+                        credential: &browser.current,
+                        target: browser.target,
+                        parties: &p,
+                    };
+                    let mut listing = Picker::default();
+                    let mut value = json!(true);
+                    match command {
+                        "discover" => {
+                            let mut shared = serde_json::Value::Null;
+                            let selection = listing.select(&mut requests, bob(), ANALYTICS);
+                            if index == 5 {
+                                listing.request(&mut requests,bob(),ANALYTICS,&selection?,Query::Search(""),|reply|{
+                                    let Reply::Names(paths)=reply else{panic!("expected a listing")};
+                                    assert_eq!(paths,["report.txt"]);
+                                    shared=json!({"project":ANALYTICS,"name":"Analytics","path":paths[0]});
+                                })?;
+                            } else {
+                                assert!(selection.is_err());
+                            }
+                            value = json!({"shared":shared});
+                        }
+                        "manage" => {
+                            let offer = pending.take().unwrap();
+                            assert!(requests.accept(bob(), ANALYTICS, &offer.mandate).is_err());
+                            let self_offer = ProjectOffer {
+                                recipient: manager_id,
+                                project: offer.project.clone(),
+                                mandate: offer.mandate.clone(),
+                                until: offer.until,
+                            };
+                            assert!(self_offer.accept(&mut requests, alice_client()).is_err());
+                            let sharing = offer.accept(&mut requests, alice_client())?;
+                            assert!(listing.select(&mut requests, bob(), ANALYTICS).is_err());
+                            manager = Some((sharing, None));
+                        }
+                        "share" => {
+                            let (sharing, preview) = manager.as_mut().unwrap();
+                            assert!(sharing.set_read_only(&mut requests, bob(), true).is_err());
+                            let pin = sharing.set_read_only(&mut requests, alice_client(), true)?;
+                            assert!(
+                                sharing
+                                    .set_read_only(&mut requests, alice_client(), true)
+                                    .is_err()
+                            );
+                            assert!(requests.execution(&bob(), ANALYTICS, &pin).is_err());
+                            assert!(requests.revision(bob(), person, ANALYTICS).is_err());
+                            *preview = Some(
+                                requests
+                                    .file_size(bob(), ANALYTICS, &pin, "report.txt")?
+                                    .preview(&mut requests, bob())?,
+                            );
+                        }
+                        "withdraw" => {
+                            let (sharing, preview) = manager.as_mut().unwrap();
+                            assert!(sharing.set_read_only(&mut requests, bob(), false).is_err());
+                            sharing.set_read_only(&mut requests, alice_client(), false)?;
+                            assert!(
+                                preview
+                                    .take()
+                                    .unwrap()
+                                    .publish(&mut requests, bob(), |_| panic!("stale preview"))
+                                    .is_err()
+                            );
+                            listing.select(&mut requests, alice_client(), ANALYTICS)?;
+                        }
+                        _ => unreachable!(),
+                    }
+                    request
+                        .accepted
+                        .send(serde_json::to_vec(&json!({"next":next,"value":value})).unwrap())
+                        .unwrap();
+                    Ok((browser, owner, alice, pending, manager))
+                };
+                (browser, owner, alice, pending, manager) =
+                    rt.block_on(store.call(change)).unwrap();
+            }
+        }
         if step == 3 {
             unselected = Some(invitations(
                 &mut pair, &browser, &owner, &alice, post, tickets,
@@ -173,13 +349,15 @@ pub(super) fn exercise(
         }
         let request = post.recv_timeout(WAIT).unwrap();
         let input: Request = serde_json::from_slice(&request.proof).unwrap();
-        if step == 7 {
-            rt.block_on(admin.withdraw(person, ANALYTICS)).unwrap();
-        }
+
         let next = match step {
-            0..=2 => Some(tickets[step + 1].clone()),
-            9 => None,
-            _ => Some(tickets[step + 9].clone()),
+            0 => Some(tickets[1].clone()),
+            1..=2 => Some(tickets[step + 5].clone()),
+            3..=5 => Some(tickets[step + 13].clone()),
+            6 => Some(tickets[21].clone()),
+            7 => Some(tickets[22].clone()),
+            8 => Some(tickets[24].clone()),
+            _ => None,
         };
         let personal = own.clone();
         let result = rt
@@ -302,83 +480,6 @@ pub(super) fn exercise(
         (browser, picker, pair) = result;
     }
     assert_eq!(fs::read_dir(fixture.join("analytics")).unwrap().count(), 1);
-    let request = post.recv_timeout(WAIT).unwrap();
-    assert_eq!(request.proof, br#"{"open":true}"#);
-    rt.block_on(store.call(move |mut requests| {
-        let p = Parties {
-            gateway: &browser.gateway,
-            human: &browser.human,
-            client: &browser.client,
-        };
-        assert!(
-            pair.read(
-                &mut requests,
-                Client {
-                    authority: &browser.authority,
-                    credential: &browser.current,
-                    target: browser.target,
-                    parties: &p
-                },
-                |_| panic!("sender must not read as recipient")
-            )
-            .is_err()
-        );
-        let parties = owner.parties(&browser.gateway);
-        let client = |credential| Client {
-            authority: &browser.authority,
-            credential,
-            target: owner.target,
-            parties: &parties,
-        };
-        assert!(
-            pair.read(&mut requests, client(&browser.current), |_| panic!(
-                "wrong login"
-            ))
-            .is_err()
-        );
-        assert!(
-            pair.read_as(
-                &mut requests,
-                client(&alice),
-                &unselected.unwrap(),
-                |_| panic!("unselected session")
-            )
-            .is_err()
-        );
-        pair.read(&mut requests, client(&alice), |bytes| {
-            assert_eq!(bytes, b"Result 42");
-            request
-                .accepted
-                .send(
-                    serde_json::to_vec(&json!({"text":String::from_utf8(bytes).unwrap()})).unwrap(),
-                )
-                .unwrap();
-        })?;
-        pair.remove_reader();
-        assert!(
-            pair.read(&mut requests, client(&alice), |_| panic!("removed reader"))
-                .is_err()
-        );
-        pair.rejoin_reader();
-        assert!(
-            pair.read(&mut requests, client(&alice), |_| panic!("rejoined reader"))
-                .is_err()
-        );
-        assert!(
-            pair.invitation(
-                &Client {
-                    authority: &browser.authority,
-                    credential: &browser.current,
-                    target: browser.target,
-                    parties: &p
-                },
-                Invite::Status
-            )
-            .is_err()
-        );
-        Ok(())
-    }))
-    .unwrap();
     drop((store, admin));
     worker.join().unwrap();
 }
@@ -426,7 +527,7 @@ fn invitations(
     };
     assert!(pair.invitation(&reader, Invite::Invite).is_err());
     let mut previous = None;
-    for (start, accept) in [(3, false), (7, true)] {
+    for (start, accept) in [(7, false), (11, true)] {
         let reply = receive(json!({"invite":true}));
         assert!(matches!(
             pair.invitation(&author, Invite::Invite).unwrap(),
@@ -498,7 +599,7 @@ fn invitations(
             pair.invitation(&reader, Invite::Decide(&ticket, Some(chosen)))
                 .is_err()
         );
-        reply(json!(true), if accept { 18 } else { 8 });
+        reply(json!(true), if accept { 19 } else { 12 });
         let reply = receive(json!({"status":true}));
         let status = pair.invitation(&author, Invite::Status).unwrap();
         assert!(matches!(

@@ -135,6 +135,22 @@ impl Projects {
         Ok(generation)
     }
 
+    /// Capture the recipient revision under the same lock as acceptance.
+    pub(in crate::store) fn accept_for(
+        &mut self,
+        proof: &Interactive<'_>,
+        project: &str,
+        offer: &Pin,
+        recipient: HumanId,
+    ) -> Result<(Pin, u64)> {
+        if recipient.id() == proof.target().human {
+            return Err(denied());
+        }
+        let revision = self.revision(&(recipient.id(), project.to_owned()));
+        let mandate = self.accept(proof, project, offer)?;
+        Ok((mandate, revision))
+    }
+
     /// Only the designated human can activate this exact host decision.
     /// Rotate the pin so reviews made before acceptance cannot authorize use.
     pub(in crate::store) fn accept(
