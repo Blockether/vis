@@ -1,10 +1,25 @@
 use super::*;
+use crate::client_proof::session::{Members, Sessions, provision as pin_owner};
 use crate::client_proof::{
     authority::{Authority, Client, Membership},
     tests::verified_genesis,
 };
 use vis_crypto::genesis::HumanId;
 use vis_gateway_core::membership::Role;
+use vis_store::{NewSession, PendingTurnInput, QueueStore, QueueUpdate};
+use vis_store_sqlite::SqliteStore;
+
+// Leave stale owner pins in place across removal. They cannot authorize a read.
+struct Pins(IdentityId, [(IdentityId, String); 2]);
+impl Members for Pins {
+    fn owner(&self, gateway: IdentityId, human: IdentityId) -> Result<String, Invalid> {
+        self.1
+            .iter()
+            .find(|(id, _)| gateway == self.0 && *id == human)
+            .map(|(_, row)| row.clone())
+            .ok_or(Invalid)
+    }
+}
 
 impl Membership for Host {
     fn forget(&mut self, person: IdentityId) {
@@ -98,6 +113,66 @@ async fn owner_removal_cuts_off_all_devices_and_outstanding_proofs_across_restar
     };
     assert!(wrong.remove_member(member).is_err());
 
+    let path = dir.join("sessions");
+    let store = SqliteStore::open(&path).unwrap();
+    let pins = Pins(
+        a.gateway,
+        [a.human, b.human].map(|human| (human, pin_owner(&store, a.gateway, human).unwrap())),
+    );
+    let sessions = Sessions {
+        authority: &auth,
+        store: &store,
+        members: &pins,
+    };
+    let [alice_id, bob_id] = [admin(), user()].map(|c| {
+        let sid = sessions
+            .create(
+                c.credential,
+                c.target,
+                c.parties,
+                &NewSession {
+                    root: "/private".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let entry = PendingTurnInput {
+            turn_id: format!("queued-{sid}"),
+            payload: serde_json::json!({"input":sid}),
+        };
+        store
+            .replace_session_queue(
+                &sid,
+                &QueueUpdate {
+                    turns: vec![entry.clone()],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let row = sessions
+            .queued_turn(
+                c.credential,
+                c.target,
+                c.parties,
+                &sid,
+                &entry.turn_id,
+                None,
+            )
+            .unwrap();
+        assert_eq!(row.payload, entry.payload);
+        sid
+    });
+    let bob_turn = format!("queued-{bob_id}");
+    assert!(
+        sessions
+            .queued_turn(&owner, a, &alice, &bob_id, &bob_turn, None)
+            .is_err()
+    );
+    assert!(
+        sessions
+            .queued_turn(&owner, a, &alice, &alice_id, &bob_turn, None)
+            .is_err()
+    );
     let pending = auth.issue(p, &phone, None).unwrap();
     let proof = pair(7)
         .sign(
@@ -115,6 +190,12 @@ async fn owner_removal_cuts_off_all_devices_and_outstanding_proofs_across_restar
         admin().remove_member(member).unwrap()
     })
     .await;
+    assert!(
+        sessions
+            .queued_turn(&first, b, &bob, &bob_id, &bob_turn, None)
+            .is_err()
+    );
+    drop(store);
     assert!(auth.finish(pending, p, &phone, &proof).is_err());
     for (t, party, credential) in [(b, &bob, &first), (p, &phone, &second)] {
         assert!(
@@ -137,7 +218,44 @@ async fn owner_removal_cuts_off_all_devices_and_outstanding_proofs_across_restar
         assert!(auth.resume(t, party, credential.ticket()).is_err());
         assert!(auth.issue(t, party, None).is_err());
     }
+    let store = SqliteStore::open(&path).unwrap();
+    assert!(store.queued_turn(&bob_id, &bob_turn).unwrap().is_some());
+    let sessions = Sessions {
+        authority: &auth,
+        store: &store,
+        members: &pins,
+    };
+    assert!(
+        sessions
+            .queued_turn(&first, b, &bob, &bob_id, &bob_turn, None)
+            .is_err()
+    );
+    assert!(
+        sessions
+            .queued_turn(&second, p, &phone, &bob_id, &bob_turn, None)
+            .is_err()
+    );
     let resumed = auth.resume(a, &alice, owner.ticket()).unwrap();
+    assert!(
+        sessions
+            .queued_turn(&resumed, a, &alice, &bob_id, &bob_turn, None)
+            .is_err()
+    );
+    assert_eq!(
+        sessions
+            .queued_turn(
+                &resumed,
+                a,
+                &alice,
+                &alice_id,
+                &format!("queued-{alice_id}"),
+                None
+            )
+            .unwrap()
+            .payload["input"],
+        alice_id
+    );
+    drop(store);
     auth.dispatch(&resumed, a, &alice, || Ok(|| Ok(())))
         .unwrap();
     drop(auth);

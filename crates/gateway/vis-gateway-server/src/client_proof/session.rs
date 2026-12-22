@@ -78,6 +78,31 @@ impl<R: Approved> Sessions<'_, R> {
         })
     }
 
+    /// Host recovery reads one queued row. The host supplies the Personal pin.
+    /// This does not authorize a claim, worker launch or provider call.
+    pub fn queued_turn(
+        &self,
+        credential: &Credential,
+        target: Target,
+        parties: &Parties<'_>,
+        id: &str,
+        turn: &str,
+        personal: Option<session::PersonalPin<'_>>,
+    ) -> Result<vis_store::PendingTurn, Invalid> {
+        self.authority.dispatch(credential, target, parties, || {
+            let pin = session::SessionPin {
+                owner: self.binding(target)?,
+                id,
+                personal,
+            };
+            let row = pin
+                .queued_turn(self.store, turn)
+                .map_err(|_| Invalid)?
+                .ok_or(Invalid)?;
+            Ok(move || Ok(row))
+        })
+    }
+
     /// Read one page under live membership. A page is not a continuation grant.
     pub fn browse(
         &self,

@@ -222,6 +222,17 @@ fn abandon_on(db: &Connection, row: &PendingTurn, state: Option<&str>) -> Result
     Ok(true)
 }
 
+pub(crate) fn queued_on(db: &Connection, sid: &str, id: &str) -> Result<Option<PendingTurn>> {
+    Ok(one(
+        db,
+        "SELECT turn_id,session_id,kind,position,payload,owner_pid,owner_started_at
+                 FROM gateway_pending_turn WHERE session_id=?1 AND turn_id=?2 AND kind='queued'",
+        params![sid, id],
+        pending,
+    )?
+    .map(decode))
+}
+
 impl QueueStore for SqliteStore {
     /// Replace queued rows, the queue hold, and sent receipts in one write.
     fn replace_session_queue(&self, sid: &str, queue: &QueueUpdate) -> vis_store::Result<()> {
@@ -321,16 +332,7 @@ impl QueueStore for SqliteStore {
     }
 
     fn queued_turn(&self, sid: &str, id: &str) -> vis_store::Result<Option<PendingTurn>> {
-        self.read(|db| {
-            Ok(one(
-                db,
-                "SELECT turn_id,session_id,kind,position,payload,owner_pid,owner_started_at
-                 FROM gateway_pending_turn WHERE session_id=?1 AND turn_id=?2 AND kind='queued'",
-                params![sid, id],
-                pending,
-            )?
-            .map(decode))
-        })
+        self.read(|db| queued_on(db, sid, id))
     }
 
     /// Every queued and parked row. One damaged payload never fails the listing: a

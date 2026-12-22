@@ -307,6 +307,25 @@ pub struct SessionPin<'a> {
     pub personal: Option<PersonalPin<'a>>,
 }
 
+impl SessionPin<'_> {
+    /// Read only a queued row under this active session in the same snapshot.
+    pub fn queued_turn(
+        &self,
+        store: &SqliteStore,
+        turn: &str,
+    ) -> vis_store::Result<Option<vis_store::PendingTurn>> {
+        store.read(|db| {
+            if let Some(personal) = self.personal {
+                self.owner
+                    .personal_in(db, personal.project, personal.root, self.id, false)?;
+            } else {
+                self.owner.require_active(db, self.id)?;
+            }
+            crate::queue::queued_on(db, self.id, turn)
+        })
+    }
+}
+
 pub struct SessionStorePins<'a> {
     pub store: &'a SqliteStore,
     pub sessions: Vec<SessionPin<'a>>,
@@ -385,6 +404,7 @@ mod tests {
     #[test]
     fn personal_session_is_created_inside_the_pinned_project() {
         use super::browse::{Query, View};
+        use vis_store::{PendingTurnInput, QueueStore, QueueUpdate};
         let store = SqliteStore::memory().unwrap();
         let owner = Binding {
             row: provision(&store, "bob").unwrap(),
@@ -491,6 +511,38 @@ mod tests {
                 .total,
             0
         );
+        let queued = |id, root| {
+            SessionPin {
+                owner: Binding {
+                    row: owner.row.clone(),
+                    subject: owner.subject.clone(),
+                },
+                id,
+                personal: Some(PersonalPin {
+                    project: "mine",
+                    root,
+                }),
+            }
+            .queued_turn(&store, "queued")
+        };
+        store
+            .replace_session_queue(
+                &id,
+                &QueueUpdate {
+                    turns: vec![PendingTurnInput {
+                        turn_id: "queued".into(),
+                        payload: serde_json::json!({"input":"private"}),
+                    }],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            queued(&id, "/bob").unwrap().unwrap().payload["input"],
+            "private"
+        );
+        assert!(queued(&id, "/alice").is_err());
+        assert!(queued(&archived, "/bob").is_err());
         store
             .write(|db| {
                 db.execute("UPDATE project SET archived_at=42 WHERE id='mine'", [])?;
@@ -503,6 +555,7 @@ mod tests {
                 .is_err()
         );
         assert_eq!(page(None).total, 2);
+        assert!(queued(&id, "/bob").is_err());
         assert!(
             owner
                 .personal_choices(&store, "mine", "/bob")
