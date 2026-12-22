@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+{
+  echo 'R"shader('
+  cat all.metal
+  echo ')shader"'
+} > "$tmp/shader.inc"
+clang++ -O3 -std=c++20 -DACCELERATE_NEW_LAPACK -fobjc-arc \
+  -I"$tmp" -I../../vis-inference-c/c/src main.mm -framework Foundation \
+  -framework Metal -framework Accelerate -o "${1:?pass an absolute output path}"

@@ -93,12 +93,14 @@ type Complete = tokio::sync::oneshot::Sender<()>;
 /// Stream local speech in live frames. Runs on a blocking thread.
 fn speak_local(
     worker: &speech::Worker,
+    use_vox: bool,
     voice: Option<String>,
     text: &str,
     tx: Sender,
     complete: Complete,
 ) {
     let done = worker.tts_stream(
+        use_vox,
         voice.as_deref(),
         text,
         LIVE_RATE,
@@ -238,9 +240,16 @@ impl NativeInference {
         let worker = self.work.clone();
         let (tx, rx) = tokio::sync::mpsc::channel(8);
         let (complete, completion) = tokio::sync::oneshot::channel();
+        let use_vox = match engine.as_deref() {
+            Some(vox::ENGINE) => true,
+            Some(zonos::ENGINE) => false,
+            _ => vox::selected(),
+        };
         let remote_text = text.clone();
         let local = move |worker: Arc<speech::Worker>, tx: Sender, complete: Complete| {
-            tokio::task::spawn_blocking(move || speak_local(&worker, voice, &text, tx, complete));
+            tokio::task::spawn_blocking(move || {
+                speak_local(&worker, use_vox, voice, &text, tx, complete)
+            });
         };
         match engine.as_deref().and_then(|engine| self.remote_for(engine)) {
             Some(remote) => {
@@ -1041,20 +1050,36 @@ mod tests {
         let (rate, channels, pcm) = speech::pcm_wave(&audio.bytes).unwrap();
         assert_eq!((rate, channels), (48000, 1));
         assert!(pcm.len() > 48000 && pcm.iter().any(|v| *v != 0));
-        let mut frames = 0;
-        port.work
-            .tts_stream(
-                None,
-                "I will be right back.",
-                24000,
-                &|| false,
-                &mut |part| {
-                    frames += part.len();
-                    true
-                },
-            )
-            .unwrap();
-        assert!(frames > 12000);
+        runtime.block_on(async {
+            use futures_util::StreamExt;
+            let mut cases = vec![("I will be right back.", vox::VOICE)];
+            if vox::has_prompt() {
+                cases.push(("Zaraz do ciebie wrócę.", vox::POLISH));
+            }
+            for (text, voice) in cases {
+                let (mut updates, complete) = port
+                    .start_live_speech(text.into(), Some(voice.into()), Some(vox::ENGINE.into()))
+                    .unwrap();
+                let mut samples = 0;
+                let mut done = false;
+                while let Some(update) = updates.next().await {
+                    assert!(!done);
+                    match update.unwrap() {
+                        LiveUpdate::Pcm { pcm } => samples += pcm.len(),
+                        LiveUpdate::Done => done = true,
+                        _ => panic!("Unexpected voice event"),
+                    }
+                }
+                complete.await.unwrap();
+                assert!(done && samples > 12000);
+            }
+        });
+        assert!(
+            port.work.report()["models"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("vox-local"))
+        );
     }
 
     #[test]
@@ -1072,7 +1097,7 @@ mod tests {
             .expect("prepare local voice");
         let mut audio = Vec::new();
         port.work
-            .tts_stream(None, "Hello there.", 24_000, &|| false, &mut |pcm| {
+            .tts_stream(false, None, "Hello there.", 24_000, &|| false, &mut |pcm| {
                 audio.extend_from_slice(pcm);
                 true
             })

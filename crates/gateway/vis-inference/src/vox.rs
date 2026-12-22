@@ -1,5 +1,6 @@
-//! Optional local Vox runner. The operator supplies its absolute path.
-//! One line on stdin produces 48 kHz mono little-endian f32 on stdout.
+//! One resident Vox process per inference worker.
+//! Requests carry an ID, seed, UTF-8 byte length and Polish flag. Replies carry the ID
+//! and a sample count, then 48 kHz mono f32. Zero ends a reply. All words are LE.
 use std::{
     io::{Read, Write},
     path::PathBuf,
@@ -11,9 +12,21 @@ use std::{
 pub(crate) const ENGINE: &str = "vox-local";
 pub(crate) const RATE: u32 = 48_000;
 pub(crate) const VOICE: &str = "poziomka";
+pub(crate) const POLISH: &str = "poziomka-pl";
+
+pub(crate) fn has_prompt() -> bool {
+    executable().is_some_and(|path| path.with_file_name("voice.pl.txt").is_file())
+}
+
+pub(crate) fn language<'a>(voice: Option<&str>, language: Option<&'a str>) -> Option<&'a str> {
+    language.or_else(|| (voice == Some(POLISH)).then_some("pl"))
+}
 
 pub(crate) fn executable() -> Option<PathBuf> {
-    let path = PathBuf::from(std::env::var_os("VIS_VOX_EXECUTABLE")?);
+    let path = match std::env::var_os("VIS_VOX_EXECUTABLE") {
+        Some(path) => PathBuf::from(path),
+        None => std::env::current_exe().ok()?.with_file_name("vox-stream"),
+    };
     let dir = path.parent()?;
     (path.is_absolute()
         && path.is_file()
@@ -28,7 +41,7 @@ pub(crate) fn selected() -> bool {
 }
 
 pub(crate) fn validate(voice: Option<&str>) -> Result<(), String> {
-    if voice.is_some_and(|id| id != VOICE) {
+    if voice.is_some_and(|id| id != VOICE && !(id == POLISH && has_prompt())) {
         return Err("Unknown Vox voice".into());
     }
     Ok(())
@@ -53,54 +66,171 @@ fn frame(bytes: &[u8]) -> Result<Vec<f32>, String> {
         .collect()
 }
 
-pub(crate) fn speak(
-    text: &str,
-    seed: u32,
-    cancelled: &dyn Fn() -> bool,
-    sink: &mut dyn FnMut(&[f32]) -> bool,
-) -> Result<(), String> {
-    if text.len() > 8192 || text.trim().is_empty() {
-        return Err("Invalid Vox sentence length".into());
+#[derive(Debug, Default)]
+pub(crate) struct Engine(std::sync::Mutex<Option<Runner>>);
+
+#[derive(Debug)]
+struct Runner {
+    child: std::process::Child,
+    path: PathBuf,
+    requests: mpsc::SyncSender<Vec<u8>>,
+    output: mpsc::Receiver<Vec<u8>>,
+    id: u32,
+    used: Instant,
+}
+impl Drop for Runner {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
-    let path = executable().ok_or("Vox is not installed")?;
-    let mut child = Command::new(&path)
-        .current_dir(path.parent().ok_or("Invalid Vox path")?)
-        .arg(seed.to_string())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("Cannot start Vox: {e}"))?;
-    let result = (|| {
-        let mut input = child.stdin.take().ok_or("Vox input unavailable")?;
-        let mut output = child.stdout.take().ok_or("Vox output unavailable")?;
-        let line = text.replace(['\n', '\r'], " ");
-        let (tx, rx) = mpsc::sync_channel(2);
-        let _reader = std::thread::Builder::new()
+}
+
+fn read_chunk(reader: &mut impl Read, id: u32) -> std::io::Result<Vec<u8>> {
+    let mut word = [0; 4];
+    reader.read_exact(&mut word)?;
+    if u32::from_le_bytes(word) != id {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    reader.read_exact(&mut word)?;
+    let count = u32::from_le_bytes(word) as usize;
+    if count > 8192 {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    let mut buf = vec![0; count * 4];
+    reader.read_exact(&mut buf)?;
+    Ok(buf)
+}
+
+impl Runner {
+    fn start(path: PathBuf) -> Result<Self, String> {
+        let child = Command::new(&path)
+            .arg("--stream")
+            .current_dir(path.parent().ok_or("Invalid Vox path")?)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("Cannot start Vox: {e}"))?;
+        let (requests, rx) = mpsc::sync_channel::<Vec<u8>>(1);
+        let (tx, output) = mpsc::sync_channel(2);
+        let mut runner = Self {
+            child,
+            path,
+            requests,
+            output,
+            id: 0,
+            used: Instant::now(),
+        };
+        let mut stdin = runner.child.stdin.take().ok_or("Vox input unavailable")?;
+        let mut stdout = runner.child.stdout.take().ok_or("Vox output unavailable")?;
+        std::thread::Builder::new()
             .name("vox-pcm".into())
             .spawn(move || {
-                if writeln!(input, "{line}").is_err() {
+                if stdin.write_all(b"VOX\n").is_err() {
                     return;
                 }
-                drop(input);
-                loop {
-                    let mut buf = vec![0; 3840];
-                    let mut filled = 0;
-                    while filled < buf.len() {
-                        match output.read(&mut buf[filled..]) {
-                            Ok(0) => break,
-                            Ok(n) => filled += n,
-                            Err(_) => return,
-                        }
-                    }
-                    buf.truncate(filled);
-                    if tx.send(buf).is_err() || filled == 0 {
+                for request in rx {
+                    let Ok(bytes) = request[..4].try_into() else {
                         return;
+                    };
+                    let id = u32::from_le_bytes(bytes);
+                    if stdin.write_all(&request).is_err() {
+                        return;
+                    }
+                    loop {
+                        let Ok(chunk) = read_chunk(&mut stdout, id) else {
+                            return;
+                        };
+                        let end = chunk.is_empty();
+                        if tx.send(chunk).is_err() {
+                            return;
+                        }
+                        if end {
+                            break;
+                        }
                     }
                 }
             })
             .map_err(|e| e.to_string())?;
+        Ok(runner)
+    }
+}
+
+impl Engine {
+    pub(crate) fn sweep(&self, now: Instant, idle: &crate::resident::ModelIdle, pressure: bool) {
+        if let Ok(mut slot) = self.0.try_lock()
+            && slot.as_ref().is_some_and(|r| {
+                crate::resident::expired(now, r.used, idle.for_model(ENGINE), pressure)
+            })
+        {
+            *slot = None;
+        }
+    }
+
+    pub(crate) fn loaded_bytes(&self) -> Option<u64> {
+        let slot = self.0.try_lock().ok()?;
+        let dir = slot.as_ref()?.path.parent()?;
+        Some(
+            ["VOX2.tstt", "bpe.bin", "voice.f"]
+                .iter()
+                .filter_map(|f| dir.join(f).metadata().ok())
+                .map(|m| m.len())
+                .sum(),
+        )
+    }
+
+    pub(crate) fn speak(
+        &self,
+        text: &str,
+        seed: u32,
+        language: Option<&str>,
+        cancelled: &dyn Fn() -> bool,
+        sink: &mut dyn FnMut(&[f32]) -> bool,
+    ) -> Result<(), String> {
+        if text.len() > 8192 || text.trim().is_empty() {
+            return Err("Invalid Vox sentence length".into());
+        }
+        let path = executable().ok_or("Vox is not installed")?;
         let start = Instant::now();
+        let mut slot = loop {
+            if cancelled() {
+                return Ok(());
+            }
+            if start.elapsed() > Duration::from_secs(300) {
+                return Err("Vox queue timed out".into());
+            }
+            match self.0.try_lock() {
+                Ok(slot) => break slot,
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    std::thread::sleep(Duration::from_millis(10))
+                }
+                Err(_) => return Err("Vox worker failed".into()),
+            }
+        };
+        // Return a child to the pool only after consuming the matching end marker.
+        let mut runner = if let Some(mut r) = slot.take()
+            && r.path == path
+            && matches!(r.child.try_wait(), Ok(None))
+        {
+            r
+        } else {
+            Runner::start(path)?
+        };
+        runner.id = runner.id.wrapping_add(1);
+        let mut request = Vec::with_capacity(text.len() + 16);
+        let polish = language.is_some_and(|s| {
+            s.split('-')
+                .next()
+                .is_some_and(|tag| tag.eq_ignore_ascii_case("pl"))
+        });
+        for word in [runner.id, seed, text.len() as u32, u32::from(polish)] {
+            request.extend_from_slice(&word.to_le_bytes());
+        }
+        request.extend_from_slice(text.replace(['\n', '\r'], " ").as_bytes());
+        runner
+            .requests
+            .try_send(request)
+            .map_err(|_| "Vox input interrupted")?;
         let mut samples = 0;
         loop {
             if cancelled() {
@@ -109,42 +239,32 @@ pub(crate) fn speak(
             if start.elapsed() > Duration::from_secs(300) {
                 return Err("Vox synthesis timed out".into());
             }
-            let buf = match rx.recv_timeout(Duration::from_millis(50)) {
+            let buf = match runner.output.recv_timeout(Duration::from_millis(50)) {
                 Ok(b) => b,
                 Err(RecvTimeoutError::Timeout) => continue,
                 Err(RecvTimeoutError::Disconnected) => return Err("Vox audio interrupted".into()),
             };
             if buf.is_empty() {
-                while start.elapsed() < Duration::from_secs(300) {
-                    if cancelled() {
-                        return Ok(());
-                    }
-                    if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
-                        return if status.success() && samples > 0 {
-                            Ok(())
-                        } else {
-                            Err("Vox synthesis failed".into())
-                        };
-                    }
-                    std::thread::sleep(Duration::from_millis(10));
+                if samples == 0 {
+                    return Err("Vox returned no audio".into());
                 }
-                return Err("Vox did not exit".into());
+                runner.used = Instant::now();
+                *slot = Some(runner);
+                return Ok(());
             }
             let pcm = frame(&buf)?;
             samples += pcm.len();
             if samples > RATE as usize * 60 {
                 return Err("Vox audio exceeds one minute".into());
             }
-            if !sink(&pcm) {
-                return Ok(());
+            for part in pcm.chunks(960) {
+                if cancelled() || !sink(part) {
+                    return Ok(());
+                }
             }
         }
-    })();
-    let _ = child.kill();
-    let _ = child.wait();
-    result
+    }
 }
-
 #[cfg(test)]
 mod tests {
     #[test]
@@ -153,5 +273,73 @@ mod tests {
         assert!(super::frame(&f32::NAN.to_le_bytes()).is_err());
         assert_eq!(super::frame(&0.25f32.to_le_bytes()).unwrap(), [0.25]);
         assert!(super::validate(Some("unavailable")).is_err());
+    }
+    #[test]
+    fn explicit_language_wins_over_the_voice_default() {
+        assert_eq!(super::language(Some(super::POLISH), None), Some("pl"));
+        assert_eq!(super::language(Some(super::POLISH), Some("en")), Some("en"));
+        assert_eq!(super::language(Some(super::VOICE), None), None);
+    }
+
+    #[test]
+    fn vox_frames_keep_requests_separate() {
+        let data = [11_u32, 1, 0.125_f32.to_bits(), 11, 0, 12, 0]
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .collect::<Vec<_>>();
+        let mut reader = data.as_slice();
+        assert_eq!(
+            super::read_chunk(&mut reader, 11).unwrap(),
+            0.125_f32.to_le_bytes()
+        );
+        assert!(super::read_chunk(&mut reader, 11).unwrap().is_empty());
+        assert!(super::read_chunk(&mut reader, 12).unwrap().is_empty());
+        assert!(reader.is_empty());
+    }
+
+    #[test]
+    fn vox_rejects_bad_frames_before_delivery() {
+        for (id, len) in [(9_u32, 0_u32), (7, 8193), (7, 1)] {
+            let frame = [id.to_le_bytes(), len.to_le_bytes()].concat();
+            assert!(super::read_chunk(&mut frame.as_slice(), 7).is_err());
+        }
+    }
+
+    #[test]
+    fn offline_vox_worker_lifecycle() {
+        if std::env::var("VIS_INFERENCE_TEST_VOX").as_deref() != Ok("1") {
+            return;
+        }
+        let engine = super::Engine::default();
+        let pid = || engine.0.lock().unwrap().as_ref().map(|r| r.child.id());
+        let say = |text: &str| {
+            let mut pcm = Vec::new();
+            engine
+                .speak(text, u32::MAX, None, &|| false, &mut |buf| {
+                    pcm.extend_from_slice(buf);
+                    true
+                })
+                .unwrap();
+            assert!(!pcm.is_empty());
+            pcm
+        };
+        let first = say("Zaraz do ciebie wrócę.");
+        let id = pid().unwrap();
+        say("I will be right back.");
+        assert_eq!(pid(), Some(id));
+        assert_eq!(say("Zaraz do ciebie wrócę."), first);
+        engine
+            .speak("Interrupt this sentence.", 1, None, &|| false, &mut |_| {
+                false
+            })
+            .unwrap();
+        assert_eq!(pid(), None);
+        assert_eq!(say("Zaraz do ciebie wrócę."), first);
+        engine.sweep(
+            std::time::Instant::now() + std::time::Duration::from_secs(7200),
+            &crate::resident::ModelIdle::default(),
+            false,
+        );
+        assert_eq!(pid(), None);
     }
 }
