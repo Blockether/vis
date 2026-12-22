@@ -323,6 +323,7 @@ class Wire:
         self.incoming, self.control, self.ordered = deque(), deque(), deque()
         self.inbytes = self.ctrlbytes = self.outbytes = self.inbulk = 0
         self.attached = self.sync_interrupt = None
+        self.output = None
         self.request_id = 0
         self.ticket = None
         self.interrupted = False
@@ -531,6 +532,9 @@ class Wire:
     def watch(self):
         while True:
             time.sleep(0.1)
+            # Even synchronous user code can block the eval loop between prints.
+            if (output := self.output) is not None:
+                output.flush(blocking=False)
             with self.changed:
                 if (
                     self.writing_since is not None
@@ -616,7 +620,7 @@ class Active:
     def __init__(self, ident, loop, wire):
         self.ident = ident
         self.loop = loop
-        self.output = evaluation.Output(ident, wire.limits, wire.send)
+        self.output = wire.output = evaluation.Output(ident, wire.limits, wire.send)
         self.task = None
         self.calls = {}
         # Calls past the pending limit wait here for a free slot.
@@ -657,9 +661,12 @@ class Peer:
             EXIT(1)
         self.sent += 1
         self.active.requests[self.sent] = (op, pending)
+        if op == "invoke":
+            self.active.output.flush()
         self.wire.send(
             {"id": self.sent, "op": op, "eval": self.active.ident, **fields},
             args_json=args_json,
+            fence=True,
         )
         if bulk is not None:
             self.wire.send_bulk(self.sent, (bulk,), len(bulk))
@@ -935,6 +942,7 @@ class Peer:
             if self.wire.retire(frame["id"]):
                 result = {"status": "interrupted"}
             active.output.detach()
+            self.wire.output = None
             policy.scan_boundary(False)
             loop.close()
             self.active = None

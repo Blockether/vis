@@ -63,6 +63,7 @@ def stage_sdk(target):
 def stage(target):
     target.mkdir(parents=True, exist_ok=True)
     source = ROOT / "package/session/vis-runtime.json"
+    copy(source.with_name("vis-tests.json"), target / "vis-tests.json")
     write_manifest(target, json.loads(source.read_text(encoding="utf-8")))
     stage_extension(target / "extension")
     resources = ROOT / "resources/vis-python"

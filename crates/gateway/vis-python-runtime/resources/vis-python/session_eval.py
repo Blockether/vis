@@ -133,13 +133,44 @@ class Output:
         self.attached = True
         self.lock = threading.Lock()
 
+        self.pending = []
+        self.pending_bytes = 0
+        self.stream = None
+
+    def _flush(self):
+        if self.pending:
+            text = "".join(self.pending)
+            self.pending.clear()
+            self.pending_bytes = 0
+            self._write(self.stream, text)
+
+    def flush(self, *, blocking=True):
+        if self.lock.acquire(blocking):
+            try:
+                self._flush()
+            finally:
+                self.lock.release()
+
     def detach(self):
         with self.lock:
+            self._flush()
             self.attached = False
 
     def write(self, stream, text):
         with self.lock:
-            return self._write(stream, text)
+            if not self.attached or self.truncated or not text:
+                return len(text)
+            cap = self.limits["output_event_bytes"]
+            if self.stream != stream or self.pending_bytes + len(text) >= cap:
+                self._flush()
+            if len(text) >= cap:
+                return self._write(stream, text)
+            self.stream = stream
+            self.pending.append(text)
+            self.pending_bytes += len(text.encode("utf-8", "replace"))
+            if self.pending_bytes >= cap:
+                self._flush()
+            return len(text)
 
     def _write(self, stream, text):
         if not self.attached or self.truncated:
@@ -183,6 +214,9 @@ class Stream(io.TextIOBase):
         if not isinstance(text, str):
             raise TypeError("Output must be text.")
         return self.output.write(self.name, str.__str__(text))
+
+    def flush(self):
+        self.output.flush()
 
     def writable(self):
         return True
@@ -488,24 +522,6 @@ def restore_definitions(namespace, definitions, reserved, tracked):
     return lost
 
 
-_print = builtins.print
-
-
-def _session_print(*args, sep=" ", end="\n", file=None, flush=False):
-    # CPython writes each separator separately. Batch plain values only;
-    # custom conversions can write to the stream or raise midway through.
-    stream = sys.stdout if file is None else file
-    if (
-        type(stream) is Stream
-        and len(args) > 1
-        and (sep is None or type(sep) is str)
-        and (end is None or type(end) is str)
-        and all(value is None or type(value) is bool for value in args)
-    ):
-        args = ((" " if sep is None else sep).join(map(str, args)),)
-    return _print(*args, sep=sep, end=end, file=file, flush=flush)
-
-
 @contextlib.contextmanager
 def redirect(output):
     with (
@@ -514,8 +530,6 @@ def redirect(output):
     ):
         original = builtins.print
         try:
-            if original is _print:
-                builtins.print = _session_print
             yield
         finally:
             builtins.print = original

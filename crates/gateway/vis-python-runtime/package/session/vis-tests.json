@@ -1,0 +1,15 @@
+{
+  "home": "from pathlib import Path\nprint(Path('~/probe.txt').expanduser().read_text())",
+  "conformance": {
+    "unicode": "print('Ż🐈')",
+    "streams": "import sys\nprint('out')\nprint('err', file=sys.stderr)",
+    "worker": "import asyncio\nawait asyncio.to_thread(print, 'worker')",
+    "echo": "print(await demo.echo('ping'))",
+    "source": "import inspect\nassert 'word' in inspect.getsource(demo.echo) and 'word' in str(inspect.signature(demo.echo))\nprint('ok')",
+    "state": "retained = 42",
+    "fail": "raise ValueError('fail')",
+    "read": "print(retained)",
+    "display": "print(42)",
+    "interrupt": "import asyncio\nprint('ready', flush=True)\nawait asyncio.sleep(120)"
+  }
+}

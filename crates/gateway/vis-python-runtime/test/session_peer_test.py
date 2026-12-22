@@ -401,12 +401,17 @@ class SessionPeer(unittest.TestCase):
             )
         )
 
-    def terminal(self, host, ident):
-        outputs = []
+    def read_past_output(self, host, ident, outputs):
         while (frame := host.read()).get("event") == "output":
             self.assertEqual(frame["eval"], ident)
             self.assertEqual(frame["seq"], len(outputs) + 1)
             outputs.append(frame["text"])
+        return frame
+
+    def terminal(self, host, ident, outputs=None):
+        if outputs is None:
+            outputs = []
+        frame = self.read_past_output(host, ident, outputs)
         self.assertEqual(frame["id"], ident)
         self.assertEqual(frame["value"]["last_seq"], len(outputs))
         return frame["value"], "".join(outputs)
@@ -786,12 +791,13 @@ except PermissionError:
             {"stream": "out", "offset": 3, "max_pages": 1_000_000},
         )
         host.send({"id": logs["id"], "value": "page"})
-        removed = host.read()
+        outputs = []
+        removed = self.read_past_output(host, 5, outputs)
         self.assertEqual(
             removed["args"], {"operation": "remove", "options": {"id": "t7"}}
         )
         host.send({"id": removed["id"], "value": True})
-        result, output = self.terminal(host, 5)
+        result, output = self.terminal(host, 5, outputs)
         self.assertEqual(
             output, nl.join(["['t7', 't9'] None page", "True"]) + nl, result
         )
@@ -805,6 +811,7 @@ print(await {name}.list(status="finished", limit=1, offset=0))
 """
         self.evaluate(host, 5, code, revision=2)
         summaries = [{"id": "t9", "status": "running", "started_at": 123, "exit": None}]
+        outputs = []
         for options, rows in (
             (
                 {"summary": True, "status": "running", "limit": 2, "offset": 3},
@@ -812,11 +819,11 @@ print(await {name}.list(status="finished", limit=1, offset=0))
             ),
             ({"status": "finished", "limit": 1, "offset": 0}, ["t7"]),
         ):
-            listed = host.read()
+            listed = self.read_past_output(host, 5, outputs)
             self.assertEqual(listed["tool"], "session.shell_operation")
             self.assertEqual(listed["args"], {"operation": "list", "options": options})
             host.send({"id": listed["id"], "value": rows})
-        summary, ids = self.terminal(host, 5)[1].splitlines()
+        summary, ids = self.terminal(host, 5, outputs)[1].splitlines()
         self.assertEqual(json.loads(summary), summaries)
         self.assertEqual(ids, "['t7']")
 
@@ -1166,6 +1173,7 @@ sys.addaudithook(deny_socket)
                     "LICENSE",
                     "extension",
                     "vis-runtime.json",
+                    "vis-tests.json",
                     "vis-python",
                 },
             )
@@ -2122,6 +2130,29 @@ print(a.stdout, b.stdout)
         self.evaluate(host, 7, 'await alias("late")', revision=2)
         self.assertEqual(self.terminal(host, 7)[0]["fault"]["code"], "revision")
 
+    def test_output_before_invoke_and_explicit_flush(self):
+        host = self.host()
+        self.evaluate(
+            host,
+            3,
+            'print("one", flush=True); print("two"); await demo.say("word")',
+        )
+        output = []
+        frame = self.read_past_output(host, 3, output)
+        self.assertEqual("".join(output), "one\ntwo\n")
+        self.assertIn("one\n", ["".join(output[:i]) for i in range(len(output))])
+        self.assertEqual(frame["op"], "invoke")
+        host.send({"id": frame["id"], "value": "ok"})
+        self.assertEqual(host.read()["value"]["status"], "ok")
+
+    def test_short_prints_share_output_events(self):
+        host = self.host()
+        self.evaluate(host, 3, "for i in range(2000): print(i)")
+        result, output = self.terminal(host, 3)
+        self.assertFalse(result["truncated"])
+        self.assertEqual(output, "".join(f"{i}\n" for i in range(2000)))
+        self.assertLess(result["last_seq"], 100)
+
     def test_output_is_utf8_bounded_and_terminal_fences_both_streams(self):
         host = self.host(hello=False)
         hello = self.valid["hello"]
@@ -2225,6 +2256,7 @@ class SessionStateRestore(unittest.TestCase):
 
     host = SessionPeer.host
     evaluate = SessionPeer.evaluate
+    read_past_output = SessionPeer.read_past_output
     terminal = SessionPeer.terminal
 
     names = ["math", "namedtuple", "deco", "later", "twice"]
