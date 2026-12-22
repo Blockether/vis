@@ -1,4 +1,5 @@
 .katex-display {
+  font-size: 92%;
   max-width: 100%;
   overflow-x: auto;
   overscroll-behavior-x: contain;
