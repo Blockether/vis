@@ -376,7 +376,7 @@ export function ImageViewer({
       aria-label={`${shown.name} image viewer`}
       aria-description={`Zoom ${Math.round(scale * 100)}%`}
     >
-      <div className="absolute inset-0 overflow-hidden bg-panel">
+      <div className="absolute inset-0 overflow-hidden bg-panel has-[canvas:active]:[&>[data-slot=viewer-footer]]:invisible">
         <ImageFeedback {...{ status, gallery, step, error }} />
 
         {/* Keep the image below the header in both modes. */}
@@ -599,7 +599,7 @@ function ImageViewport({
     setSelection, selectionOpen, setStrokeCount, setCanUndo, setCanRedo, setCrop,
   } = editor;
   const { turns, flipped } = cropTransform(editor.options);
-  const cropHeight = 'calc(100cqh - var(--layout-header) - var(--layout-header) - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 48px)';
+  const cropHeight = 'calc(100cqh - var(--layout-header) - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 48px)';
   return (
     <div
       data-slot="viewer-stage"
@@ -607,7 +607,7 @@ function ImageViewport({
         'absolute inset-0 grid grid-cols-1 grid-rows-1 cursor-grab place-items-center active:cursor-grabbing',
         editable && 'bg-edge-strong/80',
         (panel === 'sample' || redrawing) && 'cursor-crosshair [&_*]:cursor-crosshair',
-        'top-[calc(var(--layout-header)+env(safe-area-inset-top))] bottom-[calc(var(--layout-header)+env(safe-area-inset-bottom))]',
+        'top-[calc(var(--layout-header)+env(safe-area-inset-top))] bottom-[env(safe-area-inset-bottom)]',
         ZOOM_FRAME_CLASS,
       )}
       {...(crop || panel === 'sample' ? {} : handlers)}
@@ -651,7 +651,7 @@ function ImageViewport({
             maxWidth: turns % 2 ? cropHeight : '100cqw',
             maxHeight: turns % 2 ? '100cqw' : cropHeight,
           } : undefined}
-          className="block max-h-[calc(100cqh-var(--layout-header)-var(--layout-header)-env(safe-area-inset-top)-env(safe-area-inset-bottom))] max-w-[100cqw] select-none object-contain"
+          className="block max-h-[calc(100cqh-var(--layout-header)-env(safe-area-inset-top)-env(safe-area-inset-bottom))] max-w-[100cqw] select-none object-contain"
         />
         {editable ? (
           <AnnotationLayer
@@ -730,14 +730,6 @@ function ImageActions({
             </Button>
           </div>
         )}
-        {editable && (
-          <Button size="icon" nativeClick
-            className={cropping ? 'invisible' : undefined}
-            aria-label={applyName} title={applyName}
-            onClick={() => void applyEdit()} disabled={cropping || busy !== null}>
-            {busy === 'apply' ? <Spinner /> : <SaveIcon className="size-4" />}
-          </Button>
-        )}
         <Button size="icon" variant="outline"
           className={cropping ? 'invisible' : undefined} disabled={cropping}
           aria-label={redrawing ? 'Cancel redraw' : `Close ${shown.name}`}
@@ -747,7 +739,7 @@ function ImageActions({
         </Button>
       </div>
       <div data-slot="viewer-footer" inert={cropping}
-        className="absolute inset-x-4 bottom-[env(safe-area-inset-bottom)] flex h-(--layout-header) items-center icon-row inert:opacity-40">
+        className="pointer-events-none absolute inset-x-4 bottom-[calc(env(safe-area-inset-bottom)+0.75rem)] flex h-(--layout-header) items-center inert:invisible [&>*]:pointer-events-auto">
         {editable && (
           <HistoryButtons
             canUndo={canUndo}
@@ -757,15 +749,15 @@ function ImageActions({
           />
         )}
         {widthSlider && (
-          <div className="absolute inset-x-16 flex items-center justify-center">
+          <div className="absolute inset-x-20 flex items-center justify-center @max-sm:inset-x-0 @max-sm:bottom-full">
             {widthSlider}
           </div>
         )}
-        <div data-slot="viewer-file-actions" className="relative ml-auto flex shrink-0 items-center">
+        <div data-slot="viewer-file-actions" className="relative ml-auto flex shrink-0 items-center gap-4">
           <Button size="icon" variant="outline" aria-label="Share" title="Share" aria-haspopup="menu"
             className="aria-expanded:text-accent-ink" aria-expanded={editor.panel === 'share'}
             onClick={() => editor.togglePanel('share')}>
-            <ShareIcon className="size-4" />
+            <ShareIcon className="size-3.5" />
           </Button>
           {editor.panel === 'share' && (
             <DropdownMenuContent size="sm" label="Share image" style={{ width: COMPACT_MENU.width }}
@@ -787,6 +779,15 @@ function ImageActions({
               </DropdownMenuItem>
               {file.cells}
             </DropdownMenuContent>
+          )}
+          {editable && (
+            <>
+              <span role="separator" aria-orientation="vertical" className="pointer-events-none h-5 w-px bg-current opacity-30" />
+              <Button size="icon" nativeClick aria-label={applyName} title={applyName}
+                onClick={() => void applyEdit()} disabled={cropping || busy !== null}>
+                {busy === 'apply' ? <Spinner /> : <SaveIcon className="size-4" />}
+              </Button>
+            </>
           )}
         </div>
       </div>

@@ -341,7 +341,12 @@ describe('ImageViewer', () => {
       expect(strip).toContainElement(control(tool));
       expect(control(tool)).toBeVisible();
     }
-    expect(strip?.closest('[data-slot="viewer-bar"]')).toContainElement(control('Save changes'));
+    const save = control('Save changes');
+    expect(strip?.closest('[data-slot="viewer-bar"]')).not.toContainElement(save);
+    const actions = control('Share').closest('[data-slot="viewer-file-actions"]')!;
+    expect(actions.lastElementChild).toBe(save);
+    expect(save.previousElementSibling).toHaveAttribute('role', 'separator');
+    expect(control('Share').querySelector('svg')).toHaveClass('size-3.5');
     expect(control('Save changes').querySelector('svg')).toBeVisible();
     expect(control('Save changes').textContent).toBe('');
     expect(strip?.parentElement).toHaveClass('left-1/2', '-translate-x-1/2');
