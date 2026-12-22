@@ -160,6 +160,7 @@ import {
   Settings,
   SlidersHorizontal,
   FlipHorizontal,
+  FlipVertical,
   RotateCcw,
   Share2,
   Square,
@@ -1066,6 +1067,10 @@ export function AppIcon({ name, className }: { name?: AppIconName; className?: s
 
 export function FlipIcon() {
   return <Mark icon={FlipHorizontal} className="size-4" />;
+}
+
+export function FlipVerticalIcon() {
+  return <Mark icon={FlipVertical} className="size-4" />;
 }
 
 export function RotateLeftIcon() {

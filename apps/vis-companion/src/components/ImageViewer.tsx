@@ -46,7 +46,7 @@ import { ColorPicker } from '@/components/ui/color-picker';
 import { Button } from '@/components/ui/button';
 import { DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { COMPACT_MENU, PANEL_SIZES } from '@/components/ui/menu-sizes';
-import { CropFrame, CropTools, initialCrop } from './CropFrame';
+import { CropFrame, CropTools, cropTransform, initialCrop } from './CropFrame';
 import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
 import { useGalleryStep, type GalleryPicture } from '../lib/gallery-state';
@@ -284,10 +284,11 @@ export function ImageViewer({
     setError('');
     setStatus('Trimming…');
     try {
-      const { turns, flipped } = editor.options;
+      const transformOptions = cropTransform(editor.options);
+      const { turns, flipped } = transformOptions;
       const layer = annotationRef.current;
       const transform = turns !== 0 || flipped;
-      const blob = await flattenAnnotations(image, transform ? layer?.canvas() ?? null : null, part, editor.options);
+      const blob = await flattenAnnotations(image, transform ? layer?.canvas() ?? null : null, part, transformOptions);
       const url = URL.createObjectURL(blob);
       trimUrlsRef.current.push(url);
       const size = partPixels(part, image.naturalWidth, image.naturalHeight);
@@ -607,6 +608,7 @@ function ImageViewport({
     panel, redrawing, crop, setPanel, imageRef, annotationRef, penColor, textColor, tool,
     setSelection, selectionOpen, setStrokeCount, setCanUndo, setCanRedo, setCrop,
   } = editor;
+  const { turns, flipped } = cropTransform(editor.options);
   const cropHeight = 'calc(100cqh - var(--layout-header) - var(--tools-height) - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 48px)';
   return (
     <div
@@ -646,8 +648,8 @@ function ImageViewport({
           outlineWidth: 1 / scale,
           ...(crop && {
             translate: '0 -24px',
-            rotate: -90 * editor.options.turns + 'deg',
-            scale: editor.options.flipped ? (editor.options.turns % 2 ? '1 -1' : '-1 1') : undefined,
+            rotate: -90 * turns + 'deg',
+            scale: flipped ? (turns % 2 ? '1 -1' : '-1 1') : undefined,
           }),
         } : undefined}>
         <img
@@ -657,8 +659,8 @@ function ImageViewport({
           draggable={false}
           onLoad={fitAnnotations}
           style={crop ? {
-            maxWidth: editor.options.turns % 2 ? cropHeight : '100cqw',
-            maxHeight: editor.options.turns % 2 ? '100cqw' : cropHeight,
+            maxWidth: turns % 2 ? cropHeight : '100cqw',
+            maxHeight: turns % 2 ? '100cqw' : cropHeight,
           } : undefined}
           className="block max-h-[calc(100cqh-var(--layout-header)-var(--tools-height)-env(safe-area-inset-top)-env(safe-area-inset-bottom))] max-w-[100cqw] select-none object-contain"
         />

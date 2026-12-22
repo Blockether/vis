@@ -1,12 +1,17 @@
 import { useRef } from 'react';
 import { Button } from './ui/button';
-import { FlipIcon, RotateLeftIcon } from './icons';
+import { FlipVerticalIcon, FlipIcon, RotateLeftIcon } from './icons';
 import type { Rect } from '../lib/zoom-pan';
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
-export const initialCrop = { turns: 0, flipped: false, ratio: 0 };
+export const initialCrop = { turns: 0, horizontal: false, vertical: false, ratio: 0 };
 type Options = typeof initialCrop;
+
+// A vertical reflection is a half turn followed by a horizontal reflection.
+export function cropTransform({ turns, horizontal, vertical }: Options) {
+  return { turns: (turns + (vertical ? 2 : 0)) % 4, flipped: horizontal !== vertical };
+}
 
 export function CropTools({ options, change, area, onChange, imageRef }: {
   options: Options;
@@ -15,7 +20,7 @@ export function CropTools({ options, change, area, onChange, imageRef }: {
   onChange: (area: Rect) => void;
   imageRef: React.RefObject<HTMLImageElement | null>;
 }) {
-  const { ratio, turns, flipped } = options;
+  const { ratio, turns, horizontal, vertical } = options;
   function fit(next: Options) {
     change(next);
     const image = imageRef.current;
@@ -38,16 +43,20 @@ export function CropTools({ options, change, area, onChange, imageRef }: {
           onClick={() => fit({ ...options, ratio: value })}>{label}</Button>
       ))}
       <Button size="icon" variant="outline" aria-label="Flip horizontally" title="Flip horizontally"
-        aria-pressed={flipped} className="aria-pressed:text-accent-ink"
-        onClick={() => change({ ...options, flipped: !flipped })}><FlipIcon /></Button>
+        aria-pressed={horizontal} className="aria-pressed:text-accent-ink"
+        onClick={() => change({ ...options, horizontal: !horizontal })}><FlipIcon /></Button>
+      <Button size="icon" variant="outline" aria-label="Flip vertically" title="Flip vertically"
+        aria-pressed={vertical} className="aria-pressed:text-accent-ink"
+        onClick={() => change({ ...options, vertical: !vertical })}><FlipVerticalIcon /></Button>
       <Button size="icon" variant="outline" aria-label="Rotate left" title="Rotate left"
-        onClick={() => fit({ ...options, turns: (turns + (flipped ? 3 : 1)) % 4 })}><RotateLeftIcon /></Button>
+        onClick={() => fit({ ...options, turns: (turns + 1) % 4, horizontal: vertical, vertical: horizontal })}><RotateLeftIcon /></Button>
     </div>
   );
 }
 
 /** Keep the frame in fractions of the original picture across resizes. */
 export function CropFrame({ area, onChange, options = initialCrop }: { options?: Options; area: Rect; onChange: (area: Rect) => void }) {
+  const { turns, flipped } = cropTransform(options);
   const drag = useRef<{ id: number; x: number; y: number; handle: string; start: Rect } | null>(null);
   return (
     <div
@@ -67,7 +76,7 @@ export function CropFrame({ area, onChange, options = initialCrop }: { options?:
       onPointerMove={(event) => {
         const d = drag.current;
         if (!d || d.id !== event.pointerId) return;
-        const { turns, flipped, ratio } = options;
+        const { ratio } = options;
         const bounds = event.currentTarget.getBoundingClientRect();
         const width = turns % 2 ? bounds.height : bounds.width;
         const height = turns % 2 ? bounds.width : bounds.height;
@@ -115,7 +124,7 @@ export function CropFrame({ area, onChange, options = initialCrop }: { options?:
         {['nw', 'ne', 'sw', 'se'].map((handle) => (
           <span key={handle} data-handle={handle} className="absolute grid size-10 place-items-center"
             style={{
-              cursor: ((handle === 'nw' || handle === 'se') !== (!!(options.turns % 2) !== options.flipped)) ? 'nwse-resize' : 'nesw-resize',
+              cursor: ((handle === 'nw' || handle === 'se') !== (!!(options.turns % 2) !== flipped)) ? 'nwse-resize' : 'nesw-resize',
               top: handle[0] === 'n' ? -20 : 'calc(100% - 20px)',
               left: handle[1] === 'w' ? -20 : 'calc(100% - 20px)',
             }}>
