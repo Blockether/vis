@@ -226,6 +226,26 @@ async fn local_council_follows_current_scope_without_moving_history_on_restart()
     let host = Rc::new(Active::default());
     join(&host, &sid);
     let g = gateway(&store, &host);
+    for (group, enabled) in [(&first, false), (&second, true)] {
+        store
+            .settings_write(
+                SettingOwner::Group(group.clone()),
+                Settings::new(),
+                SettingChanges::from([("sounds".into(), Some(json!(enabled)))]),
+            )
+            .await
+            .unwrap();
+    }
+    let shared = "space:0123456789abcdef0123456789abcdef";
+    assert!(vis_codec::id::SpaceId::parse(shared).is_some());
+    let refused = publish(
+        &g,
+        &sid,
+        json!({"group_id":shared,"content":"Must not reach the private log"}),
+        404,
+    )
+    .await;
+    assert_eq!(refused["error"]["type"], "group-not-found");
     let entry = publish(
         &g,
         &sid,
@@ -256,11 +276,16 @@ async fn local_council_follows_current_scope_without_moving_history_on_restart()
     opened.await.unwrap().unwrap();
     let store = Rc::new(store);
     let g = gateway(&store, &Rc::new(Active::default()));
-    for (scope, project, group) in [
-        (&second, &other, None),
-        (&other, &original, None),
-        (&original, &original, Some(first.as_str())),
+    for (scope, project, group, sounds) in [
+        (&second, &other, None, Some(true)),
+        (&other, &original, None, None),
+        (&original, &original, Some(first.as_str()), None),
     ] {
+        let inputs = store.block_inputs(sid.clone()).await.unwrap();
+        assert_eq!(
+            inputs.group.map(|s| s["sounds"].clone()),
+            sounds.map(Value::Bool)
+        );
         assert_eq!(
             vis_gateway_core::council::group(&g, &sid, None)
                 .await
@@ -278,6 +303,8 @@ async fn local_council_follows_current_scope_without_moving_history_on_restart()
         );
         move_to(&store, &sid, project, group).await;
     }
+    let inputs = store.block_inputs(sid.clone()).await.unwrap();
+    assert_eq!(inputs.group.unwrap()["sounds"], false);
     let restored = call(
         &g,
         "GET",
@@ -288,6 +315,81 @@ async fn local_council_follows_current_scope_without_moving_history_on_restart()
     )
     .await;
     assert_eq!(restored, entry);
+    drop(g);
+    drop(store);
+    worker.join().unwrap();
+}
+
+#[tokio::test]
+async fn unfiled_council_uses_the_project_at_its_root_without_rewriting_workspace_history() {
+    let home = Shadow::new();
+    let path = home.0.join("fallback.db").to_string_lossy().into_owned();
+    let (store, opened, worker) = NativeStore::start(path.clone(), home.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let root = home.0.to_string_lossy().into_owned();
+    let key = vis_codec::wire::canonical_json_str(&json!(["local", root]));
+    let workspace = format!("workspace:{}", vis_codec::etag::sha256_hex(key.as_bytes()));
+    let session = db::NewSession {
+        root: root.clone(),
+        ..Default::default()
+    };
+    let sid = store
+        .call(move |w| w.db.session_create(&session))
+        .await
+        .unwrap();
+    let store = Rc::new(store);
+    let host = Rc::new(Active::default());
+    join(&host, &sid);
+    let g = gateway(&store, &host);
+    let original = publish(&g, &sid, json!({"content":"Before filing"}), 200).await;
+    assert_eq!(original["group_id"], workspace);
+    let project = store
+        .call(move |w| {
+            w.db.project_create(&db::NewProject {
+                name: "Analytics".into(),
+                root: Some(root),
+                ..Default::default()
+            })
+        })
+        .await
+        .unwrap();
+    let filed = publish(&g, &sid, json!({"content":"Project only"}), 200).await;
+    assert_eq!(filed["group_id"], project.id);
+    drop(g);
+    drop(store);
+    worker.join().unwrap();
+
+    let (store, opened, worker) = NativeStore::start(path, home.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let store = Rc::new(store);
+    let g = gateway(&store, &host);
+    let read = async |entry: &Value, status| {
+        let endpoint = format!("/v1/sessions/{sid}/council/entries/{}", entry["entry_id"]);
+        let schema = (status == 200).then_some("council_entry");
+        let result = call(&g, "GET", &endpoint, Value::Null, status, schema).await;
+        if status == 200 {
+            assert_eq!(&result, entry);
+        } else {
+            assert_eq!(result["error"]["type"], "entry-not-found");
+        }
+    };
+    read(&filed, 200).await;
+    read(&original, 404).await;
+    store
+        .call(move |w| {
+            w.db.project_update(
+                &project.id,
+                &db::ProjectPatch {
+                    root: Some(None),
+                    ..Default::default()
+                },
+            )
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    read(&original, 200).await;
+    read(&filed, 404).await;
     drop(g);
     drop(store);
     worker.join().unwrap();

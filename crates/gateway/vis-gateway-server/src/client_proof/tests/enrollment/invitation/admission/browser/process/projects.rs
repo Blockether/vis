@@ -49,8 +49,14 @@ pub(super) struct Browser {
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "lowercase")]
 enum Action {
-    Save { text: String, format: TextFormat },
-    Preview(String),
+    Save {
+        text: String,
+        format: TextFormat,
+    },
+    Preview {
+        path: String,
+        selection: Option<String>,
+    },
     Review(String),
     Cancel(String),
     Send(Consent),
@@ -154,7 +160,7 @@ pub(super) fn exercise(
         reader,
     );
     let mut browser = browser;
-    let mut picker = Picker::default();
+    let mut shared_picker = Picker::default();
     let mut page: serde_json::Value = serde_json::from_slice(&response).unwrap();
     page["recipient"] = json!("Alice");
     create
@@ -166,7 +172,7 @@ pub(super) fn exercise(
     let mut owner = owner;
     let mut alice = alice;
     let mut unselected: Option<String> = None;
-    for (position, step) in [0, 1, 2, 3, 4, 5, 6, 7, 5, 6, 7, 8, 9]
+    for (position, step) in [0, 1, 2, 3, 4, 5, 6, 7, 5, 6, 7, 10, 11, 8, 9]
         .into_iter()
         .enumerate()
     {
@@ -635,7 +641,7 @@ pub(super) fn exercise(
                 false,
             );
         }
-        if matches!(step, 1 | 7 | 8) {
+        if matches!(step, 1 | 7 | 8 | 10 | 11) {
             let actions: &[(&str, usize)] = match step {
                 1 => &[
                     ("discover", 4),
@@ -643,8 +649,10 @@ pub(super) fn exercise(
                     ("share", 8),
                     ("discover", 5),
                 ],
-                7 => &[("withdraw", 0)],
-                _ => &[("discover", 39)],
+                7 => &[("withdraw", 37), ("share", 41)],
+                10 => &[("discover", 40)],
+                11 => &[("withdraw", 0)],
+                _ => &[("discover", 44)],
             };
             for &(command, index) in actions {
                 let request = post.recv_timeout(WAIT).unwrap();
@@ -677,12 +685,13 @@ pub(super) fn exercise(
                     match command {
                         "discover" => {
                             let mut shared = serde_json::Value::Null;
-                            let selection = listing.select(&mut requests, bob(), ANALYTICS);
-                            if index == 5 {
-                                listing.request(&mut requests,bob(),ANALYTICS,&selection?,Query::Search(""),|reply|{
+                            let selection = shared_picker.select(&mut requests, bob(), ANALYTICS);
+                            if matches!(index, 5 | 40) {
+                                let selection = selection?;
+                                shared_picker.request(&mut requests,bob(),ANALYTICS,&selection,Query::Search(""),|reply|{
                                     let Reply::Names(paths)=reply else{panic!("expected a listing")};
                                     assert_eq!(paths,["report.txt"]);
-                                    shared=json!({"project":ANALYTICS,"name":"Analytics","owner":"Alice","path":paths[0]});
+                                    shared=json!({"project":ANALYTICS,"name":"Analytics","owner":"Alice","path":paths[0],"selection":selection});
                                 })?;
                             } else {
                                 assert!(selection.is_err());
@@ -739,9 +748,9 @@ pub(super) fn exercise(
                         .accepted
                         .send(serde_json::to_vec(&json!({"next":next,"value":value})).unwrap())
                         .unwrap();
-                    Ok((browser, owner, alice, pending, manager))
+                    Ok((browser, owner, alice, pending, manager, shared_picker))
                 };
-                (browser, owner, alice, pending, manager) =
+                (browser, owner, alice, pending, manager, shared_picker) =
                     rt.block_on(store.call(change)).unwrap();
             }
         }
@@ -758,9 +767,11 @@ pub(super) fn exercise(
             1..=2 => Some(tickets[step + 5].clone()),
             5 if position == 8 => Some(tickets[29].clone()),
             3..=5 => Some(tickets[step + 17].clone()),
-            6 => Some(tickets[if position == 6 { 26 } else { 37 }].clone()),
-            7 => Some(tickets[38].clone()),
-            8 => Some(tickets[40].clone()),
+            6 => Some(tickets[if position == 6 { 26 } else { 38 }].clone()),
+            7 => Some(tickets[39].clone()),
+            10 => Some(tickets[42].clone()),
+            11 => Some(tickets[43].clone()),
+            8 => Some(tickets[45].clone()),
             _ => None,
         };
         let personal = own.clone();
@@ -803,7 +814,7 @@ pub(super) fn exercise(
                                 )
                                 .unwrap()
                         })?;
-                        return Ok((browser, picker, pair));
+                        return Ok((browser, shared_picker, pair));
                     }
                     Action::Cancel(ticket) => {
                         assert_eq!(step, 4);
@@ -818,7 +829,7 @@ pub(super) fn exercise(
                                 .unwrap(),
                             )
                             .unwrap();
-                        return Ok((browser, picker, pair));
+                        return Ok((browser, shared_picker, pair));
                     }
                     Action::Revoke(_) => unreachable!(),
                     Action::Send(Consent{ticket,allow_check}) => {
@@ -833,14 +844,26 @@ pub(super) fn exercise(
                                     .unwrap(),
                             )
                             .unwrap();
-                        return Ok((browser, picker, pair));
+                        return Ok((browser, shared_picker, pair));
                     }
                     Action::Save { text, format } => Query::SaveAttachment(*format, text),
-                    Action::Preview(path) => Query::Preview(path),
+                    Action::Preview { path, .. } => Query::Preview(path),
                 };
                 let mut answer = Some(request.accepted);
                 let run = || {
-                    let id = picker.select(&mut requests, caller(), project)?;
+                    // A shared preview must use the exact grant that produced the listing.
+                    // Never refresh it implicitly when the same path is shared again.
+                    let mut personal_picker = Picker::default();
+                    let (picker, id) = match &input.action {
+                        Action::Preview { selection: Some(id), .. } if project == ANALYTICS => {
+                            (&mut shared_picker, id.clone())
+                        }
+                        Action::Preview { selection: None, .. } | Action::Save { .. } if project == personal => {
+                            let id = personal_picker.select(&mut requests, caller(), project)?;
+                            (&mut personal_picker, id)
+                        }
+                        _ => return Err(vis_store::Error::Closed),
+                    };
                     if step == 1 {
                         assert!(
                             picker
@@ -859,7 +882,7 @@ pub(super) fn exercise(
                         let value = match reply {
                             Reply::Saved(name) => json!({"saved":name}),
                             Reply::Preview(text) => {
-                                let Action::Preview(path) = &input.action else { unreachable!() };
+                                let Action::Preview { path, .. } = &input.action else { unreachable!() };
                                 let format = TextFormat::from_path(path).unwrap();
                                 json!({"attachment":{
                                     "filename": if project == ANALYTICS {"report.txt".to_owned()} else {format!("attachment.{}",format.extension())},
@@ -876,7 +899,7 @@ pub(super) fn exercise(
                             .unwrap();
                     })
                 };
-                if step == 7 {
+                if matches!(step, 7 | 11) {
                     assert_eq!(project, ANALYTICS);
                     assert!(run().is_err());
                     answer
@@ -885,13 +908,13 @@ pub(super) fn exercise(
                         .send(serde_json::to_vec(&json!({"value":{"denied":true},"next":next})).unwrap())
                         .unwrap();
                 } else {
-                    assert_eq!(project, if step == 1 { ANALYTICS } else { &personal });
+                    assert_eq!(project, if matches!(step, 1 | 10) { ANALYTICS } else { &personal });
                     run()?;
                 }
-                Ok((browser, picker, pair))
+                Ok((browser, shared_picker, pair))
             }))
             .unwrap();
-        (browser, picker, pair) = result;
+        (browser, shared_picker, pair) = result;
     }
     assert_eq!(fs::read_dir(fixture.join("analytics")).unwrap().count(), 1);
     drop((store, admin));

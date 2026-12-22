@@ -19,7 +19,7 @@ function access(): PersonalAttachmentAccess {
   return {
     personal: 'home',
     save: vi.fn().mockResolvedValue('result.txt'),
-    shared: { project: 'shared', name: 'Analytics', path: 'report', owner: 'Alice' },
+    shared: { project: 'shared', name: 'Analytics', path: 'report', owner: 'Alice', selection: 'first-listing' },
     preview: vi.fn().mockResolvedValue(payload('private result')),
   };
 }
@@ -57,7 +57,7 @@ it('checks shared projects on request without sending or losing the draft', asyn
   vi.mocked(host.preview).mockRejectedValueOnce(new Error('denied'));
   click('Analytics / report');
   await screen.findByText('Project unavailable');
-  expect(host.preview).toHaveBeenCalledWith('shared', 'report');
+  expect(host.preview).toHaveBeenCalledWith('shared', 'report', 'first-listing');
   expect(screen.queryByText('Analytics / report')).toBeNull();
   expect(editor().value).toBe('private draft');
   click('Check shared projects');
@@ -514,4 +514,30 @@ it('does not report a withdrawn grant on connection errors', async () => {
   expect(screen.queryByText('Shared project access lost')).toBeNull();
   expect(screen.queryByText('Return to Personal')).toBeNull();
   expect(screen.queryByText(/Analytics|Alice|Network failure/)).toBeNull();
+});
+
+it('requires a new listing after withdrawal even when the path returns', async () => {
+  const host = access();
+  const fresh = { ...host.shared!, selection: 'new-listing' };
+  const discover = vi.fn(async () => fresh);
+  vi.mocked(host.preview).mockRejectedValueOnce(Object.assign(new Error('Denied'), { status: 403 }));
+  render(<PersonalAttachments access={{ ...host, discover }} />);
+  click('Analytics / report');
+  await screen.findByText('Shared project access lost');
+  expect(host.preview).toHaveBeenCalledWith('shared', 'report', 'first-listing');
+  expect(discover).not.toHaveBeenCalled();
+  click('Check shared projects');
+  await screen.findByText('Analytics / report');
+  click('Analytics / report');
+  await readText('private result');
+  expect(host.preview).toHaveBeenLastCalledWith('shared', 'report', 'new-listing');
+});
+
+it('never refreshes a missing selection implicitly', async () => {
+  const host = access();
+  const shared = { ...host.shared!, selection: '' };
+  render(<PersonalAttachments access={{ ...host, shared }} />);
+  click('Analytics / report');
+  await screen.findByText('Project unavailable');
+  expect(host.preview).not.toHaveBeenCalled();
 });

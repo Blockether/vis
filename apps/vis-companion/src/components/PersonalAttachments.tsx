@@ -7,7 +7,7 @@ import { Checkbox } from './ui/checkbox';
 import { Textarea } from './ui/textarea';
 
 type Draft = { text: string; format: 'markdown' | 'text' };
-type SharedFile = { project: string; name: string; path: string; owner: string };
+type SharedFile = { project: string; name: string; path: string; owner: string; selection: string };
 const lostAccess = 'Shared project access lost';
 
 function denied(error: unknown) {
@@ -54,7 +54,15 @@ export interface PersonalAttachmentAccess {
   save: (text: string, format: Draft['format']) => Promise<string>;
   shared?: SharedFile;
   discover?: () => Promise<SharedFile | null>;
-  preview: (project: string, path: string) => Promise<SharedAttachment>;
+  preview: (project: string, path: string, selection?: string) => Promise<SharedAttachment>;
+}
+
+function readAttachment(access: PersonalAttachmentAccess, file: { project: string; path: string; selection?: string }) {
+  if (file.project === access.personal && file.selection === undefined) return access.preview(file.project, file.path);
+  if (file.project === access.personal || typeof file.selection !== 'string' || !file.selection.trim()) {
+    throw new Error('Invalid project selection');
+  }
+  return access.preview(file.project, file.path, file.selection);
 }
 
 function validated(raw: SharedAttachment) {
@@ -301,7 +309,7 @@ function Editor({ access }: { access: PersonalAttachmentAccess }) {
       if (read === 'discover') {
         await discover();
       } else if (read) {
-        present(validated(await access.preview(read.project, read.path)));
+        present(validated(await readAttachment(access, read)));
       } else if (draft) {
         remember(await access.save(draft.text, draft.format));
         edit(undefined);

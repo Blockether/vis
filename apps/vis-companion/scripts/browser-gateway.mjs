@@ -170,8 +170,8 @@ window.login = async function({ id, epoch, doc, key, owner }) {
         },
       },
       save: async (text, format) => (await request(data.id, { save: { text, format } })).saved,
-      preview: async (project, path) => {
-        const value = await request(project, { preview: path });
+      preview: async (project, path, selection) => {
+        const value = await request(project, { preview: { path, selection } });
         if (value.denied === true) throw Object.assign(new Error('Denied'), { status: 403 });
         return value.attachment;
       },
@@ -700,11 +700,22 @@ async function run(engine) {
               await manage('Stop sharing with Bob');
               await manage('Confirm stop sharing');
               await sharing.getByText('Stopped sharing with Bob', { exact: true }).waitFor();
+              await manage('Share read-only with Bob');
+              await sharing.getByText('Shared read-only with Bob', { exact: true }).waitFor();
               await press(report);
               await notes.getByText('Shared project access lost', { exact: true }).waitFor();
               assert.equal(await notes.getByText(/Analytics|report.txt|Owner · Alice/).count(), 0);
               await press(notes.getByRole('button', { name: 'Return to Personal' }));
               assert.equal(await report.count(), 0);
+              await press(discover);
+              await press(report);
+              await inspect('report.txt', '42');
+              await manage('Stop sharing with Bob');
+              await manage('Confirm stop sharing');
+              await sharing.getByText('Stopped sharing with Bob', { exact: true }).waitFor();
+              await press(report);
+              await notes.getByText('Shared project access lost', { exact: true }).waitFor();
+              await press(notes.getByRole('button', { name: 'Return to Personal' }));
               await press(discover);
               await notes.getByText('No shared projects', { exact: true }).waitFor();
               assert.equal(await page.getByText(/Analytics|report.txt/).count(), 0);
@@ -725,8 +736,8 @@ async function run(engine) {
         }
         await loginOwner();
         assert.ok(!new Set(ownerSession).has(session));
-        assert.equal(ownerCalls, 33);
-        assert.equal(calls, 30);
+        assert.equal(ownerCalls, 35);
+        assert.equal(calls, 33);
       }
       await checkSaved();
       assert.equal(unexpected, false);
