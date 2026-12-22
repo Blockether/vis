@@ -7,7 +7,26 @@ import { Checkbox } from './ui/checkbox';
 import { Textarea } from './ui/textarea';
 
 type Draft = { text: string; format: 'markdown' | 'text' };
-type SharedFile = { project: string; name: string; path: string };
+type SharedFile = { project: string; name: string; path: string; owner: string };
+const lostAccess = 'Shared project access lost';
+
+function denied(error: unknown) {
+  return error instanceof Error && 'status' in error && error.status === 403;
+}
+
+function SharedProject({ file, busy, open }: { file: SharedFile; busy: boolean; open: () => void }) {
+  return <div className="flex flex-col gap-(--layout-xs)">
+    <Button disabled={busy} onClick={open}>{file.name} / {file.path}</Button>
+    <p className="type-control-caption text-muted break-words">Owner · {file.owner} · Read only</p>
+  </div>;
+}
+
+function Notice({ message, dismiss }: { message: string; dismiss: () => void }) {
+  return <>
+    <output className="whitespace-pre-wrap">{message}</output>
+    {message === lostAccess && <Button nativeClick onClick={dismiss}>Return to Personal</Button>}
+  </>;
+}
 
 type Check = { provider: string; expires_at: number };
 type Review = { ticket: string; attachment: SharedAttachment; check?: Check };
@@ -213,6 +232,7 @@ export function PersonalAttachments({ access }: { access: PersonalAttachmentAcce
 }
 
 function Editor({ access }: { access: PersonalAttachmentAccess }) {
+  const personal = useRef<HTMLElement>(null);
   const [draft, edit] = useState<Draft>();
   const [saved, remember] = useState('');
   const [shared, share] = useState(access.shared);
@@ -287,17 +307,22 @@ function Editor({ access }: { access: PersonalAttachmentAccess }) {
         edit(undefined);
         display('Attachment saved');
       }
-    } catch {
-      if (read && read !== 'discover' && read.project === access.personal) remember('');
-      else if (read) share(undefined);
+    } catch (error) {
       display('Project unavailable');
+      if (read && read !== 'discover') {
+        if (read.project === access.personal) remember('');
+        else {
+          share(undefined);
+          if (denied(error)) display(lostAccess);
+        }
+      }
     }
     flight.current = false;
     pending(false);
   }
 
   return (
-    <section aria-label="Personal attachments" className="flex flex-col gap-(--layout-gap)">
+    <section ref={personal} aria-label="Personal attachments" className="flex flex-col gap-(--layout-gap)">
       <Create key={review ? 'review' : 'create'} pending={pending} busy={busy || !!review} draft={draft} edit={edit} save={() => void run()} />
       {saved && (
         <Button disabled={busy || !!review} onClick={() => void run({ project: access.personal, path: saved })}>
@@ -310,9 +335,7 @@ function Editor({ access }: { access: PersonalAttachmentAccess }) {
         </Button>
       )}
       {shared && (
-        <Button disabled={busy || !!review} onClick={() => void run(shared)}>
-          {shared.name} / {shared.path}
-        </Button>
+        <SharedProject file={shared} busy={busy || !!review} open={() => void run(shared)} />
       )}
       {preview && <ConversationAttachment attachment={preview} />}
       {saved && council && !draft && (
@@ -329,7 +352,10 @@ function Editor({ access }: { access: PersonalAttachmentAccess }) {
           </Button>
         </>
       )}
-      <output className="whitespace-pre-wrap">{message}</output>
+      <Notice message={message} dismiss={() => {
+        display('');
+        personal.current?.querySelector<HTMLElement>('textarea, button')?.focus();
+      }} />
       <Grants grants={grants} council={council} />
     </section>
   );

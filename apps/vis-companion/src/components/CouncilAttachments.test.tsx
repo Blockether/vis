@@ -672,11 +672,27 @@ it.each([
   click('Open shared attachment');
   await screen.findByText('Version 1');
   expect(container.querySelector(selector)).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /^Attach to/ })).toBeNull();
+  expect(screen.getByText('Preview only. This format cannot be sent to the agent.')).toBeVisible();
   access.open.mockRejectedValueOnce(new Error('Denied'));
   await reopen();
   await screen.findByText('Attachment unavailable');
   expect(container.querySelector(selector)).toBeNull();
   expect(screen.queryByText('Attach to Second session')).toBeNull();
+  expect(access.ask).not.toHaveBeenCalled();
+});
+
+it.each([btoa('a\0b'), '/w=='])('rejects invalid text bytes before preview or dispatch %s', async base64 => {
+  const access = { ...login(), ask: vi.fn() };
+  access.open.mockResolvedValueOnce({
+    openId: 'read-id', delivery: 'delivery-id', sessions: ['second'],
+    attachment: { ...file('Report'), size: atob(base64).length, base64 },
+  });
+  render(<CouncilAttachments access={access} />);
+  await join();
+  click('Open shared attachment');
+  await screen.findByText('Attachment unavailable');
+  expect(screen.queryByRole('button', { name: /^Attach to/ })).toBeNull();
   expect(access.ask).not.toHaveBeenCalled();
 });
 

@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import type { PendingAttachment } from '../lib/attachments';
-import { sharedAttachment, type SharedAttachment } from '../lib/shared-attachment';
+import { isTextAttachment, sharedAttachment, type SharedAttachment } from '../lib/shared-attachment';
 import { CheckResult, type ResultGrant } from './CheckResult';
 import { ConversationAttachment } from './ChatContent';
 import { ComposerPayloadShelf } from './ComposerPayloadShelf';
@@ -259,7 +259,8 @@ function preview(sessions: Session[], { attachment, sessions: eligible, delivery
   const ids = new Set(eligible);
   const targets = sessions.filter(session => ids.has(session.value));
   if (targets.length !== eligible.length || ids.size !== eligible.length) return null;
-  return { attachment: pending, version: attachment.version, targets, delivery, openId, check };
+  const text = isTextAttachment(attachment);
+  return { attachment: pending, version: attachment.version, targets: text ? targets : [], delivery, openId, check: text ? check : undefined };
 }
 
 function SharedFile({ sessions, space, access, saved, clear, back }: {
@@ -312,6 +313,9 @@ function SharedFile({ sessions, space, access, saved, clear, back }: {
     {opened && <>
       <span>Version {opened.version}</span>
       <ConversationAttachment attachment={opened.attachment} />
+      {access.ask && !isTextAttachment(opened.attachment) && (
+        <p>Preview only. This format cannot be sent to the agent.</p>
+      )}
       {opened.check && <CheckResult grant={opened.check} filename={opened.attachment.filename} />}
     </>}
     {opened && access.ask && !destination && opened.targets.map(session => {

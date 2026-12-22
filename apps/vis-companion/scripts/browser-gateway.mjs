@@ -170,7 +170,11 @@ window.login = async function({ id, epoch, doc, key, owner }) {
         },
       },
       save: async (text, format) => (await request(data.id, { save: { text, format } })).saved,
-      preview: async (project, path) => (await request(project, { preview: path })).attachment,
+      preview: async (project, path) => {
+        const value = await request(project, { preview: path });
+        if (value.denied === true) throw Object.assign(new Error('Denied'), { status: 403 });
+        return value.attachment;
+      },
     };
   }
   function show(data) {
@@ -575,6 +579,7 @@ async function run(engine) {
               await sharing.getByText('Shared read-only with Bob', { exact: true }).waitFor();
               await press(discover);
               await press(report);
+              await notes.getByText('Owner · Alice · Read only', { exact: true }).waitFor();
               await inspect('report.txt', '42');
               await save('Account activations: 42 (35 + 7)');
               const council = alice.getByRole('region', { name: 'Council' });
@@ -696,7 +701,9 @@ async function run(engine) {
               await manage('Confirm stop sharing');
               await sharing.getByText('Stopped sharing with Bob', { exact: true }).waitFor();
               await press(report);
-              await notes.getByText('Project unavailable', { exact: true }).waitFor();
+              await notes.getByText('Shared project access lost', { exact: true }).waitFor();
+              assert.equal(await notes.getByText(/Analytics|report.txt|Owner · Alice/).count(), 0);
+              await press(notes.getByRole('button', { name: 'Return to Personal' }));
               assert.equal(await report.count(), 0);
               await press(discover);
               await notes.getByText('No shared projects', { exact: true }).waitFor();

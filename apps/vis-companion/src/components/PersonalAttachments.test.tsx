@@ -19,7 +19,7 @@ function access(): PersonalAttachmentAccess {
   return {
     personal: 'home',
     save: vi.fn().mockResolvedValue('result.txt'),
-    shared: { project: 'shared', name: 'Analytics', path: 'report' },
+    shared: { project: 'shared', name: 'Analytics', path: 'report', owner: 'Alice' },
     preview: vi.fn().mockResolvedValue(payload('private result')),
   };
 }
@@ -478,4 +478,40 @@ it('saves Markdown by default and offers a separate one-use check on the reviewe
   click('Send to Alice');
   await screen.findByText('Sent to Alice');
   expect(council.send).toHaveBeenCalledExactlyOnceWith('markdown-review', true);
+});
+
+it('drops the shared preview on denial and returns to the private draft and saved attachment', async () => {
+  const host = access();
+  vi.mocked(host.preview)
+    .mockResolvedValueOnce(payload('Shared report', 'review.txt'))
+    .mockRejectedValueOnce(Object.assign(new Error('/private/path'), { status: 403 }));
+  render(<PersonalAttachments access={host} />);
+  await save('saved');
+  createMarkdown();
+  fireEvent.change(editor(), { target: { value: 'private draft' } });
+  expect(screen.getByText('Owner · Alice · Read only')).toBeVisible();
+  click('Analytics / report');
+  await screen.findByRole('button', { name: 'Open review.txt' });
+  click('Analytics / report');
+  await screen.findByText('Shared project access lost');
+  expect(screen.queryByText(/Analytics|Alice|review.txt|private\/path/)).toBeNull();
+  click('Return to Personal');
+  expect(editor()).toHaveFocus();
+  expect(editor()).toHaveValue('private draft');
+  expect(screen.queryByText('Shared project access lost')).toBeNull();
+  click('Open saved attachment');
+  await readText('private result');
+  expect(host.preview).toHaveBeenLastCalledWith('home', 'result.txt');
+  expect(editor()).toHaveValue('private draft');
+});
+
+it('does not report a withdrawn grant on connection errors', async () => {
+  const host = access();
+  vi.mocked(host.preview).mockRejectedValueOnce(new TypeError('Network failure'));
+  render(<PersonalAttachments access={host} />);
+  click('Analytics / report');
+  await screen.findByText('Project unavailable');
+  expect(screen.queryByText('Shared project access lost')).toBeNull();
+  expect(screen.queryByText('Return to Personal')).toBeNull();
+  expect(screen.queryByText(/Analytics|Alice|Network failure/)).toBeNull();
 });

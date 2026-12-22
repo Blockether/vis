@@ -682,7 +682,7 @@ pub(super) fn exercise(
                                 listing.request(&mut requests,bob(),ANALYTICS,&selection?,Query::Search(""),|reply|{
                                     let Reply::Names(paths)=reply else{panic!("expected a listing")};
                                     assert_eq!(paths,["report.txt"]);
-                                    shared=json!({"project":ANALYTICS,"name":"Analytics","path":paths[0]});
+                                    shared=json!({"project":ANALYTICS,"name":"Analytics","owner":"Alice","path":paths[0]});
                                 })?;
                             } else {
                                 assert!(selection.is_err());
@@ -882,7 +882,7 @@ pub(super) fn exercise(
                     answer
                         .take()
                         .unwrap()
-                        .send(serde_json::to_vec(&json!({"value":null,"next":next})).unwrap())
+                        .send(serde_json::to_vec(&json!({"value":{"denied":true},"next":next})).unwrap())
                         .unwrap();
                 } else {
                     assert_eq!(project, if step == 1 { ANALYTICS } else { &personal });
