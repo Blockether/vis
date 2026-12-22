@@ -153,7 +153,7 @@ impl<R: Approved> Authority<R> {
 
     // Subscribe before dispatch so a concurrent removal either fails validation
     // or closes this receiver. One sender per connected human.
-    pub(super) fn watch_member(
+    pub(crate) fn watch_member(
         &self,
         person: vis_crypto::IdentityId,
     ) -> Result<tokio::sync::watch::Receiver<()>, Invalid> {

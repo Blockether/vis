@@ -1,13 +1,25 @@
 import { useRef, useState } from 'react';
 import { Button } from './ui/button';
 import { Select } from './ui/select';
+import { Textarea } from './ui/textarea';
 
 type Invitation = { space: string; from: string; ticket: string; sessions: { id: string; name: string }[] };
 type Access = {
   check: () => Promise<Invitation | null>;
   decide: (ticket: string, session: string | null) => Promise<void>;
   open: () => Promise<string>;
+  ask?: (session: string, question: string) => Promise<string>;
 };
+
+function choices({ sessions }: Invitation) {
+  return sessions.map(({ id, name }) => ({
+    value: id,
+    label: sessions.some(other => other.id !== id && other.name === name) ? `${name} (${id})` : name,
+  }));
+}
+
+type Session = { value: string; label: string };
+const maxQuestion = 2000;
 
 export function CouncilNote({ access }: { access: Access }) {
   const [scope, replace] = useState({ access, key: 0 });
@@ -21,8 +33,9 @@ export function CouncilNote({ access }: { access: Access }) {
 type State =
   | { step: 'check'; message?: string }
   | { step: 'decide'; invitation: Invitation; selected: string }
-  | { step: 'joined' }
-  | { step: 'read'; text: string };
+  | { step: 'joined'; session: Session }
+  | { step: 'unavailable' }
+  | { step: 'read'; session: Session; text: string };
 
 function Reader({ access }: { access: Access }) {
   const [state, setState] = useState<State>({ step: 'check' });
@@ -42,11 +55,16 @@ function Reader({ access }: { access: Access }) {
       return { step: 'decide', invitation, selected: '' };
     }
     if (state.step === 'decide' && accept !== undefined) {
-      if (accept && !state.invitation.sessions.some(({ id }) => id === state.selected)) return state;
-      await access.decide(state.invitation.ticket, accept ? state.selected : null);
-      return accept ? { step: 'joined' } : { step: 'check', message: 'Invitation declined' };
+      if (!accept) {
+        await access.decide(state.invitation.ticket, null);
+        return { step: 'check', message: 'Invitation declined' };
+      }
+      const session = choices(state.invitation).find(option => option.value === state.selected);
+      if (!session) return state;
+      await access.decide(state.invitation.ticket, session.value);
+      return { step: 'joined', session };
     }
-    if (state.step === 'joined') return { step: 'read', text: await access.open() };
+    if (state.step === 'joined') return { step: 'read', session: state.session, text: await access.open() };
     return state;
   }
 
@@ -58,7 +76,7 @@ function Reader({ access }: { access: Access }) {
     try {
       setState(await next(accept));
     } catch {
-      if (state.step === 'joined') setState({ step: 'read', text: 'Note unavailable' });
+      if (state.step === 'joined') setState({ step: 'unavailable' });
       else setState({ step: 'check', message: failure });
     }
     started.current = false;
@@ -78,10 +96,7 @@ function Reader({ access }: { access: Access }) {
           aria-label="Your session"
           placeholder="Choose a session"
           value={state.selected}
-          options={state.invitation.sessions.map(({ id, name }, _, all) => ({
-            value: id,
-            label: all.some(other => other.id !== id && other.name === name) ? `${name} (${id})` : name,
-          }))}
+          options={choices(state.invitation)}
           disabled={busy}
           onValueChange={(selected: string) => setState({ ...state, selected })}
         />}
@@ -93,7 +108,43 @@ function Reader({ access }: { access: Access }) {
       {state.step === 'joined' && (
         <Button disabled={busy} onClick={() => void run()}>Open shared note</Button>
       )}
-      {state.step === 'read' && <output className="whitespace-pre-wrap break-all">{state.text}</output>}
+      {state.step === 'unavailable' && <output>Note unavailable</output>}
+      {state.step === 'read' && <>
+        <output className="whitespace-pre-wrap break-all">{state.text}</output>
+        {access.ask && <Attachment session={state.session} ask={access.ask} />}
+      </>}
     </section>
   );
+}
+
+function Attachment({ session, ask }: { session: Session; ask: NonNullable<Access['ask']> }) {
+  const [draft, setDraft] = useState<string>();
+  const canSend = draft !== undefined && draft.length <= maxQuestion && !!draft.trim();
+  const [reply, setReply] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const started = useRef(false);
+
+  async function send() {
+    if (!canSend || started.current) return;
+    started.current = true;
+    setBusy(true);
+    let answer = '';
+    try {
+      answer = await ask(session.value, draft);
+    } catch {
+      answer = '';
+    }
+    setReply(answer.trim() ? answer : 'Agent unavailable');
+    setBusy(false);
+  }
+
+  if (reply !== undefined) return <output aria-label="Agent reply" className="whitespace-pre-wrap break-all">{reply}</output>;
+  if (draft === undefined) return <Button onClick={() => setDraft('')}>Attach to {session.label}</Button>;
+  return <>
+    <p>Sending shares this note and your message with the model in <bdi>{session.label}</bdi>.</p>
+    <Button disabled={busy} onClick={() => setDraft(undefined)}>Remove attachment</Button>
+    <Textarea aria-label="Message to agent" disabled={busy} maxLength={maxQuestion}
+      value={draft} onChange={event => setDraft(event.target.value)} />
+    <Button disabled={busy || !canSend} onClick={() => void send()}>Send to agent</Button>
+  </>;
 }

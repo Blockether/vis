@@ -52,6 +52,36 @@ impl Access {
         Ok(())
     }
 
+    /// Council polls this request only inside an authenticated attachment read.
+    /// The caller holds the session locks and checks the exact recipient.
+    pub(crate) fn for_attachment(
+        &self,
+        target: Target,
+        pin: &ModelPin,
+        call: CallRequest,
+    ) -> Result<impl Future<Output = Option<FinalResponse>> + '_, Invalid> {
+        let grants = self.live().ok_or(Invalid)?;
+        let route = call.route.as_ref().ok_or(Invalid)?;
+        if route.provider != pin.provider
+            || route.model != pin.model
+            || !grants.allowed(target).any(|p| p == pin)
+        {
+            return Err(Invalid);
+        }
+        Ok(async move {
+            let mut work = Box::pin(grants.driver.private_request(call, &grants.revision));
+            poll_fn(|cx| {
+                let current = || self.live().is_some_and(|g| Rc::ptr_eq(&g, &grants));
+                if !current() {
+                    return Poll::Ready(None);
+                }
+                let result = work.as_mut().poll(cx);
+                if current() { result } else { Poll::Ready(None) }
+            })
+            .await
+        })
+    }
+
     fn live(&self) -> Option<Rc<Grants>> {
         self.0
             .borrow()

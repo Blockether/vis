@@ -91,7 +91,7 @@ window.login = async function({ id, epoch, doc, key, owner }) {
       });
       if (!response.ok) throw new Error('Project request failed');
       const reply = await response.json();
-      if (body.open) {
+      if (body.open || body.ask) {
         token = reply.next;
         delete reply.next;
         if (Object.keys(reply).join() !== 'text' || typeof reply.text !== 'string') throw new Error('Invalid attachment');
@@ -114,6 +114,7 @@ window.login = async function({ id, epoch, doc, key, owner }) {
       check: () => exchange({ check: true }),
       decide: (ticket, session) => exchange({ ticket, session }),
       open: () => exchange({ open: true }),
+      ask: (session, question) => exchange({ ask: { session, question } }),
     };
     const request = (project, action) => exchange({ project, action });
     return {
@@ -430,6 +431,18 @@ async function run(engine) {
               assert.equal(await alice.getByText('Result 42', { exact: true }).count(), 0);
               await openNote.click();
               await council.getByText('Result 42', { exact: true }).waitFor();
+              const attach = council.getByRole('button', { name: 'Attach to Report review', exact: true });
+              const ask = council.getByRole('button', { name: 'Send to agent', exact: true });
+              await attach.click();
+              assert.equal(await ask.isEnabled(), false);
+              await council.getByRole('button', { name: 'Remove attachment' }).click();
+              await attach.click();
+              await council.getByRole('textbox', { name: 'Message to agent' }).fill('What is the result?');
+              assert.equal(await council.getByLabel('Agent reply').count(), 0);
+              await ask.click();
+              await council.getByText('The result is 42.', { exact: true }).waitFor();
+              assert.equal(await ask.count(), 0);
+              assert.equal(await page.getByText('The result is 42.', { exact: true }).count(), 0);
               await manage('Stop sharing with Bob');
               await manage('Cancel');
               await manage('Stop sharing with Bob');
@@ -458,7 +471,7 @@ async function run(engine) {
         }
         await loginOwner();
         assert.ok(!ownerSession.includes(session));
-        assert.equal(ownerCalls, 13);
+        assert.equal(ownerCalls, 14);
         assert.equal(calls, 27);
       }
       // Keep the first attempt fresh. Model an existing private label on retry.

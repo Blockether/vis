@@ -237,6 +237,39 @@ impl Pair {
         let selected = self.reader.session.clone();
         self.read_as(requests, client, &selected, deliver)
     }
+    pub(crate) fn open_note(
+        &mut self,
+        requests: &mut Requests<'_>,
+        client: Client<'_, impl Approved>,
+        show: impl FnOnce(Vec<u8>),
+    ) -> Result<()> {
+        let selected = self.reader.session.clone();
+        let (route, delivery) = self.route();
+        delivery
+            .as_mut()
+            .ok_or(Error::Closed)?
+            .open(requests, client, &selected, route, show)
+    }
+
+    pub(crate) async fn ask(
+        &mut self,
+        requests: &mut Requests<'_>,
+        client: Client<'_, impl Approved>,
+        input: (&str, &str),
+        model: (
+            &crate::client_proof::session::models::Access,
+            &vis_gateway_core::store::ModelPin,
+        ),
+        send: impl FnOnce(String),
+    ) -> Result<()> {
+        let (route, delivery) = self.route();
+        delivery
+            .as_mut()
+            .ok_or(Error::Closed)?
+            .ask(requests, client, input, route, model, send)
+            .await
+    }
+
     pub(crate) fn read_as(
         &mut self,
         requests: &mut Requests<'_>,

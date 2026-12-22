@@ -1,5 +1,6 @@
 //! Reuse the browser's real login on the project worker. Only the test
 //! operator binds directories and grants or withdraws access.
+mod provider;
 use super::*;
 use crate::{
     client_proof::{authority::Client, credentials::Credential},
@@ -154,7 +155,13 @@ pub(super) fn exercise(
             let request = post.recv_timeout(WAIT).unwrap();
             assert_eq!(request.proof, br#"{"open":true}"#);
             let next = tickets[20].clone();
+            let reply_key = tickets[21].clone();
+            let clock = rt.clone();
+            let calls = std::sync::Arc::<std::sync::atomic::AtomicUsize>::default();
+            let counter = calls.clone();
+            let config = home.clone();
             let other = unselected.take().unwrap();
+            let alternate = other.clone();
             (browser, owner, alice, pair) = rt
                 .block_on(store.call(move |mut requests| {
                     let p = Parties {
@@ -194,7 +201,8 @@ pub(super) fn exercise(
                         ))
                         .is_err()
                     );
-                    pair.read(&mut requests, client(&alice), |bytes| {
+                    let provider = provider::Provider::new(&config, owner.target, counter);
+                    pair.open_note(&mut requests, client(&alice), |bytes| {
                         assert_eq!(bytes, b"Result 42");
                         request
                             .accepted
@@ -206,7 +214,106 @@ pub(super) fn exercise(
                             )
                             .unwrap();
                     })?;
+                    assert_eq!(provider.calls(), 0);
+                    Ok((browser, owner, alice, pair))
+                }))
+                .unwrap();
+            let ask = post.recv_timeout(WAIT).unwrap();
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Ask {
+                session: String,
+                question: String,
+            }
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Message {
+                ask: Ask,
+            }
+            let Message {
+                ask: Ask { session, question },
+            } = serde_json::from_slice(&ask.proof).unwrap();
+            let config = home.clone();
+            (browser, owner, alice, pair) = rt
+                .block_on(store.call(move |mut requests| {
+                    let p = Parties {
+                        gateway: &browser.gateway,
+                        human: &browser.human,
+                        client: &browser.client,
+                    };
+                    let parties = owner.parties(&browser.gateway);
+                    let client = |credential| Client {
+                        authority: &browser.authority,
+                        credential,
+                        target: owner.target,
+                        parties: &parties,
+                    };
+                    let provider = provider::Provider::new(&config, owner.target, calls);
+                    let model = (&provider.access, &provider.pin);
+                    let input = (session.as_str(), question.as_str());
+                    let denied = |_| panic!("unexpected agent reply");
+                    assert!(
+                        clock
+                            .block_on(pair.ask(
+                                &mut requests,
+                                client(&browser.current),
+                                input,
+                                model,
+                                denied
+                            ))
+                            .is_err()
+                    );
+                    assert!(
+                        clock
+                            .block_on(pair.ask(
+                                &mut requests,
+                                client(&alice),
+                                (&alternate, &question),
+                                model,
+                                denied
+                            ))
+                            .is_err()
+                    );
+                    assert!(
+                        clock
+                            .block_on(pair.ask(
+                                &mut requests,
+                                client(&alice),
+                                (&session, " "),
+                                model,
+                                denied
+                            ))
+                            .is_err()
+                    );
+                    assert_eq!(provider.calls(), 0);
+                    clock.block_on(pair.ask(
+                        &mut requests,
+                        client(&alice),
+                        input,
+                        model,
+                        |text| {
+                            ask.accepted
+                                .send(
+                                    serde_json::to_vec(&json!({"text":text,"next":reply_key}))
+                                        .unwrap(),
+                                )
+                                .unwrap();
+                        },
+                    ))?;
+                    assert!(
+                        clock
+                            .block_on(pair.ask(&mut requests, client(&alice), input, model, denied))
+                            .is_err()
+                    );
+                    assert_eq!(provider.calls(), 1);
+                    pair.open_note(&mut requests, client(&alice), |_| {})?;
                     pair.remove_reader();
+                    assert!(
+                        clock
+                            .block_on(pair.ask(&mut requests, client(&alice), input, model, denied))
+                            .is_err()
+                    );
+                    assert_eq!(provider.calls(), 1);
                     assert!(
                         pair.read(&mut requests, client(&alice), |_| panic!("removed reader"))
                             .is_err()
@@ -241,7 +348,7 @@ pub(super) fn exercise(
                     ("discover", 5),
                 ],
                 7 => &[("withdraw", 0)],
-                _ => &[("discover", 23)],
+                _ => &[("discover", 24)],
             };
             for &(command, index) in actions {
                 let request = post.recv_timeout(WAIT).unwrap();
@@ -354,9 +461,9 @@ pub(super) fn exercise(
             0 => Some(tickets[1].clone()),
             1..=2 => Some(tickets[step + 5].clone()),
             3..=5 => Some(tickets[step + 13].clone()),
-            6 => Some(tickets[21].clone()),
-            7 => Some(tickets[22].clone()),
-            8 => Some(tickets[24].clone()),
+            6 => Some(tickets[22].clone()),
+            7 => Some(tickets[23].clone()),
+            8 => Some(tickets[25].clone()),
             _ => None,
         };
         let personal = own.clone();

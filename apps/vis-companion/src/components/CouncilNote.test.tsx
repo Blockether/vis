@@ -62,6 +62,96 @@ it('shows who invited this session and waits for both consent and a read request
   click('Open shared note');
   await screen.findByText('Shared text');
   expect(access.open).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('button', { name: 'Attach to Second session' })).toBeNull();
+});
+
+function typeQuestion(value: string) {
+  fireEvent.change(screen.getByRole('textbox', { name: 'Message to agent' }), { target: { value } });
+}
+
+it('discards local drafts on attachment removal and login changes without inference', async () => {
+  const ask = vi.fn(async () => 'Unused');
+  const view = render(<CouncilNote access={{ ...login(), ask }} />);
+  await join();
+  click('Open shared note');
+  await screen.findByText('Shared text');
+  click('Attach to Second session');
+  typeQuestion('Private draft');
+  click('Remove attachment');
+  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(screen.queryByText('Send to agent')).toBeNull();
+  click('Attach to Second session');
+  expect(screen.queryByDisplayValue('Private draft')).toBeNull();
+  typeQuestion('New draft');
+  view.rerender(<CouncilNote access={{ ...login(), ask }} />);
+  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(ask).not.toHaveBeenCalled();
+});
+
+it('sends the opened note only on request and shows the reply as text', async () => {
+  const ask = vi.fn(async () => '<b>Agent reply</b>');
+  render(<CouncilNote access={{ ...login(), ask }} />);
+  await join();
+  expect(screen.queryByRole('button', { name: 'Attach to Second session' })).toBeNull();
+  click('Open shared note');
+  await screen.findByText('Shared text');
+  click('Attach to Second session');
+  const send = screen.getByRole('button', { name: 'Send to agent' });
+  expect(send.hasAttribute('disabled')).toBe(true);
+  for (const invalid of ['   ', 'x'.repeat(2001)]) {
+    typeQuestion(invalid);
+    expect(send.hasAttribute('disabled')).toBe(true);
+    fireEvent.click(send);
+  }
+  typeQuestion('Check this result');
+  expect(ask).not.toHaveBeenCalled();
+  click('Send to agent');
+  await screen.findByText('<b>Agent reply</b>');
+  expect(ask).toHaveBeenCalledTimes(1);
+  expect(ask).toHaveBeenCalledWith('second', 'Check this result');
+  expect(screen.getByText('Shared text')).toBeTruthy();
+});
+
+it('blocks repeat requests and drops late agent replies on session replacement', async () => {
+  let resolve!: (value: string) => void;
+  const ask = vi.fn(() => new Promise<string>(done => { resolve = done; }));
+  const view = render(<CouncilNote access={{ ...login(), ask }} />);
+  await join();
+  click('Open shared note');
+  await screen.findByText('Shared text');
+  click('Attach to Second session');
+  typeQuestion('Check this result');
+  click('Send to agent');
+  click('Send to agent');
+  expect(ask).toHaveBeenCalledTimes(1);
+  view.rerender(<CouncilNote access={login()} />);
+  await act(async () => resolve('Private reply'));
+  expect(screen.queryByText('Private reply')).toBeNull();
+  expect(screen.queryByText('Shared text')).toBeNull();
+});
+
+it('never offers an unavailable note and keeps agent errors private', async () => {
+  const error = new Error('/private/path');
+  const ask = vi.fn<() => Promise<string>>().mockRejectedValue(error);
+  const denied = login();
+  denied.open.mockRejectedValueOnce(error);
+  const view = render(<CouncilNote access={{ ...denied, ask }} />);
+  await join();
+  click('Open shared note');
+  await screen.findByText('Note unavailable');
+  expect(screen.queryByRole('button', { name: 'Attach to Second session' })).toBeNull();
+  expect(ask).not.toHaveBeenCalled();
+  view.rerender(<CouncilNote access={{ ...login(), ask }} />);
+  await join();
+  click('Open shared note');
+  await screen.findByText('Shared text');
+  click('Attach to Second session');
+  typeQuestion('Check this result');
+  click('Send to agent');
+  await screen.findByText('Agent unavailable');
+  expect(screen.queryByText('/private/path')).toBeNull();
+  expect(screen.getByText('Shared text')).toBeTruthy();
+  expect(ask).toHaveBeenCalledTimes(1);
 });
 
 it('resets consent and ignores late replies after login changes', async () => {
@@ -171,7 +261,7 @@ it('allows declining without a session', async () => {
 });
 
 it('distinguishes sessions with the same title', async () => {
-  const access = login();
+  const access = { ...login(), ask: vi.fn(async () => 'Answer') };
   access.check.mockResolvedValueOnce({ ...invitation, sessions: invitation.sessions.map(s => ({ ...s, name: 'Report' })) });
   render(<CouncilNote access={access} />);
   await check();
@@ -180,6 +270,13 @@ it('distinguishes sessions with the same title', async () => {
   click('Join Council');
   await screen.findByRole('button', { name: 'Open shared note' });
   expect(access.decide).toHaveBeenCalledWith(invitation.ticket, 'second');
+  click('Open shared note');
+  await screen.findByText('Shared text');
+  click('Attach to Report (second)');
+  typeQuestion('Why?');
+  click('Send to agent');
+  await screen.findByText('Answer');
+  expect(access.ask).toHaveBeenCalledWith('second', 'Why?');
 });
 
 it.each([

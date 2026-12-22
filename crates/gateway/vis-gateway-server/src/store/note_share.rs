@@ -18,6 +18,8 @@ use vis_gateway_core::{council::artifact::Snapshot, membership::Actor};
 use vis_store::{Error, NewCouncilEntry, Result};
 use vis_store_sqlite::{SqliteStore, spaces::Spaces};
 
+#[path = "note_share/agent.rs"]
+mod agent;
 #[path = "note_share/invitation.rs"]
 pub(crate) mod invitation;
 #[cfg(test)]
@@ -47,6 +49,7 @@ pub(crate) struct Pending {
 }
 
 pub(crate) struct Delivery {
+    opened: Option<crate::client_proof::credentials::Login>,
     policy: Policy,
     route: Conversation,
     entry: i64,
@@ -290,6 +293,7 @@ impl Pending {
             },
         )?;
         Ok(Delivery {
+            opened: None,
             policy,
             route,
             entry,
