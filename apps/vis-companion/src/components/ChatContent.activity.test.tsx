@@ -338,3 +338,16 @@ it.each([
   expect(screen.getByText(counter(`1 ${outcome}`))).toBeVisible();
   expect(screen.queryByLabelText('Running')).toBeNull();
 });
+
+it('counts concurrent calls in the digest and leaves only the circle for one', () => {
+  const parallel = snapshot('running');
+  parallel.rows.push({ ...parallel.rows[0], id: 'other', sequence: 2 });
+  parallel.counts.running = 2;
+  const turn = start();
+  const view = render(trace(activityEvent(turn, parallel)));
+  const digest = screen.getByRole('button', { name: /Expand steps.*2 running/ });
+  expect(within(digest).getByText('2', { selector: '[data-running-count]' })).toBeVisible();
+  view.rerender(trace(activityEvent(turn, snapshot('running'))));
+  expect(digest.querySelector('[data-running-count]')).toBeNull();
+  expect(digest.querySelector('svg.animate-spin')).toBeVisible();
+});

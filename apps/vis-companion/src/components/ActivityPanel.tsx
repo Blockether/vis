@@ -40,7 +40,7 @@ import {
   type OperationGroup,
 } from '../lib/activity';
 import { rootRelativePath } from '../lib/path';
-import { AppIcon, ArrowOutIcon, ImageIcon, PencilIcon, SearchIcon } from './icons';
+import { AppIcon, ArrowOutIcon, LoadingIcon, ImageIcon, PencilIcon, SearchIcon } from './icons';
 import { ReviewPathContext, useOpenPath } from '../lib/open-path';
 import { useSessionRoots } from '../lib/session-roots';
 import { type ActivityCostPart, ActivityAttachmentContext, ActivityHistoryContext, activityStatePart, activityCostParts } from './activity-parts';
@@ -81,6 +81,16 @@ function activityStepHeadline(row: ActivityRow): string {
 
 const tallyMarks = { observation: 'files', verification: 'checklist', command: 'terminal', external: 'globe' } as const;
 
+function RunningCount({ count, className }: { count: number; className?: string }) {
+  return (
+    <span className={cn('inline-flex items-center gap-(--layout-xs) align-middle', className)} title={`${count} running`}>
+      <LoadingIcon className="size-3.5" />
+      {count > 1 && <span data-running-count aria-hidden="true">{count}</span>}
+      <span className="sr-only">{count} running</span>
+    </span>
+  );
+}
+
 // Activity and test counts share the same right-aligned columns.
 const countPair = 'type-compact-control emphasis-regular spacing-default';
 function CountNumber({ value }: { value: string }) {
@@ -120,11 +130,13 @@ export function ActivityTally({
         }
         return (
           <Fragment key={part.text}>
-            {index ? ' · ' : null}
-            <span className={part.tone || undefined}>
-              {part.short ?? part.text}
-              {part.short && <span className="max-sm:hidden">{part.text.slice(part.short.length)}</span>}
-            </span>
+            {index > 0 && (part.running ? <span className="sr-only"> · </span> : ' · ')}
+            {part.running ? <RunningCount count={part.running} className={index ? 'ml-(--layout-gap)' : undefined} /> : (
+              <span className={part.tone || undefined}>
+                {part.short ?? part.text}
+                {part.short && <span className="max-sm:hidden">{part.text.slice(part.short.length)}</span>}
+              </span>
+            )}
           </Fragment>
         );
       })}
@@ -1121,12 +1133,12 @@ function StepMetadata({ step }: { step: StepDetails }) {
       {duration && (
         <ActivityDuration duration={duration} className={cn('ml-auto', aside && 'sm:ml-0')} />
       )}
-      {!duration && running && (
+      {running && (
         <span
           aria-label="Running"
           className={`ml-auto shrink-0 emphasis-regular text-code-duration ${aside ? 'sm:ml-0' : ''}`}
         >
-          …
+          <LoadingIcon className="inline-block size-3.5 align-middle" />
         </span>
       )}
     </>
@@ -1404,7 +1416,7 @@ function groupFacts(rows: readonly ActivityRow[]): string {
       ? `${files.size} ${complete ? '' : 'known '}${files.size === 1 ? 'file' : 'files'}`
       : '',
     additions + deletions ? `+${additions} −${deletions}` : '',
-    ...(['running', 'failed', 'cancelled'] as const).flatMap((state) => {
+    ...(['failed', 'cancelled'] as const).flatMap((state) => {
       const count = rows.filter(
         (row) =>
           row.state === state ||
@@ -1544,17 +1556,21 @@ function mergePatchRows(rows: readonly ActivityRow[]): ActivityRow[] {
 }
 
 function GroupTally({ group, lone }: { group: OperationGroup; lone?: ActivityRow }) {
+  const running = group.rows.filter((row) => row.state === 'running').length;
   const facts = lone ? (lone.presentation?.summary ?? '') : groupFacts(group.rows);
   // The counts ride in the disclosure's tally, after the chevron, so the mark that opens
   // this group stands beside the group's own name and keeps its secondary ink.
   const failedLone = lone && (lone.state === 'failed' || lone.presentation?.verdict === 'failed');
-  return group.rows.every((row) => isTestRun(row) && rowTally(row)) ? (
-    <TestCounts rows={group.rows} />
-  ) : facts && (
-    <span className={`ml-auto min-w-0 break-words text-right type-trace-caption ${failedLone ? 'text-err-ink' : 'text-dialog-hint'}`}>
-      {facts}
-    </span>
-  );
+  return <>
+    {group.rows.every((row) => isTestRun(row) && rowTally(row)) ? (
+      <TestCounts rows={group.rows} />
+    ) : facts && (
+      <span className={`ml-auto min-w-0 break-words text-right type-trace-caption ${failedLone ? 'text-err-ink' : 'text-dialog-hint'}`}>
+        {facts}
+      </span>
+    )}
+    {running > 0 && <RunningCount count={running} />}
+  </>;
 }
 
 function groupListClass(group: OperationGroup, singleton: boolean) {

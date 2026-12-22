@@ -6,7 +6,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ActivityPanel, ActivityTally } from './ActivityPanel';
-import { activityCostParts } from './activity-parts';
+import { activityCostParts, activityStatePart } from './activity-parts';
 import activityFixture from '../../../../contract/fixtures/activity.json';
 import argumentCases from '../../../../contract/fixtures/activity-arguments.json';
 import { ACTIVITY_LONG_RUNNING, ACTIVITY_TREE_CHANGES } from '../dev/story-data';
@@ -1200,3 +1200,13 @@ it.each(['running', 'succeeded', 'failed', 'cancelled'] as const)(
     expect(screen.queryByText('Unique failure body')).toBeNull();
   },
 );
+
+it('draws running as a bare spinner, without a dot or a word before it', () => {
+  const { container } = render(
+    <ActivityTally parts={[{ text: '3 observations', icon: 'observation', tone: '' }, activityStatePart(1, 'running')]} />,
+  );
+  const visible = container.cloneNode(true) as HTMLElement;
+  visible.querySelectorAll('.sr-only').forEach((node) => node.remove());
+  expect(visible.textContent).toBe('3');
+  expect(container.querySelector('svg.animate-spin')).not.toBeNull();
+});

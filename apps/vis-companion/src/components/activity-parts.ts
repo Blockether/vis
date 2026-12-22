@@ -6,6 +6,7 @@ export interface ActivityCostPart {
   readonly text: string;
   readonly icon?: 'failure' | 'mutation' | 'observation' | 'verification' | 'command' | 'external';
   readonly short?: string;
+  readonly running?: number;
   /** Empty for the margin's own ink — a count that needs no colour to be read. */
   readonly tone: string;
 }
@@ -52,6 +53,7 @@ export function activityStatePart(
   tone = '',
 ): ActivityCostPart {
   const text = `${count} ${state}`;
+  if (state === 'running') return { running: count, text, tone };
   if (state === 'failed') return { text, icon: 'failure', tone };
   return { text, short: `${count} ${STATE_SHORT[state]}`, tone };
 }
