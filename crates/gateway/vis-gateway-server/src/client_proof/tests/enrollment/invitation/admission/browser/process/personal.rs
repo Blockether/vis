@@ -17,6 +17,7 @@ use vis_store_sqlite::{
 };
 
 struct Member {
+    role: Role,
     target: Target,
     admission: Head,
     base: PathBuf,
@@ -26,7 +27,7 @@ impl Policy for Member {
     fn active(&self, gateway: IdentityId, human: IdentityId) -> Result<Membership, Invalid> {
         (gateway == self.target.gateway && human == self.target.human)
             .then_some(Membership {
-                role: Role::Member,
+                role: self.role,
                 admission: self.admission,
             })
             .ok_or(Invalid)
@@ -64,7 +65,17 @@ pub(super) fn page(
     member: Head,
     next: Option<&str>,
 ) -> Result<Vec<u8>, Invalid> {
-    let mut policy = member_policy(t, ledger, member)?;
+    let policy = member_policy(t, ledger, member)?;
+    overview(a, c, t, p, policy, next)
+}
+fn overview(
+    a: &Authority<Host>,
+    c: &Credential,
+    t: Target,
+    p: &Parties<'_>,
+    mut policy: Member,
+    next: Option<&str>,
+) -> Result<Vec<u8>, Invalid> {
     let personal = Personal::enter(a, c, t, p, &policy.base, &policy)?;
     let root = policy.base.join(session::label(t.gateway, t.human));
     let store = SqliteStore::open(root.join("sessions")).unwrap();
@@ -166,6 +177,7 @@ fn member_policy(t: Target, ledger: &Ledger, member: Head) -> Result<Member, Inv
             .unwrap();
     }
     Ok(Member {
+        role: Role::Member,
         target: t,
         admission: decision.invitation,
         base,
@@ -196,4 +208,118 @@ pub(super) fn files(
         id,
     )?;
     Personal::enter_files(a, c, t, p, &policy.base, &policy)
+}
+
+pub(super) struct Owner {
+    pub target: Target,
+    person: vis_crypto::genesis::HumanId,
+    human: History,
+    client: History,
+}
+impl Owner {
+    pub fn restore(
+        keys: &[String; 2],
+        gateway: &History,
+        db: &Credentials,
+        live: &mut Host,
+    ) -> Self {
+        let genesis = verified(&keys[0], Kind::Human);
+        let person = genesis.human_id().unwrap();
+        let human = History::restore(genesis, [], live).unwrap();
+        let client = History::restore(verified(&keys[1], Kind::Client), [], live).unwrap();
+        let p = Parties {
+            gateway,
+            human: &human,
+            client: &client,
+        };
+        let t = target(&p, Surface::Browser);
+        let approval = crate::client_proof::credentials::restore_approval(db, t, &p, live).unwrap();
+        live.insert(&approval).unwrap();
+        Self {
+            target: t,
+            person,
+            human,
+            client,
+        }
+    }
+    pub fn parties<'a>(&'a self, gateway: &'a History) -> Parties<'a> {
+        Parties {
+            gateway,
+            human: &self.human,
+            client: &self.client,
+        }
+    }
+    fn policy(&self) -> Member {
+        let base = env::current_dir().unwrap().join("projects");
+        if !base.exists() {
+            std::fs::DirBuilder::new()
+                .mode(0o700)
+                .create(&base)
+                .unwrap();
+        }
+        Member {
+            role: Role::Owner,
+            target: self.target,
+            admission: *self.target.human.as_bytes(),
+            base,
+            row: None,
+        }
+    }
+    pub fn login(
+        &self,
+        a: &Authority<Host>,
+        gateway: &History,
+        pipe: &mut UnixStream,
+        post: &std::sync::mpsc::Receiver<crate::server::test_login::Post>,
+        key: &str,
+        next: Option<&str>,
+    ) -> Credential {
+        let p = self.parties(gateway);
+        let login = a.issue(self.target, &p, None).unwrap();
+        send(pipe, login.document().unwrap());
+        send(pipe, key.as_bytes());
+        let request = post.recv_timeout(WAIT).unwrap();
+        let c = a.finish(login, self.target, &p, &request.proof).unwrap();
+        let policy = self.policy();
+        if next.is_some() {
+            let home = Personal::enter(a, &c, self.target, &p, &policy.base, &policy).unwrap();
+            Personal::create_session(
+                Client {
+                    authority: a,
+                    credential: &c,
+                    target: self.target,
+                    parties: &p,
+                },
+                &policy.base,
+                &policy,
+                &home.id,
+            )
+            .unwrap();
+        }
+        let page = overview(a, &c, self.target, &p, policy, next).unwrap();
+        request.accepted.send(page).unwrap();
+        let mut ack = [0];
+        pipe.read_exact(&mut ack).unwrap();
+        assert_eq!(ack, [1]);
+        c
+    }
+    pub fn reader(
+        &self,
+        a: &Authority<Host>,
+        gateway: &History,
+        c: &Credential,
+    ) -> crate::store::project_admin::note_share::tests::Reader {
+        let p = self.parties(gateway);
+        let policy = self.policy();
+        let files = Personal::enter_files(a, c, self.target, &p, &policy.base, &policy).unwrap();
+        let page = overview(a, c, self.target, &p, policy, None).unwrap();
+        let data: serde_json::Value = serde_json::from_slice(&page).unwrap();
+        assert_eq!(data["count"], 1);
+        crate::store::project_admin::note_share::tests::Reader {
+            person: self.person,
+            owner: files.owner_pin(),
+            project: data["id"].as_str().unwrap().into(),
+            session: data["sessions"][0].as_str().unwrap().into(),
+        }
+    }
 }

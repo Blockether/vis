@@ -39,14 +39,16 @@ impl Anchor for Slot {
 }
 
 fn with_store(run: impl FnOnce(&Parties<'_>, &mut Host, &dyn Fn() -> Ledger)) {
-    with_store_dir(|p, db, open, _, _| run(p, db, open));
+    with_store_dir(history(Kind::Human, 7, 8).id(), |p, db, open, _, _| {
+        run(p, db, open)
+    });
 }
 
 fn with_store_dir(
+    owner: IdentityId,
     run: impl FnOnce(&Parties<'_>, &mut Host, &dyn Fn() -> Ledger, &std::path::Path, &Slot),
 ) {
     fixture(|p, db| {
-        let owner = history(Kind::Human, 7, 8).id();
         db.member = Some(owner);
         let scope = Scope {
             gateway: *p.gateway.id().as_bytes(),

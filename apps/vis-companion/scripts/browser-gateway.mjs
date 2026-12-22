@@ -23,12 +23,30 @@ import { PersonalNotes } from './src/components/PersonalNotes';
 import { createRoot } from 'react-dom/client';
 import { Enrollment } from './src/components/Enrollment';
 import { connectBrowser } from './src/lib/browser-channel';
-import { browserLogin } from './src/lib/browser-join';
+import { CouncilNote } from './src/components/CouncilNote';
+import { enrollOwner, browserLogin } from './src/lib/browser-join';
 import { loadConnections, saveConnections } from './src/lib/storage';
 import { HeaderTally, HeaderTitle, NewSessionButton, SectionHeader } from './src/components/SessionNavigator';
 window.saved = loadConnections;
 window.remember = label => saveConnections([{ url: location.origin, label }]);
-window.login = async function({ id, epoch, doc, key }) {
+window.activate = async function([id, epoch, key]) {
+  const module = await WebAssembly.compile(await (await fetch('/join.wasm')).arrayBuffer());
+  const lease = new AbortController();
+  const channel = { gatewayId: new Uint8Array(id), gatewayEpoch: epoch, closed: lease.signal };
+  await enrollOwner(module, channel, async args => {
+    const response = await fetch('/exchange', {
+      method: 'POST', mode: 'same-origin', credentials: 'omit', redirect: 'error',
+      signal: lease.signal, cache: 'no-store',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
+      body: JSON.stringify(args),
+    });
+    if (!response.ok) throw new Error('Rejected');
+    const [value, next] = await response.json();
+    key = next;
+    return value;
+  });
+};
+window.login = async function({ id, epoch, doc, key, owner }) {
   const module = await WebAssembly.compile(await (await fetch('/join.wasm')).arrayBuffer());
   const lease = new AbortController();
   const channel = { gatewayId: new Uint8Array(id), gatewayEpoch: epoch, closed: lease.signal };
@@ -115,7 +133,22 @@ window.login = async function({ id, epoch, doc, key }) {
       createElement(HeaderTitle, { name: data.name }),
       createElement(HeaderTally, { count: data.count, unit: 'session' }),
       data.next && !data.count && createElement(NewSessionButton, { machine: data.name, onPress: create })),
-      data.next && data.count === 1 && createElement(PersonalNotes, { access: access(data) })));
+      data.next && data.count === 1 && (owner
+        ? createElement(CouncilNote, { attachment: { open: async () => {
+          const result = await fetch('/exchange', {
+            method: 'POST', mode: 'same-origin', credentials: 'omit', redirect: 'error',
+            signal: lease.signal, cache: 'no-store',
+            headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + data.next },
+            body: JSON.stringify({ open: true }),
+          });
+          if (!result.ok) throw new Error('Unavailable');
+          const value = await result.json();
+          if (Object.keys(value).join() !== 'text') throw new Error('Unexpected attachment fields');
+          const { text } = value;
+          if (typeof text !== 'string') throw new Error('Invalid attachment');
+          return text;
+        } } })
+        : createElement(PersonalNotes, { access: access(data) }))));
   }
   show(project);
   return project.id;
@@ -182,11 +215,13 @@ async function run(engine) {
       viewport: touch ? { width: 375, height: 812 } : { width: 1280, height: 800 },
     });
     const page = await context.newPage();
+    const separate = await browser.newContext({ serviceWorkers: 'block' });
+    const alice = await separate.newPage();
     const savedConnection = [{ url: new URL(origin).origin, label: privateLabel }];
     const checkSaved = async () => assert.deepEqual(await page.evaluate(() => window.saved()), savedConnection);
-    const load = async () => {
-      await page.addScriptTag({ content: script, type: 'module' });
-      await page.waitForFunction(() => typeof window.saved === 'function');
+    const load = async (target = page) => {
+      await target.addScriptTag({ content: script, type: 'module' });
+      await target.waitForFunction(() => typeof window.saved === 'function');
     };
     const press = locator => touch ? locator.tap() : locator.click();
     let denied, dropped;
@@ -194,7 +229,8 @@ async function run(engine) {
     page.on('response', response => { if (response.status() === 403) denied++; });
     let calls;
     let unexpected = false;
-    await page.route('**/*', route => {
+    let ownerCalls = 0;
+    for (const target of [page, alice]) await target.route('**/*', route => {
       const url = route.request().url();
       if (url === origin) return route.fulfill({ contentType: 'text/html', body: '<!doctype html><meta name="viewport" content="width=device-width"><main></main>' });
       if (url === origin + 'join.wasm') return route.fulfill({ contentType: 'application/wasm', body: wasm });
@@ -204,12 +240,18 @@ async function run(engine) {
           unexpected = true;
           return route.abort();
         }
-        calls++;
+        if (target === alice) ownerCalls++;
+        else calls++;
         return route.continue();
       }
       unexpected = true;
       return route.abort();
     });
+    const activation = await receive();
+    await alice.goto(origin);
+    await load(alice);
+    await alice.evaluate(data => window.activate(data), activation);
+    assert.equal(ownerCalls, 2);
     for (const expected of ['disconnect', 'bad-proof', 'bad-receipt', 'lost-reply', 'decline', 'approve', 'new-pair', 'old-approval']) {
       const [name, id, epoch, expiry, link, modules, ticket] = await receive();
       denied = dropped = 0;
@@ -264,8 +306,26 @@ async function run(engine) {
       assert.equal(dropped, ['disconnect', 'lost-reply'].includes(name) ? 1 : 0, engine.name() + ':' + name);
       assert.equal(await page.getByText('Personal', { exact: true }).count(), 0);
       if (name === 'approve') {
-        let personal, session;
+        let personal, session, ownerProject, ownerSession;
+        const loginOwner = async () => {
+          const [doc, key, owner] = await receive();
+          assert.equal(owner, true);
+          await alice.goto(origin);
+          await load(alice);
+          const project = await alice.evaluate(data => window.login(data), { id, epoch, doc, key, owner });
+          await alice.getByText(/^1 session$/i).waitFor();
+          assert.deepEqual(await alice.evaluate(() => window.saved()), []);
+          const [sid] = await alice.evaluate(() => window.sessionIds);
+          if (!ownerProject) {
+            ownerProject = project;
+            ownerSession = sid;
+          }
+          assert.equal(project, ownerProject);
+          assert.equal(sid, ownerSession);
+          send(true);
+        };
         for (let i = 0; i < 4; i++) {
+          if (i === 2) await loginOwner();
           const [doc, key] = await receive();
           await page.goto(origin);
           await load();
@@ -306,6 +366,12 @@ async function run(engine) {
               await press(notes.getByRole('button', { name: 'Open saved note' }));
               await notes.getByText('Result 42', { exact: true }).waitFor();
               await save('Still private');
+              assert.notEqual(personal, ownerProject);
+              assert.equal(await alice.getByText('Result 42', { exact: true }).count(), 0);
+              const council = alice.getByRole('region', { name: 'Council' });
+              await council.getByRole('button', { name: 'Open shared note' }).click();
+              await council.getByText('Result 42', { exact: true }).waitFor();
+              assert.equal(await alice.getByText(/Still private|Private draft|report.txt/).count(), 0);
             }
             const ids = await page.evaluate(() => window.sessionIds);
             assert.equal(ids.length, 1);
@@ -315,6 +381,9 @@ async function run(engine) {
             send(true);
           }
         }
+        await loginOwner();
+        assert.notEqual(session, ownerSession);
+        assert.equal(ownerCalls, 5);
         assert.equal(calls, 19);
       }
       // Keep the first attempt fresh. Model an existing private label on retry.

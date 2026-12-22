@@ -51,7 +51,7 @@ struct Request {
 }
 
 pub(super) fn exercise(
-    browser: Browser,
+    (browser, owner, alice): (Browser, personal::Owner, Credential),
     person: HumanId,
     files: Files,
     create: Post,
@@ -105,7 +105,18 @@ pub(super) fn exercise(
             vec![(Read, u64::MAX), (Share, u64::MAX)],
         ))
         .unwrap();
-    let mut pair = Pair::new(&home, person, owner_pin, own.clone(), session, publication);
+    let reader = owner.reader(&browser.authority, &browser.gateway, &alice);
+    assert_ne!(reader.person, person);
+    assert_ne!(reader.project, own);
+    let mut pair = Pair::new(
+        &home,
+        person,
+        owner_pin,
+        own.clone(),
+        session,
+        publication,
+        reader,
+    );
     let mut browser = browser;
     let mut picker = Picker::default();
     rt.block_on(admin.grant(person, ANALYTICS, vec![(Read, u64::MAX)]))
@@ -278,6 +289,57 @@ pub(super) fn exercise(
         (browser, picker, pair) = result;
     }
     assert_eq!(fs::read_dir(fixture.join("analytics")).unwrap().count(), 1);
+    let request = post.recv_timeout(WAIT).unwrap();
+    assert_eq!(request.proof, br#"{"open":true}"#);
+    rt.block_on(store.call(move |mut requests| {
+        let p = Parties {
+            gateway: &browser.gateway,
+            human: &browser.human,
+            client: &browser.client,
+        };
+        assert!(
+            pair.read(
+                &mut requests,
+                Client {
+                    authority: &browser.authority,
+                    credential: &browser.current,
+                    target: browser.target,
+                    parties: &p
+                },
+                |_| panic!("sender must not read as recipient")
+            )
+            .is_err()
+        );
+        let parties = owner.parties(&browser.gateway);
+        let client = |credential| Client {
+            authority: &browser.authority,
+            credential,
+            target: owner.target,
+            parties: &parties,
+        };
+        assert!(
+            pair.read(&mut requests, client(&browser.current), |_| panic!(
+                "wrong login"
+            ))
+            .is_err()
+        );
+        pair.read(&mut requests, client(&alice), |bytes| {
+            assert_eq!(bytes, b"Result 42");
+            request
+                .accepted
+                .send(
+                    serde_json::to_vec(&json!({"text":String::from_utf8(bytes).unwrap()})).unwrap(),
+                )
+                .unwrap();
+        })?;
+        pair.remove_reader();
+        assert!(
+            pair.read(&mut requests, client(&alice), |_| panic!("removed reader"))
+                .is_err()
+        );
+        Ok(())
+    }))
+    .unwrap();
     drop((store, admin));
     worker.join().unwrap();
 }

@@ -1,4 +1,5 @@
 //! Pipes control the QR rehearsal. The ignored browser test joins via loopback.
+mod owner;
 mod preview;
 mod process;
 mod reconnect;
@@ -63,7 +64,9 @@ fn companion_private_gateway() {
     let mut lines = BufReader::new(output).lines();
     let mut receive = || lines.next().unwrap().unwrap();
     for _engine in 0..2 {
-        with_store_dir(|p, db, open, admission_dir, anchor| {
+        let alice = owner::activate(&transport, &mut input);
+        let owner = alice.registration.target.human;
+        with_store_dir(owner, |p, db, open, admission_dir, anchor| {
             let gateway = p.gateway;
             let mut first = None;
             let mut approved = None;
@@ -221,13 +224,14 @@ fn companion_private_gateway() {
                             seal,
                             evidence,
                             member: saved.human,
+                            owner: alice.evidence.clone(),
                         },
-                        &transport,
-                        |doc, key| {
+                        (&transport, &alice.registration),
+                        |doc, key, owner| {
                             writeln!(
                                 input.borrow_mut(),
                                 "{}",
-                                json!([std::str::from_utf8(doc).unwrap(), key])
+                                json!([std::str::from_utf8(doc).unwrap(), key, owner])
                             )
                             .unwrap();
                             assert_eq!(receive(), "true");

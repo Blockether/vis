@@ -30,13 +30,14 @@ pub(super) fn exercise(
     ledger: &Ledger,
     p: &Parties<'_>,
     process: process::Restart,
-    transport: &transport::Transport,
-    mut reconnect: impl FnMut(&[u8], &str),
+    (transport, owner): (&transport::Transport, &Registration),
+    mut reconnect: impl FnMut(&[u8], &str, bool),
     mut exchange: impl FnMut(&[u8], &mut dyn FnMut(&[u8])),
 ) {
     let (_, dir) = crate::host::runtime::scratch::create("vis-login-").unwrap();
     let slot = Slot(Arc::new(Mutex::new(empty_seal())));
     let open = || Credentials::open(&dir, slot.clone()).unwrap();
+    crate::client_proof::credentials::provision(&mut open(), owner).unwrap();
     let member = || {
         let mut live = host(p.gateway);
         live.member = Some(p.human.id());

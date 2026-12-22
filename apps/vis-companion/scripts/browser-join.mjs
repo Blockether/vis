@@ -78,6 +78,40 @@ async function exercise(change) {
   return { ok, sent, human, client, qr: prompt.pendingQr() };
 }
 
+async function exerciseOwner(change) {
+  const [{ enrollOwner }, response] = await Promise.all([import('/browser-join'), fetch('/join.wasm')]);
+  if (!response.ok) throw new Error('Missing local module');
+  const module = await WebAssembly.compile(await response.arrayBuffer());
+  const lease = new AbortController();
+  const gatewayId = new Uint8Array(32).fill(5);
+  const id = async evidence => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',
+    new TextEncoder().encode(`vis:identity:genesis\0${JSON.parse(evidence)[0]}`))));
+  let human, client, document, sent;
+  const exchange = async args => {
+    if (args.length === 2) {
+      sent = args;
+      return change === 'refuse' ? 'no' : 'ok';
+    }
+    [human, client] = args;
+    const issued_at = Date.now() - (change === 'expired' ? 60000 : 0);
+    const enrollment = { client_nonce: args[2], client_purpose: 'interactive', gateway_epoch: 1,
+      human: await id(human), human_epoch: 0, surface: 'browser' };
+    const body = { action: 'enroll', client: await id(client), enrollment,
+      epoch: 0, expires_at: issued_at + 60000, gateway: [...gatewayId], issued_at, nonce: Array(32).fill(3) };
+    if (change === 'nonce') enrollment.client_nonce[0] ^= 1;
+    if (change === 'role') enrollment.client_purpose = 'automation';
+    if (change === 'human') enrollment.human = body.client;
+    if (change === 'gateway') body.gateway[0] ^= 1;
+    if (change === 'invitation') body.client_invitation = { enrollment };
+    if (change === 'closed') lease.abort();
+    document = JSON.stringify(body);
+    return document;
+  };
+  const ok = await enrollOwner(module, { gatewayId, gatewayEpoch: 1, closed: lease.signal }, exchange)
+    .then(() => true, () => false);
+  return { ok, sent, human, client, document };
+}
+
 for (const engine of [chromium, webkit]) {
   const browser = await engine.launch();
   try {
@@ -108,6 +142,15 @@ for (const engine of [chromium, webkit]) {
       assert.equal(Boolean(result.sent), change === 'refuse');
       assert.equal(result.client, first.client);
       assert.equal(result.human, first.human);
+    }
+    const owner = await page.evaluate(exerciseOwner, 'valid');
+    assert(owner.ok);
+    check(owner.human, owner.sent[0], owner.document, 'vis-client-enrollment+jws');
+    check(owner.client, owner.sent[1], owner.document, 'vis-client-proof+jws');
+    for (const change of ['nonce', 'role', 'human', 'gateway', 'invitation', 'expired', 'closed', 'refuse']) {
+      const result = await page.evaluate(exerciseOwner, change);
+      assert.equal(result.ok, false, change);
+      assert.equal(Boolean(result.sent), change === 'refuse', change);
     }
     assert.deepEqual(unexpected, []);
     console.log(`${engine.name()}: both hybrid signatures, reload and refusal checks passed`);

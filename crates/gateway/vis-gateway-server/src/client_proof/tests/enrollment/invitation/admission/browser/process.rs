@@ -30,6 +30,7 @@ pub(super) struct Restart {
     pub seal: Head,
     pub evidence: [String; 2],
     pub member: Head,
+    pub owner: [String; 2],
 }
 
 pub(super) struct Guard(pub std::process::Child);
@@ -107,7 +108,7 @@ impl Restart {
         prior: &[u8; 64],
         mut proof: Vec<u8>,
         port: u16,
-        exchange: &mut dyn FnMut(&[u8], &str),
+        exchange: &mut dyn FnMut(&[u8], &str, bool),
     ) {
         let (_, home) = crate::host::runtime::scratch::create("vis-login-home-").unwrap();
         let home = home.canonicalize().unwrap();
@@ -125,10 +126,14 @@ impl Restart {
             if phase < 2 {
                 pipe.write_all(&*ticket).unwrap();
                 send(&mut pipe, &proof);
-                let doc = read(&mut pipe);
-                let key = String::from_utf8(read(&mut pipe)).unwrap();
-                exchange(&doc, &key);
-                pipe.write_all(&[1]).unwrap();
+                let mut login = |owner| {
+                    let doc = read(&mut pipe);
+                    let key = String::from_utf8(read(&mut pipe)).unwrap();
+                    exchange(&doc, &key, owner);
+                    pipe.write_all(&[1]).unwrap();
+                };
+                login(phase == 0);
+                login(phase != 0);
                 pipe.read_exact(&mut *ticket).unwrap();
                 proof = read(&mut pipe);
             }
@@ -143,7 +148,7 @@ impl Restart {
     }
 }
 
-fn verified(raw: &str, kind: Kind) -> Genesis {
+pub(super) fn verified(raw: &str, kind: Kind) -> Genesis {
     let [doc, proof, recovery]: [String; 3] = serde_json::from_str(raw).unwrap();
     let id = IdentityId::from_genesis(doc.as_bytes()).unwrap();
     Genesis::verify(
@@ -169,7 +174,7 @@ fn serve_login(
     let gateway = history(Kind::Gateway, 1, 2);
     let scope = Scope {
         gateway: *gateway.id().as_bytes(),
-        owner: *history(Kind::Human, 7, 8).id().as_bytes(),
+        owner: *verified(&state.owner[0], Kind::Human).id().as_bytes(),
     };
     let ledger = Ledger::open(
         &state.admission,
@@ -197,12 +202,20 @@ fn serve_login(
         assert!(live.rows.is_empty());
     } else {
         let target = restored.unwrap();
+        let owner = personal::Owner::restore(&state.owner, &gateway, &db, &mut live);
         let a = Authority::new(db, live);
         let mut prior = Zeroizing::new([0; 64]);
         pipe.read_exact(&mut *prior).unwrap();
         assert!(a.resume(target, &p, &prior).is_ok());
         let replay = a.issue(target, &p, None).unwrap();
         assert!(a.finish(replay, target, &p, &read(&mut pipe)).is_err());
+        let alice = if phase == 0 {
+            let credential = owner.login(&a, &gateway, &mut pipe, &post, &key, Some(&tickets[13]));
+            Some(credential)
+        } else {
+            None
+        };
+        let key = if phase == 0 { &tickets[1] } else { &key };
         let login = a.issue(target, &p, None).unwrap();
         send(&mut pipe, login.document().unwrap());
         send(&mut pipe, key.as_bytes());
@@ -214,12 +227,12 @@ fn serve_login(
         assert!(personal::page(&a, &current, target, &p, &ledger, scope.owner, None).is_err());
         login_post
             .accepted
-            .send(page((phase == 0).then_some(tickets[1].as_str())).unwrap())
+            .send(page((phase == 0).then_some(tickets[2].as_str())).unwrap())
             .unwrap();
         if phase == 0 {
             let create = post.recv_timeout(WAIT).unwrap();
             let id = personal::create(&a, &current, target, &p, &ledger, &create.proof).unwrap();
-            let response = page(Some(&tickets[2])).unwrap();
+            let response = page(Some(&tickets[3])).unwrap();
             assert_eq!(
                 serde_json::from_slice::<serde_json::Value>(&response).unwrap()["sessions"],
                 json!([id])
@@ -235,13 +248,13 @@ fn serve_login(
                 client,
             };
             projects::exercise(
-                browser,
+                (browser, owner, alice.unwrap()),
                 person,
                 files,
                 create,
                 response,
                 &post,
-                &tickets[2..],
+                &tickets[3..13],
             );
             let mut ack = [0];
             pipe.read_exact(&mut ack).unwrap();
@@ -254,12 +267,14 @@ fn serve_login(
         let mut ack = [0];
         pipe.read_exact(&mut ack).unwrap();
         assert_eq!(ack, [1]);
-        pipe.write_all(current.ticket()).unwrap();
-        send(&mut pipe, &login_post.proof);
+
         if phase == 1 {
             a.revoke(target).unwrap();
             assert!(page(None).is_err());
             assert!(a.resume(target, &p, current.ticket()).is_err());
+            owner.login(&a, &gateway, &mut pipe, &post, &tickets[1], None);
+            pipe.write_all(current.ticket()).unwrap();
+            send(&mut pipe, &login_post.proof);
         }
     }
     pipe.write_all(&*slot.0.lock().unwrap()).unwrap();
@@ -282,7 +297,7 @@ fn gateway_child() {
     options.host = "127.0.0.1".into();
     let rt = crate::gateway_runtime().unwrap();
     tokio::task::LocalSet::new().block_on(&rt, async move {
-        let tickets:Vec<_>=(0..12).map(|_|transport::ticket()).collect();
+        let tickets:Vec<_>=(0..14).map(|_|transport::ticket()).collect();
         let host=format!("127.0.0.1:{port}");
         let (ready,post)=crate::server::test_login::install(move |request,key|transport::accepts(request,&host,key),tickets.clone());
         tokio::select! {

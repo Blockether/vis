@@ -10,9 +10,8 @@ use vis_crypto::{
     genesis::{Kind, Participant},
     jws::Invalid,
 };
-use vis_store::{NavigationStore, NewProject};
 use vis_store_sqlite::{
-    ownership::session::{Binding, PersonalPin},
+    ownership::session::PersonalPin,
     spaces::membership::{Address, Change, Role},
 };
 
@@ -55,6 +54,13 @@ impl Member {
     }
 }
 
+pub(crate) struct Reader {
+    pub person: HumanId,
+    pub owner: String,
+    pub project: String,
+    pub session: String,
+}
+
 pub(crate) struct Pair {
     host: Genesis,
     author: Member,
@@ -64,6 +70,7 @@ pub(crate) struct Pair {
     space: SpaceId,
     publication: Pin,
     pending: Option<Pending>,
+    delivery: Option<Delivery>,
 }
 
 impl Pair {
@@ -74,52 +81,26 @@ impl Pair {
         project: String,
         session: String,
         publication: Pin,
+        reader: Reader,
     ) -> Self {
         let host = verified_genesis(Kind::Gateway, pair(1), pair(2));
         let gateway = host.id();
-        let base = home
-            .join("projects")
-            .join(session::label(gateway, person.id()));
-        let author = Member {
-            person,
-            gateway,
-            store: SqliteStore::open(base.join("sessions")).unwrap(),
-            owner,
-            project,
-            root: base.join("files").to_str().unwrap().into(),
-            session,
+        let open = |person: HumanId, owner, project, session| {
+            let base = home
+                .join("projects")
+                .join(session::label(gateway, person.id()));
+            Member {
+                person,
+                gateway,
+                store: SqliteStore::open(base.join("sessions")).unwrap(),
+                owner,
+                project,
+                root: base.join("files").to_str().unwrap().into(),
+                session,
+            }
         };
-        let alice = verified_genesis(Kind::Human, pair(7), pair(8))
-            .human_id()
-            .unwrap();
-        let store = SqliteStore::memory().unwrap();
-        let subject = session::label(gateway, alice.id());
-        let owner = session::provision(&store, gateway, alice.id()).unwrap();
-        let root = "/alice/files".to_owned();
-        let project = store
-            .project_create(&NewProject {
-                owner_id: Some(owner.clone()),
-                name: "Personal".into(),
-                root: Some(root.clone()),
-                ..Default::default()
-            })
-            .unwrap()
-            .id;
-        let session = Binding {
-            row: owner.clone(),
-            subject,
-        }
-        .create_personal(&store, &project, &root, || true)
-        .unwrap();
-        let reader = Member {
-            person: alice,
-            gateway,
-            store,
-            owner,
-            project,
-            root,
-            session,
-        };
+        let author = open(person, owner, project, session);
+        let reader = open(reader.person, reader.owner, reader.project, reader.session);
         let dir = home.join("shared/council");
         let mut spaces = Spaces::open(&dir, &identity(gateway)).unwrap();
         let space = spaces.create_owned(person).unwrap();
@@ -132,7 +113,7 @@ impl Pair {
         spaces
             .change(
                 &admin(&spaces),
-                Change::Join(&Address::person(alice), Role::Member),
+                Change::Join(&Address::person(reader.person), Role::Member),
             )
             .unwrap();
         for member in [&author, &reader] {
@@ -154,6 +135,7 @@ impl Pair {
             messages: SqliteStore::memory().unwrap(),
             publication,
             pending: None,
+            delivery: None,
         }
     }
 
@@ -222,37 +204,59 @@ impl Pair {
         ticket: &str,
     ) -> Result<()> {
         let pending = self.pending.take().ok_or(Error::Closed)?;
-        let assigned = |id: &str| {
-            [&self.author, &self.reader]
-                .into_iter()
-                .find(|m| m.session == id)
-                .map(Member::assigned)
-        };
-        macro_rules! route {
-            () => {
-                Council {
-                    host: &self.host,
-                    spaces: &mut self.spaces,
-                    messages: &self.messages,
-                    assigned,
-                }
-            };
-        }
-        let delivery = pending.send(requests, client, project, ticket, route!())?;
-        let mut bytes = None;
+        let (route, delivery) = self.route();
+        *delivery = Some(pending.send(requests, client, project, ticket, route)?);
         council::with_clients(|clients| {
             assert!(
-                delivery
-                    .read(requests, clients.client(0), route!(), |_| panic!(
-                        "outsider"
-                    ))
+                self.read(requests, clients.client(0), |_| panic!("outsider"))
                     .is_err()
             );
-            delivery
-                .read(requests, clients.client(1), route!(), |v| bytes = Some(v))
-                .unwrap();
         });
-        assert_eq!(bytes.as_deref(), Some(b"Result 42".as_slice()));
         Ok(())
+    }
+
+    pub(crate) fn remove_reader(&mut self) {
+        let admin = self
+            .spaces
+            .membership(&self.space, &Address::person(self.author.person))
+            .unwrap()
+            .unwrap();
+        self.spaces
+            .change(&admin, Change::Remove(&Address::person(self.reader.person)))
+            .unwrap();
+    }
+
+    pub(crate) fn read(
+        &mut self,
+        requests: &mut Requests<'_>,
+        client: Client<'_, impl Approved>,
+        deliver: impl FnOnce(Vec<u8>),
+    ) -> Result<()> {
+        let (route, delivery) = self.route();
+        delivery
+            .as_ref()
+            .ok_or(Error::Closed)?
+            .read(requests, client, route, deliver)
+    }
+
+    fn route<'a>(
+        &'a mut self,
+    ) -> (
+        Council<'a, impl Fn(&str) -> Option<Assigned<'a>>>,
+        &'a mut Option<Delivery>,
+    ) {
+        let members = [&self.author, &self.reader];
+        let council = Council {
+            host: &self.host,
+            spaces: &mut self.spaces,
+            messages: &self.messages,
+            assigned: move |id: &str| {
+                members
+                    .into_iter()
+                    .find(|m| m.session == id)
+                    .map(Member::assigned)
+            },
+        };
+        (council, &mut self.delivery)
     }
 }

@@ -71,7 +71,8 @@ async function identity(evidence: Uint8Array) {
 
 // Rebuild the gateway's exact document. No unknown fields, duplicate keys,
 // alternate encodings, different purposes or peer-selected human pins.
-function checkedDocument(raw: Uint8Array, invitation: object, gateway: number[], client: number[], expiry: number) {
+function checkedDocument(raw: Uint8Array, terms: { client_invitation: object } | { enrollment: object },
+  gateway: number[], client: number[], expiry: number) {
   if (!(raw instanceof Uint8Array) || raw.length > 4096) throw new Error('Invalid challenge');
   const document = new Uint8Array(raw);
   const parsed: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(document));
@@ -83,11 +84,51 @@ function checkedDocument(raw: Uint8Array, invitation: object, gateway: number[],
     throw new Error('Invalid challenge window or nonce');
   }
   const expected = new TextEncoder().encode(JSON.stringify({
-    action: 'enroll', client, client_invitation: invitation, epoch: 0,
+    action: 'enroll', client, ...terms, epoch: 0,
     expires_at: issued_at + 60_000, gateway, issued_at, nonce,
   }));
   if (expected.length !== document.length || expected.some((x, i) => document[i] !== x)) throw new Error('Wrong challenge');
   return document;
+}
+
+// The trusted host chooses the owner and pins this channel before enrollment.
+// The browser proves its own identity without claiming an administrative role.
+export async function enrollOwner(module: WebAssembly.Module, channel: {
+  gatewayId: Uint8Array; gatewayEpoch: number; closed: AbortSignal;
+}, exchange: (args: unknown[]) => Promise<string>): Promise<void> {
+  const { closed, gatewayEpoch } = channel;
+  const gateway = Array.from(channel.gatewayId);
+  if (closed.aborted || gateway.length !== 32 || !Number.isSafeInteger(gatewayEpoch) || gatewayEpoch < 0) {
+    throw new Error('Invalid enrollment channel');
+  }
+  const pair = await localPair(signer(module, false), signer(module, true));
+  const [client, human] = await Promise.all([identity(pair.clientEvidence), identity(pair.humanEvidence)]);
+  const decode = new TextDecoder('utf-8', { fatal: true });
+  const clientNonce = crypto.getRandomValues(new Uint8Array(32));
+  const start = Date.now();
+  const tick = performance.now();
+  function check() {
+    const now = Date.now();
+    const elapsed = performance.now() - tick;
+    if (closed.aborted || now < start || now >= start + 60_000 || elapsed < 0 || elapsed >= 60_000) {
+      throw new Error('Inactive enrollment');
+    }
+  }
+  check();
+  const raw = await exchange([decode.decode(pair.humanEvidence), decode.decode(pair.clientEvidence), Array.from(clientNonce)]);
+  check();
+  if (typeof raw !== 'string' || raw.length > 4096) throw new Error('Invalid challenge');
+  const document = checkedDocument(new TextEncoder().encode(raw), {
+    enrollment: {
+      client_nonce: Array.from(clientNonce), client_purpose: 'interactive', gateway_epoch: gatewayEpoch,
+      human, human_epoch: 0, surface: 'browser',
+    },
+  }, gateway, client, start + 60_000);
+  const { humanProof, clientProof } = await pair.sign(document);
+  check();
+  const receipt = await exchange([decode.decode(humanProof), decode.decode(clientProof)]);
+  check();
+  if (receipt !== 'ok') throw new Error('Owner enrollment rejected');
 }
 
 // Only a host-pinned connection may request this proof. No refresh or rotation.
@@ -153,13 +194,13 @@ export function prepareBrowserJoin(scan: string, channel: PersonChannel, module:
       check();
       const raw = await challenge({ client: pair.clientEvidence, human: pair.humanEvidence, clientNonce: clientNonce.slice() });
       check();
-      const document = checkedDocument(raw, {
+      const document = checkedDocument(raw, { client_invitation: {
         enrollment: {
           client_nonce: Array.from(clientNonce), client_purpose: 'interactive', gateway_epoch: gatewayEpoch,
           human, human_epoch: 0, surface: 'browser',
         },
         expires_at: expiresAt, link: scan, pinned_human: null,
-      }, Array.from(gatewayId), client, expiresAt);
+      } }, Array.from(gatewayId), client, expiresAt);
       const { humanProof, clientProof } = await pair.sign(document);
       check();
       await submit({ document: document.slice(), humanProof: humanProof.slice(), clientProof: clientProof.slice() });
