@@ -251,6 +251,8 @@ describe('ImageViewer', () => {
       expect(strip).toContainElement(control(tool));
       expect(control(tool)).toBeVisible();
     }
+    expect(strip?.parentElement).toHaveClass('h-(--layout-header)');
+    expect(document.querySelector('[data-slot="viewer-stage"]')).toHaveClass('[--tools-height:var(--layout-header)]');
     expect(strip?.className).not.toContain('mix-blend');
     for (const name of ['Move', 'Pen', 'Text', 'Rectangle', 'Eraser', 'Crop', 'Adjustments']) {
       expect(control(name)).toHaveClass('text-white');

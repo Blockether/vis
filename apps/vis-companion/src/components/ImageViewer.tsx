@@ -599,7 +599,7 @@ function ImageViewport({
         'absolute inset-0 grid cursor-grab place-items-center active:cursor-grabbing',
         editable && 'bg-edge-strong/80',
         (panel === 'sample' || redrawing) && 'cursor-crosshair [&_*]:cursor-crosshair',
-        crop ? '[--tools-height:0px]' : '[--tools-height:3.5rem]',
+        crop ? '[--tools-height:0px]' : '[--tools-height:var(--layout-header)]',
         'top-[calc(var(--layout-header)+env(safe-area-inset-top))] bottom-[calc(var(--tools-height)+env(safe-area-inset-bottom))]',
         ZOOM_FRAME_CLASS,
       )}
@@ -760,7 +760,7 @@ function ImageTools({ editor, widthSlider, zoomShare, zoomTo, scale, reset, labe
 }) {
   const { panel, selectionOpen, tool, setPanel, annotationRef, setTextColor, setTool, setCrop, togglePanel } = editor;
   return (
-    <div className="absolute inset-x-0 bottom-[env(safe-area-inset-bottom)] mx-auto flex h-14 w-fit items-center">
+    <div className="absolute inset-x-0 bottom-[env(safe-area-inset-bottom)] mx-auto flex h-(--layout-header) w-fit items-center">
       <div className="absolute bottom-full left-1/2 -translate-x-1/2">
         <DropdownMenuContent hidden={panel !== 'settings'} size="sm" label="Image adjustments"
           className={settingsClass}>
