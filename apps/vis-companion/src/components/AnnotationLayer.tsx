@@ -947,7 +947,7 @@ export function EditorSlider({
           if (dragging.current) dragging.current = 'moving';
         }}
       />
-      <span className="w-9 shrink-0 text-right face-app type-media-detail figures-table">{children ?? valueText}</span>
+      <span className="w-9 shrink-0 text-left face-app type-media-detail figures-table">{children ?? valueText}</span>
     </div>
   );
 }

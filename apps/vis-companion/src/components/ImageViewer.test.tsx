@@ -143,6 +143,7 @@ describe('ImageViewer', () => {
     expect(footer.lastElementChild).toContainElement(control('Copy image'));
     const sliders = footer.querySelectorAll('input[type="range"]');
     expect(sliders).toHaveLength(1);
+    expect(control('Reset zoom').parentElement).toHaveClass('w-9', 'text-left');
     expect(sliders[0]).toHaveAttribute('aria-label', 'Zoom');
     for (const slider of sliders) {
       expect(slider).toBeVisible();
