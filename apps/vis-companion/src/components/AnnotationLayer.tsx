@@ -903,9 +903,8 @@ export function HistoryButtons({
 }
 
 export function EditorSlider({
-  label, amount, onChange, valueText, min = 0, max = 1, step = 0.001, children, inMenu = false,
+  label, amount, onChange, valueText, min = 0, max = 1, step = 0.001, children,
 }: {
-  inMenu?: boolean;
   label: 'Zoom' | 'Stroke width' | 'Font size';
   amount: number;
   onChange: (value: number, continuing: boolean) => void;
@@ -917,8 +916,8 @@ export function EditorSlider({
 }) {
   const dragging = useRef<'start' | 'moving' | null>(null);
   const end = () => { dragging.current = null; };
-  const content = (
-    <>
+  return (
+    <div title={label} className="flex min-w-0 max-w-[12rem] flex-1 items-center gap-1 face-app type-media-detail">
       {label === 'Zoom' ? <SearchIcon className="size-4 shrink-0" /> : label === 'Font size' ? (
         <TextToolIcon className="size-4 shrink-0" />
       ) : (
@@ -928,9 +927,8 @@ export function EditorSlider({
           <path d="M1 12.5h14" strokeWidth="3" />
         </svg>
       )}
-      {inMenu && <span className="w-20 shrink-0">{label}</span>}
       <RangeSlider
-        className={inMenu ? 'flex-1 min-h-(--layout-menu-control)' : 'h-(--layout-header) min-h-0 flex-1 mouse:min-h-0 @max-lg:h-(--layout-button)'}
+        className="h-(--layout-header) min-h-0 flex-1 mouse:min-h-0 @max-lg:h-(--layout-button)"
         aria-label={label}
         aria-orientation="horizontal"
         aria-valuetext={valueText}
@@ -950,18 +948,13 @@ export function EditorSlider({
         }}
       />
       <span className="w-9 shrink-0 text-right face-app type-media-detail figures-table">{children ?? valueText}</span>
-    </>
-  );
-  return inMenu ? (
-    <DropdownMenuItem className={COMPACT_MENU.item}>{content}</DropdownMenuItem>
-  ) : (
-    <div title={label} className="flex min-w-0 max-w-[12rem] flex-1 items-center gap-1 face-app type-media-detail">{content}</div>
+    </div>
   );
 }
 
-export function WidthSlider({ size, onSize, inMenu }: { inMenu: boolean; size: number; onSize: (size: number, continuing: boolean) => void }) {
+export function WidthSlider({ size, onSize }: { size: number; onSize: (size: number, continuing: boolean) => void }) {
   return (
-    <EditorSlider inMenu={inMenu} label="Stroke width" min={0.4} max={4} step={0.1}
+    <EditorSlider label="Stroke width" min={0.4} max={4} step={0.1}
       amount={size} onChange={onSize} valueText={size.toFixed(1) + '×'} />
   );
 }

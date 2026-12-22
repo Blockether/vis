@@ -369,7 +369,7 @@ export function ImageViewer({
           drawing, setTrimmed, untrimmed, reset, setStatus, setError,
         }} />
 
-        <SelectionOverlay {...{ editor, colours, widthSlider }} />
+        <SelectionOverlay {...{ editor, colours }} />
 
         {crop ? (
           <div data-slot="viewer-bar" className={cn(viewerBar, 'justify-between')}>
@@ -387,7 +387,7 @@ export function ImageViewer({
               file,
             }} sliders={(
               <>
-                {!editor.selectionOpen && widthSlider}
+                {widthSlider}
                 <EditorSlider label="Zoom" amount={zoomShare} onChange={zoomTo} valueText={`${Math.round(scale * 100)}%`}>
                   <Button variant="plain" nativeClick onClick={reset} aria-label="Reset zoom" title="Fit">
                     <span ref={labelRef}>{Math.round(scale * 100)}%</span>
@@ -441,16 +441,15 @@ function placeMenu(list: HTMLElement, frame: DOMRect, left: number, top: number)
   return { x, y };
 }
 
-function SelectionTools({ open, onToggle, isText, onEdit, onDelete, colours, widthSlider }: {
+function SelectionTools({ open, onToggle, isText, onEdit, onDelete, colours }: {
   open: boolean;
   onToggle: () => void;
   isText: boolean;
   onEdit: () => void;
   onDelete: () => void;
   colours: ReactNode;
-  widthSlider: ReactNode;
 }) {
-  const editLabel = isText ? 'Edit text' : 'Edit stroke';
+  const editLabel = isText ? 'Edit text' : 'Redraw stroke';
   const EditIcon = isText ? TextToolIcon : PenToolIcon;
   const trigger = useRef<HTMLButtonElement>(null);
   const toolbar = useRef<HTMLDivElement>(null);
@@ -567,7 +566,6 @@ function SelectionTools({ open, onToggle, isText, onEdit, onDelete, colours, wid
             <div className="flex min-h-(--layout-menu-row) items-center">{handle}</div>
           </div>
           {colours}
-          {widthSlider}
           <DropdownMenuItem size="sm" className={COMPACT_MENU.item} title="Delete" aria-label="Delete selection"
             icon={<TrashIcon className="size-4" />} variant="destructive" aria-keyshortcuts="Delete Backspace" onSelect={onDelete} />
         </DropdownMenuContent>
@@ -907,11 +905,11 @@ function useAnnotationControls({ editor, setError }: {
     setPanel, imageRef, panel, activeColor,
   } = editor;
   const widthSlider = selection !== null && (selection.fontSize !== undefined ? (
-    <EditorSlider inMenu={selectionOpen} label="Font size" min={12} max={Math.max(192, selection.fontSize)} step={1}
+    <EditorSlider label="Font size" min={12} max={Math.max(192, selection.fontSize)} step={1}
       amount={selection.fontSize} valueText={selection.fontSize + 'px'}
       onChange={(fontSize, continuing) => annotationRef.current?.styleSelection({ fontSize }, continuing)} />
   ) : (
-    <WidthSlider inMenu={selectionOpen} size={selection.size}
+    <WidthSlider size={selection.size}
       onSize={(size, continuing) => annotationRef.current?.styleSelection({ size }, continuing)} />
   ));
   function changeColour(colour: string, preset = false) {
@@ -966,10 +964,9 @@ function ImageFeedback({ status, gallery, step, error }: {
   );
 }
 
-function SelectionOverlay({ editor, colours, widthSlider }: {
+function SelectionOverlay({ editor, colours }: {
   editor: ReturnType<typeof useImageEditor>;
   colours: React.JSX.Element;
-  widthSlider: false | React.JSX.Element;
 }) {
   const { panel, setPanel, selection, redrawing, selectionOpen, togglePanel, deleteSelection, annotationRef } = editor;
   return (
@@ -982,7 +979,7 @@ function SelectionOverlay({ editor, colours, widthSlider }: {
         <SelectionTools open={selectionOpen} onToggle={() => togglePanel('selection')} onDelete={deleteSelection}
           isText={selection.fontSize !== undefined}
           onEdit={() => selection.fontSize === undefined ? setPanel('redraw') : annotationRef.current?.editText()}
-          colours={colours} widthSlider={widthSlider} />
+          colours={colours} />
       )}
     </>
   );

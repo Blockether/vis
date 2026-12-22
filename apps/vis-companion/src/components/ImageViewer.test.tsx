@@ -710,7 +710,7 @@ describe('a mouse while the pen is out', () => {
     selectMark();
     const button = control('Close chart.png');
     act(() => control('Selection actions').click());
-    act(() => control('Edit stroke').click());
+    act(() => control('Redraw stroke').click());
     expect(control('Cancel redraw')).toBe(button);
     expect(document.body).not.toHaveTextContent('Draw to replace stroke');
     act(() => button.click());
@@ -726,11 +726,11 @@ describe('a mouse while the pen is out', () => {
     selectMark();
     act(() => control('Selection actions').click());
     act(() => control('Blue pen').click());
-    expect(control('Move menu').parentElement!.parentElement).toContainElement(control('Edit stroke'));
-    act(() => control('Edit stroke').click());
+    expect(control('Move menu').parentElement!.parentElement).toContainElement(control('Redraw stroke'));
+    act(() => control('Redraw stroke').click());
     act(() => control('Cancel redraw').click());
     act(() => control('Selection actions').click());
-    act(() => control('Edit stroke').click());
+    act(() => control('Redraw stroke').click());
     const { viewport } = surface();
     mouse(viewport, 'pointerdown', 320, 300);
     mouse(viewport, 'pointermove', 380, 300);
@@ -934,7 +934,7 @@ describe('a mouse while the pen is out', () => {
     const tools = trigger.parentElement!.querySelector('[data-slot="dropdown-menu-content"]');
     expect(tools).toBeVisible();
     const rows = tools!.querySelectorAll('[data-slot="dropdown-menu-item"]');
-    expect(rows).toHaveLength(4);
+    expect(rows).toHaveLength(3);
     for (const row of rows) expect(row).toHaveClass('min-h-(--layout-menu-row)', 'px-(--layout-menu-inset)');
     expect(tools).toHaveClass('overflow-clip');
     expect(control('Delete selection')).toHaveClass('text-err-ink');
@@ -945,7 +945,9 @@ describe('a mouse while the pen is out', () => {
     const width = () => document.querySelector<HTMLInputElement>('input[aria-label="Stroke width"]')!;
     const range = width();
     expect(tools).toContainElement(control('Blue pen'));
-    expect(tools).toContainElement(range);
+    expect(tools).not.toContainElement(range);
+    expect(document.querySelector('[data-slot="viewer-footer"]')).toContainElement(range);
+    expect(document.querySelectorAll('input[aria-label="Stroke width"]')).toHaveLength(1);
     expect(range).toBeVisible();
     expect(control('Blue pen')).toBeVisible();
     act(() => control('Blue pen').click());
