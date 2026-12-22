@@ -30,6 +30,19 @@ Batch requests select it with language `pl` or `pl-PL`. Select
 If the transcript is absent or leaves too few tokens for the text,
 the model uses the voice alone. Restart the worker when replacing assets.
 
+## Polish speech
+
+Polish requests expand valid day-first dates with matching dots, slashes or
+hyphens, and ISO dates. Years must be between 1000 and 2999. Dates use the
+genitive, as in “Spotkanie odbędzie się drugiego sierpnia”. Spell out the
+date for other grammatical contexts. Amounts take a trailing zł, PLN, EUR,
+€, USD or % and up to two decimal digits. Long requests fall back to the
+original text if expansion exceeds the tokenizer budget.
+
+The streaming filter reduces upper-band energy during voiced speech.
+It leaves strong fricatives mostly unchanged. Each request starts with a
+fresh envelope and overlap buffer. Rebuild the runner to apply these changes.
+
 ## Checks
 
 Set `VIS_INFERENCE_TEST_VOX=1`, `VIS_INFERENCE_TEST_HOME` to a test home,

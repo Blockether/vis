@@ -1,5 +1,8 @@
 #include "noise.h"
+#include "polish.h"
+#include "voice_band.h"
 #include <future>
+#include <memory>
 #include "vae.h"
 #include "vox_bpe.h"
 #include <sys/mman.h>
@@ -234,7 +237,7 @@ struct Model {
     return tf(std::move(prefix), p + "decoder", 12, 1024, 11, false, &x,
               deltas);
   }
-  void say(vector<int> ids, uint32_t seed, uint32_t request, bool prompt) {
+  void say(vector<int> ids, uint32_t seed, uint32_t request, bool prompt, bool polishVoice) {
     continuation = prompt;
     check(ids.size() > 0 && ids.size() <= 512);
 
@@ -297,6 +300,9 @@ struct Model {
         vae.hist = promptHistory;
       }
     }
+    // A request owns its overlap and gain history. Join the audio task first.
+    std::unique_ptr<VoiceBand> band;
+    if (polishVoice) band = std::make_unique<VoiceBand>();
     future<void> audio;
     int limit = 299;
     for (int step = 0; step < 300; step++) {
@@ -324,17 +330,30 @@ struct Model {
           done = false;
         }
       }
-      audio = async(launch::async, [this, y, done, request, pcm = std::move(pcm)]() mutable {
+      audio = async(launch::async, [this, y, done, request, &band, pcm = std::move(pcm)]() mutable {
         if (pcm.empty())
           pcm = vae.decode(y, done);
         check(!pcm.empty() && pcm.size() <= 8192);
         for (auto v : pcm)
           check(isfinite(v));
-        uint32_t header[] = {request, uint32_t(pcm.size())};
-        cout.write(reinterpret_cast<char *>(header), sizeof(header));
-        cout.write(reinterpret_cast<char *>(pcm.data()), 4 * pcm.size())
-            .flush();
-        check(bool(cout));
+        if (band) {
+          pcm = band->process(pcm, done);
+          for (float &v : pcm) {
+            check(isfinite(v));
+            // No utterance-wide peak normalization in a live stream.
+            if (fabsf(v) > 0.98f)
+              v = copysignf(0.98f + 0.02f * tanhf((fabsf(v) - 0.98f) / 0.02f), v);
+          }
+        }
+        // Flushing the filter can extend the last frame beyond the wire limit.
+        for (size_t offset = 0; offset < pcm.size(); offset += 8192) {
+          uint32_t count = uint32_t(min<size_t>(8192, pcm.size() - offset));
+          uint32_t header[] = {request, count};
+          cout.write(reinterpret_cast<char *>(header), sizeof(header));
+          cout.write(reinterpret_cast<char *>(pcm.data() + offset), count * sizeof(float))
+              .flush();
+          check(bool(cout));
+        }
       });
       if (done) {
         audio.get();
@@ -370,13 +389,21 @@ int main() {
         check(request[2] > 0 && request[2] <= 8192);
         string text(request[2], ' ');
         check(bool(cin.read(text.data(), text.size())));
-        bool usePrompt = request[3] && !transcript.empty();
-        auto ids = tok.encode(usePrompt ? transcript + " " + text : text);
+        bool polishVoice = request[3] != 0;
+        bool usePrompt = polishVoice && !transcript.empty();
+        auto spoken = polishVoice ? speakPolish(text) : text;
+        if (spoken.size() > 8192) spoken = text;
+        auto ids = tok.encode(usePrompt ? transcript + " " + spoken : spoken);
+        if (ids.size() > 512 && spoken != text) {
+          // Keep long requests that fitted before expansion playable.
+          spoken = text;
+          ids = tok.encode(usePrompt ? transcript + " " + spoken : spoken);
+        }
         if (usePrompt && ids.size() > 512) {
-          ids = tok.encode(text);
+          ids = tok.encode(spoken);
           usePrompt = false;
         }
-        model.say(std::move(ids), request[1], request[0], usePrompt);
+        model.say(std::move(ids), request[1], request[0], usePrompt, polishVoice);
       }
     } catch (const exception &e) {
       cerr << e.what() << endl;
