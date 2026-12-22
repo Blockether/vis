@@ -16,7 +16,7 @@ function login() {
     check: vi.fn(async (): Promise<typeof invitation | null> => invitation),
     decide: vi.fn(async (_ticket: string, _session: string[] | null): Promise<string | null> => _session ? 'space-id' : null),
     visit: vi.fn(async (_id: string, _session: string) => true),
-    open: vi.fn(async () => ({ text: 'Shared text', sessions: ['second'] })),
+    open: vi.fn(async () => ({ openId: 'read-id', delivery: 'delivery-id', text: 'Shared text', sessions: ['second'] })),
   };
 }
 
@@ -95,9 +95,104 @@ function typeQuestion(value: string) {
   fireEvent.change(screen.getByRole('textbox', { name: 'Message to agent' }), { target: { value } });
 }
 
+async function reopen() {
+  click('Back to sessions');
+  click('Shared Space Report');
+  await screen.findByText('Open shared note');
+  expect(screen.queryByRole('button', { name: /^(Resume|View reply)/ })).toBeNull();
+  click('Open shared note');
+}
+
+it('keeps independent drafts and replies only for the same delivery and eligible sessions', async () => {
+  const access = { ...login(), ask: vi.fn(async () => 'Answer') };
+  const note = { openId: 'read-id', delivery: 'delivery-id', text: 'Result', sessions: ['first', 'second'] };
+  access.open.mockResolvedValue(note);
+  render(<CouncilNote access={access} />);
+  await check();
+  choose();
+  fireEvent.click(screen.getByRole('checkbox', { name: 'First session' }));
+  click('Join Council');
+  fireEvent.click(await screen.findByRole('button', { name: 'Shared Space Report' }));
+  await screen.findByText('Open shared note');
+  click('Open shared note');
+  await screen.findByText('Result');
+  click('Attach to First session');
+  typeQuestion('First draft');
+  click('Back to note');
+  click('Attach to Second session');
+  typeQuestion('Second draft');
+  access.open.mockResolvedValueOnce({ ...note, openId: 'fresh' });
+  await reopen();
+  await screen.findByText('Resume Second session');
+  click('Resume First session');
+  expect(screen.getByDisplayValue('First draft')).toBeTruthy();
+  click('Remove attachment');
+  click('Attach to First session');
+  expect(screen.queryByDisplayValue('First draft')).toBeNull();
+  typeQuestion('Replacement');
+  click('Back to note');
+  click('Resume Second session');
+  expect(screen.getByDisplayValue('Second draft')).toBeTruthy();
+  expect(access.ask).not.toHaveBeenCalled();
+  click('Send to agent');
+  await screen.findByText('Answer');
+  expect(access.ask).toHaveBeenCalledWith('second', 'Second draft', note.delivery, 'fresh');
+  click('Back to note');
+  access.open.mockResolvedValueOnce({ ...note, sessions: ['second'] });
+  await reopen();
+  await screen.findByText('View reply in Second session');
+  expect(screen.queryByText('Resume First session')).toBeNull();
+  click('View reply in Second session');
+  expect(screen.getByText('Answer')).toBeTruthy();
+  await reopen();
+  await screen.findByText('Attach to First session');
+  expect(access.ask).toHaveBeenCalledTimes(1);
+  access.open.mockResolvedValueOnce({ ...note, delivery: 'other' });
+  await reopen();
+  await screen.findByText('Attach to Second session');
+});
+
+it('drops pending submissions and late answers when reopening from the session list', async () => {
+  let resolve!: (value: string) => void;
+  const ask = vi.fn(() => new Promise<string>(done => { resolve = done; }));
+  const access = { ...login(), ask };
+  render(<CouncilNote access={access} />);
+  await join();
+  click('Open shared note');
+  await screen.findByText('Shared text');
+  click('Attach to Second session');
+  typeQuestion('Submitted');
+  click('Send to agent');
+  access.open.mockResolvedValueOnce({ delivery: 'delivery-id', openId: 'fresh', text: 'Shared text', sessions: ['second'] });
+  await reopen();
+  await screen.findByText('Shared text');
+  await act(async () => resolve('Late answer'));
+  click('Attach to Second session');
+  expect(screen.queryByDisplayValue('Submitted')).toBeNull();
+  expect(screen.queryByText('Late answer')).toBeNull();
+  expect(ask).toHaveBeenCalledTimes(1);
+});
+
+it('forgets drafts after a denied read', async () => {
+  const access = { ...login(), ask: vi.fn(async () => 'Unused') };
+  render(<CouncilNote access={access} />);
+  await join();
+  click('Open shared note');
+  await screen.findByText('Shared text');
+  click('Attach to Second session');
+  typeQuestion('Private draft');
+  access.open.mockRejectedValueOnce(new Error());
+  await reopen();
+  await screen.findByText('Note unavailable');
+  await reopen();
+  await screen.findByText('Attach to Second session');
+  click('Attach to Second session');
+  expect(screen.queryByDisplayValue('Private draft')).toBeNull();
+});
+
 it('links both sessions but sends only to the explicitly chosen destination', async () => {
   const access = { ...login(), ask: vi.fn(async () => 'Answer') };
-  access.open.mockResolvedValue({ text: 'Result', sessions: ['first', 'second'] });
+  access.open.mockResolvedValue({ openId: 'read-id', delivery: 'delivery-id', text: 'Result', sessions: ['first', 'second'] });
   render(<CouncilNote access={access} />);
   await check();
   choose();
@@ -127,7 +222,7 @@ it('links both sessions but sends only to the explicitly chosen destination', as
   click('Send to agent');
   await screen.findByText('Answer');
   expect(access.ask).toHaveBeenCalledTimes(1);
-  expect(access.ask).toHaveBeenCalledWith('first', 'For the first session');
+  expect(access.ask).toHaveBeenCalledWith('first', 'For the first session', 'delivery-id', 'read-id');
 });
 
 it.each([
@@ -137,7 +232,7 @@ it.each([
   { sessions: [], expected: 'Read only' },
 ])('never attaches to an unlinked, stale or absent target %#', async ({ sessions, expected }) => {
   const access = { ...login(), ask: vi.fn(async () => 'Unused') };
-  access.open.mockResolvedValue({ text: 'Read only', sessions });
+  access.open.mockResolvedValue({ openId: 'read-id', delivery: 'delivery-id', text: 'Read only', sessions });
   render(<CouncilNote access={access} />);
   await join();
   click('Open shared note');
@@ -185,7 +280,7 @@ it('sends the opened note only on request and shows the reply as text', async ()
   click('Send to agent');
   await screen.findByText('<b>Agent reply</b>');
   expect(ask).toHaveBeenCalledTimes(1);
-  expect(ask).toHaveBeenCalledWith('second', 'Check this result');
+  expect(ask).toHaveBeenCalledWith('second', 'Check this result', 'delivery-id', 'read-id');
   expect(screen.getByText('Shared text')).toBeTruthy();
 });
 
@@ -232,9 +327,9 @@ it('never offers an unavailable note and keeps agent errors private', async () =
 });
 
 it('resets consent and ignores late replies after login changes', async () => {
-  let resolve!: (note: { text: string; sessions: string[] }) => void;
+  let resolve!: (note: { openId: string; delivery: string; text: string; sessions: string[] }) => void;
   const first = login();
-  first.open.mockImplementation(() => new Promise<{ text: string; sessions: string[] }>(done => { resolve = done; }));
+  first.open.mockImplementation(() => new Promise<{ openId: string; delivery: string; text: string; sessions: string[] }>(done => { resolve = done; }));
   const view = render(<CouncilNote access={first} />);
   await join();
   click('Open shared note');
@@ -242,7 +337,7 @@ it('resets consent and ignores late replies after login changes', async () => {
   expect(first.open).toHaveBeenCalledTimes(1);
   const next = login();
   view.rerender(<CouncilNote access={next} />);
-  await act(async () => resolve({ text: 'Old note', sessions: ['second'] }));
+  await act(async () => resolve({ openId: 'read-id', delivery: 'delivery-id', text: 'Old note', sessions: ['second'] }));
   expect(screen.queryByText('Old note')).toBeNull();
   expect(screen.queryByText('Open shared note')).toBeNull();
   await join();
@@ -354,7 +449,7 @@ it('distinguishes sessions with the same title', async () => {
   typeQuestion('Why?');
   click('Send to agent');
   await screen.findByText('Answer');
-  expect(access.ask).toHaveBeenCalledWith('second', 'Why?');
+  expect(access.ask).toHaveBeenCalledWith('second', 'Why?', 'delivery-id', 'read-id');
 });
 
 it.each([

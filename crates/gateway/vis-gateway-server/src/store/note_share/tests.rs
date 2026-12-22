@@ -278,7 +278,7 @@ impl Pair {
         &mut self,
         requests: &mut Requests<'_>,
         client: Client<'_, impl Approved>,
-        show: impl FnOnce(Vec<u8>, Vec<String>),
+        show: impl FnOnce(Vec<u8>, Vec<String>, &str, &str),
     ) -> Result<()> {
         let (route, delivery) = self.route();
         delivery
@@ -291,7 +291,7 @@ impl Pair {
         &mut self,
         requests: &mut Requests<'_>,
         client: Client<'_, impl Approved>,
-        input: (&str, &str),
+        input: (&str, &str, &str, &str),
         model: (
             &crate::client_proof::session::models::Access,
             &vis_gateway_core::store::ModelPin,

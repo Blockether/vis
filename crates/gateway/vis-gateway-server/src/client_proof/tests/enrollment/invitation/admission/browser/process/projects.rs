@@ -206,13 +206,13 @@ pub(super) fn exercise(
             let request = post.recv_timeout(WAIT).unwrap();
             assert_eq!(request.proof, br#"{"open":true}"#);
             let next = tickets[22].clone();
-            let reply_key = tickets[23].clone();
+
             let clock = rt.clone();
             let calls = std::sync::Arc::<std::sync::atomic::AtomicUsize>::default();
             let counter = calls.clone();
             let config = home.clone();
             let other = unselected.take().unwrap();
-            let alternate = other.clone();
+            let unlinked = other.clone();
             (browser, owner, alice, pair) = rt
                 .block_on(store.call(move |mut requests| {
                     let p = Parties {
@@ -253,7 +253,7 @@ pub(super) fn exercise(
                         .is_err()
                     );
                     let provider = provider::Provider::new(&config, owner.target, counter);
-                    pair.open_note(&mut requests, client(&alice), |bytes,sessions| {
+                    pair.open_note(&mut requests, client(&alice), |bytes,sessions,delivery,open| {
                         assert_eq!(sessions.len(),2);
                         assert!(!sessions.contains(&other));
                         assert_eq!(bytes, b"Result 42");
@@ -261,7 +261,7 @@ pub(super) fn exercise(
                             .accepted
                             .send(
                                 serde_json::to_vec(
-                                    &json!({"text":String::from_utf8(bytes).unwrap(),"sessions":sessions,"next":next}),
+                                    &json!({"text":String::from_utf8(bytes).unwrap(),"sessions":sessions,"delivery":delivery,"openId":open,"next":next}),
                                 )
                                 .unwrap(),
                             )
@@ -271,155 +271,254 @@ pub(super) fn exercise(
                     Ok((browser, owner, alice, pair))
                 }))
                 .unwrap();
-            let ask = post.recv_timeout(WAIT).unwrap();
-            #[derive(serde::Deserialize)]
-            #[serde(deny_unknown_fields)]
-            struct Ask {
-                session: String,
-                question: String,
-            }
-            #[derive(serde::Deserialize)]
-            #[serde(deny_unknown_fields)]
-            struct Message {
-                ask: Ask,
-            }
-            let Message {
-                ask: Ask { session, question },
-            } = serde_json::from_slice(&ask.proof).unwrap();
-            let config = home.clone();
-            (browser, owner, alice, pair) = rt
-                .block_on(store.call(move |mut requests| {
-                    let p = Parties {
-                        gateway: &browser.gateway,
-                        human: &browser.human,
-                        client: &browser.client,
-                    };
-                    let parties = owner.parties(&browser.gateway);
-                    let client = |credential| Client {
-                        authority: &browser.authority,
-                        credential,
-                        target: owner.target,
-                        parties: &parties,
-                    };
-                    let provider = provider::Provider::new(&config, owner.target, calls);
-                    let model = (&provider.access, &provider.pin);
-                    let input = (session.as_str(), question.as_str());
-                    let denied = |_| panic!("unexpected agent reply");
-                    assert!(
-                        clock
-                            .block_on(pair.ask(
-                                &mut requests,
-                                client(&browser.current),
-                                input,
-                                model,
-                                denied
-                            ))
-                            .is_err()
-                    );
-                    assert!(
-                        clock
-                            .block_on(pair.ask(
-                                &mut requests,
-                                client(&alice),
-                                (&alternate, &question),
-                                model,
-                                denied
-                            ))
-                            .is_err()
-                    );
-                    assert!(
-                        clock
-                            .block_on(pair.ask(
-                                &mut requests,
-                                client(&alice),
-                                (&session, " "),
-                                model,
-                                denied
-                            ))
-                            .is_err()
-                    );
-                    assert_eq!(provider.calls(), 0);
-                    clock.block_on(pair.ask(
-                        &mut requests,
-                        client(&alice),
-                        input,
-                        model,
-                        |text| {
-                            ask.accepted
-                                .send(
-                                    serde_json::to_vec(&json!({"text":text,"next":reply_key}))
-                                        .unwrap(),
-                                )
-                                .unwrap();
+            let mut first = None;
+            for index in 0..2 {
+                let alternate = unlinked.clone();
+                let reply_key = tickets[23 + index].clone();
+                let clock = clock.clone();
+                let calls = calls.clone();
+                let ask = post.recv_timeout(WAIT).unwrap();
+                #[derive(serde::Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct Ask {
+                    session: String,
+                    question: String,
+                    delivery: String,
+                    open: String,
+                }
+                #[derive(serde::Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct Message {
+                    ask: Ask,
+                }
+                let Message {
+                    ask:
+                        Ask {
+                            session,
+                            question,
+                            delivery,
+                            open,
                         },
-                    ))?;
-                    assert!(
-                        clock
-                            .block_on(pair.ask(&mut requests, client(&alice), input, model, denied))
-                            .is_err()
-                    );
-                    assert_eq!(provider.calls(), 1);
-                    pair.open_note(&mut requests, client(&alice), |_, _| {})?;
-                    let space = pair.joined_space().to_owned();
-                    let primary = pair.primary_session().to_owned();
-                    pair.relink_destination(&session);
-                    assert!(
-                        pair.invitation(&client(&alice), Invite::Visit(&space, &session))
-                            .is_err()
-                    );
-                    assert!(matches!(
-                        pair.invitation(&client(&alice), Invite::Visit(&space, &primary)),
-                        Ok(Decision::Joined)
-                    ));
-                    assert!(
-                        clock
-                            .block_on(pair.ask(&mut requests, client(&alice), input, model, denied))
-                            .is_err()
-                    );
-                    assert_eq!(provider.calls(), 1);
-                    pair.open_note(&mut requests, client(&alice), |_, destinations| {
-                        assert_eq!(destinations.len(), 1);
-                        assert!(!destinations.contains(&session));
-                    })?;
-                    let input = (primary.as_str(), question.as_str());
-                    pair.remove_reader();
-                    assert!(
-                        clock
-                            .block_on(pair.ask(&mut requests, client(&alice), input, model, denied))
-                            .is_err()
-                    );
-                    assert_eq!(provider.calls(), 1);
-                    assert!(
-                        pair.read(&mut requests, client(&alice), |_| panic!("removed reader"))
-                            .is_err()
-                    );
-                    pair.rejoin_reader();
-                    assert!(
-                        pair.read(&mut requests, client(&alice), |_| panic!("rejoined reader"))
-                            .is_err()
-                    );
-                    assert!(
-                        pair.invitation(
-                            &Client {
-                                authority: &browser.authority,
-                                credential: &browser.current,
-                                target: browser.target,
-                                parties: &p
+                } = serde_json::from_slice(&ask.proof).unwrap();
+                if index == 0 {
+                    assert_ne!(session, pair.primary_session());
+                    first = Some((session.clone(), delivery.clone()));
+                } else {
+                    assert_eq!(session, pair.primary_session());
+                    assert_eq!(delivery, first.as_ref().unwrap().1);
+                }
+                let secondary = first.as_ref().unwrap().0.clone();
+                let config = home.clone();
+                (browser, owner, alice, pair) = rt
+                    .block_on(store.call(move |mut requests| {
+                        let p = Parties {
+                            gateway: &browser.gateway,
+                            human: &browser.human,
+                            client: &browser.client,
+                        };
+                        let parties = owner.parties(&browser.gateway);
+                        let client = |credential| Client {
+                            authority: &browser.authority,
+                            credential,
+                            target: owner.target,
+                            parties: &parties,
+                        };
+                        let provider = provider::Provider::new(&config, owner.target, calls);
+                        let model = (&provider.access, &provider.pin);
+                        let input = (
+                            session.as_str(),
+                            question.as_str(),
+                            delivery.as_str(),
+                            open.as_str(),
+                        );
+                        let denied = |_| panic!("unexpected agent reply");
+                        assert!(
+                            clock
+                                .block_on(pair.ask(
+                                    &mut requests,
+                                    client(&browser.current),
+                                    input,
+                                    model,
+                                    denied
+                                ))
+                                .is_err()
+                        );
+                        assert!(
+                            clock
+                                .block_on(pair.ask(
+                                    &mut requests,
+                                    client(&alice),
+                                    (&alternate, &question, &delivery, &open),
+                                    model,
+                                    denied
+                                ))
+                                .is_err()
+                        );
+                        assert!(
+                            clock
+                                .block_on(pair.ask(
+                                    &mut requests,
+                                    client(&alice),
+                                    (&session, " ", &delivery, &open),
+                                    model,
+                                    denied
+                                ))
+                                .is_err()
+                        );
+                        assert!(
+                            clock
+                                .block_on(pair.ask(
+                                    &mut requests,
+                                    client(&alice),
+                                    (&session, &question, "old-delivery", &open),
+                                    model,
+                                    denied
+                                ))
+                                .is_err()
+                        );
+                        assert_eq!(provider.calls(), index);
+                        clock.block_on(pair.ask(
+                            &mut requests,
+                            client(&alice),
+                            input,
+                            model,
+                            |text| {
+                                ask.accepted
+                                    .send(
+                                        serde_json::to_vec(&json!({"text":text,"next":reply_key}))
+                                            .unwrap(),
+                                    )
+                                    .unwrap();
                             },
-                            Invite::Status
-                        )
-                        .is_err()
-                    );
-                    Ok((browser, owner, alice, pair))
-                }))
-                .unwrap();
+                        ))?;
+                        assert!(
+                            clock
+                                .block_on(pair.ask(
+                                    &mut requests,
+                                    client(&alice),
+                                    input,
+                                    model,
+                                    denied
+                                ))
+                                .is_err()
+                        );
+                        assert_eq!(provider.calls(), index + 1);
+                        if index == 0 {
+                            return Ok((browser, owner, alice, pair));
+                        }
+                        let session = secondary;
+                        let input = (
+                            session.as_str(),
+                            question.as_str(),
+                            delivery.as_str(),
+                            open.as_str(),
+                        );
+                        let mut fresh = String::new();
+                        pair.open_note(&mut requests, client(&alice), |_, _, id, token| {
+                            assert_eq!(id, delivery);
+                            fresh = token.to_owned();
+                        })?;
+                        assert_ne!(open, fresh);
+                        assert!(
+                            clock
+                                .block_on(pair.ask(
+                                    &mut requests,
+                                    client(&alice),
+                                    input,
+                                    model,
+                                    denied
+                                ))
+                                .is_err()
+                        );
+                        let input = (
+                            session.as_str(),
+                            question.as_str(),
+                            delivery.as_str(),
+                            fresh.as_str(),
+                        );
+                        let space = pair.joined_space().to_owned();
+                        let primary = pair.primary_session().to_owned();
+                        pair.relink_destination(&session);
+                        assert!(
+                            pair.invitation(&client(&alice), Invite::Visit(&space, &session))
+                                .is_err()
+                        );
+                        assert!(matches!(
+                            pair.invitation(&client(&alice), Invite::Visit(&space, &primary)),
+                            Ok(Decision::Joined)
+                        ));
+                        assert!(
+                            clock
+                                .block_on(pair.ask(
+                                    &mut requests,
+                                    client(&alice),
+                                    input,
+                                    model,
+                                    denied
+                                ))
+                                .is_err()
+                        );
+                        assert_eq!(provider.calls(), 2);
+                        pair.open_note(
+                            &mut requests,
+                            client(&alice),
+                            |_, destinations, _, token| {
+                                fresh = token.to_owned();
+                                assert_eq!(destinations.len(), 1);
+                                assert!(!destinations.contains(&session));
+                            },
+                        )?;
+                        let input = (
+                            primary.as_str(),
+                            question.as_str(),
+                            delivery.as_str(),
+                            fresh.as_str(),
+                        );
+                        pair.remove_reader();
+                        assert!(
+                            clock
+                                .block_on(pair.ask(
+                                    &mut requests,
+                                    client(&alice),
+                                    input,
+                                    model,
+                                    denied
+                                ))
+                                .is_err()
+                        );
+                        assert_eq!(provider.calls(), 2);
+                        assert!(
+                            pair.read(&mut requests, client(&alice), |_| panic!("removed reader"))
+                                .is_err()
+                        );
+                        pair.rejoin_reader();
+                        assert!(
+                            pair.read(&mut requests, client(&alice), |_| panic!("rejoined reader"))
+                                .is_err()
+                        );
+                        assert!(
+                            pair.invitation(
+                                &Client {
+                                    authority: &browser.authority,
+                                    credential: &browser.current,
+                                    target: browser.target,
+                                    parties: &p
+                                },
+                                Invite::Status
+                            )
+                            .is_err()
+                        );
+                        Ok((browser, owner, alice, pair))
+                    }))
+                    .unwrap();
+            }
             visit(
                 post.recv_timeout(WAIT).unwrap(),
                 &mut pair,
                 &browser,
                 &owner,
                 &alice,
-                24,
+                25,
                 false,
             );
         }
@@ -432,7 +531,7 @@ pub(super) fn exercise(
                     ("discover", 5),
                 ],
                 7 => &[("withdraw", 0)],
-                _ => &[("discover", 27)],
+                _ => &[("discover", 28)],
             };
             for &(command, index) in actions {
                 let request = post.recv_timeout(WAIT).unwrap();
@@ -545,9 +644,9 @@ pub(super) fn exercise(
             0 => Some(tickets[1].clone()),
             1..=2 => Some(tickets[step + 5].clone()),
             3..=5 => Some(tickets[step + 13].clone()),
-            6 => Some(tickets[25].clone()),
-            7 => Some(tickets[26].clone()),
-            8 => Some(tickets[28].clone()),
+            6 => Some(tickets[26].clone()),
+            7 => Some(tickets[27].clone()),
+            8 => Some(tickets[29].clone()),
             _ => None,
         };
         let personal = own.clone();

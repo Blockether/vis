@@ -34,18 +34,33 @@ fn request(session: &str, pin: &ModelPin, question: &str, bytes: Vec<u8>) -> Res
     })
 }
 
+pub(super) struct Opened {
+    login: crate::client_proof::credentials::Login,
+    id: String,
+    available: std::collections::BTreeSet<String>,
+}
+
 impl Delivery {
     pub(in crate::store) fn open<'a>(
         &mut self,
         requests: &mut Requests<'_>,
         client: Client<'_, impl Approved>,
         council: Council<'_, impl Fn(&str) -> Option<Assigned<'a>>>,
-        deliver: impl FnOnce(Vec<u8>, Vec<String>),
+        deliver: impl FnOnce(Vec<u8>, Vec<String>, &str, &str),
     ) -> Result<()> {
         self.opened = None;
         let login = client.credential.login();
-        self.read_for(requests, client, None, council, deliver)?;
-        self.opened = Some(login);
+        let id = nonce()?;
+        let mut available = std::collections::BTreeSet::new();
+        self.read_for(requests, client, None, council, |bytes, ids| {
+            available.extend(ids.iter().cloned());
+            deliver(bytes, ids, &self.delivery_id, &id);
+        })?;
+        self.opened = Some(Opened {
+            login,
+            id,
+            available,
+        });
         Ok(())
     }
 
@@ -56,23 +71,23 @@ impl Delivery {
         &mut self,
         requests: &mut Requests<'_>,
         client: Client<'_, impl Approved>,
-        (selected, question): (&str, &str),
+        (selected, question, delivery, open): (&str, &str, &str, &str),
         council: Council<'_, impl Fn(&str) -> Option<Assigned<'a>>>,
         (models, pin): (&Models, &ModelPin),
         deliver: impl FnOnce(String),
     ) -> Result<()> {
-        if !self.route.destinations.iter().any(|(id, _)| id == selected)
+        if delivery != self.delivery_id
             || question.trim().is_empty()
             || question.len() > 8000
             || question.encode_utf16().count() > 2000
-            || !self
-                .opened
-                .as_ref()
-                .is_some_and(|login| login.matches(client.credential))
+            || !self.opened.as_mut().is_some_and(|opened| {
+                opened.id == open
+                    && opened.login.matches(client.credential)
+                    && opened.available.remove(selected)
+            })
         {
             return Err(Error::Closed);
         }
-        self.opened = None;
         let Client {
             authority,
             credential,

@@ -9,8 +9,8 @@ type Access = {
   check: () => Promise<Invitation | null>;
   decide: (ticket: string, sessions: string[] | null) => Promise<string | null>;
   visit: (space: string, session: string) => Promise<boolean>;
-  open: () => Promise<{ text: string; sessions: string[] }>;
-  ask?: (session: string, question: string) => Promise<string>;
+  open: () => Promise<{ text: string; sessions: string[]; delivery: string; openId: string }>;
+  ask?: (session: string, question: string, delivery: string, openId: string) => Promise<string>;
 };
 
 function choices({ sessions }: Invitation) {
@@ -118,6 +118,7 @@ function Reader({ access }: { access: Access }) {
 
 function SpaceView({ sessions, space, access }: { sessions: Session[]; space: SpaceEntry; access: Access }) {
   const [view, show] = useState<'list' | 'thread' | 'closed'>('list');
+  const [saved, save] = useState<Saved>();
   const [busy, setBusy] = useState(false);
   const started = useRef(false);
 
@@ -131,6 +132,7 @@ function SpaceView({ sessions, space, access }: { sessions: Session[]; space: Sp
     } catch {
       allowed = false;
     }
+    if (allowed !== true) save(undefined);
     show(allowed === true ? 'thread' : 'closed');
     started.current = false;
     setBusy(false);
@@ -147,57 +149,97 @@ function SpaceView({ sessions, space, access }: { sessions: Session[]; space: Sp
         </div>
       ))}
     </div>
-    {view === 'thread' && <>
-      <Button variant="link" onClick={() => show('list')}>Back to sessions</Button>
-      <bdi>{space.name}</bdi>
-      <SharedNote sessions={sessions} access={access} />
-    </>}
-  </>;
-}
-
-function preview(sessions: Session[], { text, sessions: eligible }: Awaited<ReturnType<Access['open']>>) {
-  if (typeof text !== 'string' || !Array.isArray(eligible)) return null;
-  const ids = new Set(eligible);
-  const targets = sessions.filter(session => ids.has(session.value));
-  if (targets.length !== eligible.length || ids.size !== eligible.length) return null;
-  return { text, targets };
-}
-
-function SharedNote({ sessions, access }: { sessions: Session[]; access: Access }) {
-  const [note, setNote] = useState<{ text: string; targets: Session[] } | null>();
-  const [destination, select] = useState<Session>();
-  const [busy, setBusy] = useState(false);
-  const started = useRef(false);
-  async function open() {
-    if (started.current) return;
-    started.current = true;
-    setBusy(true);
-    try {
-      setNote(preview(sessions, await access.open()));
-    } catch {
-      setNote(null);
-    }
-    setBusy(false);
-  }
-  if (note === null) return <output>Note unavailable</output>;
-  if (note === undefined) return <Button disabled={busy} onClick={() => void open()}>Open shared note</Button>;
-  return <>
-    <output className="whitespace-pre-wrap break-all">{note.text}</output>
-    {access.ask && !destination && note.targets.map(session => (
-      <Button key={session.value} onClick={() => select(session)}>Attach to {session.label}</Button>
-    ))}
-    {access.ask && destination && (
-      <Attachment session={destination} ask={access.ask} remove={() => select(undefined)} />
+    {view === 'thread' && (
+      <SharedNote sessions={sessions} space={space} access={access} saved={saved} clear={() => save(undefined)} back={entries => {
+        save(entries);
+        show('list');
+      }} />
     )}
   </>;
 }
 
-function Attachment({ session, ask, remove }: {
-  session: Session; ask: NonNullable<Access['ask']>; remove: () => void;
+type Entry = { draft: string } | { reply: string };
+type Saved = { delivery: string; entries: Map<string, Entry> };
+type Note = { text: string; targets: Session[]; delivery: string; openId: string };
+
+function preview(sessions: Session[], { text, sessions: eligible, delivery, openId }: Awaited<ReturnType<Access['open']>>): Note | null {
+  if (typeof text !== 'string' || !Array.isArray(eligible) || typeof delivery !== 'string' || !delivery.trim() ||
+      typeof openId !== 'string' || !openId.trim()) return null;
+  const ids = new Set(eligible);
+  const targets = sessions.filter(session => ids.has(session.value));
+  if (targets.length !== eligible.length || ids.size !== eligible.length) return null;
+  return { text, targets, delivery, openId };
+}
+
+function SharedNote({ sessions, space, access, saved, clear, back }: {
+  sessions: Session[]; space: SpaceEntry; access: Access; saved?: Saved; clear: () => void; back: (saved?: Saved) => void;
 }) {
-  const [draft, setDraft] = useState('');
+  const [note, setNote] = useState<Note | null>();
+  const [destination, select] = useState<Session>();
+  const [entries, setEntries] = useState(new Map<string, Entry>());
+  const [busy, setBusy] = useState(false);
+  const started = useRef(false);
+
+  async function open() {
+    if (started.current) return;
+    started.current = true;
+    setBusy(true);
+    clear();
+    let result: Note | null;
+    try {
+      result = preview(sessions, await access.open());
+    } catch {
+      result = null;
+    }
+    if (result && saved?.delivery === result.delivery) {
+      const targets = new Set(result.targets.map(target => target.value));
+      setEntries(new Map([...saved.entries].filter(([id]) => targets.has(id))));
+    }
+    setNote(result);
+    setBusy(false);
+  }
+
+  function update(id: string, entry?: Entry) {
+    setEntries(previous => {
+      const next = new Map(previous);
+      if (entry) next.set(id, entry);
+      else next.delete(id);
+      return next;
+    });
+  }
+
+  function leave() {
+    if (note) back({ delivery: note.delivery, entries });
+    else back(note === undefined && !busy ? saved : undefined);
+  }
+
+  return <>
+    <Button variant="link" onClick={leave}>Back to sessions</Button>
+    <bdi>{space.name}</bdi>
+    {note === null && <output>Note unavailable</output>}
+    {note === undefined && <Button disabled={busy} onClick={() => void open()}>Open shared note</Button>}
+    {note && <output className="whitespace-pre-wrap break-all">{note.text}</output>}
+    {note && access.ask && !destination && note.targets.map(session => {
+      const entry = entries.get(session.value);
+      const action = !entry ? 'Attach to' : 'reply' in entry ? 'View reply in' : 'Resume';
+      return <Button key={session.value} onClick={() => {
+        if (!entry) update(session.value, { draft: '' });
+        select(session);
+      }}>{action} {session.label}</Button>;
+    })}
+    {note && access.ask && destination && (
+      <Attachment session={destination} note={note} ask={access.ask} entry={entries.get(destination.value)}
+        update={entry => update(destination.value, entry)} back={() => select(undefined)} />
+    )}
+  </>;
+}
+
+function Attachment({ session, note, ask, entry, update, back }: {
+  session: Session; note: Note; ask: NonNullable<Access['ask']>; entry: Entry | undefined;
+  update: (entry?: Entry) => void; back: () => void;
+}) {
+  const draft = entry && 'draft' in entry ? entry.draft : '';
   const canSend = draft.length <= maxQuestion && !!draft.trim();
-  const [reply, setReply] = useState<string>();
   const [busy, setBusy] = useState(false);
   const started = useRef(false);
 
@@ -205,22 +247,27 @@ function Attachment({ session, ask, remove }: {
     if (!canSend || started.current) return;
     started.current = true;
     setBusy(true);
+    update();
     let answer = '';
     try {
-      answer = await ask(session.value, draft);
+      answer = await ask(session.value, draft, note.delivery, note.openId);
     } catch {
       answer = '';
     }
-    setReply(answer.trim() ? answer : 'Agent unavailable');
+    if (answer.trim()) update({ reply: answer });
     setBusy(false);
   }
 
-  if (reply !== undefined) return <output aria-label="Agent reply" className="whitespace-pre-wrap break-all">{reply}</output>;
   return <>
-    <p>Sending shares this note and your message with the model in <bdi>{session.label}</bdi>.</p>
-    <Button disabled={busy} onClick={remove}>Remove attachment</Button>
-    <Textarea aria-label="Message to agent" disabled={busy} maxLength={maxQuestion}
-      value={draft} onChange={event => setDraft(event.target.value)} />
-    <Button disabled={busy || !canSend} onClick={() => void send()}>Send to agent</Button>
+    <Button variant="link" disabled={busy} onClick={back}>Back to note</Button>
+    {!entry && !busy && <output>Agent unavailable</output>}
+    {entry && 'reply' in entry && <output aria-label="Agent reply" className="whitespace-pre-wrap break-all">{entry.reply}</output>}
+    {(busy || (entry && 'draft' in entry)) && <>
+      <p>Sending shares this note and your message with the model in <bdi>{session.label}</bdi>.</p>
+      <Button disabled={busy} onClick={() => { update(); back(); }}>Remove attachment</Button>
+      <Textarea aria-label="Message to agent" disabled={busy} maxLength={maxQuestion}
+        value={draft} onChange={event => update({ draft: event.target.value })} />
+      <Button disabled={busy || !canSend} onClick={() => void send()}>Send to agent</Button>
+    </>}
   </>;
 }

@@ -50,7 +50,8 @@ pub(crate) struct Pending {
 }
 
 pub(crate) struct Delivery {
-    opened: Option<crate::client_proof::credentials::Login>,
+    delivery_id: String,
+    opened: Option<agent::Opened>,
     policy: Policy,
     route: Conversation,
     entry: i64,
@@ -254,6 +255,7 @@ impl Pending {
             to.membership,
             Action::Fetch,
         );
+        let delivery_id = nonce()?;
         let entry = NewCouncilEntry {
             group_id: Some(scope.into()),
             author_session_id: route.author.clone(),
@@ -294,6 +296,7 @@ impl Pending {
             },
         )?;
         Ok(Delivery {
+            delivery_id,
             opened: None,
             policy,
             route,

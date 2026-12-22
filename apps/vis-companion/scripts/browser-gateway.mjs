@@ -79,7 +79,7 @@ window.login = async function({ id, epoch, doc, key, owner }) {
   const root = createRoot(document.querySelector('main'));
   function access(data) {
     let token = data.next;
-    const exchange = async body => {
+    const requestOnce = async body => {
       const current = token;
       if (!current) throw new Error('Closed');
       token = null;
@@ -94,7 +94,7 @@ window.login = async function({ id, epoch, doc, key, owner }) {
       if (body.open || body.ask) {
         token = reply.next;
         delete reply.next;
-        if (body.open && Object.keys(reply).sort().join() === 'sessions,text') return reply;
+        if (body.open && Object.keys(reply).sort().join() === 'delivery,openId,sessions,text') return reply;
         if (Object.keys(reply).join() !== 'text' || typeof reply.text !== 'string') throw new Error('Invalid attachment');
         return reply.text;
       }
@@ -102,6 +102,14 @@ window.login = async function({ id, epoch, doc, key, owner }) {
       token = next;
       if (!value) throw new Error('Unavailable');
       return value;
+    };
+    // The test transport rotates its single ticket with each response.
+    // Wait for that response before a quick return to the session list.
+    let ready = Promise.resolve();
+    const exchange = body => {
+      const result = ready.then(() => requestOnce(body));
+      ready = result.then(() => undefined, () => undefined);
+      return result;
     };
     if (owner && data.member) return { removal: { person: data.member, remove: () => exchange({ remove: true }) } };
     if (owner) return {
@@ -116,7 +124,7 @@ window.login = async function({ id, epoch, doc, key, owner }) {
       decide: (ticket, session) => exchange({ ticket, session }),
       visit: (visit, session) => exchange({ visit, session }),
       open: () => exchange({ open: true }),
-      ask: (session, question) => exchange({ ask: { session, question } }),
+      ask: (session, question, delivery, open) => exchange({ ask: { session, question, delivery, open } }),
     };
     const request = (project, action) => exchange({ project, action });
     return {
@@ -445,15 +453,25 @@ async function run(engine) {
               const ask = council.getByRole('button', { name: 'Send to agent', exact: true });
               await attach.click();
               assert.equal(await ask.isEnabled(), false);
-              await council.getByRole('button', { name: 'Remove attachment' }).click();
+              const editor = council.getByRole('textbox', { name: 'Message to agent' });
+              await editor.fill('Summarize the result.');
+              const back = council.getByRole('button', { name: 'Back to note' });
+              await back.click();
               assert.equal(await council.getByRole('button',{ name: 'Attach to Private plans' }).count(),0);
               await council.getByRole('button',{ name: 'Attach to Weekly plan' }).click();
-              await council.getByRole('textbox', { name: 'Message to agent' }).fill('What is the result?');
+              assert.equal(await editor.inputValue(), '');
+              await editor.fill('What is the result?');
               assert.equal(await council.getByLabel('Agent reply').count(), 0);
               await ask.click();
               await council.getByText('The result is 42.', { exact: true }).waitFor();
               assert.equal(await ask.count(), 0);
-              assert.equal(await page.getByText('The result is 42.', { exact: true }).count(), 0);
+              await back.click();
+              await council.getByRole('button', { name: 'Resume Report review' }).click();
+              assert.equal(await editor.inputValue(), 'Summarize the result.');
+              assert.equal(await council.getByLabel('Agent reply').count(), 0);
+              await ask.click();
+              await council.getByText('Summary: 42.', { exact: true }).waitFor();
+              assert.equal(await page.getByText(/The result is 42|Summary: 42|Summarize the result/).count(), 0);
               await council.getByRole('button', { name: 'Back to sessions' }).click();
               await recent.click();
               await council.getByText('Space unavailable').waitFor();
@@ -487,7 +505,7 @@ async function run(engine) {
         }
         await loginOwner();
         assert.ok(!ownerSession.includes(session));
-        assert.equal(ownerCalls, 17);
+        assert.equal(ownerCalls, 18);
         assert.equal(calls, 27);
       }
       // Keep the first attempt fresh. Model an existing private label on retry.
