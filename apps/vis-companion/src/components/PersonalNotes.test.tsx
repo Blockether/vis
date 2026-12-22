@@ -312,3 +312,21 @@ it('requires fresh consent after a failed send and works without revoke authorit
   expect(council.send).toHaveBeenLastCalledWith('original', true);
   expect(screen.queryByText('Revoke report check')).toBeNull();
 });
+
+it('never sends on the trailing mouse click that opens a review', async () => {
+  const { council } = reports();
+  render(<PersonalNotes access={{ ...access(), council }} />);
+  await save('draft');
+  click('Invite Alice to Council');
+  await screen.findByText('Check invitation');
+  click('Check invitation');
+  const review = await screen.findByRole('button', { name: 'Review for Alice' });
+  const mouse = { pointerType: 'mouse', button: 0, clientX: 0, clientY: 0 };
+  fireEvent.pointerDown(review, mouse);
+  fireEvent.pointerUp(review, mouse);
+  await act(async () => {});
+  fireEvent.click(review, { detail: 1 });
+  await screen.findByText('Saved bytes');
+  expect(council.review).toHaveBeenCalledTimes(1);
+  expect(council.send).not.toHaveBeenCalled();
+});

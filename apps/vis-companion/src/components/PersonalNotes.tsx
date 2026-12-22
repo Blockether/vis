@@ -235,10 +235,10 @@ function Editor({ access }: { access: NoteAccess }) {
             <>
               <pre className="whitespace-pre-wrap break-all">{review.text}</pre>
               <Permission review={review} recipient={council.recipient} busy={busy} allow={allow} choose={choose} />
-              <Button disabled={busy} onClick={() => void publish(true)}>Cancel</Button>
+              <Button nativeClick disabled={busy} onClick={() => void publish(true)}>Cancel</Button>
             </>
           )}
-          <Button disabled={busy} onClick={() => void publish()}>
+          <Button nativeClick disabled={busy} onClick={() => void publish()}>
             {councilAction(council.recipient, invitation, review)}
           </Button>
         </>
