@@ -4630,12 +4630,11 @@ export function TurnPhaseLine({
   return (
     <>
       <div
-        className={`${docked ? '' : 'mt-(--layout-xl)'} select-none truncate whitespace-nowrap face-app type-trace-detail text-vis-message`}
+        className={`${docked ? '' : 'mt-(--layout-xl)'} flex select-none items-center gap-(--layout-gap) face-app type-turn-meta emphasis-strong text-vis-message`}
         aria-hidden="true"
       >
         {ticking ? <Spinner /> : null}
-        <span>
-          {ticking ? <>&nbsp;&nbsp;</> : null}
+        <span className="min-w-0 truncate">
           {phase}
           {terminal ? null : '...'}
           {ticking && elapsed ? <>&nbsp;&nbsp;{elapsed}</> : null}

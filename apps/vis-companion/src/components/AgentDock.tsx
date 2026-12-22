@@ -20,12 +20,12 @@ export function TeamPhase({ phase, startedAt, wait, busy }: {
   const now = useClock(startedAt !== undefined || !!wait || !!busy);
   const detail = wait ? providerWaitDetail(wait, now) : busy ? blockBusyDetail(busy, now) : null;
   return (
-    <div data-live-phase className="min-w-0 select-none border border-b-0 border-edge-strong px-(--layout-md) face-app type-team text-code-duration">
+    <div data-live-phase className="min-w-0 select-none border border-b-0 border-edge-strong px-(--layout-md) face-app type-turn-meta emphasis-strong text-code-duration">
       <div className="flex h-(--layout-header) items-center gap-(--layout-gap)" aria-hidden="true">
         <LoadingIcon className="size-3.5 shrink-0 text-white" />
         <span className="truncate">{phase}...</span>
         {startedAt !== undefined && (
-          <TimeLabel clock className="ml-auto shrink-0">{formatAgentTime(Math.max(0, now - startedAt))}</TimeLabel>
+          <TimeLabel clock transcript className="ml-auto shrink-0">{formatAgentTime(Math.max(0, now - startedAt))}</TimeLabel>
         )}
       </div>
       {detail && <div aria-hidden="true" className="truncate pb-(--layout-xs) pl-(--layout-counter) type-trace-detail text-footer-muted">{detail}</div>}

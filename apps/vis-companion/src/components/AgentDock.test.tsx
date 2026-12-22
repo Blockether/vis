@@ -5,6 +5,7 @@ import type { Subagent } from '../lib/types';
 import { agentHop, arrowsTaken } from './agent-navigation';
 import { TeamArrows, TeamView } from './team-view';
 import { AgentDock, TeamPhase } from './AgentDock';
+import { TurnPhaseLine } from './ChatContent';
 
 const base: Subagent = { session_id: 'a1', parent_id: 'lead', leader_id: 'lead', team_id: 'turn-1',
   task: 'Read the logs', role: 'research', status: 'running', iteration_budget: 30, iterations_used: 12 };
@@ -128,6 +129,21 @@ describe('AgentDock', () => {
     fireEvent.click(line);
     expect(rows()).toHaveLength(1);
     expect(rows()[0]).toHaveTextContent(/^researchA1Read the logsrunning$/);
+  });
+});
+
+// User report: the spinner sat off the line and the text did not match the "Vis" label.
+describe('phase line', () => {
+  it.each([
+    ['standalone', <TurnPhaseLine phase="Vis is working" />],
+    ['joined to the team', <TeamPhase phase="Vis is working" />],
+  ])('centres the spinner and types the %s line like the turn labels', (_, line) => {
+    const { container } = render(line);
+    const icon = container.querySelector('svg')!;
+    const mark = icon.closest('[data-slot="spinner"]') ?? icon;
+    expect(mark.parentElement).toHaveClass('flex', 'items-center');
+    expect(icon).not.toHaveClass('align-middle');
+    expect(icon.closest('.face-app')).toHaveClass('type-turn-meta', 'emphasis-strong');
   });
 });
 
