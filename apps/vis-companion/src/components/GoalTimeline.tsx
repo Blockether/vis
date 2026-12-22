@@ -1,11 +1,11 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { ArrowUpRight, Check, CircleAlert, CircleX, Pause, Play, TimerOff } from 'lucide-react';
+import { Check, CircleAlert, CircleX, Pause, Play, TimerOff } from 'lucide-react';
 import type { GoalTransition, SessionGoal } from '../lib/types';
 import { GOAL_STATUSES } from '../lib/gateway-vocabulary.generated';
-import { formatDuration } from '../lib/time-axis';
+import { TraceRow, traceGrid } from './TraceRow';
 import { Button } from './ui/button';
 import { JustifiedProse } from './JustifiedProse';
-import { TraceProse, traceRowSpacing } from './TraceProse';
+import { TraceProse } from './TraceProse';
 import { PROSE } from './ui/text';
 import { TimeLabel } from './ui/time-label';
 
@@ -75,7 +75,7 @@ export function GoalTimeline({ goal, now, jump, excerpt }: {
     const label = `${date.toLocaleString()} · ${status} · ${actors[entry.actor]} · ${reason}`;
     const id = entry.turn_id;
     const note = id && entry.actor === 'model' ? excerpt?.(id)?.trim() : undefined;
-    return { entry, ms, ink, date, label, next, ended, note, open: id && jump ? () => jump(id) : undefined };
+    return { entry, ms, ink, date, label, note, open: id && jump ? () => jump(id) : undefined };
   });
   return (
     <div className="mt-(--layout-sm)">
@@ -91,25 +91,34 @@ export function GoalTimeline({ goal, now, jump, excerpt }: {
       {history[0].reason !== 'goal_set' && (
         <p className="type-trace-detail text-dialog-hint">Earlier changes unavailable</p>
       )}
-      <ol className="face-app type-team">
-        {rows.map(({ entry, next, ended, ms, date, ink, label, open, note }, i) => {
-          const Icon = icons[entry.status];
-          return (
-            <li key={i} title={label}>
-              <div className={`flex ${traceRowSpacing}`}>
-                <Icon className={`size-3.5 shrink-0 ${ink}`} aria-label={entry.status} />
-                <TimeLabel className="text-dialog-hint">{stamp.format(date)}</TimeLabel>
-                {open && <Button variant="plain" size="icon" aria-label={`Go to message · ${label}`}
-                  className="text-dialog-hint hover:text-accent-ink" onClick={open}>
-                  <ArrowUpRight aria-hidden className="size-3.5" />
-                </Button>}
-                <TimeLabel className="ml-auto text-dialog-hint">{next ? (ms < 1000 ? '<1s' : formatDuration(ms)) : ended ? '' : 'Now'}</TimeLabel>
-              </div>
-              {note && <TraceProse className="pb-(--layout-sm) text-dialog-hint">{note}</TraceProse>}
-            </li>
-          );
-        })}
+      <ol className="-mx-(--layout-md) face-app type-team">
+        {rows.map(({ entry, date, ink, label, open, note }) => (
+          <GoalRow key={JSON.stringify([entry.changed_at, entry.turn_id, entry.reason])}
+            entry={entry} date={date} ink={ink} label={label} onJump={open} note={note} />
+        ))}
       </ol>
     </div>
+  );
+}
+
+function GoalRow({ entry, date, ink, label, onJump, note }: {
+  entry: GoalTransition;
+  date: Date;
+  ink: string;
+  label: string;
+  onJump?: () => void;
+  note?: string;
+}) {
+  const [expanded, setExpanded] = useState(true);
+  const Icon = icons[entry.status];
+  return (
+    <li className={traceGrid} title={label}>
+      <TraceRow open={expanded} toggle={() => setExpanded(value => !value)}
+        action={`Go to message · ${label}`} onJump={onJump}
+        preview={note ? () => <TraceProse className="text-dialog-hint">{note}</TraceProse> : undefined}>
+        <Icon className={`size-3.5 shrink-0 ${ink}`} aria-label={entry.status} />
+        <TimeLabel className="text-dialog-hint">{stamp.format(date)}</TimeLabel>
+      </TraceRow>
+    </li>
   );
 }

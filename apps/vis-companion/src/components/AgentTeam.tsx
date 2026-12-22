@@ -1,10 +1,11 @@
 import { useTranscriptFold } from '../lib/transcript-fold';
 import { TimeLabel } from './ui/time-label';
-import { TraceProse, traceRowSpacing } from './TraceProse';
+import { TraceRow, traceGrid } from './TraceRow';
+import { TraceProse } from './TraceProse';
 import { IconText } from './ui/icon-text';
 import { TeamArrows, TeamView } from './team-view';
 import { stageGraph, stageLayout } from './team-stages';
-import { ArrowUpRight, Clock, Eye, Hourglass, LoaderCircle, Lock, Search, User, Users, Workflow, Wrench } from 'lucide-react';
+import { Clock, Eye, Hourglass, LoaderCircle, Lock, Search, User, Users, Workflow, Wrench } from 'lucide-react';
 import { type ComponentType, type CSSProperties, type ReactNode, useContext, useId, useState, useLayoutEffect, useRef, useMemo } from 'react';
 import type { Subagent, TeamClock } from '../lib/types';
 import { councilMarkdown } from '../lib/council-markdown';
@@ -620,33 +621,13 @@ function AgentReply({ agent, label, onSelect, children }: {
   children: ReactNode;
 }) {
   const [open, toggle] = useChunkDisclosure(`agent-reply-${agent.session_id}`);
-  const body = useId();
   const preview = !isLive(agent) && !!agent.result?.trim();
-  const action = `Open session for ${label}`;
   return (
-    <>
-      <Button variant="agent-row" type="button" disabled={!preview} data-agent-row={agent.session_id}
-        aria-expanded={preview ? open : undefined} aria-controls={preview ? body : undefined}
-        data-disclosure-toggle={preview || undefined} onClick={() => toggle(value => !value)}
-        className={`relative col-start-1 row-start-1 grid w-full min-w-0 grid-cols-[auto_minmax(0,1fr)] ${traceRowSpacing} pl-(--layout-xl) enabled:hover:bg-transparent! disabled:opacity-100`}>
-        {children}
-        {preview && <ChevronIcon open={open} className="absolute left-0 size-3 text-dialog-hint group-hover:text-accent-ink" />}
-      </Button>
-      {hasStarted(agent) && (
-        <span className="col-start-3 row-start-1 inline-flex items-center gap-(--layout-sm) self-center">
-          <span role="separator" aria-orientation="vertical" className="h-3.5 border-l border-field-edge" />
-          <Button variant="ghost" size="icon" aria-label={action} title={action}
-            className="text-dialog-hint" onClick={() => onSelect(agent.session_id)}>
-            <ArrowUpRight className="size-3.5" />
-          </Button>
-        </span>
-      )}
-      {preview && <div className="col-span-full row-start-2 min-w-0 px-(--layout-xl)">
-        <CollapsibleContent id={body} open={open} className="pb-(--layout-sm)">
-          {() => <TeamProse text={agentUpdate(agent) ?? ''} className="line-clamp-3 text-dialog-hint" />}
-        </CollapsibleContent>
-      </div>}
-    </>
+    <TraceRow agentId={agent.session_id} open={open} toggle={() => toggle(value => !value)}
+      action={`Open session for ${label}`} onJump={hasStarted(agent) ? () => onSelect(agent.session_id) : undefined}
+      preview={preview ? () => <TeamProse text={agentUpdate(agent) ?? ''} className="line-clamp-3 text-dialog-hint" /> : undefined}>
+      {children}
+    </TraceRow>
   );
 }
 
@@ -721,7 +702,7 @@ function TeamTree({ rows, leader, now, onSelect, dock, stageControl }: TableProp
               onPointerLeave={event => {
                 if (mode === 'stages' && event.pointerType !== 'touch') setActiveId(undefined);
               }}
-              className="relative grid grid-cols-[minmax(0,1fr)_auto_1.5rem] gap-x-(--layout-sm) px-(--layout-md) data-[highlight=target]:bg-accent-ink/15 data-[highlight=source]:bg-role-research/10" style={lines ? { paddingLeft: gutter } : undefined}>
+              className={`${traceGrid} data-[highlight=target]:bg-accent-ink/15 data-[highlight=source]:bg-role-research/10`} style={lines ? { paddingLeft: gutter } : undefined}>
               {lines && <span className="absolute inset-y-0 left-0" style={{ width: gutter }}>
                 <DependencyLines tracks={tracks} index={index} rows={rows} />
               </span>}

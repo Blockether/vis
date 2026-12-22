@@ -229,7 +229,12 @@ describe('SessionHeader', () => {
     expect(list).toHaveClass('face-app', 'type-team');
     const note = within(list).getByText('Missing test data.');
     expect(note).toHaveClass('type-trace-detail', 'text-justify', 'text-dialog-hint');
-    expect(note.previousElementSibling).toHaveClass('py-(--layout-compact)', 'gap-x-(--layout-gap)');
+    const toggle = within(list).getByRole('button', { expanded: true });
+    expect(toggle).toHaveClass('py-(--layout-compact)', 'gap-x-(--layout-gap)', 'pl-(--layout-xl)');
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
     expect(goalExcerpt).toHaveBeenCalledWith('t3');
     expect(goalExcerpt).not.toHaveBeenCalledWith('t2');
   });
@@ -244,7 +249,9 @@ describe('SessionHeader', () => {
     fireEvent.click(screen.getByTitle(/^Goal:/));
     const panel = within(screen.getByRole('dialog', { name: 'Goal' }));
     expect(panel.queryByText('32s')).toBeNull();
-    expect(panel.getByText('12s')).toBeVisible();
+    expect(panel.queryByText('12s')).toBeNull();
+    expect(panel.queryByText('Now')).toBeNull();
+    expect(within(panel.getByRole('list')).getAllByRole('button', { name: /Go to message/ })).toHaveLength(2);
     expect(panel.queryByText('Turn failed')).toBeNull();
     expect(panel.queryByText('Goal set')).toBeNull();
     expect(panel.queryByText('Gateway')).toBeNull();

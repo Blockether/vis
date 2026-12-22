@@ -1,0 +1,44 @@
+import { useId, type ReactNode } from 'react';
+import { ArrowUpRight } from 'lucide-react';
+import { ChevronIcon } from './icons';
+import { Button } from './ui/button';
+import { CollapsibleContent } from './ui/collapsible';
+
+export const traceGrid = 'relative grid grid-cols-[minmax(0,1fr)_auto_1.5rem] gap-x-(--layout-sm) px-(--layout-md)';
+
+export function TraceRow({ agentId, open, toggle, preview, action, onJump, children }: {
+  agentId?: string;
+  open: boolean;
+  toggle: () => void;
+  preview?: () => ReactNode;
+  action: string;
+  onJump?: () => void;
+  children: ReactNode;
+}) {
+  const body = useId();
+  return (
+    <>
+      <Button variant="agent-row" type="button" disabled={!preview} data-agent-row={agentId}
+        aria-expanded={preview ? open : undefined} aria-controls={preview ? body : undefined}
+        data-disclosure-toggle={preview ? true : undefined} onClick={toggle}
+        className={`relative col-start-1 row-start-1 grid w-full min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-(--layout-gap) py-(--layout-compact) pl-(--layout-xl) enabled:hover:bg-transparent! disabled:opacity-100`}>
+        {children}
+        {preview && <ChevronIcon open={open} className="absolute left-0 size-3 text-dialog-hint group-hover:text-accent-ink" />}
+      </Button>
+      {onJump && (
+        <span className="col-start-3 row-start-1 inline-flex items-center gap-(--layout-sm) self-center">
+          <span role="separator" aria-orientation="vertical" className="h-3.5 border-l border-field-edge" />
+          <Button variant="ghost" size="icon" aria-label={action} title={action}
+            className="text-dialog-hint" onClick={onJump}>
+            <ArrowUpRight className="size-3.5" />
+          </Button>
+        </span>
+      )}
+      {preview && <div className="col-span-full row-start-2 min-w-0 px-(--layout-xl)">
+        <CollapsibleContent id={body} open={open} className="pb-(--layout-sm)">
+          {preview}
+        </CollapsibleContent>
+      </div>}
+    </>
+  );
+}
