@@ -134,6 +134,26 @@ describe('the location field', () => {
     expect(client.browse.mock.calls.length).toBe(reads);
   });
 
+  it('drops the denied path error when Backspace returns to the cached home list', async () => {
+    const { client } = sheet({ startAt: null });
+    await screen.findByRole('button', { name: /^code/ });
+    client.browse.mockRejectedValueOnce(new Error('Access denied'));
+    await userEvent.type(field(), '/');
+    await screen.findByText('Access denied');
+    await userEvent.type(field(), '{Backspace}');
+    expect(screen.queryByText('Access denied')).toBeNull();
+    expect(screen.getByRole('button', { name: /^code/ })).toBeInTheDocument();
+  });
+
+  it('stops Backspace at the home crumb after clearing a filter', async () => {
+    const { client } = sheet({ startAt: null });
+    await screen.findByRole('button', { name: /^code/ });
+    await userEvent.type(field(), 'c{Backspace}{Backspace}');
+    expect(field()).toHaveValue('');
+    expect(client.browse).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: /^code/ })).toBeInTheDocument();
+  });
+
   it('opens the first match on Enter and goes up on Backspace in an empty field', async () => {
     const { client } = sheet();
     await screen.findByRole('button', { name: /tools/ });

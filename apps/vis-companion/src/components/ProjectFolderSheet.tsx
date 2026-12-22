@@ -118,7 +118,7 @@ function useFolderListing(client: GatewayClient, wanted: string, isTyping: boole
   const [read, setRead] = useState<BrowseListing | null>(null);
   // The folder read fresh in THIS opening; a remembered listing still gets one read.
   const [freshFor, setFreshFor] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{ path: string; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const remembered = cachedListing(client, wanted);
   const listing = remembered ?? read;
@@ -139,11 +139,11 @@ function useFolderListing(client: GatewayClient, wanted: string, isTyping: boole
           rememberListing(client, wanted, rows);
           setRead(rows);
           setFreshFor(rows.path);
-          setError(null);
+          setFailure(null);
         })
         .catch((cause: unknown) => {
           if (controller.signal.aborted) return;
-          setError((cause as Error).message);
+          setFailure({ path: wanted, message: (cause as Error).message });
         })
         .finally(() => {
           if (!controller.signal.aborted) setBusy(false);
@@ -162,6 +162,7 @@ function useFolderListing(client: GatewayClient, wanted: string, isTyping: boole
     const timer = window.setTimeout(() => setFreshFor(null), PENDING_RETRY_MS);
     return () => window.clearTimeout(timer);
   }, [isPending]);
+  const error = failure?.path === wanted ? failure.message : null;
   return { listing, settled, busy, error };
 }
 
@@ -278,7 +279,7 @@ export function ProjectFolderSheet({
   // folder that the text names or matches first; with no such folder it creates the
   // name, and a typed path with no name commits the folder it lists.
   const onFieldKey = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === 'Backspace' && query === '' && listing?.parent) {
+    if (event.key === 'Backspace' && query === '' && crumbs.length > 1 && listing?.parent) {
       event.preventDefault();
       enter(listing.parent);
       return;
