@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { memo, useState } from 'react';
 import { SessionRow, type SessionListActions, type SessionRowDeletion } from '../../components/SessionList';
 import { HOVER_MARK, LIST_MARK, Pager } from '../../components/SessionNavigator';
@@ -208,6 +209,7 @@ export type ProjectPicking = {
 };
 
 export type ProjectGroupProps = {
+  spaces?: HTMLDivElement | null;
   /** Canonical gateway-owned project identity, counts, and held preview rows. */
   group: ProjectGroupView;
   /** The machine is the project namespace and owns the list validator. */
@@ -348,8 +350,14 @@ function useProjectView(props: ProjectGroupProps) {
   const pageWindow = usePageWindow(projectSource);
   const disclosure = useDisclosure(props, projectSource);
   const groupPages = useGroupPages(projectSource, pageWindow, disclosure);
-  const projectPage = useProjectPage(projectSource, pageWindow, groupPages, disclosure);
-  const groupShelves = useGroupShelves(projectSource, pageWindow, groupPages, disclosure, projectPage);
+  // The gateway returns linked rows with their project page. Keep those rows
+  // current even when the reader folds the project below Spaces.
+  const reading = {
+    ...disclosure,
+    isShowing: disclosure.isShowing || Boolean(props.spaces && (groupPages.groupTotal || pageWindow.isGroupRevealing)),
+  };
+  const projectPage = useProjectPage(projectSource, pageWindow, groupPages, reading);
+  const groupShelves = useGroupShelves(projectSource, pageWindow, groupPages, reading, projectPage);
   const pageBounds = getPageBounds(projectSource, pageWindow, groupPages, disclosure);
   const projectRows = useProjectRows(projectSource, pageWindow, groupPages, disclosure, pageBounds);
   const matchingShelves = getMatchingShelves(pageWindow, groupPages, projectPage, groupShelves);
@@ -399,8 +407,10 @@ export const ProjectGroup = memo(function ProjectGroup(props: ProjectGroupProps)
   const { isPicked, sectionRef } = view.projectPicks;
   const { dropFailure } = view.sessionFiling;
   const { paintsSets } = view.projectLayout;
+  const spaces = <ProjectBands view={view} />;
   return (
     <>
+      {props.spaces ? createPortal(spaces, props.spaces) : spaces}
       {/* The rail's index finds this band by the two facts that identify it, and the
         only two a jump can be sure of: which machine, and which root. */}
       <section
@@ -425,7 +435,6 @@ export const ProjectGroup = memo(function ProjectGroup(props: ProjectGroupProps)
             data-project-rows=""
             className="bg-panel"
           >
-            <ProjectBands view={view} />
             <LooseSessions view={view} />
           </div>
         </CollapsibleContent>

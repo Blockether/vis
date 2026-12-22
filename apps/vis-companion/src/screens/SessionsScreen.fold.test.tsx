@@ -40,6 +40,7 @@ describe('folding a project', () => {
     try {
       await waitFor(() => expect(view.getByText('alpha 0')).toBeVisible());
       // The one project that opens by itself is the one the order put on top.
+      expect(view.queryByRole('region', { name: 'Spaces' })).toBeNull();
       const project = view.getByLabelText('Collapse alpha');
       expect(project).toBeVisible();
       expect(project.closest('header')).toHaveClass('project-row-height');
@@ -157,4 +158,59 @@ describe('folding a project', () => {
       view.restore();
     }
   });
+});
+
+it('keeps a colored Space above Projects when its project is folded', async () => {
+  const view = renderSessionsScreen({
+    machines: [{
+      sessions: [{ ...rows[0]!, group_id: 'brief' }],
+      groups: [{ id: 'brief', name: 'Brief', color: 'blue', project_id: null, session_count: 1 }],
+    }],
+  });
+  try {
+    const space = await view.findByLabelText('Expand Brief');
+    const spaces = await view.findByRole('region', { name: 'Spaces' });
+    const project = view.getByLabelText('Collapse alpha');
+    expect(spaces.contains(space)).toBe(true);
+    expect(spaces.compareDocumentPosition(project) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(spaces.querySelector('.bg-group-blue')).toBeVisible();
+    fireEvent.click(project);
+    fireEvent.click(space);
+    await waitFor(() => expect(view.getByText('alpha 0')).toBeVisible());
+    expect(view.getByLabelText('Expand alpha')).toBeVisible();
+    fireEvent.click(view.getByLabelText('Collapse Spaces'));
+    expect(view.getByText('Brief')).not.toBeVisible();
+    fireEvent.click(view.getByLabelText('Expand Spaces'));
+    expect(view.getByText('alpha 0')).toBeVisible();
+  } finally {
+    view.restore();
+  }
+});
+
+it('loads linked sessions and empty Spaces on a cold start with a folded project', async () => {
+  const machine = {
+    sessions: [{ ...rows[0]!, group_id: 'brief' }],
+    groups: [
+      { id: 'brief', name: 'Brief', color: 'blue', project_id: null, session_count: 1 },
+      { id: 'ideas', name: 'Ideas', color: 'green', project_id: null, session_count: 0 },
+    ],
+  };
+  const first = renderSessionsScreen({ machines: [machine] });
+  try {
+    fireEvent.click(await first.findByLabelText('Collapse alpha'));
+    first.unmount();
+  } finally {
+    first.restore();
+  }
+  const view = renderSessionsScreen({ machines: [machine], at: first.conns });
+  try {
+    expect(await view.findByLabelText('Expand alpha')).toBeVisible();
+    expect(await view.findByLabelText('Expand Ideas')).toBeVisible();
+    fireEvent.click(view.getByLabelText('Expand Brief'));
+    expect(await view.findByText('alpha 0')).toBeVisible();
+    expect(view.getByText('In Space Brief')).toBeInTheDocument();
+    expect(view.getByLabelText('Expand alpha')).toBeVisible();
+  } finally {
+    view.restore();
+  }
 });

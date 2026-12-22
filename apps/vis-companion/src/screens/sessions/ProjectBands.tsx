@@ -378,6 +378,7 @@ function NameField({
  */
 function GroupBand({
   name,
+  project,
   color,
   status,
   isOpen,
@@ -389,6 +390,7 @@ function GroupBand({
   onCancelRename,
 }: {
   name: string;
+  project: string;
   color: string | null;
   status: GroupStatusCounts;
   isOpen: boolean;
@@ -455,6 +457,7 @@ function GroupBand({
           <span className="flex min-w-0 flex-1 items-center gap-(--layout-gap)">
             <span className="flex min-w-0 flex-1 items-center">
               <span className="min-w-0 truncate face-app type-copy emphasis-label text-white" title={name}>{name}</span>
+              <bdi className="ml-(--layout-gap) max-w-1/3 truncate text-dialog-hint type-control-caption" title={project}>{project}</bdi>
               {selection && <SelectedCount count={selection.count} />}
             </span>
             {statuses.length > 0 && (
@@ -601,6 +604,7 @@ export function ProjectBands({ view }: { view: ProjectView }) {
           >
             <GroupBand
               name={band.name}
+              project={view.projectSource.project}
               color={band.color}
               status={filed.statuses.get(band.id)!}
               isOpen={isBandOpen}

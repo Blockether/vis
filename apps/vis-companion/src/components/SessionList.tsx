@@ -1359,7 +1359,7 @@ function GroupRail({ hasRail, group }: {
       {hasRail && (
         <span className="flex shrink-0 items-stretch">
           <span aria-hidden className={`w-1 ${groupSwatch(group?.color ?? null)}`} />
-          <span className="sr-only">{`In group ${group?.name ? group.name : 'unnamed'}`}</span>
+          <span className="sr-only">{`In Space ${group?.name ? group.name : 'unnamed'}`}</span>
         </span>
       )}
     </>

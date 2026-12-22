@@ -304,7 +304,7 @@ describe('ProjectGroup groups', () => {
     expect(await screen.findByText(ROWS[0].title!)).toBeVisible();
   });
 
-  it('updates the group sticky offset and releases its observer when the project folds', async () => {
+  it('updates the group sticky offset and keeps its observer until the Space list unmounts', async () => {
     const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(44);
     const observed = new Map<Element, { resize: () => void; disconnect: ReturnType<typeof vi.fn> }>();
     vi.stubGlobal('ResizeObserver', class {
@@ -314,7 +314,7 @@ describe('ProjectGroup groups', () => {
       disconnect = vi.fn();
     });
     try {
-      const { user } = mount();
+      const { user, unmount } = mount();
       await band('Wallet work');
       // The Groups header paints only over the archive or a paged wall.
       await user.click(screen.getByRole('button', { name: `Actions for ${STORY_NEWER_PROJECT.name}` }));
@@ -327,6 +327,8 @@ describe('ProjectGroup groups', () => {
       observer.resize();
       expect(set.style.getPropertyValue('--groups-header-height')).toBe('72px');
       await user.click(screen.getByRole('button', { name: `Collapse ${STORY_NEWER_PROJECT.name}` }));
+      expect(observer.disconnect).not.toHaveBeenCalled();
+      unmount();
       expect(observer.disconnect).toHaveBeenCalledOnce();
       expect(set.style.getPropertyValue('--groups-header-height')).toBe('');
     } finally {
@@ -382,16 +384,16 @@ describe('ProjectGroup groups', () => {
     };
     mount(machine({ heldProjectPage: () => page, listProjectPage: vi.fn(async () => page) }));
     const wallet = await band('Wallet work');
-    const list = wallet.closest('[data-project-root]') as HTMLElement;
+    const list = screen.getByRole('region', { name: `${STORY_NEWER_PROJECT.name} sessions` });
 
     // A live wall on one page needs no Groups header: the coloured bands name themselves.
     expect(within(list).queryByText('Private Spaces')).toBeNull();
     // The loose rows wear no caption, and no header counts sessions.
     expect(within(list).queryByText('Sessions')).toBeNull();
     const ungrouped = within(list).getByRole('group', { name: 'Sessions outside Private Spaces' });
-    const sessionPaper = wallet.closest('[data-project-rows]') as HTMLElement;
+    const sessionPaper = list.querySelector('[data-project-rows]') as HTMLElement;
     expect(sessionPaper).not.toHaveClass('pb-(--layout-sm)');
-    expect(sessionPaper).toContainElement(wallet.querySelector(`[data-session-id="${ROWS[0].id}"]`));
+    expect(sessionPaper).not.toContainElement(wallet.querySelector(`[data-session-id="${ROWS[0].id}"]`));
     expect(sessionPaper).toContainElement(list.querySelector(`[data-session-id="${LOOSE.id}"]`));
     const projectHeader = within(list).getByText(STORY_NEWER_PROJECT.name).closest('header')!;
     expect(within(projectHeader).queryByText(/sessions?$/)).toBeNull();
@@ -441,12 +443,12 @@ describe('ProjectGroup groups', () => {
       ),
     ).toEqual([ROWS[0].id, ROWS[1].id, offPage.id]);
     // The pager below walks the LOOSE sessions only; the shelf is not part of that walk.
-    const list = wallet.closest('[data-project-root]') as HTMLElement;
+    const list = screen.getByRole('region', { name: `${STORY_NEWER_PROJECT.name} sessions` });
     expect(
       [...list.querySelectorAll('[data-session-id]')].map((row) =>
         row.getAttribute('data-session-id'),
       ),
-    ).toEqual([ROWS[0].id, ROWS[1].id, offPage.id, ROWS[2].id, ROWS[3].id]);
+    ).toEqual([ROWS[2].id, ROWS[3].id]);
   });
 
   // Regression, user report: a session filed in a group never reported a new answer.
@@ -745,7 +747,7 @@ describe('ProjectGroup groups', () => {
     expect(within(wallet).getByRole('button', { name: 'Expand Wallet work' }).parentElement)
       .not.toHaveClass('border-b');
     // The project stays open: only the band it was folded in lost its rows.
-    const list = wallet.closest('[data-project-root]') as HTMLElement;
+    const list = screen.getByRole('region', { name: `${STORY_NEWER_PROJECT.name} sessions` });
     expect(list.querySelectorAll(`[data-session-id="${LOOSE.id}"]`)).toHaveLength(1);
   });
 
@@ -1042,8 +1044,8 @@ describe('ProjectGroup groups', () => {
       .mockRejectedValueOnce(new Error('Offline'))
       .mockImplementation(async (sid: string, gid: string) => ({ ...LOOSE, id: sid, group_id: gid }));
     const { user } = mount(machine({ assignSessionGroup }));
-    const wallet = await band('Wallet work');
-    const list = wallet.closest('[data-project-root]') as HTMLElement;
+    await band('Wallet work');
+    const list = screen.getByRole('region', { name: `${STORY_NEWER_PROJECT.name} sessions` });
     await user.click(within(strip(list, LOOSE.id)).getByText('Move...'));
     const choices = sheet(`Move ${LOOSE.title} to Space`);
     await user.click(within(choices).getByRole('button', { name: 'Wallet work' }));
@@ -1137,7 +1139,7 @@ describe('ProjectGroup groups', () => {
     });
     const { user, open } = mount(client, undefined, '', rows);
     const wallet = await band('Wallet work');
-    const list = wallet.closest('[data-project-root]') as HTMLElement;
+    const list = screen.getByRole('region', { name: `${STORY_NEWER_PROJECT.name} sessions` });
     await user.click(within(strip(list, source.id)).getByText('Move...'));
     await user.click(
       within(sheet(`Move ${source.title} to Space`)).getByRole('button', { name: 'Wallet work' }),
