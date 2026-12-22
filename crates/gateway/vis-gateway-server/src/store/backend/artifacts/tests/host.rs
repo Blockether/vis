@@ -495,11 +495,55 @@ async fn direct_project_grants_do_not_share_same_root_histories() {
                         .publish(&mut requests, clients.client(1), |_| panic!())
                         .is_err()
                 );
+                assert_eq!(list(&mut requests, "note"), ["nested/note", "note"]);
+                assert_eq!(list(&mut requests, "ed/no"), ["nested/note"]);
+                let deep = nested.join("d/d/d/d/d/d/d");
+                std::fs::create_dir_all(&deep).unwrap();
+                std::fs::write(deep.join("note"), b"ok").unwrap();
+                assert_eq!(list(&mut requests, "note").len(), 3);
+                std::fs::create_dir(deep.join("overflow")).unwrap();
+                assert!(matches!(
+                    requests.file_names(clients.client(0), id, &read, "note"),
+                    Err(vis_store::Error::Closed)
+                ));
+                std::fs::remove_dir_all(nested.join("d")).unwrap();
+                for dir in ["left", "right"] {
+                    let folder = nested.join(dir);
+                    std::fs::create_dir(&folder).unwrap();
+                    for i in 0..512 {
+                        std::fs::write(folder.join(i.to_string()), b"").unwrap();
+                    }
+                }
+                assert!(matches!(
+                    requests.file_names(clients.client(0), id, &read, "note"),
+                    Err(vis_store::Error::Closed)
+                ));
+                for dir in ["left", "right"] {
+                    std::fs::remove_dir_all(nested.join(dir)).unwrap();
+                }
+                let empty_names = requests
+                    .file_names(clients.client(0), id, &read, "not-found")
+                    .unwrap();
+                let nested_names = requests
+                    .file_names(clients.client(0), id, &read, "note")
+                    .unwrap();
                 let nested_size = requests
                     .file_size(clients.client(0), id, &read, "nested/note")
                     .unwrap();
                 std::fs::rename(&nested, root.join("original")).unwrap();
                 std::os::unix::fs::symlink(root.join("original"), &nested).unwrap();
+                assert!(
+                    empty_names
+                        .publish(&mut requests, clients.client(0), |_| panic!(
+                            "moved directory"
+                        ))
+                        .is_err()
+                );
+                assert!(
+                    nested_names
+                        .publish(&mut requests, clients.client(0), |_| panic!())
+                        .is_err()
+                );
                 assert!(
                     nested_size
                         .publish(&mut requests, clients.client(0), |_| panic!())

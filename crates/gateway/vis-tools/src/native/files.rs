@@ -850,16 +850,31 @@ fn dir_at(dir: impl AsFd, name: &OsStr) -> Result<OwnedFd, Errno> {
         Mode::empty(),
     )
 }
-/// Enumerate single-link regular file candidates under an already opened directory.
+#[cfg(unix)]
+#[derive(Debug)]
+pub enum DirectoryCandidate {
+    Directory(String),
+    Regular(String),
+}
+
+/// Count every raw entry against the caller's shared scan budget.
 /// Callers must still check confinement and authorization before disclosing names.
 #[cfg(unix)]
-pub fn regular_file_candidates(root: &File, limit: usize) -> io::Result<Vec<String>> {
+pub fn directory_candidates(
+    root: &File,
+    remaining: &mut usize,
+) -> io::Result<Vec<DirectoryCandidate>> {
     let mut names = Vec::new();
-    let mut entries = Dir::read_from(root)?;
-    for (index, entry) in entries.by_ref().enumerate() {
-        if index >= limit {
-            return Err(io::ErrorKind::InvalidData.into());
-        }
+    // Dir::read_from copies O_PATH on Linux. Get a readable stream for this
+    // exact directory without resolving its name again.
+    let stream = fs::openat(
+        root,
+        ".",
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?;
+    for entry in Dir::new(stream)? {
+        *remaining = remaining.checked_sub(1).ok_or(io::ErrorKind::InvalidData)?;
         let entry = entry?;
         let name = entry.file_name();
         let Ok(text) = name.to_str() else { continue };
@@ -867,8 +882,12 @@ pub fn regular_file_candidates(root: &File, limit: usize) -> io::Result<Vec<Stri
             continue;
         }
         let stat = fs::statat(root, name, AtFlags::SYMLINK_NOFOLLOW)?;
-        if kind(&stat) == FileType::RegularFile && stat.st_nlink == 1 {
-            names.push(text.to_owned());
+        match kind(&stat) {
+            FileType::Directory => names.push(DirectoryCandidate::Directory(text.to_owned())),
+            FileType::RegularFile if stat.st_nlink == 1 => {
+                names.push(DirectoryCandidate::Regular(text.to_owned()))
+            }
+            _ => (),
         }
     }
     Ok(names)

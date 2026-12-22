@@ -164,9 +164,105 @@ impl Requests<'_> {
 }
 
 // Bound the scan and the number of descriptors held by an unpublished response.
-// This private root-only operation has no cursor: never present a partial page.
+// This private operation has no cursor: never present a partial page.
 const SCAN_LIMIT: usize = 1024;
 const MATCH_LIMIT: usize = 32;
+const DEPTH_LIMIT: usize = 8;
+
+#[derive(PartialEq)]
+struct DirectoryStamp {
+    inode: u64,
+    device: u64,
+    changed: (i64, i64),
+}
+
+impl DirectoryStamp {
+    fn read(dir: &File) -> Result<Self> {
+        let meta = dir.metadata().map_err(|_| Error::Closed)?;
+        if !meta.is_dir() {
+            return Err(Error::Closed);
+        }
+        Ok(Self {
+            inode: meta.ino(),
+            device: meta.dev(),
+            changed: (meta.ctime(), meta.ctime_nsec()),
+        })
+    }
+
+    fn verify(&self, root: &File, prefix: &str) -> Result<()> {
+        if Self::read(&open_metadata(root, prefix)?)? != *self {
+            return Err(Error::Closed);
+        }
+        Ok(())
+    }
+}
+
+struct Scan {
+    directories: Vec<(String, DirectoryStamp)>,
+    matches: Vec<Candidate>,
+}
+
+fn scan_names(root: &File, query: &str) -> Result<Scan> {
+    use vis_tools::native::{DirectoryCandidate, directory_candidates};
+    let mut directories = Vec::new();
+    let mut remaining = SCAN_LIMIT;
+    let mut matches = Vec::new();
+    let mut pending = vec![(String::new(), 0)];
+    let device = root.metadata().map_err(|_| Error::Closed)?.dev();
+    while let Some((prefix, depth)) = pending.pop() {
+        // Reopen from the pinned root, never from a previous scan's child handle.
+        let entries = if prefix.is_empty() {
+            directory_candidates(root, &mut remaining).map_err(|_| Error::Closed)?
+        } else {
+            let child = open_metadata(root, &prefix)?;
+            let stamp = DirectoryStamp::read(&child)?;
+            if stamp.device != device {
+                return Err(Error::Closed);
+            }
+            let entries =
+                directory_candidates(&child, &mut remaining).map_err(|_| Error::Closed)?;
+            // Discard the whole batch before using any names if the folder moved.
+            stamp.verify(root, &prefix)?;
+            directories.push((prefix.clone(), stamp));
+            entries
+        };
+        for entry in entries {
+            let (name, directory) = match entry {
+                DirectoryCandidate::Directory(_) if query.is_empty() => continue,
+                DirectoryCandidate::Directory(name) => (name, true),
+                DirectoryCandidate::Regular(name) => (name, false),
+            };
+            if name.contains(['/', '\\', ':']) || name.chars().any(char::is_control) {
+                continue;
+            }
+            let name = if prefix.is_empty() {
+                name
+            } else {
+                format!("{prefix}/{name}")
+            };
+            if directory {
+                if depth == DEPTH_LIMIT {
+                    return Err(Error::Closed);
+                }
+                pending.push((name, depth + 1));
+            } else if name.contains(query) {
+                if matches.len() == MATCH_LIMIT {
+                    return Err(Error::Closed);
+                }
+                let (file, observed) = snapshot(root, &name)?;
+                matches.push(Candidate {
+                    name,
+                    _file: file,
+                    observed,
+                });
+            }
+        }
+    }
+    Ok(Scan {
+        directories,
+        matches,
+    })
+}
 
 struct Candidate {
     name: String,
@@ -178,7 +274,7 @@ pub(crate) struct FileNames {
     target: Target,
     project: String,
     pin: Pin,
-    matches: Vec<Candidate>,
+    scan: Scan,
 }
 
 impl Requests<'_> {
@@ -191,33 +287,13 @@ impl Requests<'_> {
     ) -> Result<FileNames> {
         self.perform(&client, project, pin, Action::Read, || Ok(()))
             .map_err(|_| Error::Closed)?;
-        let root = self.root(project)?;
-        let mut matches = Vec::new();
-        let names = vis_tools::native::regular_file_candidates(root, SCAN_LIMIT)
-            .map_err(|_| Error::Closed)?;
-        for name in names {
-            if !name.contains(query)
-                || name.contains(['/', '\\', ':'])
-                || name.chars().any(char::is_control)
-            {
-                continue;
-            }
-            if matches.len() == MATCH_LIMIT {
-                return Err(Error::Closed);
-            }
-            let (file, observed) = snapshot(root, &name)?;
-            matches.push(Candidate {
-                name,
-                _file: file,
-                observed,
-            });
-        }
-        matches.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+        let mut scan = scan_names(self.root(project)?, query)?;
+        scan.matches.sort_unstable_by(|a, b| a.name.cmp(&b.name));
         Ok(FileNames {
             target: client.target,
             project: project.to_owned(),
             pin: pin.clone(),
-            matches,
+            scan,
         })
     }
 }
@@ -237,14 +313,17 @@ impl FileNames {
             .perform(&client, &self.project, &self.pin, Action::Read, || Ok(()))
             .map_err(|_| Error::Closed)?;
         let root = requests.root(&self.project)?;
-        for row in &self.matches {
+        for (prefix, stamp) in &self.scan.directories {
+            stamp.verify(root, prefix)?;
+        }
+        for row in &self.scan.matches {
             if snapshot(root, &row.name)?.1 != row.observed {
                 return Err(Error::Closed);
             }
         }
         requests
             .perform(&client, &self.project, &self.pin, Action::Read, || {
-                send(self.matches.into_iter().map(|row| row.name).collect());
+                send(self.scan.matches.into_iter().map(|row| row.name).collect());
                 Ok(())
             })
             .map_err(|_| Error::Closed)

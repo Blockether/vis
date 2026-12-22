@@ -23,7 +23,7 @@ mod session;
 pub use authority::{FileAuthority, Scope};
 pub use file_port::NativeFiles;
 #[cfg(unix)]
-pub use files::regular_file_candidates;
+pub use files::{DirectoryCandidate, directory_candidates};
 pub use files::{FileGrant, NativeFilesHost};
 pub use library::{
     NativeLibrary, SkillGate, SkillView, discover as discover_skills, keep_nested_projects_in,
