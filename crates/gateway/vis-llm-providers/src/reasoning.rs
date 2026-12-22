@@ -166,10 +166,15 @@ pub fn controls(
         }
         Wire::Claude => {
             let name = model.name.replace('.', "-");
-            let always_on = matches!(name.as_str(), "claude-sonnet-5-6" | "claude-opus-5-6");
+            let always_on = mandatory_thinking(&name);
             let direct = matches!(provider, "anthropic" | "anthropic-coding-plan");
-            if !always_on && exact.is_none() && level == Some(0) {
-                body.insert("thinking".into(), json!({"type":"disabled"}));
+            if !always_on && name != "claude-opus-5-5" && exact.is_none() && level == Some(0) {
+                let mode = if name == "claude-sonnet-5-5" {
+                    "between_tools"
+                } else {
+                    "disabled"
+                };
+                body.insert("thinking".into(), json!({"type":mode}));
             } else if adaptive(provider, style, model) {
                 let display = if display.is_some_and(|d| d.trim().eq_ignore_ascii_case("omitted")) {
                     "omitted"
@@ -267,6 +272,23 @@ pub fn controls(
     body
 }
 
+fn mandatory_thinking(name: &str) -> bool {
+    matches!(name, "claude-sonnet-5-6" | "claude-opus-5-6")
+}
+
+/// Apply after routing so a fallback uses its own thinking policy.
+pub fn reserve_thinking(request: &mut crate::canonical::CanonicalRequest) {
+    if !request.short_answer {
+        return;
+    }
+    let name = request.model.replace('.', "-");
+    if mandatory_thinking(&name) || matches!(name.as_str(), "claude-opus-5-5" | "claude-sonnet-5-5")
+    {
+        request.max_tokens = request.max_tokens.map(|limit| limit.max(4096));
+        request.reasoning_effort = Some("low".into());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -301,6 +323,32 @@ mod tests {
                     body["thinking"],
                     json!({"type":"adaptive","display":display})
                 );
+                assert_eq!(body["output_config"]["effort"], "low");
+            }
+        }
+    }
+
+    #[test]
+    fn claude_fallbacks_accept_the_off_setting() {
+        for (name, mode) in [
+            ("claude-sonnet-5-5", "between_tools"),
+            ("claude-opus-5-5", "adaptive"),
+        ] {
+            let model = Model {
+                name: name.into(),
+                reasoning: Some(true),
+                ..Model::default()
+            };
+            let body = controls(
+                "anthropic",
+                ApiStyle::Messages,
+                &model,
+                Some("off"),
+                None,
+                None,
+            );
+            assert_eq!(body["thinking"]["type"], mode);
+            if mode == "adaptive" {
                 assert_eq!(body["output_config"]["effort"], "low");
             }
         }
@@ -475,5 +523,40 @@ mod tests {
                 .is_empty()
             );
         }
+    }
+    #[test]
+    fn short_answers_leave_room_for_claude_thinking() {
+        use crate::canonical::CanonicalRequest;
+        for (model, text_tokens) in [
+            ("claude-opus-5-6", 768),
+            ("claude-sonnet-5-6", 256),
+            ("claude-opus-5.6", 1024),
+            ("claude-sonnet-5-5", 256),
+            ("claude-opus-5-5", 768),
+            ("other", 256),
+        ] {
+            let mut request = CanonicalRequest {
+                model: model.into(),
+                max_tokens: Some(text_tokens),
+                short_answer: true,
+                ..Default::default()
+            };
+            reserve_thinking(&mut request);
+            if model == "other" {
+                assert_eq!(request.max_tokens, Some(text_tokens));
+                assert_eq!(request.reasoning_effort, None);
+            } else {
+                assert_eq!(request.max_tokens, Some(4096));
+                assert_eq!(request.reasoning_effort.as_deref(), Some("low"));
+            }
+        }
+        let mut ordinary = CanonicalRequest {
+            model: "claude-opus-5-6".into(),
+            max_tokens: Some(256),
+            ..Default::default()
+        };
+        reserve_thinking(&mut ordinary);
+        assert_eq!(ordinary.max_tokens, Some(256));
+        assert_eq!(ordinary.reasoning_effort, None);
     }
 }

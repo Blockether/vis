@@ -27,6 +27,7 @@ pub enum Category {
 /// The host or protocol adapter supplies typed evidence before text heuristics run.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FailureKind {
+    SchemaEnforcementFailed,
     MetadataUnavailable,
     ContextOverflow,
     ReauthenticationRequired,
@@ -448,6 +449,8 @@ fn category(
         || (!matches!(status, Some(500..=599)) && any(text, AUTH))
     {
         (Auth, false, no)
+    } else if e.kind == Some(FailureKind::SchemaEnforcementFailed) {
+        (InvalidRequest, false, yes)
     } else if e.kind == Some(FailureKind::OutputBudgetExhausted) {
         (OutputBudgetExhausted, false, yes)
     } else if let Some(filter) = filter {
@@ -464,7 +467,13 @@ fn category(
         || definitive(status) && any(text, CONTEXT)
     {
         (ContextLengthExceeded, false, yes)
-    } else if any(text, MODEL) && !text.contains("no deployments available") {
+    } else if (any(text, MODEL) && !text.contains("no deployments available"))
+        || (status == Some(404)
+            && json["error"]["type"] == "not_found_error"
+            && json["error"]["message"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("model: claude-")))
+    {
         (ModelUnavailable, false, no)
     } else if matches!(
         e.kind,

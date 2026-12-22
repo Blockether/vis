@@ -91,6 +91,13 @@ pub struct CallRequest {
 }
 
 impl CallRequest {
+    #[must_use]
+    pub fn preserves_thinking(&self) -> bool {
+        self.route.as_ref().is_some_and(|route| {
+            vis_llm_providers::codec::messages::preserves_thinking(&route.provider, &route.model)
+        })
+    }
+
     /// Mask secrets before inspection. Replacing any part invalidates encoded history
     /// and cache fingerprints, even when the original request is shared with a retry.
     pub async fn guard(
@@ -783,6 +790,31 @@ impl<P: Policy> Driver<'_, P> {
             else {
                 return Ok(RunResult::Terminal(self.state.cancel()));
             };
+            // Signed blocks bind the exact prefix, including a pressure reminder.
+            let mut input = input;
+            if reply
+                .route
+                .as_ref()
+                .or(request.route.as_ref())
+                .is_some_and(|route| {
+                    vis_llm_providers::codec::messages::preserves_thinking(
+                        &route.provider,
+                        &route.model,
+                    )
+                })
+            {
+                let messages = &sent.request.messages;
+                let start = messages
+                    .iter()
+                    .rposition(|message| message.role != Role::User)
+                    .map_or(0, |i| i + 1);
+                input.extend(
+                    messages[start..]
+                        .iter()
+                        .filter(|message| message.parts.kind() == Some(MessageKind::PressureHint))
+                        .cloned(),
+                );
+            }
             match self.apply(&request, input, *reply, elapsed_ms).await? {
                 Settled::Continue => {
                     if self
@@ -1147,8 +1179,8 @@ impl<P: Policy> Driver<'_, P> {
             assistant_prose: None,
             forms: Vec::new(),
             usage: failure.recovery.usage.clone(),
-            selected_route: request.route,
-            model_fallback: None,
+            selected_route: failure.recovery.served.clone().or(request.route),
+            model_fallback: failure.recovery.fallback.clone(),
             routing_trace: Vec::new(),
             account: None,
             input,

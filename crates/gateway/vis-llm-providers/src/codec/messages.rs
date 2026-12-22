@@ -116,10 +116,21 @@ fn blocks(role: Role, parts: &[Part], preserve: bool) -> Vec<Value> {
         .collect()
 }
 
+/// Routes that bind signed blocks to the preceding conversation.
+#[must_use]
+pub fn preserves_thinking(provider: &str, model: &str) -> bool {
+    matches!(provider, "anthropic" | "anthropic-coding-plan")
+        && matches!(model, "claude-opus-5-6" | "claude-sonnet-5-6")
+}
+
 /// Encode accepted assistant parts for the thread history check.
 #[must_use]
-pub fn assistant_wire(parts: &[Part]) -> Option<Value> {
-    message_wire(Role::Assistant, parts, false)
+pub fn assistant_wire(parts: &[Part], model: &str) -> Option<Value> {
+    message_wire(
+        Role::Assistant,
+        parts,
+        preserves_thinking("anthropic", model),
+    )
 }
 
 fn message_wire(role: Role, parts: &[Part], preserve: bool) -> Option<Value> {
@@ -141,13 +152,7 @@ fn message_wire(role: Role, parts: &[Part], preserve: bool) -> Option<Value> {
 }
 
 fn shape(request: &CanonicalRequest, facts: &ProviderFacts) -> Value {
-    let preserve = matches!(
-        facts.provider.as_str(),
-        "anthropic" | "anthropic-coding-plan"
-    ) && matches!(
-        request.model.as_str(),
-        "claude-opus-5-6" | "claude-sonnet-5-6"
-    );
+    let preserve = preserves_thinking(&facts.provider, &request.model);
     let mut messages = replay(request, facts, Style::Messages);
     let signed_history = preserve && messages.iter().any(|m| m.role == Role::Assistant && m.parts.iter().any(|p| matches!(&p.content, Content::Thinking { signature: Some(s), .. } if !s.trim().is_empty())));
     // A session owns its rolling markers. Direct calls mark the last system block by default.
@@ -236,7 +241,8 @@ fn shape(request: &CanonicalRequest, facts: &ProviderFacts) -> Value {
         obj(&mut body).remove("service_tier");
     }
     // Vis can fold earlier tool results. Keep matching signatures across folds.
-    if signed_history {
+    // Keep the thread identity stable from the first adaptive request.
+    if signed_history || (preserve && body["thinking"]["type"] == "adaptive") {
         if body["thinking"].is_null() {
             body["thinking"] = json!({"type":"adaptive"});
         }
@@ -404,8 +410,51 @@ pub fn parse_count_response(status: u16, body: &[u8]) -> Option<u64> {
     serde_json::from_slice::<Value>(body).ok()?["input_tokens"].as_u64()
 }
 
+// Stream deltas carry cumulative counters but may omit unchanged input fields.
+fn counts(data: &Value, previous: Option<&Usage>) -> Usage {
+    let empty = Usage::default();
+    let old = previous.unwrap_or(&empty);
+    let read = data["cache_read_input_tokens"]
+        .as_u64()
+        .unwrap_or(old.cache_read);
+    let write = data["cache_creation_input_tokens"]
+        .as_u64()
+        .unwrap_or(old.cache_write);
+    Usage {
+        input: data["input_tokens"]
+            .as_u64()
+            .unwrap_or_else(|| old.regular_input())
+            .saturating_add(read)
+            .saturating_add(write),
+        output: data["output_tokens"].as_u64().unwrap_or(old.output),
+        cache_read: read,
+        cache_write: write,
+        cache_write_5m: data["cache_creation"]["ephemeral_5m_input_tokens"]
+            .as_u64()
+            .unwrap_or(old.cache_write_5m),
+        cache_write_1h: data["cache_creation"]["ephemeral_1h_input_tokens"]
+            .as_u64()
+            .unwrap_or(old.cache_write_1h),
+        reasoning: data["output_tokens_details"]["thinking_tokens"]
+            .as_u64()
+            .unwrap_or(old.reasoning),
+        ..Usage::default()
+    }
+}
+
+fn free_refusal(usage: &Usage, category: Option<&str>) -> bool {
+    usage.output == 0
+        && !matches!(
+            category,
+            Some("bio" | "frontier_llm" | "reasoning_extraction")
+        )
+}
+
 #[derive(Debug, Default)]
 pub struct Stream {
+    declined: Vec<(String, Usage)>,
+    triggers: Vec<Option<String>>,
+    anthropic: bool,
     output: Output,
     reported_reasoning: bool,
     empty_tool_input: BTreeMap<u64, String>,
@@ -438,6 +487,10 @@ impl Stream {
             );
         Self {
             output,
+            anthropic: matches!(
+                facts.provider.as_str(),
+                "anthropic" | "anthropic-coding-plan"
+            ),
             requested: request.model.clone(),
             ..Self::default()
         }
@@ -454,29 +507,20 @@ impl Stream {
         {
             self.fallback("", iteration, None);
         }
-        let n = |k: &str| data[k].as_u64().unwrap_or_default();
-        let reasoning = data["output_tokens_details"]["thinking_tokens"].as_u64();
-        self.reported_reasoning = reasoning.is_some();
-        let read = n("cache_read_input_tokens");
-        let write = n("cache_creation_input_tokens");
-        let ttl = |key: &str| {
-            data["cache_creation"]
-                .get(key)
-                .and_then(Value::as_u64)
-                .unwrap_or_default()
-        };
-        self.output.usage(
-            Usage {
-                input: n("input_tokens").saturating_add(read).saturating_add(write),
-                output: n("output_tokens"),
-                cache_read: read,
-                cache_write: write,
-                cache_write_5m: ttl("ephemeral_5m_input_tokens"),
-                cache_write_1h: ttl("ephemeral_1h_input_tokens"),
-                reasoning: reasoning.unwrap_or_default(),
-            },
-            events,
-        );
+        let iterations = array(data, "iterations")
+            .filter(|row| matches!(str_at(row, "type"), "message" | "fallback_message"))
+            .map(|row| (str_at(row, "model").to_owned(), counts(row, None)))
+            .collect::<Vec<_>>();
+        let mut current = self.output.data.usage.as_ref().filter(|_| self.anthropic);
+        if let Some((last, prior)) = iterations.split_last()
+            && self.output.data.continuation.model_fallback.is_some()
+        {
+            self.declined = prior.to_vec();
+            current = Some(&last.1);
+        }
+        let usage = counts(data, current);
+        self.reported_reasoning |= data["output_tokens_details"]["thinking_tokens"].is_u64();
+        self.output.usage(usage, events);
     }
 
     fn fallback(&mut self, from: &str, served: &Value, category: Option<&str>) {
@@ -490,6 +534,7 @@ impl Stream {
             from
         };
         self.output.data.continuation.model_fallback = Some(ModelFallback {
+            declined: Vec::new(),
             from: from.into(),
             to: route.model.clone(),
             category: category.map(str::to_owned),
@@ -514,6 +559,8 @@ impl Stream {
                         |f| f.from.clone(),
                     );
                 self.fallback(&from, &block["to"], block["trigger"]["category"].as_str());
+                self.triggers
+                    .push(block["trigger"]["category"].as_str().map(str::to_owned));
                 self.fallback_index = Some(n);
                 // The first model's text survives. Its thinking and tool calls do not.
                 self.output.slots.retain(|index, slot| {
@@ -544,11 +591,61 @@ impl Stream {
 
     fn message(&mut self, data: &Value, events: &mut Vec<StreamEvent>) {
         self.output.data.continuation.response_id = data["id"].as_str().map(str::to_owned);
+        self.transformations(data);
         self.output.served_model(data);
         self.usage(&data["usage"], events);
     }
 
+    fn transformations(&mut self, data: &Value) {
+        let Some(changes) = data["input_transformations"].as_array() else {
+            return;
+        };
+        let counts = &mut self.output.data.continuation.dropped_thinking_blocks;
+        counts.clear();
+        for change in changes
+            .iter()
+            .filter(|change| change["type"] == "thinking_dropped")
+        {
+            let reason = match str_at(change, "reason") {
+                "prefix_binding_mismatch" => "prefix",
+                "model_binding_mismatch" => "model",
+                "organization_binding_mismatch" => "organization",
+                _ => "other",
+            };
+            let (count, first) = counts.entry(reason).or_default();
+            *count += 1;
+            if first.is_none()
+                && let Some((message, part)) = str_at(change, "path")
+                    .strip_prefix("messages.")
+                    .and_then(|path| path.split_once(".content."))
+                && let (Ok(message), Ok(part)) = (message.parse::<usize>(), part.parse::<usize>())
+            {
+                *first = Some(format!("messages.{message}.content.{part}"));
+            }
+        }
+    }
+
     fn stop_message(&mut self, events: &mut Vec<StreamEvent>) {
+        let facts = &mut self.output.data.continuation;
+        if let Some(fallback) = &mut facts.model_fallback {
+            for ((_, usage), category) in self.declined.iter_mut().zip(&self.triggers) {
+                usage.unbilled = free_refusal(usage, category.as_deref());
+            }
+            fallback.declined = std::mem::take(&mut self.declined);
+        }
+        if self.anthropic
+            && self.stop_reason.as_deref() == Some("refusal")
+            && let Some(mut usage) = self.output.data.usage.clone()
+        {
+            usage.unbilled = free_refusal(
+                &usage,
+                facts
+                    .stop_details
+                    .as_ref()
+                    .and_then(|v| v["category"].as_str()),
+            );
+            self.output.usage(usage, events);
+        }
         self.output
             .finish(self.stop_reason.as_deref().unwrap_or("stop"), events);
         self.output.terminal(TerminalKind::Finished, "message_stop");
@@ -612,6 +709,8 @@ impl StreamCodec for Stream {
                 self.stop_block(n, &mut events);
             }
             "message_delta" => {
+                self.transformations(&data);
+                self.transformations(&data["delta"]);
                 self.usage(&data["usage"], &mut events);
                 if let Some(reason) = data["delta"]["stop_reason"].as_str() {
                     self.stop_reason = Some(reason.into());

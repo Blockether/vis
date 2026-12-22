@@ -98,9 +98,13 @@ impl ImageReplay {
 
     pub(crate) fn project(&self, request: &mut vis_engine::driver::CallRequest) {
         let mut groups = BTreeMap::<usize, Vec<Part>>::new();
-        let caption = self.visit(&request.request.messages, |at, part| {
-            groups.entry(at).or_default().push(part.clone());
-        });
+        let caption = self.visit_at(
+            &request.request.messages,
+            request.preserves_thinking(),
+            |at, part| {
+                groups.entry(at).or_default().push(part.clone());
+            },
+        );
         if groups.is_empty() {
             return;
         }
@@ -155,9 +159,14 @@ impl ImageReplay {
         request.cache = None;
     }
 
-    fn visit(
+    fn visit(&self, messages: &[Message], add: impl FnMut(usize, &Part)) -> Option<(usize, usize)> {
+        self.visit_at(messages, false, add)
+    }
+
+    fn visit_at(
         &self,
         messages: &[Message],
+        bound: bool,
         mut add: impl FnMut(usize, &Part),
     ) -> Option<(usize, usize)> {
         if self.images.is_empty() && self.omitted.is_empty() {
@@ -234,7 +243,8 @@ impl ImageReplay {
                     positions
                         .get(scope)
                         .copied()
-                        .filter(|_| scope.iteration != 0)
+                        // A caption needs a standalone text slot for its byte offset.
+                        .filter(|_| scope.iteration != 0 || (bound && offset.is_none()))
                         .unwrap_or(messages.len())
                 })
                 // A reopening can change the list after the original answer.
@@ -1273,6 +1283,30 @@ mod tests {
             }
         }
         assert_eq!(labels(&plan(&db, &run, 4, &[])).len(), 2);
+    }
+
+    #[test]
+    fn bound_omitted_upload_stays_with_its_request() {
+        let mut user = vis_engine::transcript::text_message(Role::User, "upload");
+        user.parts.mark_upload_turn(1);
+        let messages = [
+            user,
+            vis_engine::transcript::text_message(Role::Assistant, "done"),
+            vis_engine::transcript::text_message(Role::User, "next"),
+        ];
+        let replay = ImageReplay {
+            omitted: vec![(
+                Scope {
+                    turn: 1,
+                    iteration: 0,
+                },
+                json!({"id":"a","filename":"x","reason":"budget"}),
+            )],
+            ..Default::default()
+        };
+        let mut notes = Vec::new();
+        replay.visit_at(&messages, true, |at, _| notes.push(at));
+        assert_eq!(notes, [1]);
     }
 
     #[test]

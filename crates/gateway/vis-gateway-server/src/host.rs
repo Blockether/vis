@@ -328,6 +328,17 @@ fn pricing(fleet: Vec<vis_llm_providers::router::Provider>, route: &Route) -> se
             }
         }
     }
+    // A cold fleet may not list the model that served a pinned call or fallback.
+    if matches!(
+        route.provider.as_str(),
+        "anthropic" | "anthropic-coding-plan"
+    ) && let Some(preset) = vis_llm_providers::presets::preset(&route.provider)
+        && let Some(rate) = vis_llm_providers::catalog::Catalog::default()
+            .lookup(*preset, &route.model)
+            .pricing
+    {
+        return rate;
+    }
     // Use the cheapest paid catalog rate when the route has no rate.
     fallback.map_or_else(
         || serde_json::json!({"input":5.0,"output":15.0}),
@@ -604,6 +615,25 @@ mod tests {
                 let failed = spawn_blocking(|| panic!("blocking task failed"));
                 assert!(failed.await.unwrap_err().is_panic());
             });
+    }
+
+    #[test]
+    fn cold_anthropic_fleet_prices_failed_attempts_from_the_catalog() {
+        for provider in ["anthropic", "anthropic-coding-plan"] {
+            for (model, input, output, cached) in [
+                ("claude-opus-5-6", 4.0, 20.0, 0.2),
+                ("claude-sonnet-5-6", 2.0, 10.0, 0.1),
+            ] {
+                let route = Route {
+                    provider: provider.into(),
+                    model: model.into(),
+                };
+                let rates = pricing(Vec::new(), &route);
+                assert_eq!(rates["input"].as_f64(), Some(input));
+                assert_eq!(rates["output"].as_f64(), Some(output));
+                assert_eq!(rates["cache_read"].as_f64(), Some(cached));
+            }
+        }
     }
 
     #[test]

@@ -300,7 +300,10 @@ impl Pool {
                 }
                 // Compare the caller's transcript, not the cleaned replay body.
                 let mut history = plan.starting_history;
-                if let Some(assistant) = messages::assistant_wire(&reply.parts) {
+                if let Some(assistant) = messages::assistant_wire(
+                    &reply.parts,
+                    plan.identity.fields["model"].as_str().unwrap_or_default(),
+                ) {
                     history.push(comparable(&assistant));
                 } else if !paused {
                     return None;
@@ -451,7 +454,18 @@ impl Plan {
             return wire;
         };
         if self.delta.is_none() && !self.bypass {
-            let invalid_thinking = self.invalid_thinking;
+            // A fold can replace messages at the old indices. Let the binding
+            // check remove exactly the blocks that no longer match.
+            let invalid_thinking = if messages::preserves_thinking(
+                "anthropic",
+                self.identity.fields["model"].as_str().unwrap_or_default(),
+            ) && self.identity.fields["thinking"]["block_binding"]["prefix_mismatch_behavior"]
+                == "drop_block"
+            {
+                0
+            } else {
+                self.invalid_thinking
+            };
             let refused = &self.refused;
             let original = &self.starting_history;
             let mut index = 0;
@@ -805,6 +819,29 @@ mod tests {
         assert_eq!(replay["thread"]["type"], "create");
         assert_eq!(replay["messages"].as_array().unwrap().len(), 3);
         assert_eq!(replay["messages"][2]["content"], "different");
+    }
+
+    #[test]
+    fn bound_threads_leave_prefix_validation_to_claude_after_folding() {
+        let mut pool = Pool::default();
+        let http = wire(request_with_delta());
+        let mut fields = body(http.clone());
+        fields["model"] = json!("claude-opus-5-6");
+        fields["thinking"] =
+            json!({"type":"adaptive","block_binding":{"prefix_mismatch_behavior":"drop_block"}});
+        for n in 0..2 {
+            fields["system"] = json!(format!("prompt {n}"));
+            let plan = pool.plan_body("a", &http, fields.clone(), n).unwrap();
+            pool.accept("a", plan, Some(&accepted()), false, n);
+        }
+        fields["messages"][0]["content"] = json!("summary");
+        fields["messages"][1]["content"] =
+            json!([{"type":"thinking","signature":"new"},{"type":"text","text":"done"}]);
+        let plan = pool.plan_body("a", &http, fields, 2).unwrap();
+        assert_eq!(
+            body(plan.wire(&http))["messages"][1]["content"][0]["signature"],
+            "new"
+        );
     }
 
     #[test]

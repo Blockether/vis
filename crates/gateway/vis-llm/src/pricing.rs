@@ -47,6 +47,9 @@ impl Breakdown {
 }
 
 pub fn price(rates: &Value, usage: &Usage) -> Option<Breakdown> {
+    if usage.unbilled {
+        return Some(Breakdown::default());
+    }
     let read = |row: &Value, key: &str| row[key].as_f64().filter(|n| n.is_finite() && *n >= 0.0);
     let tier_rate = |key| {
         rates["tiers"]
@@ -99,6 +102,17 @@ pub fn price(rates: &Value, usage: &Usage) -> Option<Breakdown> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn waived_refusal_keeps_tokens_without_charging_input() {
+        let usage = Usage {
+            input: 535,
+            unbilled: true,
+            ..Usage::default()
+        };
+        let rates = json!({"input":4,"output":15});
+        assert_eq!(price(&rates, &usage).unwrap().total(), 0.0);
+    }
 
     #[test]
     fn price_splits_cache_writes_by_ttl() {

@@ -2787,6 +2787,30 @@ mod tests {
     }
 
     #[test]
+    fn recommended_anthropic_routes_prefer_current_models_and_keep_older_catalogs() {
+        for provider in ["anthropic", "anthropic-coding-plan"] {
+            for (preset, family) in [
+                ("quality", "opus"),
+                ("balanced", "sonnet"),
+                ("cost", "sonnet"),
+            ] {
+                let setting = json!({"mode":"recommended","preset":preset});
+                let current = format!("claude-{family}-5-6");
+                let previous = format!("claude-{family}-5-5");
+                for models in [
+                    vec![previous.clone(), current.clone()],
+                    vec![previous.clone()],
+                ] {
+                    let fleet = json!({"providers":[{"id":provider,"models":models}]});
+                    let routes = ordered_routes(&setting, &fleet, |_| true);
+                    assert_eq!(routes[0].model, *models.last().unwrap());
+                    assert_eq!(routes.len(), models.len());
+                }
+            }
+        }
+    }
+
+    #[test]
     fn priority_uses_the_project_catalog_and_skips_exhausted_providers() {
         let fleet = json!({"providers":[
             {"id":"openai-codex","models":["gpt-6-luna","gpt-6.2-sol","gpt-6.3-astra"]},

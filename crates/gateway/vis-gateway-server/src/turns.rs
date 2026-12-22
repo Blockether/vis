@@ -2138,6 +2138,26 @@ impl driver::Journal for NativeTurns {
                 _ => None,
             };
             let mut cost = cost;
+            if let Record::Step(step) = &record
+                && let Some(fallback) = &step.model_fallback
+                && let Some(route) = step
+                    .assistant
+                    .origin
+                    .as_ref()
+                    .or(step.selected_route.as_ref())
+            {
+                for (model, usage) in &fallback.declined {
+                    let prior = canonical::Route {
+                        provider: route.provider.clone(),
+                        model: model.clone(),
+                    };
+                    if let Some(rates) = self.0.factories.pricing(&prior)
+                        && let Some(price) = cost::price(&rates, usage)
+                    {
+                        cost.get_or_insert_default().add(price);
+                    }
+                }
+            }
             for price in side.iter().filter_map(rescue::usage::SideCall::cost) {
                 cost.get_or_insert_default().add(price);
             }
@@ -2492,6 +2512,10 @@ impl TurnPolicy {
         request: &driver::CallRequest,
         reply: &canonical::FinalResponse,
     ) {
+        let dropped = &reply.continuation.dropped_thinking_blocks;
+        if !dropped.is_empty() {
+            glog!(session = self.sid; "Claude dropped thinking blocks by reason (count, first path) {dropped:?}");
+        }
         if let Some(tokens) = reply.usage.as_ref() {
             let route = reply.route.as_ref().or(request.route.as_ref());
             let budget = self.context_budget(request, route);
@@ -2647,7 +2671,14 @@ fn project_cache(
 
 const BUDGET_NOTICE: &str = "\n\nBudget: ";
 
-fn budget_notice(messages: &mut [Message], notice: &str) {
+fn budget_notice(messages: &mut Vec<Message>, notice: &str, bound: bool) {
+    if bound {
+        messages.push(
+            text_message(Role::User, format!("Budget: {notice}"))
+                .with_kind(MessageKind::PressureHint),
+        );
+        return;
+    }
     use vis_llm_providers::canonical::Content;
     if let Some(message) = messages
         .last_mut()
@@ -2850,7 +2881,8 @@ impl driver::Policy for TurnPolicy {
             .get()
             .and_then(|(limit, used)| agents::budget_notice(limit, used));
         if let Some(notice) = &notice {
-            budget_notice(&mut request.request_mut().messages, notice);
+            let bound = request.preserves_thinking();
+            budget_notice(&mut request.request_mut().messages, notice, bound);
         }
         project_cache(request, self.prior.as_ref(), pending);
     }
@@ -2927,7 +2959,7 @@ impl driver::Policy for TurnPolicy {
         &self,
         mut request: driver::CallRequest,
     ) -> Result<driver::CallRequest, RunError> {
-        // Reminders are for this send, not for delegation or replay after overflow.
+        // Only accepted requests with bound thinking retain the reminder in this turn.
         let count = request.request.messages.len();
         self.project_pressure(&mut request);
         self.audit.hint.set(request.request.messages.len() > count);
@@ -3680,6 +3712,15 @@ mod tests {
     }
 
     #[test]
+    fn bound_child_budget_keeps_the_original_prefix() {
+        let original = text_message(Role::User, "original");
+        let mut messages = vec![original.clone()];
+        budget_notice(&mut messages, "4 left.", true);
+        assert_eq!(messages[0], original);
+        assert_eq!(messages[1].parts.kind(), Some(MessageKind::PressureHint));
+    }
+
+    #[test]
     fn child_budget_notice_keeps_the_tool_result_as_the_last_message() {
         use vis_llm_providers::canonical::Content;
         let mut messages = vec![
@@ -3696,7 +3737,7 @@ mod tests {
                 ],
             ),
         ];
-        budget_notice(&mut messages, "4 of 8 iterations left.");
+        budget_notice(&mut messages, "4 of 8 iterations left.", false);
         assert_eq!(messages.len(), 2);
         assert_eq!(messages[0], text_message(Role::User, "Check the fixture."));
         assert!(matches!(
@@ -3710,8 +3751,8 @@ mod tests {
     #[test]
     fn a_shell_notice_with_a_child_budget_is_still_delivered() {
         let note = "Shell · p1: finished";
-        let mut messages = [text_message(Role::User, note)];
-        budget_notice(&mut messages, "4 of 8 iterations left.");
+        let mut messages = vec![text_message(Role::User, note)];
+        budget_notice(&mut messages, "4 of 8 iterations left.", false);
         assert!(!super::includes_context(&messages, 1, note));
         messages[0].parts.mark_context(1);
         assert!(super::includes_context(&messages, 1, note));

@@ -3,12 +3,14 @@
 use crate::reducer::bounded;
 use serde_json::{Value, json};
 use vis_llm_providers::{
-    canonical::{Route, StreamFailure, Usage},
+    canonical::{ModelFallback, Route, StreamFailure, Usage},
     error::{self, Category, Classification, Evidence},
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Recovery {
+    pub served: Option<Route>,
+    pub fallback: Option<ModelFallback>,
     pub usage: Option<Usage>,
     pub sent_output_budget: Option<u64>,
     pub next_output_budget: Option<u64>,
@@ -207,6 +209,11 @@ impl Failure {
                     "Provider stream interrupted"
                 },
                 "Review the last output, then Continue. If it repeats, switch provider/model.",
+            ),
+            InvalidRequest if code == Some("schema_enforcement_failed") => (
+                "invalid-request",
+                "Claude could not match the requested schema",
+                "Retry the same request. If it fails again, simplify the schema.",
             ),
             InvalidRequest if code == Some("model_metadata_unavailable") => (
                 "model-metadata",

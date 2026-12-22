@@ -15,6 +15,18 @@ fn vis_provider_error_vectors() {
         ),
         (None, "closed", Unknown, false),
         (
+            Some(404),
+            r#"{"error":{"type":"not_found_error","message":"model: claude-opus-5-6"}}"#,
+            ModelUnavailable,
+            false,
+        ),
+        (
+            Some(404),
+            r#"{"error":{"type":"not_found_error","message":"file: file_123"}}"#,
+            InvalidRequest,
+            false,
+        ),
+        (
             Some(400),
             r#"{"error":{"message":"bad"}}"#,
             InvalidRequest,

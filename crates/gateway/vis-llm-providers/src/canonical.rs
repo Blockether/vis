@@ -347,6 +347,9 @@ pub struct CanonicalRequest {
     pub tool_choice: ToolChoice,
     pub reasoning_effort: Option<String>,
     pub max_tokens: Option<u64>,
+    /// A short Vis helper answer may need extra room for mandatory thinking.
+    #[serde(skip)]
+    pub short_answer: bool,
     pub cache_account: Option<String>,
     pub cache_key: Option<String>,
     pub stream: bool,
@@ -358,6 +361,9 @@ pub struct CanonicalRequest {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Usage {
+    /// A refusal can report tokens even when the provider waives the charge.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unbilled: bool,
     /// Total input, including cache reads and writes.
     pub input: u64,
     pub output: u64,
@@ -401,6 +407,9 @@ pub enum TerminalKind {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelFallback {
+    /// Earlier attempts only. The final attempt is the response usage.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub declined: Vec<(String, Usage)>,
     pub from: String,
     pub to: String,
     pub category: Option<String>,
@@ -415,6 +424,9 @@ pub struct ExactInputCount {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ContinuationFacts {
+    /// Counts and first validated paths by reason. Never retain provider input.
+    #[serde(skip)]
+    pub dropped_thinking_blocks: std::collections::BTreeMap<&'static str, (usize, Option<String>)>,
     /// Only the Messages updates mode returns public notes in thinking blocks.
     #[serde(skip)]
     pub public_updates: bool,

@@ -853,6 +853,7 @@ impl Provider for ModelDriver {
 }
 
 struct Failed {
+    recovery: Option<Box<Recovery>>,
     failure: StreamFailure,
     class: Box<Classification>,
     repair: Option<Repair>,
@@ -876,13 +877,14 @@ impl Failed {
     }
 
     fn into_failure(self) -> Failure {
-        let recovery = self
-            .overflow
-            .map_or_else(Recovery::default, |overflow| Recovery {
-                reported_input: Some(overflow.input.tokens),
-                reported_limit: Some(overflow.limit),
-                ..Recovery::default()
-            });
+        let recovery = self.recovery.map(|r| *r).unwrap_or_else(|| {
+            self.overflow
+                .map_or_else(Recovery::default, |overflow| Recovery {
+                    reported_input: Some(overflow.input.tokens),
+                    reported_limit: Some(overflow.limit),
+                    ..Recovery::default()
+                })
+        });
         Failure {
             stream: self.failure,
             classification: *self.class,
@@ -909,6 +911,7 @@ impl Failed {
             class: Box::new(class),
             repair: request_repair(&e),
             thread_refusal: false,
+            recovery: None,
             overflow: None,
             thread_repair: raw
                 .pointer("/error/details/error_code")
@@ -1103,6 +1106,12 @@ impl ModelDriver {
 
     fn timeouts(&self, def: &Definition) -> Timeouts {
         let mut timeouts = self.0.timeouts;
+        if matches!(def.id.as_str(), "anthropic" | "anthropic-coding-plan")
+            && timeouts.wall == Timeouts::default().wall
+        {
+            // Long adaptive thinking may keep making progress for several minutes.
+            timeouts.wall = 900_000;
+        }
         if def.id == "github-copilot" {
             let base = Timeouts::default();
             if timeouts.wall == base.wall {
@@ -1309,45 +1318,57 @@ impl ModelDriver {
                 tried.insert(key);
                 continue;
             }
+            let target = Target {
+                def,
+                model,
+                account: pick.account.as_deref(),
+            };
             let start = self.now();
             match self
-                .run_pick(
-                    call,
-                    slot,
-                    Target {
-                        def,
-                        model,
-                        account: pick.account.as_deref(),
-                    },
-                    standby.is_some(),
-                    || {
-                        let event = pending.take().zip(last.as_ref()).and_then(
-                            |((from, elapsed), failed)| {
+                .run_pick(call, slot, target, standby.is_some(), || {
+                    let event =
+                        pending
+                            .take()
+                            .zip(last.as_ref())
+                            .and_then(|((from, elapsed), failed)| {
                                 fallback_event(from, pick, failed, self.0.clock.wall_ms(), elapsed)
-                            },
-                        );
-                        // A route the router refused sent nothing, but the switch is still a fallback.
-                        let event = event.or_else(|| {
-                            skipped.take().map(|from: &Pick| {
-                                serde_json::json!({"event/type":"llm.routing/provider-fallback",
+                            });
+                    // A route the router refused sent nothing, but the switch is still a fallback.
+                    let event = event.or_else(|| {
+                        skipped.take().map(|from: &Pick| {
+                            serde_json::json!({"event/type":"llm.routing/provider-fallback",
                                     "reason":"provider-unavailable",
                                     "from-provider":from.provider,"from-model":from.model,
                                     "to-provider":pick.provider,"to-model":pick.model,
                                     "at-ms":self.0.clock.wall_ms(),"error":"Provider unavailable"})
-                            })
-                        });
-                        trace.extend(event);
-                    },
-                )
+                        })
+                    });
+                    trace.extend(event);
+                })
                 .await
             {
                 Ok(mut reply) => {
                     reply.continuation.routing_trace = trace;
                     reply.continuation.account.clone_from(&pick.account);
-                    self.spent(model, reply.usage.as_ref());
+                    self.charge_pick(
+                        &fleet,
+                        target,
+                        reply.route.as_ref(),
+                        reply.usage.as_ref(),
+                        reply.continuation.model_fallback.as_ref(),
+                    );
                     return Ok(reply);
                 }
                 Err(failed) => {
+                    if let Some(recovery) = failed.recovery.as_deref() {
+                        self.charge_pick(
+                            &fleet,
+                            target,
+                            recovery.served.as_ref(),
+                            recovery.usage.as_ref(),
+                            recovery.fallback.as_ref(),
+                        );
+                    }
                     let class = &failed.class;
                     let configured = self.0.retry.configured_transient(class);
                     if failed.failure.reached_output
@@ -1590,10 +1611,12 @@ impl ModelDriver {
         let mut style = style_for(&resolved);
         let mut request = call.request.as_ref().clone();
         request.model.clone_from(&model.name);
+        vis_llm_providers::reasoning::reserve_thinking(&mut request);
         request.cache_account = resolved.account.clone().or(request.cache_account);
         // The Anthropic plan inherits the one-hour cache policy. Do not send
         // that policy to compatible Messages servers. An explicit marker wins.
         if style == ApiStyle::Messages
+            && !request.short_answer
             && prompt_cache_ttl(id) == Some(CacheTtl::OneHour)
             && request
                 .messages
@@ -1964,6 +1987,40 @@ impl ModelDriver {
     }
 
     /// Count the tokens and the priced cost of one accepted response.
+    fn charge_pick(
+        &self,
+        fleet: &[router::Provider],
+        target: Target<'_>,
+        route: Option<&Route>,
+        usage: Option<&vis_llm_providers::canonical::Usage>,
+        fallback: Option<&vis_llm_providers::canonical::ModelFallback>,
+    ) {
+        let Target { def, model, .. } = target;
+        let charge_model = |name: &str, usage| {
+            let configured = fleet
+                .iter()
+                .find(|p| p.id == def.id)
+                .and_then(|p| p.models.iter().find(|m| m.name == name));
+            if let Some(model) = configured {
+                self.spent(model, usage);
+            } else {
+                self.spent(&self.0.catalog.lookup(def.preset_or_custom(), name), usage);
+            }
+        };
+        if let Some(fallback) = fallback {
+            for (name, tokens) in &fallback.declined {
+                charge_model(name, Some(tokens));
+            }
+        }
+        if fallback.is_some()
+            && let Some(route) = route
+        {
+            charge_model(&route.model, usage);
+        } else {
+            self.spent(model, usage);
+        }
+    }
+
     fn spent(&self, model: &Model, usage: Option<&vis_llm_providers::canonical::Usage>) {
         let Some(usage) = usage else {
             return;
@@ -2016,10 +2073,12 @@ impl ModelDriver {
         };
         let started = self.now();
         let mut plan = None;
+        let mut sent_output_budget = None;
         let wire = match style {
             ApiStyle::Chat => chat::build_request_with_history(request, facts, chat_history),
             ApiStyle::Messages => {
                 let (mut wire, body) = messages::prepare_request(request, facts);
+                sent_output_budget = body["max_tokens"].as_u64();
                 if facts.provider == "anthropic"
                     && facts.anthropic_identity.is_none()
                     && !session_id.is_empty()
@@ -2050,10 +2109,17 @@ impl ModelDriver {
             }
         };
         slot.encoded(self.now().saturating_sub(started));
+        let record_budget = |mut failure: Failed| {
+            if let Some(recovery) = failure.recovery.as_mut() {
+                recovery.sent_output_budget = sent_output_budget;
+            }
+            failure
+        };
         let Some(mut pending) = plan else {
             return self
                 .send_wire(wire, style, request, facts, slot, timeouts)
                 .await
+                .map_err(record_budget)
                 .map(|reply| (reply, true));
         };
         if pending.invalid_input() {
@@ -2088,7 +2154,9 @@ impl ModelDriver {
             result.as_ref().is_err_and(|error| error.thread_refusal),
             self.now(),
         );
-        result.map(|reply| (reply, can_replay))
+        result
+            .map_err(record_budget)
+            .map(|reply| (reply, can_replay))
     }
 
     async fn send_wire(
@@ -2388,16 +2456,29 @@ impl ModelDriver {
         headers: &Headers,
         reached: bool,
     ) -> Result<FinalResponse, Failed> {
+        let anthropic = matches!(
+            route.provider.as_str(),
+            "anthropic" | "anthropic-coding-plan"
+        );
         if let Some(selected) = &mut reply.route {
             selected.provider = route.provider;
         } else {
             reply.route = Some(route);
         }
+        let recover = |mut failure: Failed| {
+            failure.recovery = Some(Box::new(Recovery {
+                served: reply.route.clone(),
+                fallback: reply.continuation.model_fallback.clone(),
+                usage: reply.usage.clone(),
+                ..Recovery::default()
+            }));
+            failure
+        };
         if matches!(
             reply.continuation.terminal_kind,
             Some(TerminalKind::Truncated | TerminalKind::Failed) | None
         ) {
-            return Err(self.failed(
+            return Err(recover(self.failed(
                 Evidence {
                     kind: Some(FailureKind::Truncated),
                     headers: Some(headers),
@@ -2406,7 +2487,36 @@ impl ModelDriver {
                     ..Evidence::default()
                 },
                 "stream_truncated",
-            ));
+            )));
+        }
+        if anthropic && let Some(code) = reply.continuation.raw_finish_reason.as_deref() {
+            let stop = match code {
+                "max_tokens" => Some((
+                    FailureKind::OutputBudgetExhausted,
+                    "Claude reached its output token budget.",
+                )),
+                "model_context_window_exceeded" => Some((
+                    FailureKind::ContextOverflow,
+                    "Claude reached its context window.",
+                )),
+                "schema_enforcement_failed" => Some((
+                    FailureKind::SchemaEnforcementFailed,
+                    "Claude could not satisfy the requested schema.",
+                )),
+                _ => None,
+            };
+            if let Some((kind, message)) = stop {
+                return Err(recover(self.failed(
+                    Evidence {
+                        kind: Some(kind),
+                        headers: Some(headers),
+                        message,
+                        reached_output: reached,
+                        ..Evidence::default()
+                    },
+                    code,
+                )));
+            }
         }
         if matches!(
             reply.finish,
@@ -2424,7 +2534,7 @@ impl ModelDriver {
                 "refusal",
             );
             failure.thread_refusal = reply.finish == Some(FinishReason::Refusal);
-            return Err(failure);
+            return Err(recover(failure));
         }
         Ok(reply)
     }
@@ -2485,8 +2595,14 @@ mod duplicate_tests {
     }
     struct Http;
     impl HttpPort for Http {
-        fn send(&self, _: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
-            let body = br#"{"choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}]}"#.to_vec();
+        fn send(&self, request: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
+            let body = if request.url.ends_with("/messages") {
+                let sent: Value = serde_json::from_slice(&request.body).unwrap();
+                assert_eq!(sent["max_tokens"], 1234);
+                br#"{"type":"message","stop_reason":"max_tokens","content":[],"usage":{"output_tokens":1234}}"#.to_vec()
+            } else {
+                br#"{"choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}]}"#.to_vec()
+            };
             Box::pin(async move {
                 Ok(HttpResponse {
                     status: 200,
@@ -2520,6 +2636,186 @@ mod duplicate_tests {
             Poll::Ready(result) => result,
             Poll::Pending => panic!("expected a scripted result"),
         }
+    }
+
+    #[test]
+    fn fallback_spend_uses_each_models_rates_once() {
+        use vis_llm_providers::canonical::{ModelFallback, Usage};
+        let http = Rc::new(Http);
+        let time = Rc::new(Time::default());
+        let driver = ModelDriver::builder(
+            Configured::default(),
+            http.clone(),
+            time.clone(),
+            time,
+            http,
+        )
+        .build();
+        let model = |name: &str, rate: u64| Model {
+            pricing: Some(serde_json::json!({"input":rate,"output":rate})),
+            ..Model::from_name(name)
+        };
+        let def = Definition {
+            id: "anthropic".into(),
+            models: vec![model("first", 4), model("second", 5)],
+            ..Default::default()
+        };
+        let target = Target {
+            def: &def,
+            model: &def.models[0],
+            account: None,
+        };
+        let mut provider = def.row(&driver.0.catalog, &[]);
+        provider.models = def.models.clone();
+        let route = Route {
+            provider: def.id.clone(),
+            model: "second".into(),
+        };
+        let usage = Usage {
+            input: 1_000_000,
+            ..Usage::default()
+        };
+        let fallback = ModelFallback {
+            from: "first".into(),
+            to: route.model.clone(),
+            category: Some("bio".into()),
+            declined: vec![("first".into(), usage.clone())],
+        };
+        driver.charge_pick(
+            &[provider],
+            target,
+            Some(&route),
+            Some(&usage),
+            Some(&fallback),
+        );
+        let (tokens, cost) = *driver.0.spend.borrow();
+        assert_eq!(tokens, 2_000_000);
+        assert!((cost - 9.0).abs() < 1e-10);
+    }
+
+    #[test]
+    fn output_recovery_reports_the_wire_budget_and_keeps_the_cap() {
+        let http = Rc::new(Http);
+        let time = Rc::new(Time::default());
+        let driver = ModelDriver::builder(
+            Configured::default(),
+            http.clone(),
+            time.clone(),
+            time,
+            http,
+        )
+        .build();
+        let request = CanonicalRequest {
+            model: "claude-opus-5-6".into(),
+            max_tokens: Some(4096),
+            messages: vec![text_message(Role::User, "hi")],
+            ..Default::default()
+        };
+        let mut facts = ProviderFacts {
+            provider: "anthropic".into(),
+            ..Default::default()
+        };
+        facts
+            .extra_body
+            .insert("max_tokens".into(), serde_json::json!(1234));
+        for session_id in ["", "thread"] {
+            let error = ready(driver.attempt(Attempt {
+                chat_history: None,
+                session_id,
+                turn_id: "t",
+                request: &request,
+                facts: &facts,
+                style: ApiStyle::Messages,
+                project: None,
+                timeouts: Timeouts::default(),
+                slot: &Slot::silent(),
+            }))
+            .unwrap_err()
+            .into_failure();
+            assert_eq!(
+                error.classification.category,
+                Category::OutputBudgetExhausted,
+                "{session_id} {error:?}"
+            );
+            assert_eq!(error.recovery.sent_output_budget, Some(1234));
+            assert_eq!(error.recovery.next_output_budget, None);
+        }
+    }
+
+    #[test]
+    fn anthropic_stops_preserve_usage_and_block_partial_results() {
+        let http = Rc::new(Http);
+        let time = Rc::new(Time::default());
+        let driver = ModelDriver::builder(
+            Configured::default(),
+            http.clone(),
+            time.clone(),
+            time,
+            http,
+        )
+        .build();
+        for (raw, category) in [
+            ("max_tokens", Category::OutputBudgetExhausted),
+            (
+                "model_context_window_exceeded",
+                Category::ContextLengthExceeded,
+            ),
+            ("schema_enforcement_failed", Category::InvalidRequest),
+            ("refusal", Category::ContentFiltered),
+        ] {
+            let route = Route {
+                provider: "anthropic".into(),
+                model: "claude-opus-5-6".into(),
+            };
+            let mut stream = messages::Stream::new(
+                &CanonicalRequest {
+                    model: route.model.clone(),
+                    stream: true,
+                    ..Default::default()
+                },
+                &ProviderFacts {
+                    provider: route.provider.clone(),
+                    ..Default::default()
+                },
+            );
+            for data in [
+                serde_json::json!({"type":"message_start","message":{"usage":{"input_tokens":412}}}),
+                serde_json::json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"partial","name":"read","input":{}}}),
+                serde_json::json!({"type":"content_block_stop","index":0}),
+                serde_json::json!({"type":"message_delta","delta":{"stop_reason":raw},"usage":{"output_tokens":13}}),
+                serde_json::json!({"type":"message_stop"}),
+            ] {
+                stream.feed(vis_llm_providers::sse::Event::Json { name: None, data });
+            }
+            let reply = stream.response();
+            assert!(
+                reply
+                    .parts
+                    .iter()
+                    .any(|part| matches!(part.content, Content::ToolCall(_)))
+            );
+            let failure = driver
+                .finish(reply, route, &Headers::default(), true)
+                .unwrap_err()
+                .into_failure();
+            assert_eq!(failure.classification.category, category);
+            if raw == "schema_enforcement_failed" {
+                assert!(
+                    failure.card("id", None, "schema")["next_step"]
+                        .as_str()
+                        .unwrap()
+                        .starts_with("Retry")
+                );
+            }
+            assert_eq!(failure.recovery.usage.unwrap().output, 13);
+        }
+        let mut def = Definition {
+            id: "anthropic".into(),
+            ..Default::default()
+        };
+        assert!(driver.timeouts(&def).wall > 300_000);
+        def.network = serde_json::json!({"timeout_ms":5000});
+        assert_eq!(driver.timeouts(&def).wall, 5000);
     }
 
     #[test]

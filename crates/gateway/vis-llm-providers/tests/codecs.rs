@@ -1032,3 +1032,25 @@ fn native_titles_are_not_summary_deltas() {
     assert!(reply.continuation.thinking_titles);
     assert_eq!(reply.parts, vec![thinking("Checking totals.\n", "sig")]);
 }
+
+#[test]
+fn claude_56_thread_history_matches_signed_replay() {
+    let parts = vec![text("visible"), thinking("", "sig")];
+    let actual = messages::assistant_wire(&parts, "claude-opus-5-6").unwrap();
+    assert_eq!(actual["content"][1]["signature"], "sig");
+}
+
+#[test]
+fn claude_counts_dropped_thinking_only() {
+    let mut stream = messages::Stream::new(&CanonicalRequest::default(), &ProviderFacts::default());
+    stream.feed(Event::Json { name: None, data: json!({"type":"message_start","message":{"input_transformations":[{"type":"thinking_dropped"},{"type":"other"}]}}) });
+    assert_eq!(
+        stream.response().continuation.dropped_thinking_blocks["other"].0,
+        1
+    );
+    stream.feed(Event::Json { name: None, data: json!({"type":"message_delta","input_transformations":[{"type":"thinking_dropped","reason":"prefix_binding_mismatch","path":"messages.3.content.2"},{"type":"thinking_dropped","reason":"prefix_binding_mismatch"}]}) });
+    assert_eq!(
+        stream.response().continuation.dropped_thinking_blocks["prefix"],
+        (2, Some("messages.3.content.2".into()))
+    );
+}

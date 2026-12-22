@@ -353,6 +353,9 @@ impl Step {
         let mut out = self.input.clone();
         let mut assistant = self.assistant.clone();
         let same_route = target.is_some() && assistant.origin.as_ref() == target;
+        if old_turn.is_some() || !same_route {
+            out.retain(|message| message.parts.kind() != Some(MessageKind::PressureHint));
+        }
         let failed = self.forms.iter().any(|f| f.result.error.is_some());
         let paired = !failed
             && assistant
@@ -423,7 +426,9 @@ impl Step {
             out.push(assistant.with_kind(kind));
         }
         let protected = self.input.iter().chain(&self.follow_up).any(|message| {
-            message.parts.context_iteration().is_none() && !message.parts.is_empty()
+            message.parts.context_iteration().is_none()
+                && message.parts.kind() != Some(MessageKind::PressureHint)
+                && !message.parts.is_empty()
         });
         if !results.is_empty() {
             let mut message = Message::new(Role::User, results).with_kind(MessageKind::ToolResult);
@@ -909,6 +914,26 @@ mod tests {
             assert_eq!(step.stored_forms()[0]["src"], code);
             assert_eq!(step.to_wire()["blocks"][0]["code"], code);
         }
+    }
+
+    #[test]
+    fn pressure_is_bound_to_the_same_turn_and_route() {
+        let mut step = tool_step();
+        let route = Route {
+            provider: "anthropic-coding-plan".into(),
+            model: "claude-opus-5-6".into(),
+        };
+        step.assistant.origin = Some(route.clone());
+        step.input
+            .push(text_message(Role::User, "pressure").with_kind(MessageKind::PressureHint));
+        let has_hint = |target, turn| {
+            step.replay(target, turn)
+                .iter()
+                .any(|m| m.parts.kind() == Some(MessageKind::PressureHint))
+        };
+        assert!(has_hint(Some(&route), None));
+        assert!(!has_hint(None, None));
+        assert!(!has_hint(Some(&route), Some(1)));
     }
 
     fn fold_step(code: &str) -> Step {

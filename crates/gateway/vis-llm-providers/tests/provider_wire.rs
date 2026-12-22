@@ -229,7 +229,10 @@ fn anthropic_fallback_keeps_the_text_and_reports_the_serving_model() {
                 vec![prose.clone(), json!({"type":"fallback","from":{"model":requested},"to":{"model":served},"trigger":{"category":"test-policy"}})]
             },
             "usage":if sticky { json!({"iterations":[{"type":"fallback_message","model":served}]}) }
-                else { Value::Null },
+                else { json!({"input_tokens":412, "output_tokens":264,"iterations":[
+                    {"type":"message","model":requested,"input_tokens":535,"output_tokens":7},
+                    {"type":"fallback_message","model":served,"input_tokens":412,"output_tokens":264}
+                ]}) },
         });
         codec.feed(Event::Json {
             name: None,
@@ -238,6 +241,15 @@ fn anthropic_fallback_keeps_the_text_and_reports_the_serving_model() {
         let response = codec.response();
         assert_eq!(response.route.unwrap().model, served);
         let fallback = response.continuation.model_fallback.unwrap();
+        if sticky {
+            assert!(fallback.declined.is_empty());
+        } else {
+            assert_eq!(fallback.declined.len(), 1);
+            let (model, usage) = &fallback.declined[0];
+            assert_eq!(model, requested);
+            assert_eq!((usage.input, usage.output, usage.unbilled), (535, 7, false));
+            assert_eq!(response.usage.unwrap().input, 412);
+        }
         assert_eq!(
             (fallback.from.as_str(), fallback.to.as_str()),
             (requested, served)
@@ -395,4 +407,29 @@ fn chat_tool_arguments_join_without_losing_text() {
     );
     assert!(events.iter().any(|e| matches!(e, StreamEvent::ToolCallEnd { call, .. } if call.id == "c1" && call.name == "run_python" && call.input == serde_json::json!({"code":"print(1)"}))));
     assert_eq!(codec.response().finish, Some(FinishReason::ToolCalls));
+}
+
+#[test]
+fn anthropic_partial_usage_updates_keep_inputs_and_apply_refusal_rules() {
+    use serde_json::json;
+    let input = CanonicalRequest {
+        model: "claude-opus-5-6".into(),
+        ..Default::default()
+    };
+    let facts = preset("anthropic")
+        .unwrap()
+        .facts(None, ApiStyle::Messages, None, None);
+    for category in ["bio", "cyber"] {
+        let mut codec = messages::Stream::new(&input, &facts);
+        for data in [
+            json!({"type":"message_start","message":{"usage":{"input_tokens":412,"cache_read_input_tokens":9}}}),
+            json!({"type":"message_delta","delta":{"stop_reason":"refusal","stop_details":{"category":category}},"usage":{"output_tokens":0}}),
+            json!({"type":"message_stop"}),
+        ] {
+            codec.feed(Event::Json { name: None, data });
+        }
+        let usage = codec.response().usage.unwrap();
+        assert_eq!(usage.input, 421);
+        assert_eq!(usage.unbilled, category == "cyber");
+    }
 }
