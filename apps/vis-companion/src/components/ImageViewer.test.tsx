@@ -46,6 +46,12 @@ function control(label: string): HTMLButtonElement {
   return button;
 }
 
+function zoomPercent() {
+  const view = document.querySelector<HTMLElement>('[data-slot="viewer-stage"] .transform-gpu')!;
+  const scale = view.style.transform.match(/scale\(([^)]+)\)/)?.[1];
+  return Math.round(Number(scale ?? 1) * 100);
+}
+
 function wheelZoom(deltaY: number) {
   const stage = document.querySelector('[data-slot="viewer-stage"]')!;
   act(() => { stage.dispatchEvent(new WheelEvent('wheel', { deltaY, cancelable: true })); });
@@ -116,20 +122,14 @@ describe('ImageViewer', () => {
     expect(control('Next picture').disabled).toBe(true);
   });
 
-  // The readout is written straight to the DOM rather than through state — a
-  // pinch that re-rendered React on every frame stutters on exactly the devices
-  // that pinch — so this is the only proof the shared maths reached the screen.
   it('zooms through the shared geometry and resets back to fitted', () => {
     wheelZoom(-100);
-    expect(control('Reset zoom').textContent).toBe('125%');
+    expect(zoomPercent()).toBe(125);
     wheelZoom(100);
-    expect(control('Reset zoom').textContent).toBe('100%');
-    wheelZoom(-100);
-    act(() => control('Reset zoom').click());
-    expect(control('Reset zoom').textContent).toBe('100%');
+    expect(zoomPercent()).toBe(100);
   });
 
-  it('keeps zoom on the left, history and file actions in the footer and close last in the header', () => {
+  it('keeps zoom controls off the picture, history and file actions in the footer and close last in the header', () => {
     const footer = document.querySelector('[data-slot="viewer-footer"]')!;
     const bar = document.querySelector('[data-slot="viewer-bar"]')!;
     expect(bar.lastElementChild).toBe(control('Close chart.png'));
@@ -146,9 +146,7 @@ describe('ImageViewer', () => {
     act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
     expect(share).toHaveAttribute('aria-expanded', 'false');
     expect(menu).not.toBeInTheDocument();
-    const fit = control('Reset zoom');
-    expect(footer).not.toContainElement(fit);
-    expect(fit.querySelector('svg')).toBeVisible();
+    expect(document.querySelector('[aria-label="Reset zoom"]')).toBeNull();
     expect(document.querySelector('[data-slot="viewer-zoom"]')).toBeNull();
     expect(document.querySelector('input[aria-label="Zoom"]')).toBeNull();
   });
@@ -225,7 +223,7 @@ describe('ImageViewer', () => {
     expect(tools).toHaveAttribute('aria-pressed', 'true');
     act(() => control('Cancel crop').click());
     expect(footer).not.toHaveAttribute('inert');
-    expect(control('Reset zoom')).toHaveTextContent('125%');
+    expect(zoomPercent()).toBe(125);
   });
 
   it('shows crop presets over the picture and resets them on cancel', () => {
@@ -367,7 +365,7 @@ describe('ImageViewer', () => {
     act(() => control('Pen colour').click());
     expect(document.querySelector('[aria-label="Colour spectrum"]')).toBeNull();
     expect(document.querySelector('input[aria-label="Stroke width"]')).toBeNull();
-    expect(control('Reset zoom')).toBeVisible();
+    expect(document.querySelector('[aria-label="Reset zoom"]')).toBeNull();
     expect(control('Undo')).toBeVisible();
   });
 
@@ -928,7 +926,7 @@ describe('a mouse while the pen is out', () => {
     expect(document.querySelector('textarea')).toHaveValue('Original');
     expect(document.querySelector('textarea')).toHaveFocus();
     expect(document.querySelector('textarea')?.style.fontSize).toBe('36px');
-    expect(control('Reset zoom').textContent).toBe('100%');
+    expect(zoomPercent()).toBe(100);
   });
 
   it.each(['mouse', 'touch'])('moves the selection menu with %s and keeps it inside the viewer', (pointerType) => {
@@ -1009,7 +1007,7 @@ describe('a mouse while the pen is out', () => {
     expect(control('Delete selection')).toBeVisible();
     expect(range).toBeVisible();
     expect(control('Pen colour')).toHaveAttribute('aria-expanded', 'false');
-    expect(control('Reset zoom')).toBeVisible();
+    expect(document.querySelector('[aria-label="Reset zoom"]')).toBeNull();
     act(() => {
       range.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
       for (const width of ['1.5', '2']) {
@@ -1178,9 +1176,9 @@ it('takes the wheel itself, and moves by the distance scrolled', () => {
     surface.dispatchEvent(notch);
   });
   expect(notch.defaultPrevented).toBe(true);
-  expect(control('Reset zoom').textContent).toBe('125%');
+  expect(zoomPercent()).toBe(125);
 
-  act(() => control('Reset zoom').click());
+  wheelZoom(100);
   // Ten frames of a trackpad glide are still less than one notch.
   act(() => {
     for (let i = 0; i < 10; i += 1) {
@@ -1193,7 +1191,7 @@ it('takes the wheel itself, and moves by the distance scrolled', () => {
       );
     }
   });
-  const glided = Number.parseInt(control('Reset zoom').textContent ?? '', 10);
+  const glided = zoomPercent();
   expect(glided).toBeGreaterThan(100);
   expect(glided).toBeLessThan(125);
 });
@@ -1221,12 +1219,12 @@ it("zooms with Safari's own trackpad pinch", () => {
   act(() => {
     surface.dispatchEvent(gesture('gesturechange', 2));
   });
-  expect(control('Reset zoom').textContent).toBe('200%');
+  expect(zoomPercent()).toBe(200);
 
   act(() => {
     surface.dispatchEvent(gesture('gestureend', 2));
   });
-  expect(control('Reset zoom').textContent).toBe('200%');
+  expect(zoomPercent()).toBe(200);
 });
 
 // A phone sends no double click for a double tap on a surface that keeps every touch,
@@ -1252,12 +1250,12 @@ it('zooms in and back out with a double tap of a finger', () => {
   };
 
   tap();
-  expect(control('Reset zoom').textContent).toBe('100%');
+  expect(zoomPercent()).toBe(100);
   tap();
-  expect(control('Reset zoom').textContent).toBe('200%');
+  expect(zoomPercent()).toBe(200);
   tap();
   tap();
-  expect(control('Reset zoom').textContent).toBe('100%');
+  expect(zoomPercent()).toBe(100);
 });
 
 // Regression, user report ("when I click the image I cannot jump to the next

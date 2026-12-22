@@ -36,11 +36,11 @@ describe('a mermaid fence', () => {
     fireEvent.click(open);
     const dialog = await screen.findByRole('dialog', { name: 'Diagram image viewer' });
     expect(dialog.querySelector('img')?.src.startsWith('data:image/svg+xml')).toBe(true);
-    const fit = screen.getByRole('button', { name: 'Reset zoom' });
+    expect(screen.queryByRole('button', { name: 'Reset zoom' })).toBeNull();
     fireEvent.wheel(dialog.querySelector('img')!, { deltaY: -100 });
-    expect(fit).toHaveAccessibleDescription('Zoom 125%');
-    fireEvent.click(fit);
-    expect(fit).toHaveAccessibleDescription('Zoom 100%');
+    expect(dialog).toHaveAccessibleDescription('Zoom 125%');
+    fireEvent.wheel(dialog.querySelector('img')!, { deltaY: 100 });
+    expect(dialog).toHaveAccessibleDescription('Zoom 100%');
     fireEvent.keyDown(dialog, { key: 'Escape' });
     await waitFor(() => expect(dialog).not.toBeInTheDocument());
   });

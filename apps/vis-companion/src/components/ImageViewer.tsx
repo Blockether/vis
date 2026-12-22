@@ -33,7 +33,6 @@ import {
   CopyIcon,
   ShareIcon,
   SaveIcon,
-  FitImageIcon,
   DotsIcon,
   MoveMenuIcon,
   TextToolIcon,
@@ -233,7 +232,7 @@ export function ImageViewer({
   // The zoom, the pan and the swipe are the ones a PDF page takes too
   // (`lib/zoom-surface`). A new picture opens fitted.
   const [scale, setScale] = useState(1);
-  const { viewportRef, transformedRef, handlers, labelRef, apply, reset, zoomBy, transformRef } = useZoomPan({
+  const { viewportRef, transformedRef, handlers, apply, reset, transformRef } = useZoomPan({
     resetKey: shown.src,
     locked: crop !== null,
     selecting: tool === 'select',
@@ -375,6 +374,7 @@ export function ImageViewer({
       className={`${position} inset-0 z-[100] isolate bg-panel text-white [container-type:size]`}
       aria-modal="true"
       aria-label={`${shown.name} image viewer`}
+      aria-description={`Zoom ${Math.round(scale * 100)}%`}
     >
       <div className="absolute inset-0 overflow-hidden bg-panel">
         <ImageFeedback {...{ status, gallery, step, error }} />
@@ -390,23 +390,6 @@ export function ImageViewer({
         </ImageViewport>
 
         <SelectionOverlay {...{ editor, colours }} />
-
-        {!crop && (
-          <div className="absolute bottom-[calc(var(--layout-header)+env(safe-area-inset-bottom)+1rem)] left-4 flex mix-blend-difference">
-            <Button size="icon" variant="outline" nativeClick onClick={reset}
-              aria-label="Reset zoom" title="Fit image" aria-description={`Zoom ${Math.round(scale * 100)}%`}
-              className="!text-[#fff]"
-              onKeyDown={(event) => {
-                if (event.ctrlKey || event.metaKey || event.altKey) return;
-                if (event.key !== '+' && event.key !== '-' && event.key !== '=') return;
-                event.preventDefault();
-                zoomBy(event.key === '-' ? 0.8 : 1.25);
-              }}>
-              <FitImageIcon />
-              <span className="sr-only" ref={labelRef}>{Math.round(scale * 100)}%</span>
-            </Button>
-          </div>
-        )}
 
         <ImageActions {...{
           editor, shown, onClose, editable, gallery, stepTo, step, hasEdits, applyName, applyEdit, busy, run,
