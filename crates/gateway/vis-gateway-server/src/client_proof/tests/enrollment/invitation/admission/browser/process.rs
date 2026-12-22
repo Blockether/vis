@@ -124,6 +124,7 @@ impl Restart {
         for name in ["Reports", "Private", "Unlisted"] {
             std::fs::create_dir(workspace.join(name)).unwrap();
         }
+        std::fs::write(workspace.join("Reports/proof.txt"), "Owner report").unwrap();
         let digest = crate::host::extensions::package::report::build(&home).unwrap();
         // One active membership fixture, not a grant derived from a login.
         std::fs::write(
@@ -293,6 +294,7 @@ fn serve_login(
             let browser = projects::Browser {
                 member: personal::member_policy(target, &ledger, state.member).unwrap(),
                 operator,
+                workspace,
                 label,
                 current,
                 target,

@@ -110,7 +110,8 @@ impl Browser {
         let project = &self.project;
         if discover {
             let selection = self.picker.select_for(requests, &client, project)?;
-            if requests.binding(project)?.personal.is_some() {
+            let binding = requests.binding(project)?;
+            if binding.personal.is_some() || binding.selected.is_some() {
                 self.picker = Picker::default();
                 return Err(Error::Closed);
             }

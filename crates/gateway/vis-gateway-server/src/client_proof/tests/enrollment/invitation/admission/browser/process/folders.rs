@@ -7,16 +7,18 @@ use crate::client_proof::{
     },
     credentials::Credential,
 };
+use crate::store::project_admin::{Action, ProjectAdmin, ProjectStore};
 use vis_gateway_core::membership::Role;
 
+#[derive(Clone)]
 pub(super) struct Roles {
     owner: Target,
-    home: Directory,
+    home: std::sync::Arc<Directory>,
 }
 
 impl picker::Membership for Roles {
     fn installation(&self) -> &[Directory] {
-        std::slice::from_ref(&self.home)
+        std::slice::from_ref(self.home.as_ref())
     }
     fn current<T>(
         &self,
@@ -41,7 +43,14 @@ pub(super) fn operator(
     approved: bool,
 ) -> Operator {
     let home = Directory::pin(&env::current_dir().unwrap()).unwrap();
-    let mut operator = Operator::new(db, live, Roles { owner, home });
+    let mut operator = Operator::new(
+        db,
+        live,
+        Roles {
+            owner,
+            home: home.into(),
+        },
+    );
     operator.protect(&[workspace.join("Private")]).unwrap();
     if approved {
         operator
@@ -51,25 +60,29 @@ pub(super) fn operator(
     operator
 }
 
+type Session = (projects::Browser, personal::Owner, Credential);
+
 pub(super) fn exercise(
-    browser: &mut projects::Browser,
-    owner: &personal::Owner,
-    alice: &Credential,
+    (browser, owner, alice): Session,
+    store: &ProjectStore,
+    admin: &ProjectAdmin,
+    person: vis_crypto::genesis::HumanId,
     post: &std::sync::mpsc::Receiver<crate::server::test_login::Post>,
     tickets: &[String],
-) {
+) -> Session {
+    let list = post.recv_timeout(WAIT).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&list.proof).unwrap(),
+        json!({"hostFolders":true})
+    );
     let parties = owner.parties(&browser.gateway);
-    let op = &mut browser.operator;
-    macro_rules! client {
-        () => {
-            Client {
-                authority: op.authority(),
-                credential: alice,
-                target: owner.target,
-                parties: &parties,
-            }
-        };
-    }
+    let op = &browser.operator;
+    let client = || Client {
+        authority: op.authority(),
+        credential: &alice,
+        target: owner.target,
+        parties: &parties,
+    };
     let bob = Parties {
         gateway: &browser.gateway,
         human: &browser.human,
@@ -82,45 +95,145 @@ pub(super) fn exercise(
         parties: &bob,
     };
     assert!(Folders::new(&op.picker(), other(), &["Reports"]).is_err());
-    assert!(Folders::new(&op.picker(), client!(), &["Private"]).is_err());
-    let folders = Folders::new(&op.picker(), client!(), &["Reports"]).unwrap();
-    for (index, expected) in [
-        json!({"hostFolders":true}),
-        json!({"chooseFolder":"Reports"}),
-    ]
-    .iter()
-    .enumerate()
-    {
-        let request = post.recv_timeout(WAIT).unwrap();
-        assert_eq!(
-            &serde_json::from_slice::<serde_json::Value>(&request.proof).unwrap(),
-            expected
-        );
-        assert!(
-            folders
-                .dispatch(&op.picker(), other(), &request.proof, |_| panic!("member"))
-                .is_err()
-        );
+    assert!(Folders::new(&op.picker(), client(), &["Private"]).is_err());
+    let folders = Folders::new(&op.picker(), client(), &["Reports"]).unwrap();
+    assert!(
         folders
-            .dispatch(&op.picker(), client!(), &request.proof, |value| {
-                assert_eq!(
-                    value,
-                    if index == 0 {
-                        json!({"folders":["Reports"]})
-                    } else {
-                        json!(true)
+            .dispatch(&op.picker(), other(), &list.proof, |_| panic!("member"))
+            .is_err()
+    );
+    folders
+        .dispatch(&op.picker(), client(), &list.proof, |value| {
+            assert_eq!(value, json!({"folders":["Reports"]}));
+            list.accepted
+                .send(serde_json::to_vec(&json!({"value":value,"next":tickets[0]})).unwrap())
+                .unwrap();
+        })
+        .unwrap();
+
+    let prepare = |name| {
+        admin
+            .prepare_folder(
+                person,
+                std::fs::File::open(browser.workspace.join(name)).unwrap(),
+            )
+            .unwrap()
+    };
+    let wrong = prepare("Unlisted");
+    let offer = prepare("Reports");
+    let request = post.recv_timeout(WAIT).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&request.proof).unwrap(),
+        json!({"chooseFolder":"Reports"})
+    );
+    assert!(
+        folders
+            .bind(&op.picker(), other(), &request.proof, |_| panic!("member"))
+            .is_err()
+    );
+    let (browser, owner, alice, folders) = tokio::runtime::Handle::current()
+        .block_on(store.call(move |mut requests| {
+            let mut browser = browser;
+            let op = &mut browser.operator;
+            let parties = owner.parties(&browser.gateway);
+            macro_rules! client {
+                () => {
+                    Client {
+                        authority: op.authority(),
+                        credential: &alice,
+                        target: owner.target,
+                        parties: &parties,
                     }
+                };
+            }
+            let project = offer.project().to_owned();
+            assert!(
+                requests
+                    .bind_selected(wrong, &folders, &op.picker(), client!(), &request.proof)
+                    .is_err()
+            );
+            let pin =
+                requests.bind_selected(offer, &folders, &op.picker(), client!(), &request.proof)?;
+            for action in [Action::Write, Action::Execute] {
+                assert!(
+                    requests
+                        .perform(&client!(), &project, &pin, action, || panic!(
+                            "read-only folder"
+                        ))
+                        .is_err()
                 );
-                request
-                    .accepted
-                    .send(
-                        serde_json::to_vec(&json!({"value":value,"next":tickets[index]})).unwrap(),
-                    )
-                    .unwrap();
-            })
-            .unwrap();
-    }
-    op.withdraw(owner.target).unwrap();
+            }
+            let analytics = env::current_dir().unwrap().join("shared/analytics");
+            let nested = browser.workspace.join("Reports/nested");
+            assert!(requests.has_root(&project));
+            assert!(requests.has_root(projects::ANALYTICS));
+            let pending = requests
+                .file_size(client!(), &project, &pin, "proof.txt")?
+                .preview(&mut requests, client!())?;
+            std::fs::rename(&analytics, &nested).unwrap();
+            assert!(
+                pending
+                    .publish(&mut requests, client!(), |_| panic!("overlap"))
+                    .is_err()
+            );
+            assert!(!requests.has_root(&project));
+            assert!(
+                requests
+                    .file_size(client!(), &project, &pin, "proof.txt")
+                    .is_err()
+            );
+            assert!(!requests.has_root(projects::ANALYTICS));
+            std::fs::rename(&nested, &analytics).unwrap();
+            assert!(requests.has_root(projects::ANALYTICS));
+            let bob = Client {
+                authority: op.authority(),
+                credential: &browser.current,
+                target: browser.target,
+                parties: &Parties {
+                    gateway: &browser.gateway,
+                    human: &browser.human,
+                    client: &browser.client,
+                },
+            };
+            assert!(
+                requests
+                    .file_size(bob, &project, &pin, "proof.txt")
+                    .is_err()
+            );
+            let size = requests.file_size(client!(), &project, &pin, "proof.txt")?;
+            size.preview(&mut requests, client!())?
+                .publish(&mut requests, client!(), |text| {
+                    assert_eq!(text, "Owner report")
+                })?;
+            let stale = requests
+                .file_size(client!(), &project, &pin, "proof.txt")?
+                .preview(&mut requests, client!())?;
+            op.withdraw(owner.target).unwrap();
+            assert!(
+                stale
+                    .publish(&mut requests, client!(), |_| panic!("withdrawn preview"))
+                    .is_err()
+            );
+            assert!(
+                requests
+                    .file_size(client!(), &project, &pin, "proof.txt")
+                    .is_err()
+            );
+            Ok((browser, owner, alice, folders))
+        }))
+        .unwrap();
+    request
+        .accepted
+        .send(serde_json::to_vec(&json!({"value":true,"next":tickets[1]})).unwrap())
+        .unwrap();
+    let op = &browser.operator;
+    let parties = owner.parties(&browser.gateway);
+    let client = Client {
+        authority: op.authority(),
+        credential: &alice,
+        target: owner.target,
+        parties: &parties,
+    };
     let request = post.recv_timeout(WAIT).unwrap();
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&request.proof).unwrap(),
@@ -128,7 +241,7 @@ pub(super) fn exercise(
     );
     assert!(
         folders
-            .dispatch(&op.picker(), client!(), &request.proof, |_| panic!(
+            .dispatch(&op.picker(), client, &request.proof, |_| panic!(
                 "withdrawn"
             ))
             .is_err()
@@ -137,4 +250,5 @@ pub(super) fn exercise(
         .accepted
         .send(serde_json::to_vec(&json!({"value":{"denied":true},"next":tickets[2]})).unwrap())
         .unwrap();
+    (browser, owner, alice)
 }

@@ -34,11 +34,12 @@ fn attachment(file: &Descriptor, bytes: &[u8]) -> serde_json::Value {
         "base64":vis_codec::base64::base64_encode(bytes)})
 }
 
-const ANALYTICS: &str = "11111111-2222-4333-8444-555555555555";
+pub(super) const ANALYTICS: &str = "11111111-2222-4333-8444-555555555555";
 
 pub(super) struct Browser {
     pub member: personal::Member,
     pub operator: folders::Operator,
+    pub workspace: PathBuf,
     pub current: Credential,
     pub label: String,
     pub target: Target,
@@ -685,7 +686,14 @@ pub(super) fn exercise(
             };
             for &(command, index) in actions {
                 if command == "manage" {
-                    folders::exercise(&mut browser, &owner, &alice, post, &tickets[59..62]);
+                    (browser, owner, alice) = folders::exercise(
+                        (browser, owner, alice),
+                        &store,
+                        &admin,
+                        manager_id,
+                        post,
+                        &tickets[59..62],
+                    );
                 }
                 let request = post.recv_timeout(WAIT).unwrap();
                 assert_eq!(

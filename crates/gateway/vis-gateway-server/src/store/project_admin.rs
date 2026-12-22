@@ -23,6 +23,7 @@ pub(crate) mod note_share;
 pub(crate) mod picker;
 #[path = "project_files.rs"]
 mod project_files;
+
 #[path = "project_sharing.rs"]
 pub(crate) mod sharing;
 
@@ -123,6 +124,26 @@ impl Requests<'_> {
                     return Err(vis_store::Error::Closed);
                 }
                 let grant = host.archive.assignment(proof, project)?;
+                if let Some(root) = host.roots.get(project).and_then(Option::as_ref)
+                    && let Some(selected) = &root.selected
+                {
+                    if root.detached
+                        || !matches!(action, Action::Read)
+                        || !selected.allows(client.target, client.credential)
+                    {
+                        return Err(vis_store::Error::Closed);
+                    }
+                    return selected
+                        .while_current(|| {
+                            host.check_overlap(root)?;
+                            grant.deadline(pin, Right::Read)?;
+                            commit()
+                        })
+                        .map_err(|_| vis_store::Error::Closed)?;
+                }
+                if let Some(root) = host.roots.get(project).and_then(Option::as_ref) {
+                    host.check_overlap(root)?;
+                }
                 grant.deadline(
                     pin,
                     match action {
@@ -157,9 +178,24 @@ impl Drop for ProjectAdmin {
     }
 }
 
+/// Single-use host intent. Neither the ID nor the descriptor comes from the client.
+pub(crate) struct FolderOffer {
+    live: Arc<RwLock<bool>>,
+    owner: HumanId,
+    project: String,
+    directory: File,
+}
+
+impl FolderOffer {
+    pub(crate) fn project(&self) -> &str {
+        &self.project
+    }
+}
+
 struct Root {
     directory: File,
     personal: Option<vis_crypto::IdentityId>,
+    selected: Option<crate::client_proof::authority::picker::BoundFolder>,
     detached: bool,
 }
 
@@ -305,17 +341,19 @@ impl ProjectAdmin {
         let project = project.to_owned();
         self.store
             .call(move |w| {
-                if let Some(owner) = w
+                if let Some(root) = w
                     .hosted
                     .as_ref()
                     .and_then(|host| host.roots.get(&project.to_ascii_lowercase()))
                     .and_then(Option::as_ref)
-                    .and_then(|root| root.personal)
                     && !rights.is_empty()
-                    && (owner != human.id()
-                        || rights
-                            .iter()
-                            .any(|(right, _)| matches!(right, Right::Manage | Right::Share)))
+                    && (root.selected.is_some()
+                        || root.personal.is_some_and(|owner| {
+                            owner != human.id()
+                                || rights
+                                    .iter()
+                                    .any(|(right, _)| matches!(right, Right::Manage | Right::Share))
+                        }))
                 {
                     return Err(vis_store::Error::Closed);
                 }

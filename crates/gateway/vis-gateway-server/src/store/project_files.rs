@@ -1,7 +1,10 @@
 //! Access files relative to a host-pinned project directory. No host paths in errors.
-use super::{Action, Pin, ProjectAdmin, Requests, StoreError, StoreResult};
+use super::{Action, FolderOffer, Pin, ProjectAdmin, Requests, StoreError, StoreResult};
 use crate::client_proof::{
-    authority::Client,
+    authority::{
+        Client,
+        picker::{Folders, Membership, Picker},
+    },
     credentials::{Approved, Login},
     enrollment::Target,
 };
@@ -171,6 +174,22 @@ fn separate(base: &File, external: &File) -> Result<()> {
 }
 
 impl ProjectAdmin {
+    pub(crate) fn prepare_folder(
+        &self,
+        owner: vis_crypto::genesis::HumanId,
+        directory: File,
+    ) -> StoreResult<FolderOffer> {
+        use vis_gateway_core::ports::Random;
+        Ok(FolderOffer {
+            live: self.live.clone(),
+            owner,
+            directory,
+            project: crate::server::NativeRandom
+                .uuid()
+                .ok_or(StoreError::Failed)?,
+        })
+    }
+
     /// Reserve the whole dedicated Personal tree before admitting any external
     /// directory. A detach never releases this reservation.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -234,12 +253,21 @@ impl ProjectAdmin {
                     separate(base, &directory)?;
                     None
                 };
+                for other in hosted
+                    .roots
+                    .values()
+                    .flatten()
+                    .filter(|r| r.selected.is_some())
+                {
+                    separate(&other.directory, &directory)?;
+                }
                 let Entry::Vacant(slot) = hosted.roots.entry(project) else {
                     return Err(Error::Closed);
                 };
                 slot.insert(Some(super::Root {
                     directory,
                     personal,
+                    selected: None,
                     detached: false,
                 }));
                 Ok(())
@@ -254,7 +282,10 @@ impl ProjectAdmin {
             .call(move |worker| {
                 let hosted = worker.hosted.as_mut().ok_or(Error::Closed)?;
                 let slot = hosted.roots.get_mut(&project).ok_or(Error::Closed)?;
-                if let Some(root) = slot.as_mut().filter(|r| r.personal.is_some()) {
+                if let Some(root) = slot
+                    .as_mut()
+                    .filter(|r| r.personal.is_some() || r.selected.is_some())
+                {
                     // Preserve the owner restriction after detaching the files.
                     root.detached = true;
                 } else {
@@ -266,7 +297,87 @@ impl ProjectAdmin {
     }
 }
 
+impl super::Hosted {
+    // An ordinary root can move into an approved folder without changing
+    // either inode. Check both directions at lookup and publication.
+    pub(super) fn check_overlap(&self, root: &super::Root) -> Result<()> {
+        for other in self.roots.values().flatten() {
+            if !std::ptr::eq(root, other) && (root.selected.is_some() || other.selected.is_some()) {
+                separate(&root.directory, &other.directory)?;
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Requests<'_> {
+    pub(crate) fn bind_selected<R: Approved>(
+        &mut self,
+        offer: FolderOffer,
+        folders: &Folders,
+        picker: &Picker<'_, R, impl Membership + Clone + Send + Sync + 'static>,
+        client: Client<'_, R>,
+        body: &[u8],
+    ) -> Result<Pin> {
+        use vis_crypto::jws::Invalid;
+        let host = self.0.hosted.as_mut().ok_or(Error::Closed)?;
+        if !std::sync::Arc::ptr_eq(&host.live, &offer.live)
+            || host.gateway != client.target.gateway
+            || offer.owner.id() != client.target.human
+        {
+            return Err(Error::Closed);
+        }
+        let mut installed = None;
+        let result = folders.bind(picker, client, body, |selected| {
+            let live = host.live.read().map_err(|_| Invalid)?;
+            if !*live {
+                return Err(Invalid);
+            }
+            separate(
+                host.personal_base.as_ref().ok_or(Invalid)?,
+                &offer.directory,
+            )
+            .map_err(|_| Invalid)?;
+            for root in host.roots.values().flatten() {
+                separate(&root.directory, &offer.directory).map_err(|_| Invalid)?;
+            }
+            let Entry::Vacant(slot) = host.roots.entry(offer.project.clone()) else {
+                return Err(Invalid);
+            };
+            selected.matches(&offer.directory)?;
+            let pin = host
+                .archive
+                .replace_project(
+                    offer.owner,
+                    &offer.project,
+                    &[(super::Right::Read, u64::MAX)],
+                )
+                .map_err(|_| Invalid)?;
+            slot.insert(Some(super::Root {
+                directory: offer.directory,
+                selected: Some(selected),
+                personal: None,
+                detached: false,
+            }));
+            installed = Some(pin);
+            Ok(())
+        });
+        // The credential can expire during the final check. No other request
+        // can run on this worker until rollback is complete.
+        if result.is_err() && installed.is_some() {
+            host.roots.insert(offer.project.clone(), None);
+            host.archive
+                .replace_project(offer.owner, &offer.project, &[])?;
+            return Err(Error::Closed);
+        }
+        installed.ok_or(Error::Closed)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_root(&self, project: &str) -> bool {
+        self.root(project).is_ok()
+    }
+
     pub(super) fn root(&self, project: &str) -> Result<&File> {
         Ok(&self.binding(project)?.directory)
     }
@@ -287,6 +398,12 @@ impl Requests<'_> {
         } else {
             separate(base, &root.directory)?;
         }
+        if let Some(selected) = &root.selected {
+            selected
+                .matches(&root.directory)
+                .map_err(|_| Error::Closed)?;
+        }
+        host.check_overlap(root)?;
         Ok(root)
     }
 

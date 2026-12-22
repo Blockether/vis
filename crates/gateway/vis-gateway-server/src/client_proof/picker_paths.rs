@@ -2,7 +2,8 @@
 //! Attach checks a candidate root, not its subtree. Only for consumers that
 //! enforce the same no-follow and mount boundaries on every child lookup.
 //! In particular a nested Linux bind mount is outside the eligible tree.
-use super::{Approved, Client, Invalid, Membership, Operator, Pending, Picker};
+use super::{Approved, Client, Grant, Invalid, Membership, Operator, Pending, Picker, Target};
+use crate::client_proof::credentials::{Credential, Login};
 use std::{
     fs::File,
     os::unix::fs::MetadataExt,
@@ -133,6 +134,15 @@ impl Directory {
             chain,
             changes,
             file,
+        })
+    }
+
+    fn duplicate(&self) -> Result<Self, Invalid> {
+        Ok(Self {
+            path: self.path.clone(),
+            chain: self.chain.clone(),
+            changes: self.changes.clone(),
+            file: self.file.try_clone().map_err(|_| Invalid)?,
         })
     }
 
@@ -531,7 +541,7 @@ impl<R: Approved, M: Membership> Picker<'_, R, M> {
         &self,
         request: Client<'_, R>,
         folders: &[(String, Selection)],
-        publish: impl FnOnce(),
+        publish: impl FnOnce(&Grant, &[Directory]) -> Result<(), Invalid>,
     ) -> Result<(), Invalid> {
         let protected = self.0.protected.as_deref().ok_or(Invalid)?;
         self.check(&request, |grant, generation| {
@@ -560,8 +570,121 @@ impl<R: Approved, M: Membership> Picker<'_, R, M> {
             if !proof.current() {
                 return Err(Invalid);
             }
-            publish();
-            Ok(())
+            publish(grant, protected)
         })
+    }
+}
+
+// Erase the host roster type while keeping its lock around the operation.
+trait OwnerCheck: Send + Sync {
+    fn current(&self, action: &mut dyn FnMut() -> Result<(), Invalid>) -> Result<(), Invalid>;
+}
+
+struct Owner<M> {
+    membership: M,
+    target: Target,
+    epoch: u64,
+}
+
+impl<M: Membership + Send + Sync> OwnerCheck for Owner<M> {
+    fn current(&self, action: &mut dyn FnMut() -> Result<(), Invalid>) -> Result<(), Invalid> {
+        self.membership
+            .current(self.target.gateway, self.target.human, |role, epoch| {
+                if role != vis_gateway_core::membership::Role::Owner || epoch != self.epoch {
+                    return Err(Invalid);
+                }
+                action()
+            })
+    }
+}
+
+/// In-memory identity pins only. The caller must separately authenticate
+/// the current client and check live membership and project permissions.
+pub(crate) struct BoundFolder {
+    directory: Directory,
+    scope: Option<Directory>,
+    protected: Vec<Directory>,
+    lease: std::sync::Weak<super::Lease>,
+    owner: Box<dyn OwnerCheck>,
+    target: Target,
+    login: Login,
+}
+
+impl BoundFolder {
+    pub(super) fn pin(
+        grant: &Grant,
+        protected: &[Directory],
+        selection: &Selection,
+        login: Login,
+        membership: impl Membership + Send + Sync + 'static,
+    ) -> Result<Self, Invalid> {
+        Ok(Self {
+            directory: selection.directory.duplicate()?,
+            scope: grant.scope.as_ref().map(Directory::duplicate).transpose()?,
+            protected: protected
+                .iter()
+                .map(Directory::duplicate)
+                .collect::<Result<_, _>>()?,
+            lease: std::sync::Arc::downgrade(&grant.lease),
+            owner: Box::new(Owner {
+                membership,
+                target: grant.target,
+                epoch: grant.epoch,
+            }),
+            target: grant.target,
+            login,
+        })
+    }
+
+    fn active(&self) -> bool {
+        self.lease
+            .upgrade()
+            .is_some_and(|lease| lease.active.load(std::sync::atomic::Ordering::Acquire))
+    }
+
+    /// Call inside the authenticated project operation, never from bind.
+    pub(crate) fn while_current<T>(&self, action: impl FnOnce() -> T) -> Result<T, Invalid> {
+        let lease = self.lease.upgrade().ok_or(Invalid)?;
+        let mut result = None;
+        let mut action = Some(action);
+        self.owner.current(&mut || {
+            let _guard = lease.gate.lock().map_err(|_| Invalid)?;
+            self.verify()?;
+            let run = action.take().ok_or(Invalid)?;
+            result = Some(run());
+            Ok(())
+        })?;
+        result.ok_or(Invalid)
+    }
+
+    pub(crate) fn allows(&self, target: Target, credential: &Credential) -> bool {
+        self.active() && target == self.target && self.login.matches(credential)
+    }
+
+    pub(crate) fn verify(&self) -> Result<(), Invalid> {
+        let roots;
+        let policy = if let Some(scope) = &self.scope {
+            roots = [scope.chain.as_slice()];
+            HostScope::Scoped(&roots)
+        } else {
+            HostScope::Full
+        };
+        let protected: Vec<_> = self.protected.iter().map(|p| p.chain.as_slice()).collect();
+        if !self.active() || !policy.permits(PathAction::Attach, &self.directory.chain, &protected)
+        {
+            return Err(Invalid);
+        }
+        verify_set(
+            std::iter::once(&self.directory)
+                .chain(&self.scope)
+                .chain(&self.protected),
+            || (),
+        )?;
+        self.active().then_some(()).ok_or(Invalid)
+    }
+
+    pub(crate) fn matches(&self, file: &File) -> Result<(), Invalid> {
+        self.directory.matches(file)?;
+        self.verify()
     }
 }

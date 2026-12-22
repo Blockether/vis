@@ -5,7 +5,7 @@ use crate::client_proof::enrollment::ClientPurpose;
 use std::{path::PathBuf, sync::Arc};
 #[path = "picker_paths.rs"]
 mod paths;
-pub(crate) use paths::Directory;
+pub(crate) use paths::{BoundFolder, Directory};
 use vis_crypto::IdentityId;
 use vis_gateway_core::membership::Role;
 
@@ -32,7 +32,27 @@ struct Grant {
     target: Target,
     epoch: u64,
     scope: Option<paths::Directory>,
+    lease: Arc<Lease>,
     revision: Arc<()>,
+}
+
+struct Lease {
+    gate: std::sync::Mutex<()>,
+    active: std::sync::atomic::AtomicBool,
+}
+
+impl Drop for Grant {
+    fn drop(&mut self) {
+        // Serialize withdrawal and shutdown with in-flight project commits.
+        let _guard = self
+            .lease
+            .gate
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.lease
+            .active
+            .store(false, std::sync::atomic::Ordering::Release);
+    }
 }
 
 /// Startup owns this handle exclusively. Restart always starts empty.
@@ -109,6 +129,10 @@ impl<R: Approved, M: Membership> Operator<R, M> {
                     epoch,
                     scope,
                     revision: Arc::new(()),
+                    lease: Arc::new(Lease {
+                        gate: std::sync::Mutex::new(()),
+                        active: std::sync::atomic::AtomicBool::new(true),
+                    }),
                 });
                 Ok(())
             })
@@ -246,13 +270,45 @@ impl Folders {
             FolderRequest::HostFolders(true) => serde_json::json!({
                 "folders": self.choices.iter().map(|(name,_)| name).collect::<Vec<_>>()
             }),
-            FolderRequest::ChooseFolder(name)
-                if self.choices.iter().any(|(allowed, _)| allowed == &name) =>
-            {
-                serde_json::Value::Bool(true)
-            }
             _ => return Err(Invalid),
         };
-        picker.publish_folders(request, &self.choices, || send(reply))
+        picker.publish_folders(request, &self.choices, |_, _| {
+            send(reply);
+            Ok(())
+        })
+    }
+
+    /// The host must independently authorize project access. The callback
+    /// runs under both locks and must not re-enter the authority.
+    pub(crate) fn bind<R: Approved>(
+        &self,
+        picker: &Picker<'_, R, impl Membership + Clone + Send + Sync + 'static>,
+        request: Client<'_, R>,
+        body: &[u8],
+        bind: impl FnOnce(BoundFolder) -> Result<(), Invalid>,
+    ) -> Result<(), Invalid> {
+        if !self.login.matches(request.credential) {
+            return Err(Invalid);
+        }
+        let FolderRequest::ChooseFolder(name) =
+            serde_json::from_slice(body).map_err(|_| Invalid)?
+        else {
+            return Err(Invalid);
+        };
+        let (_, selected) = self
+            .choices
+            .iter()
+            .find(|(allowed, _)| allowed == &name)
+            .ok_or(Invalid)?;
+        let login = request.credential.login();
+        picker.publish_folders(request, &self.choices, |grant, protected| {
+            bind(BoundFolder::pin(
+                grant,
+                protected,
+                selected,
+                login,
+                picker.0.membership.clone(),
+            )?)
+        })
     }
 }

@@ -3,17 +3,17 @@ use crate::client_proof::authority::{
     Client,
     picker::{Directory, Membership, Operator, Scope},
 };
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use vis_gateway_core::PathAction::{Attach, Browse};
 use vis_gateway_core::membership::Role;
 
 struct Roles(
     Mutex<Option<(Role, u64)>>,
-    Mutex<Option<Box<dyn FnMut()>>>,
+    Mutex<Option<Box<dyn FnMut() + Send>>>,
     Directory,
 );
 
-impl Membership for &Roles {
+impl Membership for Arc<Roles> {
     fn installation(&self) -> &[Directory] {
         std::slice::from_ref(&self.2)
     }
@@ -68,12 +68,12 @@ fn picker_requires_operator_and_continuous_owner_for_each_device() {
     let second = enroll(&mut db, &mut registry, &parties[1], 7);
     let home = work.join("installation/home");
     std::fs::create_dir_all(home.join("runtimes")).unwrap();
-    let roles = Roles(
+    let roles = Arc::new(Roles(
         Mutex::new(Some((Role::Owner, 1))),
         Mutex::new(None),
         Directory::pin(&home).unwrap(),
-    );
-    let mut operator = Operator::new(db, registry, &roles);
+    ));
+    let mut operator = Operator::new(db, registry, roles.clone());
     let login =
         [0, 1].map(|i| restart::login(operator.authority(), &parties[i], [5, 7][i], 0, None));
     macro_rules! device {
@@ -242,7 +242,7 @@ fn picker_requires_operator_and_continuous_owner_for_each_device() {
     let mut restored = host(&gateway);
     assert_eq!(approve(&mut restored, &parties[0], 5), first);
     assert_eq!(approve(&mut restored, &parties[1], 7), second);
-    operator = Operator::new(ledger(&dir).unwrap(), restored, &roles);
+    operator = Operator::new(ledger(&dir).unwrap(), restored, roles.clone());
     assert!(operator.picker().begin(device!(0)).is_err());
     operator.approve(first, Scope::Full).unwrap();
     assert!(
@@ -292,12 +292,12 @@ fn host_folders_publish_only_live_allowlisted_attach_choices() {
     let mut registry = host(&gateway);
     let mut db = ledger(&dir).unwrap();
     let targets = [0, 1].map(|i| enroll(&mut db, &mut registry, &parties[i], [5, 7][i]));
-    let roles = Roles(
+    let roles = Arc::new(Roles(
         Mutex::new(Some((Role::Owner, 1))),
         Mutex::new(None),
         Directory::pin(&work.join("installation/home")).unwrap(),
-    );
-    let mut operator = Operator::new(db, registry, &roles);
+    ));
+    let mut operator = Operator::new(db, registry, roles.clone());
     operator.protect(&[work.join("private")]).unwrap();
     for target in targets {
         operator
@@ -333,11 +333,13 @@ fn host_folders_publish_only_live_allowlisted_attach_choices() {
     let list = br#"{"hostFolders":true}"#;
     let choose = br#"{"chooseFolder":"public"}"#;
     let deny = |_| panic!("unexpected folder response");
+    let reject = |_| panic!("unexpected folder binding");
     for body in [
         r#"{"hostFolders":false}"#,
         r#"{"hostFolders":true,"hostFolders":true}"#,
         r#"{"hostFolders":true,"chooseFolder":"public"}"#,
         r#"{"chooseFolder":"other"}"#,
+        r#"{"chooseFolder":"public","chooseFolder":"public"}"#,
         r#"{"chooseFolder":"public/sub"}"#,
         r#"{"chooseFolder":"public","root":"/"}"#,
         r#"["hostFolders",true]"#,
@@ -347,34 +349,117 @@ fn host_folders_publish_only_live_allowlisted_attach_choices() {
                 .dispatch(&operator.picker(), device!(0), body.as_bytes(), deny)
                 .is_err()
         );
+        assert!(
+            folders
+                .bind(&operator.picker(), device!(0), body.as_bytes(), reject)
+                .is_err()
+        );
     }
     assert!(
         folders
             .dispatch(&operator.picker(), device!(1), list, deny)
             .is_err()
     );
-    let mut responses = Vec::new();
-    for body in [list.as_slice(), choose.as_slice()] {
-        folders
-            .dispatch(&operator.picker(), device!(0), body, |value| {
-                assert!(roles.0.try_lock().is_err());
-                responses.push(value);
-            })
-            .unwrap();
-    }
-    assert_eq!(
-        responses,
-        [json!({"folders":["public","second"]}), json!(true)]
-    );
-    std::fs::rename(work.join("second"), work.join("old")).unwrap();
-    std::fs::create_dir(work.join("second")).unwrap();
     assert!(
         folders
             .dispatch(&operator.picker(), device!(0), choose, deny)
             .is_err()
     );
+    assert!(
+        folders
+            .bind(&operator.picker(), device!(1), choose, reject)
+            .is_err()
+    );
+    assert!(
+        folders
+            .bind(&operator.picker(), device!(0), list, reject)
+            .is_err()
+    );
+    assert!(
+        folders
+            .bind(&operator.picker(), device!(0), choose, |_| Err(Invalid))
+            .is_err()
+    );
+    let mut response = None;
+    folders
+        .dispatch(&operator.picker(), device!(0), list, |value| {
+            assert!(roles.0.try_lock().is_err());
+            response = Some(value);
+        })
+        .unwrap();
+    assert_eq!(response, Some(json!({"folders":["public","second"]})));
+    let mut bound = None;
+    folders
+        .bind(&operator.picker(), device!(0), choose, |folder| {
+            assert!(roles.0.try_lock().is_err());
+            bound = Some(folder);
+            Ok(())
+        })
+        .unwrap();
+    let bound = bound.unwrap();
+    let selected = std::fs::File::open(work.join("public")).unwrap();
+    bound.verify().unwrap();
+    bound.matches(&selected).unwrap();
+    assert!(bound.allows(targets[0], &login[0]));
+    assert!(!bound.allows(targets[1], &login[0]));
+    assert!(!bound.allows(targets[0], &login[1]));
+    assert!(
+        bound
+            .matches(&std::fs::File::open(work.join("second")).unwrap())
+            .is_err()
+    );
+    std::fs::rename(work.join("second"), work.join("old")).unwrap();
+    std::fs::create_dir(work.join("second")).unwrap();
+    assert!(
+        folders
+            .bind(&operator.picker(), device!(0), choose, reject)
+            .is_err()
+    );
+    drop(folders);
+    bound.verify().unwrap();
+    std::fs::rename(work.join("private"), work.join("moved")).unwrap();
+    std::fs::create_dir(work.join("private")).unwrap();
+    assert!(bound.verify().is_err());
+    std::fs::remove_dir(work.join("private")).unwrap();
+    std::fs::rename(work.join("moved"), work.join("private")).unwrap();
+    bound.verify().unwrap();
+    std::fs::rename(work.join("public"), work.join("original")).unwrap();
+    std::fs::create_dir(work.join("public")).unwrap();
+    assert!(bound.verify().is_err());
+    assert!(
+        bound
+            .matches(&std::fs::File::open(work.join("public")).unwrap())
+            .is_err()
+    );
     let fresh = Folders::new(&operator.picker(), device!(0), &["public"]).unwrap();
+    let mut lease = None;
+    fresh
+        .bind(&operator.picker(), device!(0), choose, |folder| {
+            lease = Some(folder);
+            Ok(())
+        })
+        .unwrap();
+    let lease = lease.unwrap();
+    lease.verify().unwrap();
+    assert_eq!(
+        lease
+            .while_current(|| {
+                assert!(roles.0.try_lock().is_err());
+                lease.verify().unwrap();
+                42
+            })
+            .unwrap(),
+        42
+    );
+    for role in [Some((Role::Member, 1)), None, Some((Role::Owner, 2))] {
+        *roles.0.lock().unwrap() = role;
+        assert!(lease.while_current(|| panic!("stale owner")).is_err());
+    }
+    *roles.0.lock().unwrap() = Some((Role::Owner, 1));
     operator.withdraw(targets[0]).unwrap();
+    assert!(lease.verify().is_err());
+    assert!(!lease.allows(targets[0], &login[0]));
+    assert!(lease.while_current(|| panic!("withdrawn grant")).is_err());
     operator
         .approve(targets[0], Scope::Scoped(work.clone()))
         .unwrap();
@@ -386,6 +471,20 @@ fn host_folders_publish_only_live_allowlisted_attach_choices() {
     let fresh = Folders::new(&operator.picker(), device!(0), &["public"]).unwrap();
     operator.authority().logout(&login[0]).unwrap();
     let next = restart::login(operator.authority(), &parties[0], 5, 0, None);
+    assert!(lease.verify().is_err());
+    assert!(
+        fresh
+            .bind(
+                &operator.picker(),
+                Client {
+                    credential: &next,
+                    ..device!(0)
+                },
+                choose,
+                reject
+            )
+            .is_err()
+    );
     assert!(
         fresh
             .dispatch(
@@ -399,6 +498,22 @@ fn host_folders_publish_only_live_allowlisted_attach_choices() {
             )
             .is_err()
     );
+    let mut shutdown = None;
+    let second = Folders::new(&operator.picker(), device!(1), &["public"]).unwrap();
+    second
+        .bind(&operator.picker(), device!(1), choose, |folder| {
+            shutdown = Some(folder);
+            Ok(())
+        })
+        .unwrap();
+    let shutdown = shutdown.unwrap();
+    shutdown.verify().unwrap();
     drop(operator);
+    assert!(shutdown.verify().is_err());
+    assert!(
+        shutdown
+            .while_current(|| panic!("stopped operator"))
+            .is_err()
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }
