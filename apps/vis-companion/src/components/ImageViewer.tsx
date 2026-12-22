@@ -350,7 +350,7 @@ export function ImageViewer({
   };
 
   const { host, position } = within === 'session' ? sessionLayer() : overlayLayer();
-  const { widthSlider, sampleColour, colours } = useAnnotationControls({ editor, editable, setError });
+  const { widthSlider, sampleColour, colours } = useAnnotationControls({ editor, setError });
   const viewer = (
     <dialog open
       // The editor covers the session pane, not the window: the session list
@@ -597,7 +597,7 @@ function ImageViewport({
   setError: React.Dispatch<React.SetStateAction<string>>;
 }) {
   const {
-    panel, redrawing, crop, setPanel, imageRef, annotationRef, penColor, textColor, tool, penSize,
+    panel, redrawing, crop, setPanel, imageRef, annotationRef, penColor, textColor, tool,
     setSelection, selectionOpen, setStrokeCount, setCanUndo, setCanRedo, setCrop,
   } = editor;
   return (
@@ -656,7 +656,6 @@ function ImageViewport({
             }}
             tool={tool}
             zoom={scale}
-            size={penSize}
             onCropRestore={(url) => {
               setTrimmed(url ? { src: url, name: untrimmed.name } : null);
               reset();
@@ -899,25 +898,22 @@ function useViewerKeyboard({ editor, editable, onClose, stepTo, step }: {
   }, []);
 }
 
-function useAnnotationControls({ editor, editable, setError }: {
+function useAnnotationControls({ editor, setError }: {
   editor: ReturnType<typeof useImageEditor>;
-  editable: boolean;
   setError: React.Dispatch<React.SetStateAction<string>>;
 }) {
   const {
-    selection, annotationRef, penSize, setPenSize, tool, setTextColor, setPenColor, selectionOpen,
+    selection, annotationRef, tool, setTextColor, setPenColor, selectionOpen,
     setPanel, imageRef, panel, activeColor,
   } = editor;
-  const widthSlider = selection?.fontSize !== undefined ? (
+  const widthSlider = selection !== null && (selection.fontSize !== undefined ? (
     <EditorSlider inMenu={selectionOpen} label="Font size" min={12} max={Math.max(192, selection.fontSize)} step={1}
       amount={selection.fontSize} valueText={selection.fontSize + 'px'}
       onChange={(fontSize, continuing) => annotationRef.current?.styleSelection({ fontSize }, continuing)} />
-  ) : editable && (
-    <WidthSlider inMenu={selectionOpen} size={selection?.size ?? penSize} onSize={(size, continuing) => {
-      if (selection) annotationRef.current?.styleSelection({ size }, continuing);
-      else setPenSize(size);
-    }} />
-  );
+  ) : (
+    <WidthSlider inMenu={selectionOpen} size={selection.size}
+      onSize={(size, continuing) => annotationRef.current?.styleSelection({ size }, continuing)} />
+  ));
   function changeColour(colour: string, preset = false) {
     if (selection) annotationRef.current?.styleSelection({ color: colour });
     else if (tool === 'text') setTextColor(colour);
@@ -1015,7 +1011,6 @@ function useImageEditor() {
   // The picture opens to look at: the hand moves it until a tool is chosen.
   const [crop, setCrop] = useState<Rect | null>(null);
   const [tool, setTool] = useState<Tool>('select');
-  const [penSize, setPenSize] = useState(1);
   const [selection, setSelection] = useState<MarkStyle | null>(null);
   const [textColor, setTextColor] = useState<string | null>(null);
   const activeColor = selection?.color ?? (tool === 'text' ? textColor ?? penColor : penColor);
@@ -1033,7 +1028,7 @@ function useImageEditor() {
   }
   return {
     imageRef, annotationRef, canUndo, setCanUndo, canRedo, setCanRedo, penColor, setPenColor, crop,
-    setCrop, tool, setTool, penSize, setPenSize, selection, setSelection, textColor, setTextColor,
+    setCrop, tool, setTool, selection, setSelection, textColor, setTextColor,
     activeColor, strokeCount, setStrokeCount, panel, setPanel, selectionOpen, redrawing,
     deleteSelection, togglePanel,
   };

@@ -142,7 +142,8 @@ describe('ImageViewer', () => {
     expect(footer.firstElementChild).toContainElement(control('Redo'));
     expect(footer.lastElementChild).toContainElement(control('Copy image'));
     const sliders = footer.querySelectorAll('input[type="range"]');
-    expect(sliders).toHaveLength(2);
+    expect(sliders).toHaveLength(1);
+    expect(sliders[0]).toHaveAttribute('aria-label', 'Zoom');
     for (const slider of sliders) {
       expect(slider).toBeVisible();
       expect(slider).toHaveClass('[&::-webkit-slider-thumb]:size-3', '[&::-moz-range-thumb]:size-3');
@@ -314,11 +315,8 @@ describe('ImageViewer', () => {
     expect(colours?.querySelector('[aria-label="Pen colours"]')).toBeNull();
     act(() => control('Pen colour').click());
     expect(document.querySelector('[aria-label="Colour spectrum"]')).toBeNull();
-    for (const name of ['Stroke width', 'Zoom']) {
-      const input = document.querySelector(`input[type="range"][aria-label="${name}"]`);
-      expect(input).toBeVisible();
-      expect(input).toHaveAttribute('aria-orientation', 'horizontal');
-    }
+    expect(document.querySelector('input[aria-label="Stroke width"]')).toBeNull();
+    expect(document.querySelector('input[aria-label="Zoom"]')).toHaveAttribute('aria-orientation', 'horizontal');
     expect(control('Undo')).toBeVisible();
   });
 
@@ -909,6 +907,22 @@ describe('a mouse while the pen is out', () => {
     expect(control('Undo')).toBeEnabled();
   });
 
+  it('shows stroke width only while a drawn mark is selected', () => {
+    const width = () => document.querySelector<HTMLInputElement>('input[aria-label="Stroke width"]');
+    drawStroke();
+    expect(width()).toBeNull();
+    selectMark();
+    expect(width()).toBeVisible();
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(width(), '2.2');
+      width()!.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    act(() => control('Pen').click());
+    expect(width()).toBeNull();
+    selectMark();
+    expect(width()).toHaveAttribute('aria-valuetext', '2.2×');
+  });
+
   it('changes only the selected mark and groups a width drag into one undo step', () => {
     drawStroke();
     selectMark();
@@ -953,7 +967,7 @@ describe('a mouse while the pen is out', () => {
     expect(control('Delete selection')).toBeVisible();
     expect(range.value).toBe('2');
     act(() => control('Pen').click());
-    expect(width().value).toBe('1');
+    expect(width()).toBeNull();
     expect(control('Red pen')).toHaveAttribute('aria-pressed', 'true');
     selectMark();
     expect(control('Blue pen')).toHaveAttribute('aria-pressed', 'true');
@@ -1412,15 +1426,4 @@ describe('the grid is the gallery', () => {
     });
     expect(document.querySelector('dialog[open] h2')?.textContent).toBe('edit-0.png');
   });
-});
-
-it('keeps the width when switching drawing tools', () => {
-  const range = document.querySelector<HTMLInputElement>('input[type="range"][aria-label="Stroke width"]')!;
-  act(() => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(range, '2.2');
-    range.dispatchEvent(new Event('input', { bubbles: true }));
-  });
-  act(() => control('Pen').click());
-  expect(range).toBeVisible();
-  expect(range.getAttribute('aria-valuetext')).toBe('2.2×');
 });
