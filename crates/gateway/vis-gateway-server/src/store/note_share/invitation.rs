@@ -27,7 +27,7 @@ pub(in crate::store) struct Connection {
     space: SpaceId,
     author: (HumanId, String),
     reader: HumanId,
-    selected: Option<String>,
+    selected: Vec<(String, u64)>,
     offer: Option<Offer>,
 
     generations: [u64; 4],
@@ -38,7 +38,7 @@ pub(crate) enum Action<'a> {
     Status,
     Visit(&'a str, &'a str),
     Check,
-    Decide(&'a str, Option<&'a str>),
+    Decide(&'a str, Option<&'a [String]>),
 }
 
 pub(crate) enum Reply {
@@ -56,11 +56,16 @@ fn now() -> Option<i64> {
 
 impl Connection {
     pub fn recipient(&self) -> Result<&str> {
-        self.selected.as_deref().ok_or(Error::Closed)
+        self.selected
+            .first()
+            .map(|(id, _)| id.as_str())
+            .ok_or(Error::Closed)
+    }
+    pub fn destinations(&self) -> &[(String, u64)] {
+        &self.selected
     }
     pub fn joined(&self) -> Result<(&SpaceId, [u64; 4])> {
-        self.selected
-            .is_some()
+        (!self.selected.is_empty())
             .then_some((&self.space, self.generations))
             .ok_or(Error::Closed)
     }
@@ -77,19 +82,24 @@ impl Participants<'_> {
         let (from, a) = &self.author;
         let b = &self.reader;
         let selected = match action {
-            Action::Decide(_, choice) => choice,
-            Action::Visit(_, id) => Some(id),
-            Action::Status => state.as_ref().and_then(|link| link.selected.as_deref()),
-            _ => None,
-        }
-        .map(str::to_owned);
+            Action::Decide(_, Some(ids)) if ids.is_empty() || ids.len() > 100 => {
+                return Err(Error::Closed);
+            }
+            Action::Decide(_, Some(ids)) => ids.to_vec(),
+            Action::Visit(_, id) => vec![id.to_owned()],
+            Action::Status => state
+                .as_ref()
+                .map(|link| link.selected.iter().map(|(id, _)| id.clone()).collect())
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        };
         let host = self.host;
         let actor = match action {
             Action::Invite | Action::Status => a.owner,
             _ => b.owner,
         };
         if a.owner == b.owner
-            || selected.as_deref() == Some(*from)
+            || selected.iter().any(|id| id == from)
             || client.target.human != actor.id()
             || client.target.gateway != host.id()
         {
@@ -130,14 +140,18 @@ impl Participants<'_> {
                     }
                 }
                 let mut pins = vec![first];
-                if let Some(id) = selected.as_deref() {
-                    pins.push(SessionStorePins {
-                        store: b.store,
-                        sessions: vec![SessionPin {
-                            owner,
+                if !selected.is_empty() {
+                    let mut sessions = Vec::new();
+                    for id in &selected {
+                        sessions.push(SessionPin {
+                            owner: pin(b)?,
                             id,
                             personal: Some(personal),
-                        }],
+                        });
+                    }
+                    pins.push(SessionStorePins {
+                        store: b.store,
+                        sessions,
                     });
                 }
                 with_pinned(&pins, || {
@@ -170,7 +184,7 @@ impl Participants<'_> {
                             author: (a.owner, from.to_string()),
                             reader: b.owner,
                             offer: None,
-                            selected: None,
+                            selected: Vec::new(),
                         });
                     }
                     let link = state.as_mut().ok_or(Error::Closed)?;
@@ -191,11 +205,17 @@ impl Participants<'_> {
                     {
                         return Err(Error::Closed);
                     }
-                    if let Some(to) = link.selected.as_deref() {
-                        let visit = matches!(action, Action::Visit(id, choice) if id == space.as_str() && choice == to);
-                        return if (visit || matches!(action, Action::Status)) && current().is_some()
+                    if !link.selected.is_empty() {
+                        let visit = matches!(action, Action::Visit(id, _) if id == space.as_str());
+                        for id in &selected {
+                            let live = generation(spaces, &session(id)?)?;
+                            if !link.selected.iter().any(|(s, g)| s == id && *g == live) {
+                                return Err(Error::Closed);
+                            }
+                        }
+                        return if (visit || matches!(action, Action::Status))
+                            && current().is_some()
                             && generation(spaces, &reader)? == link.generations[2]
-                            && generation(spaces, &session(to)?)? == link.generations[3]
                         {
                             Ok(Reply::Joined)
                         } else {
@@ -252,23 +272,23 @@ impl Participants<'_> {
                                             .is_some_and(|login| login.matches(client.credential))
                                 })
                                 .ok_or(Error::Closed)?;
-                            if let Some(to) = choice {
-                                if !offer.choices.iter().any(|id| id == to) {
+                            if let Some(ids) = choice {
+                                if ids.iter().any(|id| !offer.choices.contains(id)) {
                                     return Err(Error::Closed);
                                 }
-                                let joined = spaces.accept_invitation_with_session(
-                                    space,
-                                    &reader,
-                                    &session(to)?,
-                                    offer.key,
-                                    current,
+                                let addresses = ids
+                                    .iter()
+                                    .map(|id| session(id))
+                                    .collect::<std::result::Result<Vec<_>, _>>()?;
+                                let (person, joined) = spaces.accept_invitation_with_sessions(
+                                    space, &reader, &addresses, offer.key, current,
                                 )?;
-                                link.generations[2..].copy_from_slice(&joined);
+                                link.generations[2..].copy_from_slice(&[person, joined[0]]);
+                                link.selected = ids.iter().cloned().zip(joined).collect();
                             } else {
                                 spaces.revoke_invitation(&admin, offer.key, current)?;
                             }
                             link.offer = None;
-                            link.selected = choice.map(str::to_owned);
                             Ok(if choice.is_some() {
                                 Reply::Joined
                             } else {

@@ -39,13 +39,12 @@ impl Delivery {
         &mut self,
         requests: &mut Requests<'_>,
         client: Client<'_, impl Approved>,
-        selected: &str,
         council: Council<'_, impl Fn(&str) -> Option<Assigned<'a>>>,
-        deliver: impl FnOnce(Vec<u8>),
+        deliver: impl FnOnce(Vec<u8>, Vec<String>),
     ) -> Result<()> {
         self.opened = None;
         let login = client.credential.login();
-        self.read(requests, client, selected, council, deliver)?;
+        self.read_for(requests, client, None, council, deliver)?;
         self.opened = Some(login);
         Ok(())
     }
@@ -62,7 +61,7 @@ impl Delivery {
         (models, pin): (&Models, &ModelPin),
         deliver: impl FnOnce(String),
     ) -> Result<()> {
-        if self.route.recipient != selected
+        if !self.route.destinations.iter().any(|(id, _)| id == selected)
             || question.trim().is_empty()
             || question.len() > 8000
             || question.encode_utf16().count() > 2000
@@ -87,7 +86,7 @@ impl Delivery {
             assigned,
         } = council;
         let mut read = |send: &mut dyn FnMut(Vec<u8>)| {
-            self.read(
+            self.read_for(
                 requests,
                 Client {
                     authority,
@@ -95,14 +94,14 @@ impl Delivery {
                     target,
                     parties,
                 },
-                selected,
+                Some(selected),
                 Council {
                     host,
                     spaces,
                     messages,
                     assigned: &assigned,
                 },
-                send,
+                |bytes, _| send(bytes),
             )
         };
         let mut input = None;
@@ -142,7 +141,7 @@ impl Delivery {
         if text.trim().is_empty() {
             return Err(Error::Closed);
         }
-        self.read(
+        self.read_for(
             requests,
             Client {
                 authority,
@@ -150,14 +149,14 @@ impl Delivery {
                 target,
                 parties,
             },
-            selected,
+            Some(selected),
             Council {
                 host,
                 spaces,
                 messages,
                 assigned,
             },
-            |_| deliver(text),
+            |_, _| deliver(text),
         )
     }
 }

@@ -23,7 +23,7 @@ fn owner_invitation_joins_the_person_and_local_session_or_neither() {
         let address = |g: &vis_crypto::genesis::Genesis, id: &str| {
             Address::verified(Participant::Session(g.session(id).unwrap()), g).unwrap()
         };
-        let session = address(&host, "chosen");
+        let sessions = [address(&host, "chosen"), address(&host, "another")];
         let foreign = address(&other, "chosen");
         let mut db = Spaces::open(path, &gateway).unwrap();
         let space = db.create_owned(owner).unwrap();
@@ -39,7 +39,7 @@ fn owner_invitation_joins_the_person_and_local_session_or_neither() {
         ] {
             let invitation = db.invite(&actor, &person, role, backlog, 200, now).unwrap();
             assert!(
-                db.accept_invitation_with_session(&space, &person, &session, invitation, now)
+                db.accept_invitation_with_sessions(&space, &person, &sessions, invitation, now)
                     .is_err()
             );
         }
@@ -51,7 +51,7 @@ fn owner_invitation_joins_the_person_and_local_session_or_neither() {
         db.change(&get(&db, &home), Remove(&removed)).unwrap();
         db.change(&get(&db, &home), Join(&removed, Member)).unwrap();
         assert!(
-            db.accept_invitation_with_session(&space, &person, &session, invitation, now)
+            db.accept_invitation_with_sessions(&space, &person, &sessions, invitation, now)
                 .is_err()
         );
         assert!(db.membership(&space, &person).unwrap().is_none());
@@ -60,26 +60,42 @@ fn owner_invitation_joins_the_person_and_local_session_or_neither() {
             .unwrap();
         db.append_entry(&get(&db, &home), None, "before acceptance")
             .unwrap();
-        for invalid in [&foreign, &home, &removed] {
+        let mut too_many: Vec<_> = (0..101)
+            .map(|i| address(&host, &format!("choice-{i}")))
+            .collect();
+        let absent = |db: &Spaces| {
+            for who in std::iter::once(&person).chain(&sessions) {
+                assert!(db.membership(&space, who).unwrap().is_none());
+            }
+        };
+        for invalid in [&foreign, &home, &removed, &sessions[0]] {
+            let choices = [sessions[0].clone(), invalid.clone()];
             assert!(
-                db.accept_invitation_with_session(&space, &person, invalid, invitation, now)
+                db.accept_invitation_with_sessions(&space, &person, &choices, invitation, now)
                     .is_err()
             );
-            assert!(db.membership(&space, &person).unwrap().is_none());
+            absent(&db);
+        }
+        for choices in [&[][..], too_many.as_slice()] {
+            assert!(
+                db.accept_invitation_with_sessions(&space, &person, choices, invitation, now)
+                    .is_err()
+            );
+            absent(&db);
         }
         for time in [None, Some(99), Some(200)] {
             assert!(
-                db.accept_invitation_with_session(&space, &person, &session, invitation, || time)
+                db.accept_invitation_with_sessions(&space, &person, &sessions, invitation, || time)
                     .is_err()
             );
-            for who in [&person, &session] {
-                assert!(db.membership(&space, who).unwrap().is_none());
-            }
+            absent(&db);
         }
-        let pins = db
-            .accept_invitation_with_session(&space, &person, &session, invitation, || Some(199))
+        let (person_generation, pins) = db
+            .accept_invitation_with_sessions(&space, &person, &sessions, invitation, || Some(199))
             .unwrap();
-        for (who, generation) in [&person, &session].into_iter().zip(pins) {
+        assert_eq!(pins.len(), sessions.len());
+        let members = std::iter::once(&person).chain(&sessions);
+        for (who, generation) in members.zip(std::iter::once(person_generation).chain(pins)) {
             let joined = get(&db, who);
             assert_eq!(joined.role(), Member);
             assert_eq!(joined.generation().cast_unsigned(), generation);
@@ -89,11 +105,23 @@ fn owner_invitation_joins_the_person_and_local_session_or_neither() {
             .unwrap();
         }
         db.change(&get(&db, &home), Remove(&person)).unwrap();
-        db.change(&get(&db, &home), Remove(&session)).unwrap();
+        for session in &sessions {
+            db.change(&get(&db, &home), Remove(session)).unwrap();
+        }
         assert!(
-            db.accept_invitation_with_session(&space, &person, &session, invitation, || Some(199))
-                .is_err()
+            db.accept_invitation_with_sessions(&space, &person, &sessions, invitation, || Some(
+                199
+            ))
+            .is_err()
         );
+        let invitation = db
+            .invite(&get(&db, &home), &person, Member, FromJoin, 200, now)
+            .unwrap();
+        too_many.pop();
+        let (_, pins) = db
+            .accept_invitation_with_sessions(&space, &person, &too_many, invitation, now)
+            .unwrap();
+        assert_eq!(pins.len(), 100);
     });
 }
 

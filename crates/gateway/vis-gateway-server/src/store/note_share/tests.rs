@@ -129,6 +129,10 @@ impl Pair {
         Ok(result)
     }
 
+    pub(crate) fn primary_session(&self) -> &str {
+        &self.reader.session
+    }
+
     pub(crate) fn joined_space(&self) -> &str {
         self.connection
             .as_ref()
@@ -139,13 +143,14 @@ impl Pair {
             .as_str()
     }
 
-    pub(crate) fn assert_selected(&self, selected: &str, other: &str) {
+    pub(crate) fn assert_selected(&self, selected: &str, second: &str, other: &str) {
         assert_eq!(self.reader.session, selected);
         let rows = self
             .spaces
             .local_sessions(&identity(self.host.id()), &self.host)
             .unwrap();
-        assert_eq!(rows.len(), 2);
+        assert_eq!(rows.len(), 3);
+        assert!(rows.iter().any(|(_, id)| id == second));
         assert!(rows.iter().any(|(_, id)| id == selected));
         assert!(!rows.iter().any(|(_, id)| id == other));
     }
@@ -173,6 +178,7 @@ impl Pair {
             space: space.clone(),
             author: self.author.session.clone(),
             recipient: self.reader.session.clone(),
+            destinations: self.connection.as_ref().unwrap().destinations().to_vec(),
             reader: self.reader.person,
             publication: PUBLICATION.into(),
             pin: self.publication.clone(),
@@ -208,6 +214,27 @@ impl Pair {
             );
         });
         Ok(())
+    }
+
+    pub(crate) fn relink_destination(&mut self, id: &str) {
+        assert_ne!(self.reader.session, id);
+        let space = self.connection.as_ref().unwrap().joined().unwrap().0;
+        let address = Address::verified(
+            vis_crypto::genesis::Participant::Session(self.host.session(id).unwrap()),
+            &self.host,
+        )
+        .unwrap();
+        for change in [
+            Change::Remove(&address),
+            Change::Join(&address, Role::Member),
+        ] {
+            let admin = self
+                .spaces
+                .membership(space, &Address::person(self.author.person))
+                .unwrap()
+                .unwrap();
+            self.spaces.change(&admin, change).unwrap();
+        }
     }
 
     pub(crate) fn remove_reader(&mut self) {
@@ -251,14 +278,13 @@ impl Pair {
         &mut self,
         requests: &mut Requests<'_>,
         client: Client<'_, impl Approved>,
-        show: impl FnOnce(Vec<u8>),
+        show: impl FnOnce(Vec<u8>, Vec<String>),
     ) -> Result<()> {
-        let selected = self.reader.session.clone();
         let (route, delivery) = self.route();
         delivery
             .as_mut()
             .ok_or(Error::Closed)?
-            .open(requests, client, &selected, route, show)
+            .open(requests, client, route, show)
     }
 
     pub(crate) async fn ask(
@@ -300,16 +326,21 @@ impl Pair {
         Council<'a, impl Fn(&str) -> Option<Assigned<'a>>>,
         &'a mut Option<Delivery>,
     ) {
-        let members = [&self.author, &self.reader];
+        let author = &self.author;
+        let reader = &self.reader;
+        let linked = self.connection.as_ref().unwrap().destinations();
         let council = Council {
             host: &self.host,
             spaces: &mut self.spaces,
             messages: &self.messages,
             assigned: move |id: &str| {
-                members
-                    .into_iter()
-                    .find(|m| m.session == id)
-                    .map(Member::assigned)
+                if author.session == id {
+                    Some(author.assigned())
+                } else if linked.iter().any(|(s, _)| s == id) {
+                    Some(reader.assigned())
+                } else {
+                    None
+                }
             },
         };
         (council, &mut self.delivery)

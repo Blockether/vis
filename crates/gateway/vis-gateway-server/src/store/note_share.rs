@@ -32,6 +32,7 @@ pub(crate) struct Conversation {
     pub space: SpaceId,
     pub author: String,
     pub recipient: String,
+    pub destinations: Vec<(String, u64)>,
     pub reader: HumanId,
     pub publication: String,
     pub pin: Pin,
@@ -310,6 +311,20 @@ impl Delivery {
         council: Council<'_, impl Fn(&str) -> Option<Assigned<'a>>>,
         deliver: impl FnOnce(Vec<u8>),
     ) -> Result<()> {
+        if self.route.recipient != selected {
+            return Err(Error::Closed);
+        }
+        self.read_for(requests, client, None, council, |bytes, _| deliver(bytes))
+    }
+
+    fn read_for<'a>(
+        &self,
+        requests: &mut Requests<'_>,
+        client: Client<'_, impl Approved>,
+        destination: Option<&str>,
+        council: Council<'_, impl Fn(&str) -> Option<Assigned<'a>>>,
+        deliver: impl FnOnce(Vec<u8>, Vec<String>),
+    ) -> Result<()> {
         let Council {
             host,
             spaces,
@@ -319,9 +334,6 @@ impl Delivery {
         let roster = Roster::load(host, spaces)?;
         let rows = roster.resolve(host, spaces, &assigned)?;
         let route = &self.route;
-        if route.recipient != selected {
-            return Err(Error::Closed);
-        }
         let to = rows
             .iter()
             .find(|row| {
@@ -357,7 +369,18 @@ impl Delivery {
             spaces,
             assigned,
             || Ok(&self.policy),
-            |attachments| attachments.read_attachment(messages, self.entry, deliver),
+            |attachments| {
+                let eligible: Vec<_> = route
+                    .destinations
+                    .iter()
+                    .filter(|(id, generation)| attachments.linked(host, id, *generation))
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                if destination.is_some_and(|id| !eligible.iter().any(|session| session == id)) {
+                    return Err(Error::Closed);
+                }
+                attachments.read_attachment(messages, self.entry, |bytes| deliver(bytes, eligible))
+            },
         )
     }
 }

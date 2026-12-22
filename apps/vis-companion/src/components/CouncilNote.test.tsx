@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CouncilNote } from './CouncilNote';
 
@@ -14,9 +14,9 @@ const invitation = {
 function login() {
   return {
     check: vi.fn(async (): Promise<typeof invitation | null> => invitation),
-    decide: vi.fn(async (_ticket: string, _session: string | null): Promise<string | null> => _session ? 'space-id' : null),
+    decide: vi.fn(async (_ticket: string, _session: string[] | null): Promise<string | null> => _session ? 'space-id' : null),
     visit: vi.fn(async (_id: string, _session: string) => true),
-    open: vi.fn(async () => 'Shared text'),
+    open: vi.fn(async () => ({ text: 'Shared text', sessions: ['second'] })),
   };
 }
 
@@ -30,8 +30,7 @@ async function check() {
 }
 
 function choose() {
-  fireEvent.click(screen.getByRole('combobox', { name: 'Your session' }));
-  fireEvent.click(screen.getByRole('option', { name: 'Second session' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Second session' }));
 }
 
 async function join() {
@@ -84,7 +83,7 @@ it('shows who invited this session and waits for both consent and a read request
   expect(access.decide).toHaveBeenCalledWith(invitation.ticket, null);
   expect(screen.queryByText(/Bob/)).toBeNull();
   await join();
-  expect(access.decide).toHaveBeenLastCalledWith(invitation.ticket, 'second');
+  expect(access.decide).toHaveBeenLastCalledWith(invitation.ticket, ['second']);
   expect(access.open).not.toHaveBeenCalled();
   click('Open shared note');
   await screen.findByText('Shared text');
@@ -95,6 +94,57 @@ it('shows who invited this session and waits for both consent and a read request
 function typeQuestion(value: string) {
   fireEvent.change(screen.getByRole('textbox', { name: 'Message to agent' }), { target: { value } });
 }
+
+it('links both sessions but sends only to the explicitly chosen destination', async () => {
+  const access = { ...login(), ask: vi.fn(async () => 'Answer') };
+  access.open.mockResolvedValue({ text: 'Result', sessions: ['first', 'second'] });
+  render(<CouncilNote access={access} />);
+  await check();
+  choose();
+  fireEvent.click(screen.getByRole('checkbox', { name: 'First session' }));
+  click('Join Council');
+  await screen.findByRole('group', { name: 'First session' });
+  expect(access.decide).toHaveBeenCalledWith(invitation.ticket, ['first', 'second']);
+  const shortcut = (name: string) => within(screen.getByRole('group', { name }))
+    .getByRole('button', { name: 'Open Report from session' });
+  fireEvent.click(shortcut('First session'));
+  await screen.findByText('Open shared note');
+  expect(access.visit).toHaveBeenLastCalledWith('space-id', 'first');
+  click('Back to sessions');
+  fireEvent.click(shortcut('Second session'));
+  await screen.findByText('Open shared note');
+  expect(access.visit).toHaveBeenLastCalledWith('space-id', 'second');
+  click('Open shared note');
+  await screen.findByText('Result');
+  expect(screen.queryByRole('textbox')).toBeNull();
+  click('Attach to Second session');
+  typeQuestion('Second draft');
+  click('Remove attachment');
+  click('Attach to First session');
+  expect(screen.queryByDisplayValue('Second draft')).toBeNull();
+  expect(access.ask).not.toHaveBeenCalled();
+  typeQuestion('For the first session');
+  click('Send to agent');
+  await screen.findByText('Answer');
+  expect(access.ask).toHaveBeenCalledTimes(1);
+  expect(access.ask).toHaveBeenCalledWith('first', 'For the first session');
+});
+
+it.each([
+  { sessions: ['first'], expected: 'Note unavailable' },
+  { sessions: ['second', 'unknown'], expected: 'Note unavailable' },
+  { sessions: ['second', 'second'], expected: 'Note unavailable' },
+  { sessions: [], expected: 'Read only' },
+])('never attaches to an unlinked, stale or absent target %#', async ({ sessions, expected }) => {
+  const access = { ...login(), ask: vi.fn(async () => 'Unused') };
+  access.open.mockResolvedValue({ text: 'Read only', sessions });
+  render(<CouncilNote access={access} />);
+  await join();
+  click('Open shared note');
+  await screen.findByText(expected);
+  expect(screen.queryByRole('button', { name: /^Attach to/ })).toBeNull();
+  expect(access.ask).not.toHaveBeenCalled();
+});
 
 it('discards local drafts on attachment removal and login changes without inference', async () => {
   const ask = vi.fn(async () => 'Unused');
@@ -182,9 +232,9 @@ it('never offers an unavailable note and keeps agent errors private', async () =
 });
 
 it('resets consent and ignores late replies after login changes', async () => {
-  let resolve!: (text: string) => void;
+  let resolve!: (note: { text: string; sessions: string[] }) => void;
   const first = login();
-  first.open.mockImplementation(() => new Promise<string>(done => { resolve = done; }));
+  first.open.mockImplementation(() => new Promise<{ text: string; sessions: string[] }>(done => { resolve = done; }));
   const view = render(<CouncilNote access={first} />);
   await join();
   click('Open shared note');
@@ -192,7 +242,7 @@ it('resets consent and ignores late replies after login changes', async () => {
   expect(first.open).toHaveBeenCalledTimes(1);
   const next = login();
   view.rerender(<CouncilNote access={next} />);
-  await act(async () => resolve('Old note'));
+  await act(async () => resolve({ text: 'Old note', sessions: ['second'] }));
   expect(screen.queryByText('Old note')).toBeNull();
   expect(screen.queryByText('Open shared note')).toBeNull();
   await join();
@@ -265,14 +315,14 @@ it('requires a new choice after switching logins even for a single session', asy
   next.check.mockResolvedValueOnce({ ...invitation, sessions: invitation.sessions.slice(1) });
   view.rerender(<CouncilNote access={next} />);
   await check();
-  expect(screen.getByText('Choose a session')).toBeTruthy();
+  expect(screen.getByRole('checkbox', { checked: false })).toBeTruthy();
   click('Join Council');
   expect(next.decide).not.toHaveBeenCalled();
   choose();
   click('Join Council');
   fireEvent.click(await screen.findByRole('button', { name: 'Shared Space Report' }));
   await screen.findByRole('button', { name: 'Open shared note' });
-  expect(next.decide).toHaveBeenCalledWith(invitation.ticket, 'second');
+  expect(next.decide).toHaveBeenCalledWith(invitation.ticket, ['second']);
 });
 
 it('allows declining without a session', async () => {
@@ -280,7 +330,7 @@ it('allows declining without a session', async () => {
   access.check.mockResolvedValueOnce({ ...invitation, sessions: [] });
   render(<CouncilNote access={access} />);
   await check();
-  expect(screen.queryByRole('combobox')).toBeNull();
+  expect(screen.queryByRole('checkbox')).toBeNull();
   click('Join Council');
   expect(access.decide).not.toHaveBeenCalled();
   click('Decline');
@@ -293,12 +343,11 @@ it('distinguishes sessions with the same title', async () => {
   access.check.mockResolvedValueOnce({ ...invitation, sessions: invitation.sessions.map(s => ({ ...s, name: 'Report' })) });
   render(<CouncilNote access={access} />);
   await check();
-  fireEvent.click(screen.getByRole('combobox', { name: 'Your session' }));
-  fireEvent.click(screen.getByRole('option', { name: 'Report (second)' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Report (second)' }));
   click('Join Council');
   fireEvent.click(await screen.findByRole('button', { name: 'Shared Space Report' }));
   await screen.findByRole('button', { name: 'Open shared note' });
-  expect(access.decide).toHaveBeenCalledWith(invitation.ticket, 'second');
+  expect(access.decide).toHaveBeenCalledWith(invitation.ticket, ['second']);
   click('Open shared note');
   await screen.findByText('Shared text');
   click('Attach to Report (second)');

@@ -253,13 +253,15 @@ pub(super) fn exercise(
                         .is_err()
                     );
                     let provider = provider::Provider::new(&config, owner.target, counter);
-                    pair.open_note(&mut requests, client(&alice), |bytes| {
+                    pair.open_note(&mut requests, client(&alice), |bytes,sessions| {
+                        assert_eq!(sessions.len(),2);
+                        assert!(!sessions.contains(&other));
                         assert_eq!(bytes, b"Result 42");
                         request
                             .accepted
                             .send(
                                 serde_json::to_vec(
-                                    &json!({"text":String::from_utf8(bytes).unwrap(),"next":next}),
+                                    &json!({"text":String::from_utf8(bytes).unwrap(),"sessions":sessions,"next":next}),
                                 )
                                 .unwrap(),
                             )
@@ -357,7 +359,29 @@ pub(super) fn exercise(
                             .is_err()
                     );
                     assert_eq!(provider.calls(), 1);
-                    pair.open_note(&mut requests, client(&alice), |_| {})?;
+                    pair.open_note(&mut requests, client(&alice), |_, _| {})?;
+                    let space = pair.joined_space().to_owned();
+                    let primary = pair.primary_session().to_owned();
+                    pair.relink_destination(&session);
+                    assert!(
+                        pair.invitation(&client(&alice), Invite::Visit(&space, &session))
+                            .is_err()
+                    );
+                    assert!(matches!(
+                        pair.invitation(&client(&alice), Invite::Visit(&space, &primary)),
+                        Ok(Decision::Joined)
+                    ));
+                    assert!(
+                        clock
+                            .block_on(pair.ask(&mut requests, client(&alice), input, model, denied))
+                            .is_err()
+                    );
+                    assert_eq!(provider.calls(), 1);
+                    pair.open_note(&mut requests, client(&alice), |_, destinations| {
+                        assert_eq!(destinations.len(), 1);
+                        assert!(!destinations.contains(&session));
+                    })?;
+                    let input = (primary.as_str(), question.as_str());
                     pair.remove_reader();
                     assert!(
                         clock
@@ -711,11 +735,13 @@ fn invitations(
         let Decision::Ticket(stale, _) = pair.invitation(&reader, Invite::Check).unwrap() else {
             panic!("missing invitation")
         };
-        let Decision::Ticket(ticket, choices) = pair.invitation(&reader, Invite::Check).unwrap()
+        let Decision::Ticket(ticket, mut choices) =
+            pair.invitation(&reader, Invite::Check).unwrap()
         else {
             panic!("missing invitation")
         };
-        assert_eq!(choices.len(), 2);
+        assert_eq!(choices.len(), 3);
+        choices.sort_by(|a, b| a.1.cmp(&b.1));
         let id = |name: &str| {
             choices
                 .iter()
@@ -725,24 +751,26 @@ fn invitations(
                 .as_str()
         };
         let chosen = id("Report review");
+        let second = id("Weekly plan");
+        let ids = vec![chosen.to_owned(), second.to_owned()];
         let other = id("Private plans");
         assert_ne!(chosen, other);
         assert!(
-            pair.invitation(&reader, Invite::Decide(&stale, Some(chosen)))
+            pair.invitation(&reader, Invite::Decide(&stale, Some(&ids)))
                 .is_err()
         );
         assert!(
-            pair.invitation(&reader, Invite::Decide(&ticket, Some("unknown")))
+            pair.invitation(&reader, Invite::Decide(&ticket, Some(&["unknown".into()])))
                 .is_err()
         );
         if let Some(old) = previous.as_deref() {
             assert!(
-                pair.invitation(&reader, Invite::Decide(old, Some(chosen)))
+                pair.invitation(&reader, Invite::Decide(old, Some(&ids)))
                     .is_err()
             );
         }
         assert!(
-            pair.invitation(&author, Invite::Decide(&ticket, Some(chosen)))
+            pair.invitation(&author, Invite::Decide(&ticket, Some(&ids)))
                 .is_err()
         );
         let sessions: Vec<_> = choices
@@ -753,7 +781,7 @@ fn invitations(
             json!({"ticket":ticket,"from":"Bob","space":"Report","sessions":sessions}),
             start + 2,
         );
-        let selected = accept.then_some(chosen);
+        let selected = accept.then_some(ids.as_slice());
         let reply = receive(json!({"ticket":ticket,"session":selected}));
         let decision = pair
             .invitation(&reader, Invite::Decide(&ticket, selected))
@@ -763,7 +791,7 @@ fn invitations(
             (Decision::Joined, true) | (Decision::Declined, false)
         ));
         assert!(
-            pair.invitation(&reader, Invite::Decide(&ticket, Some(chosen)))
+            pair.invitation(&reader, Invite::Decide(&ticket, Some(&ids)))
                 .is_err()
         );
         if accept {
@@ -779,7 +807,7 @@ fn invitations(
         ));
         reply(json!(if accept { "joined" } else { "declined" }), start + 4);
         if accept {
-            pair.assert_selected(chosen, other);
+            pair.assert_selected(chosen, second, other);
             return other.to_owned();
         }
         previous = Some(ticket);

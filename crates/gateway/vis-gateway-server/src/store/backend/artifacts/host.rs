@@ -99,6 +99,20 @@ impl Attachments<'_> {
             .attach(council, author, recipient, entry, descriptor)
     }
 
+    /// Check the private destination under the same roster and session locks
+    /// as the direct attachment. A second session never becomes a direct reader.
+    pub(in crate::store) fn linked(&self, host: &Genesis, id: &str, generation: u64) -> bool {
+        self.sessions.iter().any(|row| {
+            row.space.as_str() == self.caller.access.scope
+                && row.owner.id() == self.proof.target().human
+                && row.session.local_id(host).ok() == Some(id)
+                && row.incarnation.get() == generation
+                && Some(row.membership) == self.caller.access.membership
+                && row.personal.is_some()
+                && live(row.expires_at)
+        })
+    }
+
     pub(in crate::store) fn read_attachment(
         self,
         council: &vis_store_sqlite::SqliteStore,

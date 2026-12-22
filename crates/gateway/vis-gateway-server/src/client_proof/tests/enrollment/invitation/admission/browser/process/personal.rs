@@ -121,7 +121,7 @@ pub(super) fn overview(
         if policy.role == Role::Owner {
             assert!(matches!(
                 title.as_deref(),
-                Some("Report review" | "Private plans")
+                Some("Report review" | "Private plans" | "Weekly plan")
             ));
         } else {
             assert!(title.is_none());
@@ -292,7 +292,7 @@ impl Owner {
             let root = policy
                 .base
                 .join(session::label(self.target.gateway, self.target.human));
-            for name in ["Report review", "Private plans"] {
+            for name in ["Report review", "Private plans", "Weekly plan"] {
                 let id = Personal::create_session(
                     Client {
                         authority: a,
@@ -339,7 +339,7 @@ impl Owner {
         let files = Personal::enter_files(a, c, self.target, &p, &policy.base, &policy).unwrap();
         let page = overview(a, c, self.target, &p, policy, None).unwrap();
         let data: serde_json::Value = serde_json::from_slice(&page).unwrap();
-        assert_eq!(data["count"], 2);
+        assert_eq!(data["count"], 3);
         crate::store::project_admin::note_share::tests::Reader {
             person: self.person,
             owner: files.owner_pin(),

@@ -305,7 +305,7 @@ fn serve_login(
                     .unwrap();
             assert_eq!(
                 serde_json::from_slice::<serde_json::Value>(&retained).unwrap()["count"],
-                2
+                3
             );
             pipe.read_exact(&mut ack).unwrap();
             assert_eq!(ack, [1]);

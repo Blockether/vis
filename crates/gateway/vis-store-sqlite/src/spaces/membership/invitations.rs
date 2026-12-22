@@ -106,17 +106,21 @@ impl Spaces {
             .map(|_| ())
     }
 
-    /// The host authenticates the person and pins their session before entry.
-    /// Only an owner can admit both as members without sharing prior history.
-    pub fn accept_invitation_with_session(
+    /// The host authenticates the person and pins every selected session.
+    /// Only an owner can admit them together without sharing prior history.
+    /// Return the person’s generation, then session generations in request order.
+    pub fn accept_invitation_with_sessions(
         &mut self,
         space: &SpaceId,
         recipient: &Address,
-        session: &Address,
+        sessions: &[Address],
         invitation: Invitation,
         clock: impl FnOnce() -> Option<i64>,
-    ) -> Result<[u64; 2]> {
-        self.accept(space, recipient, Some(session), invitation, clock)?
+    ) -> Result<(u64, Vec<u64>)> {
+        if !(1..=100).contains(&sessions.len()) {
+            return Err(denied());
+        }
+        self.accept(space, recipient, Some(sessions), invitation, clock)?
             .ok_or_else(denied)
     }
 
@@ -124,10 +128,10 @@ impl Spaces {
         &mut self,
         space: &SpaceId,
         recipient: &Address,
-        session: Option<&Address>,
+        sessions: Option<&[Address]>,
         invitation: Invitation,
         clock: impl FnOnce() -> Option<i64>,
-    ) -> Result<Option<[u64; 2]>> {
+    ) -> Result<Option<(u64, Vec<u64>)>> {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -144,37 +148,42 @@ impl Spaces {
             .ok_or_else(denied)?;
         let role = Role::parse(&role)?;
         Self::apply(&tx, &self.gateway, &current, Change::Join(recipient, role))?;
-        let joined = if let Some(session) = session {
-            // The verified session address starts with its tag and host ID.
-            // Any roster change since issue invalidates paired consent.
+        let joined = if let Some(sessions) = sessions {
+            // Any roster change since issue invalidates consent.
             if current.role != Role::Owner
                 || role != Role::Member
                 || recipient.is_session()
-                || !session.is_session()
                 || !tx.query_row(
-                    "SELECT lower(hex(substr(?2,2,32)))=?3
-                     AND NOT EXISTS (SELECT 1 FROM invite_backlog WHERE invite=i.id)
-                     AND i.revision=?4
-                     FROM space_invite i WHERE i.id=?1",
-                    params![invitation.0, session.0, self.gateway, current.revision],
+                    "SELECT NOT EXISTS (SELECT 1 FROM invite_backlog WHERE invite=i.id)
+                     AND i.revision=?2 FROM space_invite i WHERE i.id=?1",
+                    params![invitation.0, current.revision],
                     |row| row.get::<_, bool>(0),
                 )?
             {
                 return Err(denied());
             }
-            let refreshed = lookup(&tx, &self.gateway, space, &issuer)?.ok_or_else(denied)?;
-            Self::apply(
-                &tx,
-                &self.gateway,
-                &refreshed,
-                Change::Join(session, Role::Member),
-            )?;
-            let generation = |who| {
-                lookup(&tx, &self.gateway, space, who)?
-                    .map(|row| row.generation.cast_unsigned())
-                    .ok_or_else(denied)
-            };
-            Some([generation(recipient)?, generation(session)?])
+            let member = |who| lookup(&tx, &self.gateway, space, who)?.ok_or_else(denied);
+            let mut generations = Vec::with_capacity(sessions.len());
+            for session in sessions {
+                // A verified session starts with its tag and host ID.
+                if !session.is_session()
+                    || !tx.query_row(
+                        "SELECT lower(hex(substr(?1,2,32)))=?2",
+                        params![session.0, self.gateway],
+                        |row| row.get::<_, bool>(0),
+                    )?
+                {
+                    return Err(denied());
+                }
+                Self::apply(
+                    &tx,
+                    &self.gateway,
+                    &member(&issuer)?,
+                    Change::Join(session, Role::Member),
+                )?;
+                generations.push(member(session)?.generation.cast_unsigned());
+            }
+            Some((member(recipient)?.generation.cast_unsigned(), generations))
         } else {
             history::disclose(&tx, &current, recipient, &invitation.0)?;
             None
