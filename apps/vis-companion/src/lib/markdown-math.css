@@ -8,11 +8,11 @@ p:has(.katex) {
 
 .katex-display {
   font-size: var(--math-display-size);
-  margin-block: 1.6em;
+  margin-block: var(--layout-math-margin);
   max-width: 100%;
   overflow-x: auto;
   overscroll-behavior-x: contain;
-  padding-block: 0.25em;
+  padding-block: var(--layout-math-padding);
 }
 
 .katex .math-small-caps {

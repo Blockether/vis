@@ -77,7 +77,7 @@ export function stageLayout(graph: ReturnType<typeof stageGraph>, available: num
     const center = vertical ? b.x : b.y;
     const offset = (index - (to.inputs.length - 1) / 2) * Math.min(5, 14 / to.inputs.length);
     const target = origin === center ? center : center + offset;
-    const arrow = vertical ? 'm-3 -4 l3 4 3 -4' : 'm-4 -3 l4 3 -4 3';
+    const arrow = vertical ? 'm -3 -4 l 3 4 3 -4' : 'm -4 -3 l 4 3 -4 3';
     const move = 'M' + xy(start, origin);
     const finish = 'L' + xy(end, target) + ' ' + arrow;
     if (to.level > from.level + 1) {

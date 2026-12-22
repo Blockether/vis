@@ -17,7 +17,7 @@ export function cropTransform({ turns, horizontal, vertical }: Options) {
 function CropSeparator() {
   return (
     <span role="separator" aria-orientation="vertical"
-      className="pointer-events-none -mx-2 h-5 w-px shrink-0 bg-edge-strong @min-[360px]:-mx-2.5 @min-[400px]:-mx-3" />
+      className="pointer-events-none h-5 w-px shrink-0 bg-edge-strong" />
   );
 }
 
@@ -47,19 +47,19 @@ export function CropTools({ options, change, area, onChange, imageRef, cancel, a
   }
   return (
     <div role="group" aria-label="Crop options"
-      className="absolute bottom-1 left-1/2 flex h-10 -translate-x-1/2 cursor-default items-center gap-4 bg-panel px-2 type-crop-options @min-[360px]:px-3 @min-[360px]:gap-5 @min-[400px]:gap-6">
+      className="absolute bottom-1 left-1/2 flex h-10 -translate-x-1/2 cursor-default items-center crop-tools bg-panel type-crop-options">
       <Button size="icon" variant="outline" aria-label="Cancel crop" title="Cancel crop" disabled={busy} onClick={cancel}>
         <CloseIcon className="size-4" />
       </Button>
       <CropSeparator />
-      <div className="flex items-center gap-1 @min-[360px]:gap-2 @min-[400px]:gap-4">
+      <div className="flex items-center gap-(--layout-ratio-gap)">
         {([['Free', 0], ['1:1', 1], ['4:3', 4 / 3], ['16:9', 16 / 9]] as const).map(([label, value]) => (
           <Button key={label} variant="plain" aria-label={label} aria-pressed={ratio === value}
             className="min-w-8 aria-pressed:text-accent-ink aria-pressed:underline underline-offset-4"
             onClick={() => fit({ ...options, ratio: value })}>{label}</Button>
         ))}
       </div>
-      <div className="flex items-center icon-row [--layout-icon-gap:1rem] @min-[360px]:[--layout-icon-gap:1.25rem] @min-[400px]:[--layout-icon-gap:1.5rem]">
+      <div className="flex items-center icon-row">
         <Button size="icon" variant="outline" aria-label="Flip horizontally" title="Flip horizontally"
           aria-pressed={horizontal} className="aria-pressed:text-accent-ink"
           onClick={() => change({ ...options, horizontal: !horizontal })}><FlipIcon /></Button>

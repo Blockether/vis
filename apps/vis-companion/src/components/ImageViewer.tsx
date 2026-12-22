@@ -389,7 +389,7 @@ export function ImageViewer({
 
         {widthSlider && editor.panel === null && (
           <div data-slot="viewer-size"
-            className="absolute right-2 top-1/2 h-[min(13rem,calc(100cqh-9rem))] -translate-y-1/2 bg-panel py-2">
+            className="absolute right-2 top-1/2 h-[min(13rem,calc(100cqh-9rem))] -translate-y-1/2 bg-panel py-(--layout-sm)">
             {widthSlider}
           </div>
         )}
@@ -476,7 +476,7 @@ function SelectionTools({ isText, onEdit, onDelete }: {
   }, []);
 
   return (
-    <div ref={strip} className="absolute flex h-9 items-center gap-5 bg-panel px-3" role="group" aria-label="Selection tools">
+    <div ref={strip} className="absolute flex h-9 items-center gap-(--layout-xl) bg-panel px-(--layout-md)" role="group" aria-label="Selection tools">
       <Button nativeClick size="icon" variant="outline" aria-label={editLabel} title={editLabel} onClick={onEdit}>
         <EditIcon className="size-(--layout-icon)" />
       </Button>
@@ -608,7 +608,7 @@ function ImageViewport({
 
 function ViewerFloat({ children }: { children: ReactNode }) {
   return (
-    <div data-slot="viewer-float" className="flex h-9 items-center bg-panel px-3 text-white last:ml-auto">
+    <div data-slot="viewer-float" className="flex h-9 items-center bg-panel px-(--layout-md) text-white last:ml-auto">
       {children}
     </div>
   );
@@ -674,7 +674,7 @@ function ImageActions({
           </ViewerFloat>
         )}
         <ViewerFloat>
-          <div data-slot="viewer-file-actions" className="relative flex shrink-0 items-center gap-4">
+          <div data-slot="viewer-file-actions" className="relative flex shrink-0 items-center gap-(--layout-lg)">
             <Button size="icon" variant="outline" aria-label="Share" title="Share" aria-haspopup="menu"
               className="aria-expanded:text-accent-ink" aria-expanded={editor.panel === 'share'}
               onClick={() => editor.togglePanel('share')}>

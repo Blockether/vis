@@ -931,7 +931,7 @@ export function EditorSlider({
   const dragging = useRef<'start' | 'moving' | null>(null);
   const end = () => { dragging.current = null; };
   return (
-    <div title={label} className="flex h-full flex-col items-center gap-2 face-app type-media-detail">
+    <div title={label} className="flex h-full flex-col items-center gap-(--layout-sm) face-app type-media-detail">
       {label === 'Font size' ? (
         <TextSizeIcon className="size-(--layout-icon) shrink-0" />
       ) : (

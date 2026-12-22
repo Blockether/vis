@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 // The system back crosses the Capacitor bridge, so the plugin is the seam: this is where
@@ -113,7 +113,7 @@ describe("the phone's back button", () => {
       ],
     });
     restore = view.restore;
-    await screen.findByRole('heading', { name: /→ Child task/ });
+    await screen.findByRole('heading', { name: 'Child task' });
 
     act(() => native.back?.());
 
@@ -198,13 +198,17 @@ describe("the phone's back button", () => {
       ],
     });
     restore = view.restore;
-    const fold = await screen.findByRole('button', { name: /^team/ });
+    const team = within(await screen.findByRole('region', { name: 'Subagents' }));
+    const fold = team.getByRole('button', { name: /^Team/, expanded: false });
     const leaderPane = fold.closest<HTMLElement>('.inset-0.bg-ink')!;
     fireEvent.click(fold);
-    fireEvent.click(await screen.findByRole('button', { name: /^verify/i }));
+    const row = within(team.getByRole('listitem'));
+    expect(row.getByRole('img', { name: 'verify' })).toBeVisible();
+    expect(row.getByText('Child task')).toBeVisible();
+    fireEvent.click(row.getByRole('button', { name: 'Open session for A1' }));
 
     await waitFor(() => expect(window.location.hash).toMatch(/^#\/s\/child/));
-    await screen.findByRole('heading', { name: /→ Child task/ });
+    await screen.findByRole('heading', { name: 'Child task' });
     expect(leaderPane.isConnected).toBe(true);
     expect(leaderPane.hasAttribute('inert')).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Previous session' }));

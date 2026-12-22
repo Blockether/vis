@@ -29,6 +29,8 @@
     --layout-line: 1lh;
     --layout-double-line: 2lh;
     --layout-word: 0.3em;
+    --layout-math-margin: 1.6em;
+    --layout-math-padding: 0.25em;
     --layout-inspector: 26rem;
     --layout-composer-line: max(0px, calc((1lh - 1.32em) / 2));
     --layout-visualization: 8px;
@@ -78,6 +80,7 @@
     --layout-menu-row: --spacing(8);
     --layout-menu-gap: --spacing(1.5);
     --layout-menu-inset: var(--layout-gutter);
+    --layout-menu-back-inset: calc(var(--layout-menu-inset) - var(--layout-menu-gap));
     --layout-menu-padding: --spacing(1);
     --layout-menu-control: calc(var(--layout-menu-row) - 2 * var(--layout-menu-padding));
 
@@ -169,6 +172,29 @@
 
   & > .icon-control::after {
     width: calc(100% + var(--layout-icon-gap));
+  }
+}
+
+/* Separators split the crop toolbar gap. The hit areas follow the icons. */
+@utility crop-tools {
+  --layout-icon-gap: var(--layout-lg);
+  --layout-ratio-gap: var(--layout-xs);
+  gap: var(--layout-icon-gap);
+  padding-inline: var(--layout-sm);
+
+  @container (width >= 360px) {
+    --layout-icon-gap: var(--layout-xl);
+    --layout-ratio-gap: var(--layout-sm);
+    padding-inline: var(--layout-md);
+  }
+
+  @container (width >= 400px) {
+    --layout-icon-gap: var(--layout-xxl);
+    --layout-ratio-gap: var(--layout-lg);
+  }
+
+  & > [role="separator"] {
+    margin-inline: calc(var(--layout-icon-gap) / -2);
   }
 }
 

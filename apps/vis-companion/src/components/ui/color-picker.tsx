@@ -54,7 +54,7 @@ function fromChannels(format: Exclude<Format, 'HEX'>, values: number[], lastHue:
 
 const formats = ['HEX', 'RGB', 'HSL'] as const;
 const formatOptions = formats.map(value => ({ value, label: value }));
-const fieldInk = 'h-6 py-0 px-1 text-center figures-table focus:ring-1 focus:ring-accent';
+const fieldInk = 'h-6 py-0 px-(--layout-xs) text-center figures-table focus:ring-1 focus:ring-accent';
 
 function ChannelFields({ format, hsv, onChange }: {
   format: Exclude<Format, 'HEX'>;
@@ -78,7 +78,7 @@ function ChannelFields({ format, hsv, onChange }: {
       onChange(fromChannels(format, updated, hsv.hue));
     }
     return (
-      <label key={label} className="grid min-w-0 flex-1 gap-1 text-center">
+      <label key={label} className="grid min-w-0 flex-1 gap-(--layout-xs) text-center">
         <Input aria-label={label} inputMode="numeric" role="spinbutton" value={text}
           aria-valuemin={0} aria-valuemax={max} aria-valuenow={Math.round(values[index])}
           title={label + ' (0–' + max + ')'} aria-invalid={!valid(text)} inputClassName={fieldInk}
@@ -158,7 +158,7 @@ function ColourEditor({ color, onColor, onPick }: {
       </div>
       <div className="flex items-center gap-(--layout-md)">
         {onPick && <Button nativeClick size="icon" variant="outline" aria-label="Pick colour from image"
-          className="mx-1 after:size-8" title="Pick colour from image" onClick={onPick}><PipetteIcon className="size-4" /></Button>}
+          className="mx-(--layout-xs) after:size-8" title="Pick colour from image" onClick={onPick}><PipetteIcon className="size-4" /></Button>}
         <RangeSlider aria-label="Hue" min={0} max={360} value={Math.round(hsv.hue)}
           className="min-h-6 flex-1 mouse:min-h-5" style={{ '--range-gradient': 'var(--hue-track)' } as CSSProperties}
           onPointerDown={() => { draggingHue.current = true; }}
@@ -171,7 +171,7 @@ function ColourEditor({ color, onColor, onPick }: {
           onChange={(event) => update({ ...hsv, hue: event.currentTarget.valueAsNumber }, !draggingHue.current)} />
       </div>
       <div className="flex items-start gap-(--layout-sm) pb-(--layout-sm)">
-        <span className="mt-0.5 size-5 shrink-0 border border-edge-strong"
+        <span className="mt-(--layout-hairline) size-5 shrink-0 border border-edge-strong"
           style={{ backgroundColor: preview }} />
         {format === 'HEX' ? (
           <Input className="flex-1" aria-label="Hex colour" value={draft ?? preview} aria-invalid={draft !== null} spellCheck={false}

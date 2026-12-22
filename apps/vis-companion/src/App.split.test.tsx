@@ -113,12 +113,12 @@ describe('a desk keeps the list beside the conversation', () => {
       }],
     });
     restore = () => { view.restore(); restoreDensity(); };
-    await screen.findByRole('heading', { name: /→ Child task/ });
+    await screen.findByRole('heading', { name: 'Child task' });
     fireEvent.keyDown(document.body, { key: 'ArrowLeft' });
     await waitFor(() => expect(window.location.hash).toContain('#/s/lead'));
     fireEvent.click(screen.getByRole('button', { name: 'Previous session' }));
     await waitFor(() => expect(window.location.hash).toContain('#/s/child'));
-    await screen.findByRole('heading', { name: /→ Child task/ });
+    await screen.findByRole('heading', { name: 'Child task' });
     fireEvent.click(screen.getByRole('button', { name: 'Next session' }));
     await waitFor(() => expect(window.location.hash).toContain('#/s/lead'));
     view.unmount();
