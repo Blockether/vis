@@ -24,7 +24,6 @@ import {
 } from '../lib/annotate';
 import type { Point, Rect } from '../lib/zoom-pan';
 import {
-  EditorAdjustmentsIcon,
   EraserToolIcon,
   SearchIcon,
   CheckIcon,
@@ -820,7 +819,7 @@ function ShapePicker({ tool, onTool, shapesOpen, onShapes }: ToolPickerProps) {
       </Button>
       {shapesOpen && (
         <DropdownMenuContent size="sm" label="Shapes" style={{ width: COMPACT_MENU.width }}
-          className="absolute top-full left-1/2 z-30 mt-(--layout-xxl) max-w-[80cqw] -translate-x-1/2 @max-xl:top-auto @max-xl:bottom-full @max-xl:mb-(--layout-xxl)">
+          className="absolute top-full left-1/2 z-30 mt-(--layout-xxl) max-w-[80cqw] -translate-x-1/2">
           {figures.map((item) => (
             <DropdownMenuItem key={item.tool} size="sm" className={COMPACT_MENU.item}
               aria-label={item.label} aria-pressed={current === item} onSelect={() => { setLastShape(item); onTool(item.tool); }}>
@@ -904,8 +903,9 @@ export function HistoryButtons({
 }
 
 export function EditorSlider({
-  label, amount, onChange, valueText, min = 0, max = 1, step = 0.001, children,
+  label, amount, onChange, valueText, min = 0, max = 1, step = 0.001, children, inMenu = false,
 }: {
+  inMenu?: boolean;
   label: 'Zoom' | 'Stroke width' | 'Font size';
   amount: number;
   onChange: (value: number, continuing: boolean) => void;
@@ -917,12 +917,20 @@ export function EditorSlider({
 }) {
   const dragging = useRef<'start' | 'moving' | null>(null);
   const end = () => { dragging.current = null; };
-  return (
-    <DropdownMenuItem className={COMPACT_MENU.item}>
-      {label === 'Zoom' ? <SearchIcon className="size-3 text-dialog-hint" /> : <EditorAdjustmentsIcon className="size-3 text-dialog-hint" />}
-      <span className="w-20 shrink-0">{label}</span>
+  const content = (
+    <>
+      {label === 'Zoom' ? <SearchIcon className="size-4 shrink-0" /> : label === 'Font size' ? (
+        <TextToolIcon className="size-4 shrink-0" />
+      ) : (
+        <svg aria-hidden="true" className="size-4 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor">
+          <path d="M1 2.5h14" />
+          <path d="M1 7h14" strokeWidth="2" />
+          <path d="M1 12.5h14" strokeWidth="3" />
+        </svg>
+      )}
+      {inMenu && <span className="w-20 shrink-0">{label}</span>}
       <RangeSlider
-        className="min-h-(--layout-menu-control) flex-1 mouse:min-h-(--layout-menu-control)"
+        className={inMenu ? 'flex-1 min-h-(--layout-menu-control)' : 'h-(--layout-header) min-h-0 flex-1 mouse:min-h-0 @max-lg:h-(--layout-button)'}
         aria-label={label}
         aria-orientation="horizontal"
         aria-valuetext={valueText}
@@ -941,14 +949,19 @@ export function EditorSlider({
           if (dragging.current) dragging.current = 'moving';
         }}
       />
-      <span className="w-9 text-right face-app type-media-detail figures-table">{children ?? valueText}</span>
-    </DropdownMenuItem>
+      <span className="w-9 shrink-0 text-right face-app type-media-detail figures-table">{children ?? valueText}</span>
+    </>
+  );
+  return inMenu ? (
+    <DropdownMenuItem className={COMPACT_MENU.item}>{content}</DropdownMenuItem>
+  ) : (
+    <div title={label} className="flex min-w-0 max-w-[12rem] flex-1 items-center gap-1 face-app type-media-detail">{content}</div>
   );
 }
 
-export function WidthSlider({ size, onSize }: { size: number; onSize: (size: number, continuing: boolean) => void }) {
+export function WidthSlider({ size, onSize, inMenu }: { inMenu: boolean; size: number; onSize: (size: number, continuing: boolean) => void }) {
   return (
-    <EditorSlider label="Stroke width" min={0.4} max={4} step={0.1}
+    <EditorSlider inMenu={inMenu} label="Stroke width" min={0.4} max={4} step={0.1}
       amount={size} onChange={onSize} valueText={size.toFixed(1) + '×'} />
   );
 }

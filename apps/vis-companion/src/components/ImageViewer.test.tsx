@@ -48,14 +48,12 @@ function control(label: string): HTMLButtonElement {
 }
 
 function setZoom(scale: number) {
-  act(() => control('Adjustments').click());
   const range = document.querySelector<HTMLInputElement>('input[aria-label="Zoom"]')!;
   const share = Math.log(scale / MIN_SCALE) / Math.log(MAX_SCALE / MIN_SCALE);
   act(() => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(range, String(share));
     range.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  act(() => control('Adjustments').click());
 }
 
 function named(text: string): HTMLButtonElement {
@@ -136,17 +134,16 @@ describe('ImageViewer', () => {
     expect(control('Reset zoom').textContent).toBe('100%');
   });
 
-  it('uses the same compact menu for pen colours, stroke width and zoom', () => {
-    act(() => control('Pen colour').click());
-    expect(control('Pick colour from image').closest('[data-slot="dropdown-menu-content"]')).toHaveClass('bg-menu');
-    act(() => control('Adjustments').click());
-    const menu = control('Reset zoom').closest('[data-slot="dropdown-menu-content"]');
-    expect(menu).toHaveClass('bg-menu', 'space-y-(--layout-sm)');
-    const rows = menu!.querySelectorAll('[data-slot="dropdown-menu-item"]');
-    expect(rows).toHaveLength(2);
-    for (const row of rows) {
-      expect(row).toHaveClass('min-h-(--layout-menu-row)', 'px-(--layout-menu-inset)');
-      const slider = row.querySelector('input[type="range"]');
+  it('keeps history, sliders and file actions in the footer and close last in the header', () => {
+    const footer = document.querySelector('[data-slot="viewer-footer"]')!;
+    const bar = document.querySelector('[data-slot="viewer-bar"]')!;
+    expect(bar.lastElementChild).toBe(control('Close chart.png'));
+    expect(footer.firstElementChild).toContainElement(control('Undo'));
+    expect(footer.firstElementChild).toContainElement(control('Redo'));
+    expect(footer.lastElementChild).toContainElement(control('Copy image'));
+    const sliders = footer.querySelectorAll('input[type="range"]');
+    expect(sliders).toHaveLength(2);
+    for (const slider of sliders) {
       expect(slider).toBeVisible();
       expect(slider).toHaveClass('[&::-webkit-slider-thumb]:size-3', '[&::-moz-range-thumb]:size-3');
     }
@@ -290,21 +287,23 @@ describe('ImageViewer', () => {
 
   it('keeps drawing tools in one floating strip and reveals one panel at a time', () => {
     const strip = document.querySelector('[data-slot="viewer-island"]');
-    for (const tool of ['Move', 'Pen', 'Text', 'Rectangle', 'Eraser', 'Crop', 'Pen colour', 'Adjustments']) {
+    for (const tool of ['Move', 'Pen', 'Text', 'Rectangle', 'Eraser', 'Crop', 'Pen colour']) {
       expect(strip).toContainElement(control(tool));
       expect(control(tool)).toBeVisible();
     }
     expect(strip?.closest('[data-slot="viewer-bar"]')).toContainElement(control('Save changes'));
-    expect(control('Save changes')).toHaveTextContent('Save');
+    expect(control('Save changes').querySelector('svg')).toBeVisible();
+    expect(control('Save changes').textContent).toBe('');
+    expect(strip?.parentElement).toHaveClass('left-1/2', '-translate-x-1/2');
 
     expect(strip?.className).not.toContain('mix-blend');
-    for (const name of ['Move', 'Pen', 'Text', 'Rectangle', 'Eraser', 'Crop', 'Adjustments']) {
+    for (const name of ['Move', 'Pen', 'Text', 'Rectangle', 'Eraser', 'Crop']) {
       expect(control(name)).toHaveClass('text-white');
     }
     expect(control('Move')).toHaveClass('aria-pressed:text-accent-ink');
     expect(control('Move').getAttribute('aria-pressed')).toBe('true');
     expect(control('Save changes')).toBeVisible();
-    expect(control('Copy image')).not.toBeVisible();
+    expect(control('Copy image')).toBeVisible();
     expect(control('White pen')).not.toBeVisible();
     act(() => control('Pen colour').click());
     const colours = document.querySelector('[aria-label="Image colours"]');
@@ -313,18 +312,13 @@ describe('ImageViewer', () => {
     expect(colours?.querySelector('[aria-label="Custom colour"]')).toBeNull();
     expect(colours?.querySelector('[aria-label="Colour spectrum"]')).toBeVisible();
     expect(colours?.querySelector('[aria-label="Pen colours"]')).toBeNull();
-    act(() => control('Adjustments').click());
+    act(() => control('Pen colour').click());
     expect(document.querySelector('[aria-label="Colour spectrum"]')).toBeNull();
     for (const name of ['Stroke width', 'Zoom']) {
       const input = document.querySelector(`input[type="range"][aria-label="${name}"]`);
       expect(input).toBeVisible();
       expect(input).toHaveAttribute('aria-orientation', 'horizontal');
     }
-    act(() => control('More actions').click());
-    expect(control('Copy image')).toBeVisible();
-    expect(control('Reset zoom')).not.toBeVisible();
-    act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
-    expect(control('Copy image')).not.toBeVisible();
     expect(control('Undo')).toBeVisible();
   });
 
@@ -663,19 +657,19 @@ describe('a mouse while the pen is out', () => {
     expect(named('Undo').disabled).toBe(true);
   });
 
-  it('dismisses the floating settings without drawing under the tap', () => {
+  it('dismisses the colour panel without drawing under the tap', () => {
     Element.prototype.setPointerCapture = vi.fn();
     const { stage } = surface();
     const canvas = document.querySelector('canvas')!;
     canvas.getBoundingClientRect = stage.getBoundingClientRect;
     act(() => control('Pen').click());
-    act(() => control('Adjustments').click());
+    act(() => control('Pen colour').click());
     const tap = () => {
       mouse(canvas, 'pointerdown', 200, 200);
       mouse(canvas, 'pointerup', 200, 200);
     };
     tap();
-    expect(control('Reset zoom')).not.toBeVisible();
+    expect(document.querySelector('[aria-label="Colour spectrum"]')).toBeNull();
     expect(control('Undo').disabled).toBe(true);
     tap();
     expect(control('Undo').disabled).toBe(false);
@@ -946,8 +940,7 @@ describe('a mouse while the pen is out', () => {
     expect(control('Delete selection')).toBeVisible();
     expect(range).toBeVisible();
     expect(control('Pen colour')).toHaveAttribute('aria-expanded', 'false');
-    expect(control('Adjustments')).toHaveAttribute('aria-expanded', 'false');
-    expect(document.querySelector('input[aria-label="Zoom"]')).not.toBeVisible();
+    expect(document.querySelector('input[aria-label="Zoom"]')).toBeVisible();
     act(() => {
       range.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
       for (const width of ['1.5', '2']) {
@@ -1421,16 +1414,13 @@ describe('the grid is the gallery', () => {
   });
 });
 
-it('keeps the width when the adjustments panel reopens', () => {
-  act(() => control('Adjustments').click());
+it('keeps the width when switching drawing tools', () => {
   const range = document.querySelector<HTMLInputElement>('input[type="range"][aria-label="Stroke width"]')!;
   act(() => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(range, '2.2');
     range.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  act(() => control('Adjustments').click());
-  expect(range).not.toBeVisible();
-  act(() => control('Adjustments').click());
+  act(() => control('Pen').click());
   expect(range).toBeVisible();
   expect(range.getAttribute('aria-valuetext')).toBe('2.2×');
 });

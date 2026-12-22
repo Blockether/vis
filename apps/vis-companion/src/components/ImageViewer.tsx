@@ -33,12 +33,11 @@ import {
   ChevronIcon,
   CloseIcon,
   CopyIcon,
-  MoreIcon,
+  SaveIcon,
   DotsIcon,
   MoveMenuIcon,
   TextToolIcon,
   PenToolIcon,
-  EditorAdjustmentsIcon,
   TrashIcon,
   TrimIcon,
 } from './icons';
@@ -386,15 +385,23 @@ export function ImageViewer({
             <ImageActions {...{
               editor, shown, onClose, editable, gallery, stepTo, step, hasEdits, applyName, applyEdit, busy, run,
               file,
-            }}>
+            }} sliders={(
+              <>
+                {!editor.selectionOpen && widthSlider}
+                <EditorSlider label="Zoom" amount={zoomShare} onChange={zoomTo} valueText={`${Math.round(scale * 100)}%`}>
+                  <Button variant="plain" nativeClick onClick={reset} aria-label="Reset zoom" title="Fit">
+                    <span ref={labelRef}>{Math.round(scale * 100)}%</span>
+                  </Button>
+                </EditorSlider>
+              </>
+            )}>
               <ImageTools {...{
-                editor, widthSlider, zoomShare, zoomTo, scale, reset, labelRef, editable, colours, busy, setError,
+                editor, reset, editable, colours, busy, setError,
               }} />
             </ImageActions>
             <div className="pointer-events-none absolute inset-x-0 top-[calc(4rem+env(safe-area-inset-top))] z-30">
               {file.notice}
             </div>
-
           </>
         )}
       </div>
@@ -600,7 +607,7 @@ function ImageViewport({
         'absolute inset-0 grid cursor-grab place-items-center active:cursor-grabbing',
         editable && 'bg-edge-strong/80',
         (panel === 'sample' || redrawing) && 'cursor-crosshair [&_*]:cursor-crosshair',
-        crop ? '[--tools-height:0px]' : '[--tools-height:0px] @max-xl:[--tools-height:var(--layout-header)]',
+        crop ? '[--tools-height:0px]' : '[--tools-height:var(--layout-header)] @max-lg:[--tools-height:calc(var(--layout-header)+var(--layout-button))]',
         'top-[calc(var(--layout-header)+env(safe-area-inset-top))] bottom-[calc(var(--tools-height)+env(safe-area-inset-bottom))]',
         ZOOM_FRAME_CLASS,
       )}
@@ -674,12 +681,13 @@ function ImageViewport({
 }
 
 function ImageActions({
-  children,
+  children, sliders,
   editor, shown, onClose, editable, gallery, stepTo, step, hasEdits, applyName, applyEdit, busy, run,
   file,
 }: {
   editor: ReturnType<typeof useImageEditor>;
   children: ReactNode;
+  sliders: ReactNode;
   shown: { src: string; name: string; };
   onClose: () => void;
   editable: boolean;
@@ -693,54 +701,52 @@ function ImageActions({
   run: (kind: "copy" | "apply", fallback: string, work: (blob: Blob) => Promise<string>) => Promise<void>;
   file: { cells: ReactNode; notice: ReactNode; };
 }) {
-  const { redrawing, setPanel, canUndo, canRedo, annotationRef, panel, togglePanel } = editor;
+  const { redrawing, setPanel, canUndo, canRedo, annotationRef } = editor;
   return (
-    <div
-      data-slot="viewer-bar"
-      className={cn(viewerBar, 'justify-center @max-xl:justify-between')}
-    >
-      {children}
-      {editable && <span aria-hidden="true" className="h-4 border-l border-edge @max-xl:hidden" />}
-      {editable && (
-        <HistoryButtons
-          canUndo={canUndo}
-          canRedo={canRedo}
-          onUndo={() => annotationRef.current?.undo()}
-          onRedo={() => annotationRef.current?.redo()}
-        />
-      )}
-      <h2 className="sr-only">{shown.name}</h2>
+    <>
+      <div data-slot="viewer-bar" className={cn(viewerBar, 'justify-end')}>
+        {children}
+        <h2 className="sr-only">{shown.name}</h2>
 
-      {gallery && (
-        <div className="flex items-center icon-row type-picture-count figures-table" role="group" aria-label="Pictures">
-          <Button size="icon" variant="outline" aria-label="Previous picture" title="Previous picture" onClick={() => stepTo(step - 1)} disabled={hasEdits || step === 0}>
-            <ChevronIcon back />
+        {gallery && (
+          <div className="mr-auto flex items-center icon-row type-picture-count figures-table" role="group" aria-label="Pictures">
+            <Button size="icon" variant="outline" aria-label="Previous picture" title="Previous picture" onClick={() => stepTo(step - 1)} disabled={hasEdits || step === 0}>
+              <ChevronIcon back />
+            </Button>
+            <span className="whitespace-nowrap @max-xl:sr-only">{step + 1} of {gallery.length}</span>
+            <Button size="icon" variant="outline" aria-label="Next picture" title="Next picture" onClick={() => stepTo(step + 1)} disabled={hasEdits || step === gallery.length - 1}>
+              <ChevronIcon />
+            </Button>
+          </div>
+        )}
+        {editable && (
+          <Button size="icon" nativeClick
+            aria-label={applyName} title={applyName} onClick={() => void applyEdit()} disabled={busy !== null}>
+            {busy === 'apply' ? <Spinner /> : <SaveIcon className="size-4" />}
           </Button>
-          <span className="whitespace-nowrap @max-md:sr-only">{step + 1} of {gallery.length}</span>
-          <Button size="icon" variant="outline" aria-label="Next picture" title="Next picture" onClick={() => stepTo(step + 1)} disabled={hasEdits || step === gallery.length - 1}>
-            <ChevronIcon />
-          </Button>
-        </div>
-      )}
-      {editable && <span aria-hidden="true" className="h-4 border-l border-edge @max-xl:hidden" />}
-      <Button size="icon" variant="outline" aria-label="More actions" title="More actions" aria-expanded={panel === 'files'} onClick={() => togglePanel('files')}>
-        <MoreIcon className={iconSize.lg} />
-      </Button>
-      {editable && (
-        <Button variant="plain" nativeClick className="text-accent-ink enabled:hover:text-white face-app type-control-detail emphasis-strong"
-          aria-label={applyName} title={applyName} onClick={() => void applyEdit()} disabled={busy !== null}>
-          {busy === 'apply' ? <Spinner /> : applyName === 'Attach to message' ? 'Attach' : 'Save'}
+        )}
+        <Button size="icon" variant="outline"
+          aria-label={redrawing ? 'Cancel redraw' : `Close ${shown.name}`}
+          title={redrawing ? 'Cancel redraw' : 'Close'}
+          onClick={redrawing ? () => setPanel(null) : onClose}>
+          <CloseIcon className="size-4" />
         </Button>
-      )}
-      <Button size="icon" variant="outline"
-        aria-label={redrawing ? 'Cancel redraw' : `Close ${shown.name}`}
-        title={redrawing ? 'Cancel redraw' : 'Close'}
-        onClick={redrawing ? () => setPanel(null) : onClose}>
-        <CloseIcon className="size-4" />
-      </Button>
-      <div hidden={panel !== 'files'} className="absolute top-full right-0 mt-(--layout-xxl)">
-        <div data-slot="viewer-file-actions" className="flex items-center icon-row [&_.icon-control:has(svg)]:mix-blend-difference">
-          <Button size="icon" variant="ghost" aria-label="Copy image" title="Copy image"
+      </div>
+      <div data-slot="viewer-footer"
+        className="absolute inset-x-4 bottom-[env(safe-area-inset-bottom)] flex h-(--layout-header) items-center icon-row">
+        {editable && (
+          <HistoryButtons
+            canUndo={canUndo}
+            canRedo={canRedo}
+            onUndo={() => annotationRef.current?.undo()}
+            onRedo={() => annotationRef.current?.redo()}
+          />
+        )}
+        <div className="absolute inset-x-24 mx-auto flex max-w-[25rem] items-center justify-center gap-(--layout-xxl) @max-lg:inset-x-0 @max-lg:bottom-full @max-lg:h-(--layout-button) @max-lg:gap-(--layout-lg)">
+          {sliders}
+        </div>
+        <div data-slot="viewer-file-actions" className="flex shrink-0 items-center icon-row ml-auto [&_.text-dialog-hint]:text-white">
+          <Button size="icon" variant="outline" aria-label="Copy image" title="Copy image"
             onClick={() => run('copy', 'Could not copy image', (blob) => copyImage(blob, shown.name))}
             disabled={busy !== null}>
             <CopyIcon />
@@ -748,18 +754,13 @@ function ImageActions({
           {file.cells}
         </div>
       </div>
-    </div>
+    </>
   );
 }
 
-function ImageTools({ editor, widthSlider, zoomShare, zoomTo, scale, reset, labelRef, editable, colours, busy, setError }: {
+function ImageTools({ editor, reset, editable, colours, busy, setError }: {
   editor: ReturnType<typeof useImageEditor>;
-  widthSlider: false | React.JSX.Element;
-  zoomShare: number;
-  zoomTo: (share: number) => void;
-  scale: number;
   reset: () => void;
-  labelRef: React.RefObject<HTMLSpanElement | null>;
   editable: boolean;
   colours: React.JSX.Element;
   busy: "copy" | "trim" | "apply" | null;
@@ -767,17 +768,8 @@ function ImageTools({ editor, widthSlider, zoomShare, zoomTo, scale, reset, labe
 }) {
   const { panel, selectionOpen, tool, setPanel, annotationRef, setTextColor, setTool, setCrop, togglePanel } = editor;
   return (
-    <div className="flex h-(--layout-header) w-fit items-center @max-xl:absolute @max-xl:left-1/2 @max-xl:-translate-x-1/2 @max-xl:top-[calc(100cqh-var(--layout-header)-env(safe-area-inset-bottom)-env(safe-area-inset-top))]">
-      <div className="absolute top-full left-1/2 -translate-x-1/2 @max-xl:top-auto @max-xl:bottom-full">
-        <DropdownMenuContent hidden={panel !== 'settings'} size="sm" label="Image adjustments"
-          className={settingsClass}>
-          {!selectionOpen && widthSlider}
-          <EditorSlider label="Zoom" amount={zoomShare} onChange={zoomTo} valueText={`${Math.round(scale * 100)}%`}>
-            <Button variant="plain" nativeClick onClick={reset} aria-label="Reset zoom" title="Fit">
-              <span ref={labelRef}>{Math.round(scale * 100)}%</span>
-            </Button>
-          </EditorSlider>
-        </DropdownMenuContent>
+    <div className="absolute left-1/2 flex h-(--layout-header) w-fit -translate-x-1/2 items-center">
+      <div className="absolute top-full left-1/2 -translate-x-1/2">
         {editable && !selectionOpen && (
           <DropdownMenuContent hidden={panel !== 'colour'} size="sm" label="Image colours"
             className={settingsClass}>
@@ -810,9 +802,6 @@ function ImageTools({ editor, widthSlider, zoomShare, zoomTo, scale, reset, labe
             </Button>
           </>
         )}
-        <Button size="icon" variant="outline" className="aria-expanded:text-accent-ink" aria-label="Adjustments" title="Adjustments" aria-expanded={panel === 'settings'} onClick={() => togglePanel('settings')}>
-          <EditorAdjustmentsIcon className="size-4" />
-        </Button>
       </div>
     </div>
   );
@@ -920,11 +909,11 @@ function useAnnotationControls({ editor, editable, setError }: {
     setPanel, imageRef, panel, activeColor,
   } = editor;
   const widthSlider = selection?.fontSize !== undefined ? (
-    <EditorSlider label="Font size" min={12} max={Math.max(192, selection.fontSize)} step={1}
+    <EditorSlider inMenu={selectionOpen} label="Font size" min={12} max={Math.max(192, selection.fontSize)} step={1}
       amount={selection.fontSize} valueText={selection.fontSize + 'px'}
       onChange={(fontSize, continuing) => annotationRef.current?.styleSelection({ fontSize }, continuing)} />
   ) : editable && (
-    <WidthSlider size={selection?.size ?? penSize} onSize={(size, continuing) => {
+    <WidthSlider inMenu={selectionOpen} size={selection?.size ?? penSize} onSize={(size, continuing) => {
       if (selection) annotationRef.current?.styleSelection({ size }, continuing);
       else setPenSize(size);
     }} />
@@ -1031,7 +1020,7 @@ function useImageEditor() {
   const [textColor, setTextColor] = useState<string | null>(null);
   const activeColor = selection?.color ?? (tool === 'text' ? textColor ?? penColor : penColor);
   const [strokeCount, setStrokeCount] = useState(0);
-  const [panel, setPanel] = useState<'settings' | 'colour' | 'files' | 'shapes' | 'selection' | 'sample' | 'redraw' | null>(null);
+  const [panel, setPanel] = useState<'colour' | 'shapes' | 'selection' | 'sample' | 'redraw' | null>(null);
   const selectionOpen = panel === 'selection';
   const redrawing = panel === 'redraw';
   function deleteSelection() {
