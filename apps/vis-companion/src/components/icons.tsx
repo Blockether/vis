@@ -10,6 +10,7 @@ import {
   AudioLines,
   LetterA,
   PenTool,
+  TextCursor,
   CornerDownLeft,
   MousePointer2,
   PenLine,
@@ -567,7 +568,11 @@ export function TextSizeIcon({ className }: { className?: string }) {
   return <EditorGlyph icon={Type} span={16} className={className} />;
 }
 
-export function EditMarkIcon({ className }: { className?: string }) {
+export function EditTextIcon({ className }: { className?: string }) {
+  return <Mark icon={TextCursor} className={className} />;
+}
+
+export function RedrawStrokeIcon({ className }: { className?: string }) {
   return <Mark icon={PenTool} className={className} />;
 }
 

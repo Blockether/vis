@@ -882,7 +882,7 @@ describe('a mouse while the pen is out', () => {
     }
     const actions = control('Edit text').parentElement!;
     expect(actions).toContainElement(control('Edit text'));
-    expect(control('Edit text').querySelector('svg')).toHaveClass('lucide-pen-tool');
+    expect(control('Edit text').querySelector('svg')).toHaveClass('lucide-text-cursor');
     Object.defineProperties(actions, { offsetWidth: { value: 76 }, offsetHeight: { value: 36 } });
     const box = document.querySelector<HTMLElement>('[data-slot="selection-box"]')!;
     actions.parentElement!.getBoundingClientRect = () => new DOMRect(0, 0, 1024, 768);
