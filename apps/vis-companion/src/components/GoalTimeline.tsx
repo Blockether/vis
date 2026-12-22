@@ -44,7 +44,7 @@ export function GoalObjective({ text }: { text: string }) {
   }, [text, expanded]);
   return (
     <div ref={ref} className="shrink-0">
-      <JustifiedProse className={`${PROSE} whitespace-pre-wrap [overflow-wrap:anywhere] ${expanded ? '' : 'line-clamp-4 max-h-[4lh]'}`}>
+      <JustifiedProse className={`${PROSE} type-transcript whitespace-pre-wrap [overflow-wrap:anywhere] ${expanded ? '' : 'line-clamp-4 max-h-[4lh]'}`}>
         {text}
       </JustifiedProse>
       {clipped && <Button variant="plain" nativeClick aria-expanded={expanded}
@@ -113,7 +113,7 @@ function GoalRow({ entry, date, ink, label, onJump, note }: {
   const Icon = icons[entry.status];
   return (
     <li className={traceGrid} title={label}>
-      <TraceRow open={expanded} toggle={() => setExpanded(value => !value)}
+      <TraceRow trailingChevron open={expanded} toggle={() => setExpanded(value => !value)}
         action={`Go to message · ${label}`} onJump={onJump}
         preview={note ? () => <TraceProse className="text-dialog-hint">{note}</TraceProse> : undefined}>
         <Icon className={`size-3.5 shrink-0 ${ink}`} aria-label={entry.status} />

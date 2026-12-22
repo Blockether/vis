@@ -6,7 +6,8 @@ import { CollapsibleContent } from './ui/collapsible';
 
 export const traceGrid = 'relative grid grid-cols-[minmax(0,1fr)_auto_1.5rem] gap-x-(--layout-sm) px-(--layout-md)';
 
-export function TraceRow({ agentId, open, toggle, preview, action, onJump, children }: {
+export function TraceRow({ trailingChevron = false, agentId, open, toggle, preview, action, onJump, children }: {
+  trailingChevron?: boolean;
   agentId?: string;
   open: boolean;
   toggle: () => void;
@@ -21,9 +22,9 @@ export function TraceRow({ agentId, open, toggle, preview, action, onJump, child
       <Button variant="agent-row" type="button" disabled={!preview} data-agent-row={agentId}
         aria-expanded={preview ? open : undefined} aria-controls={preview ? body : undefined}
         data-disclosure-toggle={preview ? true : undefined} onClick={toggle}
-        className={`relative col-start-1 row-start-1 grid w-full min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-(--layout-gap) py-(--layout-compact) pl-(--layout-xl) enabled:hover:bg-transparent! disabled:opacity-100`}>
+        className={`relative col-start-1 row-start-1 w-full min-w-0 items-center gap-x-(--layout-gap) py-(--layout-compact) enabled:hover:bg-transparent! disabled:opacity-100 ${trailingChevron ? 'flex' : 'grid grid-cols-[auto_minmax(0,1fr)] pl-(--layout-xl)'}`}>
         {children}
-        {preview && <ChevronIcon open={open} className="absolute left-0 size-3 text-dialog-hint group-hover:text-accent-ink" />}
+        {preview && <ChevronIcon open={open} className={`size-3 text-dialog-hint group-hover:text-accent-ink ${trailingChevron ? '' : 'absolute left-0'}`} />}
       </Button>
       {onJump && (
         <span className="col-start-3 row-start-1 inline-flex items-center gap-(--layout-sm) self-center">

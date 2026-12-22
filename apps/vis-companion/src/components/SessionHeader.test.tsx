@@ -230,7 +230,7 @@ describe('SessionHeader', () => {
     const note = within(list).getByText('Missing test data.');
     expect(note).toHaveClass('type-trace-detail', 'text-justify', 'text-dialog-hint');
     const toggle = within(list).getByRole('button', { expanded: true });
-    expect(toggle).toHaveClass('py-(--layout-compact)', 'gap-x-(--layout-gap)', 'pl-(--layout-xl)');
+    expect(toggle).toHaveClass('py-(--layout-compact)', 'gap-x-(--layout-gap)', 'flex');
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     fireEvent.click(toggle);
@@ -255,7 +255,7 @@ describe('SessionHeader', () => {
     expect(panel.queryByText('Turn failed')).toBeNull();
     expect(panel.queryByText('Goal set')).toBeNull();
     expect(panel.queryByText('Gateway')).toBeNull();
-    expect(panel.getByText(goal.objective)).toHaveClass('line-clamp-4', 'text-justify');
+    expect(panel.getByText(goal.objective)).toHaveClass('line-clamp-4', 'text-justify', 'type-transcript');
     const chart = within(panel.getByRole('group', { name: 'Goal intervals' }));
     expect(chart.getAllByRole('button')).toHaveLength(2);
     fireEvent.click(chart.getByRole('button', { name: /Turn failed/ }));
