@@ -37,7 +37,8 @@ pub fn project_mixed_folds(messages: &mut [Message], visible: &Visibility<'_>, s
             if c.id != *id {
                 return None;
             }
-            Some((index, literal_range(c.input.get("code")?.as_str()?, gist)?))
+            let code = c.input.get("code")?.as_str()?;
+            Some((index, literal_range(code, gist, &c.name)?))
         }) else {
             continue;
         };
@@ -51,20 +52,21 @@ pub fn project_mixed_folds(messages: &mut [Message], visible: &Visibility<'_>, s
 
 // Read two plain strings in a direct statement. Never search and replace
 // occurrences of the gist in arbitrary user code.
-fn literal_range(code: &str, gist: &str) -> Option<Range<usize>> {
+fn literal_range(code: &str, gist: &str, tool: &str) -> Option<Range<usize>> {
     if gist.is_empty() || code.matches(gist).count() != 1 {
         return None;
     }
-    let list = code.contains("fold-session");
-    let name = if list { "fold-session" } else { "fold_session" };
+    let list = tool != "py3";
+    let (name, other) = if list {
+        ("fold-session", "fold_session")
+    } else {
+        ("fold_session", "fold-session")
+    };
     let (before, after) = code.split_once(name)?;
-    if after.contains(name) || (list && code.contains("fold_session")) {
+    if after.contains(name) || code.contains(other) {
         return None;
     }
-    let (prefix, head) = before.rsplit_once('\n').unwrap_or(("", before));
-    if !closed_prefix(prefix.strip_suffix('\r').unwrap_or(prefix), list) {
-        return None;
-    }
+    let head = statement_head(before, list)?;
     let mut args = after.trim_start();
     let printed = if list {
         match head {
@@ -90,11 +92,11 @@ fn literal_range(code: &str, gist: &str) -> Option<Range<usize>> {
     } else {
         rest.trim_start().strip_prefix(',')?
     };
-    let (text, rest) = quoted(rest.trim_start(), list)?;
+    let (text, rest, width) = gist_literal(rest.trim_start(), list)?;
     if text != gist {
         return None;
     }
-    let end = code.len() - rest.len() - 1;
+    let end = code.len() - rest.len() - width;
     let rest = rest.trim_start().strip_prefix(')')?;
     let rest = if printed {
         rest.trim_start().strip_prefix(')')?
@@ -109,6 +111,19 @@ fn literal_range(code: &str, gist: &str) -> Option<Range<usize>> {
     Some(end - text.len()..end)
 }
 
+fn gist_literal(value: &str, list: bool) -> Option<(&str, &str, usize)> {
+    if !list {
+        for delimiter in ["\"\"\"", "'''"] {
+            if let Some(body) = value.strip_prefix(delimiter) {
+                let (text, rest) = body.split_once(delimiter)?;
+                return (!text.contains(['\\', '\r'])).then_some((text, rest, delimiter.len()));
+            }
+        }
+    }
+    let (text, rest) = quoted(value, list)?;
+    Some((text, rest, 1))
+}
+
 fn quoted(s: &str, list: bool) -> Option<(&str, &str)> {
     let q = s.chars().next()?;
     if q != '"' && (list || q != '\'') {
@@ -118,36 +133,54 @@ fn quoted(s: &str, list: bool) -> Option<(&str, &str)> {
     (!text.contains(['\\', '\n', '\r'])).then_some((text, rest))
 }
 
+fn statement_head(before: &str, list: bool) -> Option<&str> {
+    let (prefix, head) = before.rsplit_once('\n').unwrap_or(("", before));
+    let prefix = prefix.strip_suffix('\r').unwrap_or(prefix);
+    if !prefix.lines().all(|line| closed_line(line, list, false)) {
+        return None;
+    }
+    // A semicolon starts a comment in list syntax. Only split a complete
+    // top-level statement here, never a string, comment or one-line suite.
+    if !list && let Some((line, head)) = head.rsplit_once(';') {
+        if line.starts_with(char::is_whitespace) || !closed_line(line, false, true) {
+            return None;
+        }
+        return Some(head.trim_start_matches([' ', '\t']));
+    }
+    Some(head)
+}
+
 // Fail closed on continuations, reader macros and multiline literals. A
 // matching line in a comment, string, function or nested form is not a call.
-fn closed_prefix(prefix: &str, list: bool) -> bool {
-    if prefix.contains("\"\"\"") || prefix.contains("'''") {
+fn closed_line(mut line: &str, list: bool, before_separator: bool) -> bool {
+    if line.contains("\"\"\"") || line.contains("'''") {
         return false;
     }
-    for mut line in prefix.lines() {
-        let mut depth = 0usize;
-        while let Some(c) = line.chars().next() {
-            match c {
-                '"' | '\'' => {
-                    let Some((_, rest)) = quoted(line, list) else {
-                        return false;
-                    };
-                    line = rest;
-                    continue;
-                }
-                '(' | '[' | '{' => depth += 1,
-                ')' | ']' | '}' if depth > 0 => depth -= 1,
-                ')' | ']' | '}' | '\\' | '#' | ';' | '\r' => return false,
-                '`' | '~' | '@' | '^' if list => return false,
-                _ => {}
+    let mut depth = 0usize;
+    while let Some(c) = line.chars().next() {
+        match c {
+            // Interpolation can reuse the outer quote inside an expression.
+            'f' | 'F' | 't' | 'T' | 'r' | 'R' if !list && line[1..].starts_with(['"', '\'']) => {
+                return false;
             }
-            line = &line[c.len_utf8()..];
+            '"' | '\'' => {
+                let Some((_, rest)) = quoted(line, list) else {
+                    return false;
+                };
+                line = rest;
+                continue;
+            }
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' if depth > 0 => depth -= 1,
+            ':' if before_separator && depth == 0 => return false,
+            ';' if !list && depth == 0 => {}
+            ')' | ']' | '}' | '\\' | '#' | ';' | '\r' => return false,
+            '`' | '~' | '@' | '^' if list => return false,
+            _ => {}
         }
-        if depth != 0 {
-            return false;
-        }
+        line = &line[c.len_utf8()..];
     }
-    true
+    depth == 0
 }
 
 #[cfg(test)]
@@ -160,25 +193,62 @@ mod tests {
             "await fold_session('t1/i1', 'Łódź'); work()",
             "work()\r\nprint(await fold_session(\n 't1/i1', 'Łódź')) # after",
             "await session.fold_session('t1/i1', 'Łódź')\nwork()",
+            "work();await fold_session('t1/i1', 'Łódź'); more()",
+            "work(); more()\nawait fold_session('t1/i1', 'Łódź')",
+            "work(';'); x = {'a': 1};\tprint(await session.fold_session('t1/i1', '''Łódź'''))",
+            "work()\nawait fold_session('t1/i1', \"\"\"Łódź\"\"\")",
             "(work)\n(fold-session \"t1/i1\" \"Łódź\") ; after",
             "(println (fold-session \"t1/i1\" \"Łódź\"))\n(work)",
         ] {
-            let range = literal_range(code, "Łódź").unwrap();
+            let tool = if code.starts_with('(') { "eval" } else { "py3" };
+            let range = literal_range(code, "Łódź", tool).unwrap();
             assert_eq!(&code[range], "Łódź");
-            assert!(literal_range(code, "other").is_none());
-            assert!(literal_range(code, "t1/i1").is_none());
+            assert!(literal_range(code, "other", tool).is_none());
+            assert!(literal_range(code, "t1/i1", tool).is_none());
+        }
+    }
+
+    #[test]
+    fn preserve_delimiters_and_siblings_of_multiline_literals() {
+        let gist = "Łódź; 'ok'\n# data\n\"more\" work";
+        for quotes in ["'''", "\"\"\""] {
+            let block = |body: &str| {
+                format!("a(); b(); await fold_session('t1', {quotes}{body}{quotes}); c() # end")
+            };
+            let mut code = block(gist);
+            let range = literal_range(&code, gist, "py3").unwrap();
+            code.replace_range(range, OMITTED_GIST);
+            assert_eq!(code, block(OMITTED_GIST));
         }
     }
 
     #[test]
     fn leave_ambiguous_source_intact_even_with_the_same_committed_gist() {
+        for text in ["a\\d", "a\rb"] {
+            let code = format!("work(); await fold_session('t1', '''{text}''')");
+            assert!(literal_range(&code, text, "py3").is_none());
+        }
         for code in [
             "note = 'fact'\nawait fold_session('t1', note)",
             "await fold_session(scope, 'fact')",
             "await fold_session('t1', f'fact')",
             "await fold_session('t1', 'fact' + extra)",
             "await fold_session('t1', 'fact' 'more')",
-            "await fold_session('t1', '''fact''')",
+            "await fold_session('t1', f'''fact''')",
+            "await fold_session('t1', r'''fact''')",
+            "await fold_session('t1', '''fact''' + extra)",
+            "await fold_session('t1', '''fact''' 'extra')",
+            "await fold_session('t1', '''fact'''.format())",
+            "await fold_session('t1', '''fact''') if ready else other",
+            "await fold_session('t1', '''fact'')",
+            "if False: work(); await fold_session('t1', 'fact')",
+            "async def helper():\n    work(); await fold_session('t1', 'fact')",
+            "if False: \\\nwork(); await fold_session('t1', 'fact')",
+            "work() # note; await fold_session('t1', 'fact')",
+            "print(\"text; await fold_session('t1', 'fact'); end\")",
+            "s = '''doc; await fold_session('t1', 'fact'); end'''",
+            "f'{d['; await fold_session(\"t1\", \"fact\"); ']}'",
+            "work(\na(); await fold_session('t1', 'fact')\n)",
             "await fold_session('t1', 'fact'.format())",
             "await fold_session('t1', 'fact') or work()",
             "receipt = await fold_session('t1', 'fact')",
@@ -199,7 +269,12 @@ mod tests {
             "'\n(fold-session \"t1\" \"fact\")",
             "(println (fold-session \"t1\" \"fact\") data)",
         ] {
-            assert!(literal_range(code, "fact").is_none(), "{code}");
+            for tool in ["py3", "eval"] {
+                assert!(literal_range(code, "fact", tool).is_none(), "{code}");
+            }
         }
+        assert!(
+            literal_range("(save) ; await fold_session('t1', 'fact')", "fact", "eval").is_none()
+        );
     }
 }

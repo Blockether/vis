@@ -56,6 +56,14 @@ fn mixed_fold_changes_only_the_gist_in_the_replayed_call() {
             "await session.fold_session('t1/i1', 'Łódź checked')\nmore()",
         ),
         (
+            "py3",
+            "work(); await fold_session('t1/i1', '''Łódź checked'''); more()",
+        ),
+        (
+            "py3",
+            r#"work(); print(await session.fold_session("t1/i1", """Łódź checked""")); more()"#,
+        ),
+        (
             "eval",
             "(work)\n(println (fold-session \"t1/i1\" \"Łódź checked\"))\n(more)",
         ),
