@@ -1,0 +1,48 @@
+name: Windows isolation
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/windows-jail.yml
+      - tools/testenv/windows-jail.sh
+      - contract/engine/resources/vis-jail/**
+      - crates/gateway/vis-guest/src/jail/windows*
+      - crates/gateway/vis-guest/src/jail/windows/**
+      - crates/gateway/vis-tools/src/native/windows.rs
+      - crates/gateway/vis-gateway-server/src/host/extensions/package/session/services/host_exec.rs
+      - crates/gateway/vis-gateway-server/src/host/extensions/package/session/services/host_exec/windows.rs
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: windows-2025, target: x86_64-pc-windows-msvc}
+          - {runner: windows-11-arm, target: aarch64-pc-windows-msvc}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      VIS_BUILD_JOBS: 2
+      CARGO_PROFILE_TEST_DEBUG: 0
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: jail-${{ matrix.target }}
+      - run: rustup target add ${{ matrix.target }}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Stage the pinned Windows copy-in provider
+        shell: pwsh
+        run: |
+          py -3.12 -c "from pathlib import Path; import os, runpy; runpy.run_path('tools/release/release')['stage_jail'](os.environ['TARGET'], Path('target/windows-jail').resolve())"
+      - name: Check Windows jail, discovery and shell results
+        shell: bash
+        run: bash tools/testenv/windows-jail.sh

@@ -1695,11 +1695,13 @@ mod tests {
         assert_eq!(out.trim(), String::from_utf8_lossy(&host.stdout).trim());
     }
 
-    /// A live policy with the jail off.
-    struct Off;
-    impl Authority for Off {
+    struct TestPolicy(bool);
+    impl Authority for TestPolicy {
         fn policy(&self) -> vis_policy::Policy {
-            vis_policy::Policy::default()
+            vis_policy::Policy {
+                enabled: self.0,
+                ..Default::default()
+            }
         }
         fn held(&self, _: &Path, _: Option<vis_guest::jail::files::Identity>) -> bool {
             false
@@ -1707,6 +1709,100 @@ mod tests {
         fn gate(&self, _: vis_policy::Access, _: &Path) -> Result<(), String> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn worker_access_probe() {
+        let Some(outside) = std::env::var_os("VIS_TEST_OUTSIDE") else {
+            return;
+        };
+        let outside = PathBuf::from(outside);
+        fs::write("inside.txt", b"allowed").unwrap();
+        assert!(fs::read(outside.join("private.txt")).is_err());
+        assert!(fs::write(outside.join("unexpected.txt"), b"denied").is_err());
+        assert!(std::env::var_os("VIS_WINDOWS_JAIL_TEST_RESOURCES").is_none());
+        println!("worker access checked");
+    }
+
+    fn check_worker(name: &str, session: bool) {
+        use vis_guest::native::Launcher as _;
+        let root = directory(name);
+        let run = root.join("run");
+        let outside = root.join("outside");
+        let package = root.join("package");
+        for path in [&run, &outside, &package] {
+            fs::create_dir(path).unwrap();
+        }
+        fs::write(outside.join("private.txt"), b"private").unwrap();
+        let executable = package.join("probe.exe");
+        fs::copy(std::env::current_exe().unwrap(), &executable).unwrap();
+        let purpose = if session {
+            LaunchPurpose::Session {
+                run_dir: run.clone(),
+            }
+        } else {
+            LaunchPurpose::Extension {
+                run_dir: run.clone(),
+            }
+        };
+        let launch = |resources| {
+            let boot = vec![package.clone()];
+            let launcher = if session {
+                worker_launcher(resources, off_scope(&run), Arc::new(TestPolicy(true)), boot)
+            } else {
+                policy_launcher(
+                    resources,
+                    vis_policy::Policy {
+                        enabled: true,
+                        ..Default::default()
+                    },
+                    boot,
+                )
+            };
+            let mut command = Command::new(&executable);
+            command
+                .current_dir(&run)
+                .args([
+                    "--exact",
+                    "native::windows::tests::worker_access_probe",
+                    "--nocapture",
+                ])
+                .env("VIS_TEST_OUTSIDE", &outside);
+            launcher.spawn(command, purpose.clone(), LaunchStdio::default())
+        };
+
+        let error = launch(root.join("missing")).unwrap_err();
+        assert!(
+            error.to_string().starts_with("Windows jail unavailable:"),
+            "{error}"
+        );
+        assert!(run.read_dir().unwrap().next().is_none());
+
+        let mut child = launch(resources()).unwrap();
+        let pipes = child.take_control().unwrap();
+        drop(pipes.write);
+        let mut output = String::new();
+        let mut read = pipes.read;
+        read.read_to_string(&mut output).unwrap();
+        assert!(child.wait().unwrap().success(), "{output}");
+        assert!(output.contains("worker access checked"), "{output}");
+        drop(child);
+        assert_eq!(fs::read(run.join("inside.txt")).unwrap(), b"allowed");
+        assert_eq!(fs::read(outside.join("private.txt")).unwrap(), b"private");
+        assert!(!outside.join("unexpected.txt").try_exists().unwrap());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    #[ignore = "Requires native Windows and pinned visjail.dll"]
+    fn session_worker_requires_the_provider_and_keeps_private_files_out() {
+        check_worker("session-access", true);
+    }
+
+    #[test]
+    #[ignore = "Requires native Windows and pinned visjail.dll"]
+    fn extension_worker_requires_the_provider_and_keeps_private_files_out() {
+        check_worker("extension-access", false);
     }
 
     struct UserEnv;
@@ -1752,7 +1848,12 @@ mod tests {
         let (root, outside) = (directory("off-worker"), directory("off-outside"));
         fs::write(outside.join("note.txt"), "outside").unwrap();
         // No jail resources: a jailed launch would fail.
-        let launcher = worker_launcher(root.join("none"), off_scope(&root), Arc::new(Off), vec![]);
+        let launcher = worker_launcher(
+            root.join("none"),
+            off_scope(&root),
+            Arc::new(TestPolicy(false)),
+            vec![],
+        );
         let log = root.join("out.log");
         let mut command = cmd();
         command.args([
@@ -1782,7 +1883,12 @@ mod tests {
     #[test]
     fn a_tree_stop_ends_an_unconfined_worker_and_its_children() {
         let root = directory("off-tree");
-        let launcher = worker_launcher(root.join("none"), off_scope(&root), Arc::new(Off), vec![]);
+        let launcher = worker_launcher(
+            root.join("none"),
+            off_scope(&root),
+            Arc::new(TestPolicy(false)),
+            vec![],
+        );
         let mut command = cmd();
         command.args(["/d", "/c", "ping -n 120 127.0.0.1 >nul"]);
         let mut child = vis_guest::native::Launcher::spawn(
@@ -1804,7 +1910,7 @@ mod tests {
         fs::write(outside.join("note.txt"), "outside").unwrap();
         let shell = crate::native::HostShell {
             scope: off_scope(&root),
-            authority: Arc::new(Off),
+            authority: Arc::new(TestPolicy(false)),
             environment: Box::new(UserEnv),
         };
         let caller = Caller {

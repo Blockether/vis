@@ -157,3 +157,5 @@ use unix::run;
 
 #[cfg(all(test, unix))]
 mod tests;
+#[cfg(all(test, windows))]
+mod windows;
