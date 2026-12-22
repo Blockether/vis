@@ -1,0 +1,77 @@
+import type { ComponentProps } from 'react';
+import type { RemoveMember } from '../components/RemoveMember';
+import { ownerProjects } from './owner-projects';
+import { personalProjects } from './personal-projects';
+
+type Login = {
+  owner: boolean;
+  signal: AbortSignal;
+  exchange: (body: unknown) => Promise<unknown>;
+};
+
+export type Workspace = {
+  id: string;
+  sessions: string[];
+  signal: AbortSignal;
+  create?: () => Promise<Workspace>;
+  removal?: ComponentProps<typeof RemoveMember>['access'];
+  personal?: ReturnType<typeof personalProjects>;
+  management?: ReturnType<typeof ownerProjects>;
+};
+
+function requireValid(value: unknown): asserts value {
+  if (!value) throw new Error('Invalid Personal workspace');
+}
+
+function removalAccess(value: unknown, { signal, exchange }: Login): Workspace['removal'] {
+  requireValid(value && typeof value === 'object' && Object.keys(value).sort().join() === 'human,person,role,surface');
+  const { person, human, role, surface } = value as Record<string, unknown>;
+  requireValid((person === null || typeof person === 'string') && role === 'Member' && surface === 'Browser');
+  requireValid(Array.isArray(human) && human.length === 32);
+  const bytes = Array.from(human);
+  requireValid(bytes.every(byte => Number.isInteger(byte) && byte >= 0 && byte <= 255));
+  const reviewed = bytes.map(byte => byte.toString(16).padStart(2, '0')).join('');
+  return {
+    person, role, surface, human: reviewed,
+    async remove(id) {
+      signal.throwIfAborted();
+      requireValid(id === reviewed);
+      const result = await exchange({ remove: [...bytes] });
+      signal.throwIfAborted();
+      return result === true;
+    },
+  };
+}
+
+export function personalWorkspace(input: unknown, login: Login): Workspace {
+  const { owner, signal, exchange } = login;
+  signal.throwIfAborted();
+  requireValid(input && typeof input === 'object' && !Array.isArray(input));
+  const data = input as Record<string, unknown>;
+  const { id, sessions, count, name } = data;
+  requireValid(name === 'Personal' && typeof id === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id));
+  requireValid(Array.isArray(sessions) && sessions.length === count && new Set(sessions).size === count &&
+    Array.from(sessions).every(item => typeof item === 'string' && item.trim()));
+  const extra = Object.keys(data).filter(key => !['id', 'name', 'sessions', 'count'].includes(key));
+  requireValid(extra.length <= 1);
+  const page: Workspace = { id, sessions: [...sessions], signal };
+  if (extra.length === 1) {
+    if (owner && extra[0] === 'management') {
+      return { ...page, management: ownerProjects(data.management, exchange, signal) };
+    }
+    if (!owner && extra[0] === 'recipient' && typeof data.recipient === 'string') {
+      return { ...page, personal: personalProjects({ id, recipient: data.recipient }, exchange, signal) };
+    }
+    requireValid(owner && extra[0] === 'member');
+    page.removal = removalAccess(data.member, login);
+  }
+  page.create = async () => {
+    signal.throwIfAborted();
+    const update = await exchange({ project: id });
+    signal.throwIfAborted();
+    const updated = personalWorkspace(update, login);
+    requireValid(updated.id === id);
+    return updated;
+  };
+  return page;
+}

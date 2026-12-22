@@ -19,20 +19,15 @@ const wasm = readFileSync(new URL('../../../target/wasm32-unknown-unknown/releas
 const decoder = readFileSync(new URL('../node_modules/jsqr/dist/jsQR.js', import.meta.url), 'utf8');
 const privateLabel = 'local-only-machine-label';
 const entry = `
+import { personalWorkspace } from './src/lib/personal-workspace';
+import { PersonalWorkspace } from './src/components/PersonalWorkspace';
 import { createElement } from 'react';
-import { downloadSharedFile } from './src/lib/shared-download';
-import { PersonalAttachments } from './src/components/PersonalAttachments';
 import { createRoot } from 'react-dom/client';
 import { InvitePerson } from './src/components/InvitePerson';
 import { AddMachine } from './src/components/Machines';
 import { connectBrowser } from './src/lib/browser-channel';
-import { RemoveMember } from './src/components/RemoveMember';
-import { ManagedProjects } from './src/components/ManagedProjects';
-import { ProjectSharing } from './src/components/ProjectSharing';
-import { CouncilAttachments } from './src/components/CouncilAttachments';
 import { enrollOwner, browserLogin } from './src/lib/browser-join';
 import { getActiveUrl, getPrimaryUrl, loadConnections, saveConnections, setActiveUrl, setPrimaryUrl } from './src/lib/storage';
-import { HeaderTally, HeaderTitle, NewSessionButton, SectionHeader } from './src/components/SessionNavigator';
 window.saved = loadConnections;
 window.remember = async connections => {
   await saveConnections(connections);
@@ -57,9 +52,15 @@ window.activate = async function([id, epoch, key]) {
     return value;
   });
 };
+let activeLogin;
 window.login = async function({ id, epoch, doc, key, owner }) {
-  const module = await WebAssembly.compile(await (await fetch('/join.wasm')).arrayBuffer());
+  activeLogin?.abort();
   const lease = new AbortController();
+  activeLogin = lease;
+  window.addEventListener('pagehide', () => lease.abort(), { once: true, signal: lease.signal });
+  lease.signal.addEventListener('abort', () => { window.sessionIds = []; }, { once: true });
+  const module = await WebAssembly.compile(await (await fetch('/join.wasm')).arrayBuffer());
+  lease.signal.throwIfAborted();
   const channel = { gatewayId: new Uint8Array(id), gatewayEpoch: epoch, closed: lease.signal };
   const wrong = channel.gatewayId.slice();
   wrong[0] ^= 1;
@@ -85,9 +86,12 @@ window.login = async function({ id, epoch, doc, key, owner }) {
   if (!response.ok) throw new Error('Login failed');
   const project = await response.json();
   if (project === true) return null;
+  lease.signal.throwIfAborted();
   const root = createRoot(document.querySelector('main'));
+  lease.signal.addEventListener('abort', () => root.unmount(), { once: true });
   function access(data) {
     let token = data.next;
+    delete data.next;
     const requestOnce = async body => {
       const current = token;
       if (!current) throw new Error('Closed');
@@ -100,6 +104,13 @@ window.login = async function({ id, epoch, doc, key, owner }) {
       });
       if (!response.ok) throw new Error('Project request failed');
       const reply = await response.json();
+      if (body.project && !body.action) {
+        const updated = owner ? reply?.value : reply;
+        if (!updated) throw new Error('Session unavailable');
+        token = reply.next;
+        delete updated.next;
+        return updated;
+      }
       if (body.open || body.ask) {
         token = reply.next;
         delete reply.next;
@@ -120,104 +131,13 @@ window.login = async function({ id, epoch, doc, key, owner }) {
       ready = result.then(() => undefined, () => undefined);
       return result;
     };
-    if (owner && data.member) {
-      const { person, human, role, surface } = data.member;
-      return { create: async () => show(await exchange({ project: data.id })), removal: {
-        person, role, surface,
-        human: human.map(byte => byte.toString(16).padStart(2, '0')).join(''),
-        remove: id => exchange({ remove: id.match(/../g).map(pair => parseInt(pair, 16)) }),
-      } };
-    }
-    if (owner) return {
-      managed: data.management.createManaged === true ? { create: name => exchange({ createManaged: { name } }) } : undefined,
-      sharing: {
-        project: data.management.project,
-        person: data.management.person,
-        accept: () => exchange({ manage: true }),
-        share: () => exchange({ share: true }),
-        withdraw: () => exchange({ withdraw: true }),
-      },
-      check: () => exchange({ check: true }),
-      decide: (ticket, session) => exchange({ ticket, session }),
-      manage: manageSpace => exchange({ manageSpace }),
-      replace: (replace, sessions) => exchange({ replace, sessions }),
-      visit: (visit, session) => exchange({ visit, session }),
-      open: async () => {
-        const { expires_at, ...opened } = await exchange({ open: true });
-        return {
-          ...opened,
-          check: expires_at === null ? undefined : {
-            provider: 'Activation report',
-            expires_at,
-            run: () => exchange({ delivery: opened.delivery, openId: opened.openId }),
-          },
-        };
-      },
-      ask: (session, question, delivery, open) => exchange({ ask: { session, question, delivery, open } }),
-    };
-    const request = (project, action) => exchange({ project, action });
-    return {
-      personal: data.id,
-      discover: async () => (await exchange({ discover: true })).shared,
-      council: {
-        recipient: data.recipient,
-        invite: () => exchange({ invite: true }),
-        status: () => exchange({ status: true }),
-        review: path => request(data.id, { review: path }),
-        cancel: async ticket => {
-          if ((await request(data.id, { cancel: ticket })).cancelled !== true) throw new Error('Rejected');
-        },
-        revokeCheck: async ticket => (await request(data.id, { revoke: ticket })).revoked === true,
-        send: async (ticket, allowCheck = false) => {
-          if ((await request(data.id, { send: { ticket, allowCheck } })).sent !== true) throw new Error('Rejected');
-        },
-      },
-      save: async (text, format) => (await request(data.id, { save: { text, format } })).saved,
-      download: (project, path, selection) => downloadSharedFile(request, project, path, selection, lease.signal),
-      preview: async (project, path, selection) => {
-        const value = await request(project, { preview: { path, selection } });
-        if (value.denied === true) throw Object.assign(new Error('Denied'), { status: 403 });
-        return value.attachment;
-      },
-    };
+    return personalWorkspace(data, { owner: owner === true, signal: lease.signal, exchange });
   }
-  function show(data) {
-    if (!['count,id,name,next,sessions', 'count,id,name,next,recipient,sessions', 'count,id,management,name,next,sessions', 'count,id,member,name,next,sessions'].includes(Object.keys(data).sort().join()) || data.name !== 'Personal' ||
-        typeof data.id !== 'string' || !data.id || data.id !== project.id ||
-        !Array.isArray(data.sessions) || data.sessions.length !== data.count ||
-        data.sessions.some(id => typeof id !== 'string' || !id)) throw new Error('Invalid project');
-    const create = async () => {
-      const token = data.next;
-      if (!token) return;
-      data.next = null;
-      const result = await fetch('/exchange', {
-        method: 'POST', mode: 'same-origin', credentials: 'omit', redirect: 'error',
-        signal: lease.signal, cache: 'no-store',
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-        body: JSON.stringify({ project: data.id }),
-      });
-      const updated = result.ok && await result.json();
-      if (!updated) {
-        window.sessionIds = [];
-        root.render(createElement('output', null, 'Session unavailable'));
-        return;
-      }
-      show(updated);
-    };
-    window.sessionIds = data.sessions;
-    const actions = data.next && data.count === (owner ? 3 : 1) && (owner || data.recipient) ? access(data) : null;
-    root.render(createElement('div', null, createElement(SectionHeader, { key: data.id },
-      createElement(HeaderTitle, { name: data.name }),
-      createElement(HeaderTally, { count: data.count, unit: 'session' }),
-      actions?.create && createElement(NewSessionButton, { machine: data.name, onPress: actions.create }),
-      data.next && !owner && !actions && createElement(NewSessionButton, { machine: data.name, onPress: create })),
-      actions?.removal && createElement(RemoveMember, { access: actions.removal }),
-      createElement(ManagedProjects, { access: actions?.managed }),
-      actions?.sharing && createElement(ProjectSharing, { access: actions.sharing }),
-      actions && !actions.removal && createElement(owner ? CouncilAttachments : PersonalAttachments, { access: actions })));
-  }
-  show(project);
-  return project.id;
+  const workspace = access(project);
+  const onChange = page => { window.sessionIds = page?.sessions ?? []; };
+  onChange(workspace);
+  root.render(createElement(PersonalWorkspace, { workspace, onChange }));
+  return workspace.id;
 };
 window.people = function(ticket) {
   async function exchange(body) {
