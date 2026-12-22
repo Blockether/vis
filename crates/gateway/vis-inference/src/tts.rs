@@ -24,7 +24,7 @@ fn sentences(text: &str) -> Vec<&str> {
 impl crate::speech::Worker {
     pub(crate) fn live_tts(&self) -> Result<String, String> {
         if crate::vox::selected() {
-            return Ok(crate::vox::VOICE.into());
+            return Ok(crate::vox::DARKMAN.into());
         }
         self.with_zonos(|_| Ok(()))?;
         self.default_zonos_voice()
@@ -41,7 +41,7 @@ impl crate::speech::Worker {
         sink: &mut dyn FnMut(&[f32]) -> bool,
     ) -> Result<(), String> {
         if use_vox {
-            crate::vox::validate(voice)?;
+            let speaker = crate::vox::validate(voice)?;
             for sentence in sentences(text) {
                 if cancelled() {
                     break;
@@ -50,7 +50,8 @@ impl crate::speech::Worker {
                 self.vox.speak(
                     &self.lexicon.spelling(sentence),
                     4200,
-                    crate::vox::language(voice, None),
+                    speaker,
+                    None,
                     cancelled,
                     &mut |chunk| {
                         stopped = !sink(&crate::asr::resample_borrowed(

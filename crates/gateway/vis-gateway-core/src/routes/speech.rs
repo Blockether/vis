@@ -406,7 +406,13 @@ pub(super) fn submit<'a>(
                     seed,
                     language,
                 };
-                let failure = |e: ApiError| ApiError::new(500, "synthesis-failed", e.message());
+                let failure = |e: ApiError| {
+                    if e.status == 400 {
+                        e
+                    } else {
+                        ApiError::new(500, "synthesis-failed", e.message())
+                    }
+                };
                 if len <= INLINE_LIMIT {
                     return Ok(audio_response(
                         port.synthesize(work).await.map_err(failure)?,

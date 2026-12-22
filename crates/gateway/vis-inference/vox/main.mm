@@ -137,9 +137,13 @@ struct Model {
   }
   bool ready = false;
   bool continuation = false;
-  F voice;
-  F ref;
-  map<string, F> promptHistory;
+  struct Speaker {
+    string transcript;
+    F ref, features;
+    map<string, F> promptHistory;
+  };
+  Speaker gosia, darkman;
+  Speaker *active = nullptr;
   F scratch;
   map<string, F> dense;
   F times[6];
@@ -237,6 +241,30 @@ struct Model {
     return tf(std::move(prefix), p + "decoder", 12, 1024, 11, false, &x,
               deltas);
   }
+  const string &selectVoice(bool useDarkman) {
+    auto &speaker = useDarkman ? darkman : gosia;
+    if (active != &speaker) {
+      // Only the active speaker can reuse the language model prefix.
+      ready = false;
+      active = &speaker;
+    }
+    if (!speaker.features.empty())
+      return speaker.transcript;
+    const string name = useDarkman ? "darkman" : "gosia";
+    auto &ref = speaker.ref;
+    ref.resize(39 * 256);
+    ifstream input(name + ".f", ios::binary);
+    check(bool(input.read((char *)ref.data(), ref.size() * 4)));
+    check(input.peek() == EOF && all_of(ref.begin(), ref.end(),
+                                       [](float v) { return isfinite(v); }));
+    auto &transcript = speaker.transcript;
+    ifstream prompt(name + ".pl.txt");
+    if (prompt)
+      getline(prompt, transcript);
+    check(transcript.size() <= 1024);
+    speaker.features = feat(ref);
+    return transcript;
+  }
   void say(vector<int> ids, uint32_t seed, uint32_t request, bool prompt, bool polishVoice) {
     continuation = prompt;
     check(ids.size() > 0 && ids.size() <= 512);
@@ -244,15 +272,9 @@ struct Model {
     positions.clear();
     vae.hist.clear();
     rng.seed(seed);
-    if (voice.empty()) {
-      ref.resize(39 * 256);
-      ifstream input("voice.f", ios::binary);
-      check(bool(input.read((char *)ref.data(), ref.size() * 4)));
-      check(input.peek() == EOF && all_of(ref.begin(), ref.end(),
-                                          [](float v) { return isfinite(v); }));
-      voice = feat(ref);
-    }
-    const auto &f = voice;
+    const auto &f = active->features;
+    const auto &ref = active->ref;
+    auto &promptHistory = active->promptHistory;
     ids.push_back(101);
     // Only the fixed voice prefix can survive a request. Continuation puts
     // the text first, so it must overwrite both language model caches.
@@ -374,14 +396,9 @@ int main() {
   @autoreleasepool {
     try {
       char magic[4];
-      check(bool(cin.read(magic, 4)) && !memcmp(magic, "VOX\n", 4));
+      check(bool(cin.read(magic, 4)) && !memcmp(magic, "VOXS", 4));
       Bpe tok;
       Model model;
-      string transcript;
-      ifstream prompt("voice.pl.txt");
-      if (prompt)
-        getline(prompt, transcript);
-      check(transcript.size() <= 1024);
       while (cin.peek() != EOF) {
         uint32_t request[4];
         check(
@@ -389,7 +406,9 @@ int main() {
         check(request[2] > 0 && request[2] <= 8192);
         string text(request[2], ' ');
         check(bool(cin.read(text.data(), text.size())));
-        bool polishVoice = request[3] != 0;
+        check(request[3] <= 3);
+        const auto &transcript = model.selectVoice(request[3] & 2);
+        bool polishVoice = request[3] & 1;
         bool usePrompt = polishVoice && !transcript.empty();
         auto spoken = polishVoice ? speakPolish(text) : text;
         if (spoken.size() > 8192) spoken = text;

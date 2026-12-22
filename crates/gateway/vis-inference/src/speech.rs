@@ -185,13 +185,14 @@ impl Worker {
         mut progress: impl FnMut(u32),
     ) -> Result<(u32, Audio), String> {
         if work.engine == crate::vox::ENGINE {
-            crate::vox::validate(work.voice.as_deref())?;
+            let speaker = crate::vox::validate(work.voice.as_deref())?;
             let _batch = self.batch.lock().map_err(|_| "The speech worker failed")?;
             let mut pcm = Vec::new();
             self.vox.speak(
                 &self.lexicon.spelling(&work.text),
                 work.seed.unwrap_or(4200),
-                crate::vox::language(work.voice.as_deref(), work.language.as_deref()),
+                speaker,
+                work.language.as_deref(),
                 &|| false,
                 &mut |part| {
                     pcm.extend_from_slice(part);
@@ -253,11 +254,10 @@ impl Worker {
     pub(crate) fn voices(&self, engine: &str) -> Vec<Value> {
         match engine {
             crate::vox::ENGINE if crate::vox::executable().is_some() => {
-                let mut voices = vec![json!({"id":crate::vox::VOICE,"name":"Poziomka"})];
-                if crate::vox::has_prompt() {
-                    voices.push(json!({"id":crate::vox::POLISH,"name":"Poziomka (PL)"}));
-                }
-                voices
+                vec![
+                    json!({"id":crate::vox::DARKMAN,"name":"Darkman"}),
+                    json!({"id":crate::vox::GOSIA,"name":"Gosia"}),
+                ]
             }
             crate::zonos::ENGINE => self.zonos_voices(),
             _ => Vec::new(),

@@ -399,6 +399,14 @@ fn nonce() -> io::Result<String> {
     Ok(hex)
 }
 
+fn validate_speaker(job: &SpeechWork) -> Result<(), ApiError> {
+    if job.engine == vox::ENGINE {
+        vox::validate(job.voice.as_deref())
+            .map_err(|message| ApiError::new(400, "invalid-request", message))?;
+    }
+    Ok(())
+}
+
 fn failure(err: impl AsRef<str>) -> ApiError {
     ApiError::new(503, "engine-unavailable", err.as_ref())
 }
@@ -603,7 +611,10 @@ impl Inference for NativeInference {
         Box::pin(async move {
             let engine = match &work {
                 SpeechBatch::Transcribe { engine, .. } => engine,
-                SpeechBatch::Synthesize(work) => &work.engine,
+                SpeechBatch::Synthesize(work) => {
+                    validate_speaker(work)?;
+                    &work.engine
+                }
             };
             match self.remote_for(engine) {
                 Some(remote) => self
@@ -617,6 +628,7 @@ impl Inference for NativeInference {
     fn synthesize(&self, request: SpeechWork) -> ApiFuture<'_, Audio> {
         let work = self.work.clone();
         Box::pin(async move {
+            validate_speaker(&request)?;
             let request = match self.remote_for(&request.engine) {
                 None => request,
                 Some(remote) => {
@@ -1037,6 +1049,33 @@ mod tests {
             let catalog = port.speech_catalog(Direction::Synthesize).await.unwrap();
             assert!(catalog.engines.iter().any(|e| e.id == "vox-local"));
             assert_eq!(port.work.live_readiness().tts, Some("vox-local"));
+            assert_eq!(port.work.live_tts().unwrap(), vox::DARKMAN);
+            let voices = port.voices(vox::ENGINE.into()).await.unwrap();
+            assert_eq!(
+                voices,
+                [
+                    json!({"id":"darkman","name":"Darkman"}),
+                    json!({"id":"gosia","name":"Gosia"}),
+                ]
+            );
+            let invalid = SpeechWork {
+                engine: vox::ENGINE.into(),
+                voice: Some("missing".into()),
+                text: "Próba.".into(),
+                seed: None,
+                language: None,
+            };
+            assert_eq!(
+                port.synthesize(invalid.clone()).await.unwrap_err().status,
+                400
+            );
+            assert_eq!(
+                port.submit(SpeechBatch::Synthesize(invalid))
+                    .await
+                    .unwrap_err()
+                    .status,
+                400
+            );
             port.synthesize(SpeechWork {
                 engine: "vox-local".into(),
                 voice: None,
@@ -1052,10 +1091,10 @@ mod tests {
         assert!(pcm.len() > 48000 && pcm.iter().any(|v| *v != 0));
         runtime.block_on(async {
             use futures_util::StreamExt;
-            let mut cases = vec![("I will be right back.", vox::VOICE)];
-            if vox::has_prompt() {
-                cases.push(("Zaraz do ciebie wrócę.", vox::POLISH));
-            }
+            let cases = [
+                ("Zaraz do ciebie wrócę.", vox::GOSIA),
+                ("Zaraz do ciebie wrócę.", vox::DARKMAN),
+            ];
             for (text, voice) in cases {
                 let (mut updates, complete) = port
                     .start_live_speech(text.into(), Some(voice.into()), Some(vox::ENGINE.into()))

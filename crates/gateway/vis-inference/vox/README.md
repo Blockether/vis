@@ -20,15 +20,21 @@ Keep the following trusted local assets beside the executable.
 - `VOX2.tstt` and `VOX2.header` hold the supported Q4 model and its exact
   tensor directory. The kernel layout is fixed and checked before use.
 - `bpe.bin` holds the exported tokenizer.
-- `voice.f` holds 39 voice patches of 4 by 64 little-endian floats.
-- Optional `voice.pl.txt` holds the single-line UTF-8 transcript of that
-  same Polish reference. Use only a voice cleared for the intended use.
+- `gosia.f` and `darkman.f` each hold 39 voice patches of 4 by 64
+  little-endian floats. Use only voices cleared for the intended use.
+- Optional `gosia.pl.txt` and `darkman.pl.txt` hold the matching single-line
+  UTF-8 transcripts for Polish speech.
 
-The Polish mode uses the transcript and audio to condition synthesis.
-Batch requests select it with language `pl` or `pl-PL`. Select
-`poziomka-pl` for live Polish speech. An explicit language takes precedence.
+Deploy the gateway and runner together. Set `voice` to `darkman` (default)
+or `gosia` on each batch or live request. Switching speakers resets the
+language model prefix. Each voice keeps its own reference features and
+initial decoder state. Both share the model weights.
+Restart the worker after replacing files on disk.
+
+Both voices default to Polish. An explicit batch language takes precedence.
+Polish mode uses the transcript and audio to condition synthesis.
 If the transcript is absent or leaves too few tokens for the text,
-the model uses the voice alone. Restart the worker when replacing assets.
+the model uses the voice alone.
 
 ## Polish speech
 

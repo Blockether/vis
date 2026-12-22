@@ -1,5 +1,5 @@
 //! One resident Vox process per inference worker.
-//! Requests carry an ID, seed, UTF-8 byte length and Polish flag. Replies carry the ID
+//! Requests carry an ID, seed, UTF-8 byte length and voice flags. Replies carry the ID
 //! and a sample count, then 48 kHz mono f32. Zero ends a reply. All words are LE.
 use std::{
     io::{Read, Write},
@@ -11,15 +11,24 @@ use std::{
 
 pub(crate) const ENGINE: &str = "vox-local";
 pub(crate) const RATE: u32 = 48_000;
-pub(crate) const VOICE: &str = "poziomka";
-pub(crate) const POLISH: &str = "poziomka-pl";
+pub(crate) const GOSIA: &str = "gosia";
+pub(crate) const DARKMAN: &str = "darkman";
 
-pub(crate) fn has_prompt() -> bool {
-    executable().is_some_and(|path| path.with_file_name("voice.pl.txt").is_file())
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Voice {
+    Gosia,
+    Darkman,
 }
 
-pub(crate) fn language<'a>(voice: Option<&str>, language: Option<&'a str>) -> Option<&'a str> {
-    language.or_else(|| (voice == Some(POLISH)).then_some("pl"))
+impl Voice {
+    fn flags(self, language: Option<&str>) -> u32 {
+        let polish = language.is_none_or(|tag| {
+            tag.split('-')
+                .next()
+                .is_some_and(|s| s.eq_ignore_ascii_case("pl"))
+        });
+        u32::from(polish) | (u32::from(self == Self::Darkman) << 1)
+    }
 }
 
 pub(crate) fn executable() -> Option<PathBuf> {
@@ -30,9 +39,15 @@ pub(crate) fn executable() -> Option<PathBuf> {
     let dir = path.parent()?;
     (path.is_absolute()
         && path.is_file()
-        && ["VOX2.tstt", "VOX2.header", "voice.f", "bpe.bin"]
-            .iter()
-            .all(|file| dir.join(file).is_file()))
+        && [
+            "VOX2.tstt",
+            "VOX2.header",
+            "gosia.f",
+            "darkman.f",
+            "bpe.bin",
+        ]
+        .iter()
+        .all(|file| dir.join(file).is_file()))
     .then_some(path)
 }
 
@@ -40,11 +55,12 @@ pub(crate) fn selected() -> bool {
     std::env::var("VIS_SPEECH_SYNTHESIS_ENGINE").as_deref() == Ok(ENGINE) && executable().is_some()
 }
 
-pub(crate) fn validate(voice: Option<&str>) -> Result<(), String> {
-    if voice.is_some_and(|id| id != VOICE && !(id == POLISH && has_prompt())) {
-        return Err("Unknown Vox voice".into());
+pub(crate) fn validate(voice: Option<&str>) -> Result<Voice, String> {
+    match voice {
+        Some(GOSIA) => Ok(Voice::Gosia),
+        None | Some(DARKMAN) => Ok(Voice::Darkman),
+        Some(_) => Err("Unknown Vox voice".into()),
     }
-    Ok(())
 }
 
 fn frame(bytes: &[u8]) -> Result<Vec<f32>, String> {
@@ -126,7 +142,7 @@ impl Runner {
         std::thread::Builder::new()
             .name("vox-pcm".into())
             .spawn(move || {
-                if stdin.write_all(b"VOX\n").is_err() {
+                if stdin.write_all(b"VOXS").is_err() {
                     return;
                 }
                 for request in rx {
@@ -171,7 +187,7 @@ impl Engine {
         let slot = self.0.try_lock().ok()?;
         let dir = slot.as_ref()?.path.parent()?;
         Some(
-            ["VOX2.tstt", "bpe.bin", "voice.f"]
+            ["VOX2.tstt", "bpe.bin", "gosia.f", "darkman.f"]
                 .iter()
                 .filter_map(|f| dir.join(f).metadata().ok())
                 .map(|m| m.len())
@@ -183,6 +199,7 @@ impl Engine {
         &self,
         text: &str,
         seed: u32,
+        voice: Voice,
         language: Option<&str>,
         cancelled: &dyn Fn() -> bool,
         sink: &mut dyn FnMut(&[f32]) -> bool,
@@ -218,12 +235,7 @@ impl Engine {
         };
         runner.id = runner.id.wrapping_add(1);
         let mut request = Vec::with_capacity(text.len() + 16);
-        let polish = language.is_some_and(|s| {
-            s.split('-')
-                .next()
-                .is_some_and(|tag| tag.eq_ignore_ascii_case("pl"))
-        });
-        for word in [runner.id, seed, text.len() as u32, u32::from(polish)] {
+        for word in [runner.id, seed, text.len() as u32, voice.flags(language)] {
             request.extend_from_slice(&word.to_le_bytes());
         }
         request.extend_from_slice(text.replace(['\n', '\r'], " ").as_bytes());
@@ -275,10 +287,12 @@ mod tests {
         assert!(super::validate(Some("unavailable")).is_err());
     }
     #[test]
-    fn explicit_language_wins_over_the_voice_default() {
-        assert_eq!(super::language(Some(super::POLISH), None), Some("pl"));
-        assert_eq!(super::language(Some(super::POLISH), Some("en")), Some("en"));
-        assert_eq!(super::language(Some(super::VOICE), None), None);
+    fn accepts_both_local_voices() {
+        assert_eq!(super::validate(None).unwrap().flags(None), 3);
+        assert_eq!(super::validate(Some("gosia")).unwrap().flags(Some("en")), 0);
+        let darkman = super::validate(Some("darkman")).unwrap();
+        assert_eq!(darkman.flags(Some("pl-PL")), 3);
+        assert_eq!(darkman.flags(Some("en")), 2);
     }
 
     #[test]
@@ -312,29 +326,47 @@ mod tests {
         }
         let engine = super::Engine::default();
         let pid = || engine.0.lock().unwrap().as_ref().map(|r| r.child.id());
-        let say = |text: &str| {
+        let say = |text: &str, voice, language: &str| {
             let mut pcm = Vec::new();
             engine
-                .speak(text, u32::MAX, None, &|| false, &mut |buf| {
-                    pcm.extend_from_slice(buf);
-                    true
-                })
+                .speak(
+                    text,
+                    u32::MAX,
+                    voice,
+                    Some(language),
+                    &|| false,
+                    &mut |buf| {
+                        pcm.extend_from_slice(buf);
+                        true
+                    },
+                )
                 .unwrap();
             assert!(!pcm.is_empty());
             pcm
         };
-        let first = say("Zaraz do ciebie wrócę.");
+        use super::Voice::{Darkman, Gosia};
+        let text = "Zaraz do ciebie wrócę.";
+        let first = say(text, Gosia, "pl");
         let id = pid().unwrap();
-        say("I will be right back.");
-        assert_eq!(pid(), Some(id));
-        assert_eq!(say("Zaraz do ciebie wrócę."), first);
+        for (sentence, language) in [(text, "pl"), ("I will be right back.", "en")] {
+            let a = say(sentence, Gosia, language);
+            let b = say(sentence, Darkman, language);
+            assert_ne!(a, b);
+            assert_eq!(say(sentence, Gosia, language), a);
+            assert_eq!(pid(), Some(id));
+        }
         engine
-            .speak("Interrupt this sentence.", 1, None, &|| false, &mut |_| {
-                false
-            })
+            .speak(
+                "Interrupt this sentence.",
+                1,
+                super::Voice::Gosia,
+                None,
+                &|| false,
+                &mut |_| false,
+            )
             .unwrap();
         assert_eq!(pid(), None);
-        assert_eq!(say("Zaraz do ciebie wrócę."), first);
+        assert_eq!(say(text, Gosia, "pl"), first);
         engine.sweep(
             std::time::Instant::now() + std::time::Duration::from_secs(7200),
             &crate::resident::ModelIdle::default(),
