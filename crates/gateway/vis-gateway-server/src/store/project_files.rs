@@ -1,5 +1,7 @@
 //! Access files relative to a host-pinned project directory. No host paths in errors.
-use super::{Action, FolderOffer, Pin, ProjectAdmin, Requests, StoreError, StoreResult};
+use super::{
+    Action, FolderOffer, FolderRecord, Pin, ProjectAdmin, Requests, StoreError, StoreResult,
+};
 use crate::client_proof::{
     authority::{
         Client,
@@ -183,10 +185,36 @@ impl ProjectAdmin {
         Ok(FolderOffer {
             live: self.live.clone(),
             owner,
+            previous: None,
             directory,
             project: crate::server::NativeRandom
                 .uuid()
                 .ok_or(StoreError::Failed)?,
+        })
+    }
+
+    /// Only the trusted supervisor can supply a prior selection. A fresh
+    /// operator approval, choice and login are still required at bind time.
+    pub(crate) fn reoffer_folder(
+        &self,
+        record: &FolderRecord,
+        owner: vis_crypto::genesis::HumanId,
+        directory: File,
+    ) -> StoreResult<FolderOffer> {
+        let (device, inode) = object(&directory).map_err(|_| StoreError::Failed)?;
+        if record.owner != *owner.id().as_bytes()
+            || !vis_codec::id::is_uuid(&record.project)
+            || record.project.bytes().any(|b| b.is_ascii_uppercase())
+            || record.chain.last() != Some(&(device, inode.into()))
+        {
+            return Err(StoreError::Failed);
+        }
+        Ok(FolderOffer {
+            live: self.live.clone(),
+            owner,
+            directory,
+            project: record.project.clone(),
+            previous: Some(record.clone()),
         })
     }
 
@@ -318,7 +346,7 @@ impl Requests<'_> {
         picker: &Picker<'_, R, impl Membership + Clone + Send + Sync + 'static>,
         client: Client<'_, R>,
         body: &[u8],
-    ) -> Result<Pin> {
+    ) -> Result<(Pin, FolderRecord)> {
         use vis_crypto::jws::Invalid;
         let host = self.0.hosted.as_mut().ok_or(Error::Closed)?;
         if !std::sync::Arc::ptr_eq(&host.live, &offer.live)
@@ -327,6 +355,7 @@ impl Requests<'_> {
         {
             return Err(Error::Closed);
         }
+        let target = client.target;
         let mut installed = None;
         let result = folders.bind(picker, client, body, |selected| {
             let live = host.live.read().map_err(|_| Invalid)?;
@@ -345,6 +374,26 @@ impl Requests<'_> {
                 return Err(Invalid);
             };
             selected.matches(&offer.directory)?;
+            let record = FolderRecord {
+                project: offer.project.clone(),
+                gateway: *target.gateway.as_bytes(),
+                owner: *target.human.as_bytes(),
+                client: *target.client.as_bytes(),
+                surface: match target.surface {
+                    crate::client_proof::enrollment::Surface::Browser => "browser",
+                    crate::client_proof::enrollment::Surface::Native => "native",
+                    crate::client_proof::enrollment::Surface::Tui => "tui",
+                }
+                .into(),
+                chain: selected.identity_chain(),
+            };
+            if offer
+                .previous
+                .as_ref()
+                .is_some_and(|prior| prior != &record)
+            {
+                return Err(Invalid);
+            }
             let pin = host
                 .archive
                 .replace_project(
@@ -359,7 +408,7 @@ impl Requests<'_> {
                 personal: None,
                 detached: false,
             }));
-            installed = Some(pin);
+            installed = Some((pin, record));
             Ok(())
         });
         // The credential can expire during the final check. No other request

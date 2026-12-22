@@ -35,13 +35,7 @@ impl picker::Membership for Roles {
 
 pub(super) type Operator = picker::Operator<Host, Roles>;
 
-pub(super) fn operator(
-    db: Credentials,
-    live: Host,
-    owner: Target,
-    workspace: &Path,
-    approved: bool,
-) -> Operator {
+pub(super) fn operator(db: Credentials, live: Host, owner: Target, workspace: &Path) -> Operator {
     let home = Directory::pin(&env::current_dir().unwrap()).unwrap();
     let mut operator = Operator::new(
         db,
@@ -52,11 +46,8 @@ pub(super) fn operator(
         },
     );
     operator.protect(&[workspace.join("Private")]).unwrap();
-    if approved {
-        operator
-            .approve(owner, picker::Scope::Scoped(workspace.to_owned()))
-            .unwrap();
-    }
+    // A restart carries no approval, even with a retained folder record.
+    assert!(operator.withdraw(owner).is_err());
     operator
 }
 
@@ -69,7 +60,7 @@ pub(super) fn exercise(
     person: vis_crypto::genesis::HumanId,
     post: &std::sync::mpsc::Receiver<crate::server::test_login::Post>,
     tickets: &[String],
-) -> Session {
+) -> (Session, crate::store::project_admin::FolderRecord) {
     let list = post.recv_timeout(WAIT).unwrap();
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&list.proof).unwrap(),
@@ -131,7 +122,7 @@ pub(super) fn exercise(
             .bind(&op.picker(), other(), &request.proof, |_| panic!("member"))
             .is_err()
     );
-    let (browser, owner, alice, folders) = tokio::runtime::Handle::current()
+    let (browser, owner, alice, folders, record) = tokio::runtime::Handle::current()
         .block_on(store.call(move |mut requests| {
             let mut browser = browser;
             let op = &mut browser.operator;
@@ -152,7 +143,7 @@ pub(super) fn exercise(
                     .bind_selected(wrong, &folders, &op.picker(), client!(), &request.proof)
                     .is_err()
             );
-            let pin =
+            let (pin, record) =
                 requests.bind_selected(offer, &folders, &op.picker(), client!(), &request.proof)?;
             for action in [Action::Write, Action::Execute] {
                 assert!(
@@ -219,7 +210,7 @@ pub(super) fn exercise(
                     .file_size(client!(), &project, &pin, "proof.txt")
                     .is_err()
             );
-            Ok((browser, owner, alice, folders))
+            Ok((browser, owner, alice, folders, record))
         }))
         .unwrap();
     request
@@ -250,5 +241,125 @@ pub(super) fn exercise(
         .accepted
         .send(serde_json::to_vec(&json!({"value":{"denied":true},"next":tickets[2]})).unwrap())
         .unwrap();
-    (browser, owner, alice)
+    ((browser, owner, alice), record)
+}
+
+type OwnerSession = (Operator, personal::Owner, History, Credential);
+
+pub(super) fn resume(
+    (op, owner, gateway, alice): OwnerSession,
+    record: crate::store::project_admin::FolderRecord,
+    workspace: &Path,
+    post: &std::sync::mpsc::Receiver<crate::server::test_login::Post>,
+    tickets: [&str; 2],
+) -> OwnerSession {
+    use crate::store::{backend::Backend, project_admin::Right};
+    use std::fs::File;
+    let home = env::current_dir().unwrap();
+    let rt = tokio::runtime::Handle::current();
+    let (store, mut admin, worker) = rt
+        .block_on(ProjectAdmin::fixture(
+            Backend::SqliteMemory,
+            home.join("shared"),
+            owner.target.gateway,
+        ))
+        .unwrap();
+    rt.block_on(admin.protect_personal(File::open(home.join("projects")).unwrap()))
+        .unwrap();
+    let project = record.project().to_owned();
+    let reports = workspace.join("Reports");
+    let other = workspace.join("Unlisted");
+    assert!(
+        admin
+            .reoffer_folder(&record, owner.person, File::open(&other).unwrap())
+            .is_err()
+    );
+    let offer = admin
+        .reoffer_folder(&record, owner.person, File::open(&reports).unwrap())
+        .unwrap();
+    assert_eq!(offer.project(), project);
+    // A changed device or ancestor must fail before any right is installed.
+    let mut invalid = Vec::new();
+    for field in ["client", "chain", "gateway"] {
+        let mut changed = serde_json::to_value(&record).unwrap();
+        let byte = if field == "chain" {
+            &mut changed[field][0][0]
+        } else {
+            &mut changed[field][0]
+        };
+        *byte = json!(byte.as_u64().unwrap() ^ 1);
+        let wrong = serde_json::from_value(changed).unwrap();
+        invalid.push(
+            admin
+                .reoffer_folder(&wrong, owner.person, File::open(&reports).unwrap())
+                .unwrap(),
+        );
+    }
+    let parties = owner.parties(&gateway);
+    let client = || Client {
+        authority: op.authority(),
+        credential: &alice,
+        target: owner.target,
+        parties: &parties,
+    };
+    let folders = Folders::new(&op.picker(), client(), &["Reports"]).unwrap();
+    let list = post.recv_timeout(WAIT).unwrap();
+    folders
+        .dispatch(&op.picker(), client(), &list.proof, |value| {
+            assert_eq!(value, json!({"folders":["Reports"]}));
+            list.accepted
+                .send(serde_json::to_vec(&json!({"value":value,"next":tickets[0]})).unwrap())
+                .unwrap();
+        })
+        .unwrap();
+    let choose = post.recv_timeout(WAIT).unwrap();
+    let next = tickets[1].to_owned();
+    let original = project.clone();
+    let session = rt
+        .block_on(store.call(move |mut requests| {
+            let parties = owner.parties(&gateway);
+            let client = || Client {
+                authority: op.authority(),
+                credential: &alice,
+                target: owner.target,
+                parties: &parties,
+            };
+            for wrong in invalid {
+                assert!(
+                    requests
+                        .bind_selected(wrong, &folders, &op.picker(), client(), &choose.proof)
+                        .is_err()
+                );
+                assert!(!requests.has_root(&original));
+            }
+            let (pin, renewed) =
+                requests.bind_selected(offer, &folders, &op.picker(), client(), &choose.proof)?;
+            assert_eq!(renewed, record);
+            assert!(
+                requests
+                    .perform(&client(), &original, &pin, Action::Write, || panic!(
+                        "write"
+                    ))
+                    .is_err()
+            );
+            requests
+                .file_size(client(), &original, &pin, "proof.txt")?
+                .preview(&mut requests, client())?
+                .publish(&mut requests, client(), |text| {
+                    assert_eq!(text, "Owner report");
+                    choose
+                        .accepted
+                        .send(serde_json::to_vec(&json!({"value":true,"next":next})).unwrap())
+                        .unwrap();
+                })?;
+            Ok((op, owner, gateway, alice))
+        }))
+        .unwrap();
+    assert!(
+        rt.block_on(admin.grant(session.1.person, &project, vec![(Right::Write, u64::MAX)]))
+            .is_err()
+    );
+    drop((store, admin));
+    worker.join().unwrap();
+    session
 }

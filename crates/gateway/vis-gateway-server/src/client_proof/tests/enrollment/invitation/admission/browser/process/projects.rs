@@ -79,7 +79,8 @@ pub(super) fn exercise(
     response: Vec<u8>,
     post: &Receiver<Post>,
     tickets: &[String],
-) {
+) -> crate::store::project_admin::FolderRecord {
+    let mut record = None;
     let home = env::current_dir().unwrap();
     let fixture = home.join("shared");
     for path in [
@@ -686,7 +687,7 @@ pub(super) fn exercise(
             };
             for &(command, index) in actions {
                 if command == "manage" {
-                    (browser, owner, alice) = folders::exercise(
+                    let (session, selected) = folders::exercise(
                         (browser, owner, alice),
                         &store,
                         &admin,
@@ -694,6 +695,8 @@ pub(super) fn exercise(
                         post,
                         &tickets[59..62],
                     );
+                    (browser, owner, alice) = session;
+                    assert!(record.replace(selected).is_none());
                 }
                 let request = post.recv_timeout(WAIT).unwrap();
                 assert_eq!(
@@ -965,6 +968,7 @@ pub(super) fn exercise(
     assert_eq!(fs::read_dir(fixture.join("analytics")).unwrap().count(), 2);
     drop((store, admin));
     worker.join().unwrap();
+    record.unwrap()
 }
 
 // Both browser connections rotate their own tickets. No browser receives

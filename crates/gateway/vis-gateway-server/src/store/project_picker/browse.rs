@@ -250,8 +250,19 @@ mod tests {
                         assert_eq!(ask(&mut first, 1, invalid), no);
                     }
                     assert_eq!(ask(&mut first, 0, prepare.clone()), no);
-                    ask(&mut other, 1, discover.clone());
+                    let other_listing = ask(&mut other, 1, discover.clone());
                     assert_eq!(ask(&mut other, 1, prepare.clone()), no);
+                    // This tab will not observe the withdrawal or refresh its listing.
+                    let other_preview = action(json!({"preview":{
+                        "path":"data.txt","selection":other_listing["shared"]["selection"]
+                    }}));
+                    let mut wrong_project = other_preview.clone();
+                    wrong_project["project"] = json!("22222222-3333-4444-8555-666666666666");
+                    assert_eq!(ask(&mut other, 1, wrong_project), no);
+                    assert_eq!(
+                        ask(&mut other, 1, other_preview.clone())["attachment"]["base64"],
+                        "YWJj"
+                    );
                     let ticket = ask(&mut first, 1, prepare.clone())["ticket"]
                         .as_str()
                         .unwrap()
@@ -311,6 +322,29 @@ mod tests {
                         .unwrap()
                         .replace_project(reader, project, &[(Right::Read, u64::MAX)])
                         .unwrap();
+                    // A replacement grant must not revive the old selection, even
+                    // before discover resets the picker. Deny without metadata.
+                    let mut stale = None;
+                    other.dispatch(
+                        &mut requests,
+                        clients.client(1),
+                        &serde_json::to_vec(&other_preview).unwrap(),
+                        |reply| stale = Some(reply),
+                    );
+                    assert_eq!(stale, Some(json!({"denied":true})));
+                    let mut fresh = None;
+                    other.dispatch(
+                        &mut requests,
+                        clients.client(1),
+                        br#"{"discover":true}"#,
+                        |reply| fresh = Some(reply),
+                    );
+                    let fresh = fresh.unwrap();
+                    assert_eq!(fresh["shared"]["paths"], json!(["data.txt"]));
+                    assert_ne!(
+                        fresh["shared"]["selection"],
+                        other_listing["shared"]["selection"]
+                    );
                     clients.login_again(1, 9);
                     first.dispatch(
                         &mut requests,

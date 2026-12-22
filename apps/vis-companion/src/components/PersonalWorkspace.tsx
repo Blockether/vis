@@ -32,7 +32,7 @@ function Project({ workspace, onChange }: Props) {
   const flight = useRef(false);
   const root = useRef<HTMLDivElement>(null);
   if (!page) return <output>Session unavailable</output>;
-  const { sessions, create, removal, management, personal } = page;
+  const { sessions, create, removal, management, personal, hostFolders } = page;
   async function add() {
     if (!create || flight.current) return;
     flight.current = true;
@@ -49,8 +49,8 @@ function Project({ workspace, onChange }: Props) {
       {create && <NewSessionButton machine="Personal" onPress={add} />}
     </SectionHeader>}
     {removal && <RemoveMember access={removal} />}
+    {hostFolders && <HostPicker load={hostFolders} />}
     {management && <>
-      {management.hostFolders && <HostPicker load={management.hostFolders} />}
       <ManagedProjects access={management.managed} />
       <ProjectSharing access={management.sharing} />
       <CouncilAttachments access={management.council} />

@@ -302,7 +302,7 @@ pub(super) fn files(
 
 pub(super) struct Owner {
     pub target: Target,
-    person: vis_crypto::genesis::HumanId,
+    pub(super) person: vis_crypto::genesis::HumanId,
     human: History,
     client: History,
 }
@@ -437,13 +437,13 @@ impl Owner {
         };
         let review = admin.review_removal(member.person).unwrap();
         let eligible = operator.picker().begin(admin).is_ok();
-        assert_eq!(eligible, seed);
+        assert!(eligible);
+        page["hostFolders"] = json!(eligible);
         if seed {
             page["management"] = json!({
                 "project":"Analytics",
                 "person":member.label(),
                 "createManaged":create_managed,
-                "hostFolders":eligible,
             });
         } else {
             page["member"] = json!({"person":member.name,"human":member.person.id().as_bytes(),"role":"Member","surface":"Browser"});

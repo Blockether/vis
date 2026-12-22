@@ -178,10 +178,30 @@ impl Drop for ProjectAdmin {
     }
 }
 
+/// Host-only restart metadata. Never accept this from a peer. The supervisor
+/// must keep the original directory pinned and authenticate the record.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct FolderRecord {
+    project: String,
+    gateway: [u8; 32],
+    owner: [u8; 32],
+    client: [u8; 32],
+    surface: String,
+    chain: Vec<(u64, u128)>,
+}
+
+impl FolderRecord {
+    pub(crate) fn project(&self) -> &str {
+        &self.project
+    }
+}
+
 /// Single-use host intent. Neither the ID nor the descriptor comes from the client.
 pub(crate) struct FolderOffer {
     live: Arc<RwLock<bool>>,
     owner: HumanId,
+    previous: Option<FolderRecord>,
     project: String,
     directory: File,
 }

@@ -483,7 +483,12 @@ async function run(engine) {
           assert.equal(project, ownerProject);
           assert.deepEqual(sid, ownerSession);
           if (session) {
-            assert.equal(await alice.getByRole('button', { name: 'Choose host folder' }).count(), 0);
+            assert.equal(await alice.getByText('Selected Reports').count(), 0);
+            await press(alice.getByRole('button', { name: 'Choose host folder' }));
+            await press(alice.getByRole('button', { name: /^Reports\// }));
+            await press(alice.getByRole('button', { name: 'Use folder /Reports' }));
+            await alice.getByText('Selected Reports', { exact: true }).waitFor();
+            assert.equal(await page.getByText(/Reports|Choose host folder/).count(), 0);
             const members = alice.getByRole('region', { name: 'Gateway members' });
             const choose = name => members.getByRole('button', { name, exact: true }).click();
             const row = members.getByRole('listitem');
@@ -761,7 +766,7 @@ async function run(engine) {
         }
         await loginOwner();
         assert.ok(!new Set(ownerSession).has(session));
-        assert.equal(ownerCalls, 39);
+        assert.equal(ownerCalls, 41);
         assert.equal(calls, 45);
       }
       await checkSaved();

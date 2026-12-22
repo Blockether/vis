@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { ownerProjects } from './owner-projects';
+import { ownerHostFolders, ownerProjects } from './owner-projects';
 
 const config = { project: 'Analytics', person: 'Bob' };
 const options = { ticket: 'ticket', sessions: [{ id: 's1', name: 'Reports' }] };
@@ -108,8 +108,7 @@ it('drops late replies and disables previously opened checks after logout', asyn
 it('binds host choices to the exact approved names even if a rendered row changes', async () => {
   const controller = new AbortController();
   const exchange = vi.fn().mockResolvedValueOnce({ folders: ['Reports'] }).mockResolvedValue(true);
-  const api = ownerProjects({ ...config, hostFolders: true }, exchange, controller.signal);
-  const picker = await api.hostFolders!();
+  const picker = await ownerHostFolders(exchange, controller.signal)();
   const root = await picker.browse('/');
   root.entries[0].name = 'Private';
   root.entries[0].path = '/Private';

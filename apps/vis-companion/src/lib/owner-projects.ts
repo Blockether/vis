@@ -11,7 +11,6 @@ export type HostFolders = {
 };
 
 type OwnerProjects = {
-  hostFolders?: () => Promise<HostFolders>;
   managed?: ManagedProjectAccess;
   sharing: ComponentProps<typeof ProjectSharing>['access'];
   council: ComponentProps<typeof CouncilAttachments>['access'];
@@ -86,13 +85,8 @@ function hostFolders(value: unknown, signal: AbortSignal, confirm: (body: unknow
   };
 }
 
-export function ownerProjects(
-  management: unknown, exchange: (body: unknown) => Promise<unknown>, signal: AbortSignal,
-): OwnerProjects {
+function ownerActions(exchange: (body: unknown) => Promise<unknown>, signal: AbortSignal) {
   signal.throwIfAborted();
-  const config = fields(management, 'project', 'person', 'createManaged', 'hostFolders');
-  requireValid(config.hostFolders === undefined || typeof config.hostFolders === 'boolean');
-  requireValid(config.createManaged === undefined || typeof config.createManaged === 'boolean');
 
   async function send(body: unknown) {
     signal.throwIfAborted();
@@ -105,10 +99,21 @@ export function ownerProjects(
     requireValid(await send(body) === true);
   }
 
+  return { send, confirm };
+}
+
+export function ownerHostFolders(exchange: (body: unknown) => Promise<unknown>, signal: AbortSignal) {
+  const { send, confirm } = ownerActions(exchange, signal);
+  return async () => hostFolders(await send({ hostFolders: true }), signal, confirm);
+}
+
+export function ownerProjects(
+  management: unknown, exchange: (body: unknown) => Promise<unknown>, signal: AbortSignal,
+): OwnerProjects {
+  const { send, confirm } = ownerActions(exchange, signal);
+  const config = fields(management, 'project', 'person', 'createManaged');
+  requireValid(config.createManaged === undefined || typeof config.createManaged === 'boolean');
   return {
-    hostFolders: config.hostFolders === true
-      ? async () => hostFolders(await send({ hostFolders: true }), signal, confirm)
-      : undefined,
     managed: config.createManaged ? {
       async create(name) {
         const project = fields(await send({ createManaged: { name: text(name) } }), 'id', 'name');

@@ -75,7 +75,7 @@ it('drops a pending session update when the user changes', async () => {
   expect(screen.getByText('New private project')).toBeTruthy();
 });
 
-const operator = { ...base, management: { ...management, hostFolders: true } };
+const operator = { ...base, management, hostFolders: true };
 const chooseHost = () => fireEvent.click(screen.getByRole('button', { name: 'Choose host folder' }));
 
 it('only offers host folders on an explicitly approved owner device', () => {
@@ -85,6 +85,38 @@ it('only offers host folders on an explicitly approved owner device', () => {
   expect(() => login({ ...base, management: { ...management, hostFolders: 'true' } }, true)).toThrow();
   view.rerender(<PersonalWorkspace workspace={login({ ...base, recipient: 'Alice' })} />);
   expect(screen.queryByText('Choose host folder')).toBeNull();
+});
+
+it('allows an owner to choose a folder alongside member removal without project management', async () => {
+  const exchange = vi.fn().mockResolvedValueOnce({ folders: ['Reports'] }).mockResolvedValueOnce(true);
+  render(<PersonalWorkspace workspace={login({ ...base, member, hostFolders: true }, true, exchange)} />);
+  expect(screen.getByText('Remove access')).toBeVisible();
+  expect(screen.queryByText('New private project')).toBeNull();
+  expect(exchange).not.toHaveBeenCalled();
+  chooseHost();
+  fireEvent.click(await screen.findByRole('button', { name: /^Reports\// }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Use folder /Reports' }));
+  await screen.findByText('Selected Reports');
+  expect(screen.getByText('Remove access')).toBeEnabled();
+  expect(exchange.mock.calls).toEqual([[{ hostFolders: true }], [{ chooseFolder: 'Reports' }]]);
+});
+
+it('offers a standalone folder picker only with explicit owner approval', () => {
+  const view = render(<PersonalWorkspace workspace={login({ ...base, hostFolders: true }, true)} />);
+  expect(screen.getByText('Choose host folder')).toBeVisible();
+  expect(screen.queryByText('Remove access')).toBeNull();
+  view.rerender(<PersonalWorkspace workspace={login({ ...base, hostFolders: false }, true)} />);
+  expect(screen.queryByText('Choose host folder')).toBeNull();
+  for (const hostFolders of [true, false]) {
+    expect(() => login({ ...base, hostFolders })).toThrow();
+    expect(() => login({ ...operator, management: { ...management, hostFolders } }, true)).toThrow();
+    expect(() => personalWorkspace({ guest: true, hostFolders }, {
+      role: 'Guest', signal: new AbortController().signal, exchange: vi.fn(),
+    })).toThrow();
+  }
+  for (const hostFolders of [null, undefined, 'true', 1, {}]) {
+    expect(() => login({ ...base, hostFolders }, true)).toThrow();
+  }
 });
 
 it('filters only approved names and confirms one folder without reading host paths or creating directories', async () => {

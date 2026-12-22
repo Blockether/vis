@@ -1,6 +1,6 @@
 import type { ComponentProps } from 'react';
 import type { RemoveMember } from '../components/RemoveMember';
-import { ownerProjects } from './owner-projects';
+import { ownerHostFolders, ownerProjects } from './owner-projects';
 import { guestProjects, personalProjects } from './personal-projects';
 
 type Login = {
@@ -17,6 +17,7 @@ export type Workspace = {
   removal?: ComponentProps<typeof RemoveMember>['access'];
   personal?: ReturnType<typeof personalProjects | typeof guestProjects>;
   management?: ReturnType<typeof ownerProjects>;
+  hostFolders?: ReturnType<typeof ownerHostFolders>;
 };
 
 function requireValid(value: unknown): asserts value {
@@ -58,9 +59,13 @@ export function personalWorkspace(input: unknown, login: Login): Workspace {
   requireValid(name === 'Personal' && typeof id === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id));
   requireValid(Array.isArray(sessions) && sessions.length === count && new Set(sessions).size === count &&
     Array.from(sessions).every(item => typeof item === 'string' && item.trim()));
-  const extra = Object.keys(data).filter(key => !['id', 'name', 'sessions', 'count'].includes(key));
+  const extra = Object.keys(data).filter(key => !['id', 'name', 'sessions', 'count', 'hostFolders'].includes(key));
   requireValid(extra.length <= 1);
   const page: Workspace = { id, sessions: [...sessions], signal };
+  if (Object.hasOwn(data, 'hostFolders')) {
+    requireValid(owner && typeof data.hostFolders === 'boolean');
+    if (data.hostFolders) page.hostFolders = ownerHostFolders(exchange, signal);
+  }
   if (extra.length === 1) {
     if (owner && extra[0] === 'management') {
       return { ...page, management: ownerProjects(data.management, exchange, signal) };

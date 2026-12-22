@@ -132,11 +132,21 @@ impl Restart {
             serde_json::to_vec(&(self, dir.canonicalize().unwrap(), &workspace)).unwrap(),
         )
         .unwrap();
+        // The supervisor retains the original directory and the inert project
+        // record. It never forwards an access grant between child processes.
+        let reports =
+            crate::client_proof::authority::picker::Directory::pin(&workspace.join("Reports"))
+                .unwrap();
+        let mut saved = Vec::new();
         let mut ticket = Zeroizing::new(*prior);
         for phase in 0..3 {
             let (child, mut pipe) = launch(&home, port, &digest);
             let config = serde_json::to_vec(&(phase, *slot.0.lock().unwrap())).unwrap();
             send(&mut pipe, &config);
+            if phase == 1 {
+                reports.verify().unwrap();
+                send(&mut pipe, &saved);
+            }
             if phase < 2 {
                 pipe.write_all(&*ticket).unwrap();
                 send(&mut pipe, &proof);
@@ -150,6 +160,9 @@ impl Restart {
                 login(phase != 0);
                 pipe.read_exact(&mut *ticket).unwrap();
                 proof = read(&mut pipe);
+                if phase == 0 {
+                    saved = read(&mut pipe);
+                }
             }
             let mut next = [0; 32];
             pipe.read_exact(&mut next).unwrap();
@@ -246,7 +259,15 @@ fn serve_login(
         let owner = personal::Owner::restore(&state.owner, &gateway, &db, &mut live);
         assert_eq!(*owner.target.human.as_bytes(), scope.owner);
         live.owner = Some(owner.target.human);
-        let operator = folders::operator(db, live, owner.target, &workspace, phase == 0);
+        let record = (phase == 1).then(|| serde_json::from_slice(&read(&mut pipe)).unwrap());
+        let mut operator = folders::operator(db, live, owner.target, &workspace);
+        // A separate host decision on each launch, including after withdrawal.
+        operator
+            .approve(
+                owner.target,
+                crate::client_proof::authority::picker::Scope::Scoped(workspace.clone()),
+            )
+            .unwrap();
         let a = operator.authority();
         let mut prior = Zeroizing::new([0; 64]);
         pipe.read_exact(&mut *prior).unwrap();
@@ -279,7 +300,14 @@ fn serve_login(
         assert!(personal::page(a, &current, target, &p, &ledger, scope.owner, None).is_err());
         login_post
             .accepted
-            .send(page(Some(if phase == 0 { &tickets[2] } else { &tickets[3] })).unwrap())
+            .send(
+                page(Some(if phase == 0 {
+                    &tickets[2]
+                } else {
+                    &tickets[58]
+                }))
+                .unwrap(),
+            )
             .unwrap();
         if phase == 0 {
             let create = post.recv_timeout(WAIT).unwrap();
@@ -302,7 +330,7 @@ fn serve_login(
                 human,
                 client,
             };
-            projects::exercise(
+            let selected = projects::exercise(
                 (browser, owner, alice.unwrap()),
                 person,
                 files,
@@ -316,6 +344,7 @@ fn serve_login(
             assert_eq!(ack, [1]);
             pipe.write_all(&*ticket).unwrap();
             send(&mut pipe, &login_post.proof);
+            send(&mut pipe, &serde_json::to_vec(&selected).unwrap());
             pipe.write_all(&*slot.0.lock().unwrap()).unwrap();
             return;
         }
@@ -332,6 +361,21 @@ fn serve_login(
                 &tickets[1],
                 (&tickets[2], false, member),
             );
+            let (operator, owner, gateway, alice) = folders::resume(
+                (operator, owner, gateway, alice),
+                record.unwrap(),
+                &workspace,
+                &post,
+                [&tickets[3], &tickets[4]],
+            );
+            let a = operator.authority();
+            let p = Parties {
+                gateway: &gateway,
+                human: &human,
+                client: &client,
+            };
+            let page =
+                |token| personal::page(a, &current, target, &p, &ledger, state.member, token);
             let parties = owner.parties(&gateway);
             let request = post.recv_timeout(WAIT).unwrap();
             #[derive(serde::Deserialize)]
@@ -351,7 +395,7 @@ fn serve_login(
             .unwrap();
             request
                 .accepted
-                .send(serde_json::to_vec(&json!({"next":tickets[4],"value":true})).unwrap())
+                .send(serde_json::to_vec(&json!({"next":tickets[59],"value":true})).unwrap())
                 .unwrap();
             let stale = post.recv_timeout(WAIT).unwrap();
             assert!(personal::create(a, &current, target, &p, &ledger, &stale.proof).is_err());

@@ -611,6 +611,14 @@ pub(crate) struct BoundFolder {
 }
 
 impl BoundFolder {
+    pub(crate) fn identity_chain(&self) -> Vec<(u64, u128)> {
+        self.directory
+            .chain
+            .iter()
+            .map(|id| (id.filesystem, id.object))
+            .collect()
+    }
+
     pub(super) fn pin(
         grant: &Grant,
         protected: &[Directory],
