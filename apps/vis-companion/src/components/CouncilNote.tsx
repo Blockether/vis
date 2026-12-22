@@ -4,16 +4,26 @@ import { Button } from './ui/button';
 import { Checkbox } from './ui/checkbox';
 import { Textarea } from './ui/textarea';
 
-type Invitation = { space: string; from: string; ticket: string; sessions: { id: string; name: string }[] };
+type Options = { ticket: string; sessions: { id: string; name: string }[] };
+type Invitation = Options & { space: string; from: string };
+type Management = Options & { linked: string[] };
 type Access = {
   check: () => Promise<Invitation | null>;
   decide: (ticket: string, sessions: string[] | null) => Promise<string | null>;
+  manage?: (space: string) => Promise<Management>;
+  replace?: (ticket: string, sessions: string[]) => Promise<boolean>;
   visit: (space: string, session: string) => Promise<boolean>;
   open: () => Promise<{ text: string; sessions: string[]; delivery: string; openId: string }>;
   ask?: (session: string, question: string, delivery: string, openId: string) => Promise<string>;
 };
 
-function choices({ sessions }: Invitation) {
+function validOptions({ ticket, sessions }: Options) {
+  return typeof ticket === 'string' && !!ticket.trim() && Array.isArray(sessions) &&
+    sessions.every(({ id, name }) => id.trim() && name.trim()) &&
+    new Set(sessions.map(({ id }) => id)).size === sessions.length;
+}
+
+function choices({ sessions }: Options) {
   return sessions.map(({ id, name }) => ({
     value: id,
     label: sessions.some(other => other.id !== id && other.name === name) ? `${name} (${id})` : name,
@@ -47,10 +57,7 @@ function Reader({ access }: { access: Access }) {
     if (state.step === 'check') {
       const invitation = await access.check();
       if (!invitation) return { step: 'check', message: 'No pending invitations' };
-      const { sessions } = invitation;
-      if (!invitation.space.trim() || !invitation.from.trim() || !invitation.ticket || !Array.isArray(sessions) ||
-          sessions.some(({ id, name }) => !id.trim() || !name.trim()) ||
-          new Set(sessions.map(({ id }) => id)).size !== sessions.length) {
+      if (!invitation.space.trim() || !invitation.from.trim() || !validOptions(invitation)) {
         return { step: 'check', message: 'Could not check invitations' };
       }
       return { step: 'decide', invitation, selected: [] };
@@ -116,11 +123,64 @@ function Reader({ access }: { access: Access }) {
   );
 }
 
-function SpaceView({ sessions, space, access }: { sessions: Session[]; space: SpaceEntry; access: Access }) {
+function linkedSessions(options: Management) {
+  if (!validOptions(options) || !Array.isArray(options.linked)) throw new Error('Invalid sessions');
+  const ids = new Set(options.linked);
+  if (ids.size !== options.linked.length) throw new Error('Duplicate links');
+  const available = new Map(choices(options).map(session => [session.value, session]));
+  return options.linked.map(id => {
+    const session = available.get(id);
+    if (!session) throw new Error('Invalid link');
+    return session;
+  });
+}
+
+async function saveLinks(editor: Management, replace: Access['replace']) {
+  const links = linkedSessions(editor);
+  const accepted = await replace?.(editor.ticket, links.map(link => link.value));
+  if (accepted !== true) throw new Error('Rejected');
+  return links;
+}
+
+function SpaceView({ sessions: initial, space, access }: { sessions: Session[]; space: SpaceEntry; access: Access }) {
+  const [sessions, setSessions] = useState(initial);
+  const [editor, edit] = useState<Management | null>();
   const [view, show] = useState<'list' | 'thread' | 'closed'>('list');
   const [saved, save] = useState<Saved>();
   const [busy, setBusy] = useState(false);
   const started = useRef(false);
+
+  function applyLinks(links: Session[]) {
+    setSessions(links);
+    const ids = new Set(links.map(link => link.value));
+    save(previous => previous && {
+      delivery: previous.delivery,
+      entries: new Map([...previous.entries].filter(([id]) => ids.has(id))),
+    });
+  }
+
+  async function manage() {
+    if (started.current || !access.manage) return;
+    started.current = true;
+    setBusy(true);
+    try {
+      if (editor) {
+        applyLinks(await saveLinks(editor, access.replace));
+        edit(undefined);
+      } else {
+        const options = await access.manage(space.id);
+        show('list');
+        applyLinks(linkedSessions(options));
+        edit(options);
+      }
+    } catch {
+      save(undefined);
+      setSessions([]);
+      edit(null);
+    }
+    started.current = false;
+    setBusy(false);
+  }
 
   async function visit(id: string, session: Session) {
     if (started.current || id !== space.id) return;
@@ -138,10 +198,35 @@ function SpaceView({ sessions, space, access }: { sessions: Session[]; space: Sp
     setBusy(false);
   }
 
-  if (view === 'closed') return <output>Space unavailable</output>;
+  const active = new Set(editor?.linked);
+  if (editor) return <>
+    <p>Choose which sessions to link to <bdi>{space.name}</bdi>.</p>
+    {choices(editor).map(({ label, value }) => (
+      <Checkbox
+        key={value}
+        disabled={busy}
+        checked={active.has(value)}
+        onCheckedChange={checked => edit({
+          ...editor,
+          linked: checked ? [...editor.linked, value] : editor.linked.filter(id => id !== value),
+        })}
+      >
+        <bdi>{label}</bdi>
+      </Checkbox>
+    ))}
+    <Button disabled={busy || !access.replace || active.size > 100} onClick={() => void manage()}>Save sessions</Button>
+    <Button disabled={busy} onClick={() => edit(undefined)}>Cancel</Button>
+  </>;
+  if (view === 'closed') return <>
+    <output>Space unavailable</output>
+    {access.manage && <Button disabled={busy} onClick={() => void manage()}>Manage sessions</Button>}
+  </>;
   return <>
     <div hidden={view !== 'list'} aria-busy={busy} inert={busy}>
-      <RecentSpaces spaces={[space]} onOpen={id => void visit(id, sessions[0])} />
+      {access.manage && <Button disabled={busy} onClick={() => void manage()}>Manage sessions</Button>}
+      {editor === null && <output>Sessions unavailable</output>}
+      {editor !== null && sessions.length === 0 && <output>No sessions linked</output>}
+      <RecentSpaces spaces={sessions.length ? [space] : []} onOpen={id => void visit(id, sessions[0])} />
       {sessions.map(session => (
         <div key={session.value} role="group" aria-label={session.label}>
           <bdi>{session.label}</bdi>

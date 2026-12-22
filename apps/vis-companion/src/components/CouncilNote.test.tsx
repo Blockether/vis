@@ -467,3 +467,137 @@ it.each([
   expect(access.decide).not.toHaveBeenCalled();
   expect(access.open).not.toHaveBeenCalled();
 });
+
+function managedLogin() {
+  return {
+    ...login(),
+    ask: vi.fn(async () => 'Answer'),
+    manage: vi.fn(async (_space: string) => ({
+      ticket: 'manage-ticket', sessions: invitation.sessions, linked: ['second'],
+    })),
+    replace: vi.fn(async (_ticket: string, _sessions: string[]) => true),
+  };
+}
+
+async function manage() {
+  click('Manage sessions');
+  await screen.findByText('Save sessions');
+}
+
+async function saveSessions() {
+  click('Save sessions');
+  await screen.findByRole('button', { name: 'Manage sessions' });
+}
+
+it('keeps unchanged drafts, checks note eligibility and forgets detached drafts even after relinking', async () => {
+  const access = managedLogin();
+  render(<CouncilNote access={access} />);
+  await join();
+  click('Open shared note');
+  await screen.findByText('Shared text');
+  click('Attach to Second session');
+  typeQuestion('Kept');
+  click('Back to sessions');
+  await manage();
+  expect(access.manage).toHaveBeenCalledWith('space-id');
+  expect(screen.getByRole('checkbox', { name: 'Second session', checked: true })).toBeTruthy();
+  fireEvent.click(screen.getByRole('checkbox', { name: 'First session', checked: false }));
+  await saveSessions();
+  expect(access.replace).toHaveBeenCalledWith('manage-ticket', ['second', 'first']);
+  click('Shared Space Report');
+  await screen.findByText('Open shared note');
+  expect(screen.queryByText('Shared text')).toBeNull();
+  click('Open shared note');
+  await screen.findByText('Resume Second session');
+  expect(screen.queryByText('Attach to First session')).toBeNull();
+  click('Resume Second session');
+  expect(screen.getByDisplayValue('Kept')).toBeTruthy();
+  click('Back to sessions');
+  access.manage.mockResolvedValueOnce({ ticket: 'drop', sessions: invitation.sessions, linked: ['first', 'second'] });
+  await manage();
+  fireEvent.click(screen.getByRole('checkbox', { name: 'First session' }));
+  choose();
+  await saveSessions();
+  expect(access.replace).toHaveBeenLastCalledWith('drop', []);
+  expect(screen.getByText('No sessions linked')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Shared Space Report' })).toBeNull();
+  access.manage.mockResolvedValueOnce({ ticket: 'restore', sessions: invitation.sessions, linked: [] });
+  await manage();
+  choose();
+  await saveSessions();
+  expect(access.replace).toHaveBeenLastCalledWith('restore', ['second']);
+  click('Open Report from session');
+  await screen.findByText('Open shared note');
+  click('Open shared note');
+  await screen.findByText('Attach to Second session');
+  expect(access.ask).not.toHaveBeenCalled();
+});
+
+it('allows a fresh check of linked sessions after a stale shortcut is denied', async () => {
+  const access = managedLogin();
+  render(<CouncilNote access={access} />);
+  await join();
+  click('Back to sessions');
+  access.visit.mockResolvedValueOnce(false);
+  click('Shared Space Report');
+  await screen.findByText('Space unavailable');
+  expect(screen.queryByText('Second session')).toBeNull();
+  access.manage.mockResolvedValueOnce({ ticket: 'new', sessions: invitation.sessions, linked: [] });
+  await manage();
+  click('Cancel');
+  expect(screen.getByText('No sessions linked')).toBeTruthy();
+  expect(access.open).not.toHaveBeenCalled();
+});
+
+it('cancels unsaved choices and refreshes the actual links', async () => {
+  const access = managedLogin();
+  access.manage.mockResolvedValueOnce({ ticket: 'current', sessions: invitation.sessions, linked: ['first'] });
+  render(<CouncilNote access={access} />);
+  await join();
+  click('Back to sessions');
+  await manage();
+  choose();
+  click('Cancel');
+  expect(screen.getByRole('group', { name: 'First session' })).toBeTruthy();
+  expect(screen.queryByRole('group', { name: 'Second session' })).toBeNull();
+  expect(access.replace).not.toHaveBeenCalled();
+});
+
+it.each([
+  { linked: ['unknown'] },
+  { linked: ['second', 'second'] },
+  { ticket: ' ' },
+  { sessions: [invitation.sessions[1], invitation.sessions[1]] },
+])('closes stale links on invalid management response %#', async invalid => {
+  const access = managedLogin();
+  access.manage.mockResolvedValueOnce({ ticket: 'ticket', sessions: invitation.sessions, linked: ['second'], ...invalid });
+  render(<CouncilNote access={access} />);
+  await join();
+  click('Back to sessions');
+  click('Manage sessions');
+  await screen.findByText('Sessions unavailable');
+  expect(screen.queryByRole('button', { name: 'Shared Space Report' })).toBeNull();
+  expect(screen.queryByRole('checkbox')).toBeNull();
+  expect(access.replace).not.toHaveBeenCalled();
+});
+
+it('blocks repeat updates and requires a fresh list after failed management or save', async () => {
+  const access = managedLogin();
+  access.manage.mockRejectedValueOnce(new Error('secret'));
+  access.replace.mockResolvedValueOnce(false);
+  render(<CouncilNote access={access} />);
+  await join();
+  click('Back to sessions');
+  click('Manage sessions');
+  click('Manage sessions');
+  await screen.findByText('Sessions unavailable');
+  expect(access.manage).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText('secret')).toBeNull();
+  await manage();
+  choose();
+  click('Save sessions');
+  click('Save sessions');
+  await screen.findByText('Sessions unavailable');
+  expect(access.replace).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('button', { name: 'Open Report from session' })).toBeNull();
+});

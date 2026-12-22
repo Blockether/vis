@@ -2,6 +2,8 @@
 mod history;
 #[path = "spaces/invitations.rs"]
 mod invitations;
+#[path = "spaces/links.rs"]
+mod links;
 #[path = "spaces/questions.rs"]
 mod questions;
 

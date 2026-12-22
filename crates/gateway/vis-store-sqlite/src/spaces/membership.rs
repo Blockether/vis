@@ -3,6 +3,7 @@
 //! After a backup restore, reconcile membership before accepting commands.
 pub mod history;
 mod invitations;
+mod links;
 pub mod questions;
 pub use invitations::Invitation;
 

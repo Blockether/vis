@@ -199,7 +199,7 @@ impl Binding {
         root: &str,
         id: &str,
     ) -> vis_store::Result<Option<String>> {
-        store.read(|db| self.personal_in(db, project, root, id))
+        store.read(|db| self.personal_in(db, project, root, id, false))
     }
 
     fn personal_in(
@@ -208,11 +208,15 @@ impl Binding {
         project: &str,
         root: &str,
         id: &str,
+        unlink: bool,
     ) -> crate::Result<Option<String>> {
         self.check(db)?;
         db.query_row(
-            &format!("SELECT st.title {} AND s.id=?4", Self::PERSONAL),
-            params![self.row, project, root, id],
+            &format!(
+                "SELECT st.title {} AND s.id=?4 AND (?5 OR s.archived_at IS NULL)",
+                Self::PERSONAL
+            ),
+            params![self.row, project, root, id, unlink],
             |row| row.get(0),
         )
         .map_err(Into::into)
@@ -225,15 +229,34 @@ impl Binding {
         project: &str,
         root: &str,
     ) -> vis_store::Result<Vec<(String, Option<String>)>> {
+        self.personal_link_choices(store, project, root, &[])
+    }
+
+    /// Keep older linked sessions visible without displacing recent choices.
+    pub fn personal_link_choices(
+        &self,
+        store: &SqliteStore,
+        project: &str,
+        root: &str,
+        linked: &[String],
+    ) -> vis_store::Result<Vec<(String, Option<String>)>> {
+        if linked.len() > 100 {
+            return Err(vis_store::Error::Invalid("too many linked sessions"));
+        }
         store.read(|db| {
             self.check(db)?;
             crate::rows(
                 db,
                 &format!(
-                    "SELECT s.id,st.title {} ORDER BY s.created_at DESC,s.id LIMIT 100",
+                    "WITH active AS NOT MATERIALIZED (
+                        SELECT s.id,st.title,s.created_at {} AND s.archived_at IS NULL
+                     ), recent AS (SELECT * FROM active ORDER BY created_at DESC,id LIMIT 100)
+                     SELECT id,title FROM (
+                        SELECT * FROM recent UNION SELECT * FROM active WHERE id IN (SELECT value FROM json_each(?4))
+                     ) ORDER BY created_at DESC,id",
                     Self::PERSONAL
                 ),
-                params![self.row, project, root],
+                params![self.row, project, root,serde_json::to_string(linked)?],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
         })
@@ -245,7 +268,7 @@ impl Binding {
                     WHERE session_soul_id=s.id ORDER BY version DESC LIMIT 1)
                  JOIN session_root r ON r.id=st.root_id AND r.root=p.root
                  WHERE s.owner_id=?1 AND p.id=?2 AND p.root=?3
-                   AND p.name='Personal' AND p.archived_at IS NULL AND s.archived_at IS NULL
+                   AND p.name='Personal' AND p.archived_at IS NULL
                    AND s.parent_state_id IS NULL AND st.parent_state_id IS NULL
                    AND s.forked_from_session_id IS NULL AND s.group_id IS NULL
                    AND s.imported_from IS NULL AND s.external_id IS NULL AND s.claimed_at IS NOT NULL";
@@ -310,14 +333,41 @@ pub fn with_pinned<T>(
     groups: &[SessionStorePins<'_>],
     operation: impl FnOnce() -> vis_store::Result<T>,
 ) -> vis_store::Result<T> {
+    with_pinned_unlink(groups, &[], operation)
+}
+
+/// For unlinking only. Archived Personal sessions must be listed explicitly
+/// and pinned in the final (reader) store. Never use this for data access.
+pub fn with_pinned_unlink<T>(
+    groups: &[SessionStorePins<'_>],
+    retired: &[&str],
+    operation: impl FnOnce() -> vis_store::Result<T>,
+) -> vis_store::Result<T> {
+    if retired.len() > 100
+        || retired.iter().any(|id| {
+            !groups.last().is_some_and(|group| {
+                group
+                    .sessions
+                    .iter()
+                    .any(|pin| pin.id == *id && pin.personal.is_some())
+            })
+        })
+    {
+        return Err(vis_store::Error::Invalid("invalid session unlink"));
+    }
     let stores: Vec<_> = groups.iter().map(|group| group.store).collect();
     SqliteStore::hold_sessions(
         &stores,
         |index, db| {
             for pin in &groups[index].sessions {
                 if let Some(personal) = pin.personal {
-                    pin.owner
-                        .personal_in(db, personal.project, personal.root, pin.id)?;
+                    pin.owner.personal_in(
+                        db,
+                        personal.project,
+                        personal.root,
+                        pin.id,
+                        index + 1 == groups.len() && retired.contains(&pin.id),
+                    )?;
                 } else {
                     pin.owner.require_active(db, pin.id)?;
                 }
@@ -460,6 +510,112 @@ mod tests {
                 .is_empty()
         );
         assert!(owner.personal_title(&store, "mine", "/bob", &id).is_err());
+    }
+
+    #[test]
+    fn older_links_stay_selectable_and_archived_links_can_only_be_unlinked() {
+        let store = SqliteStore::memory().unwrap();
+        let bob = provision(&store, "bob").unwrap();
+        let alice = provision(&store, "alice").unwrap();
+        let owner = || Binding {
+            row: bob.clone(),
+            subject: "bob".into(),
+        };
+        store
+            .write(|db| {
+                db.execute(
+                    "INSERT INTO project(id,owner_id,name,root,created_at)
+              VALUES ('mine',?1,'Personal','/bob',1)",
+                    [&bob],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let create = || {
+            owner()
+                .create_personal(&store, "mine", "/bob", || true)
+                .unwrap()
+        };
+        let old = create();
+        let retired = create();
+        for _ in 0..100 {
+            create();
+        }
+        store
+            .write(|db| {
+                db.execute("UPDATE session_soul SET created_at=1 WHERE id=?1", [&old])?;
+                db.execute(
+                    "UPDATE session_soul SET archived_at=42 WHERE id=?1",
+                    [&retired],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let recent = owner().personal_choices(&store, "mine", "/bob").unwrap();
+        assert_eq!(recent.len(), 100);
+        assert!(recent.iter().all(|(id, _)| id != &old));
+        let linked = [old.clone(), retired.clone(), recent[0].0.clone()];
+        let choices = owner()
+            .personal_link_choices(&store, "mine", "/bob", &linked)
+            .unwrap();
+        assert_eq!(&choices[..100], recent.as_slice());
+        assert_eq!(&choices[100..], &[(old, None)]);
+        assert!(
+            owner()
+                .personal_link_choices(&store, "mine", "/bob", &vec![retired.clone(); 101])
+                .is_err()
+        );
+        let other = Binding {
+            row: alice,
+            subject: "alice".into(),
+        };
+        assert!(
+            other
+                .personal_link_choices(&store, "mine", "/bob", &linked)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            owner()
+                .personal_title(&store, "mine", "/bob", &retired)
+                .is_err()
+        );
+        let group = |owner, root| SessionStorePins {
+            store: &store,
+            sessions: vec![SessionPin {
+                owner,
+                id: &retired,
+                personal: Some(PersonalPin {
+                    project: "mine",
+                    root,
+                }),
+            }],
+        };
+        let groups = [group(owner(), "/bob")];
+        let ids = [retired.as_str()];
+        assert!(with_pinned::<()>(&groups, || panic!("archived read")).is_err());
+        assert!(with_pinned_unlink::<()>(&groups, &[], || panic!("unlisted")).is_err());
+        assert!(
+            with_pinned_unlink::<()>(&[group(other, "/bob")], &ids, || panic!("wrong owner"))
+                .is_err()
+        );
+        assert!(
+            with_pinned_unlink::<()>(&[group(owner(), "/alice")], &ids, || panic!("wrong root"))
+                .is_err()
+        );
+        let author_store = SqliteStore::memory().unwrap();
+        let author = || SessionStorePins {
+            store: &author_store,
+            sessions: vec![],
+        };
+        assert!(
+            with_pinned_unlink::<()>(&[group(owner(), "/bob"), author()], &ids, || panic!(
+                "wrong group"
+            ))
+            .is_err()
+        );
+        with_pinned_unlink::<()>(&[author(), group(owner(), "/bob")], &ids, || Ok(())).unwrap();
+        assert!(with_pinned::<()>(&groups, || panic!("archived read after unlink")).is_err());
     }
 
     #[test]

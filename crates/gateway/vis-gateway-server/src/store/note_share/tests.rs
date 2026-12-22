@@ -123,6 +123,23 @@ impl Pair {
             reader: self.reader.assigned(),
         }
         .request(&mut self.spaces, &mut self.connection, client, action)?;
+        if matches!(result, Reply::Updated) {
+            self.pending = None;
+            let link = self.connection.as_ref().unwrap();
+            self.reader.session = link
+                .destinations()
+                .first()
+                .map(|(id, _)| id.clone())
+                .unwrap_or_default();
+            if let Some(delivery) = &mut self.delivery {
+                delivery.opened = None;
+                if !link.destinations().iter().any(|(id, g)| {
+                    id == &delivery.route.recipient && *g == delivery.route.generations[3]
+                }) {
+                    self.delivery = None;
+                }
+            }
+        }
         if matches!(result, Reply::Joined) {
             self.reader.session = self.connection.as_ref().unwrap().recipient()?.to_owned();
         }

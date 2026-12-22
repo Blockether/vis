@@ -122,6 +122,8 @@ window.login = async function({ id, epoch, doc, key, owner }) {
       },
       check: () => exchange({ check: true }),
       decide: (ticket, session) => exchange({ ticket, session }),
+      manage: manageSpace => exchange({ manageSpace }),
+      replace: (replace, sessions) => exchange({ replace, sessions }),
       visit: (visit, session) => exchange({ visit, session }),
       open: () => exchange({ open: true }),
       ask: (session, question, delivery, open) => exchange({ ask: { session, question, delivery, open } }),
@@ -431,6 +433,20 @@ async function run(engine) {
                 await press(notes.getByRole('button', { name: 'Check invitation' }));
                 if (!accept) await notes.getByText('Invitation declined', { exact: true }).waitFor();
               }
+              for (const unlink of [true, false]) {
+                await council.getByRole('button', { name: 'Manage sessions' }).click();
+                for (const name of ['Report review', 'Weekly plan']) {
+                  const box = council.getByRole('checkbox', { name });
+                  assert.equal(await box.isChecked(), unlink);
+                  await box.click();
+                }
+                assert.equal(await council.getByRole('checkbox', { name: 'Private plans' }).isChecked(), false);
+                await council.getByRole('button', { name: 'Save sessions' }).click();
+                if (unlink) {
+                  await council.getByText('No sessions linked').waitFor();
+                  assert.equal(await council.getByRole('button', { name: 'Open Report from session' }).count(), 0);
+                } else await council.getByRole('group', { name: 'Weekly plan' }).waitFor();
+              }
               await press(notes.getByRole('button', { name: 'Review for Alice' }));
               await notes.getByText('Result 42', { exact: true }).waitFor();
               await press(notes.getByRole('button', { name: 'Cancel' }));
@@ -505,7 +521,7 @@ async function run(engine) {
         }
         await loginOwner();
         assert.ok(!ownerSession.includes(session));
-        assert.equal(ownerCalls, 18);
+        assert.equal(ownerCalls, 22);
         assert.equal(calls, 27);
       }
       // Keep the first attempt fresh. Model an existing private label on retry.

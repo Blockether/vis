@@ -4,8 +4,8 @@ use super::*;
 use crate::client_proof::{credentials::Login, session::label};
 use vis_crypto::genesis::Participant;
 use vis_store_sqlite::{
-    ownership::session::{Binding, SessionPin, SessionStorePins, with_pinned},
-    spaces::membership::{Address, Change, Invitation, Role, history::Backlog},
+    ownership::session::{Binding, SessionPin, SessionStorePins, with_pinned_unlink},
+    spaces::membership::{Address, Change, Invitation, Membership, Role, history::Backlog},
 };
 
 pub(in crate::store) struct Participants<'a> {
@@ -23,7 +23,17 @@ struct Offer {
     expires_at: i64,
 }
 
+struct Edit {
+    login: Login,
+    ticket: String,
+    issued: Instant,
+    options: Vec<String>,
+    admin: Membership,
+    reader: Membership,
+}
+
 pub(in crate::store) struct Connection {
+    edit: Option<Edit>,
     space: SpaceId,
     author: (HumanId, String),
     reader: HumanId,
@@ -36,12 +46,20 @@ pub(in crate::store) struct Connection {
 pub(crate) enum Action<'a> {
     Invite,
     Status,
+    Manage(&'a str),
+    Replace(&'a str, &'a [String]),
     Visit(&'a str, &'a str),
     Check,
     Decide(&'a str, Option<&'a [String]>),
 }
 
 pub(crate) enum Reply {
+    Editing {
+        ticket: String,
+        choices: Vec<(String, String)>,
+        linked: Vec<String>,
+    },
+    Updated,
     Pending,
     Declined,
     Joined,
@@ -87,7 +105,17 @@ impl Participants<'_> {
             }
             Action::Decide(_, Some(ids)) => ids.to_vec(),
             Action::Visit(_, id) => vec![id.to_owned()],
-            Action::Status => state
+            Action::Replace(_, ids) if ids.len() > 100 => return Err(Error::Closed),
+            Action::Replace(_, ids) => {
+                let mut all: std::collections::BTreeSet<_> = ids.iter().cloned().collect();
+                if all.len() != ids.len() {
+                    return Err(Error::Closed);
+                }
+                let link = state.as_ref().ok_or(Error::Closed)?;
+                all.extend(link.selected.iter().map(|(id, _)| id.clone()));
+                all.into_iter().collect()
+            }
+            Action::Status | Action::Manage(_) => state
                 .as_ref()
                 .map(|link| link.selected.iter().map(|(id, _)| id.clone()).collect())
                 .unwrap_or_default(),
@@ -129,10 +157,18 @@ impl Participants<'_> {
                 let owner = pin(b)?;
                 let personal = b.personal.ok_or(Error::Closed)?;
                 let mut choices = Vec::new();
-                if matches!(action, Action::Check) {
-                    for (id, title) in
+                if matches!(action, Action::Check | Action::Manage(_)) {
+                    let rows = if matches!(action, Action::Manage(_)) {
+                        owner.personal_link_choices(
+                            b.store,
+                            personal.project,
+                            personal.root,
+                            &selected,
+                        )?
+                    } else {
                         owner.personal_choices(b.store, personal.project, personal.root)?
-                    {
+                    };
+                    for (id, title) in rows {
                         let name = title
                             .filter(|t| !t.trim().is_empty())
                             .unwrap_or_else(|| format!("Untitled ({id})"));
@@ -154,7 +190,16 @@ impl Participants<'_> {
                         sessions,
                     });
                 }
-                with_pinned(&pins, || {
+                let retired: Vec<_> = selected
+                    .iter()
+                    .filter(|id| match action {
+                        Action::Manage(_) => !choices.iter().any(|(s, _)| s == *id),
+                        Action::Replace(_, after) => !after.contains(id),
+                        _ => false,
+                    })
+                    .map(String::as_str)
+                    .collect();
+                with_pinned_unlink(&pins, &retired, || {
                     let current = || {
                         now().filter(|t| {
                             proof.current() && t.cast_unsigned() < a.expires_at.min(b.expires_at)
@@ -179,6 +224,7 @@ impl Participants<'_> {
                             .generation()
                             .cast_unsigned();
                         *state = Some(Connection {
+                            edit: None,
                             generations: [admin.generation().cast_unsigned(), generation, 0, 0],
                             space,
                             author: (a.owner, from.to_string()),
@@ -203,6 +249,92 @@ impl Participants<'_> {
                     if admin.generation().cast_unsigned() != link.generations[0]
                         || generation(spaces, &session(from)?)? != link.generations[1]
                     {
+                        return Err(Error::Closed);
+                    }
+                    if link.generations[2] != 0
+                        && matches!(action, Action::Manage(_) | Action::Replace(_, _))
+                    {
+                        let member = spaces.membership(space, &reader)?.ok_or(Error::Closed)?;
+                        if member.generation().cast_unsigned() != link.generations[2]
+                            || member.role() != Role::Member
+                            || admin.role() != Role::Owner
+                        {
+                            return Err(Error::Closed);
+                        }
+                        let mut before = Vec::new();
+                        for (id, g) in &link.selected {
+                            let address = session(id)?;
+                            if generation(spaces, &address)? != *g {
+                                return Err(Error::Closed);
+                            }
+                            before.push((address, *g));
+                        }
+                        match action {
+                            Action::Manage(id) if id == space.as_str() => {
+                                let linked: Vec<_> = link
+                                    .selected
+                                    .iter()
+                                    .filter(|(s, _)| !retired.contains(&s.as_str()))
+                                    .map(|(s, _)| s.clone())
+                                    .collect();
+                                let options: Vec<_> =
+                                    choices.iter().map(|(s, _)| s.clone()).collect();
+                                if !linked.iter().all(|id| options.contains(id))
+                                    || current().is_none()
+                                {
+                                    return Err(Error::Closed);
+                                }
+                                let ticket = nonce()?;
+                                link.edit = Some(Edit {
+                                    login: client.credential.login(),
+                                    ticket: ticket.clone(),
+                                    issued: Instant::now(),
+                                    options,
+                                    admin,
+                                    reader: member,
+                                });
+                                return Ok(Reply::Editing {
+                                    ticket,
+                                    choices,
+                                    linked,
+                                });
+                            }
+                            Action::Replace(ticket, ids) => {
+                                let edit = link
+                                    .edit
+                                    .as_ref()
+                                    .filter(|e| {
+                                        e.ticket == ticket
+                                            && e.login.matches(client.credential)
+                                            && e.admin == admin
+                                            && e.reader == member
+                                            && ids.iter().all(|s| e.options.contains(s))
+                                    })
+                                    .ok_or(Error::Closed)?;
+                                let after = ids
+                                    .iter()
+                                    .map(|s| session(s))
+                                    .collect::<std::result::Result<Vec<_>, _>>()?;
+                                let generations = spaces.replace_linked_sessions(
+                                    &admin,
+                                    &member,
+                                    &before,
+                                    &after,
+                                    || {
+                                        current().is_some()
+                                            && edit.issued.elapsed() < Duration::from_secs(60)
+                                    },
+                                )?;
+                                link.generations[3] =
+                                    generations.first().copied().unwrap_or_default();
+                                link.selected = ids.iter().cloned().zip(generations).collect();
+                                link.edit = None;
+                                return Ok(Reply::Updated);
+                            }
+                            _ => return Err(Error::Closed),
+                        }
+                    }
+                    if link.generations[2] != 0 && link.selected.is_empty() {
                         return Err(Error::Closed);
                     }
                     if !link.selected.is_empty() {

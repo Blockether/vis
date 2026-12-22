@@ -117,7 +117,7 @@ impl Spaces {
         invitation: Invitation,
         clock: impl FnOnce() -> Option<i64>,
     ) -> Result<(u64, Vec<u64>)> {
-        if !(1..=100).contains(&sessions.len()) {
+        if !(1..=links::MAX_LINKS).contains(&sessions.len()) {
             return Err(denied());
         }
         self.accept(space, recipient, Some(sessions), invitation, clock)?
@@ -165,16 +165,7 @@ impl Spaces {
             let member = |who| lookup(&tx, &self.gateway, space, who)?.ok_or_else(denied);
             let mut generations = Vec::with_capacity(sessions.len());
             for session in sessions {
-                // A verified session starts with its tag and host ID.
-                if !session.is_session()
-                    || !tx.query_row(
-                        "SELECT lower(hex(substr(?1,2,32)))=?2",
-                        params![session.0, self.gateway],
-                        |row| row.get::<_, bool>(0),
-                    )?
-                {
-                    return Err(denied());
-                }
+                session.require_local(&tx, &self.gateway)?;
                 Self::apply(
                     &tx,
                     &self.gateway,

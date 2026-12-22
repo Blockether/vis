@@ -193,19 +193,19 @@ pub(super) fn exercise(
                     )
                     .unwrap();
             };
-            visit(request, &mut pair, &browser, &owner, &alice, 20, true);
+            visit(request, &mut pair, &browser, &owner, &alice, 24, true);
             visit(
                 post.recv_timeout(WAIT).unwrap(),
                 &mut pair,
                 &browser,
                 &owner,
                 &alice,
-                21,
+                25,
                 true,
             );
             let request = post.recv_timeout(WAIT).unwrap();
             assert_eq!(request.proof, br#"{"open":true}"#);
-            let next = tickets[22].clone();
+            let next = tickets[26].clone();
 
             let clock = rt.clone();
             let calls = std::sync::Arc::<std::sync::atomic::AtomicUsize>::default();
@@ -274,7 +274,7 @@ pub(super) fn exercise(
             let mut first = None;
             for index in 0..2 {
                 let alternate = unlinked.clone();
-                let reply_key = tickets[23 + index].clone();
+                let reply_key = tickets[27 + index].clone();
                 let clock = clock.clone();
                 let calls = calls.clone();
                 let ask = post.recv_timeout(WAIT).unwrap();
@@ -518,7 +518,7 @@ pub(super) fn exercise(
                 &browser,
                 &owner,
                 &alice,
-                25,
+                29,
                 false,
             );
         }
@@ -531,7 +531,7 @@ pub(super) fn exercise(
                     ("discover", 5),
                 ],
                 7 => &[("withdraw", 0)],
-                _ => &[("discover", 28)],
+                _ => &[("discover", 32)],
             };
             for &(command, index) in actions {
                 let request = post.recv_timeout(WAIT).unwrap();
@@ -643,10 +643,10 @@ pub(super) fn exercise(
         let next = match step {
             0 => Some(tickets[1].clone()),
             1..=2 => Some(tickets[step + 5].clone()),
-            3..=5 => Some(tickets[step + 13].clone()),
-            6 => Some(tickets[26].clone()),
-            7 => Some(tickets[27].clone()),
-            8 => Some(tickets[29].clone()),
+            3..=5 => Some(tickets[step + 17].clone()),
+            6 => Some(tickets[30].clone()),
+            7 => Some(tickets[31].clone()),
+            8 => Some(tickets[33].clone()),
             _ => None,
         };
         let personal = own.clone();
@@ -894,7 +894,7 @@ fn invitations(
                 .is_err()
         );
         if accept {
-            reply(json!(pair.joined_space()), 19);
+            reply(json!(pair.joined_space()), 15);
         } else {
             reply(json!(true), 12);
         }
@@ -904,8 +904,69 @@ fn invitations(
             (status, accept),
             (Decision::Joined, true) | (Decision::Declined, false)
         ));
-        reply(json!(if accept { "joined" } else { "declined" }), start + 4);
+        reply(
+            json!(if accept { "joined" } else { "declined" }),
+            if accept { 19 } else { start + 4 },
+        );
         if accept {
+            let space = pair.joined_space().to_owned();
+            assert!(pair.invitation(&author, Invite::Manage(&space)).is_err());
+            assert!(pair.invitation(&reader, Invite::Manage("unknown")).is_err());
+            for (index, after) in [(16, Vec::new()), (18, ids.clone())] {
+                let reply = receive(json!({"manageSpace":space}));
+                let Decision::Editing { ticket: stale, .. } =
+                    pair.invitation(&reader, Invite::Manage(&space)).unwrap()
+                else {
+                    panic!("missing edit")
+                };
+                let Decision::Editing {
+                    ticket,
+                    mut choices,
+                    linked,
+                } = pair.invitation(&reader, Invite::Manage(&space)).unwrap()
+                else {
+                    panic!("missing edit")
+                };
+                choices.sort_by(|a, b| a.1.cmp(&b.1));
+                let options: Vec<_> = choices
+                    .iter()
+                    .map(|(id, name)| json!({"id":id,"name":name}))
+                    .collect();
+                assert_eq!(options, sessions);
+                assert!(
+                    pair.invitation(&reader, Invite::Replace(&stale, &after))
+                        .is_err()
+                );
+                assert!(
+                    pair.invitation(&author, Invite::Replace(&ticket, &after))
+                        .is_err()
+                );
+                assert!(
+                    pair.invitation(&reader, Invite::Replace(&ticket, &["unknown".into()]))
+                        .is_err()
+                );
+                reply(
+                    json!({"ticket":ticket,"sessions":options,"linked":linked}),
+                    index,
+                );
+                let reply = receive(json!({"replace":ticket,"sessions":after}));
+                assert!(matches!(
+                    pair.invitation(&reader, Invite::Replace(&ticket, &after)),
+                    Ok(Decision::Updated)
+                ));
+                assert!(
+                    pair.invitation(&reader, Invite::Replace(&ticket, &after))
+                        .is_err()
+                );
+                if after.is_empty() {
+                    assert!(
+                        pair.invitation(&reader, Invite::Visit(&space, chosen))
+                            .is_err()
+                    );
+                    assert!(pair.invitation(&author, Invite::Status).is_err());
+                }
+                reply(json!(true), if index == 16 { 17 } else { 23 });
+            }
             pair.assert_selected(chosen, second, other);
             return other.to_owned();
         }
