@@ -1,6 +1,8 @@
 import { type ReactNode } from 'react';
 import { type FileVerb } from '../lib/artifact-save';
 import { ArrowOutIcon, CircleXIcon, DownloadIcon, ShareIcon } from './icons';
+import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
+import { COMPACT_MENU } from '@/components/ui/menu-sizes';
 import { Button } from '@/components/ui/button';
 
 /** The verb a running or failed press belongs to. */
@@ -12,11 +14,11 @@ function verbIcon(verb: FileVerb): ReactNode {
   return <DownloadIcon />;
 }
 
-export function FileActionCells({ verbs, press, isBusy, layout, run }: {
+export function FileActionCells({ verbs, press, isBusy, inMenu, run }: {
   verbs: readonly FileVerb[];
   press: Press;
   isBusy: boolean;
-  layout: 'band' | 'icon';
+  inMenu: boolean;
   run: (verb: FileVerb) => void;
 }) {
   const cells = verbs.map((verb) => {
@@ -29,15 +31,21 @@ export function FileActionCells({ verbs, press, isBusy, layout, run }: {
           ? 'Saving…'
           : `${verb.replace(/…$/u, '')}…`
         : verb;
+    if (inMenu) {
+      return (
+        <DropdownMenuItem key={verb} size="sm" role="menuitem" className={COMPACT_MENU.item}
+          disabled={isBusy} aria-busy={isPressed && isBusy} onSelect={() => run(verb)}>
+          {verbIcon(verb)}
+          {verb}
+        </DropdownMenuItem>
+      );
+    }
     return (
-      <Button
-        key={verb}
-        variant={layout === 'icon' ? 'ghost' : 'band'}
-        size={layout === 'icon' ? 'icon' : 'default'}
+      <Button key={verb} variant="band" size="default"
         disabled={isBusy}
         aria-busy={isPressed && isBusy}
         title={text}
-        className={isFailed ? (layout === 'icon' ? 'text-err-ink' : 'bg-warn-surface') : undefined}
+        className={isFailed ? 'bg-warn-surface' : undefined}
         onClick={() => run(verb)}
       >
         <span className="flex items-center gap-(--layout-gap)">

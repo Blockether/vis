@@ -140,7 +140,17 @@ describe('ImageViewer', () => {
     expect(bar.lastElementChild).toBe(control('Close chart.png'));
     expect(footer.firstElementChild).toContainElement(control('Undo'));
     expect(footer.firstElementChild).toContainElement(control('Redo'));
-    expect(footer.lastElementChild).toContainElement(control('Copy image'));
+    const share = control('Share');
+    expect(footer.lastElementChild).toContainElement(share);
+    expect(document.querySelector('[aria-label="Copy image"]')).toBeNull();
+    act(() => share.click());
+    expect(share).toHaveAttribute('aria-expanded', 'true');
+    const menu = control('Copy image').closest('[role="menu"]');
+    expect(menu).toBeVisible();
+    expect(menu).toHaveTextContent('Download');
+    act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+    expect(share).toHaveAttribute('aria-expanded', 'false');
+    expect(menu).not.toBeInTheDocument();
     const sliders = footer.querySelectorAll('input[type="range"]');
     expect(sliders).toHaveLength(1);
     expect(control('Reset zoom').parentElement).toHaveClass('w-9', 'text-left');
@@ -305,7 +315,7 @@ describe('ImageViewer', () => {
     expect(control('Move')).toHaveClass('aria-pressed:text-accent-ink');
     expect(control('Move').getAttribute('aria-pressed')).toBe('true');
     expect(control('Save changes')).toBeVisible();
-    expect(control('Copy image')).toBeVisible();
+    expect(control('Share')).toBeVisible();
     expect(control('White pen')).not.toBeVisible();
     act(() => control('Pen colour').click());
     const colours = document.querySelector('[aria-label="Image colours"]');
@@ -372,7 +382,9 @@ describe('ImageViewer', () => {
     });
 
     try {
+      act(() => control('Share').click());
       await act(async () => control('Copy image').click());
+      expect(control('Share')).toHaveAttribute('aria-expanded', 'false');
       expect(write).toHaveBeenCalledOnce();
       const announcement = document.querySelector<HTMLElement>('[aria-live="polite"]');
       expect(announcement?.textContent).toBe('Image copied. Paste it into your next message.');

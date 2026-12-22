@@ -66,7 +66,7 @@ function failure(verb: FileVerb, kind: FileKind, name: string, cause: unknown): 
  * floats over the body, which must be the `relative` box that `notice` is
  * rendered in.
  */
-export function useFileActions(source: ArtifactShareSource | null, layout: 'band' | 'icon' = 'band'): {
+export function useFileActions(source: ArtifactShareSource | null, closeMenu?: () => void): {
   cells: ReactNode;
   notice: ReactNode;
 } {
@@ -82,6 +82,7 @@ export function useFileActions(source: ArtifactShareSource | null, layout: 'band
       : 'file';
   const verbs = fileVerbs(fileHost(), kind, canShareArtifactFiles(source.name, source.mediaType));
   const run = (verb: FileVerb) => {
+    closeMenu?.();
     setBusy(true);
     setPress({ verb, isFailed: false });
     setStatus('');
@@ -100,7 +101,7 @@ export function useFileActions(source: ArtifactShareSource | null, layout: 'band
       .finally(() => setBusy(false));
   };
   return {
-    cells: createElement(FileActionCells, { verbs, press, isBusy, layout, run }),
+    cells: createElement(FileActionCells, { verbs, press, isBusy, inMenu: !!closeMenu, run }),
     notice: createElement(FileActionNotice, { status, error }),
   };
 }

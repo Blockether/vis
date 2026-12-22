@@ -33,6 +33,7 @@ import {
   ChevronIcon,
   CloseIcon,
   CopyIcon,
+  ShareIcon,
   SaveIcon,
   DotsIcon,
   MoveMenuIcon,
@@ -297,7 +298,7 @@ export function ImageViewer({
     mediaType: 'image/png',
     noun: 'Image',
     load: async () => editedImage(),
-  }, 'icon');
+  }, () => editor.setPanel(null));
 
   /** Announce completed work without leaving a visible line below the toolbar. */
   async function run(
@@ -742,13 +743,33 @@ function ImageActions({
         <div className="absolute inset-x-24 mx-auto flex max-w-[25rem] items-center justify-center gap-(--layout-xxl) @max-lg:inset-x-0 @max-lg:bottom-full @max-lg:h-(--layout-button) @max-lg:gap-(--layout-lg)">
           {sliders}
         </div>
-        <div data-slot="viewer-file-actions" className="flex shrink-0 items-center icon-row ml-auto [&_.text-dialog-hint]:text-white">
-          <Button size="icon" variant="outline" aria-label="Copy image" title="Copy image"
-            onClick={() => run('copy', 'Could not copy image', (blob) => copyImage(blob, shown.name))}
-            disabled={busy !== null}>
-            <CopyIcon />
+        <div data-slot="viewer-file-actions" className="relative ml-auto flex shrink-0 items-center">
+          <Button size="icon" variant="outline" aria-label="Share" title="Share" aria-haspopup="menu"
+            className="aria-expanded:text-accent-ink" aria-expanded={editor.panel === 'share'}
+            onClick={() => editor.togglePanel('share')}>
+            <ShareIcon className="size-4" />
           </Button>
-          {file.cells}
+          {editor.panel === 'share' && (
+            <DropdownMenuContent size="sm" label="Share image" style={{ width: COMPACT_MENU.width }}
+              className="absolute right-0 bottom-full z-30 mb-(--layout-md) max-w-[80cqw] @max-lg:mb-[calc(var(--layout-button)+var(--layout-md))]"
+              onKeyDown={event => {
+                if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+                event.preventDefault();
+                const rows = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled')];
+                const index = rows.indexOf(document.activeElement as HTMLButtonElement);
+                rows[(index + (event.key === 'ArrowUp' ? -1 : 1) + rows.length) % rows.length]?.focus();
+              }}>
+              <DropdownMenuItem size="sm" role="menuitem" autoFocus aria-label="Copy image" className={COMPACT_MENU.item}
+                disabled={busy !== null} onSelect={() => {
+                  setPanel(null);
+                  void run('copy', 'Could not copy image', (blob) => copyImage(blob, shown.name));
+                }}>
+                <CopyIcon />
+                Copy image
+              </DropdownMenuItem>
+              {file.cells}
+            </DropdownMenuContent>
+          )}
         </div>
       </div>
     </>
@@ -848,6 +869,9 @@ function useViewerKeyboard({ editor, editable, onClose, stepTo, step }: {
     if (event.target instanceof Element && isKeyboardInputElement(event.target)) return;
     if (event.key === 'Escape' && panel) {
       event.preventDefault();
+      if (panel === 'share' && event.target instanceof Element) {
+        event.target.closest('[data-slot="viewer-file-actions"]')?.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')?.focus();
+      }
       setPanel(null);
       return;
     }
@@ -1012,7 +1036,7 @@ function useImageEditor() {
   const [textColor, setTextColor] = useState<string | null>(null);
   const activeColor = selection?.color ?? (tool === 'text' ? textColor ?? penColor : penColor);
   const [strokeCount, setStrokeCount] = useState(0);
-  const [panel, setPanel] = useState<'colour' | 'shapes' | 'selection' | 'sample' | 'redraw' | null>(null);
+  const [panel, setPanel] = useState<'share' | 'colour' | 'shapes' | 'selection' | 'sample' | 'redraw' | null>(null);
   const selectionOpen = panel === 'selection';
   const redrawing = panel === 'redraw';
   function deleteSelection() {
