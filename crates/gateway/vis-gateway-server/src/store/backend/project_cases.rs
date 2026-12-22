@@ -226,3 +226,78 @@ fn replacing_one_assignment_preserves_the_other_clients_rights() {
         }
     });
 }
+
+#[test]
+fn withdrawing_one_read_only_share_preserves_the_other_project() {
+    const OTHER: &str = "12345678-1234-1234-1234-123456789abd";
+    with_people(|clients, people| {
+        let gateway = super::council::identity(clients.client(0).target.gateway);
+        for actor in 0..2 {
+            let manager = clients.client(actor);
+            let peer = 1 - actor;
+            let reader = clients.client(peer);
+            for withdrawn in [PROJECT, OTHER] {
+                let mut projects = Projects::new(&gateway);
+                let pins = [PROJECT, OTHER].map(|project| {
+                    let offer = projects
+                        .replace(people[actor], project, &proposal(31))
+                        .unwrap();
+                    manager
+                        .authority
+                        .interactive(
+                            manager.credential,
+                            manager.target,
+                            manager.parties,
+                            |proof| {
+                                let (pin, revision) = projects
+                                    .accept_for(proof, project, &offer, people[peer])
+                                    .unwrap();
+                                projects
+                                    .manage(
+                                        proof,
+                                        people[peer],
+                                        project,
+                                        &pin,
+                                        revision,
+                                        &[(Right::Read, u64::MAX)],
+                                    )
+                                    .unwrap()
+                            },
+                        )
+                        .unwrap()
+                });
+                // A share is a pair of project and recipient. Compare every pin
+                // against both projects before and after the host drops a mandate.
+                for removed in [false, true] {
+                    if removed {
+                        projects.replace(people[actor], withdrawn, &[]).unwrap();
+                    }
+                    let case = format!("actor={actor} removed={removed} withdrawn={withdrawn}");
+                    let check = |proof: &crate::client_proof::authority::Interactive<'_>| {
+                        for (index, project) in [PROJECT, OTHER].into_iter().enumerate() {
+                            let active = !removed || project != withdrawn;
+                            let row = projects.resolve(proof, project);
+                            assert_eq!(row.is_ok(), active, "{case} project={project}");
+                            let Ok(row) = row else { continue };
+                            for (source, pin) in pins.iter().enumerate() {
+                                for (bit, right) in RIGHTS.into_iter().enumerate() {
+                                    let allowed = source == index && right == Right::Read;
+                                    assert_eq!(
+                                        row.deadline(pin, right).is_ok(),
+                                        allowed,
+                                        "{case} project={project} source={source} bit={bit}"
+                                    );
+                                }
+                                assert!(row.publication(pin).is_err(), "{case} project={project}");
+                            }
+                        }
+                    };
+                    reader
+                        .authority
+                        .interactive(reader.credential, reader.target, reader.parties, check)
+                        .unwrap();
+                }
+            }
+        }
+    });
+}
