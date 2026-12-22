@@ -4,12 +4,9 @@ use crate::client_proof::{
     session::{self, Members},
     tests::{enrollment::credentials::council, pair, verified_genesis},
 };
+use invitation::{Action as InviteAction, Connection, Participants, Reply};
 use std::path::Path;
-use vis_crypto::{
-    IdentityId,
-    genesis::{Kind, Participant},
-    jws::Invalid,
-};
+use vis_crypto::{IdentityId, genesis::Kind, jws::Invalid};
 use vis_store_sqlite::{
     ownership::session::PersonalPin,
     spaces::membership::{Address, Change, Role},
@@ -67,7 +64,7 @@ pub(crate) struct Pair {
     reader: Member,
     spaces: Spaces,
     messages: SqliteStore,
-    space: SpaceId,
+    connection: Option<Connection>,
     publication: Pin,
     pending: Option<Pending>,
     delivery: Option<Delivery>,
@@ -102,41 +99,31 @@ impl Pair {
         let author = open(person, owner, project, session);
         let reader = open(reader.person, reader.owner, reader.project, reader.session);
         let dir = home.join("shared/council");
-        let mut spaces = Spaces::open(&dir, &identity(gateway)).unwrap();
-        let space = spaces.create_owned(person).unwrap();
-        let admin = |spaces: &Spaces| {
-            spaces
-                .membership(&space, &Address::person(person))
-                .unwrap()
-                .unwrap()
-        };
-        spaces
-            .change(
-                &admin(&spaces),
-                Change::Join(&Address::person(reader.person), Role::Member),
-            )
-            .unwrap();
-        for member in [&author, &reader] {
-            let address = Address::verified(
-                Participant::Session(host.session(&member.session).unwrap()),
-                &host,
-            )
-            .unwrap();
-            spaces
-                .change(&admin(&spaces), Change::Join(&address, Role::Member))
-                .unwrap();
-        }
+        let spaces = Spaces::open(&dir, &identity(gateway)).unwrap();
         Self {
             host,
             author,
             reader,
-            space,
+            connection: None,
             spaces,
             messages: SqliteStore::memory().unwrap(),
             publication,
             pending: None,
             delivery: None,
         }
+    }
+
+    pub(crate) fn invitation(
+        &mut self,
+        client: &Client<'_, impl Approved>,
+        action: InviteAction<'_>,
+    ) -> Result<Reply> {
+        Participants {
+            host: &self.host,
+            author: (&self.author.session, self.author.assigned()),
+            reader: (&self.reader.session, self.reader.assigned()),
+        }
+        .request(&mut self.spaces, &mut self.connection, client, action)
     }
 
     pub(crate) fn review(
@@ -151,31 +138,15 @@ impl Pair {
         if project != self.author.project {
             return Err(Error::Closed);
         }
-        let generation = |address| {
-            self.spaces
-                .membership(&self.space, &address)
-                .unwrap()
-                .unwrap()
-                .generation()
-                .cast_unsigned()
-        };
-        let session = |member: &Member| {
-            generation(
-                Address::verified(
-                    Participant::Session(self.host.session(&member.session).unwrap()),
-                    &self.host,
-                )
-                .unwrap(),
-            )
-        };
-        let generations = [
-            generation(Address::person(self.author.person)),
-            session(&self.author),
-            generation(Address::person(self.reader.person)),
-            session(&self.reader),
-        ];
+        if !matches!(
+            self.invitation(&client, InviteAction::Status)?,
+            Reply::Joined
+        ) {
+            return Err(Error::Closed);
+        }
+        let (space, generations) = self.connection.as_ref().ok_or(Error::Closed)?.joined()?;
         let route = Conversation {
-            space: self.space.clone(),
+            space: space.clone(),
             author: self.author.session.clone(),
             recipient: self.reader.session.clone(),
             reader: self.reader.person,
@@ -218,7 +189,10 @@ impl Pair {
     pub(crate) fn remove_reader(&mut self) {
         let admin = self
             .spaces
-            .membership(&self.space, &Address::person(self.author.person))
+            .membership(
+                self.connection.as_ref().unwrap().joined().unwrap().0,
+                &Address::person(self.author.person),
+            )
             .unwrap()
             .unwrap();
         self.spaces
@@ -226,6 +200,20 @@ impl Pair {
             .unwrap();
     }
 
+    pub(crate) fn rejoin_reader(&mut self) {
+        let space = self.connection.as_ref().unwrap().joined().unwrap().0;
+        let admin = self
+            .spaces
+            .membership(space, &Address::person(self.author.person))
+            .unwrap()
+            .unwrap();
+        self.spaces
+            .change(
+                &admin,
+                Change::Join(&Address::person(self.reader.person), Role::Member),
+            )
+            .unwrap();
+    }
     pub(crate) fn read(
         &mut self,
         requests: &mut Requests<'_>,

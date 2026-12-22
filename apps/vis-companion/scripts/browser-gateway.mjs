@@ -77,7 +77,7 @@ window.login = async function({ id, epoch, doc, key, owner }) {
   const root = createRoot(document.querySelector('main'));
   function access(data) {
     let token = data.next;
-    const request = async (project, action) => {
+    const exchange = async body => {
       const current = token;
       if (!current) throw new Error('Closed');
       token = null;
@@ -85,19 +85,32 @@ window.login = async function({ id, epoch, doc, key, owner }) {
         method: 'POST', mode: 'same-origin', credentials: 'omit', redirect: 'error',
         signal: lease.signal, cache: 'no-store',
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + current },
-        body: JSON.stringify({ project, action }),
+        body: JSON.stringify(body),
       });
       if (!response.ok) throw new Error('Project request failed');
-      const { value, next } = await response.json();
+      const reply = await response.json();
+      if (body.open) {
+        if (Object.keys(reply).join() !== 'text' || typeof reply.text !== 'string') throw new Error('Invalid attachment');
+        return reply.text;
+      }
+      const { value, next } = reply;
       token = next;
       if (!value) throw new Error('Unavailable');
       return value;
     };
+    if (owner) return {
+      check: () => exchange({ check: true }),
+      decide: (ticket, accept) => exchange({ ticket, accept }),
+      open: () => exchange({ open: true }),
+    };
+    const request = (project, action) => exchange({ project, action });
     return {
       personal: data.id,
       shared: data.shared,
       council: {
         recipient: data.recipient,
+        invite: () => exchange({ invite: true }),
+        status: () => exchange({ status: true }),
         review: path => request(data.id, { review: path }),
         cancel: async ticket => {
           if ((await request(data.id, { cancel: ticket })).cancelled !== true) throw new Error('Rejected');
@@ -133,22 +146,7 @@ window.login = async function({ id, epoch, doc, key, owner }) {
       createElement(HeaderTitle, { name: data.name }),
       createElement(HeaderTally, { count: data.count, unit: 'session' }),
       data.next && !data.count && createElement(NewSessionButton, { machine: data.name, onPress: create })),
-      data.next && data.count === 1 && (owner
-        ? createElement(CouncilNote, { attachment: { open: async () => {
-          const result = await fetch('/exchange', {
-            method: 'POST', mode: 'same-origin', credentials: 'omit', redirect: 'error',
-            signal: lease.signal, cache: 'no-store',
-            headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + data.next },
-            body: JSON.stringify({ open: true }),
-          });
-          if (!result.ok) throw new Error('Unavailable');
-          const value = await result.json();
-          if (Object.keys(value).join() !== 'text') throw new Error('Unexpected attachment fields');
-          const { text } = value;
-          if (typeof text !== 'string') throw new Error('Invalid attachment');
-          return text;
-        } } })
-        : createElement(PersonalNotes, { access: access(data) }))));
+      data.next && data.count === 1 && createElement(owner ? CouncilNote : PersonalNotes, { access: access(data) })));
   }
   show(project);
   return project.id;
@@ -353,6 +351,21 @@ async function run(engine) {
               await press(report);
               await notes.getByText('42', { exact: true }).waitFor();
               await save('Result 42');
+              const council = alice.getByRole('region', { name: 'Council' });
+              const openNote = council.getByRole('button', { name: 'Open shared note' });
+              for (const accept of [false, true]) {
+                assert.equal(await openNote.count(), 0);
+                assert.equal(await notes.getByRole('button', { name: 'Review for Alice' }).count(), 0);
+                await press(notes.getByRole('button', { name: 'Invite Alice to Council' }));
+                await notes.getByText('Invitation sent', { exact: true }).waitFor();
+                await council.getByRole('button', { name: 'Check invitations' }).click();
+                await council.getByText('Bob', { exact: true }).waitFor();
+                await council.getByRole('button', { name: accept ? 'Join Council' : 'Decline' }).click();
+                if (accept) await openNote.waitFor();
+                else await council.getByText('Invitation declined', { exact: true }).waitFor();
+                await press(notes.getByRole('button', { name: 'Check invitation' }));
+                if (!accept) await notes.getByText('Invitation declined', { exact: true }).waitFor();
+              }
               await press(notes.getByRole('button', { name: 'Review for Alice' }));
               await notes.getByText('Result 42', { exact: true }).waitFor();
               await press(notes.getByRole('button', { name: 'Cancel' }));
@@ -368,7 +381,6 @@ async function run(engine) {
               await save('Still private');
               assert.notEqual(personal, ownerProject);
               assert.equal(await alice.getByText('Result 42', { exact: true }).count(), 0);
-              const council = alice.getByRole('region', { name: 'Council' });
               await council.getByRole('button', { name: 'Open shared note' }).click();
               await council.getByText('Result 42', { exact: true }).waitFor();
               assert.equal(await alice.getByText(/Still private|Private draft|report.txt/).count(), 0);
@@ -383,8 +395,8 @@ async function run(engine) {
         }
         await loginOwner();
         assert.notEqual(session, ownerSession);
-        assert.equal(ownerCalls, 5);
-        assert.equal(calls, 19);
+        assert.equal(ownerCalls, 9);
+        assert.equal(calls, 23);
       }
       // Keep the first attempt fresh. Model an existing private label on retry.
       if (name === 'disconnect') await page.evaluate(label => window.remember(label), privateLabel);

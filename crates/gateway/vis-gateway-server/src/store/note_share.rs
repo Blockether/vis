@@ -18,6 +18,8 @@ use vis_gateway_core::{council::artifact::Snapshot, membership::Actor};
 use vis_store::{Error, NewCouncilEntry, Result};
 use vis_store_sqlite::{SqliteStore, spaces::Spaces};
 
+#[path = "note_share/invitation.rs"]
+pub(crate) mod invitation;
 #[cfg(test)]
 #[path = "note_share/tests.rs"]
 pub(crate) mod tests;

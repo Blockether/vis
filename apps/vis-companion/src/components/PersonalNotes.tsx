@@ -5,10 +5,19 @@ import { Textarea } from './ui/textarea';
 type SharedFile = { project: string; name: string; path: string };
 
 type Review = { ticket: string; text: string };
+type Invitation = 'pending' | 'joined' | 'declined';
+
+function councilAction(recipient: string, invitation?: Invitation, review?: Review) {
+  if (invitation === 'pending') return 'Check invitation';
+  if (invitation !== 'joined') return `Invite ${recipient} to Council`;
+  return review ? `Send to ${recipient}` : `Review for ${recipient}`;
+}
 
 export interface NoteAccess {
   council?: {
     recipient: string;
+    invite: () => Promise<void>;
+    status: () => Promise<Invitation>;
     review: (path: string) => Promise<Review>;
     cancel: (ticket: string) => Promise<void>;
     send: (ticket: string) => Promise<void>;
@@ -38,6 +47,7 @@ function Editor({ access }: { access: NoteAccess }) {
   const flight = useRef(false);
 
   const [review, show] = useState<Review>();
+  const [invitation, setInvitation] = useState<Invitation>();
   const { council } = access;
 
   async function publish(cancel = false) {
@@ -48,7 +58,16 @@ function Editor({ access }: { access: NoteAccess }) {
     show(undefined);
     const cancelling = cancel && review;
     try {
-      if (cancelling) {
+      if (invitation === 'pending') {
+        const status = await council.status();
+        if (status === 'declined') display('Invitation declined');
+        if (status === 'pending') display('Invitation pending');
+        setInvitation(status);
+      } else if (invitation !== 'joined') {
+        await council.invite();
+        setInvitation('pending');
+        display('Invitation sent');
+      } else if (cancelling) {
         await council.cancel(cancelling.ticket);
       } else if (review) {
         await council.send(review.ticket);
@@ -110,7 +129,7 @@ function Editor({ access }: { access: NoteAccess }) {
             </>
           )}
           <Button disabled={busy} onClick={() => void publish()}>
-            {review ? 'Send to' : 'Review for'} {council.recipient}
+            {councilAction(council.recipient, invitation, review)}
           </Button>
         </>
       )}

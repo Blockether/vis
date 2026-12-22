@@ -10,7 +10,10 @@ use crate::{
         project_admin::{
             ProjectAdmin,
             Right::*,
-            note_share::tests::{PUBLICATION, Pair},
+            note_share::{
+                invitation::{Action as Invite, Reply as Decision},
+                tests::{PUBLICATION, Pair},
+            },
             picker::{Picker, Query, Reply},
         },
     },
@@ -162,12 +165,19 @@ pub(super) fn exercise(
         }))
         .unwrap();
     for step in 0..10 {
+        if step == 3 {
+            invitations(&mut pair, &browser, &owner, &alice, post, tickets);
+        }
         let request = post.recv_timeout(WAIT).unwrap();
         let input: Request = serde_json::from_slice(&request.proof).unwrap();
         if step == 7 {
             rt.block_on(admin.withdraw(person, ANALYTICS)).unwrap();
         }
-        let next = tickets.get(step + 1).cloned();
+        let next = match step {
+            0..=2 => Some(tickets[step + 1].clone()),
+            9 => None,
+            _ => Some(tickets[step + 9].clone()),
+        };
         let personal = own.clone();
         let result = rt
             .block_on(store.call(move |mut requests| {
@@ -337,9 +347,118 @@ pub(super) fn exercise(
             pair.read(&mut requests, client(&alice), |_| panic!("removed reader"))
                 .is_err()
         );
+        pair.rejoin_reader();
+        assert!(
+            pair.read(&mut requests, client(&alice), |_| panic!("rejoined reader"))
+                .is_err()
+        );
+        assert!(
+            pair.invitation(
+                &Client {
+                    authority: &browser.authority,
+                    credential: &browser.current,
+                    target: browser.target,
+                    parties: &p
+                },
+                Invite::Status
+            )
+            .is_err()
+        );
         Ok(())
     }))
     .unwrap();
     drop((store, admin));
     worker.join().unwrap();
+}
+
+// Both browser connections rotate their own tickets. No browser receives
+// the other person's routing information or chooses a session for them.
+fn invitations(
+    pair: &mut Pair,
+    browser: &Browser,
+    owner: &personal::Owner,
+    alice: &Credential,
+    post: &Receiver<Post>,
+    tickets: &[String],
+) {
+    let p = Parties {
+        gateway: &browser.gateway,
+        human: &browser.human,
+        client: &browser.client,
+    };
+    let author = Client {
+        authority: &browser.authority,
+        credential: &browser.current,
+        target: browser.target,
+        parties: &p,
+    };
+    let peers = owner.parties(&browser.gateway);
+    let reader = Client {
+        authority: &browser.authority,
+        credential: alice,
+        target: owner.target,
+        parties: &peers,
+    };
+    let receive = |body: serde_json::Value| {
+        let request = post.recv_timeout(WAIT).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&request.proof).unwrap(),
+            body
+        );
+        move |value: serde_json::Value, index: usize| {
+            request
+                .accepted
+                .send(serde_json::to_vec(&json!({"next":tickets[index],"value":value})).unwrap())
+                .unwrap()
+        }
+    };
+    assert!(pair.invitation(&reader, Invite::Invite).is_err());
+    let mut previous = None;
+    for (start, accept) in [(3, false), (7, true)] {
+        let reply = receive(json!({"invite":true}));
+        assert!(matches!(
+            pair.invitation(&author, Invite::Invite).unwrap(),
+            Decision::Pending
+        ));
+        assert!(pair.invitation(&author, Invite::Invite).is_err());
+        assert!(pair.invitation(&author, Invite::Check).is_err());
+        assert!(matches!(
+            pair.invitation(&author, Invite::Status).unwrap(),
+            Decision::Pending
+        ));
+        reply(json!(true), start + 3);
+        let reply = receive(json!({"check":true}));
+        let Decision::Ticket(ticket) = pair.invitation(&reader, Invite::Check).unwrap() else {
+            panic!("missing invitation")
+        };
+        if let Some(old) = previous.as_deref() {
+            assert!(pair.invitation(&reader, Invite::Decide(old, true)).is_err());
+        }
+        assert!(
+            pair.invitation(&author, Invite::Decide(&ticket, true))
+                .is_err()
+        );
+        reply(json!({"ticket":ticket,"from":"Bob"}), start + 2);
+        let reply = receive(json!({"ticket":ticket,"accept":accept}));
+        let decision = pair
+            .invitation(&reader, Invite::Decide(&ticket, accept))
+            .unwrap();
+        assert!(matches!(
+            (decision, accept),
+            (Decision::Joined, true) | (Decision::Declined, false)
+        ));
+        assert!(
+            pair.invitation(&reader, Invite::Decide(&ticket, true))
+                .is_err()
+        );
+        reply(json!(true), if accept { 18 } else { 8 });
+        let reply = receive(json!({"status":true}));
+        let status = pair.invitation(&author, Invite::Status).unwrap();
+        assert!(matches!(
+            (status, accept),
+            (Decision::Joined, true) | (Decision::Declined, false)
+        ));
+        reply(json!(if accept { "joined" } else { "declined" }), start + 4);
+        previous = Some(ticket);
+    }
 }

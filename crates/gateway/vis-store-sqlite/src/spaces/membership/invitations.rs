@@ -102,6 +102,32 @@ impl Spaces {
         invitation: Invitation,
         clock: impl FnOnce() -> Option<i64>,
     ) -> Result<()> {
+        self.accept(space, recipient, None, invitation, clock)
+            .map(|_| ())
+    }
+
+    /// The host authenticates the person and pins their session before entry.
+    /// Only an owner can admit both as members without sharing prior history.
+    pub fn accept_invitation_with_session(
+        &mut self,
+        space: &SpaceId,
+        recipient: &Address,
+        session: &Address,
+        invitation: Invitation,
+        clock: impl FnOnce() -> Option<i64>,
+    ) -> Result<[u64; 2]> {
+        self.accept(space, recipient, Some(session), invitation, clock)?
+            .ok_or_else(denied)
+    }
+
+    fn accept(
+        &mut self,
+        space: &SpaceId,
+        recipient: &Address,
+        session: Option<&Address>,
+        invitation: Invitation,
+        clock: impl FnOnce() -> Option<i64>,
+    ) -> Result<Option<[u64; 2]>> {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -116,13 +142,43 @@ impl Spaces {
         let current = lookup(&tx, &self.gateway, space, &issuer)?
             .filter(|m| m.generation == generation)
             .ok_or_else(denied)?;
-        Self::apply(
-            &tx,
-            &self.gateway,
-            &current,
-            Change::Join(recipient, Role::parse(&role)?),
-        )?;
-        history::disclose(&tx, &current, recipient, &invitation.0)?;
+        let role = Role::parse(&role)?;
+        Self::apply(&tx, &self.gateway, &current, Change::Join(recipient, role))?;
+        let joined = if let Some(session) = session {
+            // The verified session address starts with its tag and host ID.
+            // Any roster change since issue invalidates paired consent.
+            if current.role != Role::Owner
+                || role != Role::Member
+                || recipient.is_session()
+                || !session.is_session()
+                || !tx.query_row(
+                    "SELECT lower(hex(substr(?2,2,32)))=?3
+                     AND NOT EXISTS (SELECT 1 FROM invite_backlog WHERE invite=i.id)
+                     AND i.revision=?4
+                     FROM space_invite i WHERE i.id=?1",
+                    params![invitation.0, session.0, self.gateway, current.revision],
+                    |row| row.get::<_, bool>(0),
+                )?
+            {
+                return Err(denied());
+            }
+            let refreshed = lookup(&tx, &self.gateway, space, &issuer)?.ok_or_else(denied)?;
+            Self::apply(
+                &tx,
+                &self.gateway,
+                &refreshed,
+                Change::Join(session, Role::Member),
+            )?;
+            let generation = |who| {
+                lookup(&tx, &self.gateway, space, who)?
+                    .map(|row| row.generation.cast_unsigned())
+                    .ok_or_else(denied)
+            };
+            Some([generation(recipient)?, generation(session)?])
+        } else {
+            history::disclose(&tx, &current, recipient, &invitation.0)?;
+            None
+        };
         let now = clock().ok_or_else(denied)?;
         if tx.execute(
             "UPDATE space_invite SET consumed_at=?1 WHERE id=?2
@@ -133,6 +189,6 @@ impl Spaces {
             return Err(denied());
         }
         tx.commit()?;
-        Ok(())
+        Ok(joined)
     }
 }

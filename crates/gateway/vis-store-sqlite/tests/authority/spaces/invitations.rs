@@ -7,6 +7,97 @@ fn now() -> Option<i64> {
 }
 
 #[test]
+fn owner_invitation_joins_the_person_and_local_session_or_neither() {
+    use std::fmt::Write;
+    use vis_store_sqlite::spaces::membership::history::{Backlog, View};
+    fixture("paired-join", |path| {
+        let owner = party(1, Kind::Human).0.human_id().unwrap();
+        let home = Address::person(owner);
+        let person = Address::person(party(5, Kind::Human).0.human_id().unwrap());
+        let host = party(9, Kind::Gateway).0;
+        let other = party(13, Kind::Gateway).0;
+        let mut gateway = String::new();
+        for byte in host.id().as_bytes() {
+            write!(gateway, "{byte:02x}").unwrap();
+        }
+        let address = |g: &vis_crypto::genesis::Genesis, id: &str| {
+            Address::verified(Participant::Session(g.session(id).unwrap()), g).unwrap()
+        };
+        let session = address(&host, "chosen");
+        let foreign = address(&other, "chosen");
+        let mut db = Spaces::open(path, &gateway).unwrap();
+        let space = db.create_owned(owner).unwrap();
+        let get = |db: &Spaces, who| db.membership(&space, who).unwrap().unwrap();
+        let admin = Address::person(party(17, Kind::Human).0.human_id().unwrap());
+        db.change(&get(&db, &home), Join(&admin, Admin)).unwrap();
+        let issuer = get(&db, &home);
+        for (actor, role, backlog) in [
+            (get(&db, &admin), Member, FromJoin),
+            (issuer.clone(), Admin, FromJoin),
+            (issuer.clone(), Guest, FromJoin),
+            (issuer.clone(), Member, Backlog::All),
+        ] {
+            let invitation = db.invite(&actor, &person, role, backlog, 200, now).unwrap();
+            assert!(
+                db.accept_invitation_with_session(&space, &person, &session, invitation, now)
+                    .is_err()
+            );
+        }
+        let invitation = db
+            .invite(&issuer, &person, Member, FromJoin, 200, now)
+            .unwrap();
+        let removed = address(&host, "removed");
+        db.change(&issuer, Join(&removed, Member)).unwrap();
+        db.change(&get(&db, &home), Remove(&removed)).unwrap();
+        db.change(&get(&db, &home), Join(&removed, Member)).unwrap();
+        assert!(
+            db.accept_invitation_with_session(&space, &person, &session, invitation, now)
+                .is_err()
+        );
+        assert!(db.membership(&space, &person).unwrap().is_none());
+        let invitation = db
+            .invite(&get(&db, &home), &person, Member, FromJoin, 200, now)
+            .unwrap();
+        db.append_entry(&get(&db, &home), None, "before acceptance")
+            .unwrap();
+        for invalid in [&foreign, &home, &removed] {
+            assert!(
+                db.accept_invitation_with_session(&space, &person, invalid, invitation, now)
+                    .is_err()
+            );
+            assert!(db.membership(&space, &person).unwrap().is_none());
+        }
+        for time in [None, Some(99), Some(200)] {
+            assert!(
+                db.accept_invitation_with_session(&space, &person, &session, invitation, || time)
+                    .is_err()
+            );
+            for who in [&person, &session] {
+                assert!(db.membership(&space, who).unwrap().is_none());
+            }
+        }
+        let pins = db
+            .accept_invitation_with_session(&space, &person, &session, invitation, || Some(199))
+            .unwrap();
+        for (who, generation) in [&person, &session].into_iter().zip(pins) {
+            let joined = get(&db, who);
+            assert_eq!(joined.role(), Member);
+            assert_eq!(joined.generation().cast_unsigned(), generation);
+            db.history(&joined, View::Timeline, None, |entries, _| {
+                assert!(entries.is_empty())
+            })
+            .unwrap();
+        }
+        db.change(&get(&db, &home), Remove(&person)).unwrap();
+        db.change(&get(&db, &home), Remove(&session)).unwrap();
+        assert!(
+            db.accept_invitation_with_session(&space, &person, &session, invitation, || Some(199))
+                .is_err()
+        );
+    });
+}
+
+#[test]
 fn exact_host_recipient_scope_role_and_deadline() {
     fixture("audience", |path| {
         let owner = party(1, Kind::Human).0.human_id().unwrap();

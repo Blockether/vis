@@ -51,17 +51,65 @@ it('keeps Personal usable after a shared preview is denied', async () => {
   expect(host.preview).toHaveBeenLastCalledWith('home', 'result.txt');
 });
 
-it('requires a fresh review after cancellation, edits and a denied send', async () => {
-  const council = {
+function sharing() {
+  return {
     recipient: 'Alice',
+    invite: vi.fn().mockResolvedValue(undefined),
+    status: vi.fn().mockResolvedValue('joined'),
     review: vi.fn().mockResolvedValue({ ticket: 'once', text: 'Saved bytes' }),
     cancel: vi.fn().mockResolvedValue(undefined),
     send: vi.fn().mockRejectedValueOnce(new Error('/private/path')).mockResolvedValue(undefined),
   };
-  const view = render(<PersonalNotes access={{ ...access(), council }} />);
-  fireEvent.change(note(), { target: { value: 'draft' } });
+}
+
+async function save(text: string) {
+  fireEvent.change(note(), { target: { value: text } });
   click('Save note');
   await screen.findByText('Note saved');
+}
+
+it('keeps notes private and usable while the invitation is pending or declined', async () => {
+  const council = sharing();
+  council.invite.mockRejectedValueOnce(new Error('/private/path'));
+  council.status.mockRejectedValueOnce(new Error('/private/path'))
+    .mockResolvedValueOnce('pending').mockResolvedValueOnce('declined');
+  render(<PersonalNotes access={{ ...access(), council }} />);
+  await save('draft');
+  expect(council.invite).not.toHaveBeenCalled();
+  expect(screen.queryByText('Review for Alice')).toBeNull();
+  click('Invite Alice to Council');
+  await screen.findByText('Sharing unavailable');
+  expect(screen.queryByText('/private/path')).toBeNull();
+  click('Invite Alice to Council');
+  await screen.findByText('Check invitation');
+  click('Check invitation');
+  await screen.findByText('Sharing unavailable');
+  expect(screen.queryByText('Review for Alice')).toBeNull();
+  click('Check invitation');
+  await screen.findByText('Invitation pending');
+  await save('revised');
+  click('Open saved note');
+  await screen.findByText('private result');
+  click('Check invitation');
+  await screen.findByText('Invitation declined');
+  expect(screen.queryByText('Check invitation')).toBeNull();
+  expect(screen.queryByText('Review for Alice')).toBeNull();
+  click('Invite Alice to Council');
+  await screen.findByText('Check invitation');
+  click('Check invitation');
+  await screen.findByText('Review for Alice');
+  expect(council.review).not.toHaveBeenCalled();
+  expect(council.send).not.toHaveBeenCalled();
+});
+
+it('requires a fresh review after cancellation, edits and a denied send', async () => {
+  const council = sharing();
+  const view = render(<PersonalNotes access={{ ...access(), council }} />);
+  await save('draft');
+  click('Invite Alice to Council');
+  await screen.findByText('Check invitation');
+  click('Check invitation');
+  await screen.findByText('Review for Alice');
   const review = async () => {
     click('Review for Alice');
     await screen.findByText('Saved bytes');
@@ -92,4 +140,7 @@ it('requires a fresh review after cancellation, edits and a denied send', async 
   view.rerender(<PersonalNotes access={{ ...access(), council }} />);
   expect(screen.queryByText('Saved bytes')).toBeNull();
   expect(screen.queryByText('Send to Alice')).toBeNull();
+  await save('private');
+  expect(screen.queryByText('Review for Alice')).toBeNull();
+  expect(screen.getByText('Invite Alice to Council')).toBeTruthy();
 });
