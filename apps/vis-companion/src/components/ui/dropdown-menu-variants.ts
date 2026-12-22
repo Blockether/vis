@@ -45,7 +45,7 @@ export const dropdownMenuItemVariants = cva([
   variants: {
     variant: {
       default: '[&:not(:disabled,[aria-checked=true],[aria-current=true])]:hover:text-accent-ink',
-      destructive: 'text-err-ink',
+      destructive: 'text-err-ink enabled:hover:text-err',
       back: 'text-dialog-hint enabled:hover:text-accent-ink',
     },
     hasAction: { true: 'min-w-0 flex-1 pr-(--layout-hairline)', false: 'w-full' },
@@ -57,7 +57,7 @@ export const dropdownMenuItemIconVariants = cva('shrink-0', {
   variants: {
     variant: {
       default: 'text-dialog-hint mouse:group-hover/menu-item:text-inherit',
-      destructive: 'text-err-ink',
+      destructive: 'text-inherit',
       back: null,
     },
   },
@@ -68,7 +68,7 @@ export const dropdownMenuItemTitleVariants = cva('block min-w-0 truncate face-ap
   variants: {
     variant: {
       default: 'text-inherit',
-      destructive: 'text-err-ink',
+      destructive: 'text-inherit',
       back: null,
     },
     hasNote: { true: null, false: 'flex-1' },

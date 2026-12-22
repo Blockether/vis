@@ -169,10 +169,14 @@ describe('deleting a project asks inside its own menu', () => {
     view.requests.length = 0;
     const remove = within(sheet).getByRole('button', { name: 'Delete project' });
     expect(remove).not.toHaveClass('enabled:hover:bg-err-surface');
+    expect(remove).toHaveClass('enabled:hover:text-err');
+    expect(remove.querySelector('svg')?.parentElement).toHaveClass('text-inherit');
+    expect(within(remove).getByText('Delete project')).toHaveClass('text-inherit');
     fireEvent.click(remove);
 
     const confirm = within(sheet).getByRole('button', { name: 'Delete' });
     expect(confirm).not.toHaveClass('enabled:hover:bg-err-surface');
+    expect(confirm).toHaveClass('enabled:hover:text-err');
     expect(confirm.parentElement).toHaveClass('py-(--layout-sm)');
     expect(screen.getAllByRole('dialog')).toEqual([sheet]);
     expect(view.requests.some((request) => request.method === 'DELETE')).toBe(false);
