@@ -230,13 +230,13 @@ pub fn request_text(skill: &Skill, task: &str, root: Option<&str>) -> String {
     text
 }
 
-/// The prompt listing of the skills: each name and description.
+/// List names and project paths. `apropos` searches the descriptions.
 pub fn listing(skills: &[Skill], root: Option<&str>) -> Option<String> {
     if skills.is_empty() {
         return None;
     }
     let mut text = String::from(
-        "Skills: search with `apropos`. Read SKILL.md with `doc` by name (read-only). For `[project]` skills, work in the named directory.",
+        "Skills: use `apropos` for descriptions. Read SKILL.md with `doc` by name (read-only). For `[project]` skills, work in the named directory.",
     );
     for skill in skills {
         text.push_str("\n  ");
@@ -247,10 +247,6 @@ pub fn listing(skills: &[Skill], root: Option<&str>) -> Option<String> {
                 .and_then(|rest| rest.strip_prefix('/'))
                 .unwrap_or(owner);
             text.push_str(&format!(" [{label}]"));
-        }
-        if !skill.description.is_empty() {
-            text.push_str(" — ");
-            text.push_str(&clip(&skill.description, 180));
         }
     }
     Some(text)
@@ -331,7 +327,7 @@ mod tests {
                 .lines()
                 .skip(1)
                 .collect::<Vec<_>>(),
-            ["  own — Do the work.", "  web [apps/web] — Do the work."]
+            ["  own", "  web [apps/web]"]
         );
         let off = BTreeMap::from([(setting_id("own"), Value::Bool(false))]);
         let left = enabled(skills, &off);
