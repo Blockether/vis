@@ -113,6 +113,7 @@ window.login = async function({ id, epoch, doc, key, owner }) {
       },
       check: () => exchange({ check: true }),
       decide: (ticket, session) => exchange({ ticket, session }),
+      visit: (visit, session) => exchange({ visit, session }),
       open: () => exchange({ open: true }),
       ask: (session, question) => exchange({ ask: { session, question } }),
     };
@@ -416,7 +417,7 @@ async function run(engine) {
                 }
                 assert.equal(await page.getByText(/Private plans|Report review/).count(), 0);
                 await council.getByRole('button', { name: accept ? 'Join Council' : 'Decline' }).click();
-                if (accept) await openNote.waitFor();
+                if (accept) await council.getByRole('button', { name: 'Shared Space Report' }).waitFor();
                 else await council.getByText('Invitation declined', { exact: true }).waitFor();
                 await press(notes.getByRole('button', { name: 'Check invitation' }));
                 if (!accept) await notes.getByText('Invitation declined', { exact: true }).waitFor();
@@ -429,6 +430,12 @@ async function run(engine) {
               await press(notes.getByRole('button', { name: 'Send to Alice' }));
               await notes.getByText('Sent to Alice', { exact: true }).waitFor();
               assert.equal(await alice.getByText('Result 42', { exact: true }).count(), 0);
+              const recent = council.getByRole('button', { name: 'Shared Space Report' });
+              const shortcut = council.getByRole('button', { name: 'Open Report from session' });
+              await recent.click();
+              await openNote.waitFor();
+              await council.getByRole('button', { name: 'Back to sessions' }).click();
+              await shortcut.click();
               await openNote.click();
               await council.getByText('Result 42', { exact: true }).waitFor();
               const attach = council.getByRole('button', { name: 'Attach to Report review', exact: true });
@@ -443,6 +450,11 @@ async function run(engine) {
               await council.getByText('The result is 42.', { exact: true }).waitFor();
               assert.equal(await ask.count(), 0);
               assert.equal(await page.getByText('The result is 42.', { exact: true }).count(), 0);
+              await council.getByRole('button', { name: 'Back to sessions' }).click();
+              await recent.click();
+              await council.getByText('Space unavailable').waitFor();
+              assert.equal(await shortcut.count(), 0);
+              assert.equal(await recent.count(), 0);
               await manage('Stop sharing with Bob');
               await manage('Cancel');
               await manage('Stop sharing with Bob');
@@ -458,7 +470,7 @@ async function run(engine) {
               await notes.getByText('Result 42', { exact: true }).waitFor();
               await save('Still private');
               assert.notEqual(personal, ownerProject);
-              assert.equal(await council.getByText('Result 42', { exact: true }).count(), 1);
+              assert.equal(await council.getByText('Result 42', { exact: true }).count(), 0);
               assert.equal(await alice.getByText(/Still private|Private draft|report.txt/).count(), 0);
             }
             const ids = await page.evaluate(() => window.sessionIds);
@@ -471,7 +483,7 @@ async function run(engine) {
         }
         await loginOwner();
         assert.ok(!ownerSession.includes(session));
-        assert.equal(ownerCalls, 14);
+        assert.equal(ownerCalls, 17);
         assert.equal(calls, 27);
       }
       // Keep the first attempt fresh. Model an existing private label on retry.

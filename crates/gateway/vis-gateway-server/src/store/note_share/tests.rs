@@ -129,6 +129,16 @@ impl Pair {
         Ok(result)
     }
 
+    pub(crate) fn joined_space(&self) -> &str {
+        self.connection
+            .as_ref()
+            .unwrap()
+            .joined()
+            .unwrap()
+            .0
+            .as_str()
+    }
+
     pub(crate) fn assert_selected(&self, selected: &str, other: &str) {
         assert_eq!(self.reader.session, selected);
         let rows = self

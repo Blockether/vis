@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { RecentSpaces, SpaceShortcut, type SpaceEntry } from './RecentSpaces';
 import { Button } from './ui/button';
 import { Select } from './ui/select';
 import { Textarea } from './ui/textarea';
@@ -6,7 +7,8 @@ import { Textarea } from './ui/textarea';
 type Invitation = { space: string; from: string; ticket: string; sessions: { id: string; name: string }[] };
 type Access = {
   check: () => Promise<Invitation | null>;
-  decide: (ticket: string, session: string | null) => Promise<void>;
+  decide: (ticket: string, session: string | null) => Promise<string | null>;
+  visit: (space: string, session: string) => Promise<boolean>;
   open: () => Promise<string>;
   ask?: (session: string, question: string) => Promise<string>;
 };
@@ -33,9 +35,7 @@ export function CouncilNote({ access }: { access: Access }) {
 type State =
   | { step: 'check'; message?: string }
   | { step: 'decide'; invitation: Invitation; selected: string }
-  | { step: 'joined'; session: Session }
-  | { step: 'unavailable' }
-  | { step: 'read'; session: Session; text: string };
+  | { step: 'joined'; session: Session; space: SpaceEntry };
 
 function Reader({ access }: { access: Access }) {
   const [state, setState] = useState<State>({ step: 'check' });
@@ -61,10 +61,10 @@ function Reader({ access }: { access: Access }) {
       }
       const session = choices(state.invitation).find(option => option.value === state.selected);
       if (!session) return state;
-      await access.decide(state.invitation.ticket, session.value);
-      return { step: 'joined', session };
+      const id = await access.decide(state.invitation.ticket, session.value);
+      if (!id?.trim()) throw new Error('Missing space');
+      return { step: 'joined', session, space: { id, name: state.invitation.space, kind: 'Shared', unread: false, activeAt: 0 } };
     }
-    if (state.step === 'joined') return { step: 'read', session: state.session, text: await access.open() };
     return state;
   }
 
@@ -76,8 +76,7 @@ function Reader({ access }: { access: Access }) {
     try {
       setState(await next(accept));
     } catch {
-      if (state.step === 'joined') setState({ step: 'unavailable' });
-      else setState({ step: 'check', message: failure });
+      setState({ step: 'check', message: failure });
     }
     started.current = false;
     setBusy(false);
@@ -105,16 +104,69 @@ function Reader({ access }: { access: Access }) {
           <Button disabled={busy} onClick={() => void run(false)}>Decline</Button>
         </div>
       </>}
-      {state.step === 'joined' && (
-        <Button disabled={busy} onClick={() => void run()}>Open shared note</Button>
-      )}
-      {state.step === 'unavailable' && <output>Note unavailable</output>}
-      {state.step === 'read' && <>
-        <output className="whitespace-pre-wrap break-all">{state.text}</output>
-        {access.ask && <Attachment session={state.session} ask={access.ask} />}
-      </>}
+      {state.step === 'joined' && <SpaceView session={state.session} space={state.space} access={access} />}
     </section>
   );
+}
+
+function SpaceView({ session, space, access }: { session: Session; space: SpaceEntry; access: Access }) {
+  const [view, show] = useState<'list' | 'thread' | 'closed'>('list');
+  const [busy, setBusy] = useState(false);
+  const started = useRef(false);
+
+  async function visit(id: string) {
+    if (started.current || id !== space.id) return;
+    started.current = true;
+    setBusy(true);
+    let allowed = false;
+    try {
+      allowed = await access.visit(id, session.value);
+    } catch {
+      allowed = false;
+    }
+    show(allowed === true ? 'thread' : 'closed');
+    started.current = false;
+    setBusy(false);
+  }
+
+  if (view === 'closed') return <output>Space unavailable</output>;
+  return <>
+    <div hidden={view !== 'list'} aria-busy={busy} inert={busy}>
+      <RecentSpaces spaces={[space]} onOpen={visit} />
+      <div role="group" aria-label={session.label}>
+        <bdi>{session.label}</bdi>
+        <SpaceShortcut space={space} onOpen={visit} />
+      </div>
+    </div>
+    {view === 'thread' && <>
+      <Button variant="link" onClick={() => show('list')}>Back to sessions</Button>
+      <bdi>{space.name}</bdi>
+      <SharedNote session={session} access={access} />
+    </>}
+  </>;
+}
+
+function SharedNote({ session, access }: { session: Session; access: Access }) {
+  const [text, setText] = useState<string | null>();
+  const [busy, setBusy] = useState(false);
+  const started = useRef(false);
+  async function open() {
+    if (started.current) return;
+    started.current = true;
+    setBusy(true);
+    try {
+      setText(await access.open());
+    } catch {
+      setText(null);
+    }
+    setBusy(false);
+  }
+  if (text === null) return <output>Note unavailable</output>;
+  if (text === undefined) return <Button disabled={busy} onClick={() => void open()}>Open shared note</Button>;
+  return <>
+    <output className="whitespace-pre-wrap break-all">{text}</output>
+    {access.ask && <Attachment session={session} ask={access.ask} />}
+  </>;
 }
 
 function Attachment({ session, ask }: { session: Session; ask: NonNullable<Access['ask']> }) {

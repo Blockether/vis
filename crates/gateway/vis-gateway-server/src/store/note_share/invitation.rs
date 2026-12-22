@@ -36,6 +36,7 @@ pub(in crate::store) struct Connection {
 pub(crate) enum Action<'a> {
     Invite,
     Status,
+    Visit(&'a str, &'a str),
     Check,
     Decide(&'a str, Option<&'a str>),
 }
@@ -77,6 +78,7 @@ impl Participants<'_> {
         let b = &self.reader;
         let selected = match action {
             Action::Decide(_, choice) => choice,
+            Action::Visit(_, id) => Some(id),
             Action::Status => state.as_ref().and_then(|link| link.selected.as_deref()),
             _ => None,
         }
@@ -190,7 +192,8 @@ impl Participants<'_> {
                         return Err(Error::Closed);
                     }
                     if let Some(to) = link.selected.as_deref() {
-                        return if matches!(action, Action::Status)
+                        let visit = matches!(action, Action::Visit(id, choice) if id == space.as_str() && choice == to);
+                        return if (visit || matches!(action, Action::Status)) && current().is_some()
                             && generation(spaces, &reader)? == link.generations[2]
                             && generation(spaces, &session(to)?)? == link.generations[3]
                         {

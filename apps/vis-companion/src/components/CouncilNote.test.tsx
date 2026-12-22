@@ -14,7 +14,8 @@ const invitation = {
 function login() {
   return {
     check: vi.fn(async (): Promise<typeof invitation | null> => invitation),
-    decide: vi.fn(async (_ticket: string, _session: string | null): Promise<void> => {}),
+    decide: vi.fn(async (_ticket: string, _session: string | null): Promise<string | null> => _session ? 'space-id' : null),
+    visit: vi.fn(async (_id: string, _session: string) => true),
     open: vi.fn(async () => 'Shared text'),
   };
 }
@@ -37,8 +38,34 @@ async function join() {
   await check();
   choose();
   click('Join Council');
+  fireEvent.click(await screen.findByRole('button', { name: 'Shared Space Report' }));
   await screen.findByRole('button', { name: 'Open shared note' });
 }
+
+it('checks the same membership through both links and clears stale content on denial', async () => {
+  const access = login();
+  render(<CouncilNote access={access} />);
+  await join();
+  expect(access.visit).toHaveBeenCalledWith('space-id', 'second');
+  click('Back to sessions');
+  expect(screen.queryByText('First session')).toBeNull();
+  click('Spaces');
+  click('Open Report from session');
+  await screen.findByText('Open shared note');
+  expect(access.visit).toHaveBeenLastCalledWith('space-id', 'second');
+  click('Open shared note');
+  await screen.findByText('Shared text');
+  click('Back to sessions');
+  expect(screen.queryByText('Shared text')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Spaces', expanded: false })).toBeTruthy();
+  click('Spaces');
+  access.visit.mockResolvedValueOnce(false);
+  click('Shared Space Report');
+  await screen.findByText('Space unavailable');
+  expect(screen.queryByText('Report')).toBeNull();
+  expect(screen.queryByText('Second session')).toBeNull();
+  expect(access.open).toHaveBeenCalledTimes(1);
+});
 
 it('shows who invited this session and waits for both consent and a read request', async () => {
   const access = login();
@@ -178,7 +205,7 @@ it('resets consent and ignores late replies after login changes', async () => {
 it('blocks duplicate decisions and ignores a late acceptance after login changes', async () => {
   const access = login();
   let resolve!: () => void;
-  access.decide.mockImplementation(() => new Promise<void>(done => { resolve = done; }));
+  access.decide.mockImplementation(() => new Promise<string>(done => { resolve = () => done('space-id'); }));
   const view = render(<CouncilNote access={access} />);
   await check();
   choose();
@@ -243,6 +270,7 @@ it('requires a new choice after switching logins even for a single session', asy
   expect(next.decide).not.toHaveBeenCalled();
   choose();
   click('Join Council');
+  fireEvent.click(await screen.findByRole('button', { name: 'Shared Space Report' }));
   await screen.findByRole('button', { name: 'Open shared note' });
   expect(next.decide).toHaveBeenCalledWith(invitation.ticket, 'second');
 });
@@ -268,6 +296,7 @@ it('distinguishes sessions with the same title', async () => {
   fireEvent.click(screen.getByRole('combobox', { name: 'Your session' }));
   fireEvent.click(screen.getByRole('option', { name: 'Report (second)' }));
   click('Join Council');
+  fireEvent.click(await screen.findByRole('button', { name: 'Shared Space Report' }));
   await screen.findByRole('button', { name: 'Open shared note' });
   expect(access.decide).toHaveBeenCalledWith(invitation.ticket, 'second');
   click('Open shared note');

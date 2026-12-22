@@ -153,9 +153,60 @@ pub(super) fn exercise(
     for step in 0..10 {
         if step == 7 {
             let request = post.recv_timeout(WAIT).unwrap();
+            let link = pair.joined_space().to_owned();
+            let visit = |request: Post,
+                         pair: &mut Pair,
+                         browser: &Browser,
+                         owner: &personal::Owner,
+                         alice: &Credential,
+                         index: usize,
+                         allowed: bool| {
+                let body: serde_json::Value = serde_json::from_slice(&request.proof).unwrap();
+                let selected = body["session"].as_str().unwrap();
+                assert_eq!(body, json!({"visit":link,"session":selected}));
+                let peers = owner.parties(&browser.gateway);
+                let reader = Client {
+                    authority: &browser.authority,
+                    credential: alice,
+                    target: owner.target,
+                    parties: &peers,
+                };
+                assert!(
+                    pair.invitation(&reader, Invite::Visit("unknown", selected))
+                        .is_err()
+                );
+                assert!(
+                    pair.invitation(&reader, Invite::Visit(&link, "unknown"))
+                        .is_err()
+                );
+                let result = pair.invitation(&reader, Invite::Visit(&link, selected));
+                if allowed {
+                    assert!(matches!(result, Ok(Decision::Joined)));
+                } else {
+                    assert!(result.is_err());
+                }
+                request
+                    .accepted
+                    .send(
+                        serde_json::to_vec(&json!({"next":tickets[index],"value":allowed}))
+                            .unwrap(),
+                    )
+                    .unwrap();
+            };
+            visit(request, &mut pair, &browser, &owner, &alice, 20, true);
+            visit(
+                post.recv_timeout(WAIT).unwrap(),
+                &mut pair,
+                &browser,
+                &owner,
+                &alice,
+                21,
+                true,
+            );
+            let request = post.recv_timeout(WAIT).unwrap();
             assert_eq!(request.proof, br#"{"open":true}"#);
-            let next = tickets[20].clone();
-            let reply_key = tickets[21].clone();
+            let next = tickets[22].clone();
+            let reply_key = tickets[23].clone();
             let clock = rt.clone();
             let calls = std::sync::Arc::<std::sync::atomic::AtomicUsize>::default();
             let counter = calls.clone();
@@ -338,6 +389,15 @@ pub(super) fn exercise(
                     Ok((browser, owner, alice, pair))
                 }))
                 .unwrap();
+            visit(
+                post.recv_timeout(WAIT).unwrap(),
+                &mut pair,
+                &browser,
+                &owner,
+                &alice,
+                24,
+                false,
+            );
         }
         if matches!(step, 1 | 7 | 8) {
             let actions: &[(&str, usize)] = match step {
@@ -348,7 +408,7 @@ pub(super) fn exercise(
                     ("discover", 5),
                 ],
                 7 => &[("withdraw", 0)],
-                _ => &[("discover", 24)],
+                _ => &[("discover", 27)],
             };
             for &(command, index) in actions {
                 let request = post.recv_timeout(WAIT).unwrap();
@@ -461,9 +521,9 @@ pub(super) fn exercise(
             0 => Some(tickets[1].clone()),
             1..=2 => Some(tickets[step + 5].clone()),
             3..=5 => Some(tickets[step + 13].clone()),
-            6 => Some(tickets[22].clone()),
-            7 => Some(tickets[23].clone()),
-            8 => Some(tickets[25].clone()),
+            6 => Some(tickets[25].clone()),
+            7 => Some(tickets[26].clone()),
+            8 => Some(tickets[28].clone()),
             _ => None,
         };
         let personal = own.clone();
@@ -706,7 +766,11 @@ fn invitations(
             pair.invitation(&reader, Invite::Decide(&ticket, Some(chosen)))
                 .is_err()
         );
-        reply(json!(true), if accept { 19 } else { 12 });
+        if accept {
+            reply(json!(pair.joined_space()), 19);
+        } else {
+            reply(json!(true), 12);
+        }
         let reply = receive(json!({"status":true}));
         let status = pair.invitation(&author, Invite::Status).unwrap();
         assert!(matches!(
