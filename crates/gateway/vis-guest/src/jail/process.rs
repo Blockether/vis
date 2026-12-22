@@ -157,8 +157,10 @@ impl Launcher {
         let refusal = match reply.get("ok").and_then(serde_json::Value::as_bool) {
             Some(true) if status.success() => return Ok(reply),
             Some(true) => "Make the package tool exit with status zero on success.",
-            Some(false) => reply["error"]["message"]
-                .as_str()
+            Some(false) => reply
+                .get("error")
+                .and_then(|error| error.get("message"))
+                .and_then(serde_json::Value::as_str)
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or("The package tool refused the operation. Check its error reply."),
             None => "Set ok to true or false in the package tool reply.",
@@ -243,7 +245,7 @@ fn pipe((mut child, streams): (Child, Streams)) -> io::Result<ProcessPipe> {
 
 fn start(
     owned: &Arc<Owned>,
-    #[allow(unused_mut, reason = "one system changes the command")] mut command: Command,
+    command: Command,
     profile: &Profile,
     home: &std::path::Path,
     temp: &std::path::Path,
@@ -260,6 +262,8 @@ fn start(
         ),
         ..LaunchPolicy::default()
     };
+    #[cfg(target_os = "linux")]
+    let mut command = command;
     #[cfg(target_os = "linux")]
     let namespace = super::userns::proxy_available();
     #[cfg(target_os = "linux")]
@@ -311,6 +315,13 @@ fn unconfined(
 
 // Allocate the stop pipe before spawn. Once the PID exists, take ownership
 // before any fallible operation so every error kills and reaps the child.
+#[cfg_attr(
+    target_os = "linux",
+    expect(
+        clippy::unnecessary_wraps,
+        reason = "The shared constructor verifies the private process group on macOS"
+    )
+)]
 fn child_streams(
     stop: Arc<Stop>,
     Started {

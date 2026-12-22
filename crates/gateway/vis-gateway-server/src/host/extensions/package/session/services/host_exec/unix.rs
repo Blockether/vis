@@ -285,7 +285,17 @@ async fn execute(
     #[cfg(target_os = "linux")]
     if pin.jail && pin.background && vis_guest::jail::userns::proxy_available() {
         return background::execute(
-            approved, pin, dirs, command, &io, &network, begin, timeout, cancel,
+            approved,
+            pin,
+            dirs,
+            command,
+            &io,
+            &network,
+            background::Limits {
+                begin,
+                timeout,
+                cancel,
+            },
         )
         .await;
     }
@@ -341,33 +351,40 @@ pub(super) mod background {
         child: Box<dyn WorkerProcess>,
         streams: [File; 2],
     }
+    fn drain_stream(file: &mut File, mut capture: Option<&mut Vec<u8>>) -> io::Result<()> {
+        let mut chunk = [0; 8192];
+        let rounds = if capture.is_some() {
+            OUTPUT_BYTES / 8192 + 1
+        } else {
+            4
+        };
+        for _ in 0..rounds {
+            let n = match file.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                Err(e) => return Err(e),
+            };
+            let Some(out) = capture.as_mut() else {
+                continue;
+            };
+            if out.len().saturating_add(n) > OUTPUT_BYTES as usize {
+                return Err(too_large());
+            }
+            out.extend_from_slice(chunk.get(..n).ok_or_else(too_large)?);
+        }
+        Ok(())
+    }
     impl Tree {
         // Bound each turn even when a descendant writes continuously.
-        fn drain(&mut self, mut capture: Option<&mut [Vec<u8>; 2]>) -> io::Result<()> {
-            let mut chunk = [0; 8192];
-            for (i, file) in self.streams.iter_mut().enumerate() {
-                let rounds = if capture.is_some() {
-                    OUTPUT_BYTES / 8192 + 1
-                } else {
-                    4
-                };
-                for _ in 0..rounds {
-                    match file.read(&mut chunk) {
-                        Ok(0) => break,
-                        Ok(n) => {
-                            if let Some(out) = capture.as_mut() {
-                                if out[i].len() + n > OUTPUT_BYTES as usize {
-                                    return Err(too_large());
-                                }
-                                out[i].extend_from_slice(&chunk[..n]);
-                            }
-                        }
-                        Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
-                        Err(e) => return Err(e),
-                    }
-                }
-            }
-            Ok(())
+        fn drain(
+            &mut self,
+            out: Option<&mut Vec<u8>>,
+            err: Option<&mut Vec<u8>>,
+        ) -> io::Result<()> {
+            let [stdout, stderr] = &mut self.streams;
+            drain_stream(stdout, out)?;
+            drain_stream(stderr, err)
         }
     }
     type Slot = Arc<Mutex<Option<Tree>>>;
@@ -411,13 +428,13 @@ pub(super) mod background {
         }
     }
     impl Pending<'_> {
-        fn drain(&self, out: &mut [Vec<u8>; 2]) -> io::Result<()> {
+        fn drain(&self, [out, err]: &mut [Vec<u8>; 2]) -> io::Result<()> {
             self.slot
                 .lock()
                 .map_err(|_| cancelled())?
                 .as_mut()
                 .ok_or_else(cancelled)?
-                .drain(Some(out))
+                .drain(Some(out), Some(err))
         }
         fn commit(&mut self, check: impl Fn() -> io::Result<()>) -> io::Result<()> {
             let mut state = self.pool.active()?;
@@ -426,7 +443,7 @@ pub(super) mod background {
                 let pool = Arc::clone(&self.pool.0);
                 std::thread::Builder::new()
                     .name("vis-programs".into())
-                    .spawn(move || watch(pool))?;
+                    .spawn(move || watch(&pool))?;
                 state.watching = true;
             }
             check()?;
@@ -436,43 +453,50 @@ pub(super) mod background {
             Ok(())
         }
     }
-    fn watch(pool: Arc<Mutex<State>>) {
+    impl State {
+        fn batch(&mut self, cursor: u64) -> Vec<(u64, Slot)> {
+            if self.retained.is_empty() {
+                self.watching = false;
+            }
+            self.retained
+                .range(cursor..)
+                .chain(self.retained.range(..cursor))
+                .take(8)
+                .map(|(&id, slot)| (id, slot.clone()))
+                .collect()
+        }
+    }
+    fn poll_slot(pool: &Mutex<State>, id: u64, slot: &Slot) {
+        let mut guard = slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(tree) = guard.as_mut()
+            && tree.drain(None, None).is_ok()
+            && matches!(tree.child.try_wait(), Ok(None))
+        {
+            return;
+        }
+        drop(guard.take());
+        drop(guard);
+        pool.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retained
+            .remove(&id);
+    }
+    fn watch(pool: &Mutex<State>) {
         let mut cursor = 0;
         loop {
             std::thread::sleep(Duration::from_millis(10));
-            let batch = {
-                let mut state = pool
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if state.retained.is_empty() {
-                    state.watching = false;
-                    return;
-                }
-                state
-                    .retained
-                    .range(cursor..)
-                    .chain(state.retained.range(..cursor))
-                    .take(8)
-                    .map(|(&id, slot)| (id, slot.clone()))
-                    .collect::<Vec<_>>()
-            };
+            let batch = pool
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .batch(cursor);
+            if batch.is_empty() {
+                return;
+            }
             for (id, slot) in batch {
                 cursor = id.saturating_add(1);
-                let mut guard = slot
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if let Some(tree) = guard.as_mut()
-                    && tree.drain(None).is_ok()
-                    && matches!(tree.child.try_wait(), Ok(None))
-                {
-                    continue;
-                }
-                drop(guard.take());
-                drop(guard);
-                pool.lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .retained
-                    .remove(&id);
+                poll_slot(pool, id, &slot);
             }
         }
     }
@@ -528,14 +552,19 @@ pub(super) mod background {
         check()?;
         match read {
             Ok(0) if *used == 4 => Ok(true),
-            Ok(n) if n > 0 && n <= 4 - *used => {
-                *used += n;
+            Ok(n) if n > 0 && n <= 4usize.saturating_sub(*used) => {
+                *used = used.saturating_add(n);
                 Ok(false)
             }
             Ok(_) => Err(io::Error::other("Invalid principal status length")),
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => Ok(false),
             Err(e) => Err(e),
         }
+    }
+    pub(super) struct Limits<'a> {
+        pub begin: Instant,
+        pub timeout: Duration,
+        pub cancel: &'a CallbackCancel,
     }
     pub(super) async fn execute(
         approved: &Approved,
@@ -544,11 +573,15 @@ pub(super) mod background {
         command: Command,
         io: &Io,
         network: &jailed::Network,
-        begin: Instant,
-        timeout: Duration,
-        cancel: &CallbackCancel,
+
+        limits: Limits<'_>,
     ) -> io::Result<Value> {
         let pool = &approved.live.background;
+        let Limits {
+            begin,
+            timeout,
+            cancel,
+        } = limits;
         let check = || {
             if cancel.is_cancelled() {
                 return Err(cancelled());
@@ -578,7 +611,10 @@ pub(super) mod background {
         loop {
             check()?;
             pending.drain(&mut out)?;
-            let read = report.read(&mut word[used..]);
+            let read = report.read(
+                word.get_mut(used..)
+                    .ok_or_else(|| io::Error::other("Invalid principal status length"))?,
+            );
             let blocked = matches!(&read,Err(e) if e.kind()==io::ErrorKind::WouldBlock);
             if report_step(pool, read, &mut used, check)? {
                 break;

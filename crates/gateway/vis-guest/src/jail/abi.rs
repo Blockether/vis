@@ -64,7 +64,15 @@ pub(super) struct LaunchPolicy {
     pub ops: Vec<RawOp>,
     pub fds: Vec<RawFd>,
     #[cfg(target_os = "linux")]
-    pub(super) background: bool,
+    pub(super) status: StatusMode,
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+pub(super) enum StatusMode {
+    #[default]
+    Namespace,
+    Principal,
 }
 
 /// `visjail_launch_op` from ABI 2.
@@ -142,7 +150,7 @@ impl LaunchPolicy {
             source_fd: writer,
             target_fd: 3,
         });
-        self.background = true;
+        self.status = StatusMode::Principal;
         Ok(())
     }
 
@@ -346,7 +354,11 @@ impl Jail {
             .map_or(std::ptr::null(), CStr::as_ptr);
         let flags = (if policy.confined { CONFINED } else { 0 }) | if pty { PTY } else { 0 };
         #[cfg(target_os = "linux")]
-        let flags = flags | if policy.background { 8 } else { 0 };
+        let flags = flags
+            | match policy.status {
+                StatusMode::Namespace => 0,
+                StatusMode::Principal => 8,
+            };
         let (rows, cols) = if pty { (40, 120) } else { (0, 0) };
         let argv_len = abi_len(&argv)?;
         let env_len = abi_len(&env)?;
@@ -411,10 +423,10 @@ impl Jail {
             }
         };
         if code != 0 {
-            let end = error.iter().position(|v| *v == 0).unwrap_or(error.len());
+            let message = error.split(|v| *v == 0).next().unwrap_or_default();
             return Err(io::Error::other(format!(
                 "The process jail could not start the child: {}",
-                String::from_utf8_lossy(&error[..end])
+                String::from_utf8_lossy(message)
             )));
         }
         let [pid, input, output, diagnostic] = result;
@@ -481,7 +493,10 @@ impl Managed {
                 if n == -libc::ECHILD {
                     self.live = false;
                 }
-                Err(io::Error::from_raw_os_error(-n))
+                Err(io::Error::from_raw_os_error(
+                    n.checked_neg()
+                        .ok_or_else(|| invalid("Invalid jail wait error"))?,
+                ))
             }
             _ => Err(invalid("Invalid jail wait result")),
         }
@@ -498,7 +513,10 @@ impl Managed {
         if rc == 0 || rc == -libc::ESRCH {
             Ok(())
         } else {
-            Err(io::Error::from_raw_os_error(-rc))
+            Err(io::Error::from_raw_os_error(
+                rc.checked_neg()
+                    .ok_or_else(|| invalid("Invalid jail signal error"))?,
+            ))
         }
     }
 }
@@ -517,6 +535,33 @@ impl Jail {
 #[cfg(target_os = "linux")]
 static WAKE: std::sync::Condvar = std::sync::Condvar::new();
 #[cfg(target_os = "linux")]
+fn reap_pending() {
+    let mut pending = Vec::new();
+    loop {
+        {
+            let mut queue = DEFERRED.lock().unwrap_or_else(PoisonError::into_inner);
+            while pending.is_empty() && queue.is_empty() {
+                queue = WAKE.wait(queue).unwrap_or_else(PoisonError::into_inner);
+            }
+            let mut batch = std::mem::take(&mut *queue);
+            drop(queue);
+            pending.append(&mut batch);
+        }
+        let mut failed = false;
+        pending.retain_mut(|owner| {
+            let sent = owner.signal(libc::SIGKILL);
+            let result = owner.wait(true);
+            failed |= sent.is_err() || result.is_err();
+            owner.live
+        });
+        if failed {
+            RETRY_ERRORS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+#[cfg(target_os = "linux")]
 fn ensure_reaper() -> io::Result<()> {
     static REAPER: Mutex<Option<std::thread::JoinHandle<()>>> = Mutex::new(None);
     let mut reaper = REAPER
@@ -525,31 +570,7 @@ fn ensure_reaper() -> io::Result<()> {
     if reaper.is_none() {
         let handle = std::thread::Builder::new()
             .name("jail-reap".into())
-            .spawn(|| {
-                let mut pending = Vec::new();
-                loop {
-                    {
-                        let mut queue = DEFERRED.lock().unwrap_or_else(PoisonError::into_inner);
-                        while pending.is_empty() && queue.is_empty() {
-                            queue = WAKE.wait(queue).unwrap_or_else(PoisonError::into_inner);
-                        }
-                        let mut batch = std::mem::take(&mut *queue);
-                        drop(queue);
-                        pending.append(&mut batch);
-                    }
-                    let mut failed = false;
-                    pending.retain_mut(|owner| {
-                        let sent = owner.signal(libc::SIGKILL);
-                        let result = owner.wait(true);
-                        failed |= sent.is_err() || result.is_err();
-                        owner.live
-                    });
-                    if failed {
-                        RETRY_ERRORS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(100));
-                }
-            })?;
+            .spawn(reap_pending)?;
         *reaper = Some(handle);
     }
     Ok(())
@@ -561,10 +582,10 @@ impl Managed {
             return;
         }
         let sent = self.signal(libc::SIGKILL).is_ok();
-        let until = std::time::Instant::now() + std::time::Duration::from_millis(250);
+        let start = std::time::Instant::now();
         while self.live {
             match self.wait(true) {
-                Ok(None) if sent && std::time::Instant::now() < until => {
+                Ok(None) if sent && start.elapsed() < std::time::Duration::from_millis(250) => {
                     std::thread::sleep(std::time::Duration::from_millis(2))
                 }
                 _ => break,
