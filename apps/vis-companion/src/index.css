@@ -411,11 +411,15 @@
 
 /* Keep an introductory paragraph and its list together across collapsed margins. */
 p:has(+ .markdown-list) {
-  margin-bottom: var(--layout-xs);
+  margin-bottom: var(--layout-sm);
 }
 
 p + .markdown-list {
-  margin-top: var(--layout-xs);
+  margin-top: var(--layout-sm);
+}
+
+.markdown-list > li > p:only-child {
+  margin-bottom: 0;
 }
 
 .markdown-list > li > p:first-child {
