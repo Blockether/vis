@@ -18,7 +18,7 @@ const JUMP_TO_LATEST_CLASS =
 
 const LiveVoicePanel = liveVoicePanel.Screen;
 
-function PhaseStatus({ model, joined }: { model: SessionViewModel; joined: boolean }) {
+export function PhaseStatus({ model, joined }: { model: SessionViewModel; joined: boolean }) {
   const { sessionAgentName, connected, runningTurn } = model.turnState;
   if (runningTurn?.status !== 'running') return null;
   const progress = connected && !runningTurn.cancelling ? runningTurn.progress : undefined;
@@ -36,7 +36,14 @@ function PhaseStatus({ model, joined }: { model: SessionViewModel; joined: boole
   };
   if (joined) return <TeamPhase {...props} />;
   return (
-    <div data-live-phase className="w-full min-w-0 pb-(--layout-sm)">
+    // The same inset as the queue and the composer. A queue frames the line as the top of its card.
+    <div
+      data-live-phase
+      className={cn(
+        'w-full min-w-0 border border-b-0 px-(--layout-gutter)',
+        model.turnQueue.visibleQueue.length > 0 ? 'border-edge py-(--layout-sm)' : 'border-transparent pb-(--layout-sm)',
+      )}
+    >
       <TurnPhaseLine docked {...props} />
     </div>
   );
