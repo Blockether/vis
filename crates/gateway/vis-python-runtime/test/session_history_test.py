@@ -36,14 +36,32 @@ def turn(position, blocks=2):
                 "status": "done",
                 "model": "glm-5.3",
                 "blocks": [
-                    {"position": b, "id": f"b{b}", "code": text("req", "print(1)"),
-                     "stdout": text("out", BODIES["out"]), "error": None,
-                     "shells": [{"name": "bash-1", "state": "exited", "exit": 101,
-                                 "output": text("ans", "cargo test")}]}
+                    {
+                        "position": b,
+                        "id": f"b{b}",
+                        "code": text("req", "print(1)"),
+                        "stdout": text("out", BODIES["out"]),
+                        "error": None,
+                        "shells": [
+                            {
+                                "name": "bash-1",
+                                "state": "exited",
+                                "exit": 101,
+                                "output": text("ans", "cargo test"),
+                            }
+                        ],
+                    }
                     for b in range(1, blocks + 1)
                 ],
-                "routing": [{"kind": "provider-fallback", "from_model": "glm-5.3",
-                             "to_model": "kimi-k2", "reason": "rate-limit", "error": "429"}],
+                "routing": [
+                    {
+                        "kind": "provider-fallback",
+                        "from_model": "glm-5.3",
+                        "to_model": "kimi-k2",
+                        "reason": "rate-limit",
+                        "error": "429",
+                    }
+                ],
             }
         ],
     }
@@ -52,15 +70,26 @@ def turn(position, blocks=2):
 def summary(position):
     """A turn of an index without a range: counts, no blocks."""
     row = {k: v for k, v in turn(position).items() if k != "iterations"}
-    row.update(iteration_count=12, block_count=11, failed_block_count=2,
-               error=text("ans", "uv: not found"))
+    row.update(
+        iteration_count=12,
+        block_count=11,
+        failed_block_count=2,
+        error=text("ans", "uv: not found"),
+    )
     return row
 
 
 def index(turns):
-    return {"session": {"id": "13c8f949-37e1", "title": "Fix /tmp", "channel": "tui",
-                        "model": "glm-5.3", "turn_count": len(turns)},
-            "turns": turns}
+    return {
+        "session": {
+            "id": "13c8f949-37e1",
+            "title": "Fix /tmp",
+            "channel": "tui",
+            "model": "glm-5.3",
+            "turn_count": len(turns),
+        },
+        "turns": turns,
+    }
 
 
 def reader(calls):
@@ -132,9 +161,23 @@ class HistoryTest(unittest.TestCase):
         self.assertEqual(s.turns[0].answer.preview, BODIES["ans"])
 
     def test_search_rows_keep_their_source(self):
-        found = {"words": ["SUN_LEN"], "matched_words": 1, "turns_scanned": 7, "count": 1,
-                 "matches": [{"turn": 2, "iteration": 1, "block": 3, "part": "stdout",
-                              "line": 4, "text": "SUN_LEN", "source": text("out", BODIES["out"])}]}
+        found = {
+            "words": ["SUN_LEN"],
+            "matched_words": 1,
+            "turns_scanned": 7,
+            "count": 1,
+            "matches": [
+                {
+                    "turn": 2,
+                    "iteration": 1,
+                    "block": 3,
+                    "part": "stdout",
+                    "line": 4,
+                    "text": "SUN_LEN",
+                    "source": text("out", BODIES["out"]),
+                }
+            ],
+        }
         m = asyncio.run(history.read(done(found)))
         self.assertEqual((m.count, m[0].block), (1, 3))
         self.assertIn("t2i1b3 stdout:4", str(m))

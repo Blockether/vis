@@ -378,11 +378,13 @@ def test_outside_shell_idle_time_uses_the_last_output_and_stops_at_exit(
     run = _outside._Run("true", None, {})
     run.process.wait(timeout=5)
     run.poll()
-    run.started_at = 50
-    run.finished_at = 65
-    os.utime(run.log_path, (55, 55))
+    # Keep the fixture within log retention while the background sweeper runs.
+    end = int(time.time())
+    run.started_at = end - 15
+    run.finished_at = end
+    os.utime(run.log_path, (end - 10, end - 10))
     assert _outside._result(run, "run")["idle_ms"] == 10_000
-    os.utime(run.log_path, (45, 45))
+    os.utime(run.log_path, (end - 20, end - 20))
     assert _outside._result(run, "run")["idle_ms"] == 15_000
 
 

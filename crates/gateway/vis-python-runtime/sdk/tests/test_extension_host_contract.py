@@ -38,13 +38,15 @@ def test_python_operations_in_the_extension_host_contract():
 
 
 def test_extension_worker_frame_fixture():
-    fixtures = (
-        CONTRACT / "fixtures/extension-host.json"
-    )
+    fixtures = CONTRACT / "fixtures/extension-host.json"
     examples = json.loads(fixtures.read_text(encoding="utf-8"))
     for example in examples["valid_frames"]:
         value = example["value"]
-        assert _contracts.validate("extension-host", example["definition"], value) == value
+        assert (
+            _contracts.validate("extension-host", example["definition"], value) == value
+        )
     for example in examples["invalid_frames"]:
         with pytest.raises(ValueError):
-            _contracts.validate("extension-host", example["definition"], example["value"])
+            _contracts.validate(
+                "extension-host", example["definition"], example["value"]
+            )

@@ -89,8 +89,7 @@ def test_a_send_inside_vis_needs_no_jsonschema(monkeypatch):
 
     with Engine() as backend, backend.bind(session_id="test"):
         assert (
-            vis.View.open("Deploy", vis.ui.status("now", "waiting"), flush=0).id
-            == "v1"
+            vis.View.open("Deploy", vis.ui.status("now", "waiting"), flush=0).id == "v1"
         )
     assert sent == ["View.open"]
 

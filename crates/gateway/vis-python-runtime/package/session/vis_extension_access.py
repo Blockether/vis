@@ -40,8 +40,10 @@ def connection_name(address):
         ip = ipaddress.ip_address(host)
     except ValueError:
         host = host.removesuffix(".").lower()
-        if not host or len(host) > 253 or not all(
-            _DNS.fullmatch(label) for label in host.split(".")
+        if (
+            not host
+            or len(host) > 253
+            or not all(_DNS.fullmatch(label) for label in host.split("."))
         ):
             return None
     else:
@@ -63,7 +65,9 @@ def requested_name(kind, name):
     if bracketed:
         host = host[1:-1]
     result = connection_name((host, int(port)))
-    return result if result is not None and result.startswith("[") == bracketed else None
+    return (
+        result if result is not None and result.startswith("[") == bracketed else None
+    )
 
 
 class AccessRequests:
@@ -93,7 +97,10 @@ class AccessRequests:
 
         def request(kind, name):
             if self._active is not active:
-                raise Fault("access-denied", "Use the active extension call for this access request.")
+                raise Fault(
+                    "access-denied",
+                    "Use the active extension call for this access request.",
+                )
             self._request(kind, requested_name(kind, name))
 
         token = _handler.set(request)
@@ -122,16 +129,27 @@ class AccessRequests:
             if active is not None and active[0] == thread:
                 requests._request(kind, name)
                 return
-        raise Fault("access-denied", "This operation needs an active call and a valid access identity.")
+        raise Fault(
+            "access-denied",
+            "This operation needs an active call and a valid access identity.",
+        )
 
     def _request(self, kind, name):
         active = self._active
         if name is None or active is None or active[0] != get_ident():
-            raise Fault("access-denied", "This operation needs an active call and a valid access identity.")
+            raise Fault(
+                "access-denied",
+                "This operation needs an active call and a valid access identity.",
+            )
         _, extension, call, exchange = active
-        reply = exchange(call, "access-request", {"extension": extension, "kind": kind, "name": name})
+        reply = exchange(
+            call, "access-request", {"extension": extension, "kind": kind, "name": name}
+        )
         if not isinstance(reply, dict) or reply.get("is_approved") is not True:
-            raise Fault("access-denied", "Approve the access request before retrying this operation.")
+            raise Fault(
+                "access-denied",
+                "Approve the access request before retrying this operation.",
+            )
 
 
 def active_access(requests, extension, call, exchange):

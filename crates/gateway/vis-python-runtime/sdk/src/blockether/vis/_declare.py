@@ -1081,7 +1081,8 @@ class Extension:
         *,
         setting_declarations: Callable[
             [list[dict[str, object]]], Sequence[Mapping[str, Any]]
-        ] | None = None,
+        ]
+        | None = None,
     ) -> _CompiledExtension:
         binding = _binding.current.get()
         host = binding.backend if binding is not None else None

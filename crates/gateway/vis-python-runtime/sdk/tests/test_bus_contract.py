@@ -8,9 +8,7 @@ from blockether.vis.testing import LocalBackend
 from sdk_paths import CONTRACT
 
 _TABLE = json.loads(
-    (
-        CONTRACT / "fixtures/bus-delivery.json"
-    ).read_text(encoding="utf-8")
+    (CONTRACT / "fixtures/bus-delivery.json").read_text(encoding="utf-8")
 )
 
 

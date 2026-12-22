@@ -20,7 +20,9 @@ def index():
             {
                 "position": 1,
                 "id": "t1",
-                "answer": {"$text": {"ref": REF, "chars": len(ANSWER), "preview": ANSWER[:160]}},
+                "answer": {
+                    "$text": {"ref": REF, "chars": len(ANSWER), "preview": ANSWER[:160]}
+                },
                 "iterations": [],
             }
         ],
@@ -37,7 +39,10 @@ def gateway(requests):
             requests.append((url.path, query))
             start = int(query["from"][0])
             end = start + 1000
-            return 200, {"text": ANSWER[start:end], "next": end if end < len(ANSWER) else None}
+            return 200, {
+                "text": ANSWER[start:end],
+                "next": end if end < len(ANSWER) else None,
+            }
         if url.path.endswith("/history"):
             requests.append((url.path, query))
             return 200, index()
@@ -59,7 +64,10 @@ def test_history_reads_the_index_and_whole_texts():
     assert requests[0] == (route, {"turn": ["1"]})
     assert [r[1]["from"] for r in requests[1:-1]] == [["0"], ["1000"]]
     assert all(r[0] == f"{route}/text" and r[1]["ref"] == [REF] for r in requests[1:-1])
-    assert requests[-1] == (route, {"from_turn": ["1"], "to_turn": ["2"], "search": ["typo"]})
+    assert requests[-1] == (
+        route,
+        {"from_turn": ["1"], "to_turn": ["2"], "search": ["typo"]},
+    )
 
 
 def test_search_matches_are_a_list_with_a_numeric_count():
@@ -76,7 +84,9 @@ def test_search_matches_are_a_list_with_a_numeric_count():
 def test_a_summary_turn_points_to_its_blocks():
     from blockether.vis._entities import history
 
-    found = history.convert({"session": {"id": SID}, "turns": [{"position": 1}]}, None, None, "sync")
+    found = history.convert(
+        {"session": {"id": SID}, "turns": [{"position": 1}]}, None, None, "sync"
+    )
     with pytest.raises(AttributeError, match=r"history\(turn=N\)"):
         _ = found.turns[0].iterations
 
@@ -97,7 +107,9 @@ def test_refuses_what_the_gateway_route_refuses(status):
         if result := compatible(method, path, body):
             return result
         if urlsplit(path).path.endswith("/history"):
-            return status, {"error": {"code": "bad-selector", "message": "Unknown selector"}}
+            return status, {
+                "error": {"code": "bad-selector", "message": "Unknown selector"}
+            }
         return 200, {"id": "S"}
 
     with endpoint(respond) as (url, _), Client.gateway(url):

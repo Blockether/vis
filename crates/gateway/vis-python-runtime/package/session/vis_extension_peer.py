@@ -42,7 +42,9 @@ def configure_tls(request):
         import tls_policy
     finally:
         sys.path.pop(0)
-    tls_policy.configure(request.get("limits", {}).get("settings", {}).get("tls_strict") is not False)
+    tls_policy.configure(
+        request.get("limits", {}).get("settings", {}).get("tls_strict") is not False
+    )
 
 
 MAX_SOURCE = 1024 * 1024
@@ -188,7 +190,9 @@ def log_call_trace(error):
         frames.append(f"  {filename[:96]}:{tb.tb_lineno} in {name[:96]}")
         tb = tb.tb_next
     try:
-        print("Extension call traceback:", *frames, sep="\n", file=sys.stderr, flush=True)
+        print(
+            "Extension call traceback:", *frames, sep="\n", file=sys.stderr, flush=True
+        )
     except (OSError, ValueError):
         pass
 
@@ -198,7 +202,9 @@ def error_reply(error, *, calling=False):
         log_call_trace(error)
     code = getattr(error, "code", None)
     return {
-        "code": code if isinstance(code, str) and code.strip() and len(code) <= 256 else "extension-error",
+        "code": code
+        if isinstance(code, str) and code.strip() and len(code) <= 256
+        else "extension-error",
         "message": error_message(error),
     }
 
@@ -244,7 +250,9 @@ class Extension:
         if request.get("origin") == "discovered":
             if request.get("access_requests") is True:
                 self.access_requests = AccessRequests()
-            path = loose_entry(request["package_dir"], request["implementation"], entry_file)
+            path = loose_entry(
+                request["package_dir"], request["implementation"], entry_file
+            )
             source_dir = request.get("source_dir")
             loose = self.discovered or discover_loose(
                 path, load_module, source_dir, name=self.module_name
@@ -254,12 +262,17 @@ class Extension:
                 or loose.source_dir != source_dir
                 or loose.declaration != declaration
             ):
-                raise Fault("discovery-changed", "Rediscover the extension before binding it.")
+                raise Fault(
+                    "discovery-changed", "Rediscover the extension before binding it."
+                )
             for name, handler in loose.tools.items():
                 require_async_tool(name, handler)
             return loose.bind(self)
         if self.discovered is not None:
-            raise Fault("invalid-entry", "Bind a discovered extension with its discovery origin.")
+            raise Fault(
+                "invalid-entry",
+                "Bind a discovered extension with its discovery origin.",
+            )
         path = entry_file(request["package_dir"], request["implementation"])
         self.owner = declaration.get("name")
         problems = check_source(path, declaration)
@@ -344,7 +357,7 @@ class Extension:
         if request["kind"] != "tool" or name not in self.tools:
             raise Fault("unknown-target", "Select a bound tool.")
         from blockether.vis._extension_bindings import tool_arguments
-        from blockether.vis._records import encode, encode_plain
+        from blockether.vis._records import encode
 
         arguments = request["arguments"]
         if self.discovered is not None:
@@ -372,8 +385,12 @@ class Extension:
             return {
                 "protocol_version": 1,
                 "capabilities": [
-                    "call_owned_input", "call_owned_bus", "discover",
-                    "input_validators", "view_events", "packages",
+                    "call_owned_input",
+                    "call_owned_bus",
+                    "discover",
+                    "input_validators",
+                    "view_events",
+                    "packages",
                 ],
             }
         if operation in {"cancel", "stop"}:
@@ -395,7 +412,9 @@ class Extension:
         if self.tools is not None and operation == "call":
             with (
                 self.backend.activate(self.owner, request, host_call),
-                active_access(self.access_requests, self.owner, request.get("call"), host_call),
+                active_access(
+                    self.access_requests, self.owner, request.get("call"), host_call
+                ),
             ):
                 return self.call(request, host_call)
         raise Fault(
@@ -417,7 +436,9 @@ def invoke_callback(handler, request, host_call):
 
     def printer(message):
         if not active or get_ident() != owner:
-            raise Fault("inactive-call", "Provider output needs an active sign-in call.")
+            raise Fault(
+                "inactive-call", "Provider output needs an active sign-in call."
+            )
         return host_call(request["call"], "provider-auth-print", str(message))
 
     if section == "providers":
@@ -453,19 +474,24 @@ def read_frame(stream):
 
 
 def serve_legacy(request, extension, read, send, ids):
-    from blockether.vis._backend._runtime_extension_calls import Cancelled, service_reply
+    from blockether.vis._backend._runtime_extension_calls import (
+        Cancelled,
+        service_reply,
+    )
 
     active = []
 
     def host_call(call, service, payload):
         frame_id = next(ids)
-        send({
-            "id": frame_id,
-            "op": "host_call",
-            "call": call,
-            "service": service,
-            "payload": payload,
-        })
+        send(
+            {
+                "id": frame_id,
+                "op": "host_call",
+                "call": call,
+                "service": service,
+                "payload": payload,
+            }
+        )
         return service_reply(frame_id, read, send, dispatch, active, Fault)
 
     def dispatch(request):
@@ -497,17 +523,21 @@ def serve_legacy(request, extension, read, send, ids):
 
 
 def send_cancelled(send, frame_id):
-    send({
-        "id": frame_id,
-        "error": {"code": "cancelled", "message": "The host cancelled this call."},
-    })
+    send(
+        {
+            "id": frame_id,
+            "error": {"code": "cancelled", "message": "The host cancelled this call."},
+        }
+    )
 
 
 def send_unknown_package(send, request):
-    send({
-        "id": request["id"],
-        "error": {"code": "unknown-target", "message": "Select a bound package."},
-    })
+    send(
+        {
+            "id": request["id"],
+            "error": {"code": "unknown-target", "message": "Select a bound package."},
+        }
+    )
 
 
 _package_environment = ContextVar("vis_package_environment", default=None)
@@ -613,7 +643,9 @@ class PackageLane:
                 raise
             send_cancelled(self.worker.send, frame_id)
         except Exception as error:
-            self.worker.send({"id": frame_id, "error": error_reply(error, calling=calling)})
+            self.worker.send(
+                {"id": frame_id, "error": error_reply(error, calling=calling)}
+            )
         finally:
             _package_environment.reset(token)
             if calling:
@@ -630,32 +662,43 @@ class PackageLane:
                     raise Cancelled(call)
 
     def host_call(self, call, service, payload):
-        from blockether.vis._backend._runtime_extension_calls import MAX_CALL_DEPTH, _nested_call
+        from blockether.vis._backend._runtime_extension_calls import (
+            MAX_CALL_DEPTH,
+            _nested_call,
+        )
 
         worker = self.worker
         frame_id = next(worker.ids)
         with worker.changed:
             worker.replies[frame_id] = None
         try:
-            worker.send({
-                "id": frame_id,
-                "op": "host_call",
-                "package": self.name,
-                "call": call,
-                "service": service,
-                "payload": payload,
-            })
+            worker.send(
+                {
+                    "id": frame_id,
+                    "op": "host_call",
+                    "package": self.name,
+                    "call": call,
+                    "service": service,
+                    "payload": payload,
+                }
+            )
             while True:
                 with worker.changed:
                     self.check_cancelled()
                     if worker.stopped:
-                        raise Fault("protocol-mismatch", "The host closed the connection.")
+                        raise Fault(
+                            "protocol-mismatch", "The host closed the connection."
+                        )
                     reply = worker.replies[frame_id]
                     if reply is not None:
                         break
                     # The host admits only causal nested calls while this lane is
                     # parked, just as on the legacy connection.
-                    if self.active and self.requests and len(self.active) < MAX_CALL_DEPTH:
+                    if (
+                        self.active
+                        and self.requests
+                        and len(self.active) < MAX_CALL_DEPTH
+                    ):
                         nested = self.requests.popleft()
                         self.active.append(nested["call"])
                     else:
@@ -666,7 +709,9 @@ class PackageLane:
                 raise Fault(error["code"], error["message"])
             if "value" in reply:
                 return reply["value"]
-            raise Fault("protocol-mismatch", "Expected a reply to the host service call.")
+            raise Fault(
+                "protocol-mismatch", "Expected a reply to the host service call."
+            )
         finally:
             with worker.changed:
                 del worker.replies[frame_id]
@@ -700,26 +745,37 @@ class PackageWorker:
         lane = self.lanes.get(name) if isinstance(name, str) else None
         if op == "bind":
             if not isinstance(name, str) or not 1 <= len(name) <= 128:
-                raise Fault("invalid-entry", "Give a package name of 1 to 128 characters.")
+                raise Fault(
+                    "invalid-entry", "Give a package name of 1 to 128 characters."
+                )
             if lane is not None:
                 raise Fault("unsupported", "That package is already bound.")
             environment = request.get("environment", {})
             if not isinstance(environment, dict) or not all(
                 isinstance(value, str) for value in environment.values()
             ):
-                raise Fault("invalid-entry", "Give string values in the package environment.")
+                raise Fault(
+                    "invalid-entry", "Give string values in the package environment."
+                )
             if not self.lanes:
-                os.environ = PackageEnvironment()
-            lane = self.lanes[name] = PackageLane(self, name, len(self.lanes) + 1, environment)
+                # Keep the native environment intact under the per-package overlay.
+                os.environ = PackageEnvironment()  # noqa: B003
+            lane = self.lanes[name] = PackageLane(
+                self, name, len(self.lanes) + 1, environment
+            )
         elif op not in {"call", "cancel"}:
-            raise Fault("unsupported", "This operation is not available in this worker state.")
+            raise Fault(
+                "unsupported", "This operation is not available in this worker state."
+            )
         if lane is None:
             send_unknown_package(self.send, request)
         elif op == "cancel":
             call = request["call"]
             with self.changed:
                 self.send({"id": frame_id, "value": None})
-                if call in lane.active or any(row.get("call") == call for row in lane.requests):
+                if call in lane.active or any(
+                    row.get("call") == call for row in lane.requests
+                ):
                     lane.cancelled.add(call)
                     self.changed.notify_all()
         else:
@@ -741,6 +797,7 @@ def serve():
     send_lock = Lock()
     reader, writer = control_pipes()
     with reader, writer:
+
         def read():
             return read_frame(reader)
 

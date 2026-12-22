@@ -263,9 +263,7 @@ def test_sdk_cancel_does_not_wait_for_unwatch(monkeypatch, live_host):
 
 
 def test_closed_watch_updates_interrupted_before_the_next_read(live_host):
-    with vis.View.open(
-        "Wait", *[vis.ui.status("now", "Ready")], flush=60
-    ) as view:
+    with vis.View.open("Wait", *[vis.ui.status("now", "Ready")], flush=60) as view:
         recorder = live_host.live_view(view.id)
         assert view.is_interrupted is False
         watch = view.changed()

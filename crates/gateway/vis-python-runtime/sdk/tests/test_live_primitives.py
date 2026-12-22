@@ -133,9 +133,7 @@ def test_operator_presses_wake_the_producer_and_are_counted(backend):
 
 
 def test_shared_fixture_covers_every_primitive_and_spinner():
-    fixture = (
-        CONTRACT / "fixtures/live-primitives.json"
-    )
+    fixture = CONTRACT / "fixtures/live-primitives.json"
     from blockether.vis._contracts import definition
 
     nodes = []
@@ -1231,9 +1229,7 @@ def test_timeline_hosts_refuse_what_the_engine_refuses(monkeypatch, host_kind):
     )
     limit = branch["properties"]["lanes"]["maxItems"]
     late = {"id": "a", "label": "A", "tone": "ok", "start": 9, "end": 3}
-    with vis.View.open(
-        "Jobs", *[vis.ui.timeline("jobs", lanes=[])], flush=0
-    ) as view:
+    with vis.View.open("Jobs", *[vis.ui.timeline("jobs", lanes=[])], flush=0) as view:
         jobs = view["jobs"]
         with pytest.raises(RuntimeError, match="ends before it starts"):
             jobs.set("a", "A", 9, end=3)

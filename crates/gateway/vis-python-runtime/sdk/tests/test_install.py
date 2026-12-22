@@ -60,7 +60,9 @@ def isolated(tmp_path, monkeypatch):
     (package / "release-tag").write_text(TAG)
     files = importlib.resources.files
     monkeypatch.setattr(
-        importlib.resources, "files", lambda name: package if name == "blockether.vis" else files(name)
+        importlib.resources,
+        "files",
+        lambda name: package if name == "blockether.vis" else files(name),
     )
     return tmp_path
 

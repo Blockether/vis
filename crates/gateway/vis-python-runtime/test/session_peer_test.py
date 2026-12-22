@@ -350,7 +350,7 @@ class IdlePeer(unittest.TestCase):
     def test_inline_args_match_single_frame_encoding_and_limits(self):
         wire = self.peer.Wire(None, None)
         frame = {"id": 5, "op": "invoke", "eval": 1, "revision": 1, "tool": "echo"}
-        args = {"key": ["ł🚀\n\"}", None, True, 12.5]}
+        args = {"key": ['ł🚀\n"}', None, True, 12.5]}
         size = len(self.peer.encode(args))
         limits = dict(wire.limits, args_bytes=size, depth=3)
         wire.send(frame, args_json=self.peer.invoke_args(args, limits))
@@ -616,8 +616,12 @@ print(*result)
         self.assertEqual(request["tool"], "session.apropos")
         facts = json.loads(host.read_bulk(request["id"]))["facts"]
         self.assertIn("imcp.messages_fetch", facts["names"])
-        self.assertTrue(facts["docs"]["imcp.messages_fetch"].startswith("Fetch messages."))
-        self.assertEqual(facts["sigs"]["imcp.messages_fetch"], "(chat, *, limit=None, **extra)")
+        self.assertTrue(
+            facts["docs"]["imcp.messages_fetch"].startswith("Fetch messages.")
+        )
+        self.assertEqual(
+            facts["sigs"]["imcp.messages_fetch"], "(chat, *, limit=None, **extra)"
+        )
 
     def test_prompt_teaches_public_file_shell_and_async_calls(self):
         descriptor = json.loads((ROOT / "package/session/vis-runtime.json").read_text())
@@ -1056,7 +1060,10 @@ sys.addaudithook(deny_socket)
             if frame.get("op") == "invoke_cancel":
                 host.send({"id": frame["id"], "value": "accepted"})
                 host.send(
-                    {"id": frame["call"], "error": {"code": "cancelled", "message": "x"}}
+                    {
+                        "id": frame["call"],
+                        "error": {"code": "cancelled", "message": "x"},
+                    }
                 )
         self.assertFalse([f for f in frames if f.get("op") == "invoke"], frames)
         self.assertEqual(
@@ -1494,7 +1501,11 @@ print(a,b,c,d,sep=chr(10))""",
                 {"__vis_page__": {"text": "file", "all": {"token": "opaque"}}},
                 "history",
                 "opened",
-                {"value": ["show"], "row_displays": ["show"], "__vis_display__": "show"},
+                {
+                    "value": ["show"],
+                    "row_displays": ["show"],
+                    "__vis_display__": "show",
+                },
             ],
             strict=True,
         ):
@@ -1657,7 +1668,11 @@ print(a.stdout, b.stdout)
         self.assertEqual(output, "a b\n", result)
 
     def reply_bytes(self, host, handle, stdout, stderr):
-        streams = (("out", stdout),) if stderr is None else (("stdout", stdout), ("stderr", stderr))
+        streams = (
+            (("out", stdout),)
+            if stderr is None
+            else (("stdout", stdout), ("stderr", stderr))
+        )
         for stream, text in streams:
             request = host.read()
             self.assertEqual(request["tool"], "session.shell_operation")

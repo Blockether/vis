@@ -20,7 +20,9 @@ def install(read_text):
 
 async def _whole(ref, session_id=None):
     if _read_text is None:
-        raise RuntimeError("read_session texts can be read only inside a session block.")
+        raise RuntimeError(
+            "read_session texts can be read only inside a session block."
+        )
     parts, start = [], 0
     while True:
         args = {"ref": ref, "from": start}
@@ -104,7 +106,7 @@ class Turn(Node):
         blocks = self.get("block_count") or 0
         failed = self.get("failed_block_count") or 0
         counts = f"{its:>3} it {blocks:>3} b" + (f" {failed} ✗" if failed else "")
-        head = f't{self.get("position")} {str(self.get("status", "")):<8} {counts}  {_preview(self.get("request"))}'
+        head = f"t{self.get('position')} {str(self.get('status', '')):<8} {counts}  {_preview(self.get('request'))}"
         if self.get("answer"):
             head += f"  → {_preview(self['answer'])}"
         elif self.get("error"):
@@ -115,34 +117,54 @@ class Turn(Node):
         if "iterations" not in self:
             return f"{self.line()}\nBlocks: read_session(turn={self.get('position')})"
         its = self.get("iterations") or []
-        secs = f' · {self["duration_ms"] / 1000:.0f} s' if self.get("duration_ms") else ""
-        lines = [f't{self.get("position")} {self.get("status")} · {len(its)} it{secs} · {_preview(self.get("request"), 60)}']
+        secs = (
+            f" · {self['duration_ms'] / 1000:.0f} s" if self.get("duration_ms") else ""
+        )
+        lines = [
+            f"t{self.get('position')} {self.get('status')} · {len(its)} it{secs} · {_preview(self.get('request'), 60)}"
+        ]
         for it in its:
-            tag = f' i{it.get("position")} {_cut(it.get("model") or "", 14):<14}'
+            tag = f" i{it.get('position')} {_cut(it.get('model') or '', 14):<14}"
             for route in it.get("routing") or []:
-                why = " ".join(str(route.get(k)) for k in ("reason", "error") if route.get(k))
-                hop = f'{route.get("from_model") or "?"} → {route.get("to_model") or "retry"}'
-                lines.append(_clip(f'{tag} ⚠ {route.get("kind") or "routing"} {hop} {_cut(why, 80)}'))
+                why = " ".join(
+                    str(route.get(k)) for k in ("reason", "error") if route.get(k)
+                )
+                hop = f"{route.get('from_model') or '?'} → {route.get('to_model') or 'retry'}"
+                lines.append(
+                    _clip(
+                        f"{tag} ⚠ {route.get('kind') or 'routing'} {hop} {_cut(why, 80)}"
+                    )
+                )
                 tag = " " * len(tag)
             for block in it.get("blocks") or []:
                 code = _preview(block.get("code"), 30)
                 if block.get("error"):
-                    rest = f'error  {code}  ✗ {_preview(block["error"], 60)}'
+                    rest = f"error  {code}  ✗ {_preview(block['error'], 60)}"
                 else:
                     out = block.get("stdout")
-                    rest = f"ok     {code}" + (f"  stdout {_size(out['chars'])}" if out else "")
+                    rest = f"ok     {code}" + (
+                        f"  stdout {_size(out['chars'])}" if out else ""
+                    )
                 for shell in block.get("shells") or []:
-                    end = shell.get("exit") if shell.get("exit") is not None else shell.get("state") or "running"
-                    rest += f'  $ {shell.get("name")} → {end}'
-                lines.append(_clip(f'{tag} b{block.get("position")} {rest}'))
+                    end = (
+                        shell.get("exit")
+                        if shell.get("exit") is not None
+                        else shell.get("state") or "running"
+                    )
+                    rest += f"  $ {shell.get('name')} → {end}"
+                lines.append(_clip(f"{tag} b{block.get('position')} {rest}"))
                 tag = " " * len(tag)
         if self.get("error"):
-            lines.append(_clip(f'✗ {_preview(self["error"], 120)}'))
+            lines.append(_clip(f"✗ {_preview(self['error'], 120)}"))
         if self.get("answer"):
-            lines.append(f'answer {self["answer"]["chars"]} chars')
+            lines.append(f"answer {self['answer']['chars']} chars")
         if len(lines) > LINES:
             hidden = len(lines) - LINES + 1
-            lines = lines[: LINES - 2] + [f"… {hidden} more lines: walk turn.iterations"] + lines[-1:]
+            lines = (
+                lines[: LINES - 2]
+                + [f"… {hidden} more lines: walk turn.iterations"]
+                + lines[-1:]
+            )
         return "\n".join(lines)
 
     __repr__ = __str__ = detail
@@ -152,9 +174,11 @@ class Session(Node):
     """The index of one session: its facts and `turns`."""
 
     def __str__(self):
-        facts = [f'session {str(self.get("id", ""))[:8]} "{_cut(self.get("title") or "", 40)}"']
+        facts = [
+            f'session {str(self.get("id", ""))[:8]} "{_cut(self.get("title") or "", 40)}"'
+        ]
         facts += [str(v) for v in (self.get("channel"), self.get("model")) if v]
-        facts.append(f'{self.get("turn_count", len(self.turns))} turns')
+        facts.append(f"{self.get('turn_count', len(self.turns))} turns")
         turns = self.get("turns") or []
         if len(turns) == 1:
             return f"{_cut(' · '.join(facts), WIDTH)}\n{turns[0].detail()}"
@@ -162,7 +186,11 @@ class Session(Node):
         room = LINES - 2
         if len(rows) > room:
             half = (room - 1) // 2
-            rows = rows[:half] + [f"… {len(rows) - 2 * half} turns: s.turns"] + rows[-half:]
+            rows = (
+                rows[:half]
+                + [f"… {len(rows) - 2 * half} turns: s.turns"]
+                + rows[-half:]
+            )
         if any("iterations" in t for t in turns):
             hint = "Read a text: await s.turns[i].iterations[j].blocks[k].stdout.read()"
         else:
@@ -189,12 +217,18 @@ class Matches(list):
         head = f"{self.count} matches · {self.turns_scanned} turns scanned"
         rows = []
         for m in self[: LINES - 2]:
-            place = f't{m.get("turn")}' + "".join(
+            place = f"t{m.get('turn')}" + "".join(
                 f"{p[0]}{m[p]}" for p in ("iteration", "block") if m.get(p) is not None
             )
-            rows.append(_clip(f'{place} {m.get("part")}:{m.get("line")}  {_cut(m.get("text"), WIDTH)}'))
+            rows.append(
+                _clip(
+                    f"{place} {m.get('part')}:{m.get('line')}  {_cut(m.get('text'), WIDTH)}"
+                )
+            )
         if len(self) > len(rows):
-            rows.append(f"… {len(self) - len(rows)} more: m[i].text, await m[i].source.read()")
+            rows.append(
+                f"… {len(self) - len(rows)} more: m[i].text, await m[i].source.read()"
+            )
         return "\n".join([head, *rows])
 
     __repr__ = __str__
@@ -213,7 +247,10 @@ def _wrap(value, kind=Node, session_id=None):
         text.session_id = session_id
         return text
     return kind(
-        {key: _wrap(item, _KINDS.get(key, Node), session_id) for key, item in value.items()}
+        {
+            key: _wrap(item, _KINDS.get(key, Node), session_id)
+            for key, item in value.items()
+        }
     )
 
 
@@ -223,7 +260,11 @@ def convert(value):
         return Matches(value)
     if isinstance(value, dict) and "session" in value:
         sid = (value["session"] or {}).get("id")
-        return Session(_wrap({**value["session"], "turns": value.get("turns") or []}, session_id=sid))
+        return Session(
+            _wrap(
+                {**value["session"], "turns": value.get("turns") or []}, session_id=sid
+            )
+        )
     return _wrap(value)
 
 

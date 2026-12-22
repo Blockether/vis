@@ -48,10 +48,10 @@ def test_sequence_declaration_is_inert_and_describes_the_backing_field():
 
 
 def test_text_sequence_in_main_without_module_cache_entry(monkeypatch):
-    import __main__
-
     from blockether.vis._records import callback_result
     from blockether.vis._symbols import _contract_type
+
+    import __main__
 
     Result = make_dataclass("Result", [("x", "Marked[list[int], Projection]")])
 

@@ -1,7 +1,7 @@
 """Check local references without compiling or fetching publisher schemas."""
 
-from collections.abc import Iterator
 import json
+from collections.abc import Iterator
 from typing import Any
 
 _PREFIX = "#/$defs/"
@@ -16,7 +16,9 @@ def _refs(root: Any, shape: dict[str, Any], descend: bool) -> Iterator[str]:
         ref = node.get("$ref", "")
         if ref.startswith(_PREFIX):
             yield ref
-        for children in (shape["same"], shape["other"]) if descend else (shape["same"],):
+        for children in (
+            (shape["same"], shape["other"]) if descend else (shape["same"],)
+        ):
             pending.extend(node[key] for key in children["single"] if key in node)
             for key in children["array"]:
                 pending.extend(node.get(key, ()))
@@ -33,7 +35,9 @@ def problem(value: dict[str, Any], shape: dict[str, Any]) -> str | None:
         for group in value.get("groups", ())
         for row in group["methods"]
     )
-    rows.extend((f"Definition {name}", definitions[name]) for name in sorted(definitions))
+    rows.extend(
+        (f"Definition {name}", definitions[name]) for name in sorted(definitions)
+    )
     for owner, schema in rows:
         for ref in _refs(schema, shape, True):
             if ref[len(_PREFIX) :] not in definitions:

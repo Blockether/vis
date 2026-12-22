@@ -34,9 +34,7 @@ def type_name(value: object) -> str:
 def shape_text(mapping: Mapping[Any, Any]) -> str:
     """`Shape: {key: type, ...}` for at most 40 keys."""
     items = (
-        list(dict.items(mapping))
-        if type(mapping) is dict
-        else list(mapping.items())
+        list(dict.items(mapping)) if type(mapping) is dict else list(mapping.items())
     )
     parts = [f"{key}: {type_name(value)}" for key, value in items[:_SHAPE_KEYS]]
     if len(items) > _SHAPE_KEYS:

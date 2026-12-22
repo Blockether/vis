@@ -30,19 +30,32 @@ def test_tool_binding(worker, tmp_path, origin, async_tool):
     if origin != "plain":
         header = (
             "from blockether.vis import Extension\n"
-            + ("ext = Extension()\n" if origin == "package" else
-               "ext = Extension('greeter', description='A test extension.')\n")
+            + (
+                "ext = Extension()\n"
+                if origin == "package"
+                else "ext = Extension('greeter', description='A test extension.')\n"
+            )
             + "@ext.tool\n"
         )
     entry.write_text(
-        header + ("async " if async_tool else "")
+        header
+        + ("async " if async_tool else "")
         + 'def greet(name: str) -> str:\n    """Return a greeting."""\n'
         + "    return 'Hi ' + name\n",
         encoding="utf-8",
     )
     subprocess.run(
-        [sys.executable, "-I", "-B", "-c", PROBE,
-         str(worker), str(tmp_path), origin, str(async_tool)],
+        [
+            sys.executable,
+            "-I",
+            "-B",
+            "-c",
+            PROBE,
+            str(worker),
+            str(tmp_path),
+            origin,
+            str(async_tool),
+        ],
         check=True,
     )
 
@@ -86,4 +99,33 @@ else:
         assert str(error) == "Define tool 'greet' with async def."
     else:
         raise AssertionError("Bound a sync tool")
+"""
+
+
+def test_package_environment_is_local_to_each_context(worker):
+    subprocess.run(
+        [sys.executable, "-I", "-B", "-c", ENV_PROBE, str(worker)], check=True
+    )
+
+
+ENV_PROBE = """
+import os
+import sys
+from contextvars import Context
+
+sys.path.insert(0, sys.argv[1])
+from vis_extension_peer import PackageEnvironment, _package_environment
+
+key = "VIS_TEST_PACKAGE_OVERLAY"
+os.environ[key] = "host"
+env = PackageEnvironment()
+first, second = Context(), Context()
+first.run(_package_environment.set, {key: "first"})
+second.run(_package_environment.set, {key: "second"})
+first.run(env.__setitem__, key, "changed")
+assert first.run(env.get, key) == "changed"
+first.run(env.__delitem__, key)
+assert first.run(env.get, key) is None
+assert second.run(env.get, key) == "second"
+assert env[key] == os.environ[key] == "host"
 """

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 import __future__
-import __main__
 
 import ast
 import builtins
@@ -30,6 +29,8 @@ from typing import (
     get_args,
     get_origin,
 )
+
+import __main__
 
 from ._activity_runtime import activity_call, activity_spec
 from ._record_wire import _derived_names

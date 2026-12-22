@@ -34,14 +34,18 @@ class ProcessCommunicationTest(unittest.TestCase):
         with (
             patch.object(processes, "_call", side_effect=PermissionError) as sync,
             patch.object(
-                processes, "_call_async", new_callable=AsyncMock, side_effect=PermissionError
+                processes,
+                "_call_async",
+                new_callable=AsyncMock,
+                side_effect=PermissionError,
             ) as asynchronous,
         ):
             with self.subTest(api="Popen"):
                 with self.assertRaises(PermissionError):
                     processes.ShellPopen(["prog"], start_new_session=True)
                 sync.assert_called_once_with(
-                    processes.SHELL, {"options": {"argv": ["prog"], "start_new_session": True}}
+                    processes.SHELL,
+                    {"options": {"argv": ["prog"], "start_new_session": True}},
                 )
             for create, expected in (
                 (processes.create_exec, {"argv": ["prog"]}),
@@ -51,7 +55,8 @@ class ProcessCommunicationTest(unittest.TestCase):
                     with self.assertRaises(PermissionError):
                         asyncio.run(create("prog", start_new_session=True))
                     asynchronous.assert_awaited_with(
-                        processes.SHELL, {"options": {**expected, "start_new_session": True}}
+                        processes.SHELL,
+                        {"options": {**expected, "start_new_session": True}},
                     )
 
     def test_binary_pipes(self):
@@ -182,7 +187,10 @@ class ProcessEnvironmentTest(unittest.TestCase):
         )
 
     def test_shell_disabled_takes_priority(self):
-        with patch.object(processes, "_call", None), self.assertRaisesRegex(RuntimeError, "shell commands are off"):
+        with (
+            patch.object(processes, "_call", None),
+            self.assertRaisesRegex(RuntimeError, "shell commands are off"),
+        ):
             processes.ShellPopen(["prog"], env={})
 
 
@@ -192,7 +200,10 @@ class LaunchOperationTest(unittest.TestCase):
         with (
             patch.object(processes, "_call", side_effect=PermissionError) as sync,
             patch.object(
-                processes, "_call_async", new_callable=AsyncMock, side_effect=PermissionError
+                processes,
+                "_call_async",
+                new_callable=AsyncMock,
+                side_effect=PermissionError,
             ) as asynchronous,
         ):
             with self.assertRaises(PermissionError):
@@ -218,7 +229,9 @@ class LaunchOperationTest(unittest.TestCase):
             ),
             (
                 functools.partial(
-                    resource.setrlimit, resource.RLIMIT_CORE, (0, resource.RLIM_INFINITY)
+                    resource.setrlimit,
+                    resource.RLIMIT_CORE,
+                    (0, resource.RLIM_INFINITY),
                 ),
                 [{"op": "setrlimit", "resource": "core", "soft": 0, "hard": None}],
             ),
@@ -255,7 +268,9 @@ class LaunchOperationTest(unittest.TestCase):
         ):
             with self.subTest(preexec_fn=preexec_fn):
                 with (
-                    patch.object(processes, "_call", side_effect=AssertionError("launched")),
+                    patch.object(
+                        processes, "_call", side_effect=AssertionError("launched")
+                    ),
                     self.assertRaisesRegex(ValueError, "preexec_fn"),
                 ):
                     processes.ShellPopen(["prog"], preexec_fn=preexec_fn)
@@ -281,7 +296,9 @@ class LaunchOperationTest(unittest.TestCase):
             with (
                 self.subTest(channel=value),
                 patch.dict(os.environ, env),
-                patch.object(processes, "_call", side_effect=AssertionError("launched")),
+                patch.object(
+                    processes, "_call", side_effect=AssertionError("launched")
+                ),
                 self.assertRaisesRegex(ValueError, "pass_fds.*descriptor channel"),
             ):
                 if value is None:
@@ -308,8 +325,12 @@ class LaunchOperationTest(unittest.TestCase):
                 patch.object(processes, "_call_async", side_effect=receive),
             ):
                 for launch in (
-                    lambda: processes.ShellPopen(["prog"], pass_fds=(second, first, second)),
-                    lambda: asyncio.run(processes.create_exec("prog", pass_fds=[second, first])),
+                    lambda: processes.ShellPopen(
+                        ["prog"], pass_fds=(second, first, second)
+                    ),
+                    lambda: asyncio.run(
+                        processes.create_exec("prog", pass_fds=[second, first])
+                    ),
                 ):
                     with self.assertRaises(PermissionError):
                         launch()
@@ -346,8 +367,12 @@ class LaunchOperationTest(unittest.TestCase):
 def windows_startupinfo(handles, **fields):
     """A STARTUPINFO stand-in, since subprocess.STARTUPINFO exists only on Windows."""
     info = {
-        "dwFlags": 0, "hStdInput": None, "hStdOutput": None, "hStdError": None,
-        "wShowWindow": 0, **fields,
+        "dwFlags": 0,
+        "hStdInput": None,
+        "hStdOutput": None,
+        "hStdError": None,
+        "wShowWindow": 0,
+        **fields,
     }
     return types.SimpleNamespace(lpAttributeList={"handle_list": handles}, **info)
 
@@ -375,8 +400,13 @@ class WindowsLaunchTest(unittest.TestCase):
             (0x200, {"start_new_session": True}),
             (0x20, {}),
             (0x4000, {"launch_ops": [{"op": "nice", "value": 10}]}),
-            (0x200 | 0x40, {"start_new_session": True,
-                            "launch_ops": [{"op": "nice", "value": 19}]}),
+            (
+                0x200 | 0x40,
+                {
+                    "start_new_session": True,
+                    "launch_ops": [{"op": "nice", "value": 19}],
+                },
+            ),
         ):
             with self.subTest(flags=hex(flags)):
                 self.assertEqual(
@@ -421,8 +451,12 @@ class PosixRefusesWindowsOptionsTest(unittest.TestCase):
         ):
             with (
                 self.subTest(kwargs=repr(kwargs)),
-                patch.object(processes, "_call", side_effect=AssertionError("launched")),
-                self.assertRaisesRegex(ValueError, "Unsupported subprocess launch options"),
+                patch.object(
+                    processes, "_call", side_effect=AssertionError("launched")
+                ),
+                self.assertRaisesRegex(
+                    ValueError, "Unsupported subprocess launch options"
+                ),
             ):
                 processes.ShellPopen(["prog"], **kwargs)
 
@@ -436,7 +470,9 @@ class ShellOutputTest(unittest.TestCase):
 
         started = {"id": "p1", "snapshot": {"status": "finished", "exit": 0}}
         with (
-            patch.object(processes, "_host_async", new_callable=AsyncMock, return_value=started),
+            patch.object(
+                processes, "_host_async", new_callable=AsyncMock, return_value=started
+            ),
             patch("builtins.print") as printed,
         ):
             for _ in range(2):

@@ -97,7 +97,12 @@ def _wrap(value: Any, read: Callable[[str], Any], kind: type = Node) -> Any:
         text = Text(value["$text"])
         text._read = read
         return text
-    return kind({key: _wrap(item, read, Turn if key == "turns" else Node) for key, item in value.items()})
+    return kind(
+        {
+            key: _wrap(item, read, Turn if key == "turns" else Node)
+            for key, item in value.items()
+        }
+    )
 
 
 def convert(raw: Any, backend: Any, binding: Any, flavor: str) -> Any:
@@ -107,13 +112,17 @@ def convert(raw: Any, backend: Any, binding: Any, flavor: str) -> Any:
         raw = json.loads(raw)
     # A ref names a text within its session; the reply names the session.
     session = raw.get("session") if isinstance(raw, dict) else None
-    sid = (session or {}).get("id") or (raw.get("session_id") if isinstance(raw, dict) else None)
+    sid = (session or {}).get("id") or (
+        raw.get("session_id") if isinstance(raw, dict) else None
+    )
 
     def args(more: dict) -> dict:
         return {"sid": sid, **more}
 
     if flavor == "async":
-        read = _async_reader(lambda more: backend.acall(PRIVATE_OP, args(more), binding))
+        read = _async_reader(
+            lambda more: backend.acall(PRIVATE_OP, args(more), binding)
+        )
     else:
         read = _sync_reader(lambda more: backend.call(PRIVATE_OP, args(more), binding))
     if isinstance(raw, dict) and "matches" in raw:

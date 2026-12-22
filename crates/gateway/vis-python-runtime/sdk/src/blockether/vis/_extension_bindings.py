@@ -316,6 +316,7 @@ def _wrap_aliases(fn: Callable[..., Any], keywords: _Keywords) -> Callable[..., 
     """Use the alias checks also when Python calls the binding without a host."""
 
     if iscoroutinefunction(fn):
+
         @wraps(fn)
         async def acall(*args: Any, **kwargs: Any) -> Any:
             return await fn(*args, **keywords(args, kwargs))

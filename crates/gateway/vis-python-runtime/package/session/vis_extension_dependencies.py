@@ -45,7 +45,9 @@ def existing(path):
 
 def index_url(file):
     if file.is_symlink() or not file.is_file():
-        raise Fault("invalid-index", f"Use a regular {INDEX} file inside the extension.")
+        raise Fault(
+            "invalid-index", f"Use a regular {INDEX} file inside the extension."
+        )
     with file.open("rb") as stream:
         data = stream.read(4097)
     try:
@@ -60,7 +62,9 @@ def index_url(file):
             return url
     except ValueError:
         pass
-    raise Fault("invalid-index", f"Put one HTTPS index URL without credentials in {INDEX}.")
+    raise Fault(
+        "invalid-index", f"Put one HTTPS index URL without credentials in {INDEX}."
+    )
 
 
 def dependency_inputs(root):
@@ -73,7 +77,10 @@ def dependency_inputs(root):
     if not os.path.lexists(lock) and not local and not remote:
         return [], [], None
     if lock.is_symlink() or not lock.is_file() or local == remote:
-        raise Fault("invalid-lock", f"Supply {LOCK} with either {WHEELS}/ or {INDEX}, without links.")
+        raise Fault(
+            "invalid-lock",
+            f"Supply {LOCK} with either {WHEELS}/ or {INDEX}, without links.",
+        )
     with lock.open("rb") as stream:
         data = stream.read(MAX_SOURCE + 1)
     if len(data) > MAX_SOURCE:
@@ -82,10 +89,15 @@ def dependency_inputs(root):
         text = data.decode("utf-8").replace("\r\n", "\n").replace("\\\n", "")
     except UnicodeError as error:
         raise Fault("invalid-lock", f"Save {LOCK} as UTF-8.") from error
-    rows = [line.strip() for line in text.splitlines()
-            if line.strip() and not line.lstrip().startswith("#")]
+    rows = [
+        line.strip()
+        for line in text.splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
     if not rows or any(not LOCK_ROW.fullmatch(row) for row in rows):
-        raise Fault("invalid-lock", f"Use only name==version and SHA-256 hashes in {LOCK}.")
+        raise Fault(
+            "invalid-lock", f"Use only name==version and SHA-256 hashes in {LOCK}."
+        )
     if remote:
         return [LOCK, INDEX], rows, index_url(index)
     if wheels.is_symlink() or not wheels.is_dir():
@@ -110,7 +122,11 @@ def dependency_site():
     if sysconfig.get_config_var("Py_GIL_DISABLED"):
         abi += "t"
     # On Windows, machine() can report the host arch for emulated Python.
-    host = sysconfig.get_platform() if os.name == "nt" else f"{sys.platform}-{platform.machine()}"
+    host = (
+        sysconfig.get_platform()
+        if os.name == "nt"
+        else f"{sys.platform}-{platform.machine()}"
+    )
     host = re.sub(r"[^a-z0-9._-]", "-", host.lower())
     return f"deps-{abi}-{host}"
 
@@ -149,10 +165,19 @@ def prepare_dependencies(request):
     dropped = []
     with tempfile.TemporaryDirectory(dir=cache) as work:
         # Do not read user configuration, inherited index settings or a shared cache.
-        environment = {key: os.environ[key] for key in ("SYSTEMROOT", "WINDIR")
-                       if key in os.environ}
-        environment.update(TMPDIR=work, TEMP=work, TMP=work, HOME=work, USERPROFILE=work,
-                           PIP_CONFIG_FILE=os.devnull)
+        environment = {
+            key: os.environ[key]
+            for key in ("SYSTEMROOT", "WINDIR")
+            if key in os.environ
+        }
+        environment.update(
+            TMPDIR=work,
+            TEMP=work,
+            TMP=work,
+            HOME=work,
+            USERPROFILE=work,
+            PIP_CONFIG_FILE=os.devnull,
+        )
         if index:
             proxy = os.environ.get("HTTPS_PROXY")
             ca = os.environ.get("SSL_CERT_FILE")
@@ -175,12 +200,36 @@ def prepare_dependencies(request):
         target.mkdir()
         try:
             subprocess.run(
-                [sys.executable, "-I", "-B", "-m", "pip", "--disable-pip-version-check", "install",
-                 *sources, "--no-input", "--no-cache-dir", "--no-compile", "--retries", "0",
-                 "--only-binary=:all:", "--require-hashes", "--no-deps", "--ignore-installed",
-                 "--requirement", str(lock), "--target", str(target)],
-                env=environment, cwd=work, stdin=subprocess.DEVNULL, stdout=sys.stderr,
-                check=True, timeout=90)
+                [
+                    sys.executable,
+                    "-I",
+                    "-B",
+                    "-m",
+                    "pip",
+                    "--disable-pip-version-check",
+                    "install",
+                    *sources,
+                    "--no-input",
+                    "--no-cache-dir",
+                    "--no-compile",
+                    "--retries",
+                    "0",
+                    "--only-binary=:all:",
+                    "--require-hashes",
+                    "--no-deps",
+                    "--ignore-installed",
+                    "--requirement",
+                    str(lock),
+                    "--target",
+                    str(target),
+                ],
+                env=environment,
+                cwd=work,
+                stdin=subprocess.DEVNULL,
+                stdout=sys.stderr,
+                check=True,
+                timeout=90,
+            )
             # pip can generate command wrappers with the install interpreter path.
             # This artifact supplies imports, not executables or site hooks.
             for name in ("bin", "Scripts"):
@@ -190,7 +239,9 @@ def prepare_dependencies(request):
             for path in target.rglob("*"):
                 name = path.name.lower()
                 if path.is_symlink() or name.endswith(".egg-link"):
-                    raise Fault("invalid-wheel", "Use wheels without links or .egg-link files.")
+                    raise Fault(
+                        "invalid-wheel", "Use wheels without links or .egg-link files."
+                    )
                 if name.endswith(".pth") and path.is_file():
                     path.unlink()
                     dropped.append(path.relative_to(target.parent).as_posix())
@@ -202,7 +253,10 @@ def prepare_dependencies(request):
                     "Could not install locked wheels. Check the index, install network policy, CA, "
                     "and wheel hashes. Or supply a local wheelhouse.",
                 ) from error
-            raise Fault("wheel-install", "Supply compatible wheels with the hashes in requirements.lock.") from error
+            raise Fault(
+                "wheel-install",
+                "Supply compatible wheels with the hashes in requirements.lock.",
+            ) from error
     result = {"prepared": {"site": site}, "artifacts": [site]}
     if dropped:
         result["dropped_files"] = sorted(dropped)

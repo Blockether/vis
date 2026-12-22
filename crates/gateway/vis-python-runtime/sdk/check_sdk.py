@@ -273,7 +273,11 @@ def legacy_fixture() -> dict[str, Any]:
 
     def source_nodes(path: str) -> list[ast.stmt]:
         source = subprocess.check_output(
-            ["git", "show", f"{LEGACY_REVISION}:packages/vis-agent/src/blockether/vis/{path}"],
+            [
+                "git",
+                "show",
+                f"{LEGACY_REVISION}:packages/vis-agent/src/blockether/vis/{path}",
+            ],
             cwd=ROOT,
         )
         return ast.parse(source, filename=path).body
@@ -465,7 +469,10 @@ def surface_checks(rule: int, table: dict[str, Any]) -> Iterator[tuple[str, str]
 def old_prose_names(path: Path, text: str, start: int = 1) -> Iterator[tuple[str, str]]:
     for line_number, line in enumerate(text.splitlines(), start):
         for match in REMOVED_DOC_NAMES.finditer(line):
-            yield f"{path.relative_to(ROOT) if path.is_relative_to(ROOT) else path}:{line_number}", f"old SDK name {match.group()!r}"
+            yield (
+                f"{path.relative_to(ROOT) if path.is_relative_to(ROOT) else path}:{line_number}",
+                f"old SDK name {match.group()!r}",
+            )
 
 
 def is_api_page(page: Path) -> bool:
@@ -477,13 +484,17 @@ def docs_checks(table: dict[str, Any]) -> Iterator[tuple[str, str]]:
     manual = ROOT / "resources/vis-docs"
     pages = sorted(manual.glob("*.md"))
     docs = [page.read_text(encoding="utf-8") for page in pages if is_api_page(page)]
-    pages.extend([PACKAGE.parents[2] / "README.md", *sorted((ROOT / "examples").rglob("*.md"))])
+    pages.extend(
+        [PACKAGE.parents[2] / "README.md", *sorted((ROOT / "examples").rglob("*.md"))]
+    )
     for page in pages:
         yield from old_prose_names(page, page.read_text(encoding="utf-8"))
     for path in sorted(PACKAGE.rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
-            if not isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            if not isinstance(
+                node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+            ):
                 continue
             if getattr(node, "name", "").startswith("_"):
                 continue

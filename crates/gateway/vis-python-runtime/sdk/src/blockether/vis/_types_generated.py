@@ -275,13 +275,18 @@ class ViewComponentVariant8(TypedDict):
     bind: NotRequired[ViewBind]
     hint: NotRequired[ViewHint]
     lines: list[str]
-    line_tones: NotRequired[list[Literal[
-        "idle",
-        "running",
-        "ok",
-        "warn",
-        "error",
-    ] | None]]
+    line_tones: NotRequired[
+        list[
+            Literal[
+                "idle",
+                "running",
+                "ok",
+                "warn",
+                "error",
+            ]
+            | None
+        ]
+    ]
     window_lines: int
     total_lines: NotRequired[int]
     default_expanded: NotRequired[bool]
@@ -1966,22 +1971,25 @@ class ViewOutcome(TypedDict):
     seq: NotRequired[int]
     revision: NotRequired[str]
     node_id: NotRequired[str]
-    reason: NotRequired[Literal[
-        "closed",
-        "conflict",
-        "disabled",
-        "disconnected",
-        "invalid",
-        "missing_values",
-        "not_cancellable",
-        "not_reorderable",
-        "stale",
-        "stale_revision",
-        "unbound",
-        "unknown_item",
-        "unknown_node",
-        "unsupported",
-    ] | None]
+    reason: NotRequired[
+        Literal[
+            "closed",
+            "conflict",
+            "disabled",
+            "disconnected",
+            "invalid",
+            "missing_values",
+            "not_cancellable",
+            "not_reorderable",
+            "stale",
+            "stale_revision",
+            "unbound",
+            "unknown_item",
+            "unknown_node",
+            "unsupported",
+        ]
+        | None
+    ]
 
 
 class ProtocolCompatibility(TypedDict):

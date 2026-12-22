@@ -140,7 +140,9 @@ class ServiceBackend(PackageViews):
         if op == "python.environment":
             return "project"  # Package dependencies are isolated from host packages.
         if op == "python.dependency_sync":
-            return "never"  # The host can prepare dependencies before the worker starts.
+            return (
+                "never"  # The host can prepare dependencies before the worker starts.
+            )
         if op == "python.runtime":
             return {
                 "python_executable": sys.executable,

@@ -268,7 +268,9 @@ class PrintedTest(unittest.TestCase):
                 self.assertEqual(repr(fields), str(result))
 
     def test_cyclic_language_result_survives_pickle_and_deepcopy(self):
-        result = session_bindings.result("rust.workspace", {"root": ".", "packages": [], "text": "SDK"})
+        result = session_bindings.result(
+            "rust.workspace", {"root": ".", "packages": [], "text": "SDK"}
+        )
         result["self"] = result
         for again in (pickle.loads(pickle.dumps(result)), copy.deepcopy(result)):
             self.assertIs(again["self"], again)
@@ -365,7 +367,13 @@ class PrintedTest(unittest.TestCase):
 
     def test_an_edited_language_result_stays_bounded(self):
         rows = [
-            {"path": "x" * 400, "line": 1, "column": 1, "level": "error", "message": "m"}
+            {
+                "path": "x" * 400,
+                "line": 1,
+                "column": 1,
+                "level": "error",
+                "message": "m",
+            }
         ] * 60
         files = [{"path": f"out/{n}", "kind": "lib"} for n in range(60)]
         cases = [

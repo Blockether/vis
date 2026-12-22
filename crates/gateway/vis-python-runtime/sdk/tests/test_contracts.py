@@ -49,9 +49,7 @@ def test_gateway_schema_has_no_duplicate_object_keys():
 
 
 def test_extension_package_v2_uses_the_shared_schema():
-    fixtures = (
-        CONTRACT / "fixtures"
-    )
+    fixtures = CONTRACT / "fixtures"
     valid = json.loads((fixtures / "extension-v2.json").read_text(encoding="utf-8"))
     invalid = json.loads(
         (fixtures / "extension-v2-invalid.json").read_text(encoding="utf-8")
@@ -66,12 +64,14 @@ def test_extension_package_v2_uses_the_shared_schema():
 
 
 def test_extension_package_definitions():
-    path = (CONTRACT / "fixtures/extension-definitions.json")
+    path = CONTRACT / "fixtures/extension-definitions.json"
     value = json.loads(path.read_text(encoding="utf-8"))
     assert _contracts.problems("extension", None, value) == []
     value["tools"][0]["result"]["$ref"] = "#/$defs/Absent"
-    assert any("lookup" in msg and "#/$defs/Absent" in msg
-               for msg in _contracts.problems("extension", None, value))
+    assert any(
+        "lookup" in msg and "#/$defs/Absent" in msg
+        for msg in _contracts.problems("extension", None, value)
+    )
     value["tools"][0]["result"]["$ref"] = "#/$defs/LookupResult"
     value["$defs"]["LookupResult"] = {"allOf": [{"$ref": "#/$defs/UserName"}]}
     value["$defs"]["UserName"] = {"$ref": "#/$defs/LookupResult"}
@@ -657,17 +657,23 @@ def _wrapped(prefix, kind, indent):
         rows = "".join(f"{inner}    {value},\n" for value in values.split(", "))
         alternatives = f"\n{inner}| ".join(head[:-3].split(" | "))
         return f"{indent}{prefix}(\n{inner}{alternatives}\n{inner}| Literal[\n{rows}{inner}]\n{indent})\n"
-    if head.startswith("NotRequired[") and tail == "]":
-        inner += "    "
-        rows = "".join(f"{inner}{value},\n" for value in values.split(", "))
-        return f"{indent}{prefix}NotRequired[\n{indent}    Literal[\n{rows}{indent}    ]\n{indent}]\n"
-    if head == "NotRequired[list[" and tail == "] | None]":
-        inner += "        "
-        rows = "".join(f"{inner}{value},\n" for value in values.split(", "))
-        return (
-            f"{indent}{prefix}NotRequired[\n{indent}    list[\n{indent}        Literal[\n"
-            f"{rows}{indent}        ]\n{indent}    ]\n{indent}    | None\n{indent}]\n"
-        )
+    if (head, tail) in {
+        ("NotRequired[", "]"),
+        ("NotRequired[", " | None]"),
+        ("NotRequired[list[", " | None]]"),
+        ("NotRequired[list[", "] | None]"),
+    }:
+        nested = head.endswith("list[")
+        level = inner + "    " if nested else inner
+        rows = "".join(f"{level}    {value},\n" for value in values.split(", "))
+        text = f"{level}Literal[\n{rows}{level}]\n"
+        if tail.startswith(" | None"):
+            text += f"{level}| None\n"
+        if nested:
+            text = f"{inner}list[\n{text}{inner}]\n"
+        if tail.startswith("] | None"):
+            text += f"{inner}| None\n"
+        return f"{indent}{prefix}NotRequired[\n{text}{indent}]\n"
     rows = "".join(f"{inner}{value},\n" for value in values.split(", "))
     return f"{indent}{prefix}{head}Literal[\n{rows}{indent}]{tail}\n"
 

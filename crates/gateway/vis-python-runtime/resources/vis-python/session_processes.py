@@ -67,8 +67,9 @@ def _stdin(data):
     return {"base64": base64.b64encode(raw).decode("ascii")}
 
 
-def _options(args, cwd, env, stdin, shell, start_new_session=False, preexec_fn=None,
-             launch=()):
+def _options(
+    args, cwd, env, stdin, shell, start_new_session=False, preexec_fn=None, launch=()
+):
     launch_ops, new_session = _preexec(preexec_fn)
     launch_ops += launch
     single = isinstance(args, (str, bytes, os.PathLike))
@@ -288,8 +289,12 @@ def _rlimit(args):
     def bound(value):
         return None if value == resource.RLIM_INFINITY else _whole(value, 0)
 
-    return {"op": "setrlimit", "resource": name,
-            "soft": bound(args[1][0]), "hard": bound(args[1][1])}
+    return {
+        "op": "setrlimit",
+        "resource": name,
+        "soft": bound(args[1][0]),
+        "hard": bound(args[1][1]),
+    }
 
 
 def _preexec(preexec_fn):
@@ -381,13 +386,21 @@ UNSUPPORTED = "Unsupported subprocess launch options"
 def _handle_list(startupinfo):
     """Return the sorted handle values of a STARTUPINFO that sets only handle_list."""
     attributes = getattr(startupinfo, "lpAttributeList", None) or {}
-    if (getattr(startupinfo, "dwFlags", 0) or getattr(startupinfo, "wShowWindow", 0)
-            or any(getattr(startupinfo, name, None) is not None
-                   for name in ("hStdInput", "hStdOutput", "hStdError"))
-            or not isinstance(attributes, dict) or set(attributes) - {"handle_list"}):
+    if (
+        getattr(startupinfo, "dwFlags", 0)
+        or getattr(startupinfo, "wShowWindow", 0)
+        or any(
+            getattr(startupinfo, name, None) is not None
+            for name in ("hStdInput", "hStdOutput", "hStdError")
+        )
+        or not isinstance(attributes, dict)
+        or set(attributes) - {"handle_list"}
+    ):
         raise ValueError(UNSUPPORTED)
     try:
-        handles = sorted({_whole(handle, 1) for handle in attributes.get("handle_list") or ()})
+        handles = sorted(
+            {_whole(handle, 1) for handle in attributes.get("handle_list") or ()}
+        )
     except TypeError:
         raise ValueError(UNSUPPORTED) from None
     if len(handles) > 64:
@@ -414,9 +427,19 @@ def _windows_launch(creationflags, startupinfo):
     return ops, extra
 
 
-def _launch_defaults(*, pass_fds=(), restore_signals=True,
-                     creationflags=0, startupinfo=None, group=None, extra_groups=None,
-                     user=None, umask=-1, pipesize=-1, process_group=None):
+def _launch_defaults(
+    *,
+    pass_fds=(),
+    restore_signals=True,
+    creationflags=0,
+    startupinfo=None,
+    group=None,
+    extra_groups=None,
+    user=None,
+    umask=-1,
+    pipesize=-1,
+    process_group=None,
+):
     """Refuse launch options a shell task cannot honour.
 
     Return launch ops, pass_fds to hand over, and extra shell options from Windows flags.
@@ -426,12 +449,18 @@ def _launch_defaults(*, pass_fds=(), restore_signals=True,
     if os.name == "nt":
         windows_ops, extra = _windows_launch(creationflags, startupinfo)
         creationflags, startupinfo = 0, None
-    if (not restore_signals or creationflags
-            or startupinfo is not None or group is not None or extra_groups is not None
-            or user is not None or pipesize != -1
-            or process_group not in (None, -1, 0)
-            or (umask != -1 and (os.name == "nt" or not 0 <= umask <= 0o777))
-            or (process_group == 0 and os.name == "nt")):
+    if (
+        not restore_signals
+        or creationflags
+        or startupinfo is not None
+        or group is not None
+        or extra_groups is not None
+        or user is not None
+        or pipesize != -1
+        or process_group not in (None, -1, 0)
+        or (umask != -1 and (os.name == "nt" or not 0 <= umask <= 0o777))
+        or (process_group == 0 and os.name == "nt")
+    ):
         raise ValueError(UNSUPPORTED)
     ops = windows_ops + ([] if umask == -1 else [{"op": "umask", "value": umask}])
     return ops + ([{"op": "setpgid"}] if process_group == 0 else []), fds, extra
@@ -774,8 +803,18 @@ class _AsyncProcess:
 
 
 async def _create_async(
-    args, stdin, stdout, stderr, limit, *, shell, cwd=None, env=None,
-    start_new_session=False, preexec_fn=None, **launch
+    args,
+    stdin,
+    stdout,
+    stderr,
+    limit,
+    *,
+    shell,
+    cwd=None,
+    env=None,
+    start_new_session=False,
+    preexec_fn=None,
+    **launch,
 ):
     launch, fds, extra = _launch_defaults(**launch)
     if _call_async is None:

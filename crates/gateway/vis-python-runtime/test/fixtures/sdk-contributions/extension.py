@@ -11,7 +11,9 @@ else:
     raise AssertionError("Bind must not have a host service binding.")
 
 ext.prompt = "Use names as strings."
-ext.grant(Path(__file__).parent / "src" / "greeter.py", reason="Read the greeting source.")
+ext.grant(
+    Path(__file__).parent / "src" / "greeter.py", reason="Read the greeting source."
+)
 
 _saved = {}
 _change = None
@@ -55,7 +57,11 @@ def kickoff(event):
 
 @ext.automation("greet")
 async def automate(event):
-    return {"change": _change, "request": event["request"], "root": event["project_root"]}
+    return {
+        "change": _change,
+        "request": event["request"],
+        "root": event["project_root"],
+    }
 
 
 @ext.slash("greet")
