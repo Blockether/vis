@@ -15,7 +15,7 @@ use crate::{
                 invitation::{Action as Invite, Reply as Decision},
                 tests::{PUBLICATION, Pair},
             },
-            picker::{Picker, Query, Reply, TextFormat, browse},
+            picker::{Picker, Query, TextFormat, files::Files as ProjectFiles},
             sharing::Offer as ProjectOffer,
         },
     },
@@ -50,8 +50,6 @@ pub(super) struct Browser {
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "lowercase")]
 enum Action {
-    Save { text: String, format: TextFormat },
-    Preview { path: String },
     Review(String),
     Cancel(String),
     Send(Consent),
@@ -177,7 +175,7 @@ pub(super) fn exercise(
         reader,
     );
     let mut browser = browser;
-    let mut shared_picker = browse::Browser::new(
+    let mut project_files = ProjectFiles::new(
         &Client {
             authority: &browser.authority,
             credential: &browser.current,
@@ -188,6 +186,7 @@ pub(super) fn exercise(
                 client: &browser.client,
             },
         },
+        &own,
         ANALYTICS,
         "Analytics",
         "Alice",
@@ -678,6 +677,10 @@ pub(super) fn exercise(
                 false,
             );
         }
+        if step == BASELINE {
+            (browser, project_files) =
+                check_denials(&rt, &store, browser, project_files, post, &tickets[55..]);
+        }
         if matches!(step, BASELINE | 7 | 8 | 10 | 11) {
             let actions: &[(&str, usize)] = match step {
                 BASELINE => &[
@@ -720,7 +723,7 @@ pub(super) fn exercise(
                     let mut listing = Picker::default();
                     match command {
                         "discover" => {
-                            shared_picker.dispatch(&mut requests, bob(), &request.proof, |value| {
+                            project_files.dispatch(&mut requests, bob(), &request.proof, |value| {
                                 request
                                     .accepted
                                     .send(
@@ -729,7 +732,7 @@ pub(super) fn exercise(
                                     )
                                     .unwrap();
                             });
-                            return Ok((browser, owner, alice, pending, manager, shared_picker));
+                            return Ok((browser, owner, alice, pending, manager, project_files));
                         }
                         "manage" => {
                             let offer = pending.take().unwrap();
@@ -794,9 +797,9 @@ pub(super) fn exercise(
                         .accepted
                         .send(serde_json::to_vec(&json!({"next":next,"value":true})).unwrap())
                         .unwrap();
-                    Ok((browser, owner, alice, pending, manager, shared_picker))
+                    Ok((browser, owner, alice, pending, manager, project_files))
                 };
-                (browser, owner, alice, pending, manager, shared_picker) =
+                (browser, owner, alice, pending, manager, project_files) =
                     rt.block_on(store.call(change)).unwrap();
             }
         }
@@ -806,36 +809,8 @@ pub(super) fn exercise(
             ));
         }
         if step == BASELINE {
-            for next in &tickets[50..] {
-                let request = post.recv_timeout(WAIT).unwrap();
-                let next = next.clone();
-                (browser, shared_picker) = rt
-                    .block_on(store.call(move |mut requests| {
-                        let parties = Parties {
-                            gateway: &browser.gateway,
-                            human: &browser.human,
-                            client: &browser.client,
-                        };
-                        let client = Client {
-                            authority: &browser.authority,
-                            credential: &browser.current,
-                            target: browser.target,
-                            parties: &parties,
-                        };
-                        shared_picker.dispatch(&mut requests, client, &request.proof, |value| {
-                            assert_eq!(value, json!({"denied":true}));
-                            request
-                                .accepted
-                                .send(
-                                    serde_json::to_vec(&json!({"next":next,"value":value}))
-                                        .unwrap(),
-                                )
-                                .unwrap();
-                        });
-                        Ok((browser, shared_picker))
-                    }))
-                    .unwrap();
-            }
+            (browser, project_files) =
+                check_denials(&rt, &store, browser, project_files, post, &tickets[50..55]);
         }
         let request = post.recv_timeout(WAIT).unwrap();
 
@@ -872,7 +847,7 @@ pub(super) fn exercise(
                 let personal_request = serde_json::from_slice::<Request>(&request.proof)
                     .ok().filter(|input| input.project == personal);
                 let Some(input) = personal_request else {
-                    shared_picker.dispatch(&mut requests, caller(), &request.proof, |value| {
+                    project_files.dispatch(&mut requests, caller(), &request.proof, |value| {
                         if matches!(step, 7 | 11) {
                             assert_eq!(value, json!({"denied":true}));
                         }
@@ -880,11 +855,11 @@ pub(super) fn exercise(
                             &json!({"next":next,"value":value})
                         ).unwrap()).unwrap();
                     });
-                    return Ok((browser, shared_picker, pair));
+                    return Ok((browser, project_files, pair));
                 };
                 let project = input.project.as_str();
 
-                let query = match &input.action {
+                match &input.action {
                     Action::Review(path) => {
                         assert!(matches!(step, 3 | 5));
                         if step == 3 {
@@ -909,7 +884,7 @@ pub(super) fn exercise(
                                 )
                                 .unwrap()
                         })?;
-                        return Ok((browser, shared_picker, pair));
+                        Ok((browser, project_files, pair))
                     }
                     Action::Cancel(ticket) => {
                         assert_eq!(step, 4);
@@ -924,7 +899,7 @@ pub(super) fn exercise(
                                 .unwrap(),
                             )
                             .unwrap();
-                        return Ok((browser, shared_picker, pair));
+                        Ok((browser, project_files, pair))
                     }
                     Action::Revoke(_) => unreachable!(),
                     Action::Send(Consent{ticket,allow_check}) => {
@@ -939,40 +914,12 @@ pub(super) fn exercise(
                                     .unwrap(),
                             )
                             .unwrap();
-                        return Ok((browser, shared_picker, pair));
+                        Ok((browser, project_files, pair))
                     }
-                    Action::Save { text, format } => Query::SaveAttachment(*format, text),
-                    Action::Preview { path } => Query::Preview(path),
-                };
-                let mut picker = Picker::default();
-                let id = picker.select(&mut requests, caller(), project)?;
-                picker.request(&mut requests, caller(), project, &id, query, |reply| {
-                    let value = match reply {
-                        Reply::Saved(name) => json!({"saved":name}),
-                        Reply::Preview(text) => {
-                            let Action::Preview { path } = &input.action else { unreachable!() };
-                            let Some(format) = TextFormat::from_path(path) else {
-                                request.accepted.send(serde_json::to_vec(
-                                    &json!({"value":{"denied":true},"next":next})
-                                ).unwrap()).unwrap();
-                                return;
-                            };
-                            json!({"attachment":{
-                                "filename":format!("attachment.{}",format.extension()),
-                                "media_type":format.media_type(), "size":text.len(), "version":1,
-                                "base64":vis_codec::base64::base64_encode(text.as_bytes())
-                            }})
-                        },
-                        _ => panic!("unexpected personal result"),
-                    };
-                    request.accepted.send(serde_json::to_vec(
-                        &json!({"value":value,"next":next})
-                    ).unwrap()).unwrap();
-                })?;
-                Ok((browser, shared_picker, pair))
+                }
             }))
             .unwrap();
-        (browser, shared_picker, pair) = result;
+        (browser, project_files, pair) = result;
     }
     let request = post.recv_timeout(WAIT).unwrap();
     let CreateRequest {
@@ -1217,4 +1164,42 @@ fn invitations(
         previous = Some(ticket);
     }
     unreachable!()
+}
+
+fn check_denials(
+    rt: &tokio::runtime::Handle,
+    store: &crate::store::project_admin::ProjectStore,
+    mut browser: Browser,
+    mut project_files: ProjectFiles,
+    post: &Receiver<Post>,
+    tickets: &[String],
+) -> (Browser, ProjectFiles) {
+    for next in tickets {
+        let request = post.recv_timeout(WAIT).unwrap();
+        let next = next.clone();
+        (browser, project_files) = rt
+            .block_on(store.call(move |mut requests| {
+                let parties = Parties {
+                    gateway: &browser.gateway,
+                    human: &browser.human,
+                    client: &browser.client,
+                };
+                let client = Client {
+                    authority: &browser.authority,
+                    credential: &browser.current,
+                    target: browser.target,
+                    parties: &parties,
+                };
+                project_files.dispatch(&mut requests, client, &request.proof, |value| {
+                    assert_eq!(value, json!({"denied":true}));
+                    request
+                        .accepted
+                        .send(serde_json::to_vec(&json!({"next":next,"value":value})).unwrap())
+                        .unwrap();
+                });
+                Ok((browser, project_files))
+            }))
+            .unwrap();
+    }
+    (browser, project_files)
 }

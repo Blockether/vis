@@ -93,6 +93,7 @@ window.login = async function({ id, epoch, doc, key, owner }) {
     let token = data.next;
     delete data.next;
     let probesDone = false;
+    let privateChecked = false;
     const requestOnce = async body => {
       const current = token;
       if (!current) throw new Error('Closed');
@@ -122,6 +123,17 @@ window.login = async function({ id, epoch, doc, key, owner }) {
       const { value, next } = reply;
       token = next;
       if (!value) throw new Error('Unavailable');
+      if (!owner && body.action?.save && !privateChecked) {
+        privateChecked = true;
+        const { project } = body;
+        const path = value.saved;
+        await expectDenials([
+          { project, action: { preview: { path, selection: '0'.repeat(32) } } },
+          { project, action: { preview: { path: './' + path } } },
+          { project, action: { save: { ...body.action.save, path } } },
+          [project, { save: { text: 'extra', format: 'markdown' } }],
+        ]);
+      }
       if (!owner && body.discover && value.shared && !probesDone) {
         probesDone = true;
         await probeAccess(value.shared);
@@ -139,15 +151,18 @@ window.login = async function({ id, epoch, doc, key, owner }) {
     // Exercise server checks independently of the UI allowlist.
     async function probeAccess({ project, selection }) {
       const preview = { path: 'report.txt', selection };
-      for (const body of [
+      await expectDenials([
         { project: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', action: { preview } },
         { project, action: { preview: { ...preview, selection: '0'.repeat(32) } } },
         { project, action: { preview: { ...preview, path: '../report.txt' } } },
         { project, action: { preview: { ...preview, path: 'missing.txt' } } },
         { project, action: { preview: { ...preview, unexpected: true } } },
-      ]) {
+      ]);
+    }
+    async function expectDenials(requests) {
+      for (const body of requests) {
         const reply = await requestOnce(body);
-        if (reply?.denied !== true || Object.keys(reply).length !== 1) throw new Error('Unexpected shared file response');
+        if (reply?.denied !== true || Object.keys(reply).length !== 1) throw new Error('Unexpected file response');
       }
     }
     return personalWorkspace(data, { owner: owner === true, signal: lease.signal, exchange });
@@ -710,7 +725,7 @@ async function run(engine) {
         await loginOwner();
         assert.ok(!new Set(ownerSession).has(session));
         assert.equal(ownerCalls, 36);
-        assert.equal(calls, 41);
+        assert.equal(calls, 45);
       }
       await checkSaved();
       assert.equal(unexpected, false);

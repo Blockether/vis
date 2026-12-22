@@ -1,6 +1,12 @@
 //! One picker per connection and tab. Device uploads and host paths never enter it.
 #[path = "project_picker/browse.rs"]
 pub(crate) mod browse;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[path = "project_picker/files.rs"]
+pub(crate) mod files;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[path = "project_picker/personal.rs"]
+pub(crate) mod personal;
 use super::{Action, Pin, Requests, project_files::FileContent};
 use crate::client_proof::{
     authority::Client,
