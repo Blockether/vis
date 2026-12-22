@@ -633,3 +633,48 @@ it('blocks repeat updates and requires a fresh list after failed management or s
   expect(access.replace).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole('button', { name: 'Open Report from session' })).toBeNull();
 });
+
+it('does not reattach a draft to another version of the same delivery', async () => {
+  const access = { ...login(), ask: vi.fn() };
+  render(<CouncilNote access={access} />);
+  await join();
+  click('Open shared note');
+  await screen.findByText('Attach to Second session');
+  click('Attach to Second session');
+  typeQuestion('For version one');
+  access.open.mockResolvedValueOnce({
+    openId: 'new-read', delivery: 'delivery-id', sessions: ['second'],
+    attachment: { ...file('Shared text'), version: 2 },
+  });
+  await reopen();
+  await screen.findByText('Version 2');
+  expect(screen.queryByText('Resume Second session')).toBeNull();
+  click('Attach to Second session');
+  expect(screen.getByRole('textbox')).toHaveValue('');
+  expect(access.ask).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['plot.png', 'image/png', 'image', '[data-image]'],
+  ['report.csv', 'text/csv', 'Name,Value\nTotal,17', 'button[aria-label="Open report.csv"]'],
+  ['memo.m4a', 'audio/mp4', 'audio', 'audio'],
+  ['clip.mp4', 'video/mp4', 'video', 'video'],
+  ['result.zip', 'application/zip', 'zip', 'button[aria-label="Download result.zip"]'],
+])('uses the conversation control for %s and clears it on denial', async (filename, media_type, content, selector) => {
+  const access = { ...login(), ask: vi.fn() };
+  access.open.mockResolvedValueOnce({
+    openId: 'read-id', delivery: 'delivery-id', sessions: ['second'],
+    attachment: { filename, media_type, version: 1, size: content.length, base64: btoa(content) },
+  });
+  const { container } = render(<CouncilNote access={access} />);
+  await join();
+  click('Open shared note');
+  await screen.findByText('Version 1');
+  expect(container.querySelector(selector)).toBeInTheDocument();
+  access.open.mockRejectedValueOnce(new Error('Denied'));
+  await reopen();
+  await screen.findByText('Note unavailable');
+  expect(container.querySelector(selector)).toBeNull();
+  expect(screen.queryByText('Attach to Second session')).toBeNull();
+  expect(access.ask).not.toHaveBeenCalled();
+});

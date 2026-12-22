@@ -158,7 +158,7 @@ function SpaceView({ sessions: initial, space, access }: { sessions: Session[]; 
     setSessions(links);
     const ids = new Set(links.map(link => link.value));
     save(previous => previous && {
-      delivery: previous.delivery,
+      delivery: previous.delivery, version: previous.version,
       entries: new Map([...previous.entries].filter(([id]) => ids.has(id))),
     });
   }
@@ -248,7 +248,7 @@ function SpaceView({ sessions: initial, space, access }: { sessions: Session[]; 
 }
 
 type Entry = { draft: string } | { reply: string };
-type Saved = { delivery: string; entries: Map<string, Entry> };
+type Saved = { delivery: string; version: number; entries: Map<string, Entry> };
 type Note = { attachment: PendingAttachment; version: number; targets: Session[]; delivery: string; openId: string };
 
 function validAttachment({ filename, media_type, size, version, base64 }: SharedAttachment) {
@@ -294,7 +294,7 @@ function SharedNote({ sessions, space, access, saved, clear, back }: {
     } catch {
       result = null;
     }
-    if (result && saved?.delivery === result.delivery) {
+    if (result && saved?.delivery === result.delivery && saved.version === result.version) {
       const targets = new Set(result.targets.map(target => target.value));
       setEntries(new Map([...saved.entries].filter(([id]) => targets.has(id))));
     }
@@ -312,7 +312,7 @@ function SharedNote({ sessions, space, access, saved, clear, back }: {
   }
 
   function leave() {
-    if (note) back({ delivery: note.delivery, entries });
+    if (note) back({ delivery: note.delivery, version: note.version, entries });
     else back(note === undefined && !busy ? saved : undefined);
   }
 
