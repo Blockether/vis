@@ -1711,17 +1711,65 @@ mod tests {
         }
     }
 
+    const PROBE_MODE: &str = "VIS_TEST_WORKER_ACCESS";
+    const PROBE_PORT: &str = "VIS_TEST_WORKER_PORT";
+
     #[test]
     fn worker_access_probe() {
-        let Some(outside) = std::env::var_os("VIS_TEST_OUTSIDE") else {
-            return;
+        use std::net::{Ipv4Addr, SocketAddrV4, TcpStream};
+
+        let jailed = match std::env::var(PROBE_MODE).as_deref() {
+            Ok("control") => false,
+            Ok("jailed") => true,
+            _ => return,
         };
-        let outside = PathBuf::from(outside);
+        let port = std::env::var(PROBE_PORT).unwrap().parse::<u16>().unwrap();
+        let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, port);
+        let connection = TcpStream::connect_timeout(&address.into(), Duration::from_secs(5));
+        if !jailed {
+            drop(connection.unwrap());
+            println!("worker loopback connected");
+            return;
+        }
+        let error = connection.unwrap_err();
+        println!("worker loopback refused: {error}");
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{error}");
+        let outside = PathBuf::from(std::env::var_os("VIS_TEST_OUTSIDE").unwrap());
         fs::write("inside.txt", b"allowed").unwrap();
         assert!(fs::read(outside.join("private.txt")).is_err());
         assert!(fs::write(outside.join("unexpected.txt"), b"denied").is_err());
         assert!(std::env::var_os("VIS_WINDOWS_JAIL_TEST_RESOURCES").is_none());
         println!("worker access checked");
+    }
+
+    fn expect_worker(mut child: Box<dyn WorkerProcess>, marker: &str) {
+        let pipes = child.take_control().unwrap();
+        drop(pipes.write);
+        let (send, receive) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            let mut output = String::new();
+            let result = pipes.read.take(65536).read_to_string(&mut output);
+            let _ = send.send(result.map(|_| output));
+        });
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if Instant::now() >= deadline {
+                let _ = child.signal(StopScope::Tree, true);
+                panic!("worker probe timed out");
+            }
+            thread::sleep(Duration::from_millis(10));
+        };
+        let output = receive
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .unwrap()
+            .unwrap();
+        assert!(
+            status.success() && output.contains(marker),
+            "{status}: {output}"
+        );
     }
 
     fn check_worker(name: &str, session: bool) {
@@ -1745,6 +1793,30 @@ mod tests {
                 run_dir: run.clone(),
             }
         };
+        let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let port = listener.local_addr().unwrap().port().to_string();
+        let probe = |mode: &str| {
+            let mut command = Command::new(&executable);
+            command
+                .current_dir(&run)
+                .args([
+                    "--exact",
+                    "native::windows::tests::worker_access_probe",
+                    "--nocapture",
+                ])
+                .env_clear()
+                .env(PROBE_MODE, mode)
+                .env(PROBE_PORT, &port)
+                .env("VIS_TEST_OUTSIDE", &outside);
+            command
+        };
+        // Prove the same binary reaches this live listener without confinement.
+        let control = host_worker(probe("control"), &purpose, LaunchStdio::default()).unwrap();
+        expect_worker(control, "worker loopback connected");
+        let (_, peer) = listener.accept().unwrap();
+        assert!(peer.ip().is_loopback());
+
         let launch = |resources| {
             let boot = vec![package.clone()];
             let launcher = if session {
@@ -1759,16 +1831,7 @@ mod tests {
                     boot,
                 )
             };
-            let mut command = Command::new(&executable);
-            command
-                .current_dir(&run)
-                .args([
-                    "--exact",
-                    "native::windows::tests::worker_access_probe",
-                    "--nocapture",
-                ])
-                .env("VIS_TEST_OUTSIDE", &outside);
-            launcher.spawn(command, purpose.clone(), LaunchStdio::default())
+            launcher.spawn(probe("jailed"), purpose.clone(), LaunchStdio::default())
         };
 
         let error = launch(root.join("missing")).unwrap_err();
@@ -1778,15 +1841,11 @@ mod tests {
         );
         assert!(run.read_dir().unwrap().next().is_none());
 
-        let mut child = launch(resources()).unwrap();
-        let pipes = child.take_control().unwrap();
-        drop(pipes.write);
-        let mut output = String::new();
-        let mut read = pipes.read;
-        read.read_to_string(&mut output).unwrap();
-        assert!(child.wait().unwrap().success(), "{output}");
-        assert!(output.contains("worker access checked"), "{output}");
-        drop(child);
+        expect_worker(launch(resources()).unwrap(), "worker access checked");
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
         assert_eq!(fs::read(run.join("inside.txt")).unwrap(), b"allowed");
         assert_eq!(fs::read(outside.join("private.txt")).unwrap(), b"private");
         assert!(!outside.join("unexpected.txt").try_exists().unwrap());
