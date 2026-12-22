@@ -47,7 +47,7 @@ export function CropTools({ options, change, area, onChange, imageRef, cancel, a
   }
   return (
     <div role="group" aria-label="Crop options"
-      className="absolute bottom-1 left-1/2 flex h-10 -translate-x-1/2 cursor-default items-center gap-4 bg-panel px-2 text-xs @min-[360px]:px-3 @min-[360px]:gap-5 @min-[400px]:gap-6">
+      className="absolute bottom-1 left-1/2 flex h-10 -translate-x-1/2 cursor-default items-center gap-4 bg-panel px-2 type-crop-options @min-[360px]:px-3 @min-[360px]:gap-5 @min-[400px]:gap-6">
       <Button size="icon" variant="outline" aria-label="Cancel crop" title="Cancel crop" disabled={busy} onClick={cancel}>
         <CloseIcon className="size-4" />
       </Button>

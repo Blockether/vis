@@ -91,11 +91,10 @@ it('keeps icon classes and parent overrides on the shared size scale', () => {
 
 it('keeps Council and speaker labels on the session title scale at every width', () => {
   expect(catalog).toMatch(/@utility type-navigation-copy\s*\{\s*@apply text-body;/);
-  expect(catalog).toMatch(/\.type-turn-meta\.emphasis-strong\s*\{\s*@apply text-body;/);
   expect(catalog).not.toContain('.type-turn-meta.emphasis-strong > span:first-child');
-  expect(catalog).toMatch(/\.type-turn-meta\s*\{\s*@apply text-ui;/);
 });
 
-it('uses the body scale for transcript messages', () => {
-  expect(catalog).toContain('.type-request, .type-answer, .type-progress { @apply text-body; }');
+it('uses one body scale for the draft, transcript and step status at every width', () => {
+  expect(catalog).toMatch(/\.type-request, \.type-answer, \.type-progress, \.type-composer, \.type-transcript,\s+\.type-turn-meta \{ @apply text-body; \}/);
+  expect(catalog).toContain('[data-digest-row] :is([data-step-digest], [data-count-pair], .type-tally, time) { @apply text-body; line-height: var(--text-body--line-height); }');
 });

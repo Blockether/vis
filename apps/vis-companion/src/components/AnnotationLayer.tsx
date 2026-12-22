@@ -15,6 +15,7 @@ import {
   paintTail,
   repaintStrokes,
   strokeWidthFor,
+  ANNOTATION_LINE_HEIGHT,
   textFont,
   textSizeFor,
   TEXT_SIZE_PER_WIDTH,
@@ -686,7 +687,7 @@ export function AnnotationLayer(props: AnnotationProps) {
             color: draft.color,
             caretColor: draft.color,
             font: textFont(draft.screenSize),
-            lineHeight: 1.2,
+            lineHeight: ANNOTATION_LINE_HEIGHT,
             WebkitTextFillColor: 'transparent',
           }}
         />
@@ -709,7 +710,7 @@ function markBounds(stroke: Stroke): Rect {
   if (stroke.kind === 'text') {
     const lines = (stroke.text ?? '').split('\n');
     right += Math.max(...lines.map((line) => line.length)) * textSizeFor(stroke) * 0.6;
-    bottom += lines.length * textSizeFor(stroke) * 1.2;
+    bottom += lines.length * textSizeFor(stroke) * ANNOTATION_LINE_HEIGHT;
   }
   return { x: left, y: top, width: right - left, height: bottom - top };
 }

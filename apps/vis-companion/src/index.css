@@ -488,8 +488,6 @@ ol.markdown-list > li::before {
     display: block;
     max-width: min(85%, 72ch);
     margin-inline: auto;
-    font-size: 80%;
-    line-height: 1.4;
     text-wrap: balance;
   }
 }

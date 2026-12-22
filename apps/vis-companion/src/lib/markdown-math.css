@@ -1,5 +1,5 @@
 :not(.katex-display) > .katex {
-  font-size: 1.1em;
+  font-size: var(--math-inline-size);
 }
 
 p:has(.katex) {
@@ -7,7 +7,7 @@ p:has(.katex) {
 }
 
 .katex-display {
-  font-size: 92%;
+  font-size: var(--math-display-size);
   margin-block: 1.6em;
   max-width: 100%;
   overflow-x: auto;

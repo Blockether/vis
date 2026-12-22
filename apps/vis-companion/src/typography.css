@@ -64,15 +64,10 @@
    Use viewport width even when a tablet has a mouse attached. */
 @layer components {
   /*                    Phone     Tablet       Desktop */
-  .type-request, .type-answer, .type-progress { @apply text-body; }
-
-  .type-request .type-literal { @apply text-ui sm:text-body; }
-
-  .type-turn-meta     { @apply text-ui; }
-  .type-turn-meta.emphasis-strong { @apply text-body; }
-  .type-thinking      { @apply text-ui   sm:text-ui   lg:text-ui; }
-  .type-composer      { @apply text-body sm:text-body lg:text-title; }
-  .type-transcript    { @apply text-body sm:text-body lg:text-title; }
+  .type-request .type-literal { @apply text-body; }
+  .type-request, .type-answer, .type-progress, .type-composer, .type-transcript,
+  .type-turn-meta { @apply text-body; }
+  .type-thinking      { @apply text-ui; }
 
   .type-eyebrow       { @apply text-chip; }
   .type-heading       { @apply text-title; }
@@ -87,7 +82,7 @@
 
 /* The digest uses a shared collapsible trigger with its own default size. */
 @layer utilities {
-  [data-digest-row] [data-step-digest] { @apply text-ui sm:text-ui lg:text-ui; }
+  [data-digest-row] :is([data-step-digest], [data-count-pair], .type-tally, time) { @apply text-body; line-height: var(--text-body--line-height); }
 }
 
 /* Code reads at 13/20, one step above the body text. */
@@ -416,3 +411,16 @@ code.bg-result-path:not(pre code) { font: inherit; }
 #vis-boot-recovery { font: 15px/1.4 -apple-system, system-ui, sans-serif; }
 #vis-boot-recovery > :first-child { font-weight: 600; }
 #vis-boot-recovery > :last-child { font: 12px/1.4 ui-monospace, monospace; }
+
+@utility type-markdown-title { @apply text-message; }
+@utility type-crop-options { @apply text-xs; }
+
+:root {
+  --math-inline-size: 1.1em;
+  --math-display-size: 92%;
+}
+
+[data-mermaid-block] + p > em:only-child {
+  font-size: 80%;
+  line-height: 1.4;
+}

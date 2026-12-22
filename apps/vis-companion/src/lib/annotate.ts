@@ -65,6 +65,8 @@ export function textSizeFor(stroke: Pick<Stroke, 'width'>): number {
   return Math.max(12, stroke.width * TEXT_SIZE_PER_WIDTH);
 }
 
+export const ANNOTATION_LINE_HEIGHT = 1.2;
+
 /** The canvas font for a text mark of `size` pixels. */
 export function textFont(size: number): string {
   const style = getComputedStyle(document.documentElement);
@@ -115,7 +117,7 @@ export function paintStroke(context: CanvasRenderingContext2D, stroke: Stroke): 
     context.font = textFont(size);
     context.textBaseline = 'top';
     (stroke.text ?? '').split('\n').forEach((line, index) => {
-      context.fillText(line, first.x, first.y + index * size * 1.2);
+      context.fillText(line, first.x, first.y + index * size * ANNOTATION_LINE_HEIGHT);
     });
     return;
   }
@@ -207,7 +209,7 @@ export function touchesStroke(stroke: Stroke, point: Point, radius: number): boo
     const size = textSizeFor(stroke);
     const lines = (stroke.text ?? '').split('\n');
     const wide = Math.max(...lines.map((line) => line.length)) * size * 0.6;
-    const tall = lines.length * size * 1.2;
+    const tall = lines.length * size * ANNOTATION_LINE_HEIGHT;
     return (
       point.x >= first.x - radius &&
       point.x <= first.x + wide + radius &&

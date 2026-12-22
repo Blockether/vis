@@ -809,7 +809,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
     h1: ({ children: heading1 }) => (
       <h1
         aria-level={headingLevel}
-        className={`${heading('mb-(--layout-xs) mt-(--layout-md) type-group', 'mb-(--layout-compact) mt-(--layout-lg) text-message', 'mb-(--layout-sm) mt-(--layout-xxl) text-message')} emphasis-heading spacing-headline text-heading-1`}
+        className={`${heading('mb-(--layout-xs) mt-(--layout-md) type-group', 'mb-(--layout-compact) mt-(--layout-lg) type-markdown-title', 'mb-(--layout-sm) mt-(--layout-xxl) type-markdown-title')} emphasis-heading spacing-headline text-heading-1`}
       >
         {heading1}
       </h1>
