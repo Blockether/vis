@@ -455,9 +455,22 @@ ol.markdown-list > li::before {
   padding-left: 0;
 }
 
+[data-mermaid-block]:has(+ p > em:only-child) {
+  margin-bottom: 0;
+}
+
 [data-mermaid-block] + p:has(> em:only-child) {
+  margin-top: var(--layout-xs);
   text-align: center;
-  & > em { font-size: 80%; }
+
+  & > em {
+    display: block;
+    max-width: min(85%, 72ch);
+    margin-inline: auto;
+    font-size: 80%;
+    line-height: 1.4;
+    text-wrap: balance;
+  }
 }
 
 /* A figure following a list shares the text column with the last item.
