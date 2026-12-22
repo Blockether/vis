@@ -9,7 +9,7 @@ process if needed. No text or audio is replayed after a failure.
 
 From this directory, run `./build /absolute/path/to/vox-stream` with the
 Apple SDK. The build embeds the Metal source. The program uses Metal and
-Accelerate. It needs no MLX or Python runtime.
+Accelerate. It runs natively without MLX.
 
 Set `VIS_VOX_EXECUTABLE` to that absolute path or place `vox-stream`
 beside the gateway. Select `vox-local` for synthesis. To set the default
