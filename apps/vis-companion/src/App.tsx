@@ -207,10 +207,11 @@ function SessionPane({ className, isHeld, isBackground = false, children }: Sess
 }
 
 interface AppProps {
+  onInvite?: import('./components/Machines').ReviewInvitation;
   launch?: WebLaunch | null;
 }
 
-export function App({ launch = null }: AppProps = {}) {
+export function App({ launch = null, onInvite }: AppProps = {}) {
   // Warm the split screens once the shell is up — off the critical path, so the
   // launch frame stays the list and the first tap still opens instantly.
   useEffect(() => {
@@ -262,12 +263,13 @@ export function App({ launch = null }: AppProps = {}) {
 
   return (
     <CommandProvider registry={commandRegistry}>
-      <AppShell {...{ gateways, gateway, settings, sessions, isDesk, voice }} />
+      <AppShell {...{ gateways, gateway, settings, sessions, isDesk, voice, onInvite }} />
     </CommandProvider>
   );
 }
 
 interface ShellState extends ReturnType<typeof useAppNavigation> {
+  onInvite?: AppProps['onInvite'];
   isDesk: boolean;
   voice: ReturnType<typeof useLiveVoice>;
 }
@@ -590,6 +592,7 @@ function SettingsOverlay({
       providerId={settingsDestination?.providerId}
       machineUrl={settingsDestination?.machineUrl ?? firstPairing}
       contextSession={openTarget ? { url: openTarget.conn.url, sid: openTarget.sid } : undefined}
+      onInvite={state.onInvite}
       onAddMachine={addConnection}
       onRename={async (conn, label) => {
         const updated = { ...conn, label };

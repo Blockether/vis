@@ -22,6 +22,7 @@ const entry = `
 import { createElement } from 'react';
 import { PersonalNotes } from './src/components/PersonalNotes';
 import { createRoot } from 'react-dom/client';
+import { InvitePerson } from './src/components/InvitePerson';
 import { AddMachine } from './src/components/Machines';
 import { connectBrowser } from './src/lib/browser-channel';
 import { RemoveMember } from './src/components/RemoveMember';
@@ -190,6 +191,33 @@ window.login = async function({ id, epoch, doc, key, owner }) {
   show(project);
   return project.id;
 };
+window.people = function(ticket) {
+  async function exchange(body) {
+    const key = ticket;
+    ticket = null;
+    if (!key) throw new Error('Already used');
+    const reply = await fetch('/exchange', {
+      method: 'POST', mode: 'same-origin', credentials: 'omit', redirect: 'error', cache: 'no-store',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
+      body: JSON.stringify(body),
+    });
+    if (!reply.ok) throw new Error('Unavailable');
+    const result = await reply.json();
+    ticket = result.next;
+    return result;
+  }
+  const hex = bytes => bytes.map(byte => byte.toString(16).padStart(2, '0')).join('');
+  const access = {
+    machine: 'Test',
+    issue: () => exchange({ invite: 'member' }),
+    async scan(code) {
+      const { human, client, request, role, surface, name } = await exchange(code);
+      return { human: hex(human), client: hex(client), request: hex(request), role, surface, name };
+    },
+    decide: (request, allow) => exchange([request.match(/../g).map(pair => parseInt(pair, 16)), allow]),
+  };
+  createRoot(document.querySelector('main')).render(createElement(InvitePerson, { access }));
+};
 window.mount = async function({ link, id, epoch, expiry, scenario, ticket }) {
   const module = await WebAssembly.compile(await (await fetch('/join.wasm')).arrayBuffer());
   const lease = new AbortController();
@@ -229,9 +257,11 @@ window.mount = async function({ link, id, epoch, expiry, scenario, ticket }) {
       },
       async apply(...args) {
         if (scenario === 'approve' && !await rejected(ticket)) throw new Error('Accepted spent ticket');
-        return exchange(next, scenario === 'bad-proof' ? args.reverse() : args);
+        if (scenario === 'bad-proof') [args[0], args[1]] = [args[1], args[0]];
+        if (scenario === 'bad-profile') args[2] = 'Mallory';
+        return exchange(next, args);
       },
-    }, module);
+    }, module, '');
   };
   createRoot(document.querySelector('main')).render(createElement(AddMachine, {
     onInvite, onAdd: () => { throw new Error('Unexpected owner pairing'); },
@@ -253,6 +283,33 @@ const bundle = await build({
 const script = bundle.output.find(item => item.isEntry)?.code;
 assert.ok(script);
 
+// Feed the other phone's rendered QR pixels through the web camera path.
+async function pointAt(target, image) {
+  const frame = await image.evaluate(svg => ({
+    side: svg.viewBox.baseVal.width,
+    path: svg.querySelector('path').getAttribute('d'),
+  }));
+  await target.evaluate(({ side, path }) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = side * 5;
+    const ctx = canvas.getContext('2d');
+    ctx.scale(5, 5);
+    const paint = () => {
+      ctx.fillStyle = 'white';
+      ctx.fillRect(0, 0, side, side);
+      ctx.fillStyle = 'black';
+      ctx.fill(new Path2D(path));
+    };
+    Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia: async () => {
+      const stream = canvas.captureStream(10);
+      window.camera = stream;
+      const timer = setInterval(() => stream.active ? paint() : clearInterval(timer), 100);
+      paint();
+      return stream;
+    } } });
+  }, frame);
+}
+
 async function run(engine) {
   const browser = await engine.launch();
   try {
@@ -261,7 +318,9 @@ async function run(engine) {
       viewport: engine === webkit ? { width: 375, height: 812 } : { width: 1280, height: 800 },
     });
     const page = await context.newPage();
-    const separate = await browser.newContext({ serviceWorkers: 'block' });
+    const separate = await browser.newContext({
+      serviceWorkers: 'block', isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 },
+    });
     const alice = await separate.newPage();
     const existing = [
       { url: 'https://primary.invalid', label: privateLabel, token: privateLabel + '-one' },
@@ -305,7 +364,15 @@ async function run(engine) {
     await load(alice);
     await alice.evaluate(data => window.activate(data), activation);
     assert.equal(ownerCalls, 2);
-    for (const expected of ['disconnect', 'bad-proof', 'bad-receipt', 'lost-reply', 'decline', 'approve', 'new-pair', 'old-approval']) {
+    for (const expected of ['disconnect', 'bad-proof', 'bad-profile', 'bad-receipt', 'lost-reply', 'decline', 'approve', 'new-pair', 'old-approval']) {
+      const interactive = expected === 'approve' || expected === 'decline';
+      if (interactive) {
+        const ownerTicket = await receive();
+        await alice.goto(origin);
+        await load(alice);
+        await alice.evaluate(key => window.people(key), ownerTicket);
+        await press(alice.getByRole('button', { name: 'Invite person' }));
+      }
       const [name, id, epoch, expiry, link, modules, ticket] = await receive();
       denied = dropped = 0;
       assert.equal(name, expected);
@@ -322,30 +389,10 @@ async function run(engine) {
       await load();
       if (name === 'disconnect' && saved.length) await page.evaluate(data => window.remember(data), saved);
       await checkSaved();
-      const scan = await decode(page, modules);
+      const scan = interactive ? null : await decode(page, modules);
       await page.evaluate(data => window.mount(data), { link, id, epoch, expiry, ticket, scenario: name });
-      if (name === 'approve' || name === 'decline') {
-        await page.evaluate(bits => {
-          const width = Math.sqrt(bits.length);
-          const canvas = document.createElement('canvas');
-          canvas.width = canvas.height = (width + 8) * 5;
-          const ctx = canvas.getContext('2d');
-          const paint = () => {
-            ctx.fillStyle = 'white';
-            ctx.fillRect(0, 0, canvas.width, canvas.height);
-            ctx.fillStyle = 'black';
-            bits.forEach((dark, i) => {
-              if (dark) ctx.fillRect((4 + i % width) * 5, (4 + Math.floor(i / width)) * 5, 5, 5);
-            });
-          };
-          Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia: async () => {
-            const stream = canvas.captureStream(10);
-            window.camera = stream;
-            const timer = setInterval(() => stream.active ? paint() : clearInterval(timer), 100);
-            paint();
-            return stream;
-          } } });
-        }, modules);
+      if (interactive) {
+        await pointAt(page, alice.getByRole('img', { name: 'Invitation QR code' }));
         await press(page.getByRole('button', { name: 'Scan QR' }));
         await page.getByText('Alice', { exact: true }).waitFor();
         assert.equal(await page.evaluate(() => window.camera.active), false);
@@ -356,6 +403,7 @@ async function run(engine) {
       await checkSaved();
       const join = page.getByRole('button', { name: 'Join' });
       assert.ok(await join.isDisabled());
+      if (name === 'approve') await page.getByLabel('Display name (optional)').fill('Bob');
       assert.equal(calls, 0);
       await press(page.getByRole('checkbox'));
       await press(join);
@@ -375,7 +423,18 @@ async function run(engine) {
           return window.jsQR(ctx.getImageData(0, 0, 225, 225).data, 225, 225).data;
         });
         assert.ok(!result.includes(privateLabel));
-        send(result);
+        if (interactive) {
+          await pointAt(alice, qr);
+          await press(alice.getByRole('button', { name: 'Scan return QR' }));
+          await alice.getByText('Join request · Browser · Member').waitFor();
+          await alice.getByText(name === 'approve' ? 'Bob' : 'Not provided', { exact: true }).waitFor();
+          assert.equal(await alice.evaluate(() => window.camera.active), false);
+          await checkSaved();
+          assert.equal(await page.getByText('Personal', { exact: true }).count(), 0);
+          const approve = name === 'approve';
+          await press(alice.getByRole('button', { name: approve ? 'Approve' : 'Decline' }));
+          await alice.getByText(approve ? 'Member added' : 'Request declined').waitFor();
+        } else send(result);
       } else {
         await page.getByRole('alert').waitFor();
         assert.equal(await qr.count(), 0);
@@ -571,8 +630,8 @@ async function run(engine) {
           }
         }
         await loginOwner();
-        assert.ok(!ownerSession.includes(session));
-        assert.equal(ownerCalls, 22);
+        assert.ok(!new Set(ownerSession).has(session));
+        assert.equal(ownerCalls, 28);
         assert.equal(calls, 27);
       }
       await checkSaved();

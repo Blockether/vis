@@ -83,7 +83,7 @@ enum Phase {
     Shown(Review, Candidates, Prompt),
 }
 
-fn display_allowed(name: &str) -> bool {
+pub(super) fn display_allowed(name: &str) -> bool {
     // Use general categories, not Alphabetic (which includes combining marks).
     let visible = vis_schema::FindRegex::new(r"[\p{L}\p{N}]", true).is_some_and(|pattern| {
         pattern.find_iter(name).iter().any(|range| {

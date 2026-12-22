@@ -1,14 +1,14 @@
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { applicantPath } from '../lib/applicantQr';
 import type { EnrollmentPrompt } from '../lib/enrollment';
 import { Button } from './ui/button';
+import { Input } from './ui/input';
 import { Checkbox } from './ui/checkbox';
 
 interface Props {
   prompt: EnrollmentPrompt;
   onClose: () => void;
-  beforeConsent?: ReactNode;
 }
 
 type Phase = 'consent' | 'sending' | 'pending' | 'failed' | 'expired' | 'closed';
@@ -57,39 +57,63 @@ function useInvitation(prompt: EnrollmentPrompt) {
     setPhase('closed');
   }
 
-  async function submit(storeLocally: boolean) {
+  async function submit(storeLocally: boolean, displayName?: string) {
     if (!storeLocally || phase !== 'consent') return;
     setPhase('sending');
-    const sent = await prompt.join({ enroll: true, storeLocally });
+    const sent = await prompt.join({ enroll: true, storeLocally,
+      ...(displayName !== undefined && { displayName: displayName.trim() || null }),
+    });
     setPhase(previous => previous !== 'sending' ? previous : sent ? 'pending' : 'failed');
   }
   return { phase, dismiss, submit, heading, consent, join };
 }
 
-function Invitation({ prompt, onClose, beforeConsent }: Props) {
+function invalidName(name?: string) {
+  return name !== undefined && (/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/u.test(name) ||
+    (!!name.trim() && !/(?![\u115f\u1160\u3164\uffa0])[\p{L}\p{N}]/u.test(name)) ||
+    new TextEncoder().encode(name).length > 256);
+}
+
+function Profile({ name, setName, invalid }: {
+  name?: string; setName: (name: string) => void; invalid: boolean;
+}) {
+  if (name === undefined) return null;
+  return (
+    <>
+      <label>Display name (optional)
+        <Input aria-label="Display name (optional)" value={name} onChange={event => setName(event.target.value)}
+          maxLength={64} autoComplete="off" aria-invalid={invalid} />
+      </label>
+      <p>Joining shares this name with the inviter. Leave it blank to omit it.</p>
+      {invalid && <p role="alert">Enter a name with a letter or number and no control characters.</p>}
+    </>
+  );
+}
+
+function Invitation({ prompt, onClose }: Props) {
   const [store, setStore] = useState(false);
+  const [name, setName] = useState(prompt.displayName);
+  const invalid = invalidName(name);
   const { phase, dismiss, submit, heading, consent, join } = useInvitation(prompt);
   if (phase === 'closed') return null;
   const qr = phase === 'pending' ? prompt.pendingQr() : null;
   const path = qr && applicantPath(qr);
-  const failed = phase === 'failed' || (phase === 'pending' && !path);
   return (
     <section aria-label="Invitation" className="flex min-w-0 flex-col gap-(--layout-gap) [overflow-wrap:anywhere]">
       <h2 ref={heading} tabIndex={-1} className="emphasis-strong">
         {phase === 'consent' ? 'Join ' : 'Invitation to '}<bdi>{prompt.machine}</bdi>
       </h2>
       <InvitationStatus phase={phase} inviter={prompt.inviter} ready={Boolean(path)} />
-      {phase === 'consent' && beforeConsent}
+      {phase === 'consent' && <Profile name={name} setName={setName} invalid={invalid} />}
       {phase === 'consent' && (
         <Checkbox ref={consent} checked={store} onCheckedChange={setStore}>
           Create my identity and store my sign-in keys on this device.
         </Checkbox>
       )}
-      {failed && <p role="alert">Could not confirm your request. Ask for a new invitation.</p>}
       {path && <ApprovalCode path={path} />}
       {(phase === 'sending' || phase === 'pending') && <p>Closing this screen does not withdraw your request.</p>}
       <div className="flex flex-wrap gap-(--layout-gap)">
-        {phase === 'consent' && <Button ref={join} type="button" disabled={!store} onClick={() => { heading.current?.focus(); submit(store); }}>Join</Button>}
+        {phase === 'consent' && <Button ref={join} type="button" disabled={!store || invalid} onClick={() => { heading.current?.focus(); submit(store, name); }}>Join</Button>}
         <Button type="button" variant="outline" onClick={() => { dismiss(); onClose(); }}>
           {phase === 'consent' ? 'Not now' : 'Close'}
         </Button>
@@ -104,6 +128,7 @@ function InvitationStatus({ phase, inviter, ready }: { phase: Phase; inviter: st
       {phase === 'consent' && <>Invited by <bdi>{inviter}</bdi></>}
       {phase === 'sending' && 'Sending request…'}
       {phase === 'expired' && 'Invitation expired. Ask for a new invitation.'}
+      {(phase === 'failed' || (phase === 'pending' && !ready)) && <p role="alert">Could not confirm your request. Ask for a new invitation.</p>}
       {ready && <>Waiting for approval. Show this QR code to <bdi>{inviter}</bdi>. You don’t have access yet.</>}
     </div>
   );

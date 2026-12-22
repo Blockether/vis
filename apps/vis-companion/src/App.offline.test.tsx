@@ -3,7 +3,7 @@
 // blinking when cannot connect to gateway, no way to manage connections".
 // A gateway that answered nothing left the shell flickering on a session list
 // that never arrived, with no screen to pair or repair a machine from.
-import { screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import { renderApp } from './app-harness';
@@ -14,6 +14,27 @@ it('offers the serving gateway token field immediately on first refusal', async 
     expect(await screen.findByText('Token missing or invalid.')).toBeVisible();
     expect(screen.getByLabelText('Pairing link or machine address')).toHaveValue(location.origin);
     expect(screen.getByLabelText('Bearer token')).toHaveValue('');
+  } finally {
+    view.unmount();
+    view.restore();
+  }
+});
+
+it('opens the verified person invitation from the unpaired app', async () => {
+  const view = renderApp({
+    initiallyPaired: false,
+    onInvite: async () => ({
+      mode: 'person', inviter: 'Alice', machine: 'Studio', expiresAt: Date.now() + 30000,
+      dismiss() {}, pendingQr: () => null, join: async () => false,
+    }),
+  });
+  try {
+    const field = await screen.findByLabelText('Pairing link or machine address');
+    fireEvent.change(field, { target: { value: 'vis://invite/person/' + 'a'.repeat(64) + '#' + 'b'.repeat(64) } });
+    fireEvent.click(screen.getByRole('button', { name: 'Review invitation' }));
+    expect(await screen.findByText('Alice')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Join' })).toBeDisabled();
+    expect(screen.queryByLabelText('Bearer token')).toBeNull();
   } finally {
     view.unmount();
     view.restore();

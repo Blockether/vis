@@ -58,6 +58,7 @@ export async function sessionArrived(): Promise<void> {
 
 export function renderApp({
   machines = [{}] as AppMachine[],
+  onInvite = undefined as import('./components/Machines').ReviewInvitation | undefined,
   /** False for a first import: gateways answer, but this device has no pairing yet. */
   initiallyPaired = true,
   /** Addresses that answer nothing at all — a LAN address from another network. */
@@ -220,7 +221,7 @@ export function renderApp({
     return answer({});
   }) as typeof fetch;
 
-  const view = render(<App launch={launch} />);
+  const view = render(<App launch={launch} onInvite={onInvite} />);
 
   return {
     ...view,

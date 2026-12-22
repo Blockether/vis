@@ -1,16 +1,18 @@
 // One dedicated authenticated port per invitation. Never derive an address
 // from the scan. A reconnect needs a new offer, channel and user consent.
 import { prepareBrowserJoin, signApplicationProfile, type PersonChannel } from './browser-join';
-import { returnQr } from './enrollment';
+import { returnQr, type EnrollmentPrompt } from './enrollment';
 
 export interface BrowserPort extends Omit<PersonChannel, 'challenge' | 'submit'> {
   // The host invalidates this lease permanently on suspension or disconnect.
   readonly closed: AbortSignal;
   begin(scan: string, human: string, client: string, nonce: number[]): Promise<string>;
-  apply(humanProof: string, clientProof: string, ...profile: [] | [string | null, string]): Promise<number[]>;
+  apply(humanProof: string, clientProof: string, name: string | null, signature: string): Promise<number[]>;
 }
 
-export function connectBrowser(scan: string, port: BrowserPort, module: WebAssembly.Module, displayName?: () => string | null) {
+export async function connectBrowser(scan: string, port: BrowserPort, module: WebAssembly.Module,
+  profile = ''): Promise<EnrollmentPrompt | null> {
+  let selected: string | null = null;
   const { closed, mode, gatewayId, gatewayEpoch, expiresAt, inviter, machine } = port;
   const live = port.active.bind(port);
   const begin = port.begin.bind(port);
@@ -20,7 +22,7 @@ export function connectBrowser(scan: string, port: BrowserPort, module: WebAssem
   const active = () => !closed.aborted && live() === true;
   let person: Uint8Array | undefined;
   let phase: 'fresh' | 'challenged' | 'spent' = 'fresh';
-  return prepareBrowserJoin(scan, {
+  const prompt = await prepareBrowserJoin(scan, {
     scan: port.scan, mode, gatewayId, gatewayEpoch, expiresAt, inviter, machine, active,
     async challenge({ human, client, clientNonce }) {
       if (phase !== 'fresh' || !active()) throw new Error('Inactive channel');
@@ -37,17 +39,23 @@ export function connectBrowser(scan: string, port: BrowserPort, module: WebAssem
       const qr = await returnQr({ mode: 'person', ...proofs });
       const expected = new Uint8Array(await crypto.subtle.digest('SHA-256', encode.encode(qr)));
       if (!active()) throw new Error('Inactive channel');
-      let profile: [] | [string | null, string] = [];
-      if (displayName) {
-        if (!person) throw new Error('Missing applicant');
-        const name = displayName();
-        const proof = await signApplicationProfile(module, person, expected, name);
-        if (!active()) throw new Error('Inactive channel');
-        profile = [name, decode.decode(proof)];
-      }
-      const receipt = await apply(decode.decode(proofs.humanProof), decode.decode(proofs.clientProof), ...profile);
+      if (!person) throw new Error('Missing applicant');
+      const proof = await signApplicationProfile(module, person, expected, selected);
+      if (!active()) throw new Error('Inactive channel');
+      const receipt = await apply(decode.decode(proofs.humanProof), decode.decode(proofs.clientProof), selected, decode.decode(proof));
       if (!active() || !Array.isArray(receipt) || receipt.length !== expected.length ||
           expected.some((byte, i) => byte !== receipt[i])) throw new Error('Application not acknowledged');
     },
   }, module);
+  if (!prompt) return null;
+  let submitted = false;
+  return {
+    ...prompt, displayName: profile,
+    async join(consent) {
+      if (submitted || consent.enroll !== true || consent.storeLocally !== true) return false;
+      submitted = true;
+      selected = consent.displayName ?? null;
+      return prompt.join(consent);
+    },
+  };
 }

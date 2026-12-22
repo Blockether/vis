@@ -46,6 +46,22 @@ it('separates device pairing and resets local storage consent on replacement', a
   expect(screen.queryByRole('checkbox')).toBeNull();
 });
 
+it.each(['', '  New name  '])('allows clearing or changing the profile before consent %#', async name => {
+  const props = invitation();
+  render(<Enrollment {...props} prompt={{ ...props.prompt, displayName: 'Saved name' }} />);
+  const field = screen.getByLabelText('Display name (optional)');
+  expect(field).toHaveValue('Saved name');
+  fireEvent.change(field, { target: { value: 'Bob\u202e' } });
+  fireEvent.click(screen.getByRole('checkbox'));
+  expect(button('Join')).toBeDisabled();
+  fireEvent.change(field, { target: { value: name } });
+  expect(props.prompt.join).not.toHaveBeenCalled();
+  await act(async () => { fireEvent.click(button('Join')); });
+  expect(props.prompt.join).toHaveBeenCalledExactlyOnceWith({
+    enroll: true, storeLocally: true, displayName: name.trim() || null,
+  });
+});
+
 it('keeps keyboard focus and the live region through submission and expiry', async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   const user = userEvent.setup();

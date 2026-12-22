@@ -75,6 +75,7 @@ fn companion_private_gateway() {
             for case in [
                 "disconnect",
                 "bad-proof",
+                "bad-profile",
                 "bad-receipt",
                 "lost-reply",
                 "decline",
@@ -82,8 +83,26 @@ fn companion_private_gateway() {
                 "new-pair",
                 "old-approval",
             ] {
-                let (offer, slot) =
-                    Offer::issue(gateway, db, None, Surface::Browser, Role::Member).unwrap();
+                let interactive = matches!(case, "approve" | "decline");
+                let owner_ticket = transport::ticket();
+                let scan_ticket = transport::ticket();
+                let decision_ticket = transport::ticket();
+                let issue =
+                    || Offer::issue(gateway, db, None, Surface::Browser, Role::Member).unwrap();
+                let (offer, slot) = if interactive {
+                    writeln!(input, "{}", json!(owner_ticket)).unwrap();
+                    transport.post(&owner_ticket, |body| {
+                        assert_eq!(body, br#"{"invite":"member"}"#);
+                        let (offer, slot) = issue();
+                        let (_, expires_at) = slot.browser_window().unwrap();
+                        let modules: Vec<_> = qrcode::QrCode::new(slot.link().unwrap().as_bytes())
+                            .unwrap().into_colors().into_iter()
+                            .map(|c| c == qrcode::Color::Dark).collect();
+                        ((offer, slot), Some(json!({"modules":modules,"expiresAt":expires_at,"next":scan_ticket})))
+                    })
+                } else {
+                    issue()
+                };
                 let (epoch, expiry) = slot.browser_window().unwrap();
                 let link = slot.link().unwrap();
                 let id = sha256(link.as_bytes());
@@ -104,7 +123,7 @@ fn companion_private_gateway() {
                         epoch,
                         expiry,
                         link,
-                        modules,
+                        if interactive { Vec::new() } else { modules },
                         start
                     ])
                 )
@@ -143,12 +162,34 @@ fn companion_private_gateway() {
                     continue;
                 }
                 let result = transport.post(&next, |body| {
-                    let (h, c): (String, String) = serde_json::from_slice(body).unwrap();
-                    let result = challenge.submit(gateway, db, h.as_bytes(), c.as_bytes());
+                    let (h, c, name, signature): (String, String, Option<String>, String) =
+                        serde_json::from_slice(body).unwrap();
+                    let result = challenge
+                        .submit(gateway, db, h.as_bytes(), c.as_bytes())
+                        .and_then(|(pair, applicant, receipt)| {
+                            if signature.len() > 65536
+                                || name
+                                    .as_deref()
+                                    .is_some_and(|s| !preview::display_allowed(s))
+                            {
+                                return Err(Invalid);
+                            }
+                            vis_crypto::genesis::profile::View {
+                                id: receipt,
+                                revision: 1,
+                                name: name.as_deref(),
+                            }
+                            .verify(
+                                pair.parties(gateway).human,
+                                db,
+                                signature.as_bytes(),
+                            )?;
+                            Ok((pair, applicant, receipt, name))
+                        });
                     let reply = match &result {
                         Err(_) => Some(json!(null)),
                         Ok(_) if case == "lost-reply" => None,
-                        Ok((_, _, receipt)) => {
+                        Ok((_, _, receipt, _)) => {
                             let mut sent = *receipt;
                             if case == "bad-receipt" {
                                 sent[0] ^= 1;
@@ -158,31 +199,53 @@ fn companion_private_gateway() {
                     };
                     (result, reply)
                 });
-                if case == "bad-proof" {
+                if matches!(case, "bad-proof" | "bad-profile") {
                     assert!(result.is_err());
                     assert_eq!(receive(), "null");
                     continue;
                 }
-                let (pair, applicant, receipt) = result.unwrap();
-                let qr = receive();
+                let (pair, applicant, receipt, display_name) = result.unwrap();
+                assert_eq!(
+                    display_name.as_deref(),
+                    (case == "approve").then_some("Bob")
+                );
+                let qr = if interactive {
+                    String::new()
+                } else {
+                    receive()
+                };
                 assert!(open().decision(id).is_err());
                 assert!(db.rows.is_empty());
                 if matches!(case, "bad-receipt" | "lost-reply") {
                     assert_eq!(qr, "null");
                     continue;
                 }
-                let qr: String = serde_json::from_str(&qr).unwrap();
-                if case == "new-pair" {
-                    assert!(approved.is_some());
-                    assert_ne!(qr, previous_qr);
-                    assert!(offer.scan(applicant, &previous_qr, db).is_err());
-                    assert!(open().decision(id).is_err());
-                    continue;
-                }
-                let review = offer.scan(applicant, &qr, db).unwrap();
                 let parties = pair.parties(gateway);
                 let mut ledger = open();
-                let shown = review.preview(&parties, db, &ledger).unwrap();
+                let (qr, review, shown) = if interactive {
+                    transport.post(&scan_ticket, |body| {
+                        let qr: String = serde_json::from_slice(body).unwrap();
+                        let review = offer.scan(applicant, &qr, db).unwrap();
+                        let shown = review.preview(&parties, db, &ledger).unwrap();
+                        assert_eq!(shown.role, Role::Member);
+                        assert_eq!(shown.target.surface, Surface::Browser);
+                        let reply = json!({"human":shown.target.human.as_bytes(),"client":shown.target.client.as_bytes(),
+                            "name":display_name,"request":shown.request,"role":"Member","surface":"Browser","next":decision_ticket});
+                        ((qr, review, shown), Some(reply))
+                    })
+                } else {
+                    let qr: String = serde_json::from_str(&qr).unwrap();
+                    if case == "new-pair" {
+                        assert!(approved.is_some());
+                        assert_ne!(qr, previous_qr);
+                        assert!(offer.scan(applicant, &previous_qr, db).is_err());
+                        assert!(open().decision(id).is_err());
+                        continue;
+                    }
+                    let review = offer.scan(applicant, &qr, db).unwrap();
+                    let shown = review.preview(&parties, db, &ledger).unwrap();
+                    (qr, review, shown)
+                };
                 assert_eq!(shown.target.surface, Surface::Browser);
                 if case == "old-approval" {
                     let old = approved.unwrap();
@@ -200,7 +263,23 @@ fn companion_private_gateway() {
                 } else {
                     (Decline(shown), Outcome::Declined)
                 };
-                review.decide(&parties, db, &mut ledger, choice).unwrap();
+                if interactive {
+                    assert!(ledger.decision(id).is_err());
+                    transport.post(&decision_ticket, |body| {
+                        let (request, allow): (Head, bool) = serde_json::from_slice(body).unwrap();
+                        assert_eq!(request, shown.request);
+                        assert_eq!(allow, case == "approve");
+                        let decision = if allow {
+                            Approve(shown)
+                        } else {
+                            Decline(shown)
+                        };
+                        review.decide(&parties, db, &mut ledger, decision).unwrap();
+                        ((), Some(json!(true)))
+                    });
+                } else {
+                    review.decide(&parties, db, &mut ledger, choice).unwrap();
+                }
                 assert!(
                     review
                         .decide(&parties, db, &mut ledger, Approve(shown))

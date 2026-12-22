@@ -51,9 +51,10 @@ export interface EnrollmentPrompt {
   readonly inviter: string;
   readonly machine: string;
   readonly expiresAt: number;
+  readonly displayName?: string;
   dismiss(): void;
   pendingQr(): string | null;
-  join(consent: { enroll: boolean; storeLocally: boolean }): Promise<boolean>;
+  join(consent: { enroll: boolean; storeLocally: boolean; displayName?: string | null }): Promise<boolean>;
 }
 
 const invitationPattern = /^vis:\/\/invite\/(person|device)\/([0-9a-f]{64})#[0-9a-f]{64}$/;

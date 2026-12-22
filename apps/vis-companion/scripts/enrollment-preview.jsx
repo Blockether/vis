@@ -107,9 +107,8 @@ function Preview({ module }) {
   const [review, setReview] = useState(null);
   const [seconds, setSeconds] = useState(0);
   const canvas = useRef(null);
-  const field = useRef(null);
   // In-memory prefill lives only for this simulated applicant and window.
-  const [lastName, setLastName] = useState('');
+  const lastName = useRef('');
   const lease = useRef(null);
   const done = !next[phase];
   function finish(message) {
@@ -154,7 +153,6 @@ function Preview({ module }) {
   }
   async function join() {
     const { signal } = lease.current;
-    let selected = null;
     const code = scan(canvas.current);
     const labels = await window.exchange({ read: [code, ...offer.labels] });
     if (signal.aborted) return;
@@ -164,15 +162,12 @@ function Preview({ module }) {
       active: () => Date.now() < offer.expiry,
       begin: (...begin) => window.exchange({ begin }),
       apply: (...apply) => window.exchange({ apply }),
-    }, module, () => selected);
+    }, module, lastName.current);
     if (signal.aborted) return;
     if (!entry) throw new Error('Invalid invitation');
     setPrompt({ ...entry, async join(consent) {
-      const name = field.current.value.trim();
-      if (new TextEncoder().encode(name).length > 256 || labelError(name)) return false;
-      selected = name || null;
       const sent = await entry.join(consent);
-      if (sent && !signal.aborted) setLastName(name);
+      if (sent && !signal.aborted) lastName.current = consent.displayName ?? '';
       return sent;
     } });
     setPhase('join');
@@ -207,13 +202,7 @@ function Preview({ module }) {
         {done && <p>{phase}</p>}
         {phase === 'ready' && <p>Waiting for an invitation.</p>}
         {phase === 'invite' && <Button onClick={() => run(join)}>Scan invitation</Button>}
-        {prompt && <Enrollment prompt={prompt} onClose={() => finish('Preview closed')} beforeConsent={
-          <div>
-            <label htmlFor="display-name">Display name (optional)</label>
-            <Input ref={field} id="display-name" defaultValue={lastName} autoComplete="off" maxLength={64} aria-describedby="sharing" />
-            <p id="sharing">The inviter will see this name with your request. You can leave it blank.</p>
-          </div>
-        } />}
+        {prompt && <Enrollment prompt={prompt} onClose={() => finish('Preview closed')} />}
       </article>
     </div>
     <p>Local test only. Scans read the codes on this page. Close the window to discard test data.</p>
