@@ -985,7 +985,7 @@ sys.addaudithook(deny_socket)
             5,
             "r = await py.repl_status()\n"
             "print(r)\n"
-            "print(r.state, r['state'], str(r) == r.text)",
+            "print(r.state, r['state'], 'text' not in r and not hasattr(r, 'text'))",
             revision=2,
         )
         call = host.read()

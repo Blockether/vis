@@ -7,7 +7,7 @@ value itself is untouched: `print` reads the summary, while keys,
 `json.dumps`, comparison, iteration and a checkpoint still see every field, so
 code must be written against the fields and not against a print.
 
-Language results carry their own summary in `text`, which prints until a field
+Language results keep SDK text outside the mapping. It prints until a field
 changes. Renderers build the summary when the value prints. Either way a print
 shows what the value holds now.
 """
@@ -54,21 +54,17 @@ def fingerprint(value):
     return mark
 
 
-def fields_of(value):
-    """The fields the SDK's text describes: all but the text itself."""
-    return {key: item for key, item in value.items() if key != "text"}
-
-
 class LanguageResult(dict):
     """Flat fields with dot access; print the SDK's text until a field changes."""
 
-    __slots__ = ("_tool", "_mark")
+    __slots__ = ("_tool", "_mark", "_display")
 
-    def __init__(self, mapping, tool, is_edited=False):
+    def __init__(self, mapping, tool, display, is_edited=False):
         super().__init__(mapping)
+        self._display = display
         self._tool = tool
         # No mark: the text was already stale when this copy was made.
-        self._mark = None if is_edited else fingerprint(fields_of(self))
+        self._mark = None if is_edited else fingerprint(self)
 
     def __getattr__(self, key):
         if not key.startswith("_") and key in self:
@@ -76,24 +72,27 @@ class LanguageResult(dict):
         raise AttributeError(key)
 
     def _is_edited(self):
-        return self._mark is None or self._mark != fingerprint(fields_of(self))
+        return self._mark is None or self._mark != fingerprint(self)
 
     @recursive_repr("{...}")
     def __repr__(self):
-        text = self.get("text")
-        if isinstance(text, str) and not self._is_edited():
-            return text
-        return summary(fields_of(self), self._tool, LANGUAGE_RENDERERS)
+        if not self._is_edited():
+            return self._display
+        return summary(dict(self), self._tool, LANGUAGE_RENDERERS)
 
     __str__ = __repr__
 
     def __reduce__(self):
         # Register the empty result before restoring fields that can refer to it.
-        return LanguageResult, ({}, self._tool), (dict(self), self._is_edited())
+        return (
+            LanguageResult,
+            ({}, self._tool, self._display),
+            (dict(self), self._is_edited()),
+        )
 
     def __setstate__(self, state):
         fields, edited = state
-        self.__init__(fields, self._tool, edited)
+        self.__init__(fields, self._tool, self._display, edited)
 
 
 class Printed(dict):
@@ -243,7 +242,9 @@ def result(tool, value):
     ):
         return value
     if not tool.startswith("session.") and language_result(tool, value):
-        return LanguageResult(value, tool)
+        fields = value.copy()
+        display = fields.pop("text")
+        return LanguageResult(fields, tool, display)
     if render(tool, value) is None:
         return value
     return wrap_result(tool, value)

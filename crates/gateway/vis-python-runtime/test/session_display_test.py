@@ -183,7 +183,7 @@ class PrintedTest(unittest.TestCase):
         raw = {"changed": ["a.py"], "unchanged": [], "text": "1 file changed"}
         result = session_display.result("py.format", raw)
         self.assertEqual(str(result), raw["text"])
-        self.assertEqual(result, raw)
+        self.assertEqual(result, {"changed": ["a.py"], "unchanged": []})
 
     def test_flat_language_results_print_sdk_text_and_keep_fields(self):
         cases = [
@@ -201,23 +201,24 @@ class PrintedTest(unittest.TestCase):
                 result = session_bindings.result(tool, value)
                 self.assertEqual(value["text"], str(result))
                 self.assertEqual(value["text"], repr(result))
-                self.assertEqual(value["text"], result.text)
+                self.assertFalse(hasattr(result, "text"))
+                self.assertNotIn("text", result)
                 self.assertEqual(expected, getattr(result, key))
                 self.assertEqual(expected, result[key])
-                self.assertEqual(value, dict(result))
-                self.assertEqual(value, json.loads(json.dumps(result)))
+                self.assertEqual(fields, dict(result))
+                self.assertEqual(fields, json.loads(json.dumps(result)))
                 self.assertFalse(hasattr(result, "missing"))
 
     def test_flat_language_results_survive_pickle_and_checkpoint(self):
         value = dict(PASSED, text="")
         result = session_bindings.result("py.run_tests", value)
         restored = pickle.loads(pickle.dumps(result))
-        self.assertEqual(value, restored)
+        self.assertEqual(PASSED, restored)
         self.assertEqual(128, restored.passed)
         self.assertEqual("", str(restored))
         encoded = session_state.encode(result, Budget())
         self.assertEqual("dict", encoded[0])
-        self.assertEqual(value, session_state.decode(encoded, Budget()))
+        self.assertEqual(PASSED, session_state.decode(encoded, Budget()))
 
     def test_an_edited_language_result_prints_its_live_fields(self):
         value = dict(PASSED, text="SDK summary")
@@ -225,11 +226,12 @@ class PrintedTest(unittest.TestCase):
         result["passed"] = 127
         self.assertEqual("127 passed · 1.84s", str(result))
         self.assertEqual("127 passed · 1.84s", repr(result))
-        self.assertEqual(dict(value, passed=127), json.loads(json.dumps(result)))
+        self.assertEqual(dict(PASSED, passed=127), json.loads(json.dumps(result)))
         result["passed"] = 128
         self.assertEqual("SDK summary", str(result))
         result["text"] = "My summary"
-        self.assertEqual("My summary", str(result))
+        self.assertEqual("My summary", result["text"])
+        self.assertNotEqual("My summary", str(result))
 
     def test_a_nested_edit_drops_the_stale_text(self):
         value = json.loads(json.dumps(dict(FAILED, text="SDK summary")))
