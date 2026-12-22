@@ -14,6 +14,13 @@ export function cropTransform({ turns, horizontal, vertical }: Options) {
   return { turns: (turns + (vertical ? 2 : 0)) % 4, flipped: horizontal !== vertical };
 }
 
+function CropSeparator() {
+  return (
+    <span role="separator" aria-orientation="vertical"
+      className="pointer-events-none -mx-2 h-5 w-px shrink-0 bg-edge-strong @min-[360px]:-mx-2.5 @min-[400px]:-mx-3" />
+  );
+}
+
 export function CropTools({ options, change, area, onChange, imageRef, cancel, apply, busy }: {
   cancel: () => void;
   apply: () => Promise<void>;
@@ -44,6 +51,7 @@ export function CropTools({ options, change, area, onChange, imageRef, cancel, a
       <Button size="icon" variant="outline" aria-label="Cancel crop" title="Cancel crop" disabled={busy} onClick={cancel}>
         <CloseIcon className="size-4" />
       </Button>
+      <CropSeparator />
       <div className="flex items-center gap-1 @min-[360px]:gap-2 @min-[400px]:gap-4">
         {([['Free', 0], ['1:1', 1], ['4:3', 4 / 3], ['16:9', 16 / 9]] as const).map(([label, value]) => (
           <Button key={label} variant="plain" aria-label={label} aria-pressed={ratio === value}
@@ -61,6 +69,7 @@ export function CropTools({ options, change, area, onChange, imageRef, cancel, a
         <Button size="icon" variant="outline" aria-label="Rotate left" title="Rotate left"
           onClick={() => fit({ ...options, turns: (turns + 1) % 4, horizontal: vertical, vertical: horizontal })}><RotateLeftIcon /></Button>
       </div>
+      <CropSeparator />
       <Button size="icon" aria-label="Apply crop" title="Apply crop" disabled={busy} onClick={() => void apply()}>
         {busy ? <Spinner /> : <CheckIcon className="size-4" />}
       </Button>

@@ -222,6 +222,8 @@ describe('ImageViewer', () => {
     act(() => tools.click());
     const actions = stage.querySelectorAll('[aria-label="Crop options"] button');
     expect(actions[0]).toBe(control('Cancel crop'));
+    expect(control('Cancel crop').nextElementSibling).toHaveAttribute('role', 'separator');
+    expect(control('Apply crop').previousElementSibling).toHaveAttribute('role', 'separator');
     expect(actions[actions.length - 1]).toBe(control('Apply crop'));
     expect(close).toBeDisabled();
     expect(save).toBeDisabled();
