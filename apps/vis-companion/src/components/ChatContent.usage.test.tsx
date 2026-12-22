@@ -21,8 +21,8 @@ const goalTurn: TranscriptTurn = {
 function footerWidth(width: number) {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(width);
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-    const sample = this.dataset.sample;
-    return new DOMRect(340, 400, sample === undefined ? 16 : sample.length * 7 + (this.previousElementSibling ? 16 : 0), 16);
+    const sample = this.tagName === 'SPAN' && this.parentElement?.parentElement?.tagName === 'FOOTER';
+    return new DOMRect(340, 400, sample ? 7 : 16, 16);
   });
 }
 
@@ -189,4 +189,18 @@ describe('goal usage footer', () => {
       expect(view.container.querySelector('footer')).not.toBeInTheDocument();
     },
   );
+});
+
+it('measures a shared footer width once for 200 messages with different usage', () => {
+  footerWidth(280);
+  const read = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get');
+  const view = render(<div className="transcript-column">
+    {Array.from({ length: 200 }, (_, i) => (
+      <AssistantMessage key={i} turn={{ ...goalTurn, turn_id: String(i), input_tokens: i + 1 }} />
+    ))}
+  </div>);
+  expect(view.container.querySelectorAll('footer')).toHaveLength(200);
+  expect(read.mock.instances.filter(node => (node as HTMLElement).closest('footer'))).toHaveLength(1);
+  expect(view.container.querySelectorAll('[data-sample]')).toHaveLength(0);
+  vi.restoreAllMocks();
 });

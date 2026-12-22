@@ -1279,59 +1279,75 @@ function footerLines(meta: string, note: string | null) {
   ])];
 }
 
-// Share one observer across transcripts. A font change can resize the text
-// without changing the space left by the message actions.
-const footerFits = new WeakMap<Element, (remeasure: boolean) => void>();
-let footerObserver: ResizeObserver | undefined;
+// Messages with the same actions share the space left in a transcript column.
+// Observe only one mounted row, handing off when it leaves the virtual window.
+type FooterBudget = { full: number; compact: number };
+type FooterGroup = {
+  rows: Map<HTMLElement, (budget: FooterBudget) => void>;
+  budget?: FooterBudget;
+  observer?: ResizeObserver;
+};
+const footerGroups = new WeakMap<Element, Map<number, FooterGroup>>();
+
+function subscribeFooter(row: HTMLElement, actions: number, receive: (budget: FooterBudget) => void) {
+  const column = row.closest('.transcript-column') ?? row;
+  let groups = footerGroups.get(column);
+  if (!groups) {
+    groups = new Map();
+    footerGroups.set(column, groups);
+  }
+  const group: FooterGroup = groups.get(actions) ?? { rows: new Map() };
+  groups.set(actions, group);
+  group.rows.set(row, receive);
+
+  function measure() {
+    const first = group.rows.keys().next().value;
+    if (!first) return;
+    const width = first.clientWidth;
+    const { width: unit, height: reserved } = first.firstElementChild!.getBoundingClientRect();
+    if (!width || !unit) return;
+    const full = Math.floor(width / unit);
+    const compact = Math.floor(Math.max(0, width - reserved) / unit);
+    if (group.budget?.full === full && group.budget.compact === compact) return;
+    group.budget = { full, compact };
+    for (const update of group.rows.values()) update(group.budget);
+  }
+
+  function observe(first: HTMLElement) {
+    group.observer?.observe(first);
+    group.observer?.observe(first.firstElementChild!);
+  }
+  if (group.rows.size === 1) {
+    if (typeof ResizeObserver !== 'undefined') group.observer = new ResizeObserver(measure);
+    observe(row);
+    measure();
+  } else if (group.budget) receive(group.budget);
+
+  return () => {
+    const first = group.rows.keys().next().value;
+    group.rows.delete(row);
+    if (first !== row) return;
+    group.observer?.disconnect();
+    const next = group.rows.keys().next().value;
+    if (next) observe(next);
+    else groups.delete(actions);
+  };
+}
 
 const MIN_DETAILS_WIDTH = 160;
 
-function FooterStats({ meta, note }: { meta: string; note: string | null }) {
+function FooterStats({ meta, note, actions }: { meta: string; note: string | null; actions: number }) {
   const [at, setAt] = useState<MenuPosition | null>(null);
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
   const panel = useRef<HTMLDivElement>(null);
   const lines = useMemo(() => footerLines(meta, note), [meta, note]);
   const full = lines[0];
   const row = useRef<HTMLDivElement>(null);
-  const samples = useRef<HTMLDivElement>(null);
-  const [index, setIndex] = useState(0);
-  useLayoutEffect(() => {
-    const box = row.current!;
-    const sizes = samples.current!;
-    let widths: number[] | undefined;
-    let lastWidth = 0;
-    const fit = (remeasure: boolean) => {
-      const width = box.clientWidth;
-      if (!width || (!remeasure && width === lastWidth)) return;
-      lastWidth = width;
-      if (!widths || remeasure) {
-        widths = Array.from(sizes.children, child => child.getBoundingClientRect().width);
-      }
-      const next = widths.findIndex(size => size <= width);
-      setIndex(next < 0 ? lines.length - 1 : next);
-    };
-    fit(true);
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = footerObserver ??= new ResizeObserver(entries => {
-      const fits = new Map<typeof fit, boolean>();
-      for (const { target } of entries) {
-        const update = footerFits.get(target);
-        if (update) fits.set(update, target.hasAttribute('data-sample') || !!fits.get(update));
-      }
-      for (const [update, remeasure] of fits) update(remeasure);
-    });
-    const targets = [box, sizes.firstElementChild!];
-    for (const target of targets) {
-      footerFits.set(target, fit);
-      observer.observe(target);
-    }
-    return () => {
-      for (const target of targets) {
-        observer.unobserve(target);
-        footerFits.delete(target);
-      }
-    };
-  }, [lines]);
+  const [budget, setBudget] = useState<FooterBudget>();
+  useLayoutEffect(() => subscribeFooter(row.current!, actions, setBudget), [actions]);
+  const index = budget
+    ? lines.findIndex((text, i) => text.length <= (i ? budget.compact : budget.full))
+    : 0;
   const more = index > 0;
   // Anchor the details to the icon even when the panel wraps on a phone.
   useLayoutEffect(() => {
@@ -1345,12 +1361,8 @@ function FooterStats({ meta, note }: { meta: string; note: string | null }) {
   }, [anchor, more]);
   return (
     <div ref={row} className="relative flex min-w-0 items-center justify-end gap-(--layout-xs) whitespace-nowrap" title={full}>
-      <div ref={samples} aria-hidden="true" className="invisible absolute inset-0 overflow-hidden pointer-events-none">
-        {lines.map((text, i) => (
-          <span key={text} data-sample={text}
-            className={cn('block w-max before:content-[attr(data-sample)]', i > 0 && 'pr-[calc(var(--layout-md)+var(--layout-xs))]')} />
-        ))}
-      </div>
+      {/* Measure one character across and the details icon plus its gap vertically. */}
+      <span aria-hidden="true" className="invisible absolute w-[1ch] h-[calc(var(--layout-md)+var(--layout-xs))]" />
       {lines[index] && <span className="truncate">{lines[index]}</span>}
       {more && <Button
         variant="ghost"
@@ -1365,7 +1377,7 @@ function FooterStats({ meta, note }: { meta: string; note: string | null }) {
           setAt(menuPosition(box, MIN_DETAILS_WIDTH));
         }}
       >
-        <MoreIcon />
+        <MoreIcon className="rotate-90" />
       </Button>}
       {at && more && (
         <Popover open onOpenChange={(open) => { if (!open) { setAt(null); setAnchor(null); } }}>
@@ -5840,7 +5852,7 @@ function AssistantFooter({ metadata, copyText, onFork, isForking = false }:
       {!inFlight && <MessageActions text={copyText} onFork={onFork} isForking={isForking} />}
       {meta && (
         <footer className="ml-auto min-w-0 flex-1 text-right face-app type-turn-meta text-footer-muted">
-          <FooterStats meta={meta} note={fallbackNote} />
+          <FooterStats meta={meta} note={fallbackNote} actions={inFlight ? 0 : Number(!!copyText) + Number(!!onFork)} />
         </footer>
       )}
     </div>
