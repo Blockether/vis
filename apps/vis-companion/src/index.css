@@ -418,6 +418,7 @@ p + .markdown-list {
   margin-top: var(--layout-sm);
 }
 
+.markdown-list > li > p:has(+ .markdown-list),
 .markdown-list > li > p:only-child {
   margin-bottom: 0;
 }
