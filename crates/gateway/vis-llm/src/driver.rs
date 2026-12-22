@@ -744,6 +744,7 @@ impl Credentials for ScopedCredentials {
 
 #[derive(Default)]
 struct Slot {
+    private: Option<private::Secrets>,
     traffic: Option<RefCell<traffic::Traffic>>,
     frame: RefCell<Option<ProviderFrame>>,
     observer: std::cell::OnceCell<InputObserver>,
@@ -1603,6 +1604,9 @@ impl ModelDriver {
         admitted();
         let timeouts = self.timeouts(def);
         let mut resolved = self.resolve(id, account, None, timeouts.headers).await?;
+        if let Some(secrets) = &slot.private {
+            secrets.record(&resolved, account_id.as_deref());
+        }
         let style_for = |resolved: &Resolved| {
             if def.project {
                 model
@@ -1865,6 +1869,9 @@ impl ModelDriver {
                 return Err(failed);
             }
             if let Some(next) = fresh {
+                if let Some(secrets) = &slot.private {
+                    secrets.record(&next, account_id.as_deref());
+                }
                 resolved = next;
                 style = style_for(&resolved);
                 facts = facts_for(style, &resolved);

@@ -29,6 +29,7 @@ async fn frame(
     let text = std::str::from_utf8(&buf[..n]).unwrap();
     assert!(text.contains(expected), "{text}");
     assert!(!text.contains("foreign"));
+    assert!(!text.contains("CANARY"));
 }
 
 #[tokio::test]
@@ -110,6 +111,18 @@ async fn exercise() {
     let foreign = sessions
         .attach(&second, b, &member, &other, &pins, clock.clone())
         .unwrap();
+    store
+        .session_set_model_pref(
+            &sid,
+            Some("PROVIDER_CANARY"),
+            Some("MODEL_CANARY"),
+            Some("ACCOUNT_CANARY"),
+        )
+        .unwrap();
+    use vis_events::Kind::{ProviderLimitsChanged, ProviderRetry, SessionModelUpdated};
+    for kind in [ProviderLimitsChanged, ProviderRetry, SessionModelUpdated] {
+        assert!(feed.publish(&owner, kind).is_err());
+    }
     feed.publish(&owner, SessionTitleUpdated).unwrap();
     foreign.publish(&member, SessionTitleUpdated).unwrap();
     let publish = |title| {

@@ -103,7 +103,7 @@ impl Policy for HostPolicy {
 fn probe(dir: &Path, entry: &Path) {
     let source = dir.join("probe.c");
     let outside = dir.join("private");
-    fs::write(&outside, b"private").unwrap();
+    fs::write(&outside, b"PROVIDER_CONFIG_CANARY").unwrap();
     fs::write(
         &source,
         r#"
@@ -120,7 +120,7 @@ static int denied(int mode) {
 #endif
 }
 int main(void) {
-    if (getenv("HOME")) return 1;
+    if (getenv("HOME") || getenv("OPENAI_API_KEY") || getenv("VIS_HOME")) return 1;
     int file = open("workspace", O_CREAT | O_EXCL | O_WRONLY, 0600);
     if (file < 0 || write(file, "ok", 2)!=2 || close(file)) return 2;
     if (open("workspace", O_RDONLY)<0) return 3;
@@ -154,6 +154,25 @@ fn requires_live_owner_and_project() {
 #[test]
 #[ignore = "requires pinned VIS_JAIL_TEST_RESOURCES and cc (Linux requires user namespaces)"]
 fn real_private_worker() {
+    // Set synthetic gateway secrets in a separate process, never in the test runner.
+    const CHILD: &str = "VIS_TEST_PROVIDER_ENV";
+    if std::env::var_os(CHILD).is_none() {
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                std::thread::current().name().unwrap(),
+            ])
+            .env(CHILD, "1")
+            .env("OPENAI_API_KEY", "GATEWAY_SECRET_CANARY")
+            .env("VIS_HOME", "GATEWAY_HOME_CANARY")
+            .output()
+            .unwrap();
+        assert!(child.status.success());
+        assert!(String::from_utf8_lossy(&child.stdout).contains("1 passed"));
+        return;
+    }
+    assert!(std::env::var("OPENAI_API_KEY").is_ok_and(|value| value == "GATEWAY_SECRET_CANARY"));
     exercise(Some(
         std::env::var_os("VIS_JAIL_TEST_RESOURCES").unwrap().into(),
     ));

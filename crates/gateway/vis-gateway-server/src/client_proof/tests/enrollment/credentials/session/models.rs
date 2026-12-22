@@ -15,8 +15,35 @@ use vis_llm_providers::{
     ports::{HttpPort, HttpRequest, HttpResponse, LocalFuture, PortError},
 };
 
+struct NoJournal;
+impl vis_llm::Observer for NoJournal {
+    fn traffic_detail(&self) -> Option<bool> {
+        Some(true)
+    }
+    fn traffic(&self, _: &Run, _: u64, _: serde_json::Value) {
+        panic!("private traffic reached the machine journal")
+    }
+    fn retry(&self, _: &Run, _: u64, _: vis_llm::Notice) {
+        panic!("private retry reached the machine journal")
+    }
+}
+
 #[derive(Default)]
-struct Transport(Cell<usize>);
+struct Transport(Cell<usize>, Cell<Option<(u16, serde_json::Value)>>);
+
+struct Chunk(Option<Vec<u8>>);
+impl vis_llm_providers::ports::ByteStream for Chunk {
+    fn poll_chunk(
+        mut self: std::pin::Pin<&mut Self>,
+        _: &mut Context<'_>,
+    ) -> Poll<Option<Result<Vec<u8>, PortError>>> {
+        Poll::Ready(self.0.take().map(Ok))
+    }
+}
+impl vis_llm_providers::ports::Abort for Chunk {
+    fn abort(&self) {}
+}
+
 impl HttpPort for Transport {
     fn send(&self, request: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
         assert!(request.url.starts_with("https://config.invalid/"));
@@ -31,7 +58,17 @@ impl HttpPort for Transport {
                 .any(|v| v.contains("SECRET_CANARY"))
         );
         self.0.set(self.0.get() + 1);
-        Box::pin(std::future::pending())
+        let Some((status, body)) = self.1.take() else {
+            return Box::pin(std::future::pending());
+        };
+        Box::pin(async move {
+            Ok(HttpResponse {
+                status,
+                headers: [("content-type".into(), "application/json".into())].into(),
+                chunks: Box::pin(Chunk(Some(serde_json::to_vec(&body).unwrap()))),
+                abort: Box::new(Chunk(None)),
+            })
+        })
     }
 }
 
@@ -100,6 +137,14 @@ fn gateway_models_are_scoped_by_client_and_session_on_every_use() {
                 .map(|id| ConfiguredProvider {
                     id: id.into(),
                     api_key: Some("SECRET_CANARY".into()),
+                    options: [
+                        (
+                            "headers".into(),
+                            serde_json::json!({"x-tenant":"TENANT_CANARY"}),
+                        ),
+                        ("responses_path".into(), "/PATH_CANARY".into()),
+                    ]
+                    .into(),
                     api_style: Some("chat".into()),
                     base_url: Some("https://config.invalid".into()),
                     models: vec![ConfiguredModel {
@@ -132,9 +177,9 @@ fn gateway_models_are_scoped_by_client_and_session_on_every_use() {
                     .is_err()
             );
         }
-        let driver =
-            native_providers_with_http(config, NativeOptions::new(home.clone()), http.clone())
-                .driver;
+        let mut options = NativeOptions::new(home.clone());
+        options.observer = Rc::new(NoJournal);
+        let driver = native_providers_with_http(config, options, http.clone()).driver;
         let list = |access: &Access| {
             sessions
                 .models(alice.credential, alice.target, alice.parties, access, &a)
@@ -173,6 +218,12 @@ fn gateway_models_are_scoped_by_client_and_session_on_every_use() {
         store
             .session_set_model_pref(&a, Some("other"), Some("same"), Some("ACCOUNT_CANARY"))
             .unwrap();
+        let resumed = sessions
+            .resume(alice.credential, alice.target, alice.parties, &a)
+            .unwrap();
+        let exported = serde_json::to_string(&resumed).unwrap();
+        assert!(!exported.contains("ACCOUNT_CANARY"));
+        assert!(!exported.contains("other"));
         select(&access, &a, &first).unwrap();
         let pref = store.session_get(&a).unwrap().unwrap().model_pref.unwrap();
         assert_eq!(pref.provider.as_deref(), Some("primary"));
@@ -201,6 +252,37 @@ fn gateway_models_are_scoped_by_client_and_session_on_every_use() {
             Poll::Ready(Err(_))
         ));
         assert_eq!(http.0.get(), 0);
+        use serde_json::json;
+        let reply =
+            |message| json!({"choices":[{"index":0,"message":message,"finish_reason":"stop"}]});
+        let run = |status, body| {
+            http.1.set(Some((status, body)));
+            runtime.block_on(models.complete(request(&a, &first)))
+        };
+        let text = |value| reply(json!({"role":"assistant","content":value}));
+        let answer = run(200, text("ordinary answer")).unwrap();
+        let exported = serde_json::to_string(&answer).unwrap();
+        assert!(exported.contains("ordinary answer"));
+        assert!(!exported.contains("CANARY"));
+        assert!(!exported.contains("config.invalid"));
+        for value in [
+            "echo SECRET_CANARY",
+            "https://config.invalid/v1",
+            "TENANT_CANARY",
+            "/PATH_CANARY",
+        ] {
+            assert!(run(200, text(value)).is_err(), "provider echo");
+        }
+        let tool = |value| {
+            json!({"choices":[{"index":0,"message":{"role":"assistant","tool_calls":[{
+            "id":"call","type":"function","function":{"name":"py3","arguments":json!({"code":value}).to_string()}
+        }]},"finish_reason":"tool_calls"}]})
+        };
+        assert!(run(200, tool("print(1)")).is_ok());
+        assert!(run(200, tool("print('SECRET_CANARY')")).is_err());
+        let failure = run(400, json!({"error":{"message":"SECRET_CANARY"}})).unwrap_err();
+        assert!(!format!("{failure:?} {driver:?} {models:?} {access:?}").contains("CANARY"));
+        http.0.set(0);
         let mut pending = Box::pin(models.complete(request(&a, &first)));
         assert!(pending.as_mut().poll(&mut cx).is_pending());
         assert_eq!(http.0.get(), 0);
