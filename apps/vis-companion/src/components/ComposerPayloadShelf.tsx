@@ -28,7 +28,7 @@ export function ComposerPayloadShelf({
   attachments: readonly PendingAttachment[];
   /** The saved app comments that the next message adds. */
   comments?: readonly ComposerComment[];
-  commands: ComposerPayloadCommands;
+  commands: Omit<ComposerPayloadCommands, 'editAttachment'> & Partial<Pick<ComposerPayloadCommands, 'editAttachment'>>;
 }) {
   return (
     <>
@@ -85,7 +85,7 @@ export function ComposerPayloadShelf({
                   loading="eager"
                   className="size-8 shrink-0 object-cover"
                   frameClassName="min-w-0 flex-1 face-app type-composer-detail text-dialog-foreground"
-                  onApply={(edited) => commands.editAttachment(attachment.id, edited)}
+                  onApply={commands.editAttachment ? edited => commands.editAttachment?.(attachment.id, edited) : undefined}
                 >
                   <span className="flex min-w-0 flex-col">
                     {attachment.reference && (

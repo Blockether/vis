@@ -1,4 +1,7 @@
 import { useRef, useState } from 'react';
+import { pendingFromGateway, type PendingAttachment } from '../lib/attachments';
+import { ConversationAttachment } from './ChatContent';
+import { ComposerPayloadShelf } from './ComposerPayloadShelf';
 import { RecentSpaces, SpaceShortcut, type SpaceEntry } from './RecentSpaces';
 import { Button } from './ui/button';
 import { Checkbox } from './ui/checkbox';
@@ -7,13 +10,14 @@ import { Textarea } from './ui/textarea';
 type Options = { ticket: string; sessions: { id: string; name: string }[] };
 type Invitation = Options & { space: string; from: string };
 type Management = Options & { linked: string[] };
+type SharedAttachment = { filename: string; media_type: string; size: number; version: number; base64: string };
 type Access = {
   check: () => Promise<Invitation | null>;
   decide: (ticket: string, sessions: string[] | null) => Promise<string | null>;
   manage?: (space: string) => Promise<Management>;
   replace?: (ticket: string, sessions: string[]) => Promise<boolean>;
   visit: (space: string, session: string) => Promise<boolean>;
-  open: () => Promise<{ text: string; sessions: string[]; delivery: string; openId: string }>;
+  open: () => Promise<{ attachment: SharedAttachment; sessions: string[]; delivery: string; openId: string }>;
   ask?: (session: string, question: string, delivery: string, openId: string) => Promise<string>;
 };
 
@@ -245,15 +249,29 @@ function SpaceView({ sessions: initial, space, access }: { sessions: Session[]; 
 
 type Entry = { draft: string } | { reply: string };
 type Saved = { delivery: string; entries: Map<string, Entry> };
-type Note = { text: string; targets: Session[]; delivery: string; openId: string };
+type Note = { attachment: PendingAttachment; version: number; targets: Session[]; delivery: string; openId: string };
 
-function preview(sessions: Session[], { text, sessions: eligible, delivery, openId }: Awaited<ReturnType<Access['open']>>): Note | null {
-  if (typeof text !== 'string' || !Array.isArray(eligible) || typeof delivery !== 'string' || !delivery.trim() ||
+function validAttachment({ filename, media_type, size, version, base64 }: SharedAttachment) {
+  if (typeof filename !== 'string' || filename.length > 128 || new TextEncoder().encode(filename).length > 128 ||
+      !/^[\p{Alphabetic}0-9 _.-]+$/u.test(filename) || /^[ .]|[ .]$/.test(filename) ||
+      /^(con|prn|aux|nul|com\d|lpt\d)$/i.test(filename.split('.')[0].trimEnd())) return false;
+  if (typeof media_type !== 'string' || media_type.length > 127 ||
+      !/^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/.test(media_type)) return false;
+  if (!Number.isSafeInteger(version) || version < 1 || !Number.isSafeInteger(size) ||
+      size < 1 || size > 32 * 1024 * 1024 || typeof base64 !== 'string' ||
+      base64.length !== 4 * Math.ceil(size / 3)) return false;
+  const bytes = atob(base64);
+  return bytes.length === size && btoa(bytes) === base64;
+}
+
+function preview(sessions: Session[], { attachment, sessions: eligible, delivery, openId }: Awaited<ReturnType<Access['open']>>): Note | null {
+  if (!validAttachment(attachment) || !Array.isArray(eligible) || typeof delivery !== 'string' || !delivery.trim() ||
       typeof openId !== 'string' || !openId.trim()) return null;
   const ids = new Set(eligible);
   const targets = sessions.filter(session => ids.has(session.value));
   if (targets.length !== eligible.length || ids.size !== eligible.length) return null;
-  return { text, targets, delivery, openId };
+  const { filename, media_type, size, base64, version } = attachment;
+  return { attachment: pendingFromGateway({ filename, media_type, size, base64 }), version, targets, delivery, openId };
 }
 
 function SharedNote({ sessions, space, access, saved, clear, back }: {
@@ -303,7 +321,10 @@ function SharedNote({ sessions, space, access, saved, clear, back }: {
     <bdi>{space.name}</bdi>
     {note === null && <output>Note unavailable</output>}
     {note === undefined && <Button disabled={busy} onClick={() => void open()}>Open shared note</Button>}
-    {note && <output className="whitespace-pre-wrap break-all">{note.text}</output>}
+    {note && <>
+      <span>Version {note.version}</span>
+      <ConversationAttachment attachment={note.attachment} />
+    </>}
     {note && access.ask && !destination && note.targets.map(session => {
       const entry = entries.get(session.value);
       const action = !entry ? 'Attach to' : 'reply' in entry ? 'View reply in' : 'Resume';
@@ -349,7 +370,9 @@ function Attachment({ session, note, ask, entry, update, back }: {
     {entry && 'reply' in entry && <output aria-label="Agent reply" className="whitespace-pre-wrap break-all">{entry.reply}</output>}
     {(busy || (entry && 'draft' in entry)) && <>
       <p>Sending shares this note and your message with the model in <bdi>{session.label}</bdi>.</p>
-      <Button disabled={busy} onClick={() => { update(); back(); }}>Remove attachment</Button>
+      <div inert={busy}>
+        <ComposerPayloadShelf attachments={[note.attachment]} commands={{ removeAttachment: () => { update(); back(); } }} />
+      </div>
       <Textarea aria-label="Message to agent" disabled={busy} maxLength={maxQuestion}
         value={draft} onChange={event => update({ draft: event.target.value })} />
       <Button disabled={busy || !canSend} onClick={() => void send()}>Send to agent</Button>

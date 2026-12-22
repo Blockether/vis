@@ -14,7 +14,10 @@ use crate::{
 use std::time::{Duration, Instant};
 use vis_codec::id::SpaceId;
 use vis_crypto::genesis::{Genesis, HumanId};
-use vis_gateway_core::{council::artifact::Snapshot, membership::Actor};
+use vis_gateway_core::{
+    council::artifact::{Descriptor, Snapshot},
+    membership::Actor,
+};
 use vis_store::{Error, NewCouncilEntry, Result};
 use vis_store_sqlite::{SqliteStore, spaces::Spaces};
 
@@ -50,6 +53,7 @@ pub(crate) struct Pending {
 }
 
 pub(crate) struct Delivery {
+    descriptor: Descriptor,
     delivery_id: String,
     opened: Option<agent::Opened>,
     policy: Policy,
@@ -296,6 +300,7 @@ impl Pending {
             },
         )?;
         Ok(Delivery {
+            descriptor: copy.descriptor().clone(),
             delivery_id,
             opened: None,
             policy,
@@ -382,7 +387,14 @@ impl Delivery {
                 if destination.is_some_and(|id| !eligible.iter().any(|session| session == id)) {
                     return Err(Error::Closed);
                 }
-                attachments.read_attachment(messages, self.entry, |bytes| deliver(bytes, eligible))
+                let mut verified = false;
+                attachments.read_attachment(messages, self.entry, |bytes| {
+                    if self.descriptor.verifies(&bytes) {
+                        verified = true;
+                        deliver(bytes, eligible);
+                    }
+                })?;
+                verified.then_some(()).ok_or(Error::Closed)
             },
         )
     }

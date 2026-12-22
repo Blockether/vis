@@ -5,6 +5,10 @@ import { CouncilNote } from './CouncilNote';
 
 afterEach(cleanup);
 
+function file(label: string) {
+  return { filename: label + '.txt', media_type: 'text/plain', version: 1, size: label.length, base64: btoa(label) };
+}
+
 const invitation = {
   from: 'Bob',
   space: 'Report',
@@ -16,13 +20,40 @@ function login() {
     check: vi.fn(async (): Promise<typeof invitation | null> => invitation),
     decide: vi.fn(async (_ticket: string, _session: string[] | null): Promise<string | null> => _session ? 'space-id' : null),
     visit: vi.fn(async (_id: string, _session: string) => true),
-    open: vi.fn(async () => ({ openId: 'read-id', delivery: 'delivery-id', text: 'Shared text', sessions: ['second'] })),
+    open: vi.fn(async () => ({ openId: 'read-id', delivery: 'delivery-id', attachment: file('Shared text'), sessions: ['second'] })),
   };
 }
 
 function click(name: string) {
   fireEvent.click(screen.getByRole('button', { name }));
 }
+
+it.each([
+  { filename: '../hidden.txt' }, { filename: 'NUL.txt' }, { media_type: 'text/plain;charset=utf8' },
+  { size: 2 }, { version: 0 }, { base64: 'data:text/plain;base64,QQ==' },
+])('rejects invalid metadata before offering an attachment %#', async patch => {
+  const access = { ...login(), ask: vi.fn() };
+  access.open.mockResolvedValue({ openId: 'read-id', delivery: 'delivery-id',
+    attachment: { ...file('Report'), ...patch }, sessions: ['second'] });
+  render(<CouncilNote access={access} />);
+  await join();
+  click('Open shared note');
+  await screen.findByText('Note unavailable');
+  expect(screen.queryByRole('button', { name: /^Attach to/ })).toBeNull();
+});
+
+it('opens an inline document and stages it without asking the model', async () => {
+  const access = { ...login(), ask: vi.fn() };
+  render(<CouncilNote access={access} />);
+  await join();
+  click('Open shared note');
+  fireEvent.click(await screen.findByRole('button', { name: 'Open Shared text.txt' }));
+  await screen.findByText('Shared text');
+  click('Close Shared text.txt');
+  click('Attach to Second session');
+  await screen.findByRole('button', { name: 'Remove Shared text.txt' });
+  expect(access.ask).not.toHaveBeenCalled();
+});
 
 async function check() {
   click('Check invitations');
@@ -53,9 +84,9 @@ it('checks the same membership through both links and clears stale content on de
   await screen.findByText('Open shared note');
   expect(access.visit).toHaveBeenLastCalledWith('space-id', 'second');
   click('Open shared note');
-  await screen.findByText('Shared text');
+  await screen.findByRole('button', { name: 'Open Shared text.txt' });
   click('Back to sessions');
-  expect(screen.queryByText('Shared text')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Open Shared text.txt' })).toBeNull();
   expect(screen.getByRole('button', { name: 'Spaces', expanded: false })).toBeTruthy();
   click('Spaces');
   access.visit.mockResolvedValueOnce(false);
@@ -86,7 +117,7 @@ it('shows who invited this session and waits for both consent and a read request
   expect(access.decide).toHaveBeenLastCalledWith(invitation.ticket, ['second']);
   expect(access.open).not.toHaveBeenCalled();
   click('Open shared note');
-  await screen.findByText('Shared text');
+  await screen.findByRole('button', { name: 'Open Shared text.txt' });
   expect(access.open).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole('button', { name: 'Attach to Second session' })).toBeNull();
 });
@@ -105,7 +136,7 @@ async function reopen() {
 
 it('keeps independent drafts and replies only for the same delivery and eligible sessions', async () => {
   const access = { ...login(), ask: vi.fn(async () => 'Answer') };
-  const note = { openId: 'read-id', delivery: 'delivery-id', text: 'Result', sessions: ['first', 'second'] };
+  const note = { openId: 'read-id', delivery: 'delivery-id', attachment: file('Result'), sessions: ['first', 'second'] };
   access.open.mockResolvedValue(note);
   render(<CouncilNote access={access} />);
   await check();
@@ -115,7 +146,7 @@ it('keeps independent drafts and replies only for the same delivery and eligible
   fireEvent.click(await screen.findByRole('button', { name: 'Shared Space Report' }));
   await screen.findByText('Open shared note');
   click('Open shared note');
-  await screen.findByText('Result');
+  await screen.findByRole('button', { name: 'Open Result.txt' });
   click('Attach to First session');
   typeQuestion('First draft');
   click('Back to note');
@@ -126,7 +157,7 @@ it('keeps independent drafts and replies only for the same delivery and eligible
   await screen.findByText('Resume Second session');
   click('Resume First session');
   expect(screen.getByDisplayValue('First draft')).toBeTruthy();
-  click('Remove attachment');
+  fireEvent.click(screen.getByRole('button', { name: /^Remove .*\.txt$/ }));
   click('Attach to First session');
   expect(screen.queryByDisplayValue('First draft')).toBeNull();
   typeQuestion('Replacement');
@@ -159,13 +190,13 @@ it('drops pending submissions and late answers when reopening from the session l
   render(<CouncilNote access={access} />);
   await join();
   click('Open shared note');
-  await screen.findByText('Shared text');
+  await screen.findByRole('button', { name: 'Open Shared text.txt' });
   click('Attach to Second session');
   typeQuestion('Submitted');
   click('Send to agent');
-  access.open.mockResolvedValueOnce({ delivery: 'delivery-id', openId: 'fresh', text: 'Shared text', sessions: ['second'] });
+  access.open.mockResolvedValueOnce({ delivery: 'delivery-id', openId: 'fresh', attachment: file('Shared text'), sessions: ['second'] });
   await reopen();
-  await screen.findByText('Shared text');
+  await screen.findByRole('button', { name: 'Open Shared text.txt' });
   await act(async () => resolve('Late answer'));
   click('Attach to Second session');
   expect(screen.queryByDisplayValue('Submitted')).toBeNull();
@@ -178,7 +209,7 @@ it('forgets drafts after a denied read', async () => {
   render(<CouncilNote access={access} />);
   await join();
   click('Open shared note');
-  await screen.findByText('Shared text');
+  await screen.findByRole('button', { name: 'Open Shared text.txt' });
   click('Attach to Second session');
   typeQuestion('Private draft');
   access.open.mockRejectedValueOnce(new Error());
@@ -192,7 +223,7 @@ it('forgets drafts after a denied read', async () => {
 
 it('links both sessions but sends only to the explicitly chosen destination', async () => {
   const access = { ...login(), ask: vi.fn(async () => 'Answer') };
-  access.open.mockResolvedValue({ openId: 'read-id', delivery: 'delivery-id', text: 'Result', sessions: ['first', 'second'] });
+  access.open.mockResolvedValue({ openId: 'read-id', delivery: 'delivery-id', attachment: file('Result'), sessions: ['first', 'second'] });
   render(<CouncilNote access={access} />);
   await check();
   choose();
@@ -210,11 +241,11 @@ it('links both sessions but sends only to the explicitly chosen destination', as
   await screen.findByText('Open shared note');
   expect(access.visit).toHaveBeenLastCalledWith('space-id', 'second');
   click('Open shared note');
-  await screen.findByText('Result');
+  await screen.findByRole('button', { name: 'Open Result.txt' });
   expect(screen.queryByRole('textbox')).toBeNull();
   click('Attach to Second session');
   typeQuestion('Second draft');
-  click('Remove attachment');
+  fireEvent.click(screen.getByRole('button', { name: /^Remove .*\.txt$/ }));
   click('Attach to First session');
   expect(screen.queryByDisplayValue('Second draft')).toBeNull();
   expect(access.ask).not.toHaveBeenCalled();
@@ -232,11 +263,12 @@ it.each([
   { sessions: [], expected: 'Read only' },
 ])('never attaches to an unlinked, stale or absent target %#', async ({ sessions, expected }) => {
   const access = { ...login(), ask: vi.fn(async () => 'Unused') };
-  access.open.mockResolvedValue({ openId: 'read-id', delivery: 'delivery-id', text: 'Read only', sessions });
+  access.open.mockResolvedValue({ openId: 'read-id', delivery: 'delivery-id', attachment: file('Read only'), sessions });
   render(<CouncilNote access={access} />);
   await join();
   click('Open shared note');
-  await screen.findByText(expected);
+  if (expected === 'Read only') await screen.findByRole('button', { name: 'Open Read only.txt' });
+  else await screen.findByText(expected);
   expect(screen.queryByRole('button', { name: /^Attach to/ })).toBeNull();
   expect(access.ask).not.toHaveBeenCalled();
 });
@@ -246,10 +278,10 @@ it('discards local drafts on attachment removal and login changes without infere
   const view = render(<CouncilNote access={{ ...login(), ask }} />);
   await join();
   click('Open shared note');
-  await screen.findByText('Shared text');
+  await screen.findByRole('button', { name: 'Open Shared text.txt' });
   click('Attach to Second session');
   typeQuestion('Private draft');
-  click('Remove attachment');
+  fireEvent.click(screen.getByRole('button', { name: /^Remove .*\.txt$/ }));
   expect(screen.queryByRole('textbox')).toBeNull();
   expect(screen.queryByText('Send to agent')).toBeNull();
   click('Attach to Second session');
@@ -266,7 +298,7 @@ it('sends the opened note only on request and shows the reply as text', async ()
   await join();
   expect(screen.queryByRole('button', { name: 'Attach to Second session' })).toBeNull();
   click('Open shared note');
-  await screen.findByText('Shared text');
+  await screen.findByRole('button', { name: 'Open Shared text.txt' });
   click('Attach to Second session');
   const send = screen.getByRole('button', { name: 'Send to agent' });
   expect(send.hasAttribute('disabled')).toBe(true);
@@ -281,7 +313,7 @@ it('sends the opened note only on request and shows the reply as text', async ()
   await screen.findByText('<b>Agent reply</b>');
   expect(ask).toHaveBeenCalledTimes(1);
   expect(ask).toHaveBeenCalledWith('second', 'Check this result', 'delivery-id', 'read-id');
-  expect(screen.getByText('Shared text')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Open Shared text.txt' })).toBeTruthy();
 });
 
 it('blocks repeat requests and drops late agent replies on session replacement', async () => {
@@ -290,7 +322,7 @@ it('blocks repeat requests and drops late agent replies on session replacement',
   const view = render(<CouncilNote access={{ ...login(), ask }} />);
   await join();
   click('Open shared note');
-  await screen.findByText('Shared text');
+  await screen.findByRole('button', { name: 'Open Shared text.txt' });
   click('Attach to Second session');
   typeQuestion('Check this result');
   click('Send to agent');
@@ -299,7 +331,7 @@ it('blocks repeat requests and drops late agent replies on session replacement',
   view.rerender(<CouncilNote access={login()} />);
   await act(async () => resolve('Private reply'));
   expect(screen.queryByText('Private reply')).toBeNull();
-  expect(screen.queryByText('Shared text')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Open Shared text.txt' })).toBeNull();
 });
 
 it('never offers an unavailable note and keeps agent errors private', async () => {
@@ -316,20 +348,20 @@ it('never offers an unavailable note and keeps agent errors private', async () =
   view.rerender(<CouncilNote access={{ ...login(), ask }} />);
   await join();
   click('Open shared note');
-  await screen.findByText('Shared text');
+  await screen.findByRole('button', { name: 'Open Shared text.txt' });
   click('Attach to Second session');
   typeQuestion('Check this result');
   click('Send to agent');
   await screen.findByText('Agent unavailable');
   expect(screen.queryByText('/private/path')).toBeNull();
-  expect(screen.getByText('Shared text')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Open Shared text.txt' })).toBeTruthy();
   expect(ask).toHaveBeenCalledTimes(1);
 });
 
 it('resets consent and ignores late replies after login changes', async () => {
-  let resolve!: (note: { openId: string; delivery: string; text: string; sessions: string[] }) => void;
+  let resolve!: (note: { openId: string; delivery: string; attachment: ReturnType<typeof file>; sessions: string[] }) => void;
   const first = login();
-  first.open.mockImplementation(() => new Promise<{ openId: string; delivery: string; text: string; sessions: string[] }>(done => { resolve = done; }));
+  first.open.mockImplementation(() => new Promise<{ openId: string; delivery: string; attachment: ReturnType<typeof file>; sessions: string[] }>(done => { resolve = done; }));
   const view = render(<CouncilNote access={first} />);
   await join();
   click('Open shared note');
@@ -337,14 +369,14 @@ it('resets consent and ignores late replies after login changes', async () => {
   expect(first.open).toHaveBeenCalledTimes(1);
   const next = login();
   view.rerender(<CouncilNote access={next} />);
-  await act(async () => resolve({ openId: 'read-id', delivery: 'delivery-id', text: 'Old note', sessions: ['second'] }));
-  expect(screen.queryByText('Old note')).toBeNull();
+  await act(async () => resolve({ openId: 'read-id', delivery: 'delivery-id', attachment: file('Old note'), sessions: ['second'] }));
+  expect(screen.queryByRole('button', { name: 'Open Old note.txt' })).toBeNull();
   expect(screen.queryByText('Open shared note')).toBeNull();
   await join();
   click('Open shared note');
-  await screen.findByText('Shared text');
+  await screen.findByRole('button', { name: 'Open Shared text.txt' });
   view.rerender(<CouncilNote access={login()} />);
-  expect(screen.queryByText('Shared text')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Open Shared text.txt' })).toBeNull();
 });
 
 it('blocks duplicate decisions and ignores a late acceptance after login changes', async () => {
@@ -444,7 +476,7 @@ it('distinguishes sessions with the same title', async () => {
   await screen.findByRole('button', { name: 'Open shared note' });
   expect(access.decide).toHaveBeenCalledWith(invitation.ticket, ['second']);
   click('Open shared note');
-  await screen.findByText('Shared text');
+  await screen.findByRole('button', { name: 'Open Shared text.txt' });
   click('Attach to Report (second)');
   typeQuestion('Why?');
   click('Send to agent');
@@ -494,7 +526,7 @@ it('keeps unchanged drafts, checks note eligibility and forgets detached drafts 
   render(<CouncilNote access={access} />);
   await join();
   click('Open shared note');
-  await screen.findByText('Shared text');
+  await screen.findByRole('button', { name: 'Open Shared text.txt' });
   click('Attach to Second session');
   typeQuestion('Kept');
   click('Back to sessions');
@@ -506,7 +538,7 @@ it('keeps unchanged drafts, checks note eligibility and forgets detached drafts 
   expect(access.replace).toHaveBeenCalledWith('manage-ticket', ['second', 'first']);
   click('Shared Space Report');
   await screen.findByText('Open shared note');
-  expect(screen.queryByText('Shared text')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Open Shared text.txt' })).toBeNull();
   click('Open shared note');
   await screen.findByText('Resume Second session');
   expect(screen.queryByText('Attach to First session')).toBeNull();

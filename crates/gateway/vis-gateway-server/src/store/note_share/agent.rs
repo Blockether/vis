@@ -46,7 +46,7 @@ impl Delivery {
         requests: &mut Requests<'_>,
         client: Client<'_, impl Approved>,
         council: Council<'_, impl Fn(&str) -> Option<Assigned<'a>>>,
-        deliver: impl FnOnce(Vec<u8>, Vec<String>, &str, &str),
+        deliver: impl FnOnce(Vec<u8>, Vec<String>, &str, &str, &Descriptor),
     ) -> Result<()> {
         self.opened = None;
         let login = client.credential.login();
@@ -54,7 +54,7 @@ impl Delivery {
         let mut available = std::collections::BTreeSet::new();
         self.read_for(requests, client, None, council, |bytes, ids| {
             available.extend(ids.iter().cloned());
-            deliver(bytes, ids, &self.delivery_id, &id);
+            deliver(bytes, ids, &self.delivery_id, &id, &self.descriptor);
         })?;
         self.opened = Some(Opened {
             login,
@@ -76,7 +76,8 @@ impl Delivery {
         (models, pin): (&Models, &ModelPin),
         deliver: impl FnOnce(String),
     ) -> Result<()> {
-        if delivery != self.delivery_id
+        if self.descriptor.media_type() != "text/plain"
+            || delivery != self.delivery_id
             || question.trim().is_empty()
             || question.len() > 8000
             || question.encode_utf16().count() > 2000

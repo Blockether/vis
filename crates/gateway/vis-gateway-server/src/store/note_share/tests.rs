@@ -295,7 +295,7 @@ impl Pair {
         &mut self,
         requests: &mut Requests<'_>,
         client: Client<'_, impl Approved>,
-        show: impl FnOnce(Vec<u8>, Vec<String>, &str, &str),
+        show: impl FnOnce(Vec<u8>, Vec<String>, &str, &str, &Descriptor),
     ) -> Result<()> {
         let (route, delivery) = self.route();
         delivery

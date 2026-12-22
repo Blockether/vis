@@ -253,7 +253,7 @@ pub(super) fn exercise(
                         .is_err()
                     );
                     let provider = provider::Provider::new(&config, owner.target, counter);
-                    pair.open_note(&mut requests, client(&alice), |bytes,sessions,delivery,open| {
+                    pair.open_note(&mut requests, client(&alice), |bytes,sessions,delivery,open,file| {
                         assert_eq!(sessions.len(),2);
                         assert!(!sessions.contains(&other));
                         assert_eq!(bytes, b"Result 42");
@@ -261,7 +261,11 @@ pub(super) fn exercise(
                             .accepted
                             .send(
                                 serde_json::to_vec(
-                                    &json!({"text":String::from_utf8(bytes).unwrap(),"sessions":sessions,"delivery":delivery,"openId":open,"next":next}),
+                                    &json!({"attachment":{
+                                        "filename":file.name(), "media_type":file.media_type(),
+                                        "version":file.revision().get(), "size":file.size(),
+                                        "base64":vis_codec::base64::base64_encode(&bytes)
+                                    },"sessions":sessions,"delivery":delivery,"openId":open,"next":next}),
                                 )
                                 .unwrap(),
                             )
@@ -414,7 +418,7 @@ pub(super) fn exercise(
                             open.as_str(),
                         );
                         let mut fresh = String::new();
-                        pair.open_note(&mut requests, client(&alice), |_, _, id, token| {
+                        pair.open_note(&mut requests, client(&alice), |_, _, id, token, _| {
                             assert_eq!(id, delivery);
                             fresh = token.to_owned();
                         })?;
@@ -462,7 +466,7 @@ pub(super) fn exercise(
                         pair.open_note(
                             &mut requests,
                             client(&alice),
-                            |_, destinations, _, token| {
+                            |_, destinations, _, token, _| {
                                 fresh = token.to_owned();
                                 assert_eq!(destinations.len(), 1);
                                 assert!(!destinations.contains(&session));

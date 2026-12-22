@@ -5,6 +5,7 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { chromium, webkit } from 'playwright';
 import { build } from 'vite';
+import { companionBuildInfo } from './build-info.ts';
 import { decode } from './decode-invitation.mjs';
 
 const watchdog = setTimeout(() => { throw new Error('Gateway test timed out'); }, 120_000);
@@ -94,7 +95,7 @@ window.login = async function({ id, epoch, doc, key, owner }) {
       if (body.open || body.ask) {
         token = reply.next;
         delete reply.next;
-        if (body.open && Object.keys(reply).sort().join() === 'delivery,openId,sessions,text') return reply;
+        if (body.open && Object.keys(reply).sort().join() === 'attachment,delivery,openId,sessions') return reply;
         if (Object.keys(reply).join() !== 'text' || typeof reply.text !== 'string') throw new Error('Invalid attachment');
         return reply.text;
       }
@@ -228,7 +229,13 @@ window.mount = async function({ scan, link, id, epoch, expiry, scenario, ticket 
   createRoot(document.querySelector('main')).render(createElement(Enrollment, { prompt, onClose() {} }));
 };`;
 const input = root + 'private-entry.jsx';
+const info = companionBuildInfo();
 const bundle = await build({
+  define: {
+    __VIS_APP_VERSION__: JSON.stringify(JSON.parse(readFileSync(root + 'package.json', 'utf8')).version),
+    __VIS_APP_BUILD_NUMBER__: JSON.stringify(info.buildNumber),
+    __VIS_APP_BUILD_COMMIT__: JSON.stringify(info.commit),
+  },
   root, configFile: false, logLevel: 'silent', publicDir: false, envFile: false,
   resolve: { alias: { '@': root + 'src' } },
   plugins: [{ name: 'private-test', resolveId: id => id === input ? id : null, load: id => id === input ? entry : null }],
@@ -464,7 +471,9 @@ async function run(engine) {
               await council.getByRole('button', { name: 'Back to sessions' }).click();
               await shortcut.click();
               await openNote.click();
-              await council.getByText('Result 42', { exact: true }).waitFor();
+              await council.getByRole('button', { name: /^Open result-.*\.txt$/ }).click();
+              await alice.getByText('Result 42', { exact: true }).waitFor();
+              await alice.getByRole('button', { name: /^Close result-.*\.txt$/ }).click();
               const attach = council.getByRole('button', { name: 'Attach to Report review', exact: true });
               const ask = council.getByRole('button', { name: 'Send to agent', exact: true });
               await attach.click();
