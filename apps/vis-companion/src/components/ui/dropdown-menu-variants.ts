@@ -8,7 +8,7 @@ export const dropdownRow = 'flex min-h-(--layout-menu-row) select-none items-cen
 export const dropdownMenuContentVariants = cva('', {
   variants: {
     size: {
-      default: 'min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain',
+      default: 'min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain py-(--layout-sm)',
       sm: [dropdownSurface, 'w-[min(14rem,calc(100vw-1.5rem))] overflow-y-auto overscroll-contain'],
     },
   },

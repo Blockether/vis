@@ -169,7 +169,8 @@ describe('deleting a project asks inside its own menu', () => {
     view.requests.length = 0;
     fireEvent.click(within(sheet).getByRole('button', { name: 'Delete project' }));
 
-    within(sheet).getByRole('button', { name: 'Delete' });
+    const confirm = within(sheet).getByRole('button', { name: 'Delete' });
+    expect(confirm.parentElement).toHaveClass('py-(--layout-sm)');
     expect(screen.getAllByRole('dialog')).toEqual([sheet]);
     expect(view.requests.some((request) => request.method === 'DELETE')).toBe(false);
 
