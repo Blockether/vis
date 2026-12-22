@@ -214,6 +214,23 @@ describe('SessionHeader', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(screen.queryByText(goal.objective.trim())).not.toBeInTheDocument();
   });
+  it('shows only model explanations below goal events', () => {
+    const goal = { ...STORY_GOAL, status: 'blocked', history: [
+      { status: 'active', changed_at: 1000, actor: 'user', reason: 'goal_set', turn_id: 't1' },
+      { status: 'paused', changed_at: 2000, actor: 'gateway', reason: 'turn_failed', turn_id: 't2' },
+      { status: 'active', changed_at: 3000, actor: 'user', reason: 'resume_command', turn_id: 't3' },
+      { status: 'blocked', changed_at: 4000, actor: 'model', reason: 'model_blocked', turn_id: 't3' },
+    ] } as const;
+    const goalExcerpt = vi.fn(() => 'Missing test data.');
+    render(<SessionHeader model={{ ...model, goal }} commands={{ toggleArtifacts: vi.fn(), goalExcerpt }} />);
+    fireEvent.click(screen.getByTitle(/^Goal:/));
+    const list = within(screen.getByRole('dialog')).getByRole('list');
+    expect(list.querySelectorAll('p')).toHaveLength(1);
+    expect(list).toHaveTextContent('Missing test data.');
+    expect(goalExcerpt).toHaveBeenCalledWith('t3');
+    expect(goalExcerpt).not.toHaveBeenCalledWith('t2');
+  });
+
   it('links goal intervals to their turns and leaves the total in the header', () => {
     const jumpToGoalTurn = vi.fn();
     const goal = { ...STORY_GOAL, status: 'paused', history: [
@@ -225,7 +242,8 @@ describe('SessionHeader', () => {
     const panel = within(screen.getByRole('dialog', { name: 'Goal' }));
     expect(panel.queryByText('32s')).toBeNull();
     expect(panel.getByText('12s')).toBeVisible();
-    expect(panel.getByText('Turn failed')).toBeVisible();
+    expect(panel.queryByText('Turn failed')).toBeNull();
+    expect(panel.queryByText('Goal set')).toBeNull();
     expect(panel.queryByText('Gateway')).toBeNull();
     expect(panel.getByText(goal.objective)).toHaveClass('line-clamp-4', 'text-justify');
     const chart = within(panel.getByRole('group', { name: 'Goal intervals' }));

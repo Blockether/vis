@@ -102,8 +102,7 @@ export function useHeaderActions({
     jumpToGoalTurn: (id) => jumpToTurn(id, 0),
     goalExcerpt: (id) => {
       const turn = turns.find(row => row.turn_id === id);
-      const block = turn?.content?.slice().reverse().find(item => item.type === 'error' ||
-        (item.type === 'prose' && item.phase !== 'progress'));
+      const block = turn?.content?.slice().reverse().find(item => item.type === 'prose' && item.phase !== 'progress');
       return (block?.markdown ?? block?.text)?.trim().slice(0, 240);
     },
     spaces,

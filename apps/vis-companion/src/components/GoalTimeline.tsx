@@ -73,9 +73,8 @@ export function GoalTimeline({ goal, now, jump, excerpt }: {
     const status = GOAL_STATUSES.find(item => item.status === entry.status)?.title;
     const label = `${date.toLocaleString()} · ${status} · ${actors[entry.actor]} · ${reason}`;
     const id = entry.turn_id;
-    const note = id && (entry.reason === 'model_blocked' || entry.reason === 'turn_failed')
-      ? excerpt?.(id) : undefined;
-    return { entry, ms, ink, date, label, reason, next, ended, note, open: id && jump ? () => jump(id) : undefined };
+    const note = id && entry.actor === 'model' ? excerpt?.(id)?.trim() : undefined;
+    return { entry, ms, ink, date, label, next, ended, note, open: id && jump ? () => jump(id) : undefined };
   });
   return (
     <div className="mt-(--layout-sm)">
@@ -92,7 +91,7 @@ export function GoalTimeline({ goal, now, jump, excerpt }: {
         <p className="type-trace-detail text-dialog-hint">Earlier changes unavailable</p>
       )}
       <ol className="mt-(--layout-xs)">
-        {rows.map(({ entry, next, ended, ms, date, ink, reason, label, open, note }, i) => {
+        {rows.map(({ entry, next, ended, ms, date, ink, label, open, note }, i) => {
           const Icon = icons[entry.status];
           return (
             <li key={i} className="py-(--layout-xs)" title={label}>
@@ -105,7 +104,7 @@ export function GoalTimeline({ goal, now, jump, excerpt }: {
                 </Button>}
                 <TimeLabel className="ml-auto text-dialog-hint">{next ? (ms < 1000 ? '<1s' : formatDuration(ms)) : ended ? '' : 'Now'}</TimeLabel>
               </div>
-              <JustifiedProse className={`mt-0.5 ${PROSE} [overflow-wrap:anywhere]`}>{note || reason}</JustifiedProse>
+              {note && <JustifiedProse className={`mt-0.5 ${PROSE} [overflow-wrap:anywhere]`}>{note}</JustifiedProse>}
             </li>
           );
         })}
