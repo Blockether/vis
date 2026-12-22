@@ -2,11 +2,20 @@
 //! The operator replaces grants together with the gateway catalog. A failed
 //! reload drops the old grants. No account data or provider options are kept.
 use super::{Approved, Credential, Invalid, Parties, Sessions, Target};
+use std::{cell::RefCell, future::poll_fn, rc::Rc, task::Poll};
+use vis_engine::driver::CallRequest;
 use vis_gateway_core::store::ModelPin;
-use vis_llm::native::ProviderConfig;
+use vis_llm::ModelDriver;
+use vis_llm_providers::canonical::FinalResponse;
 
 #[derive(Default)]
-pub struct Access(Vec<(Target, ModelPin)>);
+pub struct Access(RefCell<Option<Rc<Grants>>>);
+
+struct Grants {
+    driver: ModelDriver,
+    revision: Rc<()>,
+    routes: Vec<(Target, ModelPin)>,
+}
 
 impl std::fmt::Debug for Access {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -17,39 +26,44 @@ impl std::fmt::Debug for Access {
 impl Access {
     /// Supply the machine fleet only, never a project overlay or a client snapshot.
     pub fn replace(
-        &mut self,
-        fleet: &ProviderConfig,
+        &self,
+        driver: &ModelDriver,
         grants: impl IntoIterator<Item = (Target, ModelPin)>,
     ) -> Result<(), Invalid> {
-        self.0.clear();
+        self.0.replace(None);
         let mut next = Vec::new();
         for (target, pin) in grants {
             let valid =
                 |id: &str| !id.is_empty() && id.trim() == id && !id.chars().any(char::is_control);
-            let mut providers = fleet.providers.iter().filter(|p| p.id == pin.provider);
-            let provider = providers.next().ok_or(Invalid)?;
             if !valid(&pin.provider)
                 || !valid(&pin.model)
-                || providers.next().is_some()
-                || fleet.suppressed.contains(&pin.provider)
-                || provider
-                    .models
-                    .iter()
-                    .filter(|m| m.name == pin.model)
-                    .count()
-                    != 1
+                || !driver.allows_private_model(&pin.provider, &pin.model)
                 || next.contains(&(target, pin.clone()))
             {
                 return Err(Invalid);
             }
             next.push((target, pin));
         }
-        self.0 = next;
+        self.0.replace(Some(Rc::new(Grants {
+            driver: driver.clone(),
+            revision: driver.fleet_revision(),
+            routes: next,
+        })));
         Ok(())
     }
 
-    fn allowed(&self, target: Target) -> impl Iterator<Item = &ModelPin> {
+    fn live(&self) -> Option<Rc<Grants>> {
         self.0
+            .borrow()
+            .as_ref()
+            .filter(|g| Rc::ptr_eq(&g.revision, &g.driver.fleet_revision()))
+            .cloned()
+    }
+}
+
+impl Grants {
+    fn allowed(&self, target: Target) -> impl Iterator<Item = &ModelPin> {
+        self.routes
             .iter()
             .filter(move |(t, _)| *t == target)
             .map(|(_, pin)| pin)
@@ -102,50 +116,83 @@ impl<R: Approved> Models<'_, '_, R> {
             if session.archived_at.is_some() || !proof.current() {
                 return Err(Invalid);
             }
-            Ok(self.access.allowed(self.target).cloned().collect())
+            Ok(self
+                .access
+                .live()
+                .map(|g| g.allowed(self.target).cloned().collect())
+                .unwrap_or_default())
         })
     }
 
     pub fn select(&self, requested: &ModelPin) -> Result<(), Invalid> {
         self.checked(|binding, proof| {
-            let pin = self.allowed(requested)?;
+            self.allowed(requested)?;
             binding
                 .select_model(
                     self.sessions.store,
                     self.id,
-                    &pin.provider,
-                    &pin.model,
+                    &requested.provider,
+                    &requested.model,
                     || proof.current(),
                 )
                 .map_err(|_| Invalid)
         })
     }
 
-    fn allowed(&self, requested: &ModelPin) -> Result<&ModelPin, Invalid> {
-        self.access
-            .allowed(self.target)
-            .find(|p| *p == requested)
-            .ok_or(Invalid)
+    fn allowed(&self, requested: &ModelPin) -> Result<Rc<Grants>, Invalid> {
+        let grants = self.access.live().ok_or(Invalid)?;
+        if !grants.allowed(self.target).any(|p| p == requested) {
+            return Err(Invalid);
+        }
+        Ok(grants)
     }
 
-    /// Check each concrete route, including retries and auxiliary requests.
-    /// Start one synchronous operation here. Never wait for network I/O under the lock.
-    pub fn with_model<T>(
-        &self,
-        requested: &ModelPin,
-        start: impl FnOnce(&ModelPin) -> Result<T, Invalid>,
-    ) -> Result<T, Invalid> {
-        self.checked(|binding, proof| {
-            let pin = self.allowed(requested)?;
-            binding
-                .with_active_session(
-                    self.sessions.store,
-                    self.id,
-                    || proof.current(),
-                    || start(pin).map_err(|_| vis_store::Error::Invalid("model unavailable")),
-                )
-                .map_err(|_| Invalid)
+    /// The caller supplies the host-built transcript. No background work or
+    /// credentials survive this request. A regrant cannot resume a stale call.
+    pub async fn complete(&self, call: CallRequest) -> Result<FinalResponse, Invalid> {
+        if call.run.session_id != self.id {
+            return Err(Invalid);
+        }
+        let route = call.route.as_ref().ok_or(Invalid)?;
+        let pin = ModelPin {
+            provider: route.provider.clone(),
+            model: route.model.clone(),
+        };
+        let grants = self.checked(|_, _| self.allowed(&pin))?;
+        let mut work = Box::pin(grants.driver.private_request(call, &grants.revision));
+        poll_fn(|cx| {
+            self.checked(|binding, proof| {
+                if !Rc::ptr_eq(&grants, &self.allowed(&pin)?) {
+                    return Err(Invalid);
+                }
+                binding
+                    .with_active_session(
+                        self.sessions.store,
+                        self.id,
+                        || proof.current(),
+                        || {
+                            let result = work.as_mut().poll(cx);
+                            Ok(
+                                if proof.current()
+                                    && self
+                                        .access
+                                        .live()
+                                        .is_some_and(|now| Rc::ptr_eq(&grants, &now))
+                                {
+                                    result
+                                } else {
+                                    Poll::Ready(None)
+                                },
+                            )
+                        },
+                    )
+                    .map_err(|_| Invalid)
+            })
+            .map_or(Poll::Ready(Err(Invalid)), |result| {
+                result.map(|reply| reply.ok_or(Invalid))
+            })
         })
+        .await
     }
 
     fn checked<T>(

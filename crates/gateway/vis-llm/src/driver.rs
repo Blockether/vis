@@ -1,4 +1,5 @@
 mod preflight;
+mod private;
 mod prompt_cache;
 mod replay;
 #[cfg(any(test, feature = "websocket"))]
@@ -289,6 +290,7 @@ impl core::fmt::Debug for ModelDriver {
 
 struct Driver {
     config: RefCell<Configured>,
+    revision: RefCell<Rc<()>>,
     live: RefCell<BTreeMap<String, Vec<Model>>>,
     health: Rc<RefCell<Health>>,
     /// The health of this driver's project providers: one map per project, shared by
@@ -437,6 +439,7 @@ impl ModelDriver {
     ) -> ModelDriverBuilder {
         ModelDriverBuilder(Driver {
             config: config.without_duplicate_ids().into(),
+            revision: RefCell::default(),
             live: RefCell::default(),
             health: Rc::default(),
             project_health: None,
@@ -522,6 +525,7 @@ impl ModelDriver {
         self.0.config.borrow().clone()
     }
     pub fn configure(&self, config: Configured) {
+        self.0.revision.replace(Rc::new(()));
         self.0.config.replace(config.without_duplicate_ids());
     }
     /// The health map of a health key: the project's own for its providers.
@@ -667,6 +671,7 @@ impl ModelDriver {
         self.0.live.borrow_mut().insert(id.into(), models);
     }
     pub fn invalidate(&self, id: &str) {
+        self.0.revision.replace(Rc::new(()));
         self.0.image_prefixes.borrow_mut().clear();
         let mut health = self.health(id).borrow_mut();
         health.forget(id);

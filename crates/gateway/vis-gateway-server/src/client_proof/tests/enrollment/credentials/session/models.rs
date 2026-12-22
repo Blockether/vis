@@ -1,7 +1,66 @@
 use super::*;
 use session::models::Access;
+use std::{
+    cell::Cell,
+    rc::Rc,
+    task::{Context, Poll, Waker},
+};
+use vis_engine::driver::{CallRequest, Run};
 use vis_gateway_core::store::ModelPin;
-use vis_llm::native::{ConfiguredModel, ConfiguredProvider, ProviderConfig};
+use vis_llm::native::{
+    ConfiguredModel, ConfiguredProvider, NativeOptions, ProviderConfig, native_providers_with_http,
+};
+use vis_llm_providers::{
+    canonical::{CanonicalRequest, Role, Route},
+    ports::{HttpPort, HttpRequest, HttpResponse, LocalFuture, PortError},
+};
+
+#[derive(Default)]
+struct Transport(Cell<usize>);
+impl HttpPort for Transport {
+    fn send(&self, request: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
+        assert!(request.url.starts_with("https://config.invalid/"));
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&request.body).unwrap()["model"],
+            "same"
+        );
+        assert!(
+            request
+                .headers
+                .values()
+                .any(|v| v.contains("SECRET_CANARY"))
+        );
+        self.0.set(self.0.get() + 1);
+        Box::pin(std::future::pending())
+    }
+}
+
+fn request(session: &str, pin: &ModelPin) -> CallRequest {
+    CallRequest {
+        run: Run {
+            session_id: session.into(),
+            turn_id: "turn".into(),
+            run_id: "run".into(),
+        },
+        route: Some(Route {
+            provider: pin.provider.clone(),
+            model: pin.model.clone(),
+        }),
+        iteration: 0,
+        attempt: 0,
+        request: CanonicalRequest {
+            messages: vec![vis_engine::transcript::text_message(Role::User, "hi")],
+            ..Default::default()
+        }
+        .into(),
+        extra_body: None,
+        reasoning_default: serde_json::Value::Null,
+        standing_context: None,
+        turn_features: None,
+        cache: None,
+        history: None,
+    }
+}
 
 #[test]
 fn gateway_models_are_scoped_by_client_and_session_on_every_use() {
@@ -41,7 +100,7 @@ fn gateway_models_are_scoped_by_client_and_session_on_every_use() {
                 .map(|id| ConfiguredProvider {
                     id: id.into(),
                     api_key: Some("SECRET_CANARY".into()),
-                    api_key_command: Some(vec!["ENV_CANARY".into()]),
+                    api_style: Some("chat".into()),
                     base_url: Some("https://config.invalid".into()),
                     models: vec![ConfiguredModel {
                         name: "same".into(),
@@ -56,7 +115,26 @@ fn gateway_models_are_scoped_by_client_and_session_on_every_use() {
             provider: provider.into(),
             model: "same".into(),
         });
-        let mut access = Access::default();
+        let (_, home) = crate::host::runtime::scratch::create("vis-private-provider-").unwrap();
+        let http = Rc::new(Transport::default());
+        let access = Access::default();
+        let mut suppressed = config.clone();
+        suppressed.suppressed.push("primary".into());
+        let mut duplicate = config.clone();
+        duplicate.providers.push(config.providers[0].clone());
+        for invalid in [suppressed, duplicate] {
+            let bad =
+                native_providers_with_http(invalid, NativeOptions::new(home.clone()), http.clone())
+                    .driver;
+            assert!(
+                access
+                    .replace(&bad, [(alice.target, first.clone())])
+                    .is_err()
+            );
+        }
+        let driver =
+            native_providers_with_http(config, NativeOptions::new(home.clone()), http.clone())
+                .driver;
         let list = |access: &Access| {
             sessions
                 .models(alice.credential, alice.target, alice.parties, access, &a)
@@ -65,7 +143,7 @@ fn gateway_models_are_scoped_by_client_and_session_on_every_use() {
         assert!(list(&access).unwrap().is_empty());
         access
             .replace(
-                &config,
+                &driver,
                 [(alice.target, first.clone()), (bob.target, second.clone())],
             )
             .unwrap();
@@ -99,26 +177,52 @@ fn gateway_models_are_scoped_by_client_and_session_on_every_use() {
         let pref = store.session_get(&a).unwrap().unwrap().model_pref.unwrap();
         assert_eq!(pref.provider.as_deref(), Some("primary"));
         assert!(pref.account.is_none());
-        let calls = std::cell::Cell::new(0);
-        let attempt = |access: &Access, pin: &ModelPin| {
-            sessions
-                .models(alice.credential, alice.target, alice.parties, access, &a)
-                .with_model(pin, |_| {
-                    calls.set(calls.get() + 1);
-                    Ok(())
-                })
-        };
-        attempt(&access, &first).unwrap();
-        assert!(attempt(&access, &second).is_err());
-        access
-            .replace(&config, [(bob.target, second.clone())])
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
             .unwrap();
-        assert!(attempt(&access, &first).is_err());
+        let _entered = runtime.enter();
+        let models = sessions.models(alice.credential, alice.target, alice.parties, &access, &a);
+        let mut cx = Context::from_waker(Waker::noop());
+        for call in [request(&b, &first), request(&a, &second)] {
+            assert!(matches!(
+                Box::pin(models.complete(call)).as_mut().poll(&mut cx),
+                Poll::Ready(Err(_))
+            ));
+        }
+        assert_eq!(http.0.get(), 0);
+        let mut revoked = Box::pin(models.complete(request(&a, &first)));
+        assert!(revoked.as_mut().poll(&mut cx).is_pending());
+        access
+            .replace(&driver, [(alice.target, first.clone())])
+            .unwrap();
+        assert!(matches!(
+            revoked.as_mut().poll(&mut cx),
+            Poll::Ready(Err(_))
+        ));
+        assert_eq!(http.0.get(), 0);
+        let mut pending = Box::pin(models.complete(request(&a, &first)));
+        assert!(pending.as_mut().poll(&mut cx).is_pending());
+        assert_eq!(http.0.get(), 0);
+        assert!(pending.as_mut().poll(&mut cx).is_pending());
+        assert_eq!(http.0.get(), 1);
+        access
+            .replace(&driver, [(bob.target, second.clone())])
+            .unwrap();
         assert!(select(&access, &a, &first).is_err());
         assert!(list(&access).unwrap().is_empty());
         assert!(
             access
-                .replace(&ProviderConfig::default(), [(bob.target, second.clone())])
+                .replace(
+                    &driver,
+                    [(
+                        bob.target,
+                        ModelPin {
+                            provider: "missing".into(),
+                            model: "same".into()
+                        }
+                    )]
+                )
                 .is_err()
         );
         assert!(
@@ -129,11 +233,26 @@ fn gateway_models_are_scoped_by_client_and_session_on_every_use() {
                 .is_empty()
         );
         access
-            .replace(&config, [(alice.target, first.clone())])
+            .replace(&driver, [(alice.target, first.clone())])
+            .unwrap();
+        assert!(matches!(
+            pending.as_mut().poll(&mut cx),
+            Poll::Ready(Err(_))
+        ));
+        driver.configure(driver.config());
+        assert!(list(&access).unwrap().is_empty());
+        access
+            .replace(&driver, [(alice.target, first.clone())])
             .unwrap();
         clients.logout(0);
         assert!(list(&access).is_err());
-        assert!(attempt(&access, &first).is_err());
-        assert_eq!(calls.get(), 1);
+        assert!(matches!(
+            Box::pin(models.complete(request(&a, &first)))
+                .as_mut()
+                .poll(&mut cx),
+            Poll::Ready(Err(_))
+        ));
+        assert_eq!(http.0.get(), 1);
+        fs::remove_dir_all(home).unwrap();
     });
 }

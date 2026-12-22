@@ -109,6 +109,10 @@ impl HttpPort for Accounts {
     }
 }
 impl Credentials for Accounts {
+    fn permits_private_provider(&self, provider: &Definition) -> bool {
+        provider.id == "p"
+    }
+
     fn resolve<'a>(
         &'a self,
         id: &'a str,
@@ -481,4 +485,104 @@ fn a_project_provider_shares_its_health_across_turns_of_the_project() {
         base.scoped("/work/two", defined(), Rc::new(Project))
             .route_available("x")
     );
+}
+
+struct NoTimeout;
+impl TimerPort for NoTimeout {
+    fn sleep_ms(&self, _: u64) -> LocalFuture<'_, ()> {
+        Box::pin(std::future::pending())
+    }
+}
+
+fn private_driver(accounts: &Rc<Accounts>) -> ModelDriver {
+    ModelDriver::builder(
+        driver_for(accounts, "p").config(),
+        accounts.clone(),
+        Rc::new(Time::default()),
+        Rc::new(NoTimeout),
+        accounts.clone(),
+    )
+    .build()
+}
+
+fn finish_private<T>(work: impl Future<Output = T>) -> T {
+    let mut work = std::pin::pin!(work);
+    for _ in 0..8 {
+        if let Poll::Ready(result) = work
+            .as_mut()
+            .poll(&mut Context::from_waker(std::task::Waker::noop()))
+        {
+            return result;
+        }
+    }
+    panic!("private call did not finish")
+}
+
+#[test]
+fn private_request_never_delegates_images() {
+    let accounts = Rc::new(Accounts::default());
+    let driver = private_driver(&accounts);
+    let mut config = driver.config();
+    config.providers[0].models[0].vision = Some(false);
+    config.providers[0].models[1].vision = Some(true);
+    driver.configure(config);
+    let mut request = call();
+    request.route = Some(Route {
+        provider: "p".into(),
+        model: "astra".into(),
+    });
+    request
+        .request_mut()
+        .messages
+        .push(vis_llm_providers::canonical::Message::new(
+            Role::User,
+            vec![
+                Content::Image {
+                    url: "data:image/png;base64,AA==".into(),
+                    detail: None,
+                }
+                .into(),
+            ],
+        ));
+    let revision = driver.fleet_revision();
+    assert!(finish_private(driver.private_request(request.clone(), &revision)).is_none());
+    assert!(accounts.sent.borrow().is_empty());
+    request.route.as_mut().unwrap().model = "opus".into();
+    assert!(finish_private(driver.private_request(request, &revision)).is_some());
+    assert_eq!(*accounts.sent.borrow(), ["A/opus"]);
+}
+
+#[test]
+fn private_request_never_uses_an_ungranted_model_or_caller_account() {
+    let accounts = Rc::new(Accounts::default());
+    let driver = private_driver(&accounts);
+    let mut request = call();
+    request.route = Some(Route {
+        provider: "p".into(),
+        model: "astra".into(),
+    });
+    request.turn_features = Some(
+        serde_json::from_value(serde_json::json!({
+            "pin_account":"b", "provider_fallback":true,
+            "model_priority":[{"provider":"p","model":"opus"}]
+        }))
+        .unwrap(),
+    );
+    accounts
+        .missing
+        .borrow_mut()
+        .extend(["A/astra".into(), "B/astra".into()]);
+    let revision = driver.fleet_revision();
+    let result = finish_private(driver.private_request(request.clone(), &revision));
+    assert_eq!(*accounts.sent.borrow(), ["A/astra"]);
+    assert!(result.is_none());
+    accounts.missing.borrow_mut().clear();
+    let reply = finish_private(driver.private_request(request.clone(), &revision)).unwrap();
+    assert_eq!(reply.continuation, Default::default());
+    assert_eq!(*accounts.sent.borrow(), ["A/astra", "A/astra"]);
+    driver.configure(driver.config());
+    assert!(finish_private(driver.private_request(request.clone(), &revision)).is_none());
+    request.route.as_mut().unwrap().model = "unlisted".into();
+    assert!(finish_private(driver.private_request(request, &driver.fleet_revision())).is_none());
+    assert_eq!(accounts.sent.borrow().len(), 2);
 }
