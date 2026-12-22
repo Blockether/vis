@@ -1051,13 +1051,7 @@ mod tests {
             assert_eq!(port.work.live_readiness().tts, Some("vox-local"));
             assert_eq!(port.work.live_tts().unwrap(), vox::DARKMAN);
             let voices = port.voices(vox::ENGINE.into()).await.unwrap();
-            assert_eq!(
-                voices,
-                [
-                    json!({"id":"darkman","name":"Darkman"}),
-                    json!({"id":"gosia","name":"Gosia"}),
-                ]
-            );
+            assert_eq!(voices, [json!({"id":"darkman","name":"Darkman"}),]);
             let invalid = SpeechWork {
                 engine: vox::ENGINE.into(),
                 voice: Some("missing".into()),
@@ -1091,10 +1085,7 @@ mod tests {
         assert!(pcm.len() > 48000 && pcm.iter().any(|v| *v != 0));
         runtime.block_on(async {
             use futures_util::StreamExt;
-            let cases = [
-                ("Zaraz do ciebie wrócę.", vox::GOSIA),
-                ("Zaraz do ciebie wrócę.", vox::DARKMAN),
-            ];
+            let cases = [("Zaraz do ciebie wrócę.", vox::DARKMAN)];
             for (text, voice) in cases {
                 let (mut updates, complete) = port
                     .start_live_speech(text.into(), Some(voice.into()), Some(vox::ENGINE.into()))

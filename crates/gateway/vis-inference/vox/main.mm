@@ -140,10 +140,11 @@ struct Model {
   struct Speaker {
     string transcript;
     F ref, features;
+    vector<int> prefix;
+    map<string, F> prefixKV;
     map<string, F> promptHistory;
   };
-  Speaker gosia, darkman;
-  Speaker *active = nullptr;
+  Speaker speaker;
   F scratch;
   map<string, F> dense;
   F times[6];
@@ -241,16 +242,10 @@ struct Model {
     return tf(std::move(prefix), p + "decoder", 12, 1024, 11, false, &x,
               deltas);
   }
-  const string &selectVoice(bool useDarkman) {
-    auto &speaker = useDarkman ? darkman : gosia;
-    if (active != &speaker) {
-      // Only the active speaker can reuse the language model prefix.
-      ready = false;
-      active = &speaker;
-    }
+  const string &loadVoice(const Bpe &tok) {
     if (!speaker.features.empty())
       return speaker.transcript;
-    const string name = useDarkman ? "darkman" : "gosia";
+    const string name = "darkman";
     auto &ref = speaker.ref;
     ref.resize(39 * 256);
     ifstream input(name + ".f", ios::binary);
@@ -262,8 +257,22 @@ struct Model {
     if (prompt)
       getline(prompt, transcript);
     check(transcript.size() <= 1024);
+    speaker.prefix = tok.encode(transcript);
+    speaker.prefix.resize(min<size_t>(64, speaker.prefix.size()));
     speaker.features = feat(ref);
     return transcript;
+  }
+  // Save only the fixed transcript. No user text or audio is shared.
+  void savePrefix() {
+    size_t count = speaker.prefix.size() * 256;
+    for (auto &[key, buffer] : buffers) {
+      if (!(key.starts_with("base_lm.layers.") ||
+            key.starts_with("residual_lm.layers.")))
+        continue;
+      auto data = static_cast<const float *>(buffer.contents);
+      check(count * sizeof(float) <= buffer.length);
+      speaker.prefixKV.emplace(key, F(data, data + count));
+    }
   }
   void say(vector<int> ids, uint32_t seed, uint32_t request, bool prompt, bool polishVoice) {
     continuation = prompt;
@@ -272,12 +281,25 @@ struct Model {
     positions.clear();
     vae.hist.clear();
     rng.seed(seed);
-    const auto &f = active->features;
-    const auto &ref = active->ref;
-    auto &promptHistory = active->promptHistory;
+    const auto &f = speaker.features;
+    const auto &ref = speaker.ref;
+    auto &promptHistory = speaker.promptHistory;
+    const auto &prefix = speaker.prefix;
+    const bool matches = continuation && !prefix.empty() &&
+                         ids.size() >= prefix.size() &&
+                         equal(prefix.begin(), prefix.end(), ids.begin());
+    if (matches && !speaker.prefixKV.empty()) {
+      size_t count = prefix.size();
+      // Keep the original single-row tail on the same reduction path.
+      if ((ids.size() + 1 + 39) % 24 == 1)
+        count -= count % 24;
+      for (const auto &[key, data] : speaker.prefixKV)
+        memcpy(buffers.at(key).contents, data.data(), count * 256 * sizeof(float));
+      positions["base_lm"] = positions["residual_lm"] = count;
+      ids.erase(ids.begin(), ids.begin() + count);
+    }
     ids.push_back(101);
-    // Only the fixed voice prefix can survive a request. Continuation puts
-    // the text first, so it must overwrite both language model caches.
+    // Continuation places speech after the text, so only text KV can be reused.
     if (continuation) {
       ready = false;
       ids.insert(ids.end(), 39, 0);
@@ -310,6 +332,8 @@ struct Model {
          res = last(
              tf(lin(z, "fusion_concat_proj"), "residual_lm", 8, 2048, n, true),
              2048);
+    if (matches && speaker.prefixKV.empty())
+      savePrefix();
     ready = !continuation;
     F cond(256);
     if (continuation) {
@@ -406,8 +430,8 @@ int main() {
         check(request[2] > 0 && request[2] <= 8192);
         string text(request[2], ' ');
         check(bool(cin.read(text.data(), text.size())));
-        check(request[3] <= 3);
-        const auto &transcript = model.selectVoice(request[3] & 2);
+        check(request[3] == 2 || request[3] == 3);
+        const auto &transcript = model.loadVoice(tok);
         bool polishVoice = request[3] & 1;
         bool usePrompt = polishVoice && !transcript.empty();
         auto spoken = polishVoice ? speakPolish(text) : text;

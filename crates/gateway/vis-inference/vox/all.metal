@@ -24,7 +24,7 @@ static inline float4 nib(uint w, uint base) {
 }
 
 // B: number of 8-row blocks, TAIL: last block has fewer than 8 valid rows.
-// Each simdgroup covers the full 16x32 tile over an interleaved quarter of K.
+// Each simdgroup covers the full output tile over an interleaved quarter of K.
 template <ushort B, bool TAIL>
 static inline void accumulate(device const float* x,
                               device const uint* wr,
@@ -94,7 +94,7 @@ static inline void accumulate(device const float* x,
         }
     }
 
-    // The weight scratch is reused for the partial sums, row-major 16x32.
+    // The weight scratch is reused for the partial sums, up to 32x32.
     simdgroup_barrier(mem_flags::mem_threadgroup);
     UNROLL for (ushort j = 0; j < 4; j++)
         UNROLL for (ushort r = 0; r < B; r++)
@@ -144,14 +144,14 @@ kernel void linear(
     device const bfloat* vs  [[buffer(11)]],
     device const bfloat* vb  [[buffer(12)]],
     constant uint4 &dims [[buffer(13)]],
-                   constant uint &count [[buffer(14)]],
+                   constant uint2 &batch [[buffer(14)]],
                    uint gid [[threadgroup_position_in_grid]],
                    uint sg [[simdgroup_index_in_threadgroup]],
                    uint lane [[thread_index_in_simdgroup]]) {
     threadgroup float4 W[1024]; // 4 simdgroups x 32 outputs x 32 inputs
     threadgroup float4 X[256];  // 4 simdgroups x 8 rows x 32 inputs
 
-    uint M=count, K=dims.x, N=dims.y;
+    uint M=batch.x, K=dims.x, N=dims.y;
     uint tile=gid%((N+dims.z+dims.w)/32);
     uint mt=gid/((N+dims.z+dims.w)/32);
     device float*y=q;
@@ -163,9 +163,9 @@ kernel void linear(
     }else if(tile>=dims.y/32){
       tile-=dims.y/32; N=dims.z; y=k; w=kw; s=ks; b=kb;
     }
-    const uint G=K/64,m0=mt*24,n0=tile*32;
+    const uint G=K/64,m0=mt*batch.y,n0=tile*32;
     if (m0 >= M) return;
-    const uint rows = min(24u, M - m0);
+    const uint rows = min(batch.y, M - m0);
 
     const uint n = n0 + lane;
     device const float* xt = x + m0 * K;
@@ -174,7 +174,7 @@ kernel void linear(
     device const bfloat* sr = s + n * G;
     device const bfloat* br = b + n * G;
 
-    if (rows == 1) {
+    if (rows == 1 && batch.y == 24) {
         threadgroup float* P = (threadgroup float*)W;
         P[sg * 32 + lane] = dotRow(xt, wr, sr, br, G, sg);
         threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -186,7 +186,12 @@ kernel void linear(
     threadgroup float4* Ws = W + sg * 256;
     threadgroup float4* Xs = X + sg * 64;
 
-    if(rows>16) accumulate<3,true>(xt, wr, sr, br, Ws, Xs, K, rows, sg, lane);
+    if (rows == 32)
+        accumulate<4, false>(xt, wr, sr, br, Ws, Xs, K, rows, sg, lane);
+    else if (rows > 24)
+        accumulate<4, true>(xt, wr, sr, br, Ws, Xs, K, rows, sg, lane);
+    else if (rows > 16)
+        accumulate<3, true>(xt, wr, sr, br, Ws, Xs, K, rows, sg, lane);
     else if (rows == 16)
         accumulate<2, false>(xt, wr, sr, br, Ws, Xs, K, rows, sg, lane);
     else if (rows > 8)
@@ -198,8 +203,8 @@ kernel void linear(
 
     threadgroup_barrier(mem_flags::mem_threadgroup);
 
-    // 128 threads x 4 floats cover the 24x32 tile; rows past M are masked.
-    for(uint t=sg*32+lane;t<192;t+=128){
+    // 128 threads x 4 floats cover the 32x32 tile; rows past M are masked.
+    for(uint t=sg*32+lane;t<256;t+=128){
     const uint row = t >> 3;
     if (row < rows) {
         const float4 v = (W[t] + W[256 + t]) + (W[512 + t] + W[768 + t]);

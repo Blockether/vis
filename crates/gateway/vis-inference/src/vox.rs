@@ -11,12 +11,10 @@ use std::{
 
 pub(crate) const ENGINE: &str = "vox-local";
 pub(crate) const RATE: u32 = 48_000;
-pub(crate) const GOSIA: &str = "gosia";
 pub(crate) const DARKMAN: &str = "darkman";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Voice {
-    Gosia,
     Darkman,
 }
 
@@ -27,7 +25,7 @@ impl Voice {
                 .next()
                 .is_some_and(|s| s.eq_ignore_ascii_case("pl"))
         });
-        u32::from(polish) | (u32::from(self == Self::Darkman) << 1)
+        u32::from(polish) | 2
     }
 }
 
@@ -39,15 +37,9 @@ pub(crate) fn executable() -> Option<PathBuf> {
     let dir = path.parent()?;
     (path.is_absolute()
         && path.is_file()
-        && [
-            "VOX2.tstt",
-            "VOX2.header",
-            "gosia.f",
-            "darkman.f",
-            "bpe.bin",
-        ]
-        .iter()
-        .all(|file| dir.join(file).is_file()))
+        && ["VOX2.tstt", "VOX2.header", "darkman.f", "bpe.bin"]
+            .iter()
+            .all(|file| dir.join(file).is_file()))
     .then_some(path)
 }
 
@@ -57,7 +49,6 @@ pub(crate) fn selected() -> bool {
 
 pub(crate) fn validate(voice: Option<&str>) -> Result<Voice, String> {
     match voice {
-        Some(GOSIA) => Ok(Voice::Gosia),
         None | Some(DARKMAN) => Ok(Voice::Darkman),
         Some(_) => Err("Unknown Vox voice".into()),
     }
@@ -187,7 +178,7 @@ impl Engine {
         let slot = self.0.try_lock().ok()?;
         let dir = slot.as_ref()?.path.parent()?;
         Some(
-            ["VOX2.tstt", "bpe.bin", "gosia.f", "darkman.f"]
+            ["VOX2.tstt", "bpe.bin", "darkman.f"]
                 .iter()
                 .filter_map(|f| dir.join(f).metadata().ok())
                 .map(|m| m.len())
@@ -287,9 +278,9 @@ mod tests {
         assert!(super::validate(Some("unavailable")).is_err());
     }
     #[test]
-    fn accepts_both_local_voices() {
+    fn only_darkman_is_available() {
         assert_eq!(super::validate(None).unwrap().flags(None), 3);
-        assert_eq!(super::validate(Some("gosia")).unwrap().flags(Some("en")), 0);
+        assert!(super::validate(Some("gosia")).is_err());
         let darkman = super::validate(Some("darkman")).unwrap();
         assert_eq!(darkman.flags(Some("pl-PL")), 3);
         assert_eq!(darkman.flags(Some("en")), 2);
@@ -344,29 +335,27 @@ mod tests {
             assert!(!pcm.is_empty());
             pcm
         };
-        use super::Voice::{Darkman, Gosia};
+        use super::Voice::Darkman;
         let text = "Zaraz do ciebie wrócę.";
-        let first = say(text, Gosia, "pl");
+        let first = say(text, Darkman, "pl");
         let id = pid().unwrap();
         for (sentence, language) in [(text, "pl"), ("I will be right back.", "en")] {
-            let a = say(sentence, Gosia, language);
-            let b = say(sentence, Darkman, language);
-            assert_ne!(a, b);
-            assert_eq!(say(sentence, Gosia, language), a);
+            let a = say(sentence, Darkman, language);
+            assert_eq!(say(sentence, Darkman, language), a);
             assert_eq!(pid(), Some(id));
         }
         engine
             .speak(
                 "Interrupt this sentence.",
                 1,
-                super::Voice::Gosia,
+                super::Voice::Darkman,
                 None,
                 &|| false,
                 &mut |_| false,
             )
             .unwrap();
         assert_eq!(pid(), None);
-        assert_eq!(say(text, Gosia, "pl"), first);
+        assert_eq!(say(text, Darkman, "pl"), first);
         engine.sweep(
             std::time::Instant::now() + std::time::Duration::from_secs(7200),
             &crate::resident::ModelIdle::default(),
