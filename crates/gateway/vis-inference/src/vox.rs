@@ -18,6 +18,41 @@ pub(crate) enum Voice {
     Darkman,
 }
 
+// VoxCPM2 reads a leading parenthesis as a style cue. Keep explicit cues intact.
+fn delivery(text: &str, language: Option<&str>) -> String {
+    let english = language.is_some_and(|tag| {
+        tag.split('-')
+            .next()
+            .is_some_and(|s| s.eq_ignore_ascii_case("en"))
+    });
+    if !english || text.trim_start().starts_with('(') {
+        return text.to_owned();
+    }
+    let mut spoken = String::with_capacity(text.len());
+    for part in text.split_inclusive(char::is_whitespace) {
+        let name = part
+            .trim_end()
+            .trim_matches(['"', '“', '”', '.', ',', '!', '?', ':', ';']);
+        let sound = match name {
+            "Edinburgh" => "Edinburra",
+            "Worcester" => "Wuster",
+            "Siobhan" => "Shivawn",
+            "Saoirse" => "Sursha",
+            _ => {
+                spoken.push_str(part);
+                continue;
+            }
+        };
+        spoken.push_str(&part.replacen(name, sound, 1));
+    }
+    // A byte-level BPE cannot produce more tokens than input bytes.
+    if spoken.len() <= 512 {
+        spoken
+    } else {
+        text.to_owned()
+    }
+}
+
 impl Voice {
     fn flags(self, language: Option<&str>) -> u32 {
         let polish = language.is_none_or(|tag| {
@@ -225,11 +260,12 @@ impl Engine {
             Runner::start(path)?
         };
         runner.id = runner.id.wrapping_add(1);
+        let text = delivery(text, language).replace(['\n', '\r'], " ");
         let mut request = Vec::with_capacity(text.len() + 16);
         for word in [runner.id, seed, text.len() as u32, voice.flags(language)] {
             request.extend_from_slice(&word.to_le_bytes());
         }
-        request.extend_from_slice(text.replace(['\n', '\r'], " ").as_bytes());
+        request.extend_from_slice(text.as_bytes());
         runner
             .requests
             .try_send(request)
@@ -277,6 +313,22 @@ mod tests {
         assert_eq!(super::frame(&0.25f32.to_le_bytes()).unwrap(), [0.25]);
         assert!(super::validate(Some("unavailable")).is_err());
     }
+    #[test]
+    fn english_delivery_preserves_identifiers_and_other_languages() {
+        let line = "Edinburgh, Worcester, Siobhan, Saoirse, Worcestershire and /Worcester.";
+        assert_eq!(
+            super::delivery(line, Some("EN-us")),
+            "Edinburra, Wuster, Shivawn, Sursha, Worcestershire and /Worcester."
+        );
+        for lang in [None, Some("pl"), Some("fr"), Some("eng")] {
+            assert_eq!(super::delivery(line, lang), line);
+        }
+        let custom = "(quietly)Hello, Siobhan.";
+        assert_eq!(super::delivery(custom, Some("en")), custom);
+        let long = "Siobhan ".repeat(80);
+        assert_eq!(super::delivery(&long, Some("en")), long);
+    }
+
     #[test]
     fn only_darkman_is_available() {
         assert_eq!(super::validate(None).unwrap().flags(None), 3);
@@ -336,6 +388,10 @@ mod tests {
             pcm
         };
         use super::Voice::Darkman;
+        assert_eq!(
+            say("I spoke with Siobhan after lunch.", Darkman, "en-GB"),
+            say("I spoke with Shivawn after lunch.", Darkman, "en"),
+        );
         let text = "Zaraz do ciebie wrócę.";
         let first = say(text, Darkman, "pl");
         let id = pid().unwrap();
