@@ -38,6 +38,7 @@ struct HostPolicy {
     entry: PathBuf,
     grants: RefCell<[crate::store::project_admin::Execution; 3]>,
     agent: RefCell<Option<Permit>>,
+    direct_slot: Cell<&'static str>,
     agent_slot: Cell<&'static str>,
     active: Cell<bool>,
     revoke_after: Cell<Option<u8>>,
@@ -81,7 +82,7 @@ impl Policy for HostPolicy {
         };
         let slot = match source {
             Source::Direct if self.moved.get() && t.human == self.owners[0].0 => "moved",
-            Source::Direct if t.human == self.owners[0].0 => "left",
+            Source::Direct if t.human == self.owners[0].0 => self.direct_slot.get(),
             Source::Direct => "right",
             Source::Agent(_) => self.agent_slot.get(),
         };
@@ -238,6 +239,7 @@ fn exercise_pair(resources: Option<&Path>, shared_project: bool) {
         owners: [a, b].map(|t| (t.human, owner_row(&store, t.gateway, t.human).unwrap())),
         entry: dir.join("probe"),
         agent: RefCell::new(None),
+        direct_slot: Cell::new("left"),
         agent_slot: Cell::new("agent"),
         active: Cell::new(false),
         revoke_after: Cell::new(None),
@@ -256,7 +258,16 @@ fn exercise_pair(resources: Option<&Path>, shared_project: bool) {
     };
     let sid = sessions.create(&first, a, &alice, &input).unwrap();
     let other = sessions.create(&second, b, &bob, &input).unwrap();
-    for slot in ["left", "right", "agent", "moved", "next"] {
+    for slot in [
+        "left",
+        "right",
+        "agent",
+        "moved",
+        "next",
+        "queued",
+        "renewed",
+        "fresh-agent",
+    ] {
         use std::os::unix::fs::DirBuilderExt;
         fs::DirBuilder::new()
             .mode(0o700)
@@ -308,7 +319,7 @@ fn exercise_pair(resources: Option<&Path>, shared_project: bool) {
         };
         policy
             .agent
-            .replace(Some(Permit::issue(a, &sid, agent.source, grant).unwrap()));
+            .replace(Some(Permit::issue(&agent, &sid, grant).unwrap()));
     };
     authorize_agent(policy.grants.borrow()[0].clone(), "agent");
     assert!(
@@ -350,8 +361,18 @@ fn exercise_pair(resources: Option<&Path>, shared_project: bool) {
         let alice_grant = policy.execution(a, &sid, Source::Direct).unwrap();
         let bob_grant = policy.execution(b, &other, Source::Direct).unwrap();
         assert_eq!(alice_grant.project, bob_grant.project);
-        assert!(Permit::issue(b, &other, agent.source, alice_grant).is_err());
-        assert!(Permit::issue(a, &sid, agent.source, bob_grant).is_err());
+        assert!(
+            Permit::issue(
+                &Caller {
+                    source: agent.source,
+                    ..right
+                },
+                &other,
+                alice_grant
+            )
+            .is_err()
+        );
+        assert!(Permit::issue(&agent, &sid, bob_grant).is_err());
     }
     let ac = call(l.binding(&left).unwrap().tool);
     let bc = call(r.binding(&right).unwrap().tool);
@@ -371,8 +392,11 @@ fn exercise_pair(resources: Option<&Path>, shared_project: bool) {
     policy.revision.set(1);
     assert!(Jail::load(&dir, &dir).is_err());
     if let Some(resources) = resources {
+        use crate::client_proof::worker::leaf_spawns;
+
         probe(&dir, &policy.entry);
         let jail = Jail::load(resources, &dir).unwrap();
+        let before = leaf_spawns();
         // A malformed or foreign call must stop before policy lookup, not just
         // return an error after starting a worker. The next lookup trips this latch.
         policy.revoke_after.set(Some(0));
@@ -417,22 +441,37 @@ fn exercise_pair(resources: Option<&Path>, shared_project: bool) {
         assert!(r.invoke(&ac, &right, &jail).is_err());
         assert!(child.invoke(&ac, &agent, &jail).is_err());
         assert_eq!(policy.revoke_after.take(), Some(0));
+        assert_eq!(leaf_spawns(), before);
+        // Revoke on the launch check after load and scratch creation.
+        policy.revoke_after.set(Some(2));
+        assert!(l.invoke(&ac, &left, &jail).is_err());
+        assert!(!policy.active.get());
+        assert!(child.invoke(&cc, &agent, &jail).is_err());
+        assert_eq!(leaf_spawns(), before);
+        policy.active.set(true);
         // Permit load, scratch, launch and input. Revoke before publish.
         // The next successful invocation must still see an empty checkpoint.
         policy.revoke_after.set(Some(4));
         assert!(l.invoke(&ac, &left, &jail).is_err());
         assert!(!policy.active.get());
+        assert_eq!(leaf_spawns(), (before.0 + 1, before.1 + 1));
         policy.active.set(true);
         assert_eq!(&**l.invoke(&ac, &left, &jail).unwrap(), b"x");
+        let direct = leaf_spawns();
+        assert_eq!(direct, (before.0 + 2, before.1 + 2));
         assert!(l.invoke(&ac, &right, &jail).is_err());
         assert!(r.invoke(&bc, &left, &jail).is_err());
         assert!(r.invoke(&ac, &right, &jail).is_err());
         assert!(child.invoke(&ac, &agent, &jail).is_err());
+        assert_eq!(leaf_spawns(), direct);
         assert_eq!(&**child.invoke(&cc, &agent, &jail).unwrap(), b"x");
+        assert_eq!(leaf_spawns(), (direct.0 + 1, direct.1 + 1));
         drop(l);
         assert!(bind(&left, &sid, Start::Create).is_err());
         let mut l = bind(&left, &sid, Start::Resume).unwrap();
+        let resumed = leaf_spawns();
         assert!(l.invoke(&ac, &left, &jail).is_err());
+        assert_eq!(leaf_spawns(), resumed);
         let ac = call(l.binding(&left).unwrap().tool);
         assert_eq!(&**l.invoke(&ac, &left, &jail).unwrap(), b"xx");
         assert_eq!(&**r.invoke(&bc, &right, &jail).unwrap(), b"x");
@@ -443,8 +482,10 @@ fn exercise_pair(resources: Option<&Path>, shared_project: bool) {
             let other_state = fs::read(&bob_state).unwrap();
             fs::write(&alice_state, &other_state).unwrap();
             fs::write(&bob_state, &saved).unwrap();
+            let swapped = leaf_spawns();
             assert!(l.invoke(&ac, &left, &jail).is_err());
             assert!(r.invoke(&bc, &right, &jail).is_err());
+            assert_eq!(leaf_spawns(), swapped);
             assert_eq!(fs::read(&alice_state).unwrap(), other_state);
             assert_eq!(fs::read(&bob_state).unwrap(), saved);
             fs::write(&alice_state, saved).unwrap();
@@ -459,12 +500,16 @@ fn exercise_pair(resources: Option<&Path>, shared_project: bool) {
         assert!(!policy.active.get(), "must recheck while child is running");
         policy.active.set(true);
         policy.moved.set(true);
+        let moved_before = leaf_spawns();
         assert!(l.invoke(&ac, &left, &jail).is_err());
+        assert_eq!(leaf_spawns(), moved_before);
         let mut moved = bind(&left, &sid, Start::Create).unwrap();
         let mc = call(moved.binding(&left).unwrap().tool);
         assert_eq!(&**moved.invoke(&mc, &left, &jail).unwrap(), b"x");
         policy.revision.set(2);
+        let revised = leaf_spawns();
         assert!(moved.invoke(&mc, &left, &jail).is_err());
+        assert_eq!(leaf_spawns(), revised);
         drop(moved);
         assert!(bind(&left, &sid, Start::Resume).is_err());
         policy.revision.set(1);
@@ -477,6 +522,7 @@ fn exercise_pair(resources: Option<&Path>, shared_project: bool) {
         assert!(bind(&left, &sid, Start::Resume).is_err());
         policy.active.set(false);
         assert!(r.invoke(&bc, &right, &jail).is_err());
+        assert_eq!(leaf_spawns(), revised);
     } else {
         drop(l);
     }
@@ -528,7 +574,29 @@ fn exercise_pair(resources: Option<&Path>, shared_project: bool) {
     fs::write(dir.join("right/worker.state"), original).unwrap();
     let mut pending = bind(&right, &other, Start::Resume).unwrap();
     let queued = call(pending.binding(&right).unwrap().tool);
+    policy.direct_slot.set("renewed");
+    let mut stale = bind(&left, &sid, Start::Create).unwrap();
+    authorize_agent(replacement.clone(), "queued");
+    let mut delegated = bind(&agent, &sid, Start::Create).unwrap();
+    let direct_call = call(stale.binding(&left).unwrap().tool);
+    let agent_call = call(delegated.binding(&agent).unwrap().tool);
     let cached = auth.resume(a, &alice, first.ticket()).unwrap();
+    assert!(
+        stale
+            .binding(&Caller {
+                credential: &cached,
+                ..left
+            })
+            .is_ok()
+    );
+    assert!(
+        delegated
+            .binding(&Caller {
+                credential: &cached,
+                ..agent
+            })
+            .is_ok()
+    );
     assert!(
         auth.dispatch_with_clock(
             &first,
@@ -549,6 +617,36 @@ fn exercise_pair(resources: Option<&Path>, shared_project: bool) {
     assert!(dispatch(&reopened).is_err());
     assert!(auth.dispatch(&second, b, &bob, || Ok(|| Ok(()))).is_ok());
     let renewed = restart::login(&auth, &alice, 5, 0, None);
+    let fresh = Caller {
+        credential: &renewed,
+        ..left
+    };
+    let successor = Caller {
+        credential: &renewed,
+        ..agent
+    };
+    assert!(stale.binding(&fresh).is_err());
+    if let Some(resources) = resources {
+        use crate::client_proof::worker::leaf_spawns;
+        let jail = Jail::load(resources, &dir).unwrap();
+        let before = leaf_spawns();
+        assert!(stale.invoke(&direct_call, &fresh, &jail).is_err());
+        assert!(delegated.invoke(&agent_call, &successor, &jail).is_err());
+        assert_eq!(leaf_spawns(), before);
+    }
+    drop(stale);
+    assert!(bind(&fresh, &sid, Start::Resume).is_ok());
+    assert!(delegated.binding(&successor).is_err());
+    drop(delegated);
+    assert!(bind(&successor, &sid, Start::Resume).is_err());
+    policy.agent_slot.set("fresh-agent");
+    let grant = policy.execution(a, &sid, successor.source).unwrap();
+    policy
+        .agent
+        .replace(Some(Permit::issue(&successor, &sid, grant).unwrap()));
+    assert!(bind(&successor, &sid, Start::Resume).is_err());
+    assert!(bind(&successor, &sid, Start::Create).is_ok());
+    assert!(pending.binding(&right).is_ok());
     let owner = crate::client_proof::authority::Client {
         authority: &auth,
         credential: &renewed,

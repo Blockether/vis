@@ -2,7 +2,7 @@
 //! Council or legacy runtime pool. Unsupported platforms have no entry point.
 use super::{
     Invalid,
-    credentials::{Approved, Credential},
+    credentials::{Approved, Credential, Login},
     enrollment::{Parties, Target},
     session::Sessions,
 };
@@ -69,6 +69,7 @@ pub trait Policy {
 pub struct Permit {
     nonce: [u8; 32],
     target: Target,
+    login: Login,
     session: String,
     source: Source,
     grant: Grant,
@@ -79,12 +80,9 @@ impl std::fmt::Debug for Permit {
     }
 }
 impl Permit {
-    pub fn issue(
-        target: Target,
-        session: &str,
-        source: Source,
-        grant: Grant,
-    ) -> Result<Self, Invalid> {
+    pub fn issue(caller: &Caller<'_>, session: &str, grant: Grant) -> Result<Self, Invalid> {
+        let target = caller.target;
+        let source = caller.source;
         if session.is_empty()
             || source == Source::Direct
             || source == Source::Agent([0; 32])
@@ -97,6 +95,7 @@ impl Permit {
         getrandom::fill(&mut nonce).map_err(|_| Invalid)?;
         Ok(Self {
             nonce,
+            login: caller.credential.login(),
             target,
             session: session.into(),
             source,
@@ -105,14 +104,14 @@ impl Permit {
     }
     fn authorize(
         &self,
-        target: Target,
+        caller: &Caller<'_>,
         session: &str,
-        source: Source,
         grant: &mut Grant,
     ) -> Result<(), Invalid> {
-        if self.target != target
+        if self.target != caller.target
+            || !self.login.matches(caller.credential)
             || self.session != session
-            || self.source != source
+            || self.source != caller.source
             || &self.grant != grant
         {
             return Err(Invalid);
@@ -140,6 +139,7 @@ pub struct Worker<'a, R> {
     sessions: &'a Sessions<'a, R>,
     policy: &'a dyn Policy,
     target: Target,
+    login: Login,
     session: String,
     owner: String,
     grant: Grant,
@@ -156,10 +156,11 @@ impl<R> std::fmt::Debug for Worker<'_, R> {
 fn resolve<R: Approved>(
     sessions: &Sessions<'_, R>,
     policy: &dyn Policy,
-    target: Target,
+    caller: &Caller<'_>,
     id: &str,
-    source: Source,
 ) -> Result<(String, Grant), Invalid> {
+    let target = caller.target;
+    let source = caller.source;
     let binding = sessions.binding(target)?;
     let row = binding
         .resume(sessions.store, id)
@@ -176,15 +177,25 @@ fn resolve<R: Approved>(
         return Err(Invalid);
     }
     if matches!(source, Source::Agent(_)) {
-        policy
-            .delegation()?
-            .authorize(target, id, source, &mut grant)?;
+        policy.delegation()?.authorize(caller, id, &mut grant)?;
     }
     Ok((binding.row, grant))
 }
 
 fn fresh(caller: &Caller<'_>, wall: u64) -> bool {
     super::credentials::ticks().is_ok_and(|ticks| caller.credential.current(false, wall, ticks))
+}
+
+// Synchronous dispatch stays on the calling thread. Count attempts and
+// returned children separately, without mixing parallel tests.
+#[cfg(test)]
+std::thread_local! {
+    static LEAF_SPAWNS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+#[cfg(test)]
+pub(super) fn leaf_spawns() -> (usize, usize) {
+    LEAF_SPAWNS.get()
 }
 
 struct Scratch(PathBuf);
@@ -206,7 +217,7 @@ impl<'a, R: Approved> Worker<'a, R> {
         sessions
             .authority
             .dispatch(caller.credential, target, caller.parties, || {
-                let (owner, grant) = resolve(sessions, policy, target, id, caller.source)?;
+                let (owner, grant) = resolve(sessions, policy, caller, id)?;
                 let scope = sha256(
                     &serde_json::to_vec(&(
                         "vis:private-worker",
@@ -239,6 +250,7 @@ impl<'a, R: Approved> Worker<'a, R> {
                         sessions,
                         policy,
                         target,
+                        login: caller.credential.login(),
                         session: id.to_owned(),
                         owner,
                         state,
@@ -255,19 +267,16 @@ impl<'a, R: Approved> Worker<'a, R> {
         caller: &Caller<'_>,
         commit: impl FnOnce() -> Result<T, Invalid>,
     ) -> Result<T, Invalid> {
-        if self.target != caller.target || self.source != caller.source {
+        if self.target != caller.target
+            || self.source != caller.source
+            || !self.login.matches(caller.credential)
+        {
             return Err(Invalid);
         }
         self.sessions
             .authority
             .dispatch(caller.credential, self.target, caller.parties, || {
-                let (owner, grant) = resolve(
-                    self.sessions,
-                    self.policy,
-                    self.target,
-                    &self.session,
-                    self.source,
-                )?;
+                let (owner, grant) = resolve(self.sessions, self.policy, caller, &self.session)?;
                 if owner != self.owner || grant != self.grant {
                     return Err(Invalid);
                 }
@@ -317,6 +326,8 @@ impl<'a, R: Approved> Worker<'a, R> {
                 .map_err(|_| Invalid)
         })?;
         let mut child = self.checked(caller, || {
+            #[cfg(test)]
+            LEAF_SPAWNS.update(|(attempts, started)| (attempts + 1, started));
             jail.spawn_leaf(&self.grant.entry, &scratch.0, || {
                 // Preparing the sandbox may consume the last of either lease.
                 self.grant
@@ -326,6 +337,8 @@ impl<'a, R: Approved> Worker<'a, R> {
             })
             .map_err(|_| Invalid)
         })?;
+        #[cfg(test)]
+        LEAF_SPAWNS.update(|(attempts, started)| (attempts, started + 1));
         let mut pipes = child.take_control().ok_or(Invalid)?;
         self.checked(caller, || {
             pipes.write.write_all(&state).map_err(|_| Invalid)

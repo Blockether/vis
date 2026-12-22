@@ -1024,3 +1024,155 @@ impl Requests<'_> {
         Ok(name)
     }
 }
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+#[tokio::test]
+async fn cold_reopen_preserves_history_without_restoring_host_access() {
+    use crate::{
+        client_proof::tests::enrollment::credentials::council::{with_clients, with_people},
+        store::{
+            backend::Backend,
+            project_admin::{Right, picker::Picker as ProjectPicker},
+        },
+    };
+    use std::{env, fs, os::unix::fs::DirBuilderExt, process::Command};
+
+    // Only the project and session IDs cross the process boundary. In particular
+    // the parent has never held a descriptor for the project directory.
+    const CHILD: &str = "VIS_TEST_CREATE_COLD_PROJECT";
+    let setup = env::var_os(CHILD);
+    let base = if let Some(path) = &setup {
+        std::path::PathBuf::from(path)
+    } else {
+        let (_, base) = crate::host::runtime::scratch::create("vis-cold-project-").unwrap();
+        let result = Command::new(env::current_exe().unwrap())
+            .env(CHILD, &base)
+            .args(["--exact", std::thread::current().name().unwrap()])
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        base
+    };
+    let home = base.join("gateway");
+    let reports = base.join("Reports");
+    let personal = home.join("personal");
+    if setup.is_some() {
+        for dir in [&home, &home.join("council"), &personal, &reports] {
+            fs::DirBuilder::new().mode(0o700).create(dir).unwrap();
+        }
+        fs::write(reports.join("report.txt"), "42").unwrap();
+    }
+    let mut identity = None;
+    with_people(|clients, people| identity = Some((clients.client(0).target.gateway, people[0])));
+    let (gateway, owner) = identity.unwrap();
+    let open = || {
+        ProjectAdmin::fixture(
+            Backend::Sqlite(home.join("sessions").to_str().unwrap().into()),
+            home.clone(),
+            gateway,
+        )
+    };
+    let root = reports.to_str().unwrap().to_owned();
+    let ids = base.join("ids.json");
+    if setup.is_some() {
+        let (store, mut admin, worker) = open().await.unwrap();
+        admin
+            .protect_personal(File::open(&personal).unwrap())
+            .await
+            .unwrap();
+        let (project, session) = store
+            .call(move |requests| {
+                let db = &requests.0.db;
+                let project = db.project_create(&vis_store::NewProject {
+                    name: "Reports".into(),
+                    root: Some(root.clone()),
+                    ..Default::default()
+                })?;
+                let sid = db.session_create(&vis_store::NewSession {
+                    root,
+                    title: Some("Weekly review".into()),
+                    ..Default::default()
+                })?;
+                db.session_set_project(&sid, Some(&project.id))?;
+                Ok((project.id, sid))
+            })
+            .await
+            .unwrap();
+        admin
+            .bind_root(&project, File::open(&reports).unwrap())
+            .await
+            .unwrap();
+        let pin = admin
+            .grant(owner, &project, vec![(Right::Read, u64::MAX)])
+            .await
+            .unwrap();
+        let id = project.clone();
+        store
+            .call(move |mut requests| {
+                with_clients(|clients| {
+                    let mut text = None;
+                    requests
+                        .file_size(clients.client(0), &id, &pin, "report.txt")
+                        .unwrap()
+                        .preview(&mut requests, clients.client(0))
+                        .unwrap()
+                        .publish(&mut requests, clients.client(0), |v| text = Some(v))
+                        .unwrap();
+                    assert_eq!(text.as_deref(), Some("42"));
+                });
+                Ok(())
+            })
+            .await
+            .unwrap();
+        drop((store, admin));
+        worker.join().unwrap();
+        serde_json::to_writer(File::create_new(ids).unwrap(), &(project, session)).unwrap();
+        return;
+    }
+    let original = base.join("Original");
+    for replaced in [false, true] {
+        if replaced {
+            fs::rename(&reports, &original).unwrap();
+            fs::create_dir(&reports).unwrap();
+            fs::write(reports.join("report.txt"), "replacement").unwrap();
+        }
+        let (project, session): (String, String) =
+            serde_json::from_slice(&fs::read(&ids).unwrap()).unwrap();
+        let (store, mut admin, worker) = open().await.unwrap();
+        admin
+            .protect_personal(File::open(&personal).unwrap())
+            .await
+            .unwrap();
+        let expected = root.clone();
+        store
+            .call(move |mut requests| {
+                let saved = requests.0.db.project_get(&project)?.unwrap();
+                assert_eq!(saved.root.as_deref(), Some(expected.as_str()));
+                let history = requests.0.db.session_get(&session)?.unwrap();
+                assert_eq!(history.project_id.as_deref(), Some(project.as_str()));
+                assert_eq!(history.title.as_deref(), Some("Weekly review"));
+                assert!(!requests.has_root(&project));
+                with_clients(|clients| {
+                    assert!(
+                        ProjectPicker::default()
+                            .select(&mut requests, clients.client(0), &project)
+                            .is_err()
+                    );
+                });
+                Ok(())
+            })
+            .await
+            .unwrap();
+        drop((store, admin));
+        worker.join().unwrap();
+    }
+    assert_eq!(
+        fs::read_to_string(original.join("report.txt")).unwrap(),
+        "42"
+    );
+    assert_eq!(
+        fs::read_to_string(reports.join("report.txt")).unwrap(),
+        "replacement"
+    );
+    fs::remove_dir_all(base).unwrap();
+}

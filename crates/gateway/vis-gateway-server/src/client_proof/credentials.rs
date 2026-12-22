@@ -235,6 +235,7 @@ impl std::fmt::Debug for Credential {
 
 /// Local identity of one ticket. Resuming the same ticket preserves its clock.
 /// A refresh, new login or authority restart gets a different allocation.
+#[derive(Clone)]
 pub(crate) struct Login(std::sync::Weak<AtomicU64>);
 
 impl Login {
