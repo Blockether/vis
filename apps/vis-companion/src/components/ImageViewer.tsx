@@ -33,8 +33,6 @@ import {
   CopyIcon,
   ShareIcon,
   SaveIcon,
-  DotsIcon,
-  MoveMenuIcon,
   TextToolIcon,
   PenToolIcon,
   TrashIcon,
@@ -389,12 +387,18 @@ export function ImageViewer({
             cancel={cancelCrop} apply={applyCrop} busy={busy !== null} />}
         </ImageViewport>
 
-        <SelectionOverlay {...{ editor, colours }} />
+        {widthSlider && editor.panel === null && (
+          <div data-slot="viewer-size"
+            className="absolute right-2 top-1/2 h-[min(13rem,calc(100cqh-9rem))] -translate-y-1/2 bg-panel py-2">
+            {widthSlider}
+          </div>
+        )}
+        <SelectionOverlay editor={editor} />
 
         <ImageActions {...{
           editor, shown, onClose, editable, gallery, stepTo, step, hasEdits, applyName, applyEdit, busy, run,
           file,
-        }} widthSlider={widthSlider}>
+        }}>
           <ImageTools {...{
             editor, beginCrop, editable, colours, busy,
           }} />
@@ -431,143 +435,55 @@ function imageColourAt(image: HTMLImageElement, x: number, y: number) {
 const viewerBar = 'absolute inset-x-4 top-[env(safe-area-inset-top)] flex h-(--layout-header) items-center icon-row';
 const settingsClass = cn(PANEL_SIZES.menu.className, 'max-w-[calc(100cqw-1rem)] space-y-(--layout-sm) overflow-clip');
 
-function placeMenu(list: HTMLElement, frame: DOMRect, left: number, top: number) {
-  const x = Math.max(8, Math.min(left, frame.width - list.offsetWidth - 8));
-  const y = Math.max(56, Math.min(top, frame.height - 64 - list.offsetHeight));
-  list.style.left = x + 'px';
-  list.style.top = y + 'px';
-  return { x, y };
-}
-
-function SelectionTools({ open, onToggle, isText, onEdit, onDelete, colours }: {
-  open: boolean;
-  onToggle: () => void;
+function SelectionTools({ isText, onEdit, onDelete }: {
   isText: boolean;
   onEdit: () => void;
   onDelete: () => void;
-  colours: ReactNode;
 }) {
   const editLabel = isText ? 'Edit text' : 'Redraw stroke';
   const EditIcon = isText ? TextToolIcon : PenToolIcon;
-  const trigger = useRef<HTMLButtonElement>(null);
-  const toolbar = useRef<HTMLDivElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
-  const manual = useRef<{ x: number; y: number } | null>(null);
-  const drag = useRef<{ id: number; dx: number; dy: number } | null>(null);
-  function moveMenu(left: number, top: number) {
-    const action = toolbar.current;
-    const frame = action?.parentElement?.getBoundingClientRect();
-    if (!frame || !action || !menu.current) return;
-    manual.current = placeMenu(menu.current, frame, left - frame.left, top - frame.top);
-  }
+  const strip = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (!open) {
-      manual.current = null;
-      drag.current = null;
-    }
-    const action = toolbar.current;
-    const viewer = action?.parentElement;
+    const tools = strip.current;
+    const viewer = tools?.parentElement;
     const box = viewer?.querySelector('[data-slot="selection-box"]');
     const picture = box?.parentElement;
-    const dots = trigger.current;
-    if (!dots || !viewer || !box || !picture) return;
+    if (!tools || !viewer || !box || !picture) return;
 
-    // Align the first dot with the corner. Include the layout margin in the
-    // menu anchor and keep the hit area clear of the resize handle.
-    const positionTrigger = () => {
+    // Leave room for the resize handles, the size slider and the bottom actions.
+    const position = () => {
       const frame = viewer.getBoundingClientRect();
       const bounds = box.getBoundingClientRect();
-      const gap = parseFloat(getComputedStyle(dots).marginLeft) || 0;
-      const left = Math.max(0, Math.min(bounds.right - frame.left, frame.width - 16 - gap));
-      const top = Math.max(0, Math.min(bounds.top - frame.top - 3, frame.height - 16));
-      dots.style.left = left + 'px';
-      dots.style.top = top + 'px';
-      return { frame, left: left + gap, top };
+      const right = bounds.right - frame.left;
+      const above = bounds.top - frame.top - tools.offsetHeight - 12;
+      const below = bounds.bottom - frame.top + 12;
+      const left = Math.max(8, Math.min(right - tools.offsetWidth, frame.width - tools.offsetWidth - 64));
+      const top = Math.max(44, Math.min(above >= 44 ? above : below, frame.height - tools.offsetHeight - 64));
+      tools.style.left = left + 'px';
+      tools.style.top = top + 'px';
     };
-    let anchor = positionTrigger();
-    const positionMenu = () => {
-      const { frame, left, top } = anchor;
-      const list = menu.current;
-      if (!list) return;
-      if (manual.current) {
-        manual.current = placeMenu(list, frame, manual.current.x, manual.current.y);
-        return;
-      }
-      const corner = top + 3;
-      const above = corner - 8 - list.offsetHeight;
-      placeMenu(list, frame, left - list.offsetWidth, above >= 56 ? above : corner + 20);
-    };
-    positionMenu();
-    // Only the dots follow a growing mark. The slider stays under the pointer.
-    const selectionChanges = new MutationObserver(positionTrigger);
-    selectionChanges.observe(box, { attributes: true });
-    const changes = new MutationObserver(() => {
-      anchor = positionTrigger();
-      positionMenu();
-    });
+    position();
+    const changes = new MutationObserver(position);
+    changes.observe(box, { attributes: true });
     changes.observe(picture, { attributes: true });
-    const resize = new ResizeObserver(() => {
-      // The first resize notification can arrive after the slider has moved.
-      const next = positionTrigger();
-      if (next.frame.width !== anchor.frame.width || next.frame.height !== anchor.frame.height) anchor = next;
-      positionMenu();
-    });
+    const resize = new ResizeObserver(position);
     resize.observe(viewer);
     resize.observe(picture);
-    if (menu.current) resize.observe(menu.current);
     return () => {
-      selectionChanges.disconnect();
       changes.disconnect();
       resize.disconnect();
     };
-  }, [open]);
+  }, []);
 
-  const handle = (
-    <Button nativeClick size="icon" variant="ghost" aria-label="Move menu" title="Move menu"
-      className="touch-none cursor-grab active:cursor-grabbing after:size-8"
-      onPointerDown={(event) => {
-        const rect = menu.current?.getBoundingClientRect();
-        if (!rect || event.button !== 0 || drag.current) return;
-        event.currentTarget.setPointerCapture(event.pointerId);
-        drag.current = { id: event.pointerId, dx: event.clientX - rect.left, dy: event.clientY - rect.top };
-      }}
-      onPointerMove={(event) => {
-        const grab = drag.current;
-        if (grab?.id === event.pointerId) moveMenu(event.clientX - grab.dx, event.clientY - grab.dy);
-      }}
-      onPointerUp={() => { drag.current = null; }}
-      onLostPointerCapture={() => { drag.current = null; }}
-      onKeyDown={(event) => {
-        const rect = menu.current?.getBoundingClientRect();
-        if (!rect || !event.key.startsWith('Arrow')) return;
-        event.preventDefault();
-        event.stopPropagation();
-        const dx = event.key === 'ArrowLeft' ? -16 : event.key === 'ArrowRight' ? 16 : 0;
-        const dy = event.key === 'ArrowUp' ? -16 : event.key === 'ArrowDown' ? 16 : 0;
-        moveMenu(rect.left + dx, rect.top + dy);
-      }}>
-      <MoveMenuIcon className="size-4" />
-    </Button>
-  );
   return (
-    <div ref={toolbar} className="absolute left-0 top-0">
-      <Button ref={trigger} nativeClick size="icon" variant="ghost" aria-label="Selection actions" title="Selection actions"
-        aria-expanded={open} className="absolute ml-(--layout-compact) after:left-0 after:translate-x-0" onClick={onToggle}>
-        <DotsIcon className="size-4" />
+    <div ref={strip} className="absolute flex h-9 items-center gap-5 bg-panel px-3" role="group" aria-label="Selection tools">
+      <Button nativeClick size="icon" variant="outline" aria-label={editLabel} title={editLabel} onClick={onEdit}>
+        <EditIcon className="size-4" />
       </Button>
-      {open && (
-        <DropdownMenuContent ref={menu} size="sm" label="Selection tools"
-          className={cn(settingsClass, 'absolute z-10')}>
-          <div className="flex items-start pr-(--layout-menu-inset)">
-            <DropdownMenuItem size="sm" className={cn(COMPACT_MENU.item, 'flex-1')} title={editLabel} aria-label={editLabel}
-              icon={<EditIcon className="size-3 text-dialog-hint" />} onSelect={onEdit} />
-            <div className="flex min-h-(--layout-menu-row) items-center">{handle}</div>
-          </div>
-          {colours}
-          <DropdownMenuItem size="sm" className={COMPACT_MENU.item} title="Delete" aria-label="Delete selection"
-            icon={<TrashIcon className="size-4" />} variant="destructive" aria-keyshortcuts="Delete Backspace" onSelect={onDelete} />
-        </DropdownMenuContent>
-      )}
+      <Button nativeClick size="icon" variant="destructive" aria-label="Delete selection" title="Delete"
+        aria-keyshortcuts="Delete Backspace" onClick={onDelete}>
+        <TrashIcon className="size-4" />
+      </Button>
     </div>
   );
 }
@@ -596,7 +512,7 @@ function ImageViewport({
 }) {
   const {
     panel, redrawing, crop, setPanel, imageRef, annotationRef, penColor, textColor, tool,
-    setSelection, selectionOpen, setStrokeCount, setCanUndo, setCanRedo, setCrop,
+    setSelection, setStrokeCount, setCanUndo, setCanRedo, setCrop,
   } = editor;
   const { turns, flipped } = cropTransform(editor.options);
   const cropHeight = 'calc(100cqh - var(--layout-header) - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 48px)';
@@ -674,7 +590,7 @@ function ImageViewport({
             }}
             onSelectionChange={(style) => {
               setSelection(style);
-              if (!style && (selectionOpen || redrawing)) setPanel(null);
+              if (!style && (panel === 'colour' || redrawing)) setPanel(null);
             }}
             onStrokesChange={setStrokeCount}
             onUndoChange={setCanUndo}
@@ -699,13 +615,12 @@ function ViewerFloat({ children }: { children: ReactNode }) {
 }
 
 function ImageActions({
-  children, widthSlider,
+  children,
   editor, shown, onClose, editable, gallery, stepTo, step, hasEdits, applyName, applyEdit, busy, run,
   file,
 }: {
   editor: ReturnType<typeof useImageEditor>;
   children: ReactNode;
-  widthSlider: ReactNode;
   shown: { src: string; name: string; };
   onClose: () => void;
   editable: boolean;
@@ -758,11 +673,6 @@ function ImageActions({
             />
           </ViewerFloat>
         )}
-        {widthSlider && (
-          <div className="absolute inset-x-24 flex items-center justify-center @max-sm:inset-x-0 @max-sm:bottom-full">
-            {widthSlider}
-          </div>
-        )}
         <ViewerFloat>
           <div data-slot="viewer-file-actions" className="relative flex shrink-0 items-center gap-4">
             <Button size="icon" variant="outline" aria-label="Share" title="Share" aria-haspopup="menu"
@@ -814,12 +724,12 @@ function ImageTools({ editor, beginCrop, editable, colours, busy }: {
   colours: React.JSX.Element;
   busy: "copy" | "trim" | "apply" | null;
 }) {
-  const { panel, selectionOpen, tool, setPanel, annotationRef, setTextColor, setTool, crop, togglePanel } = editor;
+  const { panel, tool, setPanel, annotationRef, setTextColor, setTool, crop, togglePanel } = editor;
   return (
     <div className="absolute left-1/2 flex h-(--layout-header) w-fit -translate-x-1/2 items-center">
       <div className="absolute top-full left-1/2 -translate-x-1/2">
-        {editable && !selectionOpen && (
-          <DropdownMenuContent hidden={panel !== 'colour'} size="sm" label="Image colours"
+        {editable && panel === 'colour' && (
+          <DropdownMenuContent size="sm" label="Image colours"
             className={settingsClass}>
             {colours}
           </DropdownMenuContent>
@@ -950,8 +860,8 @@ function useAnnotationControls({ editor, setError }: {
   setError: React.Dispatch<React.SetStateAction<string>>;
 }) {
   const {
-    selection, annotationRef, tool, setTextColor, setPenColor, selectionOpen,
-    setPanel, imageRef, panel, activeColor,
+    selection, annotationRef, tool, setTextColor, setPenColor,
+    setPanel, imageRef, activeColor,
   } = editor;
   const widthSlider = selection !== null && (selection.fontSize !== undefined ? (
     <EditorSlider label="Font size" min={12} max={Math.max(192, selection.fontSize)} step={1}
@@ -961,11 +871,10 @@ function useAnnotationControls({ editor, setError }: {
     <WidthSlider size={selection.size}
       onSize={(size, continuing) => annotationRef.current?.styleSelection({ size }, continuing)} />
   ));
-  function changeColour(colour: string, preset = false) {
+  function changeColour(colour: string) {
     if (selection) annotationRef.current?.styleSelection({ color: colour });
     else if (tool === 'text') setTextColor(colour);
     else setPenColor(colour);
-    if (preset && !selectionOpen) setPanel(null);
   }
 
   function sampleColour(clientX: number, clientY: number) {
@@ -978,12 +887,12 @@ function useAnnotationControls({ editor, setError }: {
     const colour = imageColourAt(image, x, y);
     if (colour) changeColour(colour);
     else setError('Could not read the colour of this pixel');
-    setPanel(selection ? 'selection' : 'colour');
+    setPanel('colour');
   }
 
   const colours = (
     <DropdownMenuItem className={cn(COMPACT_MENU.item, 'flex-wrap gap-y-0 py-0')}>
-      <ColorPicker key={panel === 'colour' ? 'open' : 'idle'} inline={panel === 'colour'} label="Custom colour" presets={PEN_COLORS}
+      <ColorPicker inline label="Custom colour"
         color={activeColor} onColor={changeColour} onPick={() => { setError(''); setPanel('sample'); }} />
     </DropdownMenuItem>
   );
@@ -1013,22 +922,18 @@ function ImageFeedback({ status, gallery, step, error }: {
   );
 }
 
-function SelectionOverlay({ editor, colours }: {
-  editor: ReturnType<typeof useImageEditor>;
-  colours: React.JSX.Element;
-}) {
-  const { panel, setPanel, selection, redrawing, selectionOpen, togglePanel, deleteSelection, annotationRef } = editor;
+function SelectionOverlay({ editor }: { editor: ReturnType<typeof useImageEditor> }) {
+  const { panel, setPanel, selection, deleteSelection, annotationRef } = editor;
   return (
     <>
       {panel === 'sample' && (
         <Button nativeClick variant="plain" className="absolute top-16 left-1/2 -translate-x-1/2 whitespace-nowrap bg-input px-(--layout-md) py-(--layout-xs) text-white"
           onClick={() => setPanel(null)}>Pick a colour · Cancel</Button>
       )}
-      {selection && panel !== 'sample' && !redrawing && (
-        <SelectionTools open={selectionOpen} onToggle={() => togglePanel('selection')} onDelete={deleteSelection}
+      {selection && panel === null && (
+        <SelectionTools onDelete={deleteSelection}
           isText={selection.fontSize !== undefined}
-          onEdit={() => selection.fontSize === undefined ? setPanel('redraw') : annotationRef.current?.editText()}
-          colours={colours} />
+          onEdit={() => selection.fontSize === undefined ? setPanel('redraw') : annotationRef.current?.editText()} />
       )}
     </>
   );
@@ -1062,8 +967,7 @@ function useImageEditor() {
   const [textColor, setTextColor] = useState<string | null>(null);
   const activeColor = selection?.color ?? (tool === 'text' ? textColor ?? penColor : penColor);
   const [strokeCount, setStrokeCount] = useState(0);
-  const [panel, setPanel] = useState<'share' | 'colour' | 'shapes' | 'selection' | 'sample' | 'redraw' | null>(null);
-  const selectionOpen = panel === 'selection';
+  const [panel, setPanel] = useState<'share' | 'colour' | 'shapes' | 'sample' | 'redraw' | null>(null);
   const redrawing = panel === 'redraw';
   function deleteSelection() {
     annotationRef.current?.deleteSelection();
@@ -1076,7 +980,7 @@ function useImageEditor() {
   return {
     imageRef, annotationRef, canUndo, setCanUndo, canRedo, setCanRedo, penColor, setPenColor, crop,
     options, setOptions, setCrop, tool, setTool, selection, setSelection, textColor, setTextColor,
-    activeColor, strokeCount, setStrokeCount, panel, setPanel, selectionOpen, redrawing,
+    activeColor, strokeCount, setStrokeCount, panel, setPanel, redrawing,
     deleteSelection, togglePanel,
   };
 }

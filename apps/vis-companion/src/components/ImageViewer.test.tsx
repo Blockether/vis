@@ -362,7 +362,7 @@ describe('ImageViewer', () => {
     expect(control('Move').getAttribute('aria-pressed')).toBe('true');
     expect(control('Save changes')).toBeVisible();
     expect(control('Share')).toBeVisible();
-    expect(control('White pen')).not.toBeVisible();
+    expect(document.querySelector('[aria-label="White pen"]')).toBeNull();
     act(() => control('Pen colour').click());
     const colours = document.querySelector('[aria-label="Image colours"]');
     expect(colours).not.toHaveTextContent('Colour');
@@ -768,48 +768,53 @@ describe('a mouse while the pen is out', () => {
     drawStroke();
     selectMark();
     const button = control('Close chart.png');
-    act(() => control('Selection actions').click());
     act(() => control('Redraw stroke').click());
     expect(control('Cancel redraw')).toBe(button);
     expect(document.body).not.toHaveTextContent('Draw to replace stroke');
     act(() => button.click());
     expect(close).not.toHaveBeenCalled();
-    expect(control('Selection actions')).toBeVisible();
+    expect(control('Redraw stroke')).toBeVisible();
     expect(control('Close chart.png')).toBe(button);
     act(() => button.click());
     expect(close).toHaveBeenCalledOnce();
   });
 
+  function blueInk() {
+    const input = document.querySelector<HTMLInputElement>('[aria-label="Hex colour"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '#3b5ff0');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    act(() => control('Pen colour').click());
+  }
+
   it('redraws a selected stroke in its own colour and undoes the replacement in one step', () => {
     drawStroke();
     selectMark();
-    act(() => control('Selection actions').click());
-    act(() => control('Blue pen').click());
-    expect(control('Move menu').parentElement!.parentElement).toContainElement(control('Redraw stroke'));
+    act(() => control('Pen colour').click());
+    blueInk();
+    expect(control('Redraw stroke')).toBeVisible();
     act(() => control('Redraw stroke').click());
     act(() => control('Cancel redraw').click());
-    act(() => control('Selection actions').click());
     act(() => control('Redraw stroke').click());
     const { viewport } = surface();
     mouse(viewport, 'pointerdown', 320, 300);
     mouse(viewport, 'pointermove', 380, 300);
     mouse(viewport, 'pointerup', 380, 300);
     selectMark();
-    expect(document.querySelector('[aria-label="Selection actions"]')).toBeNull();
+    expect(document.querySelector('[aria-label="Redraw stroke"]')).toBeNull();
     mouse(viewport, 'pointerdown', 350, 300);
     mouse(viewport, 'pointerup', 350, 300);
-    act(() => control('Selection actions').click());
-    expect(control('Blue pen')).toHaveAttribute('aria-pressed', 'true');
+    expect(control('Pen colour').firstElementChild).toHaveStyle({ backgroundColor: '#3b5ff0' });
     act(() => control('Undo').click());
     selectMark();
-    expect(control('Selection actions')).toBeVisible();
+    expect(control('Redraw stroke')).toBeVisible();
   });
 
   it('waits for the sampling click before putting Delete back under the pointer', () => {
     const stage = drawStroke();
     selectMark();
-    act(() => control('Selection actions').click());
-    act(() => control('Custom colour').click());
+    act(() => control('Pen colour').click());
     act(() => control('Pick colour from image').click());
     const image = document.querySelector<HTMLImageElement>('dialog[open] img')!;
     image.getBoundingClientRect = stage.getBoundingClientRect;
@@ -821,8 +826,10 @@ describe('a mouse while the pen is out', () => {
     mouse(image, 'pointerup', 210, 230);
     expect(document.querySelector('[aria-label="Delete selection"]')).toBeNull();
     act(() => image.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 210, clientY: 230 })));
+    expect(document.querySelector('[aria-label="Delete selection"]')).toBeNull();
+    act(() => control('Pen colour').click());
     expect(control('Delete selection')).toBeVisible();
-    expect(control('Blue pen')).toHaveAttribute('aria-pressed', 'true');
+    expect(control('Pen colour').firstElementChild).toHaveStyle({ backgroundColor: '#3b5ff0' });
   });
 
   it.each([
@@ -873,29 +880,15 @@ describe('a mouse while the pen is out', () => {
         }));
       });
     }
-    const trigger = control('Selection actions');
-    expect(trigger.querySelector('svg')).toHaveAttribute('fill', 'none');
-    expect(trigger).toHaveClass('ml-(--layout-compact)');
-    // jsdom does not load the layout stylesheet.
-    trigger.style.marginLeft = '6px';
-    const toolbar = trigger.parentElement!;
+    const actions = control('Edit text').parentElement!;
+    expect(actions).toContainElement(control('Edit text'));
+    Object.defineProperties(actions, { offsetWidth: { value: 76 }, offsetHeight: { value: 36 } });
     const box = document.querySelector<HTMLElement>('[data-slot="selection-box"]')!;
-    toolbar.parentElement!.getBoundingClientRect = () => new DOMRect(0, 0, 1024, 768);
+    actions.parentElement!.getBoundingClientRect = () => new DOMRect(0, 0, 1024, 768);
     box.getBoundingClientRect = () => new DOMRect(410, 230, parseFloat(box.style.width) * 3, 24);
-    act(() => trigger.click());
-    const menu = toolbar.querySelector<HTMLElement>('[data-slot="dropdown-menu-content"]')!;
-    expect(menu.firstElementChild).toContainElement(control('Move menu'));
-    Object.defineProperty(menu, 'offsetHeight', { value: 128 });
-    Object.defineProperty(menu, 'offsetWidth', { value: 296 });
     await act(async () => { stage.dataset.layout = 'center'; });
-    const menuTop = parseFloat(menu.style.top);
-    expect(menuTop).toBeGreaterThanOrEqual(56);
-    expect(menuTop + menu.offsetHeight).toBeLessThan(box.getBoundingClientRect().top);
-    const left = menu.style.left;
-    expect(menu).toHaveClass('space-y-(--layout-sm)');
-    expect(parseFloat(trigger.style.left)).toBeCloseTo(box.getBoundingClientRect().right);
-    expect(parseFloat(trigger.style.top)).toBeCloseTo(box.getBoundingClientRect().top - 3);
-    expect(parseFloat(left) + menu.offsetWidth).toBeCloseTo(parseFloat(trigger.style.left) + 6);
+    expect(parseFloat(actions.style.left) + actions.offsetWidth).toBeCloseTo(box.getBoundingClientRect().right);
+    expect(parseFloat(actions.style.top)).toBeCloseTo(box.getBoundingClientRect().top - 48);
     const originalWidth = box.style.width;
     expect(document.querySelector('input[aria-label="Stroke width"]')).toBeNull();
     const range = document.querySelector<HTMLInputElement>('input[aria-label="Font size"]')!;
@@ -906,22 +899,12 @@ describe('a mouse while the pen is out', () => {
     });
     expect(range).toHaveAttribute('aria-valuetext', '36px');
     expect(box.style.width).not.toBe(originalWidth);
-    expect(parseFloat(trigger.style.left)).toBeCloseTo(box.getBoundingClientRect().right);
-    expect(menu.style.left).toBe(left);
-    expect(parseFloat(menu.style.top)).toBe(menuTop);
-    box.getBoundingClientRect = () => new DOMRect(210, 80, 180, 52);
-    await act(async () => { stage.dataset.layout = 'top-left'; });
-    expect(parseFloat(menu.style.left) + menu.offsetWidth).toBeCloseTo(box.getBoundingClientRect().right + 6);
-    expect(parseFloat(menu.style.top)).toBe(100);
-    toolbar.parentElement!.getBoundingClientRect = () => new DOMRect(0, 0, 320, 667);
-    box.getBoundingClientRect = () => new DOMRect(60, 80, 180, 52);
+    expect(parseFloat(actions.style.left) + actions.offsetWidth).toBeCloseTo(box.getBoundingClientRect().right);
+    actions.parentElement!.getBoundingClientRect = () => new DOMRect(0, 0, 320, 667);
+    box.getBoundingClientRect = () => new DOMRect(140, 80, 180, 52);
     await act(async () => { stage.dataset.layout = 'narrow'; });
-    expect(parseFloat(menu.style.left)).toBe(8);
-    expect(parseFloat(menu.style.top)).toBe(100);
-    expect(parseFloat(menu.style.top) + menu.offsetHeight).toBeLessThanOrEqual(667 - 64);
-    act(() => trigger.click());
-    expect(parseFloat(trigger.style.left)).toBe(240);
-    act(() => trigger.click());
+    expect(parseFloat(actions.style.top)).toBe(144);
+    expect(parseFloat(actions.style.left) + actions.offsetWidth).toBeLessThanOrEqual(320 - 64);
     const style = document.documentElement.style;
     style.setProperty('--annotation-family', 'monospace');
     style.setProperty('--annotation-weight', '400');
@@ -937,33 +920,16 @@ describe('a mouse while the pen is out', () => {
     expect(zoomPercent()).toBe(100);
   });
 
-  it.each(['mouse', 'touch'])('moves the selection menu with %s and keeps it inside the viewer', (pointerType) => {
+  it('uses only the header colour picker for a selected mark', () => {
     drawStroke();
     selectMark();
-    const trigger = control('Selection actions');
-    const viewer = trigger.parentElement!.parentElement!;
-    viewer.getBoundingClientRect = () => new DOMRect(30, 20, 800, 600);
-    act(() => trigger.click());
-    const handle = control('Move menu');
-    const menu = handle.closest<HTMLElement>('[role="menu"]')!;
-    expect(menu.firstElementChild).toContainElement(handle);
-    Object.defineProperties(menu, { offsetWidth: { value: 300 }, offsetHeight: { value: 100 } });
-    menu.getBoundingClientRect = () => new DOMRect(130, 120, 300, 100);
-    const point = (type: string, clientX: number, clientY: number) => act(() => {
-      handle.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 7, pointerType, clientX, clientY }));
-    });
-    point('pointerdown', 410, 140);
-    point('pointermove', 500, 220);
-    expect(menu.style.left).toBe('190px');
-    expect(menu.style.top).toBe('180px');
-    point('pointermove', 1100, 900);
-    expect(menu.style.left).toBe('492px');
-    expect(menu.style.top).toBe('436px');
-    point('pointerup', 1100, 900);
-    point('pointermove', 410, 140);
-    expect(menu.style.left).toBe('492px');
-    expect(trigger).toHaveAttribute('aria-expanded', 'true');
-    expect(control('Undo')).toBeEnabled();
+    expect(document.querySelector('[aria-label="Selection colour"]')).toBeNull();
+    act(() => control('Pen colour').click());
+    expect(document.querySelectorAll('[aria-label="Colour spectrum"]')).toHaveLength(1);
+    expect(document.querySelector('[aria-label="Image colours"]')).toContainElement(control('Pick colour from image'));
+    expect(control('Colour format')).toBeVisible();
+    blueInk();
+    expect(control('Pen colour').firstElementChild).toHaveStyle({ backgroundColor: '#3b5ff0' });
   });
 
   it('shows stroke width only while a drawn mark is selected', () => {
@@ -985,33 +951,34 @@ describe('a mouse while the pen is out', () => {
   it('changes only the selected mark and groups a width drag into one undo step', () => {
     drawStroke();
     selectMark();
-    const trigger = control('Selection actions');
+    const trigger = control('Pen colour');
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
-    expect(document.querySelector('[aria-label="Delete selection"]')).toBeNull();
+    expect([...control('Redraw stroke').parentElement!.querySelectorAll('button')]).toEqual([
+      control('Redraw stroke'), control('Delete selection'),
+    ]);
+    expect(document.querySelector('[aria-label="Selection actions"]')).toBeNull();
     act(() => trigger.click());
     expect(trigger).toHaveAttribute('aria-expanded', 'true');
-    const tools = trigger.parentElement!.querySelector('[data-slot="dropdown-menu-content"]');
+    const tools = document.querySelector('[aria-label="Image colours"]');
     expect(tools).toBeVisible();
-    const rows = tools!.querySelectorAll('[data-slot="dropdown-menu-item"]');
-    expect(rows).toHaveLength(3);
-    for (const row of rows) expect(row).toHaveClass('min-h-(--layout-menu-row)', 'px-(--layout-menu-inset)');
+    expect(document.querySelector('[aria-label="Selection tools"]')).toBeNull();
     expect(tools).toHaveClass('overflow-clip');
-    expect(control('Delete selection')).toHaveClass('text-err-ink');
     expect(tools!.querySelector('[data-slot="dropdown-menu-separator"]')).toBeNull();
-    for (const icon of [trigger, control('Pen colour'), tools!].flatMap((element) => [...element.querySelectorAll('svg')])) {
+    for (const icon of [trigger, tools!].flatMap((element) => [...element.querySelectorAll('svg')])) {
       expect(icon).toHaveAttribute('fill', 'none');
     }
     const width = () => document.querySelector<HTMLInputElement>('input[aria-label="Stroke width"]')!;
+    expect(tools).toContainElement(control('Pick colour from image'));
+    blueInk();
+    expect(control('Delete selection')).toHaveClass('text-err-ink');
     const range = width();
-    expect(tools).toContainElement(control('Blue pen'));
-    expect(tools).not.toContainElement(range);
-    expect(document.querySelector('[data-slot="viewer-footer"]')).toContainElement(range);
+    expect(document.querySelector('[data-slot="viewer-footer"]')).not.toContainElement(range);
+    expect(range).toHaveAttribute('aria-orientation', 'vertical');
+    expect(range.closest('[data-slot="viewer-size"]')).toHaveClass('right-2');
     expect(document.querySelectorAll('input[aria-label="Stroke width"]')).toHaveLength(1);
     expect(range).toBeVisible();
-    expect(control('Blue pen')).toBeVisible();
-    act(() => control('Blue pen').click());
-    expect(trigger).toHaveAttribute('aria-expanded', 'true');
-    expect(control('Blue pen')).toHaveAttribute('aria-pressed', 'true');
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    expect(control('Pen colour').firstElementChild).toHaveStyle({ backgroundColor: '#3b5ff0' });
     expect(control('Delete selection')).toBeVisible();
     expect(range).toBeVisible();
     expect(control('Pen colour')).toHaveAttribute('aria-expanded', 'false');
@@ -1024,39 +991,37 @@ describe('a mouse while the pen is out', () => {
       }
       range.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
     });
-    expect(control('Blue pen')).toBeVisible();
     expect(control('Delete selection')).toBeVisible();
     expect(range.value).toBe('2');
     act(() => control('Pen').click());
     expect(width()).toBeNull();
-    expect(control('Red pen')).toHaveAttribute('aria-pressed', 'true');
+    expect(control('Pen colour').firstElementChild).toHaveStyle({ backgroundColor: '#dc2626' });
     selectMark();
-    expect(control('Blue pen')).toHaveAttribute('aria-pressed', 'true');
+    expect(control('Pen colour').firstElementChild).toHaveStyle({ backgroundColor: '#3b5ff0' });
     expect(width().value).toBe('2');
     act(() => control('Undo').click());
     selectMark();
     expect(width().value).toBe('1');
-    expect(control('Blue pen')).toHaveAttribute('aria-pressed', 'true');
+    expect(control('Pen colour').firstElementChild).toHaveStyle({ backgroundColor: '#3b5ff0' });
     act(() => control('Undo').click());
     selectMark();
-    expect(control('Red pen')).toHaveAttribute('aria-pressed', 'true');
+    expect(control('Pen colour').firstElementChild).toHaveStyle({ backgroundColor: '#dc2626' });
   });
 
   it.each(['button', 'Delete', 'Backspace'])('deletes a selection with %s and restores it with Undo', (key) => {
     drawStroke();
     selectMark();
-    expect(control('Selection actions')).toBeVisible();
-    expect(control('Selection actions').closest('[data-slot="viewer-island"]')).toBeNull();
+    expect(control('Redraw stroke')).toBeVisible();
+    expect(control('Redraw stroke').closest('[data-slot="viewer-island"]')).toBeNull();
     if (key === 'button') {
-      act(() => control('Selection actions').click());
       act(() => control('Delete selection').click());
     } else act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key })));
     expect(document.querySelector('[aria-label="Selected annotation"]')).toBeNull();
     selectMark();
-    expect(document.querySelector('[aria-label="Selection actions"]')).toBeNull();
+    expect(document.querySelector('[aria-label="Redraw stroke"]')).toBeNull();
     act(() => control('Undo').click());
     selectMark();
-    expect(control('Selection actions')).toBeVisible();
+    expect(control('Redraw stroke')).toBeVisible();
   });
 
   it('selects and moves a mark without panning and can undo the move', () => {

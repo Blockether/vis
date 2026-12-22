@@ -915,7 +915,7 @@ export function EditorSlider({
   const dragging = useRef<'start' | 'moving' | null>(null);
   const end = () => { dragging.current = null; };
   return (
-    <div title={label} className="flex min-w-0 max-w-[12rem] flex-1 items-center gap-1 face-app type-media-detail">
+    <div title={label} className="flex h-full flex-col items-center gap-2 face-app type-media-detail">
       {label === 'Font size' ? (
         <TextToolIcon className="size-4 shrink-0" />
       ) : (
@@ -926,9 +926,9 @@ export function EditorSlider({
         </svg>
       )}
       <RangeSlider
-        className="h-(--layout-header) min-h-0 flex-1 mouse:min-h-0"
+        className="w-11 min-h-0 flex-1 mouse:min-h-0"
         aria-label={label}
-        aria-orientation="horizontal"
+        aria-orientation="vertical"
         aria-valuetext={valueText}
         min={min}
         max={max}
@@ -945,7 +945,7 @@ export function EditorSlider({
           if (dragging.current) dragging.current = 'moving';
         }}
       />
-      <span className="w-9 shrink-0 text-left face-app type-media-detail figures-table">{valueText}</span>
+      <span className="shrink-0 text-center figures-table">{valueText}</span>
     </div>
   );
 }
