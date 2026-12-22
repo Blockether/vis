@@ -46,15 +46,6 @@ mod maintenance;
     )
 )]
 pub(crate) mod project_admin;
-#[cfg(all(unix, feature = "identity-bootstrap"))]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "file metadata stays private until project routes use live grants"
-    )
-)]
-mod project_files;
 pub(crate) mod restart;
 mod secrets;
 mod snapshots;

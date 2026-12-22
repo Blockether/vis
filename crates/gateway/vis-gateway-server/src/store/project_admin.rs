@@ -9,12 +9,16 @@ use super::{
 };
 use crate::client_proof::{authority::Client, credentials::Approved};
 use std::{
+    collections::HashMap,
     fs::File,
     path::PathBuf,
     sync::{Arc, RwLock},
     thread::JoinHandle,
 };
 use vis_crypto::genesis::HumanId;
+
+#[path = "project_files.rs"]
+mod project_files;
 
 /// A request may queue project work, never legacy Store or raw worker jobs.
 #[derive(Clone)]
@@ -106,8 +110,13 @@ impl Requests<'_> {
         client
             .authority
             .interactive(client.credential, client.target, client.parties, |proof| {
-                let archive = self.0.project_archive()?;
-                let grant = archive.assignment(proof, project)?;
+                let host = self.0.hosted.as_mut().ok_or(vis_store::Error::Closed)?;
+                // Keep shutdown behind the entire synchronous commit, not just lookup.
+                let live = host.live.read().map_err(|_| vis_store::Error::Closed)?;
+                if !*live {
+                    return Err(vis_store::Error::Closed);
+                }
+                let grant = host.archive.assignment(proof, project)?;
                 grant.deadline(
                     pin,
                     match action {
@@ -144,6 +153,8 @@ impl Drop for ProjectAdmin {
 
 pub(super) struct Hosted {
     archive: Archive,
+    // None seals an unbound or detached project for this worker's lifetime.
+    roots: HashMap<String, Option<File>>,
     live: Arc<RwLock<bool>>,
     _lock: File,
 }
@@ -160,6 +171,12 @@ impl Worker {
 }
 
 impl ProjectAdmin {
+    #[cfg(test)]
+    pub(crate) fn shutdown_blocked(&self) -> impl Fn() -> bool + 'static {
+        let live = self.live.clone();
+        move || matches!(live.try_write(), Err(std::sync::TryLockError::WouldBlock))
+    }
+
     /// A running store cannot be upgraded to an administrator. The installer
     /// prepares the private Council directory under the pinned gateway home.
     #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -213,6 +230,7 @@ impl ProjectAdmin {
                 same_directory()?;
                 w.hosted = Some(Hosted {
                     archive,
+                    roots: HashMap::new(),
                     live,
                     _lock: lock,
                 });
@@ -271,8 +289,16 @@ impl ProjectAdmin {
         let project = project.to_owned();
         self.store
             .call(move |w| {
-                w.project_archive()?
-                    .replace_project(human, &project, &rights)
+                let pin = w
+                    .project_archive()?
+                    .replace_project(human, &project, &rights)?;
+                w.hosted
+                    .as_mut()
+                    .ok_or(vis_store::Error::Closed)?
+                    .roots
+                    .entry(project.to_ascii_lowercase())
+                    .or_insert(None);
+                Ok(pin)
             })
             .await
     }

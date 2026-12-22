@@ -333,6 +333,25 @@ async fn direct_project_grants_do_not_share_same_root_histories() {
             .await
             .is_err()
     );
+    let home = dir.clone();
+    let root = home.join("shared");
+    std::fs::create_dir(&root).unwrap();
+    let open = || std::fs::File::open(&root).unwrap();
+    assert!(admin.bind_root(&id.to_uppercase(), open()).await.is_err());
+    let regular = std::fs::File::create(home.join("regular")).unwrap();
+    assert!(admin.bind_root(id, regular).await.is_err());
+    admin.bind_root(id, open()).await.unwrap();
+    assert!(
+        admin
+            .bind_root(id, std::fs::File::open(&home).unwrap())
+            .await
+            .is_err()
+    );
+    let unbound = admin
+        .grant(people[0], other, vec![(Read, u64::MAX)])
+        .await
+        .unwrap();
+    assert!(admin.bind_root(other, open()).await.is_err());
     let old = admin
         .grant(people[0], id, vec![(Read, u64::MAX)])
         .await
@@ -345,9 +364,6 @@ async fn direct_project_grants_do_not_share_same_root_histories() {
         .grant(people[1], id, vec![(Write, u64::MAX), (Read, 1)])
         .await
         .unwrap();
-    let home = dir.clone();
-    let root = home.join("shared");
-    std::fs::create_dir(&root).unwrap();
     let queued = write.clone();
     let pending = store
         .call(move |mut requests| {
@@ -402,6 +418,7 @@ async fn direct_project_grants_do_not_share_same_root_histories() {
                     .unwrap();
                 for (actor, project, pin, path) in [
                     (0, other, &read, "note"),
+                    (0, other, &unbound, "note"),
                     (1, id, &read, "note"),
                     (1, id, &write, "note"),
                     (0, id, &old, "note"),
@@ -411,15 +428,10 @@ async fn direct_project_grants_do_not_share_same_root_histories() {
                     (0, id, &read, r"a\note"),
                 ] {
                     assert!(matches!(
-                        requests.file_size(clients.client(actor), project, pin, path, |_| panic!()),
+                        requests.file_size(clients.client(actor), project, pin, path),
                         Err(vis_store::Error::Closed)
                     ));
                 }
-                let pinned = std::fs::File::open(&root).unwrap();
-                let lookup = |project: &str| {
-                    assert_eq!(project, id);
-                    pinned.try_clone()
-                };
                 let nested = root.join("nested");
                 std::fs::create_dir(&nested).unwrap();
                 std::fs::write(nested.join("note"), b"ok").unwrap();
@@ -428,13 +440,13 @@ async fn direct_project_grants_do_not_share_same_root_histories() {
                 std::fs::hard_link(&file, root.join("copy")).unwrap();
                 for path in ["missing", "nested", "alias/note", "link", "copy", "note"] {
                     assert!(matches!(
-                        requests.file_size(clients.client(0), id, &read, path, lookup),
+                        requests.file_size(clients.client(0), id, &read, path),
                         Err(vis_store::Error::Closed)
                     ));
                 }
                 std::fs::remove_file(root.join("copy")).unwrap();
                 let nested_size = requests
-                    .file_size(clients.client(0), id, &read, "nested/note", lookup)
+                    .file_size(clients.client(0), id, &read, "nested/note")
                     .unwrap();
                 std::fs::rename(&nested, root.join("original")).unwrap();
                 std::os::unix::fs::symlink(root.join("original"), &nested).unwrap();
@@ -445,7 +457,7 @@ async fn direct_project_grants_do_not_share_same_root_histories() {
                 );
                 for actor in [0, 1] {
                     let size = requests
-                        .file_size(clients.client(0), id, &read, "note", lookup)
+                        .file_size(clients.client(0), id, &read, "note")
                         .unwrap();
                     let mut published = None;
                     let result = size.publish(&mut requests, clients.client(actor), |n| {
@@ -455,7 +467,7 @@ async fn direct_project_grants_do_not_share_same_root_histories() {
                     assert_eq!(published, (actor == 0).then_some(6));
                 }
                 let stale = requests
-                    .file_size(clients.client(0), id, &read, "note", lookup)
+                    .file_size(clients.client(0), id, &read, "note")
                     .unwrap();
                 let replacement = root.join("replacement");
                 std::fs::write(&replacement, b"equal!").unwrap();
@@ -468,7 +480,7 @@ async fn direct_project_grants_do_not_share_same_root_histories() {
                         .is_err()
                 );
                 let stale = requests
-                    .file_size(clients.client(0), id, &read, "note", lookup)
+                    .file_size(clients.client(0), id, &read, "note")
                     .unwrap();
                 std::fs::write(&file, b"changed").unwrap();
                 assert!(
@@ -479,7 +491,7 @@ async fn direct_project_grants_do_not_share_same_root_histories() {
                 std::fs::write(&file, b"shared").unwrap();
                 pending = Some(
                     requests
-                        .file_size(clients.client(0), id, &read, "note", lookup)
+                        .file_size(clients.client(0), id, &read, "note")
                         .unwrap(),
                 );
                 for (i, pin, denied) in [(0, &read, Action::Write), (1, &write, Action::Read)] {
@@ -576,7 +588,7 @@ async fn direct_project_grants_do_not_share_same_root_histories() {
         .await
         .unwrap();
     admin.withdraw(people[0], id).await.unwrap();
-    admin
+    let renewed = admin
         .grant(people[0], id, vec![(Read, u64::MAX)])
         .await
         .unwrap();
@@ -592,6 +604,64 @@ async fn direct_project_grants_do_not_share_same_root_histories() {
                 assert!(
                     requests
                         .perform(&clients.client(1), id, &queued, Action::Write, || panic!())
+                        .is_err()
+                );
+            });
+            Ok(())
+        })
+        .await
+        .unwrap();
+    // Replacing the spelling must not redirect a live project to another directory.
+    let path = dir.join("shared");
+    std::fs::rename(&path, dir.join("moved")).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    std::fs::write(path.join("note"), b"not the approved directory").unwrap();
+    let current = renewed.clone();
+    let shutdown_blocked = admin.shutdown_blocked();
+    let pending = store
+        .call(move |mut requests| {
+            let mut size = None;
+            with_clients(|clients| {
+                let original = requests
+                    .file_size(clients.client(0), id, &current, "note")
+                    .unwrap();
+                let mut bytes = None;
+                original
+                    .publish(&mut requests, clients.client(0), |n| {
+                        assert!(shutdown_blocked());
+                        bytes = Some(n);
+                    })
+                    .unwrap();
+                assert_eq!(bytes, Some(6));
+                assert!(!shutdown_blocked());
+                size = Some(
+                    requests
+                        .file_size(clients.client(0), id, &current, "note")
+                        .unwrap(),
+                );
+            });
+            Ok(size.unwrap())
+        })
+        .await
+        .unwrap();
+    admin.detach_root(id).await.unwrap();
+    assert!(
+        admin
+            .bind_root(id, std::fs::File::open(dir.join("shared")).unwrap())
+            .await
+            .is_err()
+    );
+    store
+        .call(move |mut requests| {
+            with_clients(|clients| {
+                assert!(
+                    requests
+                        .file_size(clients.client(0), id, &renewed, "note")
+                        .is_err()
+                );
+                assert!(
+                    pending
+                        .publish(&mut requests, clients.client(0), |_| panic!())
                         .is_err()
                 );
             });

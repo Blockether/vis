@@ -1,7 +1,7 @@
 //! Read metadata relative to a host-pinned project directory. No host paths in errors.
-use super::project_admin::{Action, Pin, Requests};
+use super::{Action, Pin, ProjectAdmin, Requests, StoreError, StoreResult};
 use crate::client_proof::{authority::Client, credentials::Approved, enrollment::Target};
-use std::{fs::File, io, os::unix::fs::MetadataExt};
+use std::{collections::hash_map::Entry, fs::File, os::unix::fs::MetadataExt};
 use vis_store::{Error, Result};
 
 #[derive(PartialEq)]
@@ -82,22 +82,64 @@ pub(crate) struct FileSize {
     target: Target,
     project: String,
     pin: Pin,
-    root: File,
     relative: String,
     // Keep the original inode alive until publication to prevent ID reuse.
     _file: File,
     observed: Snapshot,
 }
 
+impl ProjectAdmin {
+    /// Only the operator supplies a pre-approved directory handle, before any
+    /// grants. Never attach a different directory to existing rights.
+    pub(crate) async fn bind_root(&mut self, project: &str, directory: File) -> StoreResult<()> {
+        if !vis_codec::id::is_uuid(project)
+            || project.bytes().any(|b| b.is_ascii_uppercase())
+            || !directory.metadata().is_ok_and(|m| m.is_dir())
+        {
+            return Err(StoreError::Failed);
+        }
+        let project = project.to_owned();
+        self.store
+            .call(move |worker| {
+                let hosted = worker.hosted.as_mut().ok_or(Error::Closed)?;
+                let Entry::Vacant(slot) = hosted.roots.entry(project) else {
+                    return Err(Error::Closed);
+                };
+                slot.insert(Some(directory));
+                Ok(())
+            })
+            .await
+    }
+
+    /// Detach metadata access without changing independent session grants.
+    pub(crate) async fn detach_root(&mut self, project: &str) -> StoreResult<()> {
+        let project = project.to_ascii_lowercase();
+        self.store
+            .call(move |worker| {
+                let hosted = worker.hosted.as_mut().ok_or(Error::Closed)?;
+                *hosted.roots.get_mut(&project).ok_or(Error::Closed)? = None;
+                Ok(())
+            })
+            .await
+    }
+}
+
 impl Requests<'_> {
-    /// Resolve the host-owned root by project ID only, never by a request path.
+    fn root(&self, project: &str) -> Result<&File> {
+        self.0
+            .hosted
+            .as_ref()
+            .and_then(|host| host.roots.get(project))
+            .and_then(Option::as_ref)
+            .ok_or(Error::Closed)
+    }
+
     pub(crate) fn file_size(
         &mut self,
         client: Client<'_, impl Approved>,
         project: &str,
         pin: &Pin,
         relative: &str,
-        resolve: impl FnOnce(&str) -> io::Result<File>,
     ) -> Result<FileSize> {
         if relative.contains(['\\', ':', '\0'])
             || relative
@@ -109,13 +151,11 @@ impl Requests<'_> {
         let target = client.target;
         self.perform(&client, project, pin, Action::Read, || Ok(()))
             .map_err(|_| Error::Closed)?;
-        let root = resolve(project).map_err(|_| Error::Closed)?;
-        let (file, observed) = snapshot(&root, relative)?;
+        let (file, observed) = snapshot(self.root(project)?, relative)?;
         Ok(FileSize {
             target,
             project: project.to_owned(),
             pin: pin.clone(),
-            root,
             relative: relative.to_owned(),
             _file: file,
             observed,
@@ -137,7 +177,7 @@ impl FileSize {
         requests
             .perform(&client, &self.project, &self.pin, Action::Read, || Ok(()))
             .map_err(|_| Error::Closed)?;
-        if snapshot(&self.root, &self.relative)?.1 != self.observed {
+        if snapshot(requests.root(&self.project)?, &self.relative)?.1 != self.observed {
             return Err(Error::Closed);
         }
         requests
