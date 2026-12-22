@@ -156,8 +156,7 @@ describe('ImageViewer', () => {
     act(() => control('Pen colour').click());
     expect(document.querySelector('input[type="color"]')).toBeNull();
     expect(document.querySelector('[aria-label="Hex colour"]')).toHaveValue('#dc2626');
-    expect(document.querySelector('[aria-label="Image colours"] input[type="range"]')).toBeNull();
-    expect(document.querySelector('[aria-label="Colour spectrum"]')).toHaveClass('aspect-square');
+    expect(document.querySelector('[aria-label="Hue"]')).toBeVisible();
     const hex = () => document.querySelector<HTMLInputElement>('input[aria-label="Hex colour"]')!;
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(hex(), '#12ab34');
@@ -169,6 +168,24 @@ describe('ImageViewer', () => {
     act(() => control('Pen colour').click());
     act(() => control('Pen colour').click());
     expect(hex().value.toLowerCase()).toBe('#12ab34');
+  });
+
+  it('edits RGB and HSL channels without changing the colour on a format switch', () => {
+    act(() => control('Pen colour').click());
+    const field = (name: string) => document.querySelector<HTMLInputElement>(`input[aria-label="${name}"]`)!;
+    const enter = (name: string, value: string) => act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field(name), value);
+      field(name).dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    enter('Hex colour', '#ff0000');
+    act(() => control('RGB').click());
+    expect(field('Red')).toHaveValue('255');
+    enter('Green', '255');
+    act(() => control('HSL').click());
+    expect(field('Hue degrees')).toHaveValue('60');
+    enter('Hue degrees', '240');
+    act(() => control('HEX').click());
+    expect(field('Hex colour')).toHaveValue('#0000ff');
   });
 
   it('lets a fitted picture be cropped or cancelled without zooming', () => {
