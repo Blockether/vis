@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import * as artifacts from '../lib/artifact-share';
 import { afterEach, expect, it, vi } from 'vitest';
 import { PersonalAttachments, type PersonalAttachmentAccess } from './PersonalAttachments';
 
@@ -591,4 +592,70 @@ it('never offers unsafe paths and deduplicates authorized file names', () => {
   expect(buttons).toHaveLength(1);
   expect(buttons[0]).toHaveTextContent('Analytics / ok.txt');
   expect(host.preview).not.toHaveBeenCalled();
+});
+
+function pendingDownload() {
+  let resolve!: (blob: Blob) => void;
+  const download = vi.fn(() => new Promise<Blob>(done => { resolve = done; }));
+  const host = access();
+  const shared = { ...host.shared!, paths: ['report.txt', 'weekly/notes.txt'] };
+  const saveFile = vi.spyOn(artifacts, 'downloadArtifact').mockReturnValue('File downloaded.');
+  return { host: { ...host, shared, download }, saveFile, finish: () => resolve(new Blob(['data'])) };
+}
+
+afterEach(() => { vi.restoreAllMocks(); });
+
+it('only offers download with explicit access and saves one requested file using its basename', async () => {
+  const { host, saveFile, finish } = pendingDownload();
+  const page = render(<PersonalAttachments access={access()} />);
+  expect(screen.queryByRole('button', { name: /^Download / })).toBeNull();
+  page.rerender(<PersonalAttachments access={host} />);
+  expect(host.download).not.toHaveBeenCalled();
+  click('Download weekly/notes.txt');
+  expect(screen.getByRole('button', { name: 'Download report.txt' })).toBeDisabled();
+  click('Download weekly/notes.txt');
+  expect(host.download).toHaveBeenCalledExactlyOnceWith('shared', 'weekly/notes.txt', 'first-listing');
+  expect(host.preview).not.toHaveBeenCalled();
+  expect(saveFile).not.toHaveBeenCalled();
+  await act(async () => finish());
+  expect(saveFile).toHaveBeenCalledExactlyOnceWith(await host.download.mock.results[0].value, 'notes.txt');
+});
+
+it.each(['switch', 'logout'])('discards late downloaded bytes after %s', async operation => {
+  const { host, saveFile, finish } = pendingDownload();
+  const page = render(<PersonalAttachments access={host} />);
+  click('Download report.txt');
+  if (operation === 'logout') page.unmount();
+  else page.rerender(<PersonalAttachments access={access()} />);
+  await act(async () => finish());
+  expect(host.download).toHaveBeenCalledTimes(1);
+  expect(saveFile).not.toHaveBeenCalled();
+});
+
+it('clears names, preview and filter after denied download while retaining the private draft', async () => {
+  const { host, saveFile } = pendingDownload();
+  host.download.mockRejectedValueOnce(Object.assign(new Error('/private/path'), { status: 403 }));
+  render(<PersonalAttachments access={host} />);
+  createMarkdown();
+  fireEvent.change(editor(), { target: { value: 'local draft' } });
+  click('Analytics / report.txt');
+  await screen.findByRole('button', { name: 'Open result.txt' });
+  click('Download report.txt');
+  await screen.findByText('Shared project access lost');
+  expect(screen.queryByText(/Analytics|Alice|result.txt|private\/path/)).toBeNull();
+  expect(screen.queryByRole('textbox', { name: 'Filter shared files' })).toBeNull();
+  expect(screen.queryByRole('button', { name: /^Download / })).toBeNull();
+  expect(saveFile).not.toHaveBeenCalled();
+  click('Return to Personal');
+  expect(editor()).toHaveValue('local draft');
+});
+
+it('never downloads through an invalid listing selection', async () => {
+  const { host, saveFile } = pendingDownload();
+  host.shared.selection = '';
+  render(<PersonalAttachments access={host} />);
+  click('Download report.txt');
+  await screen.findByText('Project unavailable');
+  expect(host.download).not.toHaveBeenCalled();
+  expect(saveFile).not.toHaveBeenCalled();
 });

@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
+import { downloadArtifact } from '../lib/artifact-share';
 import type { PendingAttachment } from '../lib/attachments';
 import { sharedAttachment, type SharedAttachment } from '../lib/shared-attachment';
 import { ConversationAttachment } from './ChatContent';
+import { DownloadIcon } from './icons';
 import { Button } from './ui/button';
 import { Checkbox } from './ui/checkbox';
 import { Input } from './ui/input';
@@ -26,7 +28,12 @@ function listing(file: SharedFile | null | undefined, personal: string) {
   return { ...file, paths: [...new Set(file.paths.filter(safePath))] };
 }
 
-function SharedProject({ file, busy, open }: { file: SharedFile; busy: boolean; open: (path: string) => void }) {
+function SharedProject({ file, busy, open, canDownload }: {
+  file: SharedFile;
+  busy: boolean;
+  open: (path: string, action: 'preview' | 'download') => void;
+  canDownload: boolean;
+}) {
   const [filter, setFilter] = useState('');
   const query = filter.trim().toLowerCase();
   const matches = file.paths.filter(path => path.toLowerCase().includes(query));
@@ -37,7 +44,15 @@ function SharedProject({ file, busy, open }: { file: SharedFile; busy: boolean; 
         value={filter} onChange={event => setFilter(event.target.value)} />
     )}
     {matches.map(path => (
-      <Button key={path} disabled={busy} onClick={() => open(path)}>{file.name} / {path}</Button>
+      <div key={path} className="flex items-center gap-(--layout-gap)">
+        <Button className="min-w-0 flex-1" disabled={busy} onClick={() => open(path, 'preview')}>{file.name} / {path}</Button>
+        {canDownload && (
+          <Button nativeClick size="icon" variant="ghost" disabled={busy} aria-label={`Download ${path}`}
+            title={`Download ${path}`} onClick={() => open(path, 'download')}>
+            <DownloadIcon />
+          </Button>
+        )}
+      </div>
     ))}
     {!matches.length && <p>{query ? 'No matching files' : 'No shared files'}</p>}
   </div>;
@@ -76,13 +91,20 @@ export interface PersonalAttachmentAccess {
   save: (text: string, format: Draft['format']) => Promise<string>;
   shared?: SharedFile;
   discover?: () => Promise<SharedFile | null>;
+  download?: (project: string, path: string, selection: string) => Promise<Blob>;
   preview: (project: string, path: string, selection?: string) => Promise<SharedAttachment>;
 }
 
-function readAttachment(access: PersonalAttachmentAccess, file: { project: string; path: string; selection?: string }) {
+type Read = { project: string; path: string; selection?: string; action?: 'preview' | 'download' };
+
+function readAttachment(access: PersonalAttachmentAccess, file: Read) {
   if (file.project === access.personal && file.selection === undefined) return access.preview(file.project, file.path);
   if (file.project === access.personal || typeof file.selection !== 'string' || !file.selection.trim()) {
     throw new Error('Invalid project selection');
+  }
+  if (file.action === 'download') {
+    if (!access.download) throw new Error('Download unavailable');
+    return access.download(file.project, file.path, file.selection);
   }
   return access.preview(file.project, file.path, file.selection);
 }
@@ -318,7 +340,19 @@ function Editor({ access }: { access: PersonalAttachmentAccess }) {
     if (!file) display('No shared projects');
   }
 
-  async function run(read?: 'discover' | { project: string; path: string; selection?: string }) {
+  async function readFile(file: Read) {
+    const data = await readAttachment(access, file);
+    // Login changes remount Editor. Never save a previous account's response.
+    if (file.action === 'download') {
+      if (!(data instanceof Blob)) throw new Error('Invalid download');
+      if (personal.current?.isConnected) downloadArtifact(data, file.path.slice(file.path.lastIndexOf('/') + 1));
+    } else {
+      if (data instanceof Blob) throw new Error('Invalid preview');
+      present(validated(data));
+    }
+  }
+
+  async function run(read?: 'discover' | Read) {
     if (flight.current) return;
     if (read === 'discover' && !access.discover) return;
     if (!read && (!draft || !validText(draft.text))) return;
@@ -331,7 +365,7 @@ function Editor({ access }: { access: PersonalAttachmentAccess }) {
       if (read === 'discover') {
         await discover();
       } else if (read) {
-        present(validated(await readAttachment(access, read)));
+        await readFile(read);
       } else if (draft) {
         remember(await access.save(draft.text, draft.format));
         edit(undefined);
@@ -365,8 +399,8 @@ function Editor({ access }: { access: PersonalAttachmentAccess }) {
         </Button>
       )}
       {shared && (
-        <SharedProject file={shared} busy={busy || !!review} open={path =>
-          void run({ project: shared.project, path, selection: shared.selection })} />
+        <SharedProject file={shared} busy={busy || !!review} canDownload={!!access.download} open={(path, action) =>
+          void run({ project: shared.project, path, selection: shared.selection, action })} />
       )}
       {preview && <ConversationAttachment attachment={preview} />}
       {saved && council && !draft && (

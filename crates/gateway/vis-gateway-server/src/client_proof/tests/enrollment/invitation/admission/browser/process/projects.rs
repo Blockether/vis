@@ -58,6 +58,14 @@ enum Action {
         path: String,
         selection: Option<String>,
     },
+    Prepare {
+        path: String,
+        selection: String,
+    },
+    Redeem {
+        ticket: String,
+        selection: String,
+    },
     Review(String),
     Cancel(String),
     Send(Consent),
@@ -197,11 +205,15 @@ pub(super) fn exercise(
     let mut unselected: Option<String> = None;
     // Both initial previews use the selection from the same authorized listing.
     const BASELINE: usize = 12;
-    for (position, step) in [0, BASELINE, 1, 2, 3, 4, 5, 6, 7, 5, 6, 7, 10, 11, 8, 9]
-        .into_iter()
-        .enumerate()
+    const PREPARE: usize = 13;
+    const REDEEM: usize = 14;
+    for (position, step) in [
+        0, BASELINE, 1, PREPARE, REDEEM, 2, 3, 4, 5, 6, 7, 5, 6, 7, 10, 11, 8, 9,
+    ]
+    .into_iter()
+    .enumerate()
     {
-        let revoked = position == 8;
+        let revoked = position == 10;
         if step == 7 {
             let request = post.recv_timeout(WAIT).unwrap();
             let link = pair.joined_space().to_owned();
@@ -805,10 +817,13 @@ pub(super) fn exercise(
         let next = match step {
             0 => Some(tickets[1].clone()),
             BASELINE => Some(tickets[47].clone()),
-            1..=2 => Some(tickets[step + 5].clone()),
-            5 if position == 9 => Some(tickets[29].clone()),
+            1 => Some(tickets[48].clone()),
+            PREPARE => Some(tickets[49].clone()),
+            REDEEM => Some(tickets[6].clone()),
+            2 => Some(tickets[7].clone()),
+            5 if position == 11 => Some(tickets[29].clone()),
             3..=5 => Some(tickets[step + 17].clone()),
-            6 => Some(tickets[if position == 7 { 26 } else { 38 }].clone()),
+            6 => Some(tickets[if position == 9 { 26 } else { 38 }].clone()),
             7 => Some(tickets[39].clone()),
             10 => Some(tickets[42].clone()),
             11 => Some(tickets[43].clone()),
@@ -830,6 +845,12 @@ pub(super) fn exercise(
                     parties: &parties,
                 };
                 let project = input.project.as_str();
+                match step {
+                    PREPARE | 7 => assert!(matches!(&input.action, Action::Prepare { path, .. } if path == "report.txt")),
+                    REDEEM => assert!(matches!(&input.action, Action::Redeem { .. })),
+                    11 => assert!(matches!(&input.action, Action::Preview { .. })),
+                    _ => {}
+                }
                 let query = match &input.action {
                     Action::Review(path) => {
                         assert!(matches!(step, 3 | 5));
@@ -889,14 +910,18 @@ pub(super) fn exercise(
                     }
                     Action::Save { text, format } => Query::SaveAttachment(*format, text),
                     Action::Preview { path, .. } => Query::Preview(path),
+                    Action::Prepare { path, .. } => Query::Prepare(path),
+                    Action::Redeem { ticket, .. } => Query::Redeem(ticket),
                 };
                 let mut answer = Some(request.accepted);
                 let run = || {
-                    // A shared preview must use the exact grant that produced the listing.
+                    // Previews and downloads use the exact grant that produced the listing.
                     // Never refresh it implicitly when the same path is shared again.
                     let mut personal_picker = Picker::default();
                     let (picker, id) = match &input.action {
-                        Action::Preview { selection: Some(id), .. } if project == ANALYTICS => {
+                        Action::Preview { selection: Some(id), .. }
+                        | Action::Prepare { selection: id, .. }
+                        | Action::Redeem { selection: id, .. } if project == ANALYTICS => {
                             (&mut shared_picker, id.clone())
                         }
                         Action::Preview { selection: None, .. } | Action::Save { .. } if project == personal => {
@@ -922,6 +947,11 @@ pub(super) fn exercise(
                     picker.request(&mut requests, caller(), project, &id, query, |reply| {
                         let value = match reply {
                             Reply::Saved(name) => json!({"saved":name}),
+                            Reply::Ticket(ticket) => json!({"ticket":ticket}),
+                            Reply::Bytes(bytes) => {
+                                assert_eq!(bytes, b"42");
+                                json!({"base64":vis_codec::base64::base64_encode(&bytes)})
+                            }
                             Reply::Preview(text) => {
                                 let Action::Preview { path, .. } = &input.action else { unreachable!() };
                                 let Some(format) = TextFormat::from_path(path) else {
@@ -965,7 +995,7 @@ pub(super) fn exercise(
                         .send(serde_json::to_vec(&json!({"value":{"denied":true},"next":next})).unwrap())
                         .unwrap();
                 } else {
-                    assert_eq!(project, if matches!(step, BASELINE | 1 | 10) { ANALYTICS } else { &personal });
+                    assert_eq!(project, if matches!(step, BASELINE | 1 | PREPARE | REDEEM | 10) { ANALYTICS } else { &personal });
                     run()?;
                 }
                 Ok((browser, shared_picker, pair))

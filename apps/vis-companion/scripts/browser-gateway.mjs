@@ -20,6 +20,7 @@ const decoder = readFileSync(new URL('../node_modules/jsqr/dist/jsQR.js', import
 const privateLabel = 'local-only-machine-label';
 const entry = `
 import { createElement } from 'react';
+import { downloadSharedFile } from './src/lib/shared-download';
 import { PersonalAttachments } from './src/components/PersonalAttachments';
 import { createRoot } from 'react-dom/client';
 import { InvitePerson } from './src/components/InvitePerson';
@@ -172,6 +173,7 @@ window.login = async function({ id, epoch, doc, key, owner }) {
         },
       },
       save: async (text, format) => (await request(data.id, { save: { text, format } })).saved,
+      download: (project, path, selection) => downloadSharedFile(request, project, path, selection, lease.signal),
       preview: async (project, path, selection) => {
         const value = await request(project, { preview: { path, selection } });
         if (value.denied === true) throw Object.assign(new Error('Denied'), { status: 403 });
@@ -595,6 +597,12 @@ async function run(engine) {
               await press(report);
               await notes.getByText('Owner · Alice · Read only', { exact: true }).waitFor();
               await inspect('report.txt', '42');
+              const download = notes.getByRole('button', { name: 'Download report.txt', exact: true });
+              const downloads = [];
+              page.on('download', item => downloads.push(item));
+              const [item] = await Promise.all([page.waitForEvent('download'), press(download)]);
+              assert.equal(item.suggestedFilename(), 'report.txt');
+              assert.equal(readFileSync(await item.path(), 'utf8'), '42');
               await save('Account activations: 42 (35 + 7)');
               const council = alice.getByRole('region', { name: 'Council' });
               const openAttachment = council.getByRole('button', { name: 'Open shared attachment' });
@@ -716,8 +724,9 @@ async function run(engine) {
               await sharing.getByText('Stopped sharing with Bob', { exact: true }).waitFor();
               await manage('Share read-only with Bob');
               await sharing.getByText('Shared read-only with Bob', { exact: true }).waitFor();
-              await press(report);
+              await press(download);
               await notes.getByText('Shared project access lost', { exact: true }).waitFor();
+              assert.equal(await download.count(), 0);
               assert.equal(await notes.getByText(/Analytics|baseline.txt|report.txt|Owner · Alice/).count(), 0);
               await press(notes.getByRole('button', { name: 'Return to Personal' }));
               assert.equal(await report.count(), 0);
@@ -746,6 +755,7 @@ async function run(engine) {
               await alice.getByText('Private project created', { exact: true }).waitFor();
               await alice.getByText('Monthly analysis', { exact: true }).waitFor();
               assert.equal(await page.getByText('Monthly analysis').count(), 0);
+              assert.equal(downloads.length, 1);
               assert.notEqual(personal, ownerProject);
               assert.equal(await council.getByText('Account activations: 42 (35 + 7)', { exact: true }).count(), 0);
               assert.equal(await alice.getByText(/Still private|Private draft|baseline.txt|report.txt/).count(), 0);
@@ -761,7 +771,7 @@ async function run(engine) {
         await loginOwner();
         assert.ok(!new Set(ownerSession).has(session));
         assert.equal(ownerCalls, 36);
-        assert.equal(calls, 34);
+        assert.equal(calls, 36);
       }
       await checkSaved();
       assert.equal(unexpected, false);
