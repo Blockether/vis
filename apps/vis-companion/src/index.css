@@ -394,6 +394,10 @@
   container: live-view / inline-size;
 }
 
+:is(p, [aria-label="Table"]) + .markdown-heading {
+  margin-top: var(--layout-md);
+}
+
 .markdown-heading:has(+ .markdown-heading) {
   margin-bottom: 0;
 }
