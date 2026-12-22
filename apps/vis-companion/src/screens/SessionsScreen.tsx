@@ -581,15 +581,6 @@ function ProjectsList({ view }: { view: SessionsView }) {
           context={rowContext}
           creation={projectCreation}
           projectActions={projectActions}
-          note={(machine) =>
-            ({
-              reading: 'Reading sessions...',
-              // A machine this run could not reach has nothing to report about
-              // projects; its tile carries the reason and the retry.
-              down: 'This machine is not answering.',
-              settled: 'No projects on this machine yet.',
-            })[machineRead(machine)]
-          }
         />
       )}
     </div>
@@ -615,9 +606,7 @@ function MachineBar({ view }: { view: SessionsView }) {
           const name = machineLabel(machine.conn);
           // Before the hiding threshold, a failed machine remains available for retry.
           // A successful response restores a hidden machine to its saved position.
-          const read = machineRead(machine);
-          const isDown = read === 'down';
-          const isChecking = read === 'reading';
+          const isDown = machineRead(machine) === 'down';
           const retry = isDown ? retries.get(key) : undefined;
           return (
             <MachineTab
@@ -626,28 +615,10 @@ function MachineBar({ view }: { view: SessionsView }) {
               unread={tally?.unread ?? 0}
               lastActivityAt={machineLastActivity(machine)}
               isDown={isDown}
-              // WHILE CONNECTING, SAY SO — in the tile, where a finger is. The pending
-              // state used to live in `title=` alone, an attribute that does not exist on
-              // touch, so a phone showed a bare machine name for as long as the read took.
-              note={
-                retry === 'busy'
-                  ? 'Reconnecting…'
-                  : retry === 'failed'
-                    ? 'Unable to connect'
-                    : isChecking
-                      ? 'Connecting…'
-                      : null
-              }
-              // Only the FAILURE is error ink: connecting is not a failure.
+              note={retry === 'busy' ? 'Reconnecting…' : retry === 'failed' ? 'Unable to connect' : null}
               isNoteError={retry === 'failed'}
               label={isDown ? `Reconnect to ${name}` : undefined}
-              title={
-                isDown
-                  ? `${name} is not answering — ${machine.error}`
-                  : isChecking
-                    ? `Checking ${name}…`
-                    : undefined
-              }
+              title={isDown ? `${name} is not answering — ${machine.error}` : undefined}
               onClick={() => (isDown ? void retryMachine(machine.conn) : selectScope(key))}
             >
               {name}
@@ -711,7 +682,7 @@ function ProjectFolder({ view }: { view: SessionsView }) {
 export function SessionsScreen(props: Props) {
   const view = useSessionsView(props);
   const { onDiscardShare, share = null } = view.props;
-  const { fleetState, createError, setCreateError } = view.fleet;
+  const { createError, setCreateError } = view.fleet;
   const failedMachine = createError?.missingRoot
     ? view.fleet.machines.find((machine) => machineKey(machine.conn) === createError.key)
     : undefined;
@@ -808,17 +779,8 @@ export function SessionsScreen(props: Props) {
 
         <ProjectsList view={view} />
 
-        {/* Only the WAIT is left here. The fraction moved into the filter band, which
-            is where the filtering happens — printing "708 of 970" in a footer while
-            the control that produced it said nothing was the same fact in the wrong
-            place, and the third copy of it on the screen. */}
         {!newSessionAtTop && newSessionRow && (
           <div className="shrink-0 border-t border-edge-strong">{newSessionRow}</div>
-        )}
-        {fleetState === 'reading' && (
-          <footer className="hidden items-center justify-end border-t border-edge-strong bg-panel-2 px-(--layout-gutter) py-(--layout-sm) face-app type-navigation-caption text-dialog-hint sm:flex sm:bg-page">
-            <span>Reading sessions...</span>
-          </footer>
         )}
       </div>
       <MachineBar view={view} />
@@ -843,15 +805,12 @@ function MachineSections({
   context,
   creation,
   projectActions,
-  note,
 }: {
   sections: MachineSection[];
   context: SessionRowsContext;
   creation: ProjectCreation;
   /** A project's own verbs: rename, change folder, delete. */
   projectActions?: ProjectActions;
-  /** What a machine with no project to show says instead. */
-  note: (machine: FleetMachine) => string;
 }) {
   // One machine holds the project selection at a time; its roots follow the list order.
   const [picks, setPicks] = useState<{ machine: string; roots: string[] } | null>(null);
@@ -875,9 +834,12 @@ function MachineSections({
       ];
     }),
   );
+  const visibleSections = sections.filter(
+    ({ machine, groups }) => groups.length > 0 || machineRead(machine) !== 'reading',
+  );
   return (
     <div>
-      {sections.map(({ machine, groups, reading }, sectionIndex) => {
+      {visibleSections.map(({ machine, groups, reading }, sectionIndex) => {
         const key = machineKey(machine.conn);
         return (
           <section key={key} aria-label={`${machineLabel(machine.conn)} projects`}>
@@ -895,7 +857,9 @@ function MachineSections({
             {/* The active tab directly above the card already names this machine, so
               the list has no second selected/unselected presentation to maintain. */}
             {groups.length === 0 ? (
-              <Text as="p" variant="description" className="px-(--layout-gutter) py-(--layout-lg) text-center">{note(machine)}</Text>
+              <Text as="p" variant="description" className="px-(--layout-gutter) py-(--layout-lg) text-center">
+                {machineRead(machine) === 'down' ? 'This machine is not answering.' : 'No projects on this machine yet.'}
+              </Text>
             ) : (
               groups.map((group, groupIndex) => (
                 // Nothing separates two projects: the band that opens the next

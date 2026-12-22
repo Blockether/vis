@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, screen, within } from '@testing-library/react';
 import { afterEach, expect, describe, it, vi } from 'vitest';
 
 import { GatewayClient } from '../lib/gateway';
@@ -42,8 +42,8 @@ const row = (id: string, title: string) =>
 // Regression, user report (paraphrased: the phone shows a machine as broken the moment the
 // app opens, then shows a finished-looking list of old rows, and keeps refreshing). Three
 // separate claims the screen made before the gateway had said anything in this run.
-describe('a machine that has not spoken yet says so', () => {
-  it('reads a remembered outage as connecting, not as a failure', async () => {
+describe('session list during the first read', () => {
+  it('keeps the machine visible without a connection message during a retry', async () => {
     const conns = [{ url: 'http://connecting-tower.example.com', token: 't', label: 'tower' }];
     // What the run before this one wrote down; it is kept for up to thirty days.
     rememberMachineOutage(conns[0].url, 'Failed to fetch');
@@ -54,10 +54,12 @@ describe('a machine that has not spoken yet says so', () => {
     });
     restore = view.restore;
 
+    expect(strip().getByText('tower')).toBeVisible();
+    expect(strip().queryByText('Connecting…')).toBeNull();
     expect(strip().queryByRole('button', { name: /^Reconnect to tower/ })).toBeNull();
   });
 
-  it('does not let a cached list read as settled before the machine answers', async () => {
+  it('shows cached rows without a loading footer until the machine answers', async () => {
     const beta = { label: 'beta', sessions: [row('b1', 'Second')] };
     const first = renderSessionsScreen({ machines: [beta] });
     restore = first.restore;
@@ -67,7 +69,7 @@ describe('a machine that has not spoken yet says so', () => {
     // The relaunch: the saved window is seeded in the first frame, and this gateway is
     // slow to speak.
     const again = renderSessionsScreen({
-      machines: [{ ...beta, holdsList: true }],
+      machines: [{ ...beta, sessions: [row('b1', 'Updated')], holdsList: true }],
       at: first.conns,
     });
     restore = () => {
@@ -77,18 +79,14 @@ describe('a machine that has not spoken yet says so', () => {
     // The saved rows still paint in this very frame, which is why they are saved.
     expect(new GatewayClient(first.conns[0]).cachedSessions()).toHaveLength(1);
     expect(screen.getByText('Second')).toBeVisible();
-    expect(screen.getByText('Reading sessions...')).toBeVisible();
+    expect(screen.queryByText('Reading sessions...')).toBeNull();
+    expect(strip().queryByText('Connecting…')).toBeNull();
 
     again.releasePages();
-    // The gateway speaks: the same rows, now confirmed, and nothing claiming a wait.
-    await waitFor(() => expect(screen.queryByText('Reading sessions...')).toBeNull());
-    expect(screen.getByText('Second')).toBeVisible();
+    expect(await screen.findByText('Updated')).toBeVisible();
   });
 
-  // Same report, the case the tile and the footer used to disagree about: a saved outage
-  // puts `error` on the machine before this run has read it, and the footer read that as
-  // an answer while the tile beside it said `Connecting…` over the same saved rows.
-  it('says it is still reading while a remembered outage is being retried', async () => {
+  it('keeps cached rows visible during a remembered outage', async () => {
     const beta = { label: 'beta', sessions: [row('b1', 'Second')] };
     const first = renderSessionsScreen({ machines: [beta] });
     restore = first.restore;
@@ -98,7 +96,7 @@ describe('a machine that has not spoken yet says so', () => {
     rememberMachineOutage(first.conns[0].url, 'Failed to fetch');
 
     const again = renderSessionsScreen({
-      machines: [{ ...beta, holdsList: true }],
+      machines: [{ ...beta, sessions: [row('b1', 'Updated')], holdsList: true }],
       at: first.conns,
     });
     restore = () => {
@@ -106,17 +104,13 @@ describe('a machine that has not spoken yet says so', () => {
       first.restore();
     };
     expect(screen.getByText('Second')).toBeVisible();
-    expect(screen.getByText('Reading sessions...')).toBeVisible();
+    expect(screen.queryByText('Reading sessions...')).toBeNull();
+    expect(strip().queryByText('Connecting…')).toBeNull();
 
     again.releasePages();
-    await waitFor(() => expect(screen.queryByText('Reading sessions...')).toBeNull());
-    expect(screen.getByText('Second')).toBeVisible();
+    expect(await screen.findByText('Updated')).toBeVisible();
   });
 
-  // The same rule where this device saved no rows to paint. The list had nothing to put
-  // on the glass, so it printed its empty verdict over a machine whose reconnect read was
-  // still in flight — while the footer under it, and the tile over it, both said the
-  // machine had not spoken yet. An empty list is an answer, and nobody had one.
   it('does not declare a machine empty while its reconnect read is in flight', async () => {
     const conns = [{ url: 'http://empty-tower.example.com', token: 't', label: 'tower' }];
     rememberMachineOutage(conns[0].url, 'Failed to fetch');
@@ -129,8 +123,8 @@ describe('a machine that has not spoken yet says so', () => {
 
     expect(screen.getByRole('status', { name: 'Loading sessions' })).toBeVisible();
     expect(screen.queryByText('No projects yet')).toBeNull();
-    // All three places a reader looks agree, because they read one value.
-    expect(screen.getByText('Reading sessions...')).toBeVisible();
+    expect(screen.queryByText('Reading sessions...')).toBeNull();
+    expect(strip().queryByText('Connecting…')).toBeNull();
   });
 
   // The other half of it: an empty answer is still an answer, so nothing may claim a wait
