@@ -2,13 +2,13 @@
 
 import json
 import os
-from pathlib import Path
 import runpy
 import subprocess as sp
 import sys
 import tarfile
 import tempfile
 import zipfile
+from pathlib import Path
 
 
 def install_interpreter(work, artifact):
@@ -51,22 +51,22 @@ def check(work):
             continue
         binary_dir = work / "bin" / pin["id"]
         tests = package / "vis-tests.json"
-        if tests.exists():
-            spec = json.loads(tests.read_bytes())
-            if "archives" in spec:
-                binary_dir.mkdir(parents=True)
-                install_interpreter(binary_dir, spec["archives"][tag])
-            probe = spec["home"]
-        elif descriptor.get("language") == "python":
-            probe = 'from pathlib import Path\nprint(Path("~/probe.txt").expanduser().read_text())'
-        else:
+        if not tests.is_file():
             raise ValueError(f"Missing home probe for {pin['id']}")
+        spec = json.loads(tests.read_bytes())
+        if "archives" in spec:
+            binary_dir.mkdir(parents=True)
+            install_interpreter(binary_dir, spec["archives"][tag])
+        probe = spec["home"]
         print(f"Testing {pin['id']} on {tag}", flush=True)
         home = work / "homes" / pin["id"]
         home.mkdir(parents=True)
         env = dict(os.environ, VIS_HOME=str(home), VIS_GATEWAY_RESOURCES=str(work),
                    VIS_TEST_SESSION_PACKAGE=str(package), VIS_TEST_HOME_PROBE=probe)
         env["PATH"] = os.pathsep.join([str(binary_dir), str(Path(sys.executable).parent), env["PATH"]])
+        suite = [sys.executable, "tools/runtime-conformance.py", str(package)]
+        if sp.run(suite, env=env).returncode:
+            failed.append(pin["id"] + " (conformance)")
         command = (
             "cargo test --locked -j2 -p vis-gateway-server --lib "
             "session_home_matches_native_expansion -- --ignored --nocapture"

@@ -6,6 +6,11 @@ on:
     paths:
       - .github/workflows/session-home.yml
       - tools/session-home.py
+      - tools/release/release
+      - tools/check-bundled-session.py
+      - contract/engine/resources/vis-jail/release.json
+      - tools/runtime-conformance.py
+      - contract/schema/runtime-*.json
       - contract/engine/runtimes.lock
       - crates/gateway/vis-python-runtime/**
       - crates/gateway/vis-guest/src/native/package.rs
@@ -37,6 +42,6 @@ jobs:
         run: |
           export PATH="/usr/bin:$PATH"
           pacman -Sy --needed --noconfirm make ${{ runner.arch == 'ARM64' && 'mingw-w64-clang-aarch64-clang' || 'mingw-w64-x86_64-gcc' }}
-      - name: Read a file through the session interpreter
+      - name: Check session conformance and home expansion
         shell: bash
         run: uv run --no-project -p 3.12 tools/session-home.py
