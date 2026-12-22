@@ -690,6 +690,14 @@ function ImageViewport({
   );
 }
 
+function ViewerFloat({ children }: { children: ReactNode }) {
+  return (
+    <div data-slot="viewer-float" className="flex h-9 items-center bg-panel px-3 text-white last:ml-auto">
+      {children}
+    </div>
+  );
+}
+
 function ImageActions({
   children, widthSlider,
   editor, shown, onClose, editable, gallery, stepTo, step, hasEdits, applyName, applyEdit, busy, run,
@@ -739,57 +747,61 @@ function ImageActions({
         </Button>
       </div>
       <div data-slot="viewer-footer" inert={cropping}
-        className="pointer-events-none absolute inset-x-4 bottom-[calc(env(safe-area-inset-bottom)+0.75rem)] flex h-(--layout-header) items-center inert:invisible [&>*]:pointer-events-auto">
+        className="pointer-events-none absolute inset-x-2 bottom-[calc(env(safe-area-inset-bottom)+0.75rem)] flex h-(--layout-header) items-center inert:invisible [&>*]:pointer-events-auto">
         {editable && (
-          <HistoryButtons
-            canUndo={canUndo}
-            canRedo={canRedo}
-            onUndo={() => annotationRef.current?.undo()}
-            onRedo={() => annotationRef.current?.redo()}
-          />
+          <ViewerFloat>
+            <HistoryButtons
+              canUndo={canUndo}
+              canRedo={canRedo}
+              onUndo={() => annotationRef.current?.undo()}
+              onRedo={() => annotationRef.current?.redo()}
+            />
+          </ViewerFloat>
         )}
         {widthSlider && (
-          <div className="absolute inset-x-20 flex items-center justify-center @max-sm:inset-x-0 @max-sm:bottom-full">
+          <div className="absolute inset-x-24 flex items-center justify-center @max-sm:inset-x-0 @max-sm:bottom-full">
             {widthSlider}
           </div>
         )}
-        <div data-slot="viewer-file-actions" className="relative ml-auto flex shrink-0 items-center gap-4">
-          <Button size="icon" variant="outline" aria-label="Share" title="Share" aria-haspopup="menu"
-            className="aria-expanded:text-accent-ink" aria-expanded={editor.panel === 'share'}
-            onClick={() => editor.togglePanel('share')}>
-            <ShareIcon className="size-3.5" />
-          </Button>
-          {editor.panel === 'share' && (
-            <DropdownMenuContent size="sm" label="Share image" style={{ width: COMPACT_MENU.width }}
-              className="absolute right-0 bottom-full z-30 mb-(--layout-md) max-w-[80cqw]"
-              onKeyDown={event => {
-                if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
-                event.preventDefault();
-                const rows = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled')];
-                const index = rows.indexOf(document.activeElement as HTMLButtonElement);
-                rows[(index + (event.key === 'ArrowUp' ? -1 : 1) + rows.length) % rows.length]?.focus();
-              }}>
-              <DropdownMenuItem size="sm" role="menuitem" autoFocus aria-label="Copy image" className={COMPACT_MENU.item}
-                disabled={busy !== null} onSelect={() => {
-                  setPanel(null);
-                  void run('copy', 'Could not copy image', (blob) => copyImage(blob, shown.name));
+        <ViewerFloat>
+          <div data-slot="viewer-file-actions" className="relative flex shrink-0 items-center gap-4">
+            <Button size="icon" variant="outline" aria-label="Share" title="Share" aria-haspopup="menu"
+              className="aria-expanded:text-accent-ink" aria-expanded={editor.panel === 'share'}
+              onClick={() => editor.togglePanel('share')}>
+              <ShareIcon className="size-3.5" />
+            </Button>
+            {editor.panel === 'share' && (
+              <DropdownMenuContent size="sm" label="Share image" style={{ width: COMPACT_MENU.width }}
+                className="absolute right-0 bottom-full z-30 mb-(--layout-md) max-w-[80cqw]"
+                onKeyDown={event => {
+                  if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+                  event.preventDefault();
+                  const rows = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled')];
+                  const index = rows.indexOf(document.activeElement as HTMLButtonElement);
+                  rows[(index + (event.key === 'ArrowUp' ? -1 : 1) + rows.length) % rows.length]?.focus();
                 }}>
-                <CopyIcon />
-                Copy image
-              </DropdownMenuItem>
-              {file.cells}
-            </DropdownMenuContent>
-          )}
-          {editable && (
-            <>
-              <span role="separator" aria-orientation="vertical" className="pointer-events-none h-5 w-px bg-current opacity-30" />
-              <Button size="icon" nativeClick aria-label={applyName} title={applyName}
-                onClick={() => void applyEdit()} disabled={cropping || busy !== null}>
-                {busy === 'apply' ? <Spinner /> : <SaveIcon className="size-4" />}
-              </Button>
-            </>
-          )}
-        </div>
+                <DropdownMenuItem size="sm" role="menuitem" autoFocus aria-label="Copy image" className={COMPACT_MENU.item}
+                  disabled={busy !== null} onSelect={() => {
+                    setPanel(null);
+                    void run('copy', 'Could not copy image', (blob) => copyImage(blob, shown.name));
+                  }}>
+                  <CopyIcon />
+                  Copy image
+                </DropdownMenuItem>
+                {file.cells}
+              </DropdownMenuContent>
+            )}
+            {editable && (
+              <>
+                <span role="separator" aria-orientation="vertical" className="pointer-events-none h-5 w-px bg-current opacity-30" />
+                <Button size="icon" nativeClick aria-label={applyName} title={applyName}
+                  onClick={() => void applyEdit()} disabled={cropping || busy !== null}>
+                  {busy === 'apply' ? <Spinner /> : <SaveIcon className="size-4" />}
+                </Button>
+              </>
+            )}
+          </div>
+        </ViewerFloat>
       </div>
     </>
   );

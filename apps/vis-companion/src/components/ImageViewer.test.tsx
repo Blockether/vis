@@ -137,6 +137,9 @@ describe('ImageViewer', () => {
     expect(footer.firstElementChild).toContainElement(control('Redo'));
     const share = control('Share');
     expect(footer.lastElementChild).toContainElement(share);
+    for (const action of [control('Undo'), share]) {
+      expect(action.closest('[data-slot="viewer-float"]')).toHaveClass('bg-panel', 'text-white');
+    }
     expect(document.querySelector('[aria-label="Copy image"]')).toBeNull();
     act(() => share.click());
     expect(share).toHaveAttribute('aria-expanded', 'true');
