@@ -455,6 +455,10 @@ ol.markdown-list > li::before {
   padding-left: 0;
 }
 
+[data-mermaid-block] + p > em:only-child {
+  font-size: 80%;
+}
+
 /* A figure following a list shares the text column with the last item.
    A diagram inside an item already inherits that item's indentation. */
 .markdown-list + :is([aria-label="Table"], [data-mermaid-block]),
