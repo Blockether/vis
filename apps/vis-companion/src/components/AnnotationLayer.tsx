@@ -917,7 +917,9 @@ export function EditorSlider({
   const dragging = useRef<'start' | 'moving' | null>(null);
   const end = () => { dragging.current = null; };
   return (
-    <div title={label} className="flex min-w-0 max-w-[12rem] flex-1 items-center gap-1 face-app type-media-detail">
+    <div title={label} className={label === 'Zoom'
+      ? 'flex h-full max-h-52 flex-col items-center justify-center gap-1 face-app type-media-detail'
+      : 'flex min-w-0 max-w-[12rem] flex-1 items-center gap-1 face-app type-media-detail'}>
       {label === 'Zoom' ? <SearchIcon className="size-4 shrink-0" /> : label === 'Font size' ? (
         <TextToolIcon className="size-4 shrink-0" />
       ) : (
@@ -928,9 +930,9 @@ export function EditorSlider({
         </svg>
       )}
       <RangeSlider
-        className="h-(--layout-header) min-h-0 flex-1 mouse:min-h-0 @max-lg:h-(--layout-button)"
+        className={label === 'Zoom' ? 'w-11 min-h-0 flex-1 mouse:min-h-0' : 'h-(--layout-header) min-h-0 flex-1 mouse:min-h-0'}
         aria-label={label}
-        aria-orientation="horizontal"
+        aria-orientation={label === 'Zoom' ? 'vertical' : 'horizontal'}
         aria-valuetext={valueText}
         min={min}
         max={max}
@@ -947,7 +949,7 @@ export function EditorSlider({
           if (dragging.current) dragging.current = 'moving';
         }}
       />
-      <span className="w-9 shrink-0 text-left face-app type-media-detail figures-table">{children ?? valueText}</span>
+      <span className={label === 'Zoom' ? 'text-center figures-table' : 'w-9 shrink-0 text-left figures-table'}>{children ?? valueText}</span>
     </div>
   );
 }

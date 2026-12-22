@@ -134,7 +134,7 @@ describe('ImageViewer', () => {
     expect(control('Reset zoom').textContent).toBe('100%');
   });
 
-  it('keeps history, sliders and file actions in the footer and close last in the header', () => {
+  it('keeps zoom on the left, history and file actions in the footer and close last in the header', () => {
     const footer = document.querySelector('[data-slot="viewer-footer"]')!;
     const bar = document.querySelector('[data-slot="viewer-bar"]')!;
     expect(bar.lastElementChild).toBe(control('Close chart.png'));
@@ -151,14 +151,13 @@ describe('ImageViewer', () => {
     act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
     expect(share).toHaveAttribute('aria-expanded', 'false');
     expect(menu).not.toBeInTheDocument();
-    const sliders = footer.querySelectorAll('input[type="range"]');
-    expect(sliders).toHaveLength(1);
-    expect(control('Reset zoom').parentElement).toHaveClass('w-9', 'text-left');
-    expect(sliders[0]).toHaveAttribute('aria-label', 'Zoom');
-    for (const slider of sliders) {
-      expect(slider).toBeVisible();
-      expect(slider).toHaveClass('[&::-webkit-slider-thumb]:size-3', '[&::-moz-range-thumb]:size-3');
-    }
+    const rail = document.querySelector<HTMLElement>('[data-slot="viewer-zoom"]')!;
+    expect(footer).not.toContainElement(rail);
+    expect(rail).toHaveClass('left-0');
+    expect(rail).toContainElement(control('Reset zoom'));
+    const slider = rail.querySelector('input[aria-label="Zoom"]');
+    expect(slider).toBeVisible();
+    expect(slider).toHaveClass('[&::-webkit-slider-thumb]:size-3', '[&::-moz-range-thumb]:size-3');
   });
 
   it('edits a custom pen colour inline and remembers it after reopening', () => {
@@ -228,6 +227,7 @@ describe('ImageViewer', () => {
     expect(close).toBeDisabled();
     expect(save).toBeDisabled();
     expect(stage.className).toBe(layout);
+    expect(document.querySelector('[data-slot="viewer-zoom"]')).toBeNull();
     expect(footer).toHaveAttribute('inert');
     expect(tools).toHaveAttribute('aria-pressed', 'true');
     act(() => control('Cancel crop').click());
@@ -374,7 +374,7 @@ describe('ImageViewer', () => {
     act(() => control('Pen colour').click());
     expect(document.querySelector('[aria-label="Colour spectrum"]')).toBeNull();
     expect(document.querySelector('input[aria-label="Stroke width"]')).toBeNull();
-    expect(document.querySelector('input[aria-label="Zoom"]')).toHaveAttribute('aria-orientation', 'horizontal');
+    expect(document.querySelector('input[aria-label="Zoom"]')).toHaveAttribute('aria-orientation', 'vertical');
     expect(control('Undo')).toBeVisible();
   });
 

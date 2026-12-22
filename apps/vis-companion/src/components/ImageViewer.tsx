@@ -382,7 +382,8 @@ export function ImageViewer({
       aria-modal="true"
       aria-label={`${shown.name} image viewer`}
     >
-      <div className="absolute inset-0 overflow-hidden bg-panel">
+      <div className="absolute inset-0 overflow-hidden bg-panel"
+        style={{ '--zoom-width': crop ? '0px' : '2.75rem' } as React.CSSProperties}>
         <ImageFeedback {...{ status, gallery, step, error }} />
 
         {/* Keep the image below the header in both modes. */}
@@ -397,19 +398,21 @@ export function ImageViewer({
 
         <SelectionOverlay {...{ editor, colours }} />
 
-        <ImageActions {...{
-          editor, shown, onClose, editable, gallery, stepTo, step, hasEdits, applyName, applyEdit, busy, run,
-          file,
-        }} sliders={(
-          <>
-            {widthSlider}
+        {!crop && (
+          <div data-slot="viewer-zoom"
+            className="absolute left-0 top-[calc(var(--layout-header)+env(safe-area-inset-top))] bottom-[calc(var(--layout-header)+env(safe-area-inset-bottom))] flex w-(--zoom-width) items-center justify-center">
             <EditorSlider label="Zoom" amount={zoomShare} onChange={zoomTo} valueText={`${Math.round(scale * 100)}%`}>
               <Button variant="plain" nativeClick onClick={reset} aria-label="Reset zoom" title="Fit">
                 <span ref={labelRef}>{Math.round(scale * 100)}%</span>
               </Button>
             </EditorSlider>
-          </>
-        )}>
+          </div>
+        )}
+
+        <ImageActions {...{
+          editor, shown, onClose, editable, gallery, stepTo, step, hasEdits, applyName, applyEdit, busy, run,
+          file,
+        }} widthSlider={widthSlider}>
           <ImageTools {...{
             editor, beginCrop, editable, colours, busy,
           }} />
@@ -614,7 +617,7 @@ function ImageViewport({
     setSelection, selectionOpen, setStrokeCount, setCanUndo, setCanRedo, setCrop,
   } = editor;
   const { turns, flipped } = cropTransform(editor.options);
-  const cropHeight = 'calc(100cqh - var(--layout-header) - var(--tools-height) - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 48px)';
+  const cropHeight = 'calc(100cqh - var(--layout-header) - var(--layout-header) - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 48px)';
   return (
     <div
       data-slot="viewer-stage"
@@ -622,8 +625,8 @@ function ImageViewport({
         'absolute inset-0 grid grid-cols-1 grid-rows-1 cursor-grab place-items-center active:cursor-grabbing',
         editable && 'bg-edge-strong/80',
         (panel === 'sample' || redrawing) && 'cursor-crosshair [&_*]:cursor-crosshair',
-        '[--tools-height:var(--layout-header)] @max-lg:[--tools-height:calc(var(--layout-header)+var(--layout-button))]',
-        'top-[calc(var(--layout-header)+env(safe-area-inset-top))] bottom-[calc(var(--tools-height)+env(safe-area-inset-bottom))]',
+        'left-(--zoom-width)',
+        'top-[calc(var(--layout-header)+env(safe-area-inset-top))] bottom-[calc(var(--layout-header)+env(safe-area-inset-bottom))]',
         ZOOM_FRAME_CLASS,
       )}
       {...(crop || panel === 'sample' ? {} : handlers)}
@@ -667,7 +670,7 @@ function ImageViewport({
             maxWidth: turns % 2 ? cropHeight : '100cqw',
             maxHeight: turns % 2 ? '100cqw' : cropHeight,
           } : undefined}
-          className="block max-h-[calc(100cqh-var(--layout-header)-var(--tools-height)-env(safe-area-inset-top)-env(safe-area-inset-bottom))] max-w-[100cqw] select-none object-contain"
+          className="block max-h-[calc(100cqh-var(--layout-header)-var(--layout-header)-env(safe-area-inset-top)-env(safe-area-inset-bottom))] max-w-[calc(100cqw-var(--zoom-width))] select-none object-contain"
         />
         {editable ? (
           <AnnotationLayer
@@ -707,13 +710,13 @@ function ImageViewport({
 }
 
 function ImageActions({
-  children, sliders,
+  children, widthSlider,
   editor, shown, onClose, editable, gallery, stepTo, step, hasEdits, applyName, applyEdit, busy, run,
   file,
 }: {
   editor: ReturnType<typeof useImageEditor>;
   children: ReactNode;
-  sliders: ReactNode;
+  widthSlider: ReactNode;
   shown: { src: string; name: string; };
   onClose: () => void;
   editable: boolean;
@@ -772,9 +775,11 @@ function ImageActions({
             onRedo={() => annotationRef.current?.redo()}
           />
         )}
-        <div className="absolute inset-x-24 mx-auto flex max-w-[25rem] items-center justify-center gap-(--layout-xxl) @max-lg:inset-x-0 @max-lg:bottom-full @max-lg:h-(--layout-button) @max-lg:gap-(--layout-lg)">
-          {sliders}
-        </div>
+        {widthSlider && (
+          <div className="absolute inset-x-16 flex items-center justify-center">
+            {widthSlider}
+          </div>
+        )}
         <div data-slot="viewer-file-actions" className="relative ml-auto flex shrink-0 items-center">
           <Button size="icon" variant="outline" aria-label="Share" title="Share" aria-haspopup="menu"
             className="aria-expanded:text-accent-ink" aria-expanded={editor.panel === 'share'}
@@ -783,7 +788,7 @@ function ImageActions({
           </Button>
           {editor.panel === 'share' && (
             <DropdownMenuContent size="sm" label="Share image" style={{ width: COMPACT_MENU.width }}
-              className="absolute right-0 bottom-full z-30 mb-(--layout-md) max-w-[80cqw] @max-lg:mb-[calc(var(--layout-button)+var(--layout-md))]"
+              className="absolute right-0 bottom-full z-30 mb-(--layout-md) max-w-[80cqw]"
               onKeyDown={event => {
                 if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
                 event.preventDefault();
