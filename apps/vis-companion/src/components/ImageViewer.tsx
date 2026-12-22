@@ -33,8 +33,7 @@ import {
   CopyIcon,
   ShareIcon,
   SaveIcon,
-  TextToolIcon,
-  PenToolIcon,
+  EditMarkIcon,
   TrashIcon,
   TrimIcon,
 } from './icons';
@@ -441,7 +440,6 @@ function SelectionTools({ isText, onEdit, onDelete }: {
   onDelete: () => void;
 }) {
   const editLabel = isText ? 'Edit text' : 'Redraw stroke';
-  const EditIcon = isText ? TextToolIcon : PenToolIcon;
   const strip = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const tools = strip.current;
@@ -478,7 +476,7 @@ function SelectionTools({ isText, onEdit, onDelete }: {
   return (
     <div ref={strip} className="absolute flex h-9 items-center gap-5 bg-panel px-3" role="group" aria-label="Selection tools">
       <Button nativeClick size="icon" variant="outline" aria-label={editLabel} title={editLabel} onClick={onEdit}>
-        <EditIcon className="size-4" />
+        <EditMarkIcon className="size-4" />
       </Button>
       <Button nativeClick size="icon" variant="destructive" aria-label="Delete selection" title="Delete"
         aria-keyshortcuts="Delete Backspace" onClick={onDelete}>

@@ -198,9 +198,19 @@ function useAnnotationSurface({
     const canvas = canvasRef.current;
     const context = canvas?.getContext('2d');
     if (!canvas || !context) return;
-    const original = draftRef.current?.original;
+    const current = draftRef.current;
     const strokes = strokesRef.current;
-    repaintStrokes(context, canvas, original ? strokes.filter(stroke => stroke !== original) : strokes);
+    if (!current) {
+      repaintStrokes(context, canvas, strokes);
+      return;
+    }
+    // Keep the glyphs on the same pixel grid and in the same layer while typing.
+    const preview: Stroke = {
+      kind: 'text', color: current.color, width: current.width, points: [current.at], text: current.text,
+    };
+    repaintStrokes(context, canvas, current.original
+      ? strokes.map(stroke => stroke === current.original ? preview : stroke)
+      : [...strokes, preview]);
   }
 
   function repaint(): void {
@@ -241,7 +251,7 @@ function useAnnotationSurface({
     if (!current) return;
     draftRef.current = null;
     setDraft(null);
-    const text = current.text.trim();
+    const text = current.text.trim() ? current.text : '';
     const original = current.original;
     if (original) {
       const index = strokesRef.current.indexOf(original);
@@ -255,7 +265,7 @@ function useAnnotationSurface({
       repaint();
       return;
     }
-    if (!text) return;
+    if (!text) return paint();
     remember();
     future.current = [];
     strokesRef.current.push({
@@ -614,6 +624,7 @@ function useAnnotationSurface({
     if (!draft) return;
     const next = { ...draft, text };
     draftRef.current = next;
+    paint();
     setDraft(next);
   }
   return { canvasRef, begin, extend, finish, selected, draft, changeText, typed, commitDraft };
@@ -660,19 +671,22 @@ export function AnnotationLayer(props: AnnotationProps) {
         <textarea
           aria-label="Text on image"
           rows={1}
+          wrap="off"
           value={draft.text}
           ref={(field) => field?.focus({ preventScroll: true })}
           onChange={(event) => changeText(event.target.value)}
           onKeyDown={typed}
           onBlur={commitDraft}
           onPointerDown={(event) => event.stopPropagation()}
-          className="absolute z-10 m-0 min-w-24 resize-none overflow-hidden border border-dashed border-current select-text bg-transparent p-0 rhythm-annotation outline-none [field-sizing:content]"
+          className="absolute z-10 m-0 min-w-24 resize-none overflow-hidden border-0 select-text bg-transparent p-0 outline outline-1 outline-dashed outline-current [field-sizing:content]"
           style={{
             left: draft.left,
             top: draft.top,
             color: draft.color,
             caretColor: draft.color,
             font: textFont(draft.screenSize),
+            lineHeight: 1.2,
+            WebkitTextFillColor: 'transparent',
           }}
         />
       ) : null}

@@ -882,6 +882,7 @@ describe('a mouse while the pen is out', () => {
     }
     const actions = control('Edit text').parentElement!;
     expect(actions).toContainElement(control('Edit text'));
+    expect(control('Edit text').querySelector('svg')).toHaveClass('lucide-square-pen');
     Object.defineProperties(actions, { offsetWidth: { value: 76 }, offsetHeight: { value: 36 } });
     const box = document.querySelector<HTMLElement>('[data-slot="selection-box"]')!;
     actions.parentElement!.getBoundingClientRect = () => new DOMRect(0, 0, 1024, 768);
@@ -952,6 +953,8 @@ describe('a mouse while the pen is out', () => {
     drawStroke();
     selectMark();
     const trigger = control('Pen colour');
+    expect(control('Text').querySelector('svg')).toHaveClass('lucide-baseline');
+    expect(control('Redraw stroke').querySelector('svg')).toHaveClass('lucide-square-pen');
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
     expect([...control('Redraw stroke').parentElement!.querySelectorAll('button')]).toEqual([
       control('Redraw stroke'), control('Delete selection'),

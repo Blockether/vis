@@ -246,6 +246,8 @@ describe('the other tools', () => {
   it.each(['select', 'text'] as const)('edits a label in place from the selection menu with %s', (tool) => {
     const changed = vi.fn();
     const { canvas, render, ref } = sheet('text', changed);
+    const fillText = vi.fn();
+    vi.mocked(canvas.getContext).mockReturnValue({ fillText, clearRect: vi.fn() } as unknown as CanvasRenderingContext2D);
     const tap = () => draw(canvas, [[32, 35]]);
     const edit = (value: string, key: string) => {
       const field = host.querySelector('textarea')!;
@@ -260,7 +262,9 @@ describe('the other tools', () => {
     render(tool);
     const reopen = (value: string) => {
       tap();
+      fillText.mockClear();
       act(() => surface(ref).editText());
+      expect(fillText).toHaveBeenLastCalledWith(value, 20, 30);
       const field = host.querySelector('textarea');
       expect(field).toHaveValue(value);
       expect(field).toHaveFocus();
