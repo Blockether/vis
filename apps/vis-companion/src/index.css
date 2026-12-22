@@ -448,7 +448,7 @@ ol.markdown-list > li::before {
 .markdown-list + [data-mermaid-block] + p:has(> em:only-child) {
   --list-gutter: 0px;
   --list-indent: var(--layout-marker);
-  margin-left: calc(var(--list-gutter) + var(--list-indent));
+  margin-left: calc(var(--list-gutter) + var(--list-indent) + var(--last-sublist, 0px));
 
   @variant mouse {
     --list-gutter: var(--layout-marker);
@@ -463,6 +463,17 @@ ol.markdown-list > li::before {
 ol.markdown-list + :is([aria-label="Table"], [data-mermaid-block]),
 ol.markdown-list + [data-mermaid-block] + p:has(> em:only-child) {
   --list-indent: var(--layout-counter);
+}
+
+/* A trailing sublist puts the final point one marker further in. */
+.markdown-list:has(> li:last-child > ul.markdown-list:last-child) + [data-mermaid-block],
+.markdown-list:has(> li:last-child > ul.markdown-list:last-child) + [data-mermaid-block] + p:has(> em:only-child) {
+  --last-sublist: var(--layout-marker);
+}
+
+.markdown-list:has(> li:last-child > ol.markdown-list:last-child) + [data-mermaid-block],
+.markdown-list:has(> li:last-child > ol.markdown-list:last-child) + [data-mermaid-block] + p:has(> em:only-child) {
+  --last-sublist: var(--layout-counter);
 }
 
 /* In Chrome device emulation the sandbox raster is clipped to the root
