@@ -3394,7 +3394,7 @@ function StepDigest({
       {children}
       {/* The live control continues the counts, so only the time stands at the right. */}
       {duration && (
-        <TimeLabel clock divided={parts.length > 0} className="ml-auto">{duration}</TimeLabel>
+        <TimeLabel transcript clock divided={parts.length > 0} className="ml-auto">{duration}</TimeLabel>
       )}
     </div>
   );
@@ -5483,7 +5483,7 @@ function TapTime({ date }: { date: Date }) {
         aria-expanded={!!at}
         onClick={(event) => setAt(menuPosition(event.currentTarget.getBoundingClientRect(), MENU_WIDTH))}
       >
-        <time dateTime={date.toISOString()}><TimeLabel>{clockFormat.format(date)}</TimeLabel></time>
+        <time dateTime={date.toISOString()}><TimeLabel transcript>{clockFormat.format(date)}</TimeLabel></time>
       </Button>
       {at && (
         <Popover open onOpenChange={(open) => !open && setAt(null)}>
@@ -5535,7 +5535,7 @@ function TurnStamp({ position, createdAt, compact }: { position?: number; create
   const hasPosition = position != null && Number.isInteger(position) && position > 0;
   if (!hasPosition && !hasDate) return null;
   return (
-    <TimeLabel className="shrink-0 text-dialog-hint">
+    <TimeLabel transcript className="shrink-0 text-dialog-hint">
       {hasDate && (compact ? <TapTime date={date} /> : (
         <time dateTime={date.toISOString()} title={turnStampFormat.format(date)}>
           {desktopClock.format(date)}
