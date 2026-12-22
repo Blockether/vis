@@ -68,6 +68,8 @@ type CopyProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'type' | 'value' 
   /** The clipboard format. */
   type?: 'text/plain' | 'image/png';
   label: string;
+  /** Keep the glyph in place and show copy status in ink. */
+  keepIcon?: boolean;
   /** An empty message clears the previous failure. */
   onError?: (message: string) => void;
   /** Small joins the screen header. Both sizes keep the same touch height. */
@@ -83,6 +85,7 @@ type CopyProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'type' | 'value' 
  */
 export const CopyButton = forwardRef<HTMLButtonElement, CopyProps>(function CopyButton({
   asChild = false,
+  keepIcon = false,
   value,
   type = 'text/plain',
   label,
@@ -109,7 +112,7 @@ export const CopyButton = forwardRef<HTMLButtonElement, CopyProps>(function Copy
   ) : null;
   const iconOnly = children === undefined;
   const compact = size === 'sm';
-  const { icon } = copyGlyph({ iconOnly, compact, type, status });
+  const { icon } = copyGlyph({ iconOnly, compact, type, status: keepIcon ? 'idle' : status });
   const stateProps = {
     'data-slot': 'copy-button',
     'aria-busy': isCopying || undefined,
@@ -128,10 +131,11 @@ export const CopyButton = forwardRef<HTMLButtonElement, CopyProps>(function Copy
         onClick={copy}
         onPointerDown={onPointerDown}
         onPointerUp={onPointerUp}
-        className={className}
+        className={cn(className, keepIcon && isCopied && 'text-ok', keepIcon && error && 'text-err-ink')}
         {...props}
       >
         {icon}
+        {keepIcon && <span className="sr-only" role="status">{isCopied ? statusLabel : ''}</span>}
         {failure}
       </Button>
     );

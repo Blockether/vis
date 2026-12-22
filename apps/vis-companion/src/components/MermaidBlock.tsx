@@ -1,6 +1,9 @@
 import { memo, useEffect, useRef, useState, type ReactNode } from 'react';
 import { render as renderDiagram } from 'pele';
 import { canvasPngBlob } from '../lib/image-file';
+import { FullScreenIcon } from './icons';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { CopyButton } from '@/components/ui/copy-button';
 
 // A `mermaid` fence is a PICTURE, and both surfaces paint it as one: the TUI
@@ -101,6 +104,8 @@ async function diagramPng(svg: string, block: Element): Promise<Blob> {
   return canvasPngBlob(canvas);
 }
 
+const diagramTheme = 'overflow-hidden bg-code [--pele-accent:var(--color-accent)] [--pele-bg:var(--color-code)] [--pele-border:var(--color-muted)] [--pele-fg:var(--color-code-foreground)] [--pele-font-mono:var(--font-mono)] [--pele-font:var(--font-mono)] [--pele-line:var(--color-muted)] [--pele-muted:var(--color-muted)] [--pele-surface-alt:var(--color-accent-surface)] [--pele-surface:var(--color-code-ok)]';
+
 export const MermaidBlock = memo(function MermaidBlock({
   source,
   compact,
@@ -115,6 +120,7 @@ export const MermaidBlock = memo(function MermaidBlock({
   /** What to paint when Pele cannot draw this fence — the source itself. */
   fallback: ReactNode;
 }) {
+  const [expanded, setExpanded] = useState(false);
   const block = useRef<HTMLDivElement>(null);
   const [fontsReady, setFontsReady] = useState(() => document.fonts?.status !== 'loading');
   useEffect(() => {
@@ -126,25 +132,43 @@ export const MermaidBlock = memo(function MermaidBlock({
   const drawing = drawDiagram(source);
   if ('failed' in drawing) return <>{fallback}</>;
 
+  const copies = (
+    <>
+      <CopyButton
+        keepIcon
+        type="image/png"
+        value={async () => {
+          if (!block.current) throw new Error('The diagram is gone.');
+          return diagramPng(drawing.svg, block.current);
+        }}
+        label="Copy diagram as image"
+      />
+      <CopyButton keepIcon value={source} label="Copy diagram source" />
+    </>
+  );
+
   return (
     <div
       ref={block}
-      className={`overflow-hidden bg-code [--pele-accent:var(--color-accent)] [--pele-bg:var(--color-code)] [--pele-border:var(--color-muted)] [--pele-fg:var(--color-code-foreground)] [--pele-font-mono:var(--font-mono)] [--pele-font:var(--font-mono)] [--pele-line:var(--color-muted)] [--pele-muted:var(--color-muted)] [--pele-surface-alt:var(--color-accent-surface)] [--pele-surface:var(--color-code-ok)] ${
+      className={`${diagramTheme} ${
         compact ? 'my-(--layout-sm)' : 'my-(--layout-md)'
       } ${frameless ? '' : 'border border-code-edge'}`}
       data-mermaid-block=""
     >
       {!frameless && (
-        <div className="flex items-center justify-end gap-(--layout-lg) mx-(--layout-lg) mt-(--layout-md)">
-          <CopyButton
-            type="image/png"
-            value={async () => {
-              if (!block.current) throw new Error('The diagram is gone.');
-              return diagramPng(drawing.svg, block.current);
-            }}
-            label="Copy diagram as image"
-          />
-          <CopyButton value={source} label="Copy diagram source" />
+        <div className="flex items-center gap-(--layout-lg) mx-(--layout-lg) mt-(--layout-md)">
+          {copies}
+          <Button
+            variant="ghost"
+            size="icon-roomy"
+            className="ml-auto"
+            title="Open diagram full screen"
+            aria-label="Open diagram full screen"
+            aria-haspopup="dialog"
+            onClick={() => setExpanded(true)}
+          >
+            <FullScreenIcon className="size-3" />
+          </Button>
         </div>
       )}
       <div
@@ -158,6 +182,21 @@ export const MermaidBlock = memo(function MermaidBlock({
         // images are off, and the markup is the SVG it just drew from this fence.
         dangerouslySetInnerHTML={{ __html: drawing.svg }}
       />
+      <Dialog open={expanded} variant="screen" onOpenChange={setExpanded}>
+        <DialogContent
+          title="Diagram"
+          manageFocus
+          onClose={() => setExpanded(false)}
+          band={<div className="flex items-center gap-(--layout-lg)">{copies}</div>}
+        >
+          <div
+            role="img"
+            aria-label="Diagram"
+            className={`${diagramTheme} min-h-0 flex-1 p-(--layout-md) [&>svg]:size-full!`}
+            dangerouslySetInnerHTML={{ __html: drawing.svg }}
+          />
+        </DialogContent>
+      </Dialog>
     </div>
   );
 });

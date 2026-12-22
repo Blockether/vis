@@ -28,6 +28,19 @@ describe('a mermaid fence', () => {
     expect(block).toHaveClass('[--pele-surface:var(--color-code-ok)]', '[--pele-surface-alt:var(--color-accent-surface)]');
   });
 
+  it('opens the diagram in a screen dialog and closes it with Escape', async () => {
+    render(<MermaidBlock source={SOURCE} compact={false} fallback={fallback} />);
+    const open = screen.getByRole('button', { name: 'Open diagram full screen' });
+    expect(open).toHaveClass('ml-auto');
+    open.focus();
+    fireEvent.click(open);
+    const dialog = await screen.findByRole('dialog', { name: 'Diagram' });
+    expect(dialog.closest('[data-screen]')).toBeTruthy();
+    expect(dialog.querySelector('svg.pele')).toBeTruthy();
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  });
+
   it('draws the first diagram without another download when fonts are ready', () => {
     render(<MermaidBlock source={SOURCE} compact={false} fallback={fallback} />);
     expect(screen.getByRole('img', { name: 'Diagram' })).toBeInTheDocument();
@@ -112,7 +125,10 @@ describe('copying a diagram as a picture', () => {
     render(<MermaidBlock source={SOURCE} compact={false} fallback={fallback} />);
     const svg = (await screen.findByRole('img', { name: 'Diagram' })).querySelector('svg');
     const [, , width, height] = (svg?.getAttribute('viewBox') ?? '').split(/\s+/u).map(Number);
-    fireEvent.click(screen.getByRole('button', { name: 'Copy diagram as image' }));
+    const button = screen.getByRole('button', { name: 'Copy diagram as image' });
+    const glyph = button.querySelector('svg');
+    fireEvent.click(button);
+    expect(button.querySelector('svg')).toBe(glyph);
 
     await waitFor(() => expect(copied?.type).toBe('image/png'));
     expect(sizes).toEqual([[Math.round(width * 2), Math.round(height * 2)]]);
@@ -120,6 +136,7 @@ describe('copying a diagram as a picture', () => {
     expect(drawn).toContain(`width="${width}"`);
     expect(drawn).not.toContain('var(--pele-');
     expect(paint.fillRect).toHaveBeenCalledWith(0, 0, Math.round(width * 2), Math.round(height * 2));
-    expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Copied' })).toBe(button);
+    expect(button.querySelector('svg')).toBe(glyph);
   });
 });
