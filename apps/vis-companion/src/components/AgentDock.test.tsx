@@ -143,7 +143,7 @@ describe('phase line', () => {
     const mark = icon.closest('[data-slot="spinner"]') ?? icon;
     expect(mark.parentElement).toHaveClass('flex', 'items-center');
     expect(icon).not.toHaveClass('align-middle');
-    expect(icon.closest('.face-app')).toHaveClass('type-turn-meta', 'emphasis-strong');
+    expect(icon.closest('.face-app')).toHaveClass('type-turn-meta', 'emphasis-regular', 'slant-aside');
   });
 });
 

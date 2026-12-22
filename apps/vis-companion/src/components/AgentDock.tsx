@@ -20,7 +20,7 @@ export function TeamPhase({ phase, startedAt, wait, busy }: {
   const now = useClock(startedAt !== undefined || !!wait || !!busy);
   const detail = wait ? providerWaitDetail(wait, now) : busy ? blockBusyDetail(busy, now) : null;
   return (
-    <div data-live-phase className="min-w-0 select-none border border-b-0 border-edge-strong px-(--layout-md) face-app type-turn-meta emphasis-strong text-code-duration">
+    <div data-live-phase className="min-w-0 select-none border border-b-0 border-edge-strong px-(--layout-md) face-app type-turn-meta emphasis-regular slant-aside text-code-duration">
       <div className="flex h-(--layout-header) items-center gap-(--layout-gap)" aria-hidden="true">
         <LoadingIcon className="size-3.5 shrink-0 text-white" />
         <span className="truncate">{phase}...</span>

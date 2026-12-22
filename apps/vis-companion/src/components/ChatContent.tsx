@@ -4625,7 +4625,7 @@ export function TurnPhaseLine({
   return (
     <>
       <div
-        className={`${docked ? '' : 'mt-(--layout-xl)'} flex select-none items-center gap-(--layout-gap) face-app type-turn-meta emphasis-strong text-vis-message`}
+        className={`${docked ? '' : 'mt-(--layout-xl)'} flex select-none items-center gap-(--layout-gap) face-app type-turn-meta emphasis-regular slant-aside text-vis-message`}
         aria-hidden="true"
       >
         {ticking ? <Spinner /> : null}
