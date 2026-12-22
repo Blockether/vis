@@ -1,4 +1,3 @@
-import { iconSize } from '@/components/ui/classes';
 import {
   useCallback,
   useContext,
@@ -234,7 +233,7 @@ export function ImageViewer({
   // The zoom, the pan and the swipe are the ones a PDF page takes too
   // (`lib/zoom-surface`). A new picture opens fitted.
   const [scale, setScale] = useState(1);
-  const { viewportRef, transformedRef, handlers, labelRef, reset, zoomBy, transformRef } = useZoomPan({
+  const { viewportRef, transformedRef, handlers, labelRef, apply, reset, zoomBy, transformRef } = useZoomPan({
     resetKey: shown.src,
     locked: crop !== null,
     selecting: tool === 'select',
@@ -249,10 +248,27 @@ export function ImageViewer({
       : null,
   });
 
+  // Fit the whole picture for the handles. Cancel returns to the previous view.
+  const beforeCrop = useRef<typeof transformRef.current | null>(null);
+  function beginCrop() {
+    beforeCrop.current = transformRef.current;
+    reset();
+    editor.setPanel(null);
+    annotationRef.current?.deselect();
+    setError('');
+    setCrop({ x: 0.1, y: 0.1, width: 0.8, height: 0.8 });
+  }
+  function cancelCrop() {
+    if (busy === 'trim') return;
+    if (beforeCrop.current) apply(beforeCrop.current);
+    beforeCrop.current = null;
+    setCrop(null);
+  }
+
   // Left and right are what a reader already presses in front of a gallery,
   // on a phone keyboard as much as on a desktop one, so the viewer answers
   // them instead of making the reader close it once per picture.
-  useViewerKeyboard({ editor, editable, onClose, stepTo, step });
+  useViewerKeyboard({ editor, editable, onClose, stepTo, step, cancelCrop });
 
   function fitAnnotations() {
     const image = imageRef.current;
@@ -275,6 +291,7 @@ export function ImageViewer({
       if (layer) layer.crop(
         part.x * image.naturalWidth, part.y * image.naturalHeight, size.width, size.height, url,
       );
+      beforeCrop.current = null;
       reset();
       setCrop(null);
       setTrimmed({ src: url, name: shown.name });
@@ -372,39 +389,26 @@ export function ImageViewer({
 
         <SelectionOverlay {...{ editor, colours }} />
 
-        {crop ? (
-          <div data-slot="viewer-bar" className={cn(viewerBar, 'justify-between')}>
-            <Button size="icon" variant="outline" aria-label="Cancel crop" title="Cancel crop" disabled={busy !== null} onClick={() => setCrop(null)}>
-              <CloseIcon className="size-4" />
-            </Button>
-            <Button size="icon" aria-label="Apply crop" title="Apply crop" disabled={busy !== null} onClick={() => void applyCrop()}>
-              {busy === 'trim' ? <Spinner /> : <CheckIcon className={iconSize.lg} />}
-            </Button>
-          </div>
-        ) : (
+        <ImageActions {...{
+          editor, shown, onClose, editable, gallery, stepTo, step, hasEdits, applyName, applyEdit, applyCrop, cancelCrop, busy, run,
+          file,
+        }} sliders={(
           <>
-            <ImageActions {...{
-              editor, shown, onClose, editable, gallery, stepTo, step, hasEdits, applyName, applyEdit, busy, run,
-              file,
-            }} sliders={(
-              <>
-                {widthSlider}
-                <EditorSlider label="Zoom" amount={zoomShare} onChange={zoomTo} valueText={`${Math.round(scale * 100)}%`}>
-                  <Button variant="plain" nativeClick onClick={reset} aria-label="Reset zoom" title="Fit">
-                    <span ref={labelRef}>{Math.round(scale * 100)}%</span>
-                  </Button>
-                </EditorSlider>
-              </>
-            )}>
-              <ImageTools {...{
-                editor, reset, editable, colours, busy, setError,
-              }} />
-            </ImageActions>
-            <div className="pointer-events-none absolute inset-x-0 top-[calc(4rem+env(safe-area-inset-top))] z-30">
-              {file.notice}
-            </div>
+            {widthSlider}
+            <EditorSlider label="Zoom" amount={zoomShare} onChange={zoomTo} valueText={`${Math.round(scale * 100)}%`}>
+              <Button variant="plain" nativeClick onClick={reset} aria-label="Reset zoom" title="Fit">
+                <span ref={labelRef}>{Math.round(scale * 100)}%</span>
+              </Button>
+            </EditorSlider>
           </>
-        )}
+        )}>
+          <ImageTools {...{
+            editor, beginCrop, editable, colours, busy,
+          }} />
+        </ImageActions>
+        <div className="pointer-events-none absolute inset-x-0 top-[calc(4rem+env(safe-area-inset-top))] z-30">
+          {file.notice}
+        </div>
       </div>
     </dialog>
   );
@@ -606,7 +610,7 @@ function ImageViewport({
         'absolute inset-0 grid cursor-grab place-items-center active:cursor-grabbing',
         editable && 'bg-edge-strong/80',
         (panel === 'sample' || redrawing) && 'cursor-crosshair [&_*]:cursor-crosshair',
-        crop ? '[--tools-height:0px]' : '[--tools-height:var(--layout-header)] @max-lg:[--tools-height:calc(var(--layout-header)+var(--layout-button))]',
+        '[--tools-height:var(--layout-header)] @max-lg:[--tools-height:calc(var(--layout-header)+var(--layout-button))]',
         'top-[calc(var(--layout-header)+env(safe-area-inset-top))] bottom-[calc(var(--tools-height)+env(safe-area-inset-bottom))]',
         ZOOM_FRAME_CLASS,
       )}
@@ -680,7 +684,7 @@ function ImageViewport({
 
 function ImageActions({
   children, sliders,
-  editor, shown, onClose, editable, gallery, stepTo, step, hasEdits, applyName, applyEdit, busy, run,
+  editor, shown, onClose, editable, gallery, stepTo, step, hasEdits, applyName, applyEdit, applyCrop, cancelCrop, busy, run,
   file,
 }: {
   editor: ReturnType<typeof useImageEditor>;
@@ -695,10 +699,13 @@ function ImageActions({
   hasEdits: boolean;
   applyName: string;
   applyEdit: () => Promise<void>;
+  applyCrop: () => Promise<void>;
+  cancelCrop: () => void;
   busy: "copy" | "trim" | "apply" | null;
   run: (kind: "copy" | "apply", fallback: string, work: (blob: Blob) => Promise<string>) => Promise<void>;
   file: { cells: ReactNode; notice: ReactNode; };
 }) {
+  const cropping = editor.crop !== null;
   const { redrawing, setPanel, canUndo, canRedo, annotationRef } = editor;
   return (
     <>
@@ -719,19 +726,21 @@ function ImageActions({
         )}
         {editable && (
           <Button size="icon" nativeClick
-            aria-label={applyName} title={applyName} onClick={() => void applyEdit()} disabled={busy !== null}>
-            {busy === 'apply' ? <Spinner /> : <SaveIcon className="size-4" />}
+            aria-label={cropping ? 'Apply crop' : applyName} title={cropping ? 'Apply crop' : applyName}
+            onClick={() => void (cropping ? applyCrop() : applyEdit())} disabled={busy !== null}>
+            {busy === 'apply' || busy === 'trim' ? <Spinner /> : cropping ? <CheckIcon className="size-4" /> : <SaveIcon className="size-4" />}
           </Button>
         )}
         <Button size="icon" variant="outline"
-          aria-label={redrawing ? 'Cancel redraw' : `Close ${shown.name}`}
-          title={redrawing ? 'Cancel redraw' : 'Close'}
-          onClick={redrawing ? () => setPanel(null) : onClose}>
+          disabled={busy === 'trim'}
+          aria-label={cropping ? 'Cancel crop' : redrawing ? 'Cancel redraw' : `Close ${shown.name}`}
+          title={cropping ? 'Cancel crop' : redrawing ? 'Cancel redraw' : 'Close'}
+          onClick={cropping ? cancelCrop : redrawing ? () => setPanel(null) : onClose}>
           <CloseIcon className="size-4" />
         </Button>
       </div>
-      <div data-slot="viewer-footer"
-        className="absolute inset-x-4 bottom-[env(safe-area-inset-bottom)] flex h-(--layout-header) items-center icon-row">
+      <div data-slot="viewer-footer" inert={cropping}
+        className="absolute inset-x-4 bottom-[env(safe-area-inset-bottom)] flex h-(--layout-header) items-center icon-row inert:opacity-40">
         {editable && (
           <HistoryButtons
             canUndo={canUndo}
@@ -776,15 +785,14 @@ function ImageActions({
   );
 }
 
-function ImageTools({ editor, reset, editable, colours, busy, setError }: {
+function ImageTools({ editor, beginCrop, editable, colours, busy }: {
   editor: ReturnType<typeof useImageEditor>;
-  reset: () => void;
+  beginCrop: () => void;
   editable: boolean;
   colours: React.JSX.Element;
   busy: "copy" | "trim" | "apply" | null;
-  setError: React.Dispatch<React.SetStateAction<string>>;
 }) {
-  const { panel, selectionOpen, tool, setPanel, annotationRef, setTextColor, setTool, setCrop, togglePanel } = editor;
+  const { panel, selectionOpen, tool, setPanel, annotationRef, setTextColor, setTool, crop, togglePanel } = editor;
   return (
     <div className="absolute left-1/2 flex h-(--layout-header) w-fit -translate-x-1/2 items-center">
       <div className="absolute top-full left-1/2 -translate-x-1/2">
@@ -795,7 +803,8 @@ function ImageTools({ editor, reset, editable, colours, busy, setError }: {
           </DropdownMenuContent>
         )}
       </div>
-      <div data-slot="viewer-island" className="flex items-center icon-row">
+      <div data-slot="viewer-island" inert={!!crop}
+        className="flex items-center icon-row inert:[&>div]:opacity-40 inert:[&>button:last-child]:opacity-40">
         {editable && (
           <>
             <ToolPicker
@@ -804,15 +813,8 @@ function ImageTools({ editor, reset, editable, colours, busy, setError }: {
               onShapes={() => setPanel('shapes')}
               onTool={(next) => { annotationRef.current?.deselect(); setPanel(null); setTextColor(null); setTool(next); }}
             />
-            <Button size="icon" variant="outline" className="aria-expanded:text-accent-ink" aria-label="Crop" title="Crop" disabled={busy !== null}
-              onClick={() => {
-                setPanel(null);
-                reset();
-                annotationRef.current?.deselect();
-                setTool('select');
-                setError('');
-                setCrop({ x: 0.1, y: 0.1, width: 0.8, height: 0.8 });
-              }}>
+            <Button size="icon" variant="outline" className="aria-pressed:text-accent-ink" aria-pressed={!!crop}
+              aria-label="Crop" title="Crop" disabled={busy !== null} onClick={beginCrop}>
               <TrimIcon className="size-4" />
             </Button>
             <Button size="icon" variant="outline" className="aria-expanded:outline aria-expanded:outline-offset-2 aria-expanded:outline-white" aria-label="Pen colour" title="Pen colour" aria-expanded={panel === 'colour'} onClick={() => togglePanel('colour')}>
@@ -856,14 +858,15 @@ function useGallery({ pictures, src, at, name }: {
   return { gallery, setShownSrc, trimmed, setTrimmed, trimUrlsRef, dropTrim, step, untrimmed };
 }
 
-function useViewerKeyboard({ editor, editable, onClose, stepTo, step }: {
+function useViewerKeyboard({ editor, editable, onClose, stepTo, step, cancelCrop }: {
   editor: ReturnType<typeof useImageEditor>;
   editable: boolean;
   onClose: () => void;
   stepTo: (next: number) => void;
   step: number;
+  cancelCrop: () => void;
 }) {
-  const { panel, setPanel, crop, setCrop, selection, deleteSelection, annotationRef } = editor;
+  const { panel, setPanel, crop, selection, deleteSelection, annotationRef } = editor;
   const keyDown = useEffectEvent((event: KeyboardEvent) => {
     // Text typed on the picture keeps its own keys: Escape, arrows, undo.
     if (event.target instanceof Element && isKeyboardInputElement(event.target)) return;
@@ -876,7 +879,7 @@ function useViewerKeyboard({ editor, editable, onClose, stepTo, step }: {
       return;
     }
     if (crop) {
-      if (event.key === 'Escape') setCrop(null);
+      if (event.key === 'Escape') cancelCrop();
       return;
     }
     if (selection && !event.isComposing && (event.key === 'Delete' || event.key === 'Backspace')) {

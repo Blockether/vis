@@ -211,6 +211,25 @@ describe('ImageViewer', () => {
     expect(field('Hex colour')).toHaveValue('#0000ff');
   });
 
+  it('keeps the frame, tools and action slots in place and restores zoom after cancelling crop', () => {
+    const close = control('Close chart.png');
+    const save = control('Save changes');
+    const stage = document.querySelector('[data-slot="viewer-stage"]')!;
+    const layout = stage.className;
+    const tools = control('Crop');
+    const footer = control('Undo').closest('[data-slot="viewer-footer"]');
+    setZoom(1.35);
+    act(() => tools.click());
+    expect(control('Cancel crop')).toBe(close);
+    expect(control('Apply crop')).toBe(save);
+    expect(stage.className).toBe(layout);
+    expect(footer).toHaveAttribute('inert');
+    expect(tools).toHaveAttribute('aria-pressed', 'true');
+    act(() => close.click());
+    expect(footer).not.toHaveAttribute('inert');
+    expect(control('Reset zoom')).toHaveTextContent('135%');
+  });
+
   it('lets a fitted picture be cropped or cancelled without zooming', () => {
     act(() => control('Crop').click());
     for (const label of ['Cancel crop', 'Apply crop']) {
