@@ -1,77 +1,74 @@
 # Vis guidance
 
+## Writing
+- Match the user's language. Use simple Polish or English. Be brief and technical.
+- The user decides. When a decision is needed, lead with your recommendation and the key trade-off.
+- Name checks run and skipped. For failures in untouched code, name the file and check.
+- Keep code, commits and docs in English. Use short words and sentences in docs, comments and commits.
+
 ## Layout
-- One Cargo workspace. Rust crates live in `crates/<group>/<crate>`.
-  `.github/scripts/check-layout` checks membership. Owners: `docs/subsystems/README.md`.
-- Vis TUI is on hold. We may revisit it. The last version lives in
-  `apps/vis-tui/` at `5f9a2209bf60fc84081d972ba27fe0f974c3930f`.
-- `contract/` owns wire keys, vocabulary, bounds and fixtures. A change there changes the gateway, the
-  Companion and the SDK in the same work. Test wire values against it.
-- Time names: a value a model or a person types is `timeout` (Council: `reply_timeout`), seconds as
-  a float. Wire, JSON and stored durations end `_ms`, instants end `_at`; both integer milliseconds.
-  A renamed stored key migrates old rows.
-- `vis-gateway-core` and `vis-contract` get sockets, files, clocks and processes from `vis-gateway-server` via ports.
-- The Companion relay keeps no device tokens and takes no OAuth callbacks.
-- Companion control -> `apps/vis-companion/src/components/ui/` (shadcn/ui style, one family per file).
-- Python runtime and SDK -> `crates/gateway/vis-python-runtime`. Runtimes run blocks, keep state, show
-  values, bind tools and interrupt. The gateway owns supervision, tasks, shells, checkpoints and validation.
-- Generate project tool signatures from declarations in each runtime’s system prompt.
+- One Cargo workspace. Crates: `crates/<group>/<crate>`. Membership: `.github/scripts/check-layout`.
+  Owners: `docs/subsystems/README.md`.
+- Vis TUI paused. Last version: `apps/vis-tui/` at `5f9a2209bf60fc84081d972ba27fe0f974c3930f`.
+- `contract/` owns wire keys, vocabulary, bounds and fixtures. Test wire values against it.
+  Update gateway, Companion and SDK together on contract changes.
+- Typed durations (human or model): `timeout` (Council: `reply_timeout`), float seconds.
+  Wire, JSON and storage: integer milliseconds, durations `_ms`, instants `_at`. Migrate old rows on key renames.
+- `vis-gateway-server` supplies sockets, files, clocks and processes to `vis-gateway-core` and `vis-contract` via ports.
+- Companion relay: no device tokens or OAuth callbacks.
+- Python runtime and SDK: `crates/gateway/vis-python-runtime`. Runtimes run blocks, keep state, show
+  values, bind tools and interrupt. Gateway owns supervision, tasks, shells, checkpoints and validation.
+- Generate project tool signatures from declarations in each runtime's system prompt.
   Keep shared rules there and tool descriptions execution-specific.
 - One interface. Drop the old one at cutover. No version names or compatibility shims.
-- Manual: `resources/vis-docs/`; read `.agents/skills/vis-docs/SKILL.md` first.
+- Manual: `resources/vis-docs/`. Read `.agents/skills/vis-docs/SKILL.md` first.
 
 ## Companion UI
-- Keep corners square on phone and desktop. No rounded controls, pills, panels, menus or swatches.
-- Keep label weight fixed on hover, focus, press, preview and selection so text stays in place.
-- Icon buttons show only the glyph. No background, border, box, shadow or padding on the icon
-  or its toolbar. Use ink colour for hover, pressed and selected states.
-- Space icons with the row's gap. Keep the hit area invisible with the shared icon button.
-- Keep these rules when adapting a mockup. Test the rendered controls, including open and active states.
+- Controls: `apps/vis-companion/src/components/ui/` (shadcn/ui style, one family per file).
+- Square corners everywhere on phone and desktop, including controls, panels, menus and swatches. No pills.
+- Keep label weight fixed on hover, focus, press, preview and selection.
+- Icon buttons: glyph only. No background, border, box, shadow or padding on icons or toolbars.
+  Use ink colour for hover, pressed and selected states. Space icons with row gap.
+  Use the shared icon button for an invisible hit area.
+- Apply these rules to mockups too. Test rendered controls, including open and active states.
 
 ## Work
-- Bug a person could see -> first a test that fails without the fix. Snapshot test fails -> fix the code.
-- New dependency -> a row in `docs/deps/<crate>.md`: why, and its size cost.
-- Lint exception -> `#[expect(lint, reason = "...")]`; the reason names the invariant.
-- Repo path at run time -> look up the workspace `Cargo.toml` from the current directory, never
-  `env!("CARGO_MANIFEST_DIR")`.
-- External runtime or `vis-jail` change -> push upstream first, then update its pin under `contract/engine/`.
+- User-visible bug: first write a failing test. Snapshot failure: fix the code.
+- New dependency: record why and size cost in `docs/deps/<crate>.md`.
+- Lint exception: `#[expect(lint, reason = "...")]`. Name the invariant.
+- Runtime repo paths: find workspace `Cargo.toml` from the current directory. Never use `env!("CARGO_MANIFEST_DIR")`.
+- External runtime or `vis-jail`: push upstream before updating its pin in `contract/engine/`.
 - Release or deploy only when asked (`docs/RELEASE.md`).
 
 ## Checks
-- Use each language's `check` and `run_tests` with named arguments.
-  - Rust -> `rs.check` and `rs.run_tests` with `package` set to each touched crate.
-    To select a test target, pass a root from `rs.workspace()` (`test_paths`) as `paths`.
-    Run `rs.format(paths=...)` on the changed `.rs` files.
-  - Companion -> `js.check` and `js.run_tests` with `cwd="apps/vis-companion"`.
-  - Python runtime -> `py.check` and `py.run_tests` with `cwd="crates/gateway/vis-python-runtime"`.
-- Edit in `contract/schema/`, `contract/engine/` or another `vis-gen` input -> `cargo run --bin vis-gen`
-  in `bash`; commit its outputs in the same commit.
-- Workspace checks and `.github/scripts/` -> CI. Each run on `main` ends and takes every commit pushed
-  during the run before.
-- One shared `target/`. Logs and scratch files -> `/tmp`.
-- Keep ad hoc tests local in `tests/local/`. Never commit them. For tests that must live elsewhere,
-  add their exact paths to `.git/info/exclude`.
-- Check fails in code you did not touch -> name the file and the check in the answer.
-- Answer -> name each check you ran and each one you could not run.
+Use named arguments for `check` and `run_tests`.
 
-## Shared checkout
-- Many sessions edit one checkout on `main`. Keep other sessions' edits, even in the same file;
-  undo only your own paths with `git restore <your paths>`.
-- Trunk: local `main` in ~/vis is `origin/main`; `HEAD` moves with every commit.
-- Checks pass -> `git add <your new files>`, `git commit -o <your paths>` on local `main`, then `git push`.
-  `-o` refuses a path git does not track yet. Rejected ->
-  `git pull --rebase --autostash`, rerun the affected checks, push again.
-- Pushed -> end the turn; the answer says CI is pending. CI red in your crate -> fix it.
-- End of turn -> every finished change is pushed.
-- Your push moves or deletes a file that another session edits -> `council.publish` with the path and
-  the step it needs. Use `ping=[session_id]` if you know the session.
+| Target | Tools | Arguments |
+| --- | --- | --- |
+| Rust | `rs.check`, `rs.run_tests` | `package` for each touched crate |
+| Companion | `js.check`, `js.run_tests` | `cwd="apps/vis-companion"` |
+| Python runtime | `py.check`, `py.run_tests` | `cwd="crates/gateway/vis-python-runtime"` |
 
-## Commits
-- `type(scope): summary` under 72 characters, trailer `Vis-Session: <full session uuid>`, no Claude or
-  Anthropic trailers. Deleted test that names an issue or fixture -> trailer `Drops-Test:`.
-- `feat`, `fix` or `perf` -> trailer `Changelog: <one sentence a user understands>`, or `Changelog: none`.
-  Users must act -> also `Breaking: <what to do>`.
+- Run `rs.format(paths=...)` on changed `.rs` files. For a test target, pass a root from
+  `rs.workspace()` (`test_paths`) as `paths`.
+- Changed `vis-gen` inputs (including `contract/schema/` or `contract/engine/`): run
+  `cargo run --bin vis-gen` in `bash`. Commit outputs with inputs.
+- Leave workspace checks and `.github/scripts/` to CI. Each `main` run finishes.
+  The next covers all commits pushed during it.
+- Share one `target/`. Logs and scratch files go in `/tmp`.
+- Never commit ad hoc tests. Use `tests/local/` or list exact paths in `.git/info/exclude` if they must live elsewhere.
 
-## Writing
-- Docs, comments, commits -> short words, short sentences, nothing the reader does not need.
-- Answer -> the person's language, terse and technical. Code, commits and docs stay in English.
+## Shared checkout and commits
+- Sessions share `main` in ~/vis tracking `origin/main`. `HEAD` moves. Preserve others' edits even in the same file.
+  Undo only your own changes with `git restore <your paths>`.
+- After checks pass, run `git add <your new files>`, then `git commit -o <your paths>` on local `main`.
+  `-o` requires tracked paths.
+- Use `type(scope): summary` under 72 characters. No Claude or Anthropic trailers.
+  - Always: `Vis-Session: <full session uuid>`.
+  - Deleted test naming an issue or fixture: `Drops-Test:`.
+  - `feat`, `fix`, `perf`: `Changelog: <one sentence a user understands>` or `Changelog: none`.
+    If users must act, add `Breaking: <what to do>`.
+- `git push` every finished change. If rejected, `git pull --rebase --autostash`, rerun affected checks and push again.
+- If your push moves or deletes a file another session edits, use `council.publish` with the path and
+  required step. Include `ping=[session_id]` if known.
+- After push, end the turn saying CI is pending. Fix CI failures in your crate.
