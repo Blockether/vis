@@ -376,7 +376,7 @@
         "end": {"type": "integer", "minimum": 0, "maximum": 9007199254740991}
       },
       "required": ["start", "end"],
-      "description": "Half-open UTF-8 byte offsets from the named, repaired source."
+      "description": "Half-open UTF-8 byte offsets in the source identified by the enclosing message."
     },
     "repair": {
       "type": "object",
@@ -457,7 +457,11 @@
         "revision": {"$ref": "#/$defs/revision"},
         "tool": {"type": "string", "minLength": 1, "maxLength": 128, "x-vis-max-bytes": 128},
         "args": {"type": "object"},
-        "args_blob": {"$ref": "#/$defs/invoke_blob"}
+        "args_blob": {"$ref": "#/$defs/invoke_blob"},
+        "fold_span": {
+          "$ref": "#/$defs/span",
+          "description": "Only for session.fold_session. The peer verified this exact direct call in the current eval. The range in the original eval source contains only the verbatim gist inside its quotes. Omit for helpers, variables, computed values, repairs or uncertain attribution."
+        }
       },
       "required": ["id", "op", "eval", "revision", "tool"],
       "oneOf": [{"required": ["args"]}, {"required": ["args_blob"]}],

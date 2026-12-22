@@ -81,6 +81,9 @@
   },
   "standard output": {"frame": {"event": "output", "eval": 3, "seq": 1, "stream": "stdout", "text": "hé\n"}},
   "standard error": {"frame": {"event": "output", "eval": 3, "seq": 2, "stream": "stderr", "text": "warning\n"}},
+  "invoke with literal gist bytes": {
+    "frame": {"id": 1, "op": "invoke", "eval": 3, "revision": 1, "tool": "session.fold_session", "args": {"key": "t1", "gist": "Łódź"}, "fold_span": {"start": 3, "end": 10}}
+  },
   "invoke": {
     "frame": {"id": 1, "op": "invoke", "eval": 3, "revision": 1, "tool": "say", "args": {"value": "hello"}}
   },
