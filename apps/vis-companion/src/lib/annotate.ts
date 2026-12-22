@@ -262,6 +262,7 @@ export function flattenAnnotations(
   picture: HTMLImageElement,
   annotations: HTMLCanvasElement | null,
   part: Rect | null = null,
+  { turns, flipped } = { turns: 0, flipped: false },
 ): Promise<Blob> {
   const width = picture.naturalWidth;
   const height = picture.naturalHeight;
@@ -273,10 +274,16 @@ export function flattenAnnotations(
     ...partPixels(crop, width, height),
   };
   const output = document.createElement('canvas');
-  output.width = source.width;
-  output.height = source.height;
+  output.width = turns % 2 ? source.height : source.width;
+  output.height = turns % 2 ? source.width : source.height;
   const context = output.getContext('2d');
   if (!context) throw new Error('Image editing is unavailable');
+  if (turns || flipped) {
+    context.translate(output.width / 2, output.height / 2);
+    context.scale(flipped ? -1 : 1, 1);
+    context.rotate(-turns * Math.PI / 2);
+    context.translate(-source.width / 2, -source.height / 2);
+  }
   context.drawImage(
     picture,
     source.x,

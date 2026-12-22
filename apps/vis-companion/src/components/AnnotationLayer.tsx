@@ -66,7 +66,7 @@ export interface AnnotationSurface {
   styleSelection(change: Partial<MarkStyle>, continuing?: boolean): void;
   /** Match a picture's own pixel grid. Resizing a canvas erases it, so this clears. */
   fit(width: number, height: number): void;
-  crop(x: number, y: number, width: number, height: number, source: string): void;
+  crop(x: number, y: number, width: number, height: number, source: string, flattened?: boolean): void;
   /** Step back one change. */
   undo(): void;
   redo(): void;
@@ -504,13 +504,13 @@ function useAnnotationSurface({
         setDraft(null);
         announce();
       },
-      crop(x, y, width, height, url) {
+      crop(x, y, width, height, url, flattened) {
         const canvas = canvasRef.current;
         if (!canvas) return;
         past.current.push(snapshot());
         source.current = url;
-        // Keep the marks editable in the new picture's pixel coordinates.
-        strokesRef.current = strokesRef.current.map((stroke) => ({
+        // A rotated or mirrored crop already contains the ink, including text.
+        strokesRef.current = flattened ? [] : strokesRef.current.map((stroke) => ({
           ...stroke,
           points: stroke.points.map((point) => ({ x: point.x - x, y: point.y - y })),
         }));

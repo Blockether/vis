@@ -230,6 +230,22 @@ describe('ImageViewer', () => {
     expect(control('Reset zoom')).toHaveTextContent('135%');
   });
 
+  it('shows crop presets over the picture and resets them on cancel', () => {
+    const image = document.querySelector<HTMLImageElement>('dialog[open] img')!;
+    Object.defineProperties(image, { naturalWidth: { value: 400 }, naturalHeight: { value: 300 } });
+    act(() => control('Crop').click());
+    expect(control('Free')).toHaveAttribute('aria-pressed', 'true');
+    act(() => control('1:1').click());
+    expect(control('1:1')).toHaveAttribute('aria-pressed', 'true');
+    act(() => control('Flip horizontally').click());
+    act(() => control('Rotate left').click());
+    act(() => control('Cancel crop').click());
+    expect(document.querySelector('[aria-label="Free"]')).toBeNull();
+    act(() => control('Crop').click());
+    expect(control('Free')).toHaveAttribute('aria-pressed', 'true');
+    expect(control('Flip horizontally')).toHaveAttribute('aria-pressed', 'false');
+  });
+
   it('lets a fitted picture be cropped or cancelled without zooming', () => {
     act(() => control('Crop').click());
     for (const label of ['Cancel crop', 'Apply crop']) {

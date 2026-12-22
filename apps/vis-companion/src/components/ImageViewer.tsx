@@ -46,7 +46,7 @@ import { ColorPicker } from '@/components/ui/color-picker';
 import { Button } from '@/components/ui/button';
 import { DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { COMPACT_MENU, PANEL_SIZES } from '@/components/ui/menu-sizes';
-import { CropFrame } from './CropFrame';
+import { CropFrame, CropTools, initialCrop } from './CropFrame';
 import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
 import { useGalleryStep, type GalleryPicture } from '../lib/gallery-state';
@@ -256,6 +256,7 @@ export function ImageViewer({
     editor.setPanel(null);
     annotationRef.current?.deselect();
     setError('');
+    editor.setOptions(initialCrop);
     setCrop({ x: 0.1, y: 0.1, width: 0.8, height: 0.8 });
   }
   function cancelCrop() {
@@ -283,13 +284,16 @@ export function ImageViewer({
     setError('');
     setStatus('Trimming…');
     try {
-      const blob = await flattenAnnotations(image, null, part);
+      const { turns, flipped } = editor.options;
+      const layer = annotationRef.current;
+      const transform = turns !== 0 || flipped;
+      const blob = await flattenAnnotations(image, transform ? layer?.canvas() ?? null : null, part, editor.options);
       const url = URL.createObjectURL(blob);
       trimUrlsRef.current.push(url);
       const size = partPixels(part, image.naturalWidth, image.naturalHeight);
-      const layer = annotationRef.current;
+      if (turns % 2) [size.width, size.height] = [size.height, size.width];
       if (layer) layer.crop(
-        part.x * image.naturalWidth, part.y * image.naturalHeight, size.width, size.height, url,
+        part.x * image.naturalWidth, part.y * image.naturalHeight, size.width, size.height, url, transform,
       );
       beforeCrop.current = null;
       reset();
@@ -603,11 +607,12 @@ function ImageViewport({
     panel, redrawing, crop, setPanel, imageRef, annotationRef, penColor, textColor, tool,
     setSelection, selectionOpen, setStrokeCount, setCanUndo, setCanRedo, setCrop,
   } = editor;
+  const cropHeight = 'calc(100cqh - var(--layout-header) - var(--tools-height) - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 48px)';
   return (
     <div
       data-slot="viewer-stage"
       className={cn(
-        'absolute inset-0 grid cursor-grab place-items-center active:cursor-grabbing',
+        'absolute inset-0 grid grid-cols-1 grid-rows-1 cursor-grab place-items-center active:cursor-grabbing',
         editable && 'bg-edge-strong/80',
         (panel === 'sample' || redrawing) && 'cursor-crosshair [&_*]:cursor-crosshair',
         '[--tools-height:var(--layout-header)] @max-lg:[--tools-height:calc(var(--layout-header)+var(--layout-button))]',
@@ -637,13 +642,24 @@ function ImageViewport({
       ref={viewportRef}
     >
       <div ref={transformedRef} className={cn('relative inline-block', ZOOMED_CLASS, editable && 'outline outline-muted')}
-        style={editable ? { outlineWidth: 1 / scale } : undefined}>
+        style={editable ? {
+          outlineWidth: 1 / scale,
+          ...(crop && {
+            translate: '0 -24px',
+            rotate: -90 * editor.options.turns + 'deg',
+            scale: editor.options.flipped ? (editor.options.turns % 2 ? '1 -1' : '-1 1') : undefined,
+          }),
+        } : undefined}>
         <img
           ref={imageRef}
           src={shown.src}
           alt={shown.name}
           draggable={false}
           onLoad={fitAnnotations}
+          style={crop ? {
+            maxWidth: editor.options.turns % 2 ? cropHeight : '100cqw',
+            maxHeight: editor.options.turns % 2 ? '100cqw' : cropHeight,
+          } : undefined}
           className="block max-h-[calc(100cqh-var(--layout-header)-var(--tools-height)-env(safe-area-inset-top)-env(safe-area-inset-bottom))] max-w-[100cqw] select-none object-contain"
         />
         {editable ? (
@@ -676,8 +692,10 @@ function ImageViewport({
             className="absolute inset-0 size-full"
           />
         ) : null}
-        {crop && <CropFrame area={crop} onChange={setCrop} />}
+        {crop && <CropFrame area={crop} onChange={setCrop} options={editor.options} />}
       </div>
+      {crop && <CropTools options={editor.options} change={editor.setOptions}
+        imageRef={imageRef} area={crop} onChange={setCrop} />}
     </div>
   );
 }
@@ -1033,6 +1051,7 @@ function useImageEditor() {
   const [canRedo, setCanRedo] = useState(false);
   const [penColor, setPenColor] = useState<string>(PEN_COLORS[1].value);
   // The picture opens to look at: the hand moves it until a tool is chosen.
+  const [options, setOptions] = useState(initialCrop);
   const [crop, setCrop] = useState<Rect | null>(null);
   const [tool, setTool] = useState<Tool>('select');
   const [selection, setSelection] = useState<MarkStyle | null>(null);
@@ -1052,7 +1071,7 @@ function useImageEditor() {
   }
   return {
     imageRef, annotationRef, canUndo, setCanUndo, canRedo, setCanRedo, penColor, setPenColor, crop,
-    setCrop, tool, setTool, selection, setSelection, textColor, setTextColor,
+    options, setOptions, setCrop, tool, setTool, selection, setSelection, textColor, setTextColor,
     activeColor, strokeCount, setStrokeCount, panel, setPanel, selectionOpen, redrawing,
     deleteSelection, togglePanel,
   };

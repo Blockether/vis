@@ -1,10 +1,53 @@
 import { useRef } from 'react';
+import { Button } from './ui/button';
+import { FlipIcon, RotateLeftIcon } from './icons';
 import type { Rect } from '../lib/zoom-pan';
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
+export const initialCrop = { turns: 0, flipped: false, ratio: 0 };
+type Options = typeof initialCrop;
+
+export function CropTools({ options, change, area, onChange, imageRef }: {
+  options: Options;
+  change: (next: Options) => void;
+  area: Rect;
+  onChange: (area: Rect) => void;
+  imageRef: React.RefObject<HTMLImageElement | null>;
+}) {
+  const { ratio, turns, flipped } = options;
+  function fit(next: Options) {
+    change(next);
+    const image = imageRef.current;
+    if (!next.ratio || !image?.naturalWidth) return;
+    const aspect = (next.turns % 2 ? 1 / next.ratio : next.ratio) * image.naturalHeight / image.naturalWidth;
+    const width = Math.min(1, aspect, Math.sqrt(area.width * area.height * aspect));
+    const height = width / aspect;
+    onChange({
+      width, height,
+      x: clamp(area.x + (area.width - width) / 2, 0, 1 - width),
+      y: clamp(area.y + (area.height - height) / 2, 0, 1 - height),
+    });
+  }
+  return (
+    <div role="group" aria-label="Crop options"
+      className="absolute bottom-1 left-1/2 flex h-10 -translate-x-1/2 cursor-default items-center gap-3 bg-panel px-3 text-xs">
+      {([['Free', 0], ['1:1', 1], ['4:3', 4 / 3], ['16:9', 16 / 9]] as const).map(([label, value]) => (
+        <Button key={label} variant="plain" aria-label={label} aria-pressed={ratio === value}
+          className="min-w-8 aria-pressed:text-accent-ink aria-pressed:underline underline-offset-4"
+          onClick={() => fit({ ...options, ratio: value })}>{label}</Button>
+      ))}
+      <Button size="icon" variant="outline" aria-label="Flip horizontally" title="Flip horizontally"
+        aria-pressed={flipped} className="aria-pressed:text-accent-ink"
+        onClick={() => change({ ...options, flipped: !flipped })}><FlipIcon /></Button>
+      <Button size="icon" variant="outline" aria-label="Rotate left" title="Rotate left"
+        onClick={() => fit({ ...options, turns: (turns + (flipped ? 3 : 1)) % 4 })}><RotateLeftIcon /></Button>
+    </div>
+  );
+}
+
 /** Keep the frame in fractions of the original picture across resizes. */
-export function CropFrame({ area, onChange }: { area: Rect; onChange: (area: Rect) => void }) {
+export function CropFrame({ area, onChange, options = initialCrop }: { options?: Options; area: Rect; onChange: (area: Rect) => void }) {
   const drag = useRef<{ id: number; x: number; y: number; handle: string; start: Rect } | null>(null);
   return (
     <div
@@ -24,9 +67,15 @@ export function CropFrame({ area, onChange }: { area: Rect; onChange: (area: Rec
       onPointerMove={(event) => {
         const d = drag.current;
         if (!d || d.id !== event.pointerId) return;
-        const { width, height } = event.currentTarget.getBoundingClientRect();
-        const dx = (event.clientX - d.x) / width;
-        const dy = (event.clientY - d.y) / height;
+        const { turns, flipped, ratio } = options;
+        const bounds = event.currentTarget.getBoundingClientRect();
+        const width = turns % 2 ? bounds.height : bounds.width;
+        const height = turns % 2 ? bounds.width : bounds.height;
+        let dx = (event.clientX - d.x) * (flipped ? -1 : 1);
+        let dy = event.clientY - d.y;
+        for (let i = 0; i < turns; i++) [dx, dy] = [-dy, dx];
+        dx /= width;
+        dy /= height;
         const a = d.start;
         if (!d.handle) {
           onChange({ ...a, x: clamp(a.x + dx, 0, 1 - a.width), y: clamp(a.y + dy, 0, 1 - a.height) });
@@ -36,6 +85,19 @@ export function CropFrame({ area, onChange }: { area: Rect; onChange: (area: Rec
         const minH = Math.min(0.25, 44 / height);
         const right = a.x + a.width;
         const bottom = a.y + a.height;
+        if (ratio) {
+          const west = d.handle.includes('w');
+          const north = d.handle.includes('n');
+          const max = Math.min((west ? right : 1 - a.x) / a.width, (north ? bottom : 1 - a.y) / a.height);
+          const min = Math.min(max, Math.max(minW / a.width, minH / a.height));
+          const dw = (west ? -dx : dx) / a.width;
+          const dh = (north ? -dy : dy) / a.height;
+          const factor = clamp(1 + (Math.abs(dw) > Math.abs(dh) ? dw : dh), min, max);
+          const w = a.width * factor;
+          const h = a.height * factor;
+          onChange({ x: west ? right - w : a.x, y: north ? bottom - h : a.y, width: w, height: h });
+          return;
+        }
         const x = d.handle.includes('w') ? clamp(a.x + dx, 0, right - minW) : a.x;
         const y = d.handle.includes('n') ? clamp(a.y + dy, 0, bottom - minH) : a.y;
         onChange({
@@ -53,7 +115,7 @@ export function CropFrame({ area, onChange }: { area: Rect; onChange: (area: Rec
         {['nw', 'ne', 'sw', 'se'].map((handle) => (
           <span key={handle} data-handle={handle} className="absolute grid size-10 place-items-center"
             style={{
-              cursor: handle + '-resize',
+              cursor: ((handle === 'nw' || handle === 'se') !== (!!(options.turns % 2) !== options.flipped)) ? 'nwse-resize' : 'nesw-resize',
               top: handle[0] === 'n' ? -20 : 'calc(100% - 20px)',
               left: handle[1] === 'w' ? -20 : 'calc(100% - 20px)',
             }}>

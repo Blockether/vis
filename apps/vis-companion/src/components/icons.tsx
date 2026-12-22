@@ -159,6 +159,8 @@ import {
   Search,
   Settings,
   SlidersHorizontal,
+  FlipHorizontal,
+  RotateCcw,
   Share2,
   Square,
   SquarePen,
@@ -1059,4 +1061,13 @@ const APP_MARKS: Record<AppIconName, LucideIcon> = {
 
 export function AppIcon({ name, className }: { name?: AppIconName; className?: string }) {
   return <Mark icon={APP_MARKS[appIconName(name)]} className={className} />;
+}
+
+
+export function FlipIcon() {
+  return <Mark icon={FlipHorizontal} className="size-4" />;
+}
+
+export function RotateLeftIcon() {
+  return <Mark icon={RotateCcw} className="size-4" />;
 }
