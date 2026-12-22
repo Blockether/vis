@@ -55,7 +55,6 @@ pub(crate) struct Reader {
     pub person: HumanId,
     pub owner: String,
     pub project: String,
-    pub session: String,
 }
 
 pub(crate) struct Pair {
@@ -97,7 +96,7 @@ impl Pair {
             }
         };
         let author = open(person, owner, project, session);
-        let reader = open(reader.person, reader.owner, reader.project, reader.session);
+        let reader = open(reader.person, reader.owner, reader.project, String::new());
         let dir = home.join("shared/council");
         let spaces = Spaces::open(&dir, &identity(gateway)).unwrap();
         Self {
@@ -118,12 +117,27 @@ impl Pair {
         client: &Client<'_, impl Approved>,
         action: InviteAction<'_>,
     ) -> Result<Reply> {
-        Participants {
+        let result = Participants {
             host: &self.host,
             author: (&self.author.session, self.author.assigned()),
-            reader: (&self.reader.session, self.reader.assigned()),
+            reader: self.reader.assigned(),
         }
-        .request(&mut self.spaces, &mut self.connection, client, action)
+        .request(&mut self.spaces, &mut self.connection, client, action)?;
+        if matches!(result, Reply::Joined) {
+            self.reader.session = self.connection.as_ref().unwrap().recipient()?.to_owned();
+        }
+        Ok(result)
+    }
+
+    pub(crate) fn assert_selected(&self, selected: &str, other: &str) {
+        assert_eq!(self.reader.session, selected);
+        let rows = self
+            .spaces
+            .local_sessions(&identity(self.host.id()), &self.host)
+            .unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().any(|(_, id)| id == selected));
+        assert!(!rows.iter().any(|(_, id)| id == other));
     }
 
     pub(crate) fn review(
@@ -220,11 +234,21 @@ impl Pair {
         client: Client<'_, impl Approved>,
         deliver: impl FnOnce(Vec<u8>),
     ) -> Result<()> {
+        let selected = self.reader.session.clone();
+        self.read_as(requests, client, &selected, deliver)
+    }
+    pub(crate) fn read_as(
+        &mut self,
+        requests: &mut Requests<'_>,
+        client: Client<'_, impl Approved>,
+        selected: &str,
+        deliver: impl FnOnce(Vec<u8>),
+    ) -> Result<()> {
         let (route, delivery) = self.route();
         delivery
             .as_ref()
             .ok_or(Error::Closed)?
-            .read(requests, client, route, deliver)
+            .read(requests, client, selected, route, deliver)
     }
 
     fn route<'a>(

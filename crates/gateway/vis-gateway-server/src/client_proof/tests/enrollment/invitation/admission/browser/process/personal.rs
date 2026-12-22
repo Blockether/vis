@@ -117,10 +117,15 @@ fn overview(
             target: t,
             parties: p,
         };
-        assert_eq!(
-            Personal::session_title(client, &policy.base, &policy, &personal.id, id)?,
-            None
-        );
+        let title = Personal::session_title(client, &policy.base, &policy, &personal.id, id)?;
+        if policy.role == Role::Owner {
+            assert!(matches!(
+                title.as_deref(),
+                Some("Report review" | "Private plans")
+            ));
+        } else {
+            assert!(title.is_none());
+        }
     }
 
     Ok(
@@ -283,18 +288,26 @@ impl Owner {
         let policy = self.policy();
         if next.is_some() {
             let home = Personal::enter(a, &c, self.target, &p, &policy.base, &policy).unwrap();
-            Personal::create_session(
-                Client {
-                    authority: a,
-                    credential: &c,
-                    target: self.target,
-                    parties: &p,
-                },
-                &policy.base,
-                &policy,
-                &home.id,
-            )
-            .unwrap();
+            use vis_store::SessionStore;
+            let root = policy
+                .base
+                .join(session::label(self.target.gateway, self.target.human));
+            for name in ["Report review", "Private plans"] {
+                let id = Personal::create_session(
+                    Client {
+                        authority: a,
+                        credential: &c,
+                        target: self.target,
+                        parties: &p,
+                    },
+                    &policy.base,
+                    &policy,
+                    &home.id,
+                )
+                .unwrap();
+                let db = SqliteStore::open(root.join("sessions")).unwrap();
+                assert!(db.session_update_title(&id, Some(name)).unwrap());
+            }
         }
         let page = overview(a, &c, self.target, &p, policy, next).unwrap();
         request.accepted.send(page).unwrap();
@@ -314,12 +327,11 @@ impl Owner {
         let files = Personal::enter_files(a, c, self.target, &p, &policy.base, &policy).unwrap();
         let page = overview(a, c, self.target, &p, policy, None).unwrap();
         let data: serde_json::Value = serde_json::from_slice(&page).unwrap();
-        assert_eq!(data["count"], 1);
+        assert_eq!(data["count"], 2);
         crate::store::project_admin::note_share::tests::Reader {
             person: self.person,
             owner: files.owner_pin(),
             project: data["id"].as_str().unwrap().into(),
-            session: data["sessions"][0].as_str().unwrap().into(),
         }
     }
 }

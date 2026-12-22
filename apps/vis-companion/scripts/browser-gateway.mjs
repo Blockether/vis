@@ -100,7 +100,7 @@ window.login = async function({ id, epoch, doc, key, owner }) {
     };
     if (owner) return {
       check: () => exchange({ check: true }),
-      decide: (ticket, accept) => exchange({ ticket, accept }),
+      decide: (ticket, session) => exchange({ ticket, session }),
       open: () => exchange({ open: true }),
     };
     const request = (project, action) => exchange({ project, action });
@@ -146,7 +146,7 @@ window.login = async function({ id, epoch, doc, key, owner }) {
       createElement(HeaderTitle, { name: data.name }),
       createElement(HeaderTally, { count: data.count, unit: 'session' }),
       data.next && !data.count && createElement(NewSessionButton, { machine: data.name, onPress: create })),
-      data.next && data.count === 1 && createElement(owner ? CouncilNote : PersonalNotes, { access: access(data) })));
+      data.next && data.count === (owner ? 2 : 1) && createElement(owner ? CouncilNote : PersonalNotes, { access: access(data) })));
   }
   show(project);
   return project.id;
@@ -311,15 +311,16 @@ async function run(engine) {
           await alice.goto(origin);
           await load(alice);
           const project = await alice.evaluate(data => window.login(data), { id, epoch, doc, key, owner });
-          await alice.getByText(/^1 session$/i).waitFor();
+          await alice.getByText(/^2 sessions$/i).waitFor();
           assert.deepEqual(await alice.evaluate(() => window.saved()), []);
-          const [sid] = await alice.evaluate(() => window.sessionIds);
+          const sid = await alice.evaluate(() => window.sessionIds);
+          assert.equal(new Set(sid).size, 2);
           if (!ownerProject) {
             ownerProject = project;
             ownerSession = sid;
           }
           assert.equal(project, ownerProject);
-          assert.equal(sid, ownerSession);
+          assert.deepEqual(sid, ownerSession);
           send(true);
         };
         for (let i = 0; i < 4; i++) {
@@ -360,6 +361,15 @@ async function run(engine) {
                 await notes.getByText('Invitation sent', { exact: true }).waitFor();
                 await council.getByRole('button', { name: 'Check invitations' }).click();
                 await council.getByText('Bob', { exact: true }).waitFor();
+                const join = council.getByRole('button', { name: 'Join Council' });
+                assert.ok(await join.isDisabled());
+                if (accept) {
+                  await council.getByRole('combobox', { name: 'Your session' }).click();
+                  await alice.getByRole('option', { name: 'Private plans' }).waitFor();
+                  await alice.getByRole('option', { name: 'Report review' }).click();
+                  assert.equal(await join.isDisabled(), false);
+                }
+                assert.equal(await page.getByText(/Private plans|Report review/).count(), 0);
                 await council.getByRole('button', { name: accept ? 'Join Council' : 'Decline' }).click();
                 if (accept) await openNote.waitFor();
                 else await council.getByText('Invitation declined', { exact: true }).waitFor();
@@ -394,7 +404,7 @@ async function run(engine) {
           }
         }
         await loginOwner();
-        assert.notEqual(session, ownerSession);
+        assert.ok(!ownerSession.includes(session));
         assert.equal(ownerCalls, 9);
         assert.equal(calls, 23);
       }

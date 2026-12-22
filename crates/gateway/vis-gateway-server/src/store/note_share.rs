@@ -302,6 +302,7 @@ impl Delivery {
         &self,
         requests: &mut Requests<'_>,
         client: Client<'_, impl Approved>,
+        selected: &str,
         council: Council<'_, impl Fn(&str) -> Option<Assigned<'a>>>,
         deliver: impl FnOnce(Vec<u8>),
     ) -> Result<()> {
@@ -314,6 +315,9 @@ impl Delivery {
         let roster = Roster::load(host, spaces)?;
         let rows = roster.resolve(host, spaces, &assigned)?;
         let route = &self.route;
+        if route.recipient != selected {
+            return Err(Error::Closed);
+        }
         let to = rows
             .iter()
             .find(|row| {

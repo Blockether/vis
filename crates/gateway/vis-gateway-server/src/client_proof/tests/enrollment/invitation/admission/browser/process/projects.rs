@@ -164,9 +164,12 @@ pub(super) fn exercise(
             Ok(browser)
         }))
         .unwrap();
+    let mut unselected = None;
     for step in 0..10 {
         if step == 3 {
-            invitations(&mut pair, &browser, &owner, &alice, post, tickets);
+            unselected = Some(invitations(
+                &mut pair, &browser, &owner, &alice, post, tickets,
+            ));
         }
         let request = post.recv_timeout(WAIT).unwrap();
         let input: Request = serde_json::from_slice(&request.proof).unwrap();
@@ -333,6 +336,15 @@ pub(super) fn exercise(
             ))
             .is_err()
         );
+        assert!(
+            pair.read_as(
+                &mut requests,
+                client(&alice),
+                &unselected.unwrap(),
+                |_| panic!("unselected session")
+            )
+            .is_err()
+        );
         pair.read(&mut requests, client(&alice), |bytes| {
             assert_eq!(bytes, b"Result 42");
             request
@@ -380,7 +392,7 @@ fn invitations(
     alice: &Credential,
     post: &Receiver<Post>,
     tickets: &[String],
-) {
+) -> String {
     let p = Parties {
         gateway: &browser.gateway,
         human: &browser.human,
@@ -428,27 +440,62 @@ fn invitations(
         ));
         reply(json!(true), start + 3);
         let reply = receive(json!({"check":true}));
-        let Decision::Ticket(ticket) = pair.invitation(&reader, Invite::Check).unwrap() else {
+        let Decision::Ticket(stale, _) = pair.invitation(&reader, Invite::Check).unwrap() else {
             panic!("missing invitation")
         };
-        if let Some(old) = previous.as_deref() {
-            assert!(pair.invitation(&reader, Invite::Decide(old, true)).is_err());
-        }
+        let Decision::Ticket(ticket, choices) = pair.invitation(&reader, Invite::Check).unwrap()
+        else {
+            panic!("missing invitation")
+        };
+        assert_eq!(choices.len(), 2);
+        let id = |name: &str| {
+            choices
+                .iter()
+                .find(|(_, title)| title == name)
+                .unwrap()
+                .0
+                .as_str()
+        };
+        let chosen = id("Report review");
+        let other = id("Private plans");
+        assert_ne!(chosen, other);
         assert!(
-            pair.invitation(&author, Invite::Decide(&ticket, true))
+            pair.invitation(&reader, Invite::Decide(&stale, Some(chosen)))
                 .is_err()
         );
-        reply(json!({"ticket":ticket,"from":"Bob"}), start + 2);
-        let reply = receive(json!({"ticket":ticket,"accept":accept}));
+        assert!(
+            pair.invitation(&reader, Invite::Decide(&ticket, Some("unknown")))
+                .is_err()
+        );
+        if let Some(old) = previous.as_deref() {
+            assert!(
+                pair.invitation(&reader, Invite::Decide(old, Some(chosen)))
+                    .is_err()
+            );
+        }
+        assert!(
+            pair.invitation(&author, Invite::Decide(&ticket, Some(chosen)))
+                .is_err()
+        );
+        let sessions: Vec<_> = choices
+            .iter()
+            .map(|(id, name)| json!({"id":id,"name":name}))
+            .collect();
+        reply(
+            json!({"ticket":ticket,"from":"Bob","space":"Report","sessions":sessions}),
+            start + 2,
+        );
+        let selected = accept.then_some(chosen);
+        let reply = receive(json!({"ticket":ticket,"session":selected}));
         let decision = pair
-            .invitation(&reader, Invite::Decide(&ticket, accept))
+            .invitation(&reader, Invite::Decide(&ticket, selected))
             .unwrap();
         assert!(matches!(
             (decision, accept),
             (Decision::Joined, true) | (Decision::Declined, false)
         ));
         assert!(
-            pair.invitation(&reader, Invite::Decide(&ticket, true))
+            pair.invitation(&reader, Invite::Decide(&ticket, Some(chosen)))
                 .is_err()
         );
         reply(json!(true), if accept { 18 } else { 8 });
@@ -459,6 +506,11 @@ fn invitations(
             (Decision::Joined, true) | (Decision::Declined, false)
         ));
         reply(json!(if accept { "joined" } else { "declined" }), start + 4);
+        if accept {
+            pair.assert_selected(chosen, other);
+            return other.to_owned();
+        }
         previous = Some(ticket);
     }
+    unreachable!()
 }

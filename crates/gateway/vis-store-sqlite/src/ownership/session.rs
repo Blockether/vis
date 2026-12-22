@@ -211,19 +211,44 @@ impl Binding {
     ) -> crate::Result<Option<String>> {
         self.check(db)?;
         db.query_row(
-                "SELECT st.title FROM session_soul s
+            &format!("SELECT st.title {} AND s.id=?4", Self::PERSONAL),
+            params![self.row, project, root, id],
+            |row| row.get(0),
+        )
+        .map_err(Into::into)
+    }
+
+    /// The newest active leaders in this person's pinned Personal project.
+    pub fn personal_choices(
+        &self,
+        store: &SqliteStore,
+        project: &str,
+        root: &str,
+    ) -> vis_store::Result<Vec<(String, Option<String>)>> {
+        store.read(|db| {
+            self.check(db)?;
+            crate::rows(
+                db,
+                &format!(
+                    "SELECT s.id,st.title {} ORDER BY s.created_at DESC,s.id LIMIT 100",
+                    Self::PERSONAL
+                ),
+                params![self.row, project, root],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+        })
+    }
+
+    const PERSONAL: &str = "FROM session_soul s
                  JOIN project p ON p.id=s.project_id AND p.owner_id=s.owner_id
                  JOIN session_state st ON st.id=(SELECT id FROM session_state
                     WHERE session_soul_id=s.id ORDER BY version DESC LIMIT 1)
                  JOIN session_root r ON r.id=st.root_id AND r.root=p.root
-                 WHERE s.id=?1 AND s.owner_id=?2 AND p.id=?3 AND p.root=?4
+                 WHERE s.owner_id=?1 AND p.id=?2 AND p.root=?3
                    AND p.name='Personal' AND p.archived_at IS NULL AND s.archived_at IS NULL
                    AND s.parent_state_id IS NULL AND st.parent_state_id IS NULL
                    AND s.forked_from_session_id IS NULL AND s.group_id IS NULL
-                   AND s.imported_from IS NULL AND s.external_id IS NULL AND s.claimed_at IS NOT NULL",
-                params![id,self.row,project,root],|row|row.get(0)
-            ).map_err(Into::into)
-    }
+                   AND s.imported_from IS NULL AND s.external_id IS NULL AND s.claimed_at IS NOT NULL";
 
     /// Check the owner and load the session in the same read transaction.
     pub fn resume(&self, store: &SqliteStore, id: &str) -> vis_store::Result<Option<Session>> {
@@ -366,6 +391,34 @@ mod tests {
             owner.personal_title(&store, "mine", "/bob", &id).unwrap(),
             None
         );
+        assert_eq!(
+            owner.personal_choices(&store, "mine", "/bob").unwrap(),
+            [(id.clone(), None)]
+        );
+        for (binding, root) in [(&other, "/bob"), (&owner, "/alice")] {
+            assert!(
+                binding
+                    .personal_choices(&store, "mine", root)
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+        let archived = owner
+            .create_personal(&store, "mine", "/bob", || true)
+            .unwrap();
+        store
+            .write(|db| {
+                db.execute(
+                    "UPDATE session_soul SET archived_at=42 WHERE id=?1",
+                    [&archived],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(
+            owner.personal_choices(&store, "mine", "/bob").unwrap(),
+            [(id.clone(), None)]
+        );
         assert!(other.personal_title(&store, "mine", "/bob", &id).is_err());
         assert!(owner.personal_title(&store, "mine", "/alice", &id).is_err());
         assert!(owner.resume(&store, &id).unwrap().is_none());
@@ -399,7 +452,13 @@ mod tests {
                 .create_personal(&store, "mine", "/bob", || true)
                 .is_err()
         );
-        assert_eq!(page(None).total, 1);
+        assert_eq!(page(None).total, 2);
+        assert!(
+            owner
+                .personal_choices(&store, "mine", "/bob")
+                .unwrap()
+                .is_empty()
+        );
         assert!(owner.personal_title(&store, "mine", "/bob", &id).is_err());
     }
 

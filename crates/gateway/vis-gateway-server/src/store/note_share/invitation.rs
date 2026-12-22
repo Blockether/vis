@@ -1,5 +1,5 @@
-//! A host-selected pair of private sessions. The browser only sees a short-lived
-//! decision ticket. Neither a person ID nor a session ID grants access.
+//! The author invites a person. Only that person selects their session.
+//! The decision ticket binds the offered IDs to the recipient login.
 use super::*;
 use crate::client_proof::{credentials::Login, session::label};
 use vis_crypto::genesis::Participant;
@@ -11,13 +11,14 @@ use vis_store_sqlite::{
 pub(in crate::store) struct Participants<'a> {
     pub host: &'a Genesis,
     pub author: (&'a str, Assigned<'a>),
-    pub reader: (&'a str, Assigned<'a>),
+    pub reader: Assigned<'a>,
 }
 
 struct Offer {
     key: Invitation,
     ticket: String,
     shown: Option<Login>,
+    choices: Vec<String>,
     issued: Instant,
     expires_at: i64,
 }
@@ -25,9 +26,10 @@ struct Offer {
 pub(in crate::store) struct Connection {
     space: SpaceId,
     author: (HumanId, String),
-    reader: (HumanId, String),
+    reader: HumanId,
+    selected: Option<String>,
     offer: Option<Offer>,
-    joined: bool,
+
     generations: [u64; 4],
 }
 
@@ -35,14 +37,14 @@ pub(crate) enum Action<'a> {
     Invite,
     Status,
     Check,
-    Decide(&'a str, bool),
+    Decide(&'a str, Option<&'a str>),
 }
 
 pub(crate) enum Reply {
     Pending,
     Declined,
     Joined,
-    Ticket(String),
+    Ticket(String, Vec<(String, String)>),
 }
 
 fn now() -> Option<i64> {
@@ -52,8 +54,12 @@ fn now() -> Option<i64> {
 }
 
 impl Connection {
+    pub fn recipient(&self) -> Result<&str> {
+        self.selected.as_deref().ok_or(Error::Closed)
+    }
     pub fn joined(&self) -> Result<(&SpaceId, [u64; 4])> {
-        self.joined
+        self.selected
+            .is_some()
             .then_some((&self.space, self.generations))
             .ok_or(Error::Closed)
     }
@@ -68,14 +74,20 @@ impl Participants<'_> {
         action: Action<'_>,
     ) -> Result<Reply> {
         let (from, a) = &self.author;
-        let (to, b) = &self.reader;
+        let b = &self.reader;
+        let selected = match action {
+            Action::Decide(_, choice) => choice,
+            Action::Status => state.as_ref().and_then(|link| link.selected.as_deref()),
+            _ => None,
+        }
+        .map(str::to_owned);
         let host = self.host;
         let actor = match action {
             Action::Invite | Action::Status => a.owner,
             _ => b.owner,
         };
         if a.owner == b.owner
-            || from == to
+            || selected.as_deref() == Some(*from)
             || client.target.human != actor.id()
             || client.target.gateway != host.id()
         {
@@ -84,7 +96,7 @@ impl Participants<'_> {
         client
             .authority
             .interactive(client.credential, client.target, client.parties, |proof| {
-                let pin = |(_, row): &(&str, Assigned<'_>)| {
+                let pin = |row: &Assigned<'_>| {
                     let owner = row
                         .members
                         .owner(host.id(), row.owner.id())
@@ -94,19 +106,39 @@ impl Participants<'_> {
                         subject: label(host.id(), row.owner.id()),
                     })
                 };
-                let pins = [&self.author, &self.reader].map(|participant| {
-                    let (id, row) = participant;
-                    Ok::<_, Error>(SessionStorePins {
-                        store: row.store,
+                let first = SessionStorePins {
+                    store: a.store,
+                    sessions: vec![SessionPin {
+                        owner: pin(a)?,
+                        id: from,
+                        personal: Some(a.personal.ok_or(Error::Closed)?),
+                    }],
+                };
+                let owner = pin(b)?;
+                let personal = b.personal.ok_or(Error::Closed)?;
+                let mut choices = Vec::new();
+                if matches!(action, Action::Check) {
+                    for (id, title) in
+                        owner.personal_choices(b.store, personal.project, personal.root)?
+                    {
+                        let name = title
+                            .filter(|t| !t.trim().is_empty())
+                            .unwrap_or_else(|| format!("Untitled ({id})"));
+                        choices.push((id, name));
+                    }
+                }
+                let mut pins = vec![first];
+                if let Some(id) = selected.as_deref() {
+                    pins.push(SessionStorePins {
+                        store: b.store,
                         sessions: vec![SessionPin {
-                            owner: pin(participant)?,
+                            owner,
                             id,
-                            personal: Some(row.personal.ok_or(Error::Closed)?),
+                            personal: Some(personal),
                         }],
-                    })
-                });
-                let [first, second] = pins;
-                with_pinned(&[first?, second?], || {
+                    });
+                }
+                with_pinned(&pins, || {
                     let current = || {
                         now().filter(|t| {
                             proof.current() && t.cast_unsigned() < a.expires_at.min(b.expires_at)
@@ -134,16 +166,13 @@ impl Participants<'_> {
                             generations: [admin.generation().cast_unsigned(), generation, 0, 0],
                             space,
                             author: (a.owner, from.to_string()),
-                            reader: (b.owner, to.to_string()),
+                            reader: b.owner,
                             offer: None,
-                            joined: false,
+                            selected: None,
                         });
                     }
                     let link = state.as_mut().ok_or(Error::Closed)?;
-                    if link.author.0 != a.owner
-                        || link.author.1 != *from
-                        || link.reader.0 != b.owner
-                        || link.reader.1 != *to
+                    if link.author.0 != a.owner || link.author.1 != *from || link.reader != b.owner
                     {
                         return Err(Error::Closed);
                     }
@@ -160,7 +189,7 @@ impl Participants<'_> {
                     {
                         return Err(Error::Closed);
                     }
-                    if link.joined {
+                    if let Some(to) = link.selected.as_deref() {
                         return if matches!(action, Action::Status)
                             && generation(spaces, &reader)? == link.generations[2]
                             && generation(spaces, &session(to)?)? == link.generations[3]
@@ -191,6 +220,7 @@ impl Participants<'_> {
                                 key,
                                 ticket,
                                 shown: None,
+                                choices: Vec::new(),
                                 issued: Instant::now(),
                                 expires_at,
                             });
@@ -204,9 +234,11 @@ impl Participants<'_> {
                         Action::Check => {
                             let offer = link.offer.as_mut().ok_or(Error::Closed)?;
                             offer.shown = Some(client.credential.login());
-                            Ok(Reply::Ticket(offer.ticket.clone()))
+                            offer.ticket = nonce()?;
+                            offer.choices = choices.iter().map(|(id, _)| id.clone()).collect();
+                            Ok(Reply::Ticket(offer.ticket.clone(), choices))
                         }
-                        Action::Decide(ticket, accept) => {
+                        Action::Decide(ticket, choice) => {
                             let offer = link
                                 .offer
                                 .as_ref()
@@ -217,7 +249,10 @@ impl Participants<'_> {
                                             .is_some_and(|login| login.matches(client.credential))
                                 })
                                 .ok_or(Error::Closed)?;
-                            if accept {
+                            if let Some(to) = choice {
+                                if !offer.choices.iter().any(|id| id == to) {
+                                    return Err(Error::Closed);
+                                }
                                 let joined = spaces.accept_invitation_with_session(
                                     space,
                                     &reader,
@@ -230,8 +265,8 @@ impl Participants<'_> {
                                 spaces.revoke_invitation(&admin, offer.key, current)?;
                             }
                             link.offer = None;
-                            link.joined = accept;
-                            Ok(if accept {
+                            link.selected = choice.map(str::to_owned);
+                            Ok(if choice.is_some() {
                                 Reply::Joined
                             } else {
                                 Reply::Declined
