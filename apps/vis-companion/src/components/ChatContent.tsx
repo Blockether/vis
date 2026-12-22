@@ -6955,35 +6955,54 @@ function RichUserMessage({
 }: UserMessageProps) {
 
   const parts = parseUserMessage(children);
-  const words = parts.some((part) => part.type !== 'text' || part.text.trim() !== '');
   // Tool artifacts render in the assistant trace.
   const userAttachments = useMemo(
     () => (attachments ?? []).filter((a) => (a.source ?? 'user') === 'user'),
     [attachments],
   );
+  return (
+    <article className={requestArticle} data-transcript-message data-search-side="request">
+      <UserMessageHeading position={position} createdAt={createdAt} parts={parts} />
+      <RichMessageBody parts={parts} attachments={userAttachments} client={client} sid={sid} turnId={turnId} />
+    </article>
+  );
+}
+
+/** The caller supplies authorized inline bytes. This view has no session to read from. */
+export function ConversationAttachment({ attachment }: { attachment: TranscriptAttachment }) {
+  if (!hasAttachmentBytes(attachment)) return null;
+  return <RichMessageBody parts={[]} attachments={[attachment]} />;
+}
+
+function RichMessageBody({
+  parts, attachments, client, sid, turnId,
+}: Pick<UserMessageProps, 'client' | 'sid' | 'turnId'> & {
+  parts: UserMessagePart[];
+  attachments: TranscriptAttachment[];
+}) {
+  const words = parts.some((part) => part.type !== 'text' || part.text.trim() !== '');
   // An empty request still parses to ONE empty text part, so "is there a body?" is
   // a question about the WORDS, never about the array's length. A message with
   // nothing at all in it keeps its bubble, because that empty paper is all there
   // is of it; a message whose whole content is the file it carries does not,
   // because the attachment below already stands for it.
-  const hasBody = words || userAttachments.length === 0 || userAttachments.some((att) => att.media_type.startsWith('image/'));
   // The person already saw the pictures they sent: each one is a chip in the line, never a plate.
-  const stored = useStoredBytes(userAttachments, client, sid, turnId);
-  const pictures = userAttachments.filter((att) => att.media_type.startsWith('image/'));
+  const stored = useStoredBytes(attachments, client, sid, turnId);
+  const pictures = attachments.filter((att) => att.media_type.startsWith('image/'));
+  const hasBody = words || attachments.length === 0 || pictures.length > 0;
   // The bubble uses the same prose rule as answers. Its raw text can contain
   // paths and URLs that the renderer cannot scope separately, so `break-words` remains
   // the last-resort overflow guard while hyphenation keeps the rag even.
   return (
-    <article className={requestArticle} data-transcript-message data-search-side="request">
-      <UserMessageHeading position={position} createdAt={createdAt} parts={parts} />
+    <>
       {hasBody ? (
         <div className={requestText} data-search-text>
           <UserMessageParts parts={parts} pictures={pictures} stored={stored} sid={sid} turnId={turnId} />
         </div>
       ) : null}
-      {userAttachments.length > 0 && (
-        <UserAttachments attachments={userAttachments} stored={stored} />
+      {attachments.length > 0 && (
+        <UserAttachments attachments={attachments} stored={stored} />
       )}
-    </article>
+    </>
   );
 }
