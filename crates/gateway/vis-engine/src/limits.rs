@@ -137,6 +137,7 @@ fn call_key(name: &str, input: &Value) -> String {
     let mut args = canonical(input);
     if let Some(fields) = args.as_object_mut() {
         fields.remove("title");
+        fields.remove("progress");
     }
     format!("{name}\u{0}{args}")
 }
@@ -184,7 +185,10 @@ mod tests {
     #[test]
     fn key_order_and_outer_space_do_not_change_the_call() {
         assert_eq!(
-            call_key("py3", &json!({"code":"print(1)","title":"Count"})),
+            call_key(
+                "py3",
+                &json!({"code":"print(1)","title":"Count","progress":"Counting rows."})
+            ),
             call_key("py3", &json!({"code":"print(1)"}))
         );
         assert_eq!(

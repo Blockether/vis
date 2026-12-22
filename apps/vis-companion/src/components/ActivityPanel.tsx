@@ -1420,7 +1420,7 @@ function groupFacts(rows: readonly ActivityRow[]): string {
 /** Coalesce read presentations, never the invocations used by counts, history or copy. */
 function mergeReadRows(rows: readonly ActivityRow[]): ActivityRow[] {
   const groups: ActivityRow[][] = [];
-  const byTarget = new Map<string, ActivityRow[]>();
+  let previous: string | undefined;
   for (const row of rows) {
     const presentation = row.presentation;
     const key =
@@ -1434,13 +1434,9 @@ function mergeReadRows(rows: readonly ActivityRow[]): ActivityRow[] {
       !row.evidence.some((item) => item.kind === 'error' || item.kind === 'diff')
         ? row.read_key
         : undefined;
-    const existing = key ? byTarget.get(key) : undefined;
-    if (existing) existing.push(row);
-    else {
-      const group = [row];
-      groups.push(group);
-      if (key) byTarget.set(key, group);
-    }
+    if (key && previous === key) groups[groups.length - 1].push(row);
+    else groups.push([row]);
+    previous = key ? key : undefined;
   }
   return groups.map((reads) => {
     const first = reads[0];
@@ -1478,7 +1474,7 @@ function mergeReadRows(rows: readonly ActivityRow[]): ActivityRow[] {
 /** Combine same-file patch previews, keeping the original invocations available for history. */
 function mergePatchRows(rows: readonly ActivityRow[]): ActivityRow[] {
   const groups: ActivityRow[][] = [];
-  const byTarget = new Map<string, ActivityRow[]>();
+  let previous: string | undefined;
   for (const row of rows) {
     const diffs = row.evidence.filter((item): item is ActivityDiffEvidence => item.kind === 'diff');
     const presentation = row.presentation;
@@ -1496,13 +1492,9 @@ function mergePatchRows(rows: readonly ActivityRow[]): ActivityRow[] {
           !presentation.content.length &&
           !presentation.sections?.length
         : row.fallback?.headline === 'Edited' && row.fallback.object === target);
-    const existing = eligible ? byTarget.get(target) : undefined;
-    if (existing) existing.push(row);
-    else {
-      const members = [row];
-      groups.push(members);
-      if (eligible) byTarget.set(target, members);
-    }
+    if (eligible && previous === target) groups[groups.length - 1].push(row);
+    else groups.push([row]);
+    previous = eligible ? target : undefined;
   }
   return groups.map((patches) => {
     const first = patches[0];
@@ -1574,7 +1566,7 @@ function groupsByArgument(group: OperationGroup) {
   // A single call already has the first invocation id used by argumentGroups.
   // Keep the keyed group so a later repeat preserves the open step.
   if (group.rows.length === 1) return [group];
-  return argumentGroups(mergePatchRows(mergeReadRows(group.rows))).map(({ id, rows }) => ({
+  return argumentGroups(mergePatchRows(mergeReadRows(group.rows)), 'adjacent').map(({ id, rows }) => ({
     id, rows, label: activityStepObject(rows[0]) || group.label,
   }));
 }
@@ -1669,7 +1661,7 @@ function OperationIcon({ row }: { row: ActivityRow }) {
 }
 
 function ActivityThread({ activity }: { activity?: ActivityProjection }) {
-  const groups = operationGroups(activity?.rows ?? []);
+  const groups = operationGroups(activity?.rows ?? [], 'adjacent');
   return (
     <ol aria-label="Operation groups" data-activity-chronology className="relative min-w-0 before:absolute before:inset-y-3.5 before:left-[7px] before:border-l before:border-edge-strong">
       {groups.map((group) => (

@@ -393,16 +393,16 @@ describe('joined Activity operation groups', () => {
     };
   }
 
-  it('collapses identical arguments, preserves different/unknown calls and every outcome', () => {
+  it('collapses adjacent identical arguments, preserves different/unknown calls and every outcome', () => {
     const activity = activityProjectionFromWire(argumentCases[0].projection)!;
     const { rerender } = render(<ActivityPanel activity={activity} />);
     fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
-    fireEvent.click(screen.getByRole('button', { name: /Search ×6/ }));
-    const repeat = screen.getByRole('button', { name: /same query ×3/ });
+    fireEvent.click(screen.getByRole('button', { name: /Search ×5/ }));
+    const repeat = screen.getByRole('button', { name: /same query ×2/ });
     expect(repeat.textContent).toContain('1 running');
     expect(repeat.textContent).toContain('1 failed');
     expect(repeat.getAttribute('aria-expanded')).toBe('false');
-    expect(document.querySelector('[data-activity-row="0:search-1"]')).toBeNull();
+    expect(document.querySelector('[data-activity-row="0:search-3"]')).toBeNull();
     for (const id of ['search-2', 'unknown-1', 'unknown-2', 'read-1']) {
       expect(document.querySelector(`[data-activity-row="0:${id}"]`)).toBeInTheDocument();
     }
@@ -447,7 +447,7 @@ describe('joined Activity operation groups', () => {
       />,
     );
     expect(
-      screen.getByRole('button', { name: /same query ×3/ }).getAttribute('aria-expanded'),
+      screen.getByRole('button', { name: /same query ×2/ }).getAttribute('aria-expanded'),
     ).toBe('true');
     expect(screen.getByText('First search: 2 matches')).toBeVisible();
     fireEvent.click(
@@ -492,36 +492,23 @@ describe('joined Activity operation groups', () => {
     );
   });
 
-  it('keeps ten interleaved read and search runs in one group each', () => {
+  it('keeps interleaved operations in invocation order across live updates', () => {
     const activity = reads();
     const rows = Array.from({ length: 20 }, (_, sequence) => ({
-      ...activity.rows[0],
-      id: `call-${sequence}`,
-      sequence,
+      ...activity.rows[0], id: `call-${sequence}`, sequence,
       operation: sequence % 2 ? 'grep' : 'cat',
     }));
-    const { rerender } = render(<ActivityPanel activity={{ ...activity, rows }} />);
+    const panel = (count: number) => (
+      <ActivityPanel activity={{ ...activity, rows: rows.slice(0, count).reverse() }} />
+    );
+    const { rerender } = render(panel(10));
     fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
-    expect(document.querySelectorAll('[data-activity-group]')).toHaveLength(2);
-    expect(screen.getByRole('button', { name: /Search ×10/ })).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: /Read ×10/ }));
-    expect(
-      [...document.querySelectorAll('[data-activity-row]')].map((row) =>
+    for (const count of [10, 20]) {
+      rerender(panel(count));
+      expect([...document.querySelectorAll('[data-activity-row]')].map(row =>
         row.getAttribute('data-activity-row'),
-      ),
-    ).toEqual(rows.filter((row) => row.operation === 'cat').map((row) => `0:${row.id}`));
-    rerender(
-      <ActivityPanel
-        activity={{
-          ...activity,
-          rows: [...rows, { ...rows[0], id: 'last-read', sequence: 20 }],
-        }}
-      />,
-    );
-    expect(screen.getByRole('button', { name: /Read ×11/ }).getAttribute('aria-expanded')).toBe(
-      'true',
-    );
-    expect(document.querySelectorAll('[data-activity-group]')).toHaveLength(2);
+      )).toEqual(rows.slice(0, count).map(row => `0:${row.id}`));
+    }
   });
 
   it('counts failed and cancelled outcomes in a collapsed group and prints neither', () => {

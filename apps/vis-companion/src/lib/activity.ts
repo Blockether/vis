@@ -136,11 +136,12 @@ function inSequence(rows: readonly ActivityRow[]): readonly ActivityRow[] {
 }
 
 /** Exact operation/argument pairs, within one block. Unknown keys never collapse. */
-export function argumentGroups(rows: readonly ActivityRow[]): ArgumentGroup[] {
+export function argumentGroups(rows: readonly ActivityRow[], mode: 'all' | 'adjacent' = 'all'): ArgumentGroup[] {
   const groups: ArgumentGroup[] = [];
   const byArguments = new Map<string, ArgumentGroup>();
   for (const row of inSequence(rows)) {
     const key = row.argument_key ? JSON.stringify([row.operation, row.argument_key]) : undefined;
+    if (mode === 'adjacent' && (!key || !byArguments.has(key))) byArguments.clear();
     const existing = key === undefined ? undefined : byArguments.get(key);
     if (existing) existing.rows.push(row);
     else {
@@ -159,18 +160,24 @@ export function argumentGroups(rows: readonly ActivityRow[]): ArgumentGroup[] {
  * Canonical labels win; otherwise use the first nonblank presentation headline,
  * falling back to the operation name when no member has one.
  */
-export function operationGroups(rows: readonly ActivityRow[]): OperationGroup[] {
+export function operationGroups(rows: readonly ActivityRow[], mode: 'all' | 'adjacent' = 'all'): OperationGroup[] {
   const labels: Readonly<Record<string, string>> =
     activitySchema.$defs.row.properties.operation['x-vis-group-labels'];
+  const groups: [string, ActivityRow[]][] = [];
   const byOperation = new Map<string, ActivityRow[]>();
   for (const row of inSequence(rows)) {
     const operation =
       row.presenter === 'shell' ? 'shell' : (languageKind(row) ?? row.operation);
     const members = byOperation.get(operation);
     if (members) members.push(row);
-    else byOperation.set(operation, [row]);
+    else {
+      const rows = [row];
+      groups.push([operation, rows]);
+      if (mode === 'adjacent') byOperation.clear();
+      byOperation.set(operation, rows);
+    }
   }
-  return [...byOperation].map(([operation, members]) => Object.hasOwn(LANGUAGE_GROUPS, operation) ? {
+  return groups.map(([operation, members]) => Object.hasOwn(LANGUAGE_GROUPS, operation) ? {
     id: firstInvocationId(members[0]),
     label: languageLabel(operation as LanguageKind, members),
     rows: members,

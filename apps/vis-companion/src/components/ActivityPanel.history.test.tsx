@@ -123,7 +123,9 @@ it('keeps each invocation once when a new live page splits a cached group', asyn
   view.rerender(paint(latest));
   expect(document.querySelector(`${group} [data-activity-row="0:op-1"]`)).toBeNull();
   expect(document.querySelector(`${group} [data-activity-row="0:op-2"]`)).not.toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: /Read ×2/ }));
+  expect([...document.querySelectorAll('[data-activity-row]')].map(row =>
+    row.getAttribute('data-activity-row'),
+  )).toEqual(['0:op-1', '0:group', '0:op-2', '0:op-3']);
   expect(screen.getByText('Newest read')).toBeVisible();
   expect(document.querySelectorAll('[data-activity-row="0:op-1"]')).toHaveLength(1);
   expect(document.querySelector('[data-activity-row="0:op-3"]')).not.toBeNull();

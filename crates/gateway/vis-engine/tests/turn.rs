@@ -2207,8 +2207,9 @@ fn public_tool_progress_is_optional_and_never_echoes_a_preamble() {
             ("a", "Checking records."),
             ("b", "Checking records."),
             ("c", "Other note."),
+            ("d", "Native update."),
         ] {
-            let mut message = if id == "c" {
+            let mut message = if matches!(id, "c" | "d") {
                 parts("Native update.")
             } else {
                 vec![]
@@ -2216,7 +2217,7 @@ fn public_tool_progress_is_optional_and_never_echoes_a_preamble() {
             message.push(call(
                 id,
                 "do",
-                json!({"src":id,"progress":note,"title":"Read records"}),
+                json!({"src":id,"progress":note,"title":if id == "b" { "Check totals" } else { "Read records" }}),
             ));
             scripts.push(Script::Frames(vec![finish(
                 message,
@@ -2227,7 +2228,7 @@ fn public_tool_progress_is_optional_and_never_echoes_a_preamble() {
         let host = Scripted::new(scripts);
         host.results
             .borrow_mut()
-            .extend((0..3).map(|_| ToolResult::default()));
+            .extend((0..4).map(|_| ToolResult::default()));
         run_ready(run_turn(host.ports(&Ordinary), turn, &Cancel::default())).unwrap();
         let records = host.records.borrow();
         let notes = records
@@ -2237,14 +2238,32 @@ fn public_tool_progress_is_optional_and_never_echoes_a_preamble() {
                 _ => None,
             })
             .collect::<Vec<_>>();
-        assert_eq!(
-            notes,
-            if enabled {
-                vec!["Checking records.", "Native update."]
-            } else {
-                vec!["Native update."]
-            }
-        );
+        assert_eq!(notes, ["Native update.", "Native update."]);
+        if enabled {
+            let events = host.events.borrow();
+            let starts: Vec<_> = events
+                .iter()
+                .filter(|e| e.kind == "block.started")
+                .collect();
+            assert_eq!(starts[0].payload["comment"], "Checking records.");
+            assert_eq!(starts[1].payload["step_title"], "Check totals");
+            assert!(starts[1].payload.get("comment").is_none());
+        }
+        let comments = records
+            .iter()
+            .filter_map(|record| match record {
+                Record::Step(step) => Some(step.stored_forms()),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|row| row.get("comment").cloned())
+            .collect::<Vec<_>>();
+        let expected = if enabled {
+            vec![json!("Checking records."), json!("Other note.")]
+        } else {
+            vec![]
+        };
+        assert_eq!(comments, expected);
     }
 }
 
@@ -2267,12 +2286,16 @@ fn progress_can_come_from_any_call_in_a_batch() {
         .extend((0..3).map(|_| ToolResult::default()));
     run_ready(run_turn(host.ports(&Ordinary), turn, &Cancel::default())).unwrap();
     let records = host.records.borrow();
-    let notes = records
+    let step = records
         .iter()
-        .filter_map(|record| match record {
-            Record::Step(step) => step.assistant_prose.as_deref(),
+        .find_map(|r| match r {
+            Record::Step(step) if !step.forms.is_empty() => Some(step),
             _ => None,
         })
-        .collect::<Vec<_>>();
-    assert_eq!(notes, ["Checking records."]);
+        .unwrap();
+    assert!(step.assistant_prose.is_none());
+    let forms = step.stored_forms();
+    assert!(forms[0].get("comment").is_none());
+    assert_eq!(forms[1]["comment"], "Checking records.");
+    assert!(forms[2].get("comment").is_none());
 }

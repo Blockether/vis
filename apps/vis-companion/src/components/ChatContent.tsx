@@ -1832,9 +1832,7 @@ function FormCode({ value, language, interrupted, title, action, icon }: {
   );
 }
 
-type ExecutionForm = TranscriptForm & { attemptNote?: string };
-
-const ExecutionResult = memo(function ExecutionResult({ form }: { form: ExecutionForm }) {
+const ExecutionResult = memo(function ExecutionResult({ form }: { form: TranscriptForm }) {
   const code = formCode(form);
   const stdout = form.stdout?.trimEnd() ?? '';
   const preview = outputPreview(stdout);
@@ -1860,7 +1858,7 @@ const ExecutionResult = memo(function ExecutionResult({ form }: { form: Executio
     return stop;
   }, [clipped, preview]);
 
-  const title = useMemo(() => form.attemptNote || digestCaption('', form.activity?.rows ?? [], [form], []).title, [form]);
+  const title = useMemo(() => digestCaption('', form.activity?.rows ?? [], [form], []).title, [form]);
   if (!code && !stdout) return null;
   const toggle = expandable && (
     <Button variant="plain" nativeClick
@@ -2110,6 +2108,15 @@ function OwnedRuns({
   );
 }
 
+function ActivityNote({ panel, text }: { panel: DigestPanel; text?: string }) {
+  if (!text?.trim() || (panel !== 'activity' && panel !== 'single')) return null;
+  return (
+    <div className="mb-(--layout-xs) border-l border-edge-strong px-(--layout-md) py-(--layout-compact) type-progress text-vis-message">
+      <Markdown compact searchText>{text}</Markdown>
+    </div>
+  );
+}
+
 const FormTrace = memo(function FormTrace({
   forms,
   formKeys,
@@ -2121,7 +2128,7 @@ const FormTrace = memo(function FormTrace({
   sid,
   panel,
 }: {
-  forms: ExecutionForm[];
+  forms: TranscriptForm[];
   formKeys: string[];
   live?: boolean;
   panel: DigestPanel;
@@ -2138,11 +2145,7 @@ const FormTrace = memo(function FormTrace({
   const hasActivity = detectedActivity || ownedViews.length > 0 || ownedAttachments.length > 0;
   return (
     <div className={rises ? `min-w-0 ${transcriptRiseClass}` : 'min-w-0'}>
-      {forms[0].comment?.trim() && (
-        <div className="mb-(--layout-xs) border-l border-edge-strong px-(--layout-md) py-(--layout-compact) type-progress text-vis-message">
-          <Markdown compact>{forms[0].comment}</Markdown>
-        </div>
-      )}
+      <ActivityNote panel={panel} text={forms[0].comment} />
       {panel === 'results' && (
         <div className="grid min-w-0 gap-(--layout-compact)">
           {forms.map((member, index) => <ExecutionResult key={formKeys[index]} form={member} />)}
@@ -3091,7 +3094,7 @@ type Chunk =
       kind: 'code';
       key: string;
       step: number;
-      forms: ExecutionForm[];
+      forms: TranscriptForm[];
       formKeys: string[];
       isRuntimeCode: boolean;
     }
@@ -3251,7 +3254,7 @@ function digestContent(chunks: Chunk[], hasRun: boolean, thinking: boolean) {
     for (const form of chunk.forms) {
       if (isFailure(form)) failures.push(form);
       const history = form.activity?.history;
-      activity ||= Boolean(form.activity?.rows.length ||
+      activity ||= Boolean(form.comment?.trim() || form.activity?.rows.length ||
         (history && history.total > 0 && (history.after > 0 || history.next_after !== null)));
       code ||= Boolean(formCode(form));
       results ||= Boolean(form.stdout?.trimEnd()) && !hiddenForm(form);
@@ -3663,12 +3666,8 @@ function useTraceDigest(
     const built: Chunk[] = [];
     segment.items.forEach((entry) => {
       const step = stepOf(entry.iteration, entry.index);
-      // The first note introduces the group. Each retry names its own first visible call.
-      let note = entry === segment.head ? '' : entry.prose;
-      entry.forms.forEach((source, formIndex) => {
-        if (hiddenForm(source)) return;
-        const form: ExecutionForm = note ? { ...source, attemptNote: note } : source;
-        note = '';
+      entry.forms.forEach((form, formIndex) => {
+        if (hiddenForm(form)) return;
         const key = `${traceEntryKey(entry)}-${formIndex}-${form.scope ?? 'form'}`;
         const isRuntimeCode = isRuntimeCodeBlock(form);
         // A failed call can have stdout and a diagnostic even without source.
@@ -3907,6 +3906,11 @@ const TraceSegment = memo(function TraceSegment({
           )}
         </CollapsibleContent>
       )}
+      {segment.items.slice(1).map(entry => entry.prose && (
+        <div key={traceEntryKey(entry)} className="py-(--layout-xs) type-progress text-vis-message">
+          <Markdown searchText>{entry.prose}</Markdown>
+        </div>
+      ))}
       {client && sid && (
         <TraceMedia
           client={client}

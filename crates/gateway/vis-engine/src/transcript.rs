@@ -126,16 +126,10 @@ pub struct Form {
     pub result: ToolResult,
 }
 
-/// Keep batches and retries in the same goal. A fresh public update can
-/// introduce another goal after the previous operation succeeded.
-pub(crate) fn starts_goal(previous: Option<&Step>, update: bool) -> bool {
-    previous.is_none_or(|step| {
-        step.forms.is_empty()
-            || (update && step.forms.iter().all(|form| form.result.error.is_none()))
-    })
-}
-
-pub(crate) fn add_step_title(row: &mut Value, call: &ToolCall) {
+pub(crate) fn add_step_metadata(row: &mut Value, call: &ToolCall) {
+    if let Some(note) = call.input.get("progress").and_then(Value::as_str) {
+        row["comment"] = json!(note);
+    }
     if let Some(title) = call
         .input
         .get("title")
@@ -153,7 +147,7 @@ impl Form {
     pub fn to_wire(&self, form_index: usize) -> Value {
         let mut row = json!({"position": form_index, "code": self.code, "svar_tool_call_id": self.call.id,
                              "tool_name": self.call.name});
-        add_step_title(&mut row, &self.call);
+        add_step_metadata(&mut row, &self.call);
         block_display(&mut row, &self.code, self.display_language.as_deref());
         self.result.display_fields(&mut row);
         if let Some(stdout) = self.result.display_stdout() {
@@ -262,7 +256,7 @@ impl Step {
             .map(|form| {
                 let mut row = json!({"src":form.code,"tag":"observation","block_kind":"code",
                 "tool_call_id":form.call.id,"tool_name":form.call.name});
-                add_step_title(&mut row, &form.call);
+                add_step_metadata(&mut row, &form.call);
                 if let Some(scope) = &scope {
                     row["scope"] = json!(scope);
                 }
@@ -1120,10 +1114,9 @@ mod tests {
         step.forms[0].call.input["title"] = json!("  Search logs  ");
         assert_eq!(step.forms[0].to_wire(0)["step_title"], "Search logs");
         assert_eq!(step.stored_forms()[0]["step_title"], "Search logs");
-        assert!(!starts_goal(Some(&step), false));
-        assert!(starts_goal(Some(&step), true));
-        step.forms[0].result.error = Some("failed".into());
-        assert!(!starts_goal(Some(&step), true));
+        step.forms[0].call.input["progress"] = json!("Checking paths.");
+        assert_eq!(step.forms[0].to_wire(0)["comment"], "Checking paths.");
+        assert_eq!(step.stored_forms()[0]["comment"], "Checking paths.");
         step.forms[0].call.input["title"] = json!("bad\nlabel");
         assert!(step.forms[0].to_wire(0).get("step_title").is_none());
     }

@@ -1374,6 +1374,7 @@ impl<P: Policy> Driver<'_, P> {
                 calls.iter().map(|call| call.source.clone()),
             );
         }
+        let mut progress = None;
         // Only consume metadata from the execution copy. Replay needs the original arguments.
         for call in &mut calls {
             if request.request.tools.iter().any(|tool| {
@@ -1382,13 +1383,14 @@ impl<P: Policy> Driver<'_, P> {
                     && tool.schema["properties"].get("title").is_some()
             }) && let Some(fields) = call.call.input.as_object_mut()
                 && let Some(value) = fields.remove("progress")
-                && step.assistant_prose.is_none()
+                && progress.is_none()
                 && self.ports.policy.expose_reply_prose()
                 && let Some(note) = value.as_str().map(str::trim)
                 && !note.is_empty()
                 && !note.chars().any(char::is_control)
                 && note.chars().count() <= 300
                 && note != call.source.trim()
+                && Some(note) != step.assistant_prose.as_deref().map(str::trim)
                 && Some(note) != fields.get("title").and_then(Value::as_str).map(str::trim)
             {
                 let note = self.ports.policy.mask(&self.run.session_id, note).await;
@@ -1397,9 +1399,10 @@ impl<P: Policy> Driver<'_, P> {
                     .steps
                     .iter()
                     .rev()
-                    .find_map(|s| s.assistant_prose.as_deref());
+                    .flat_map(|s| s.forms.iter().rev())
+                    .find_map(|form| form.call.input.get("progress")?.as_str());
                 if last != Some(note.as_str()) {
-                    step.assistant_prose = Some(note);
+                    progress = Some((call.index, note));
                 }
             }
         }
@@ -1416,7 +1419,7 @@ impl<P: Policy> Driver<'_, P> {
         }
         let start = self.ports.clock.wall_ms();
         let executed = self
-            .execute(calls, &request.request.tools, &mut step)
+            .execute(calls, &request.request.tools, &mut step, progress)
             .await?;
         step.duration_ms = Some(self.ports.clock.wall_ms().saturating_sub(start));
         if !executed {
@@ -1501,6 +1504,7 @@ impl<P: Policy> Driver<'_, P> {
         calls: Vec<Invocation>,
         tools: &[vis_llm_providers::canonical::ToolDefinition],
         step: &mut Step,
+        progress: Option<(usize, String)>,
     ) -> Result<bool, RunError> {
         let admitted = |call: &Invocation| {
             if tools.iter().any(|d| d.name == call.call.name) {
@@ -1531,14 +1535,16 @@ impl<P: Policy> Driver<'_, P> {
             let index = call.index;
             let source = call.source.clone();
             let mut identity = call.call.clone();
+            if let Some(fields) = identity.input.as_object_mut() {
+                fields.remove("progress");
+                if let Some((_, note)) = progress.as_ref().filter(|(i, _)| *i == index) {
+                    fields.insert("progress".into(), json!(note));
+                }
+            }
             // The original assistant message stays intact for provider replay.
             if let Some(fields) = identity.input.as_object_mut()
                 && let Some(title) = fields.remove("title")
                 && index == 0
-                && crate::transcript::starts_goal(
-                    self.plan.steps.last(),
-                    step.assistant_prose.is_some(),
-                )
                 && tools.iter().any(|tool| {
                     tool.name == identity.name && tool.schema["properties"].get("title").is_some()
                 })
@@ -1569,7 +1575,7 @@ impl<P: Policy> Driver<'_, P> {
                 started_at = Some(self.ports.clock.wall_ms());
                 if !failed_preflight {
                     let mut payload = form_payload(index, "", &source, language);
-                    crate::transcript::add_step_title(&mut payload, &identity);
+                    crate::transcript::add_step_metadata(&mut payload, &identity);
                     payload["started_at"] = json!(started_at);
                     if let Some(code) = &formatted {
                         payload["display_code"] = json!(code);

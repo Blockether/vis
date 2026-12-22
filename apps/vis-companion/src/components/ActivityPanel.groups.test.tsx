@@ -12,9 +12,18 @@ it('labels extension groups and preserves disclosures, arguments and live failur
   const sample = groupingCases.find(
     (sample) => sample.name === 'extension presentations label exact-operation groups',
   )!;
-  const activity = activityProjectionFromWire(sample.projection)!;
-  const { rerender } = render(<ActivityPanel activity={activity} />);
+  const interleaved = activityProjectionFromWire(sample.projection)!;
+  const { rerender } = render(<ActivityPanel activity={interleaved} />);
   fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
+  expect([...document.querySelectorAll('[data-activity-row]')].map(row =>
+    row.getAttribute('data-activity-row'),
+  )).toEqual(interleaved.rows.map(row => `0:${row.id}`));
+
+  // Exercise the same extensions in consecutive runs, with matching searches together.
+  const activity = structuredClone(interleaved);
+  const order = ['search-1', 'search-3', 'search-2', 'status-1', 'status-2', 'lookup-1', 'lookup-2'];
+  for (const row of activity.rows) row.sequence = order.indexOf(row.id) + 1;
+  rerender(<ActivityPanel activity={activity} />);
   expect(
     [...document.querySelectorAll('[data-activity-group]')].map((group) =>
       group.getAttribute('data-activity-group'),

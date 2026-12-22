@@ -339,7 +339,7 @@ describe('execution grouping', () => {
     expect(view.getByRole('button', { name: /Collapse steps:.*3 observations/ })).toBeVisible();
   });
 
-  it('labels each retry inside the digest while live and after completion', () => {
+  it('keeps prose outside the digest while live and after completion', () => {
     const rows: TranscriptIteration[] = ['Checking files.', 'Trying again.', 'Checking the worker.'].map(
       (assistant_prose, index) => ({
         position: index + 1, assistant_prose, run: { head: index + 1, kind: 'steps' },
@@ -349,19 +349,37 @@ describe('execution grouping', () => {
     const view = render(<IterationTrace whole live iterations={rows} />);
     const check = () => {
       expect(view.getByText('Checking files.')).toBeVisible();
-      expect(view.queryByText('Trying again.')).toBeNull();
+      expect(view.getByText('Trying again.')).toBeVisible();
+      expect(view.getByText('Checking the worker.')).toBeVisible();
       fireEvent.click(view.getByRole('button', { name: /Expand steps/ }));
       const output = view.container.querySelectorAll('[data-execution-result]');
       expect(output).toHaveLength(3);
       expect(output[0]).toHaveTextContent('Check files');
-      expect(output[1]).toHaveTextContent('Trying again.');
-      expect(output[2]).toHaveTextContent('Checking the worker.');
-      expect(view.queryByText('Code execution')).toBeNull();
+      expect(output[1]).not.toHaveTextContent('Trying again.');
+      expect(output[2]).not.toHaveTextContent('Checking the worker.');
+      expect(view.getByText('Trying again.')).toBeVisible();
       fireEvent.click(view.getByRole('button', { name: /Collapse steps/ }));
     };
     check();
     view.rerender(<IterationTrace whole iterations={rows} />);
     check();
+  });
+
+  it('places progress between operations only in Activity', () => {
+    const rows: TranscriptIteration[] = [1, 2].map(position => ({
+      position, run: { head: position, kind: 'steps' },
+      forms: [{ source: 'ls()', activity: activity('succeeded', 'Search'),
+        step_title: position === 1 ? 'Check files' : undefined,
+        comment: position === 2 ? 'Checking paths.' : undefined }],
+    }));
+    const view = renderOpenSteps(<IterationTrace whole iterations={rows} />);
+    expect(view.getAllByRole('button', { name: /Collapse steps/ })).toHaveLength(1);
+    const groups = view.getAllByLabelText('Operation groups');
+    const note = view.getByText('Checking paths.');
+    expect(groups[0].compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(note.compareDocumentPosition(groups[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(view.getByRole('tab', { name: 'Output' }));
+    expect(view.queryByText('Checking paths.')).toBeNull();
   });
 
   it('keeps retries and batches under one public title until the goal changes', () => {
@@ -383,7 +401,7 @@ describe('execution grouping', () => {
     expect(headers[0].parentElement).toHaveTextContent('500ms');
     expect(headers[1]).toHaveTextContent('Verify totals');
     fireEvent.click(view.getAllByRole('tab', { name: 'Output' })[0]);
-    expect(view.getByText('Retrying the search.').closest('[data-execution-result]')).toBeVisible();
+    expect(view.getByText('Retrying the search.').closest('[data-execution-result]')).toBeNull();
   });
 
   it('does not label a partially timed group as a measured total', () => {
@@ -630,6 +648,7 @@ describe('execution grouping', () => {
           ])}
         />,
       );
+      if ('comment' in boundary) fireEvent.click(view.getByRole('tab', { name: 'Output' }));
       expect(view.container.querySelectorAll('[data-execution-code]')).toHaveLength(2);
     },
   );
