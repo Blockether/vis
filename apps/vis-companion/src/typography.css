@@ -413,7 +413,7 @@ code.bg-result-path:not(pre code) { font: inherit; }
 #vis-boot-recovery > :last-child { font: 12px/1.4 ui-monospace, monospace; }
 
 @utility type-markdown-title { @apply text-message; }
-@utility type-crop-options { @apply text-xs; }
+@utility type-crop-options { @apply text-body; }
 
 :root {
   --math-inline-size: 1.1em;

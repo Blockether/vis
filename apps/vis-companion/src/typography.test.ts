@@ -33,6 +33,11 @@ it('loads the type catalog and catches direct sizes even behind variants', () =>
   }
 });
 
+it('does not apply default font sizes after resetting the Tailwind scale', () => {
+  const rules = catalog.match(/@apply\s+[^;]+/g) ?? [];
+  expect(rules.join('\n').match(/(?:\s|:)text-(?:xs|sm|base|lg|\d*xl)\b/g)).toBeNull();
+});
+
 it('keeps screen typography in typography.css', () => {
   const violations: string[] = [];
   for (const { file, source } of sources) {
