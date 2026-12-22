@@ -108,14 +108,15 @@ export function ColorPicker({ color, onColor, label, presets, onPick, inline = f
   onPick?: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  if (inline) return <ColourEditor color={color} onColor={onColor} onPick={onPick} />;
   return (
     <>
       <div className={cn('flex min-w-0 items-center gap-(--layout-md)', presets && 'min-h-(--layout-menu-row) flex-1')}>
         {!presets && <span className="face-app type-control-caption casing-heading">{color}</span>}
-        {!inline && <Button nativeClick variant="plain" aria-label={label} title={label} aria-expanded={open}
+        <Button nativeClick variant="plain" aria-label={label} title={label} aria-expanded={open}
           onClick={() => setOpen(!open)}
           className="size-5 shrink-0 border border-edge-strong aria-expanded:outline aria-expanded:outline-1 aria-expanded:outline-offset-2 aria-expanded:outline-white"
-          style={{ background: presets && presets.some(p => p.value === color) ? 'var(--hue-swatch)' : color }} />}
+          style={{ background: presets && presets.some(p => p.value === color) ? 'var(--hue-swatch)' : color }} />
         {presets && (
           <div role="group" aria-label="Pen colours" className="flex min-w-0 flex-1 flex-wrap justify-between gap-(--layout-gap)">
             {presets.map((pen) => (
@@ -127,7 +128,7 @@ export function ColorPicker({ color, onColor, label, presets, onPick, inline = f
           </div>
         )}
       </div>
-      {(inline || open) && <ColourEditor color={color} onColor={onColor} onPick={onPick} />}
+      {open && <ColourEditor color={color} onColor={onColor} onPick={onPick} />}
     </>
   );
 }

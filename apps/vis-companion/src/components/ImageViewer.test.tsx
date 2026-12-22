@@ -138,7 +138,7 @@ describe('ImageViewer', () => {
 
   it('uses the same compact menu for pen colours, stroke width and zoom', () => {
     act(() => control('Pen colour').click());
-    expect(control('Red pen').closest('[data-slot="dropdown-menu-content"]')).toHaveClass('bg-menu');
+    expect(control('Pick colour from image').closest('[data-slot="dropdown-menu-content"]')).toHaveClass('bg-menu');
     act(() => control('Adjustments').click());
     const menu = control('Reset zoom').closest('[data-slot="dropdown-menu-content"]');
     expect(menu).toHaveClass('bg-menu', 'space-y-(--layout-sm)');
@@ -252,16 +252,14 @@ describe('ImageViewer', () => {
     expect(control('Copy image')).not.toBeVisible();
     expect(control('White pen')).not.toBeVisible();
     act(() => control('Pen colour').click());
-    expect(control('White pen')).toBeVisible();
     const colours = document.querySelector('[aria-label="Image colours"]');
     expect(colours).not.toHaveTextContent('Colour');
     expect(control('Pen colour').querySelector('svg')).toBeNull();
     expect(colours?.querySelector('[aria-label="Custom colour"]')).toBeNull();
     expect(colours?.querySelector('[aria-label="Colour spectrum"]')).toBeVisible();
-    expect(control('White pen').getAttribute('aria-pressed')).toBe('true');
-    expect(document.querySelectorAll('[aria-label="Pen colours"] button')).toHaveLength(5);
+    expect(colours?.querySelector('[aria-label="Pen colours"]')).toBeNull();
     act(() => control('Adjustments').click());
-    expect(control('White pen')).not.toBeVisible();
+    expect(document.querySelector('[aria-label="Colour spectrum"]')).toBeNull();
     for (const name of ['Stroke width', 'Zoom']) {
       const input = document.querySelector(`input[type="range"][aria-label="${name}"]`);
       expect(input).toBeVisible();
