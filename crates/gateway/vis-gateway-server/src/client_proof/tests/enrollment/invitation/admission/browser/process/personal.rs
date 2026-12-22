@@ -94,7 +94,7 @@ pub(super) fn managed_project(
     client: Client<'_, impl Approved>,
     member: &Member,
     base: &Path,
-    name: &str,
+    body: &[u8],
 ) -> Result<serde_json::Value, Invalid> {
     if client.target != member.target
         || base != env::current_dir().map_err(|_| Invalid)?.join("managed")
@@ -114,7 +114,7 @@ pub(super) fn managed_project(
         target,
         parties,
     };
-    let project = Managed::create(login(), base, &policy, name)?;
+    let project = Managed::create_requested(login(), base, &policy, body)?;
     let reopened = Managed::open(login(), base, &policy, &project.id)?;
     if reopened != project {
         return Err(Invalid);

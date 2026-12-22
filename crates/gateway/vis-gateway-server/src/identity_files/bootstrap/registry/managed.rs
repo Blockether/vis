@@ -62,7 +62,42 @@ fn display(name: &str) -> Result<(), Invalid> {
     Ok(())
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct CreateRequest {
+    create_managed: ProjectName,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectName {
+    name: String,
+}
+
+fn requested_name(body: &[u8]) -> Result<String, Invalid> {
+    // Serde also accepts positional arrays for structs. Check both objects,
+    // then decode the original bytes so duplicate keys are rejected.
+    let fields: serde_json::Value = serde_json::from_slice(body).map_err(|_| Invalid)?;
+    if !fields
+        .get("createManaged")
+        .is_some_and(serde_json::Value::is_object)
+    {
+        return Err(Invalid);
+    }
+    let input: CreateRequest = serde_json::from_slice(body).map_err(|_| Invalid)?;
+    Ok(input.create_managed.name)
+}
+
 impl Managed {
+    pub(crate) fn create_requested(
+        client: Client<'_, impl Approved>,
+        base: &Path,
+        policy: &impl Policy,
+        body: &[u8],
+    ) -> Result<Self, Invalid> {
+        Self::create(client, base, policy, &requested_name(body)?)
+    }
+
     pub(crate) fn create<R: Approved>(
         client: Client<'_, R>,
         base: &Path,

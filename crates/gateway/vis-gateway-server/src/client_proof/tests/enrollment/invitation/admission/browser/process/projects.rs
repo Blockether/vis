@@ -16,7 +16,7 @@ use crate::{
                 tests::{PUBLICATION, Pair},
             },
             picker::{Picker, Query, TextFormat, files::Files as ProjectFiles},
-            sharing::Offer as ProjectOffer,
+            sharing::{Manager, Offer as ProjectOffer},
         },
     },
 };
@@ -68,26 +68,6 @@ struct Consent {
 struct Request {
     project: String,
     action: Action,
-}
-
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct CreateRequest {
-    create_managed: ProjectName,
-}
-
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ProjectName {
-    name: String,
-}
-
-#[test]
-fn managed_creation_accepts_only_a_name() {
-    for field in ["path", "owner", "role", "id"] {
-        let request = json!({"createManaged":{"name":"Analysis", (field):"other"}});
-        assert!(serde_json::from_value::<CreateRequest>(request).is_err());
-    }
 }
 
 pub(super) fn exercise(
@@ -197,8 +177,17 @@ pub(super) fn exercise(
         .accepted
         .send(serde_json::to_vec(&page).unwrap())
         .unwrap();
-    let mut manager = None;
-    let mut pending = Some(offer);
+    let mandate = offer.mandate.clone();
+    let mut manager = Manager::new(
+        offer,
+        &Client {
+            authority: &browser.authority,
+            credential: &alice,
+            target: owner.target,
+            parties: &owner.parties(&browser.gateway),
+        },
+    );
+    let mut preview = None;
     let mut owner = owner;
     let mut alice = alice;
     let mut unselected: Option<String> = None;
@@ -701,6 +690,7 @@ pub(super) fn exercise(
                     json!({(command):true})
                 );
                 let next = tickets[index].clone();
+                let mandate = mandate.clone();
                 let change = move |mut requests: crate::store::project_admin::Requests<'_>| {
                     let peers = owner.parties(&browser.gateway);
                     let alice_client = || Client {
@@ -732,29 +722,33 @@ pub(super) fn exercise(
                                     )
                                     .unwrap();
                             });
-                            return Ok((browser, owner, alice, pending, manager, project_files));
+                            return Ok((browser, owner, alice, preview, manager, project_files));
                         }
                         "manage" => {
-                            let offer = pending.take().unwrap();
-                            assert!(requests.accept(bob(), ANALYTICS, &offer.mandate).is_err());
+                            assert!(requests.accept(bob(), ANALYTICS, &mandate).is_err());
                             let self_offer = ProjectOffer {
                                 recipient: manager_id,
-                                project: offer.project.clone(),
-                                mandate: offer.mandate.clone(),
-                                until: offer.until,
+                                project: ANALYTICS.into(),
+                                mandate: mandate.clone(),
+                                until,
                             };
                             assert!(self_offer.accept(&mut requests, alice_client()).is_err());
-                            let sharing = offer.accept(&mut requests, alice_client())?;
+                            assert!(manager.apply(&mut requests, bob(), &request.proof).is_err());
+                            assert!(
+                                manager
+                                    .apply(&mut requests, alice_client(), &request.proof)?
+                                    .is_none()
+                            );
                             assert!(listing.select(&mut requests, bob(), ANALYTICS).is_err());
-                            manager = Some((sharing, None));
                         }
                         "share" => {
-                            let (sharing, preview) = manager.as_mut().unwrap();
-                            assert!(sharing.set_read_only(&mut requests, bob(), true).is_err());
-                            let pin = sharing.set_read_only(&mut requests, alice_client(), true)?;
+                            assert!(manager.apply(&mut requests, bob(), &request.proof).is_err());
+                            let pin = manager
+                                .apply(&mut requests, alice_client(), &request.proof)?
+                                .unwrap();
                             assert!(
-                                sharing
-                                    .set_read_only(&mut requests, alice_client(), true)
+                                manager
+                                    .apply(&mut requests, alice_client(), &request.proof)
                                     .is_err()
                             );
                             let selected = listing.select(&mut requests, bob(), ANALYTICS)?;
@@ -772,16 +766,19 @@ pub(super) fn exercise(
                             );
                             assert!(requests.execution(&bob(), ANALYTICS, &pin).is_err());
                             assert!(requests.revision(bob(), person, ANALYTICS).is_err());
-                            *preview = Some(
+                            preview = Some(
                                 requests
                                     .file_size(bob(), ANALYTICS, &pin, "report.txt")?
                                     .preview(&mut requests, bob())?,
                             );
                         }
                         "withdraw" => {
-                            let (sharing, preview) = manager.as_mut().unwrap();
-                            assert!(sharing.set_read_only(&mut requests, bob(), false).is_err());
-                            sharing.set_read_only(&mut requests, alice_client(), false)?;
+                            assert!(manager.apply(&mut requests, bob(), &request.proof).is_err());
+                            assert!(
+                                manager
+                                    .apply(&mut requests, alice_client(), &request.proof)?
+                                    .is_some()
+                            );
                             assert!(
                                 preview
                                     .take()
@@ -797,9 +794,9 @@ pub(super) fn exercise(
                         .accepted
                         .send(serde_json::to_vec(&json!({"next":next,"value":true})).unwrap())
                         .unwrap();
-                    Ok((browser, owner, alice, pending, manager, project_files))
+                    Ok((browser, owner, alice, preview, manager, project_files))
                 };
-                (browser, owner, alice, pending, manager, project_files) =
+                (browser, owner, alice, preview, manager, project_files) =
                     rt.block_on(store.call(change)).unwrap();
             }
         }
@@ -922,10 +919,6 @@ pub(super) fn exercise(
         (browser, project_files, pair) = result;
     }
     let request = post.recv_timeout(WAIT).unwrap();
-    let CreateRequest {
-        create_managed: input,
-    } = serde_json::from_slice(&request.proof).unwrap();
-    assert_eq!(input.name, "Monthly analysis");
     let base = home.join("managed");
     let p = Parties {
         gateway: &browser.gateway,
@@ -940,7 +933,7 @@ pub(super) fn exercise(
     };
     let policy = owner.policy();
     for member in [&browser.member, &policy] {
-        assert!(personal::managed_project(bob(), member, &base, &input.name).is_err());
+        assert!(personal::managed_project(bob(), member, &base, &request.proof).is_err());
     }
     assert_eq!(fs::read_dir(&base).unwrap().count(), 0);
     let peers = owner.parties(&browser.gateway);
@@ -950,8 +943,8 @@ pub(super) fn exercise(
         target: owner.target,
         parties: &peers,
     };
-    let value = personal::managed_project(client, &policy, &base, &input.name).unwrap();
-    assert_eq!(value["name"], input.name);
+    let value = personal::managed_project(client, &policy, &base, &request.proof).unwrap();
+    assert_eq!(value["name"], "Monthly analysis");
     assert_eq!(value.as_object().unwrap().len(), 2);
     assert!(vis_codec::id::is_uuid(value["id"].as_str().unwrap()));
     request

@@ -161,3 +161,24 @@ fn same_display_name_concurrently_creates_separate_private_projects() {
     }
     fs::remove_dir_all(base).unwrap();
 }
+
+#[test]
+fn managed_creation_accepts_only_a_name() {
+    use serde_json::json;
+    let parse = |value| requested_name(&serde_json::to_vec(&value).unwrap());
+    assert_eq!(
+        parse(json!({"createManaged":{"name":"Analysis"}})).unwrap(),
+        "Analysis"
+    );
+    for invalid in [
+        json!([{"name":"Analysis"}]),
+        json!({"createManaged":["Analysis"]}),
+        json!({"createManaged":{"name":"Analysis"},"role":"Owner"}),
+    ] {
+        assert!(parse(invalid).is_err());
+    }
+    for field in ["path", "owner", "role", "id"] {
+        assert!(parse(json!({"createManaged":{"name":"Analysis", (field):"other"}})).is_err());
+    }
+    assert!(requested_name(br#"{"createManaged":{"name":"A","name":"B"}}"#).is_err());
+}
