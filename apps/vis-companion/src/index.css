@@ -394,6 +394,14 @@
   container: live-view / inline-size;
 }
 
+.markdown-heading:has(+ .markdown-heading) {
+  margin-bottom: 0;
+}
+
+.markdown-heading + .markdown-heading {
+  margin-top: var(--layout-xs);
+}
+
 /* Markdown list markers, painted instead of `list-style`. A native outside marker is
    right-aligned against the text, and its box is as wide as the engine decides: a disc
    measures 2.27ch in Blink and 1.51ch in WebKit, while "1." is 3ch in both. Equal

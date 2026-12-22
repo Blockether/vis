@@ -722,7 +722,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
   // headings therefore step DOWN to the card's own scale and separate by weight,
   // case and rule instead of by size.
   const heading = (nestedClass: string, compactClass: string, fullClass: string) =>
-    nested ? nestedClass : compact ? compactClass : fullClass;
+    `markdown-heading ${nested ? nestedClass : compact ? compactClass : fullClass}`;
   // An artifact named in prose opens in the reader instead of navigating to an app URL.
   const artifactButton = (attachmentId: string, label: ReactNode, title?: string, local = false, lookup?: () => void) => {
     const open = lookup ?? onOpenAttachment ?? artifactLinks?.open;
@@ -813,7 +813,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
     h1: ({ children: heading1 }) => (
       <h1
         aria-level={headingLevel}
-        className={`${heading('mb-(--layout-xs) mt-(--layout-md) type-group', 'mb-(--layout-compact) mt-(--layout-lg) type-band', 'mb-(--layout-sm) mt-(--layout-xxl) type-page')} emphasis-heading spacing-headline text-heading-1`}
+        className={`${heading('mb-(--layout-xs) mt-(--layout-md) type-group', 'mb-(--layout-compact) mt-(--layout-lg) type-band', 'mb-(--layout-sm) mt-(--layout-xxl) type-band')} emphasis-heading spacing-headline text-heading-1`}
       >
         {heading1}
       </h1>
@@ -821,7 +821,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
     h2: ({ children: heading2 }) => (
       <h2
         aria-level={headingLevel}
-        className={`${heading('mb-(--layout-xs) mt-(--layout-md) type-group', 'mb-(--layout-xs) mt-(--layout-wide) type-heading', 'mb-(--layout-compact) mt-(--layout-xl) type-band')} emphasis-heading spacing-heading text-heading-2`}
+        className={`${heading('mb-(--layout-xs) mt-(--layout-md) type-group', 'mb-(--layout-xs) mt-(--layout-wide) type-heading', 'mb-(--layout-compact) mt-(--layout-xl) type-heading')} emphasis-heading spacing-heading text-heading-2`}
       >
         {heading2}
       </h2>
@@ -829,7 +829,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
     h3: ({ children: heading3 }) => (
       <h3
         aria-level={headingLevel}
-        className={`${heading('mb-(--layout-hairline) mt-(--layout-control) type-description-compact', 'mb-(--layout-xs) mt-(--layout-md) type-section', 'mb-(--layout-xs) mt-(--layout-lg) type-heading')} emphasis-heading text-heading-3`}
+        className={`${heading('mb-(--layout-hairline) mt-(--layout-control) type-description-compact', 'mb-(--layout-xs) mt-(--layout-md) type-section', 'mb-(--layout-xs) mt-(--layout-lg) type-section')} emphasis-heading text-heading-3`}
       >
         {heading3}
       </h3>
@@ -837,7 +837,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
     h4: ({ children: heading4 }) => (
       <h4
         aria-level={headingLevel}
-        className={`${heading('mb-(--layout-hairline) mt-(--layout-sm) type-description-compact', 'mb-(--layout-hairline) mt-(--layout-control) type-section', 'mb-(--layout-xs) mt-(--layout-wide) type-section')} emphasis-heading text-heading-3`}
+        className={`${heading('mb-(--layout-hairline) mt-(--layout-sm) type-description-compact', 'mb-(--layout-hairline) mt-(--layout-control) type-section', 'mb-(--layout-xs) mt-(--layout-wide) type-group')} emphasis-heading text-heading-3`}
       >
         {heading4}
       </h4>
@@ -845,7 +845,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
     h5: ({ children: heading5 }) => (
       <h5
         aria-level={headingLevel}
-        className={`${heading('mb-(--layout-hairline) mt-(--layout-sm) type-eyebrow casing-heading spacing-band', 'mb-(--layout-hairline) mt-(--layout-control) type-group', 'mb-(--layout-xs) mt-(--layout-md) type-group')} emphasis-heading text-heading-3`}
+        className={`${heading('mb-(--layout-hairline) mt-(--layout-sm) type-eyebrow casing-heading spacing-band', 'mb-(--layout-hairline) mt-(--layout-control) type-group', 'mb-(--layout-xs) mt-(--layout-md) type-description-compact')} emphasis-heading text-heading-3`}
       >
         {heading5}
       </h5>
