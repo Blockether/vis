@@ -15,7 +15,7 @@ use crate::{
                 invitation::{Action as Invite, Reply as Decision},
                 tests::{PUBLICATION, Pair},
             },
-            picker::{Picker, Query, Reply, TextFormat},
+            picker::{Picker, Query, Reply, TextFormat, browse},
             sharing::Offer as ProjectOffer,
         },
     },
@@ -50,22 +50,8 @@ pub(super) struct Browser {
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "lowercase")]
 enum Action {
-    Save {
-        text: String,
-        format: TextFormat,
-    },
-    Preview {
-        path: String,
-        selection: Option<String>,
-    },
-    Prepare {
-        path: String,
-        selection: String,
-    },
-    Redeem {
-        ticket: String,
-        selection: String,
-    },
+    Save { text: String, format: TextFormat },
+    Preview { path: String },
     Review(String),
     Cancel(String),
     Send(Consent),
@@ -191,7 +177,21 @@ pub(super) fn exercise(
         reader,
     );
     let mut browser = browser;
-    let mut shared_picker = Picker::default();
+    let mut shared_picker = browse::Browser::new(
+        &Client {
+            authority: &browser.authority,
+            credential: &browser.current,
+            target: browser.target,
+            parties: &Parties {
+                gateway: &browser.gateway,
+                human: &browser.human,
+                client: &browser.client,
+            },
+        },
+        ANALYTICS,
+        "Analytics",
+        "Alice",
+    );
     let mut page: serde_json::Value = serde_json::from_slice(&response).unwrap();
     page["recipient"] = json!("Alice");
     create
@@ -718,37 +718,18 @@ pub(super) fn exercise(
                         parties: &p,
                     };
                     let mut listing = Picker::default();
-                    let mut value = json!(true);
                     match command {
                         "discover" => {
-                            let selection = shared_picker.select(&mut requests, bob(), ANALYTICS);
-                            if matches!(index, 5 | 40) {
-                                let selection = selection?;
-                                shared_picker.request(
-                                    &mut requests, bob(), ANALYTICS, &selection, Query::Search(""),
-                                    |reply| {
-                                        let Reply::Names(paths) = reply else { panic!("expected a listing") };
-                                        assert_eq!(paths, ["baseline.txt", "report.txt"]);
-                                        let shared = json!({
-                                            "project":ANALYTICS, "name":"Analytics", "owner":"Alice",
-                                            "paths":paths, "selection":selection
-                                        });
-                                        request.accepted.send(serde_json::to_vec(
-                                            &json!({"next":next,"value":{"shared":shared}})
-                                        ).unwrap()).unwrap();
-                                    },
-                                )?;
-                                return Ok((
-                                    browser,
-                                    owner,
-                                    alice,
-                                    pending,
-                                    manager,
-                                    shared_picker,
-                                ));
-                            }
-                            assert!(selection.is_err());
-                            value = json!({"shared":null});
+                            shared_picker.dispatch(&mut requests, bob(), &request.proof, |value| {
+                                request
+                                    .accepted
+                                    .send(
+                                        serde_json::to_vec(&json!({"next":next,"value":value}))
+                                            .unwrap(),
+                                    )
+                                    .unwrap();
+                            });
+                            return Ok((browser, owner, alice, pending, manager, shared_picker));
                         }
                         "manage" => {
                             let offer = pending.take().unwrap();
@@ -771,6 +752,19 @@ pub(super) fn exercise(
                             assert!(
                                 sharing
                                     .set_read_only(&mut requests, alice_client(), true)
+                                    .is_err()
+                            );
+                            let selected = listing.select(&mut requests, bob(), ANALYTICS)?;
+                            assert!(
+                                listing
+                                    .request(
+                                        &mut requests,
+                                        bob(),
+                                        ANALYTICS,
+                                        &selected,
+                                        Query::SaveAttachment(TextFormat::Text, "forbidden"),
+                                        |_| panic!("read-only write")
+                                    )
                                     .is_err()
                             );
                             assert!(requests.execution(&bob(), ANALYTICS, &pin).is_err());
@@ -798,7 +792,7 @@ pub(super) fn exercise(
                     }
                     request
                         .accepted
-                        .send(serde_json::to_vec(&json!({"next":next,"value":value})).unwrap())
+                        .send(serde_json::to_vec(&json!({"next":next,"value":true})).unwrap())
                         .unwrap();
                     Ok((browser, owner, alice, pending, manager, shared_picker))
                 };
@@ -811,8 +805,39 @@ pub(super) fn exercise(
                 &mut pair, &browser, &owner, &alice, post, tickets,
             ));
         }
+        if step == BASELINE {
+            for next in &tickets[50..] {
+                let request = post.recv_timeout(WAIT).unwrap();
+                let next = next.clone();
+                (browser, shared_picker) = rt
+                    .block_on(store.call(move |mut requests| {
+                        let parties = Parties {
+                            gateway: &browser.gateway,
+                            human: &browser.human,
+                            client: &browser.client,
+                        };
+                        let client = Client {
+                            authority: &browser.authority,
+                            credential: &browser.current,
+                            target: browser.target,
+                            parties: &parties,
+                        };
+                        shared_picker.dispatch(&mut requests, client, &request.proof, |value| {
+                            assert_eq!(value, json!({"denied":true}));
+                            request
+                                .accepted
+                                .send(
+                                    serde_json::to_vec(&json!({"next":next,"value":value}))
+                                        .unwrap(),
+                                )
+                                .unwrap();
+                        });
+                        Ok((browser, shared_picker))
+                    }))
+                    .unwrap();
+            }
+        }
         let request = post.recv_timeout(WAIT).unwrap();
-        let input: Request = serde_json::from_slice(&request.proof).unwrap();
 
         let next = match step {
             0 => Some(tickets[1].clone()),
@@ -844,13 +869,21 @@ pub(super) fn exercise(
                     target: browser.target,
                     parties: &parties,
                 };
+                let personal_request = serde_json::from_slice::<Request>(&request.proof)
+                    .ok().filter(|input| input.project == personal);
+                let Some(input) = personal_request else {
+                    shared_picker.dispatch(&mut requests, caller(), &request.proof, |value| {
+                        if matches!(step, 7 | 11) {
+                            assert_eq!(value, json!({"denied":true}));
+                        }
+                        request.accepted.send(serde_json::to_vec(
+                            &json!({"next":next,"value":value})
+                        ).unwrap()).unwrap();
+                    });
+                    return Ok((browser, shared_picker, pair));
+                };
                 let project = input.project.as_str();
-                match step {
-                    PREPARE | 7 => assert!(matches!(&input.action, Action::Prepare { path, .. } if path == "report.txt")),
-                    REDEEM => assert!(matches!(&input.action, Action::Redeem { .. })),
-                    11 => assert!(matches!(&input.action, Action::Preview { .. })),
-                    _ => {}
-                }
+
                 let query = match &input.action {
                     Action::Review(path) => {
                         assert!(matches!(step, 3 | 5));
@@ -909,95 +942,33 @@ pub(super) fn exercise(
                         return Ok((browser, shared_picker, pair));
                     }
                     Action::Save { text, format } => Query::SaveAttachment(*format, text),
-                    Action::Preview { path, .. } => Query::Preview(path),
-                    Action::Prepare { path, .. } => Query::Prepare(path),
-                    Action::Redeem { ticket, .. } => Query::Redeem(ticket),
+                    Action::Preview { path } => Query::Preview(path),
                 };
-                let mut answer = Some(request.accepted);
-                let run = || {
-                    // Previews and downloads use the exact grant that produced the listing.
-                    // Never refresh it implicitly when the same path is shared again.
-                    let mut personal_picker = Picker::default();
-                    let (picker, id) = match &input.action {
-                        Action::Preview { selection: Some(id), .. }
-                        | Action::Prepare { selection: id, .. }
-                        | Action::Redeem { selection: id, .. } if project == ANALYTICS => {
-                            (&mut shared_picker, id.clone())
-                        }
-                        Action::Preview { selection: None, .. } | Action::Save { .. } if project == personal => {
-                            let id = personal_picker.select(&mut requests, caller(), project)?;
-                            (&mut personal_picker, id)
-                        }
-                        _ => return Err(vis_store::Error::Closed),
+                let mut picker = Picker::default();
+                let id = picker.select(&mut requests, caller(), project)?;
+                picker.request(&mut requests, caller(), project, &id, query, |reply| {
+                    let value = match reply {
+                        Reply::Saved(name) => json!({"saved":name}),
+                        Reply::Preview(text) => {
+                            let Action::Preview { path } = &input.action else { unreachable!() };
+                            let Some(format) = TextFormat::from_path(path) else {
+                                request.accepted.send(serde_json::to_vec(
+                                    &json!({"value":{"denied":true},"next":next})
+                                ).unwrap()).unwrap();
+                                return;
+                            };
+                            json!({"attachment":{
+                                "filename":format!("attachment.{}",format.extension()),
+                                "media_type":format.media_type(), "size":text.len(), "version":1,
+                                "base64":vis_codec::base64::base64_encode(text.as_bytes())
+                            }})
+                        },
+                        _ => panic!("unexpected personal result"),
                     };
-                    if step == 1 {
-                        assert!(
-                            picker
-                                .request(
-                                    &mut requests,
-                                    caller(),
-                                    project,
-                                    &id,
-                                    Query::SaveAttachment(TextFormat::Text,"forbidden"),
-                                    |_| panic!("read-only write")
-                                )
-                                .is_err()
-                        );
-                    }
-                    picker.request(&mut requests, caller(), project, &id, query, |reply| {
-                        let value = match reply {
-                            Reply::Saved(name) => json!({"saved":name}),
-                            Reply::Ticket(ticket) => json!({"ticket":ticket}),
-                            Reply::Bytes(bytes) => {
-                                assert_eq!(bytes, b"42");
-                                json!({"base64":vis_codec::base64::base64_encode(&bytes)})
-                            }
-                            Reply::Preview(text) => {
-                                let Action::Preview { path, .. } = &input.action else { unreachable!() };
-                                let Some(format) = TextFormat::from_path(path) else {
-                                    answer.take().unwrap().send(serde_json::to_vec(
-                                        &json!({"value":{"denied":true},"next":next})
-                                    ).unwrap()).unwrap();
-                                    return;
-                                };
-                                let filename = if project == ANALYTICS {
-                                    let expected = if step == BASELINE {
-                                        ("baseline.txt", "35")
-                                    } else {
-                                        ("report.txt", "42")
-                                    };
-                                    assert_eq!((path.as_str(), text.as_str()), expected);
-                                    path.clone()
-                                } else {
-                                    format!("attachment.{}",format.extension())
-                                };
-                                json!({"attachment":{
-                                    "filename": filename,
-                                    "media_type":format.media_type(), "size":text.len(), "version":1,
-                                    "base64":vis_codec::base64::base64_encode(text.as_bytes())
-                                }})
-                            },
-                            _ => panic!("unexpected project result"),
-                        };
-                        answer
-                            .take()
-                            .unwrap()
-                            .send(serde_json::to_vec(&json!({"value":value,"next":next})).unwrap())
-                            .unwrap();
-                    })
-                };
-                if matches!(step, 7 | 11) {
-                    assert_eq!(project, ANALYTICS);
-                    assert!(run().is_err());
-                    answer
-                        .take()
-                        .unwrap()
-                        .send(serde_json::to_vec(&json!({"value":{"denied":true},"next":next})).unwrap())
-                        .unwrap();
-                } else {
-                    assert_eq!(project, if matches!(step, BASELINE | 1 | PREPARE | REDEEM | 10) { ANALYTICS } else { &personal });
-                    run()?;
-                }
+                    request.accepted.send(serde_json::to_vec(
+                        &json!({"value":value,"next":next})
+                    ).unwrap()).unwrap();
+                })?;
                 Ok((browser, shared_picker, pair))
             }))
             .unwrap();

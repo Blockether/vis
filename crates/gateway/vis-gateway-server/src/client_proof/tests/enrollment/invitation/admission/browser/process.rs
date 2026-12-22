@@ -300,7 +300,7 @@ fn serve_login(
                 create,
                 response,
                 &post,
-                &tickets[3..53],
+                &tickets[3..],
             );
             let mut ack = [0];
             pipe.read_exact(&mut ack).unwrap();
@@ -409,10 +409,10 @@ fn gateway_child() {
     options.host = "127.0.0.1".into();
     let rt = crate::gateway_runtime().unwrap();
     tokio::task::LocalSet::new().block_on(&rt, async move {
-        let tickets:Vec<_>=(0..53).map(|_|transport::ticket()).collect();
-        // Keep existing step IDs stable. Bob opens both files, then requests and redeems a download.
-        let mut order = tickets.clone();
-        order[9..].rotate_right(3);
+        let tickets:Vec<_>=(0..58).map(|_|transport::ticket()).collect();
+        // After discovery Bob probes access, previews both files and downloads the report.
+        let order = [0..9, 53..58, 50..53, 9..50]
+            .into_iter().flatten().map(|i| tickets[i].clone()).collect();
         let host=format!("127.0.0.1:{port}");
         let (ready,post)=crate::server::test_login::install(move |request,key|transport::accepts(request,&host,key),order);
         tokio::select! {

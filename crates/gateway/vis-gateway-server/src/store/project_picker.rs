@@ -1,4 +1,6 @@
 //! One picker per connection and tab. Device uploads and host paths never enter it.
+#[path = "project_picker/browse.rs"]
+pub(crate) mod browse;
 use super::{Action, Pin, Requests, project_files::FileContent};
 use crate::client_proof::{
     authority::Client,
@@ -95,6 +97,15 @@ impl Picker {
         client: Client<'_, impl Approved>,
         project: &str,
     ) -> Result<String> {
+        self.select_for(requests, &client, project)
+    }
+
+    fn select_for(
+        &mut self,
+        requests: &mut Requests<'_>,
+        client: &Client<'_, impl Approved>,
+        project: &str,
+    ) -> Result<String> {
         self.0 = None;
         let pin = client
             .authority
@@ -110,7 +121,7 @@ impl Picker {
         requests.root(project).map_err(|_| Error::Closed)?;
         let id = identifier()?;
         requests
-            .perform(&client, project, &pin, Action::Read, || {
+            .perform(client, project, &pin, Action::Read, || {
                 self.0 = Some(Selection {
                     id: id.clone(),
                     project: project.to_owned(),

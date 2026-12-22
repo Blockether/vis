@@ -92,6 +92,7 @@ window.login = async function({ id, epoch, doc, key, owner }) {
   function access(data) {
     let token = data.next;
     delete data.next;
+    let probesDone = false;
     const requestOnce = async body => {
       const current = token;
       if (!current) throw new Error('Closed');
@@ -121,6 +122,10 @@ window.login = async function({ id, epoch, doc, key, owner }) {
       const { value, next } = reply;
       token = next;
       if (!value) throw new Error('Unavailable');
+      if (!owner && body.discover && value.shared && !probesDone) {
+        probesDone = true;
+        await probeAccess(value.shared);
+      }
       return value;
     };
     // The test transport rotates its single ticket with each response.
@@ -131,6 +136,20 @@ window.login = async function({ id, epoch, doc, key, owner }) {
       ready = result.then(() => undefined, () => undefined);
       return result;
     };
+    // Exercise server checks independently of the UI allowlist.
+    async function probeAccess({ project, selection }) {
+      const preview = { path: 'report.txt', selection };
+      for (const body of [
+        { project: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', action: { preview } },
+        { project, action: { preview: { ...preview, selection: '0'.repeat(32) } } },
+        { project, action: { preview: { ...preview, path: '../report.txt' } } },
+        { project, action: { preview: { ...preview, path: 'missing.txt' } } },
+        { project, action: { preview: { ...preview, unexpected: true } } },
+      ]) {
+        const reply = await requestOnce(body);
+        if (reply?.denied !== true || Object.keys(reply).length !== 1) throw new Error('Unexpected shared file response');
+      }
+    }
     return personalWorkspace(data, { owner: owner === true, signal: lease.signal, exchange });
   }
   const workspace = access(project);
@@ -691,7 +710,7 @@ async function run(engine) {
         await loginOwner();
         assert.ok(!new Set(ownerSession).has(session));
         assert.equal(ownerCalls, 36);
-        assert.equal(calls, 36);
+        assert.equal(calls, 41);
       }
       await checkSaved();
       assert.equal(unexpected, false);
