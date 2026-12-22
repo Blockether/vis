@@ -442,21 +442,27 @@ ol.markdown-list > li::before {
   padding-left: 0;
 }
 
-.markdown-list + [aria-label="Table"] {
+/* A figure following a list shares the text column with the last item.
+   A diagram inside an item already inherits that item's indentation. */
+.markdown-list + :is([aria-label="Table"], [data-mermaid-block]),
+.markdown-list + [data-mermaid-block] + p:has(> em:only-child) {
   --list-gutter: 0px;
-  margin-left: calc(var(--list-gutter) + var(--layout-marker));
+  --list-indent: var(--layout-marker);
+  margin-left: calc(var(--list-gutter) + var(--list-indent));
 
   @variant mouse {
     --list-gutter: var(--layout-marker);
   }
 }
 
-.markdown-list .markdown-list + [aria-label="Table"] {
+.markdown-list .markdown-list + :is([aria-label="Table"], [data-mermaid-block]),
+.markdown-list .markdown-list + [data-mermaid-block] + p:has(> em:only-child) {
   --list-gutter: 0px;
 }
 
-ol.markdown-list + [aria-label="Table"] {
-  margin-left: calc(var(--list-gutter) + var(--layout-counter));
+ol.markdown-list + :is([aria-label="Table"], [data-mermaid-block]),
+ol.markdown-list + [data-mermaid-block] + p:has(> em:only-child) {
+  --list-indent: var(--layout-counter);
 }
 
 /* In Chrome device emulation the sandbox raster is clipped to the root
