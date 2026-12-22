@@ -2,7 +2,9 @@
 //! leaves this gate. A resolver must still enforce scope and protected roots.
 use super::{Approved, Authority, Client, Credentials, Invalid, Target, client};
 use crate::client_proof::enrollment::ClientPurpose;
-use std::{fs::File, sync::Arc};
+use std::{path::PathBuf, sync::Arc};
+#[path = "picker_paths.rs"]
+mod paths;
 use vis_crypto::IdentityId;
 use vis_gateway_core::membership::Role;
 
@@ -18,27 +20,14 @@ pub(crate) trait Membership {
 }
 
 pub(crate) enum Scope {
-    Scoped(File),
+    Scoped(PathBuf),
     Full,
-}
-
-impl Scope {
-    fn check(&self) -> Result<(), Invalid> {
-        if let Self::Scoped(root) = self {
-            use std::os::unix::fs::MetadataExt;
-            let meta = root.metadata().map_err(|_| Invalid)?;
-            if !meta.is_dir() || meta.nlink() == 0 {
-                return Err(Invalid);
-            }
-        }
-        Ok(())
-    }
 }
 
 struct Grant {
     target: Target,
     epoch: u64,
-    scope: Scope,
+    scope: Option<paths::Directory>,
     revision: Arc<()>,
 }
 
@@ -47,6 +36,7 @@ pub(crate) struct Operator<R, M> {
     authority: Authority<R>,
     membership: M,
     grants: Vec<Grant>,
+    protected: Option<Vec<paths::Directory>>,
 }
 
 /// Request handlers borrow only this view, never the operator.
@@ -74,6 +64,7 @@ impl<R: Approved, M: Membership> Operator<R, M> {
             authority: Authority::new(db, registry),
             membership,
             grants: Vec::new(),
+            protected: None,
         }
     }
 
@@ -88,7 +79,10 @@ impl<R: Approved, M: Membership> Operator<R, M> {
     /// Only a trusted host decision supplies this target and scope. No transport
     /// or enrollment type implies approval, including a native local client.
     pub(crate) fn approve(&mut self, target: Target, scope: Scope) -> Result<(), Invalid> {
-        scope.check()?;
+        let scope = match scope {
+            Scope::Scoped(path) => Some(paths::Directory::pin(&path)?),
+            Scope::Full => None,
+        };
         let state = self.authority.lock()?;
         if target.client_purpose != ClientPurpose::Interactive
             || state.registry.gateway() != target.gateway
@@ -130,7 +124,7 @@ impl<R: Approved, M: Membership> Operator<R, M> {
 
 impl<R: Approved, M: Membership> Picker<'_, R, M> {
     pub(crate) fn begin(&self, request: Client<'_, R>) -> Result<Pending, Invalid> {
-        self.check(request, |grant, generation| {
+        self.check(&request, |grant, generation| {
             Ok(Pending {
                 revision: grant.revision.clone(),
                 generation,
@@ -139,7 +133,7 @@ impl<R: Approved, M: Membership> Picker<'_, R, M> {
     }
 
     pub(crate) fn confirm(&self, request: Client<'_, R>, pending: &Pending) -> Result<(), Invalid> {
-        self.check(request, |grant, generation| {
+        self.check(&request, |grant, generation| {
             (generation == pending.generation && Arc::ptr_eq(&pending.revision, &grant.revision))
                 .then_some(())
                 .ok_or(Invalid)
@@ -148,7 +142,7 @@ impl<R: Approved, M: Membership> Picker<'_, R, M> {
 
     fn check<T>(
         &self,
-        request: Client<'_, R>,
+        request: &Client<'_, R>,
         use_grant: impl FnOnce(&Grant, u64) -> Result<T, Invalid>,
     ) -> Result<T, Invalid> {
         let operator = self.0;
@@ -161,7 +155,6 @@ impl<R: Approved, M: Membership> Picker<'_, R, M> {
             .iter()
             .find(|g| g.target == target)
             .ok_or(Invalid)?;
-        grant.scope.check()?;
         let state = operator.authority.lock()?;
         request
             .credential
@@ -182,7 +175,8 @@ impl<R: Approved, M: Membership> Picker<'_, R, M> {
                 if role != Role::Owner || epoch != grant.epoch || !proof.current() {
                     return Err(Invalid);
                 }
-                use_grant(grant, generation)
+                let result = use_grant(grant, generation)?;
+                proof.current().then_some(result).ok_or(Invalid)
             })
     }
 }

@@ -3,10 +3,11 @@ use crate::client_proof::authority::{
     Client,
     picker::{Membership, Operator, Scope},
 };
-use std::{fs::File, sync::Mutex};
+use std::sync::Mutex;
+use vis_gateway_core::PathAction::{Attach, Browse};
 use vis_gateway_core::membership::Role;
 
-struct Roles(Mutex<Option<(Role, u64)>>);
+struct Roles(Mutex<Option<(Role, u64)>>, Mutex<Option<Box<dyn FnMut()>>>);
 
 impl Membership for &Roles {
     fn current<T>(
@@ -17,6 +18,9 @@ impl Membership for &Roles {
     ) -> Result<T, Invalid> {
         let current = self.0.try_lock().map_err(|_| Invalid)?;
         let (role, epoch) = current.ok_or(Invalid)?;
+        if let Some(change) = self.1.lock().unwrap().as_mut() {
+            change();
+        }
         use_role(role, epoch)
     }
 }
@@ -27,6 +31,14 @@ fn picker_requires_operator_and_continuous_owner_for_each_device() {
     std::fs::write(dir.join("host-slot"), empty_seal()).unwrap();
     let gateway = history(Kind::Gateway, 1, 2);
     let human = history(Kind::Human, 3, 4);
+    let base = dir.canonicalize().unwrap();
+    let work = base.join("work");
+    let private = work.join("private");
+    let public = work.join("public");
+    for path in [private.join("keys"), public.clone(), base.join("other")] {
+        std::fs::create_dir_all(path).unwrap();
+    }
+    std::os::unix::fs::symlink(&private, work.join("alias")).unwrap();
     let devices = [5, 7].map(|key| history(Kind::Client, key, key + 1));
     let parties = devices.each_ref().map(|client| Parties {
         gateway: &gateway,
@@ -46,7 +58,7 @@ fn picker_requires_operator_and_continuous_owner_for_each_device() {
     let mut db = ledger(&dir).unwrap();
     let first = enroll(&mut db, &mut registry, &parties[0], 5);
     let second = enroll(&mut db, &mut registry, &parties[1], 7);
-    let roles = Roles(Mutex::new(Some((Role::Owner, 1))));
+    let roles = Roles(Mutex::new(Some((Role::Owner, 1))), Mutex::new(None));
     let mut operator = Operator::new(db, registry, &roles);
     let login =
         [0, 1].map(|i| restart::login(operator.authority(), &parties[i], [5, 7][i], 0, None));
@@ -63,16 +75,60 @@ fn picker_requires_operator_and_continuous_owner_for_each_device() {
     assert!(operator.picker().begin(device!(0)).is_err());
     assert!(
         operator
-            .approve(
-                first,
-                Scope::Scoped(File::open(dir.join("host-slot")).unwrap())
-            )
+            .approve(first, Scope::Scoped(dir.join("host-slot")))
             .is_err()
     );
     operator
-        .approve(first, Scope::Scoped(File::open(&dir).unwrap()))
+        .approve(first, Scope::Scoped(work.clone()))
         .unwrap();
     let old = operator.picker().begin(device!(0)).unwrap();
+    macro_rules! path {
+        ($name:expr, $action:expr) => {
+            operator.picker().directory(device!(0), $name, $action)
+        };
+    }
+    assert!(path!("public", Browse).is_err());
+    assert!(operator.protect(&[]).is_err());
+    #[cfg(target_os = "macos")]
+    assert!(operator.protect(&["/System/Volumes/Data".into()]).is_err());
+    assert!(operator.protect(&[base.join("missing")]).is_err());
+    operator.protect(std::slice::from_ref(&private)).unwrap();
+    assert!(operator.protect(&[base.join("other")]).is_err());
+    assert!(path!("", Browse).is_ok());
+    assert!(path!("", Attach).is_err());
+    for denied in [
+        "private",
+        "private/keys",
+        "alias",
+        "../other",
+        "/",
+        "public/..",
+        "public//x",
+    ] {
+        assert!(path!(denied, Browse).is_err());
+    }
+    let parent = path!("", Browse).unwrap();
+    assert!(
+        operator
+            .picker()
+            .finish_directory(device!(0), parent, Attach)
+            .is_err()
+    );
+    let selected = path!("public", Attach).unwrap();
+    operator
+        .picker()
+        .finish_directory(device!(0), selected, Attach)
+        .unwrap();
+    let stale = path!("public", Browse).unwrap();
+    std::fs::rename(&public, work.join("old")).unwrap();
+    std::fs::create_dir(&public).unwrap();
+    assert!(
+        operator
+            .picker()
+            .finish_directory(device!(0), stale, Browse)
+            .is_err()
+    );
+    let queued = path!("public", Browse).unwrap();
     assert!(operator.approve(first, Scope::Full).is_err());
     let mut swapped = device!(0);
     swapped.credential = &login[1];
@@ -83,6 +139,60 @@ fn picker_requires_operator_and_continuous_owner_for_each_device() {
     assert!(operator.picker().begin(device!(0)).is_err());
     operator.approve(first, Scope::Full).unwrap();
     assert!(operator.picker().confirm(device!(0), &old).is_err());
+    assert!(
+        operator
+            .picker()
+            .finish_directory(device!(0), queued, Browse)
+            .is_err()
+    );
+    let host_name = |name: &str| {
+        base.join(name)
+            .strip_prefix("/")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_owned()
+    };
+    #[cfg(target_os = "macos")]
+    {
+        assert!(path!("System/Volumes/Data", Attach).is_err());
+        assert!(path!("System/Volumes", Attach).is_err());
+        assert!(path!("System", Attach).is_err());
+        assert!(path!("System/Volumes/Data/private", Browse).is_err());
+        assert!(path!("system/volumes/data", Browse).is_err());
+    }
+    assert!(path!(&host_name("other"), Attach).is_ok());
+    assert!(path!(&host_name("work"), Attach).is_err());
+    assert!(path!(&host_name("work/private/keys"), Browse).is_err());
+    assert!(path!(&host_name("work/alias"), Browse).is_err());
+    let racing = path!(&host_name("other"), Attach).unwrap();
+    let source = private.clone();
+    let moved = base.join("other/moved");
+    let mut calls = 0;
+    *roles.1.lock().unwrap() = Some(Box::new(move || {
+        calls += 1;
+        if calls == 2 {
+            std::fs::rename(&source, &moved).unwrap();
+        }
+    }));
+    assert!(
+        operator
+            .picker()
+            .finish_directory(device!(0), racing, Attach)
+            .is_err()
+    );
+    *roles.1.lock().unwrap() = None;
+    std::fs::rename(base.join("other/moved"), &private).unwrap();
+    let queued = path!(&host_name("other"), Attach).unwrap();
+    std::fs::rename(&private, work.join("moved")).unwrap();
+    std::fs::create_dir(&private).unwrap();
+    assert!(
+        operator
+            .picker()
+            .finish_directory(device!(0), queued, Attach)
+            .is_err()
+    );
+    assert!(path!(&host_name("work/moved"), Browse).is_err());
     let pending = operator.picker().begin(device!(0)).unwrap();
     operator.picker().confirm(device!(0), &pending).unwrap();
     for role in [

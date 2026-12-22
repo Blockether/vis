@@ -16,27 +16,30 @@ pub(super) struct PickerGrant<'a> {
     pub scope: HostScope<'a>,
 }
 
-pub(super) enum HostScope<'a> {
+#[derive(Debug)]
+pub enum HostScope<'a> {
     Scoped(&'a [IdentityChain<'a>]),
     Full,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum PathAction {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PathAction {
     Browse,
+    /// Candidate root only. Descendants require separate no-follow, same-mount
+    /// lookups. This never approves a recursive export or a mount below it.
     Attach,
 }
 
 /// The host resolver must assign equal IDs to aliases of the same directory.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) struct DirectoryId {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DirectoryId {
     pub filesystem: u64,
     pub object: u128,
 }
 
 /// A complete host-resolved chain of directory IDs, from root to target.
 /// Never derive this from client claims or lexical path components.
-pub(super) type IdentityChain<'a> = &'a [DirectoryId];
+pub type IdentityChain<'a> = &'a [DirectoryId];
 
 /// Pass only a verified human/device binding; legacy tokens and local transport
 /// alone give `None`. Use current membership from `gateway` and the live
@@ -83,20 +86,34 @@ pub(super) fn may_use_path(
     else {
         return false;
     };
-    if !may_use_picker(gateway, active_members, verified_client, Some(grant))
-        || !valid_chain(target)
-        || !protected_roots.iter().all(|root| valid_chain(root))
-        || protected_roots.iter().any(|root| {
-            contains(root, target) || (action == PathAction::Attach && contains(target, root))
-        })
-    {
-        return false;
-    }
-    match grant.scope {
-        HostScope::Full => true,
-        HostScope::Scoped(roots) => {
-            roots.iter().all(|root| valid_chain(root))
-                && roots.iter().any(|root| target.starts_with(root))
+    may_use_picker(gateway, active_members, verified_client, Some(grant))
+        && grant.scope.permits(action, target, protected_roots)
+}
+
+impl HostScope<'_> {
+    /// Path policy only. The caller must independently verify the live operator
+    /// grant and supply complete, host-resolved chains, never client claims.
+    #[must_use]
+    pub fn permits(
+        &self,
+        action: PathAction,
+        target: IdentityChain<'_>,
+        protected_roots: &[IdentityChain<'_>],
+    ) -> bool {
+        if !valid_chain(target)
+            || !protected_roots.iter().all(|root| valid_chain(root))
+            || protected_roots.iter().any(|root| {
+                contains(root, target) || (action == PathAction::Attach && contains(target, root))
+            })
+        {
+            return false;
+        }
+        match self {
+            HostScope::Full => true,
+            HostScope::Scoped(roots) => {
+                roots.iter().all(|root| valid_chain(root))
+                    && roots.iter().any(|root| target.starts_with(root))
+            }
         }
     }
 }

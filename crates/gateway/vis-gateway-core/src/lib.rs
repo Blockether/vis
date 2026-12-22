@@ -17,6 +17,8 @@ pub mod history;
     expect(dead_code, reason = "the private picker gate has no live caller yet")
 )]
 mod host_authority;
+#[doc(hidden)]
+pub use host_authority::{DirectoryId, HostScope, IdentityChain, PathAction};
 mod http;
 mod leases;
 pub mod mcp;
