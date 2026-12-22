@@ -667,6 +667,7 @@ function SettingsContent({ model, actions, title, machineAvailable, showIdentity
       key={machineId(conn)}
       gateway={conn}
       only={only}
+      onReconnect={model.onAddMachine}
       speechPrefs={speechPrefs}
       onSpeechChange={changeSpeech}
       onGroups={(groups) => setMachineGroups((known) => ({ ...known, [conn.url]: groups }))}

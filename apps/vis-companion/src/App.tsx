@@ -10,7 +10,7 @@ import {
 import { DIALOG_SELECTOR } from '@/components/ui/layers';
 import { OpenMachineSettings, OpenScopedSettings } from './lib/open-settings';
 import { useFindKey } from './lib/find-key';
-import { normalizeBase } from './lib/gateway';
+import { normalizeBase, onGatewayUnauthorized } from './lib/gateway';
 import { upsertConnection } from './lib/storage';
 import { isIosNativeApp } from './lib/host';
 import { splitScreen } from './lib/split-screen';
@@ -553,17 +553,31 @@ function SessionWorkspace({ state, layout, stack }: { state: ShellState; layout:
   );
 }
 
+function useFirstPairing({ gateways: { active, conns }, sessions: { openTarget } }: ShellState) {
+  const address = !openTarget && active && !active.token && conns.length === 1 ? active.url : undefined;
+  const [refused, setRefused] = useState<string>();
+  useEffect(() => {
+    if (!address || address !== window.location.origin) return;
+    return onGatewayUnauthorized(base => {
+      if (base === address) setRefused(address);
+    });
+  }, [address]);
+  return refused === address ? refused : undefined;
+}
+
 function SettingsOverlay({
-  state: { gateways, settings, sessions },
+  state,
   layout: { shellView, blocked },
 }: { state: ShellState; layout: ShellLayout }) {
+  const { gateways, settings, sessions } = state;
   const {
     active, conns, primary, addConnection, selectMachineAddress,
     launchNotice, setLaunchNotice, setOffline, refresh,
   } = gateways;
   const { settingsDestination, setSettingsDestination } = settings;
   const { openTarget } = sessions;
-  if (!settingsDestination && shellView !== 'settings' && !launchNotice) return null;
+  const firstPairing = useFirstPairing(state);
+  if (!firstPairing && !settingsDestination && shellView !== 'settings' && !launchNotice) return null;
   return (
     <SettingsDialog
       gateways={conns}
@@ -574,7 +588,7 @@ function SettingsOverlay({
       primaryUrl={primary?.url}
       providerMachineUrl={settingsDestination?.providerMachineUrl}
       providerId={settingsDestination?.providerId}
-      machineUrl={settingsDestination?.machineUrl}
+      machineUrl={settingsDestination?.machineUrl ?? firstPairing}
       contextSession={openTarget ? { url: openTarget.conn.url, sid: openTarget.sid } : undefined}
       onAddMachine={addConnection}
       onRename={async (conn, label) => {
@@ -583,7 +597,7 @@ function SettingsOverlay({
         await refresh();
       }}
       onSelectAddress={selectMachineAddress}
-      onClose={shellView === 'settings' ? undefined : () => {
+      onClose={firstPairing || shellView === 'settings' ? undefined : () => {
         setLaunchNotice(null);
         setSettingsDestination(null);
       }}

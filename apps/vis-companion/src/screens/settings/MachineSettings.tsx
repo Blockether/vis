@@ -9,6 +9,7 @@ import { SettingInfo } from '@/components/ui/setting-info';
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { reserveAuthTab, watchAuth, type AuthTab, type AuthWatch } from '../../lib/oauth';
 import { projectName } from '../../lib/path';
+import { AddMachine } from '../../components/Machines';
 import { SwipeActions, type SwipeAction } from '../../components/SwipeActions';
 import {
   GatewayClient,
@@ -645,6 +646,7 @@ function settingsGroups(settings: Awaited<ReturnType<GatewayClient['settings']>>
 }
 
 type MachineSettingsProps = {
+  onReconnect?: (conn: GatewayConn, makeActive?: boolean) => Promise<void>;
   gateway: GatewayConn;
   speechPrefs: SpeechPrefs;
   onSpeechChange: SaveSpeechPrefs;
@@ -823,7 +825,21 @@ function ModelsSection({ model }: { model: MachineSectionsModel }) {
   );
 }
 
-function MachineGroups({ model }: { model: MachineSectionsModel }) {
+function Reconnect({ gateway, onReconnect }: Pick<MachineSettingsProps, 'gateway' | 'onReconnect'>) {
+  if (!onReconnect) return <Text as="p" variant="description">Open Add machine to update the token.</Text>;
+  return (
+    <>
+      <Text as="p" variant="description" className="max-w-sm">
+        Enter a new bearer token or replace the address with a pairing link.
+      </Text>
+      <div className="w-full max-w-sm text-left">
+        <AddMachine key={gateway.url} initialAddress={gateway.url} onAdd={onReconnect} />
+      </div>
+    </>
+  );
+}
+
+function MachineGroups({ model, reconnect }: { model: MachineSectionsModel; reconnect: ReactNode }) {
   const { groups, failure, load, settingRows, otherGroups, isPage } = model;
   return (
     <>
@@ -840,9 +856,7 @@ function MachineGroups({ model }: { model: MachineSectionsModel }) {
         <SettingsPanel title="Settings">
           <div className="flex flex-col items-center gap-(--layout-gap) px-(--layout-gutter) py-(--layout-lg) text-center">
             <Text as="p" variant="description">Token missing or invalid.</Text>
-            <Text as="p" variant="description" className="max-w-sm">
-              Run <code className="text-accent-ink">vis-agent gateway pair</code> on this machine. Paste the new link.
-            </Text>
+            {reconnect}
             <Button variant="meta-picker" onClick={() => void load()}>
               Retry
             </Button>
@@ -916,7 +930,7 @@ export function MachineSettings(props: MachineSettingsProps) {
         </>
       )}
 
-      <MachineGroups model={model} />
+      <MachineGroups model={model} reconnect={<Reconnect gateway={props.gateway} onReconnect={props.onReconnect} />} />
 
       <MachineIntegrations model={model} />
     </div>

@@ -43,6 +43,27 @@ const open = (onClose: () => void = () => {}) =>
 const field = () => screen.queryByRole('textbox', { name: 'Pairing link or machine address' });
 
 describe('adding a machine from the settings dialog', () => {
+  it('accepts a replacement token or pairing link at the rejected machine', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => String(input).includes('/v1/settings')
+      ? Response.json({ error: { type: 'unauthorized', message: 'Token refused' } }, { status: 401 })
+      : quiet());
+    renderOpenBands(<SettingsDialog gateways={[MACHINE]} machineUrl={MACHINE.url} onAddMachine={async () => {}} />);
+    await screen.findByText('Token missing or invalid.');
+    expect(field()).toHaveValue(MACHINE.url);
+    const token = screen.getByLabelText('Bearer token');
+    expect(token).toHaveValue('');
+    await userEvent.type(token, 'new-token');
+    await userEvent.clear(field()!);
+    await userEvent.type(field()!, 'http://10.0.0.6:7890');
+    expect(screen.getByLabelText('Bearer token')).toHaveValue('');
+    await userEvent.clear(field()!);
+    await userEvent.type(field()!, 'vis://gateway?url=http%3A%2F%2F10.0.0.5%3A7890&token=other');
+    expect(screen.queryByLabelText('Bearer token')).toBeNull();
+    globalThis.fetch = vi.fn(quiet);
+    await userEvent.click(screen.getByRole('button', { name: 'Pair' }));
+    expect(await screen.findByText(/Connected to/)).toBeVisible();
+  });
+
   it('gives Escape to the form first and to Settings after it', async () => {
     const onClose = vi.fn();
     open(onClose);

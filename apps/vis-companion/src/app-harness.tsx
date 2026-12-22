@@ -25,6 +25,7 @@ import type { AttachControl } from './lib/gateway';
 import type { GatewayConn, Session } from './lib/types';
 
 export interface AppMachine {
+  requireFirstToken?: boolean;
   label?: string;
   sessions?: Session[];
   /** Extra routes, by pathname: whatever they return is the JSON body. */
@@ -72,7 +73,7 @@ export function renderApp({
     const id = `app-gateway-${++origins}`;
     return {
       url: machine.url ?? `http://${id}.example.com`,
-      token: 't',
+      token: machine.requireFirstToken ? undefined : 't',
       id,
       label: machine.label ?? `machine-${index + 1}`,
       ...(machine.alts ? { alts: machine.alts } : {}),
@@ -118,6 +119,10 @@ export function renderApp({
     const entry = byOrigin.get(url.origin);
     if (!entry) return answer({});
     const machine = entry.machine;
+    if (machine.requireFirstToken && url.pathname.startsWith('/v1/') &&
+        !new Headers(init?.headers).get('authorization')) {
+      return Response.json({ error: { type: 'unauthorized', message: 'Token required' } }, { status: 401 });
+    }
     const sections = new Set(url.searchParams.get('include')?.split(','));
     const sid = /^\/v1\/sessions\/([^/]+)$/.exec(url.pathname)?.[1];
     if (sid && sections.size) {

@@ -811,14 +811,16 @@ function PairCommand({ value }: { value: string }) {
  */
 export function AddMachine({
   onAdd,
+  initialAddress = '',
 }: {
+  initialAddress?: string;
   onAdd: (conn: GatewayConn, makeActive?: boolean) => Promise<void>;
 }) {
   // ONE FIELD TAKES WHATEVER THE TERMINAL PRINTED: the `vis://` link, its JSON, or
   // a bare address. Two forms for one handshake made the reader choose between
   // them before knowing what the difference was; the difference is a token, and
   // only a bare address is missing one, so that is the only time it is asked for.
-  const [payload, setPayload] = useState('');
+  const [payload, setPayload] = useState(initialAddress);
   const [token, setToken] = useState('');
   const [msg, setMsg] = useState<{ kind: 'ok' | 'warn' | 'err'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -950,7 +952,7 @@ export function AddMachine({
     if (!address) {
       setMsg({
         kind: 'err',
-        text: `"${payload.trim()}" is not a pairing link or a machine address`,
+        text: 'Enter a valid pairing link or machine address.',
       });
       return;
     }
@@ -1003,7 +1005,10 @@ export function AddMachine({
           aria-label="Pairing link or machine address"
           placeholder="Link or address"
           value={payload}
-          onChange={(event) => setPayload(event.target.value)}
+          onChange={(event) => {
+            setPayload(event.target.value);
+            setToken('');
+          }}
           onKeyDown={(event) => {
             if (event.key === 'Enter' && payload.trim() && !busy) void add();
           }}
@@ -1036,8 +1041,10 @@ export function AddMachine({
       {asksToken && (
         <Input
           className="mt-(--layout-sm)"
+          type="password"
+          autoComplete="off"
           aria-label="Bearer token"
-          placeholder="Bearer token (optional on loopback)"
+          placeholder={initialAddress ? 'Bearer token' : 'Bearer token (optional on loopback)'}
           value={token}
           onChange={(event) => setToken(event.target.value)}
           onKeyDown={(event) => {

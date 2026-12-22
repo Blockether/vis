@@ -44,7 +44,7 @@ afterEach(() => {
 });
 
 const field = () => screen.getByRole('textbox', { name: 'Pairing link or machine address' });
-const tokenField = () => screen.queryByRole('textbox', { name: 'Bearer token' });
+const tokenField = () => screen.queryByLabelText('Bearer token');
 
 function type(value: string) {
   fireEvent.change(field(), { target: { value } });
@@ -77,20 +77,20 @@ describe('one field takes whatever the terminal printed', () => {
     type('10.0.0.5:7890');
     const token = tokenField();
     expect(token).toBeVisible();
+    expect(token).toHaveAttribute('type', 'password');
     fireEvent.change(token!, { target: { value: 'tok' } });
     await pair();
     expect(onAdd.mock.calls[0][0]).toMatchObject({ url: 'http://10.0.0.5:7890', token: 'tok' });
   });
 
-  it('names what it could not read instead of pairing with nothing', async () => {
+  it('does not echo rejected pairing secrets in an error', async () => {
     const onAdd = vi.fn(async (_conn: GatewayConn) => {});
     render(<AddMachine onAdd={onAdd} />);
-    type('not an address');
+    type('not an address token=secret');
     await pair();
     expect(onAdd).not.toHaveBeenCalled();
-    expect(document.body.textContent).toMatch(
-      /"not an address" is not a pairing link or a machine address/,
-    );
+    expect(document.body.textContent).not.toContain('secret');
+    expect(document.body.textContent).toContain('Enter a valid pairing link or machine address.');
   });
 });
 

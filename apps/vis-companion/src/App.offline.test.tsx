@@ -8,6 +8,18 @@ import { describe, expect, it } from 'vitest';
 
 import { renderApp } from './app-harness';
 
+it('offers the serving gateway token field immediately on first refusal', async () => {
+  const view = renderApp({ machines: [{ url: location.origin, requireFirstToken: true }] });
+  try {
+    expect(await screen.findByText('Token missing or invalid.')).toBeVisible();
+    expect(screen.getByLabelText('Pairing link or machine address')).toHaveValue(location.origin);
+    expect(screen.getByLabelText('Bearer token')).toHaveValue('');
+  } finally {
+    view.unmount();
+    view.restore();
+  }
+});
+
 const DEAD = 'http://192.168.0.241:7890';
 
 describe('the app against a gateway that answers nothing', () => {
