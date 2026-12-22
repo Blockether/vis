@@ -24,7 +24,7 @@ import { Enrollment } from './src/components/Enrollment';
 import { connectBrowser } from './src/lib/browser-channel';
 import { browserLogin } from './src/lib/browser-join';
 import { loadConnections, saveConnections } from './src/lib/storage';
-import { HeaderTally, HeaderTitle, SectionHeader } from './src/components/SessionNavigator';
+import { HeaderTally, HeaderTitle, NewSessionButton, SectionHeader } from './src/components/SessionNavigator';
 window.saved = loadConnections;
 window.remember = label => saveConnections([{ url: location.origin, label }]);
 window.login = async function({ id, epoch, doc, key }) {
@@ -55,11 +55,32 @@ window.login = async function({ id, epoch, doc, key }) {
   if (!response.ok) throw new Error('Login failed');
   const project = await response.json();
   if (project === true) return null;
-  if (Object.keys(project).sort().join() !== 'count,id,name' || project.name !== 'Personal' ||
-      typeof project.id !== 'string' || !project.id || project.count !== 0) throw new Error('Invalid project');
-  createRoot(document.querySelector('main')).render(createElement(SectionHeader, { key: project.id },
-    createElement(HeaderTitle, { name: project.name }),
-    createElement(HeaderTally, { count: project.count, unit: 'session' })));
+  const root = createRoot(document.querySelector('main'));
+  function show(data) {
+    if (Object.keys(data).sort().join() !== 'count,id,name,next,sessions' || data.name !== 'Personal' ||
+        typeof data.id !== 'string' || !data.id || data.id !== project.id ||
+        !Array.isArray(data.sessions) || data.sessions.length !== data.count ||
+        data.sessions.some(id => typeof id !== 'string' || !id)) throw new Error('Invalid project');
+    const create = async () => {
+      const token = data.next;
+      if (!token) return;
+      data.next = null;
+      const result = await fetch('/exchange', {
+        method: 'POST', mode: 'same-origin', credentials: 'omit', redirect: 'error',
+        signal: lease.signal, cache: 'no-store',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+        body: JSON.stringify({ project: data.id }),
+      });
+      if (!result.ok) throw new Error('Session creation failed');
+      show(await result.json());
+    };
+    window.sessionIds = data.sessions;
+    root.render(createElement(SectionHeader, { key: data.id },
+      createElement(HeaderTitle, { name: data.name }),
+      createElement(HeaderTally, { count: data.count, unit: 'session' }),
+      data.next && createElement(NewSessionButton, { machine: data.name, onPress: create })));
+  }
+  show(project);
   return project.id;
 };
 window.mount = async function({ scan, link, id, epoch, expiry, scenario, ticket }) {
@@ -206,7 +227,7 @@ async function run(engine) {
       assert.equal(dropped, ['disconnect', 'lost-reply'].includes(name) ? 1 : 0, engine.name() + ':' + name);
       assert.equal(await page.getByText('Personal', { exact: true }).count(), 0);
       if (name === 'approve') {
-        let personal;
+        let personal, session;
         for (let i = 0; i < 4; i++) {
           const [doc, key] = await receive();
           await page.goto(origin);
@@ -217,13 +238,21 @@ async function run(engine) {
             assert.equal(project, null);
           } else {
             await page.getByText('Personal', { exact: true }).waitFor();
-            await page.getByText(/^0 sessions$/i).waitFor();
-            if (i === 2) personal = project;
+            if (i === 2) {
+              personal = project;
+              await page.getByText(/^0 sessions$/i).waitFor();
+              await page.getByRole('button', { name: 'New session on Personal' }).click();
+            }
+            await page.getByText(/^1 session$/i).waitFor();
+            const ids = await page.evaluate(() => window.sessionIds);
+            assert.equal(ids.length, 1);
+            if (i === 2) session = ids[0];
+            assert.equal(ids[0], session);
             assert.equal(project, personal);
             send(true);
           }
         }
-        assert.equal(calls, 8);
+        assert.equal(calls, 9);
       }
       // Keep the first attempt fresh. Model an existing private label on retry.
       if (name === 'disconnect') await page.evaluate(label => window.remember(label), privateLabel);

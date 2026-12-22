@@ -159,6 +159,7 @@ fn restore(raw: &str, kind: Kind, live: &Host) -> History {
 fn serve_login(
     mut pipe: UnixStream,
     key: String,
+    next: String,
     post: std::sync::mpsc::Receiver<crate::server::test_login::Post>,
 ) {
     pipe.set_read_timeout(Some(WAIT)).unwrap();
@@ -203,21 +204,34 @@ fn serve_login(
         let login = a.issue(target, &p, None).unwrap();
         send(&mut pipe, login.document().unwrap());
         send(&mut pipe, key.as_bytes());
-        let post = post.recv_timeout(WAIT).unwrap();
-        let current = a.finish(login, target, &p, &post.proof).unwrap();
+        let login_post = post.recv_timeout(WAIT).unwrap();
+        let current = a.finish(login, target, &p, &login_post.proof).unwrap();
         assert!(a.resume(target, &p, &prior).is_err());
         assert!(a.resume(target, &p, current.ticket()).is_ok());
-        let page = || personal::page(&a, &current, target, &p, &ledger, state.member);
-        assert!(personal::page(&a, &current, target, &p, &ledger, scope.owner).is_err());
-        post.accepted.send(page().unwrap()).unwrap();
+        let page = |token| personal::page(&a, &current, target, &p, &ledger, state.member, token);
+        assert!(personal::page(&a, &current, target, &p, &ledger, scope.owner, None).is_err());
+        login_post
+            .accepted
+            .send(page((phase == 0).then_some(next.as_str())).unwrap())
+            .unwrap();
+        if phase == 0 {
+            let create = post.recv_timeout(WAIT).unwrap();
+            let id = personal::create(&a, &current, target, &p, &ledger, &create.proof).unwrap();
+            let response = page(None).unwrap();
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&response).unwrap()["sessions"],
+                json!([id])
+            );
+            create.accepted.send(response).unwrap();
+        }
         let mut ack = [0];
         pipe.read_exact(&mut ack).unwrap();
         assert_eq!(ack, [1]);
         pipe.write_all(current.ticket()).unwrap();
-        send(&mut pipe, &post.proof);
+        send(&mut pipe, &login_post.proof);
         if phase == 1 {
             a.revoke(target).unwrap();
-            assert!(page().is_err());
+            assert!(page(None).is_err());
             assert!(a.resume(target, &p, current.ticket()).is_err());
         }
     }
@@ -244,14 +258,18 @@ fn gateway_child() {
         let key = transport::ticket();
         let expected = key.clone();
         let host = format!("127.0.0.1:{port}");
-        let (ready, post) = crate::server::test_login::install(move |request| {
-            transport::accepts(request, &host, &expected)
-        });
+        let next = transport::ticket();
+        let create_key = next.clone();
+        let create_host = host.clone();
+        let (ready, post) = crate::server::test_login::install(
+            move |request| transport::accepts(request, &host, &expected),
+            move |request| transport::accepts(request, &create_host, &create_key),
+        );
         tokio::select! {
             result = crate::server::serve(options) => panic!("early shutdown: {result:?}"),
             result = async move {
                 ready.await.unwrap();
-                tokio::task::spawn_blocking(move || serve_login(pipe,key,post)).await
+                tokio::task::spawn_blocking(move || serve_login(pipe,key,next,post)).await
             } => result.unwrap(),
         }
     });

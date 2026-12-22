@@ -61,6 +61,37 @@ impl Binding {
         {
             return Err(vis_store::Error::Invalid("invalid private session"));
         }
+        self.insert(store, input, None)
+    }
+
+    /// The host pins both identifiers and the root at admission. No project
+    /// association is ever inferred from a matching directory alone.
+    pub fn create_personal(
+        &self,
+        store: &SqliteStore,
+        project: &str,
+        root: &str,
+        current: impl Fn() -> bool,
+    ) -> vis_store::Result<String> {
+        if root.is_empty() || project.is_empty() {
+            return Err(vis_store::Error::Invalid("missing personal project"));
+        }
+        self.insert(
+            store,
+            &NewSession {
+                root: root.into(),
+                ..Default::default()
+            },
+            Some((project, &current)),
+        )
+    }
+
+    fn insert(
+        &self,
+        store: &SqliteStore,
+        input: &NewSession,
+        personal: Option<(&str, &dyn Fn() -> bool)>,
+    ) -> vis_store::Result<String> {
         store.write(|db| {
             self.check(db)?;
             let id = new_id(db)?;
@@ -92,6 +123,18 @@ impl Binding {
                     now
                 ],
             )?;
+            if let Some((project, current)) = personal {
+                let active = db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM project WHERE id=?1 AND owner_id=?2
+                        AND root=?3 AND name='Personal' AND archived_at IS NULL)",
+                    params![project, self.row, input.root],
+                    |row| row.get::<_, bool>(0),
+                )?;
+                if !active || !current() {
+                    return Err(Error::Invalid("inactive personal project"));
+                }
+                crate::navigation::assign_project(db, &id, Some(project))?;
+            }
             Ok(id)
         })
     }
@@ -147,6 +190,33 @@ impl Binding {
         })
     }
 
+    /// Reopen only an active Personal leader at the exact host-pinned root.
+    /// This does not grant model, worker or Council access.
+    pub fn personal_title(
+        &self,
+        store: &SqliteStore,
+        project: &str,
+        root: &str,
+        id: &str,
+    ) -> vis_store::Result<Option<String>> {
+        store.read(|db|{
+            self.check(db)?;
+            db.query_row(
+                "SELECT st.title FROM session_soul s
+                 JOIN project p ON p.id=s.project_id AND p.owner_id=s.owner_id
+                 JOIN session_state st ON st.id=(SELECT id FROM session_state
+                    WHERE session_soul_id=s.id ORDER BY version DESC LIMIT 1)
+                 JOIN session_root r ON r.id=st.root_id AND r.root=p.root
+                 WHERE s.id=?1 AND s.owner_id=?2 AND p.id=?3 AND p.root=?4
+                   AND p.name='Personal' AND p.archived_at IS NULL AND s.archived_at IS NULL
+                   AND s.parent_state_id IS NULL AND st.parent_state_id IS NULL
+                   AND s.forked_from_session_id IS NULL AND s.group_id IS NULL
+                   AND s.imported_from IS NULL AND s.external_id IS NULL AND s.claimed_at IS NOT NULL",
+                params![id,self.row,project,root],|row|row.get(0)
+            ).map_err(Into::into)
+        })
+    }
+
     /// Check the owner and load the session in the same read transaction.
     pub fn resume(&self, store: &SqliteStore, id: &str) -> vis_store::Result<Option<Session>> {
         store.read(|db| self.resume_in(db, id))
@@ -190,6 +260,102 @@ pub fn with_pinned<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn personal_session_is_created_inside_the_pinned_project() {
+        use super::browse::{Query, View};
+        let store = SqliteStore::memory().unwrap();
+        let owner = Binding {
+            row: provision(&store, "bob").unwrap(),
+            subject: "bob".into(),
+        };
+        let other = Binding {
+            row: provision(&store, "alice").unwrap(),
+            subject: "alice".into(),
+        };
+        store
+            .write(|db| {
+                db.execute(
+                    "INSERT INTO project(id,owner_id,name,root,created_at) VALUES
+                    ('mine',?1,'Personal','/bob',1),('other',?2,'Personal','/alice',1)",
+                    params![owner.row, other.row],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let page = |project| {
+            owner
+                .browse(
+                    &store,
+                    Query {
+                        view: View::Sessions,
+                        project,
+                        group: None,
+                        session: None,
+                        text: "",
+                        limit: 10,
+                        offset: 0,
+                    },
+                )
+                .unwrap()
+        };
+        for (project, root, live) in [
+            ("other", "/alice", true),
+            ("mine", "/alice", true),
+            ("missing", "/bob", true),
+            ("mine", "/bob", false),
+        ] {
+            assert!(
+                owner
+                    .create_personal(&store, project, root, || live)
+                    .is_err()
+            );
+        }
+        assert_eq!(page(None).total, 0);
+        let id = owner
+            .create_personal(&store, "mine", "/bob", || true)
+            .unwrap();
+        assert_eq!(page(Some("mine")).total, 1);
+        assert_eq!(
+            owner.personal_title(&store, "mine", "/bob", &id).unwrap(),
+            None
+        );
+        assert!(other.personal_title(&store, "mine", "/bob", &id).is_err());
+        assert!(owner.personal_title(&store, "mine", "/alice", &id).is_err());
+        assert!(owner.resume(&store, &id).unwrap().is_none());
+        assert!(other.resume(&store, &id).unwrap().is_none());
+        assert_eq!(
+            other
+                .browse(
+                    &store,
+                    Query {
+                        view: View::Sessions,
+                        project: Some("mine"),
+                        group: None,
+                        session: Some(&id),
+                        text: "",
+                        limit: 10,
+                        offset: 0
+                    }
+                )
+                .unwrap()
+                .total,
+            0
+        );
+        store
+            .write(|db| {
+                db.execute("UPDATE project SET archived_at=42 WHERE id='mine'", [])?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(
+            owner
+                .create_personal(&store, "mine", "/bob", || true)
+                .is_err()
+        );
+        assert_eq!(page(None).total, 1);
+        assert!(owner.personal_title(&store, "mine", "/bob", &id).is_err());
+    }
 
     #[test]
     fn expired_model_request_cannot_write_or_start() {

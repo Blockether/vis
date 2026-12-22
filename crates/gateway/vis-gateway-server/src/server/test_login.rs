@@ -1,4 +1,4 @@
-//! Only the browser restart child installs this one-shot handler. It runs on
+//! Only the browser restart child installs these one-shot handlers. It runs on
 //! the gateway LocalSet and accepts a proof only after store startup.
 use super::{Body, HttpRequest, HttpResponse, Incoming, WireBody};
 use http_body_util::{BodyExt, Limited};
@@ -12,6 +12,7 @@ pub(crate) struct Post {
 type Accept = dyn Fn(&HttpRequest<Incoming>) -> bool;
 struct Login {
     accepts: Box<Accept>,
+    next: Option<Box<Accept>>,
     post: std::sync::mpsc::SyncSender<Post>,
 }
 thread_local! {
@@ -21,6 +22,7 @@ thread_local! {
 
 pub(crate) fn install(
     accepts: impl Fn(&HttpRequest<Incoming>) -> bool + 'static,
+    next: impl Fn(&HttpRequest<Incoming>) -> bool + 'static,
 ) -> (oneshot::Receiver<()>, std::sync::mpsc::Receiver<Post>) {
     let (ready, wait) = oneshot::channel();
     let (post, receive) = std::sync::mpsc::sync_channel(1);
@@ -30,6 +32,7 @@ pub(crate) fn install(
                 ready,
                 Login {
                     accepts: Box::new(accepts),
+                    next: Some(Box::new(next)),
                     post
                 }
             )))
@@ -74,6 +77,13 @@ pub(super) async fn answer(request: HttpRequest<Incoming>) -> HttpResponse<WireB
     let Ok(body) = confirmed.await else {
         return denied();
     };
+    if let Some(accepts) = login.next {
+        LIVE.set(Some(Login {
+            accepts,
+            post: login.post,
+            next: None,
+        }));
+    }
     HttpResponse::builder()
         .header("cache-control", "no-store")
         .header("connection", "close")

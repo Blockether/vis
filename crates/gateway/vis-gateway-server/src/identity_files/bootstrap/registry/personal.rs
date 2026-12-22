@@ -4,7 +4,7 @@
 use super::{Custodian, read_record};
 use crate::{
     client_proof::{
-        authority::Authority,
+        authority::{Authority, Client},
         credentials::{Approved, Credential},
         enrollment::{ClientPurpose, Parties, Target},
         session,
@@ -134,6 +134,8 @@ fn text(bytes: &[u8]) -> Result<&str, Invalid> {
 /// not confer any rights on the human or on the device entering Personal.
 pub(crate) struct Files {
     project: Personal,
+    owner: String,
+    membership: Membership,
     gateway: IdentityId,
     human: IdentityId,
     directory: fs::File,
@@ -182,7 +184,7 @@ impl Personal {
             if target.client_purpose != ClientPurpose::Interactive {
                 return Err(Invalid);
             }
-            Ok(|| Self::ensure(&pins, base, target.gateway, target.human, policy))
+            Ok(|| Self::ensure(&pins, base, target.gateway, target.human, policy, None))
         })
     }
 
@@ -192,6 +194,7 @@ impl Personal {
         gateway: IdentityId,
         human: IdentityId,
         policy: &impl Policy,
+        selected: Option<&str>,
     ) -> Result<Files, Invalid> {
         let membership = policy.active(gateway, human)?;
         if !matches!(membership.role, Role::Owner | Role::Admin | Role::Member) {
@@ -209,7 +212,7 @@ impl Personal {
         let path = files.to_str().ok_or(Invalid)?;
         let sessions = root.join("sessions");
         let (row, id, seal, directory) = match (reserved, existing) {
-            (None, None) => {
+            (None, None) if selected.is_none() => {
                 policy.reserve(gateway, human, membership.admission)?;
                 pins.install(&intent, &[&membership.admission])
                     .map_err(|_| Invalid)?;
@@ -238,6 +241,9 @@ impl Personal {
             (Some(held), Some(record)) if held == membership.admission && record.len() == 104 => {
                 let row = text(&record[..36])?.to_owned();
                 let id = text(&record[36..72])?.to_owned();
+                if selected.is_some_and(|expected| expected != id) {
+                    return Err(Invalid);
+                }
                 let (seal, directory) = fingerprint(&root, &membership.admission, &row, &id)?;
                 if seal != record[72..] {
                     return Err(Invalid);
@@ -281,9 +287,107 @@ impl Personal {
         Ok(Files {
             base: (base.dev(), base.ino()),
             project: Self { id },
+            owner: row,
+            membership,
             gateway,
             human,
             directory,
         })
+    }
+}
+
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "Personal session actions stay private until authenticated routing is active"
+    )
+)]
+impl Personal {
+    pub(crate) fn create_session<R: Approved>(
+        client: Client<'_, R>,
+        base: &Path,
+        policy: &impl Policy,
+        project: &str,
+    ) -> Result<String, Invalid> {
+        Self::with_project(
+            client,
+            base,
+            policy,
+            project,
+            |binding, store, path, live| {
+                binding
+                    .create_personal(store, project, path, live)
+                    .map_err(|_| Invalid)
+            },
+        )
+    }
+
+    pub(crate) fn session_title<R: Approved>(
+        client: Client<'_, R>,
+        base: &Path,
+        policy: &impl Policy,
+        project: &str,
+        id: &str,
+    ) -> Result<Option<String>, Invalid> {
+        Self::with_project(
+            client,
+            base,
+            policy,
+            project,
+            |binding, store, path, live| {
+                let title = binding
+                    .personal_title(store, project, path, id)
+                    .map_err(|_| Invalid)?;
+                live().then_some(title).ok_or(Invalid)
+            },
+        )
+    }
+
+    /// The caller supplies only IDs. Resolve the owner, store and project
+    /// root from the current admission, including on reconnect.
+    fn with_project<R: Approved, T>(
+        client: Client<'_, R>,
+        base: &Path,
+        policy: &impl Policy,
+        project: &str,
+        operation: impl FnOnce(&Binding, &SqliteStore, &str, &dyn Fn() -> bool) -> Result<T, Invalid>,
+    ) -> Result<T, Invalid> {
+        let Client {
+            authority,
+            credential,
+            target,
+            parties,
+        } = client;
+        // Serialize the entire operation with admission, including store reopen.
+        let pins = directory(base)?;
+        pins.dir.lock().map_err(|_| Invalid)?;
+        let files = authority.interactive(credential, target, parties, |_| {
+            Self::ensure(
+                &pins,
+                base,
+                target.gateway,
+                target.human,
+                policy,
+                Some(project),
+            )
+        })??;
+        let subject = session::label(target.gateway, target.human);
+        let root = base.join(&subject);
+        let store = SqliteStore::open(root.join("sessions")).map_err(|_| Invalid)?;
+        let path = root.join("files");
+        let path = path.to_str().ok_or(Invalid)?;
+        let binding = Binding {
+            row: files.owner,
+            subject,
+        };
+        authority.interactive(credential, target, parties, |proof| {
+            operation(&binding, &store, path, &|| {
+                policy
+                    .active(target.gateway, target.human)
+                    .is_ok_and(|member| member == files.membership)
+                    && proof.current()
+            })
+        })?
     }
 }

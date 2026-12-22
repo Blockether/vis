@@ -107,6 +107,27 @@ fn two_devices_one_project_no_guest_or_implicit_restoration() {
         },
     )
     .unwrap();
+    let client = || crate::client_proof::authority::Client {
+        authority: &auth,
+        credential: &first,
+        target: b,
+        parties: &bob,
+    };
+    assert!(Personal::create_session(client(), &base, &LIVE, &own.id).is_err());
+    assert!(!base.join(session::label(b.gateway, b.human)).exists());
+    assert!(
+        Personal::create_session(
+            crate::client_proof::authority::Client {
+                target: a,
+                parties: &alice,
+                ..client()
+            },
+            &base,
+            &LIVE,
+            &own.id
+        )
+        .is_err()
+    );
     let root = |t: Target| base.join(session::label(t.gateway, t.human));
     let areas = ["files", "runtime", "artifacts", "checkpoints"];
     for area in areas {
@@ -136,6 +157,8 @@ fn two_devices_one_project_no_guest_or_implicit_restoration() {
     assert!(attempt(LIVE).is_err()); // incomplete publication needs host repair
     let other = enter(LIVE).unwrap();
     assert_ne!(own, other);
+    assert!(Personal::create_session(client(), &base, &LIVE, &own.id).is_err());
+    assert!(Personal::session_title(client(), &base, &LIVE, &other.id, &sid).is_err());
     for area in areas {
         assert_eq!(fs::read_dir(root(b).join(area)).unwrap().count(), 0);
     }
