@@ -177,6 +177,7 @@ pub(super) fn overview(
     assert_eq!(page.total, ids.len() as u64);
     drop(store);
     let mut titles = std::collections::BTreeSet::new();
+    let mut rows = Vec::with_capacity(ids.len());
     for id in &ids {
         let client = Client {
             authority: a,
@@ -185,6 +186,7 @@ pub(super) fn overview(
             parties: p,
         };
         let title = Personal::session_title(client, &policy.base, &policy, &personal.id, id)?;
+        rows.push(json!({"id":id, "title":title}));
         if policy.role == Role::Owner {
             if let Some(title) = title {
                 assert!(titles.insert(title));
@@ -203,7 +205,7 @@ pub(super) fn overview(
         );
     }
     Ok(
-        serde_json::to_vec(&json!({"id":personal.id,"name":project.name,"count":page.total,"sessions":ids,"next":next}))
+        serde_json::to_vec(&json!({"id":personal.id,"name":project.name,"count":page.total,"sessions":rows,"next":next}))
             .unwrap(),
     )
 }

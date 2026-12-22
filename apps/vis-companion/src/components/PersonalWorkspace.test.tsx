@@ -1,18 +1,45 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { personalWorkspace } from '../lib/personal-workspace';
 import { PersonalWorkspace } from './PersonalWorkspace';
 
 afterEach(cleanup);
 
-const base = { name: 'Personal', id: '11111111-2222-4333-8444-555555555555', sessions: ['one', 'two'], count: 2 };
+const first = { id: '22222222-3333-4444-8555-666666666666', title: 'Private plans' };
+const second = { id: '33333333-4444-4555-8666-777777777777', title: null };
+const base = { name: 'Personal', id: '11111111-2222-4333-8444-555555555555', sessions: [first, second], count: 2 };
 const member = { person: 'Bob', role: 'Member', surface: 'Browser', human: Array(32).fill(17) };
 const management = { person: 'Bob', project: 'Analytics', createManaged: true };
 
 function login(data: unknown, owner = false, exchange = vi.fn(), signal = new AbortController().signal) {
   return personalWorkspace(data, { role: owner ? 'Owner' : 'Member', signal, exchange });
 }
+
+it('lists only the current private session titles in gateway order without exposing IDs', () => {
+  const view = render(<PersonalWorkspace workspace={login(base, true)} />);
+  const list = () => screen.getByRole('list', { name: 'Personal sessions' });
+  const titles = () => within(list()).getAllByRole('listitem').map(row => row.textContent);
+  expect(titles()).toEqual(['Private plans', 'Untitled session']);
+  for (const { id } of base.sessions) expect(list().outerHTML).not.toContain(id);
+  view.rerender(<PersonalWorkspace workspace={login({ ...base, sessions: [second], count: 1 })} />);
+  expect(titles()).toEqual(['Untitled session']);
+  expect(screen.queryByText(first.title)).toBeNull();
+});
+
+it('shows a newly created session and clears the list when access is denied', async () => {
+  const exchange = vi.fn().mockResolvedValueOnce({ ...base, sessions: [second], count: 1 })
+    .mockRejectedValueOnce(new Error('Denied'));
+  render(<PersonalWorkspace workspace={login({ ...base, sessions: [], count: 0 }, false, exchange)} />);
+  const add = () => fireEvent.click(screen.getByRole('button', { name: 'New session on Personal' }));
+  expect(screen.queryByRole('listitem')).toBeNull();
+  add();
+  expect(await screen.findByText('Untitled session')).toBeVisible();
+  add();
+  await screen.findByText('Session unavailable');
+  expect(screen.queryByRole('list', { name: 'Personal sessions' })).toBeNull();
+  expect(screen.queryByText('Untitled session')).toBeNull();
+});
 
 it('uses granted actions independently of how many sessions are open', () => {
   const view = render(<PersonalWorkspace workspace={login({ ...base, recipient: 'Alice' })} />);
@@ -24,7 +51,9 @@ it('uses granted actions independently of how many sessions are open', () => {
 });
 
 it.each([
-  { management }, { member }, { recipient: 'Alice', member }, { sessions: ['one', 'one'] },
+  { management }, { member }, { recipient: 'Alice', member }, { sessions: [first, { ...first, title: 'Other title' }] },
+  { sessions: [first.id, second.id] }, { sessions: [first, { ...second, title: 42 }] },
+  { sessions: [first, { ...second, path: '/private' }] },
   { count: 1 }, { id: '' }, { name: 'Analytics' }, { path: '/private' },
 ])('rejects invalid member pages and unexpected authority %j', extra => {
   expect(() => login({ ...base, ...extra })).toThrow();
@@ -232,6 +261,7 @@ it('limits Guest to an explicit listing and clears it on denial', async () => {
   expect(page.personal?.council).toBeUndefined();
   render(<PersonalWorkspace workspace={page} />);
   expect(screen.queryByText(/Personal|Analytics/)).toBeNull();
+  expect(screen.queryByRole('list', { name: 'Personal sessions' })).toBeNull();
   expect(screen.getAllByRole('button')).toHaveLength(1);
   fireEvent.click(screen.getByText('Check shared projects'));
   await screen.findByText('No shared projects');

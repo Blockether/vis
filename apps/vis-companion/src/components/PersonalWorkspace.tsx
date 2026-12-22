@@ -1,4 +1,5 @@
 import { useRef, useState, useSyncExternalStore } from 'react';
+import { sessionTitle } from '../lib/draft-messages';
 import type { HostFolders } from '../lib/owner-projects';
 import { ProjectFolderSheet } from './ProjectFolderSheet';
 import { Button } from './ui/button';
@@ -48,6 +49,14 @@ function Project({ workspace, onChange }: Props) {
       <HeaderTally count={sessions.length} unit="session" />
       {create && <NewSessionButton machine="Personal" onPress={add} />}
     </SectionHeader>}
+    {page.id !== null && <ul aria-label="Personal sessions" className="face-app type-navigation-detail emphasis-label text-white">
+      {sessions.map(({ id, title }) => {
+        const label = sessionTitle(title);
+        return <li key={id} className="flex min-h-11 items-center px-(--layout-gutter) mouse:min-h-8">
+          <bdi className="truncate" title={label}>{label}</bdi>
+        </li>;
+      })}
+    </ul>}
     {removal && <RemoveMember access={removal} />}
     {hostFolders && <HostPicker load={hostFolders} />}
     {management && <>

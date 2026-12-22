@@ -11,7 +11,7 @@ type Login = {
 
 export type Workspace = {
   id: string | null;
-  sessions: string[];
+  sessions: { id: string; title: string | null }[];
   signal: AbortSignal;
   create?: () => Promise<Workspace>;
   removal?: ComponentProps<typeof RemoveMember>['access'];
@@ -56,12 +56,21 @@ export function personalWorkspace(input: unknown, login: Login): Workspace {
   requireValid(role === 'Member' || role === 'Owner');
   const owner = role === 'Owner';
   const { id, sessions, count, name } = data;
-  requireValid(name === 'Personal' && typeof id === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id));
-  requireValid(Array.isArray(sessions) && sessions.length === count && new Set(sessions).size === count &&
-    Array.from(sessions).every(item => typeof item === 'string' && item.trim()));
+  const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
+  requireValid(name === 'Personal' && typeof id === 'string' && uuid.test(id));
+  requireValid(Array.isArray(sessions) && sessions.length === count);
+  const seen = new Set<string>();
+  const rows = Array.from(sessions, (item: unknown) => {
+    requireValid(item && typeof item === 'object' && Object.keys(item).sort().join() === 'id,title');
+    const { id, title } = item as Record<string, unknown>;
+    requireValid(typeof id === 'string' && uuid.test(id) && !seen.has(id));
+    requireValid(title === null || typeof title === 'string');
+    seen.add(id);
+    return { id, title };
+  });
   const extra = Object.keys(data).filter(key => !['id', 'name', 'sessions', 'count', 'hostFolders'].includes(key));
   requireValid(extra.length <= 1);
-  const page: Workspace = { id, sessions: [...sessions], signal };
+  const page: Workspace = { id, sessions: rows, signal };
   if (Object.hasOwn(data, 'hostFolders')) {
     requireValid(owner && typeof data.hostFolders === 'boolean');
     if (data.hostFolders) page.hostFolders = ownerHostFolders(exchange, signal);

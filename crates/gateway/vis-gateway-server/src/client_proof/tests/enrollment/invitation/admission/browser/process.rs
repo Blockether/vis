@@ -315,7 +315,7 @@ fn serve_login(
             let response = page(Some(&tickets[3])).unwrap();
             assert_eq!(
                 serde_json::from_slice::<serde_json::Value>(&response).unwrap()["sessions"],
-                json!([id])
+                json!([{"id":id,"title":null}])
             );
             let files = personal::files(a, &current, target, &p, &ledger, &id).unwrap();
             let ticket = Zeroizing::new(*current.ticket());
@@ -377,6 +377,27 @@ fn serve_login(
             let page =
                 |token| personal::page(a, &current, target, &p, &ledger, state.member, token);
             let parties = owner.parties(&gateway);
+            // Both logins are live. Bob cannot resolve a session title using
+            // a valid ID copied from Alice's personal project.
+            let bob: serde_json::Value = serde_json::from_slice(&page(None).unwrap()).unwrap();
+            let alice_page: serde_json::Value = serde_json::from_slice(
+                &personal::overview(a, &alice, owner.target, &parties, owner.policy(), None)
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(bob["count"], 1);
+            let bob_id = bob["sessions"][0]["id"].as_str().unwrap();
+            assert_eq!(bob["sessions"], json!([{"id":bob_id,"title":null}]));
+            assert!(personal::files(a, &current, target, &p, &ledger, bob_id).is_ok());
+            let owner_sessions = alice_page["sessions"].as_array().unwrap();
+            assert_eq!(owner_sessions.len(), 3);
+            for row in owner_sessions {
+                assert_eq!(row.as_object().unwrap().len(), 2);
+                assert!(row["title"].is_string());
+                let id = row["id"].as_str().unwrap();
+                assert_ne!(id, bob_id);
+                assert!(personal::files(a, &current, target, &p, &ledger, id).is_err());
+            }
             let request = post.recv_timeout(WAIT).unwrap();
             #[derive(serde::Deserialize)]
             #[serde(deny_unknown_fields)]
@@ -431,7 +452,12 @@ fn serve_login(
             )
             .unwrap();
             assert_eq!(updated["count"], 4);
-            assert!(updated["sessions"].as_array().unwrap().contains(&json!(id)));
+            assert!(
+                updated["sessions"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!({"id":id,"title":null}))
+            );
             create
                 .accepted
                 .send(serde_json::to_vec(&json!({"value":updated})).unwrap())

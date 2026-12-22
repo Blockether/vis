@@ -168,7 +168,7 @@ window.login = async function({ id, epoch, doc, key, owner, guest }) {
     return personalWorkspace(data, { role: guest === true ? 'Guest' : owner === true ? 'Owner' : 'Member', signal: lease.signal, exchange });
   }
   const workspace = access(project);
-  const onChange = page => { window.sessionIds = page?.sessions ?? []; };
+  const onChange = page => { window.sessionIds = page?.sessions.map(session => session.id) ?? []; };
   onChange(workspace);
   root.render(createElement(PersonalWorkspace, { workspace, onChange }));
   return workspace.id;
@@ -466,6 +466,13 @@ async function run(engine) {
       }
       if (name === 'approve') {
         let personal, session, ownerProject, ownerSession;
+        const ownerTitles = ['Budget', 'Private plans', 'Report review'];
+        const personalRows = view => view.getByRole('list', { name: 'Personal sessions' }).getByRole('listitem');
+        const checkTitles = async (view, expected) => {
+          const rows = personalRows(view);
+          assert.deepEqual((await rows.allTextContents()).sort(), [...expected].sort());
+          for (const row of await rows.all()) assert.ok(await row.isVisible());
+        };
         const loginOwner = async () => {
           const [doc, key, owner] = await receive();
           assert.equal(owner, true);
@@ -474,6 +481,7 @@ async function run(engine) {
           const project = await alice.evaluate(data => window.login(data), { id, epoch, doc, key, owner });
           await alice.getByText(/^3 sessions$/i).waitFor();
           assert.deepEqual(await alice.evaluate(() => window.saved()), []);
+          await checkTitles(alice, ownerTitles);
           const sid = await alice.evaluate(() => window.sessionIds);
           assert.equal(new Set(sid).size, 3);
           if (!ownerProject) {
@@ -507,10 +515,13 @@ async function run(engine) {
             await press(page.getByRole('button', { name: 'New session on Personal' }));
             await page.getByText('Session unavailable', { exact: true }).waitFor();
             assert.deepEqual(await page.evaluate(() => window.sessionIds), []);
+            await checkTitles(page, []);
+            await checkTitles(alice, ownerTitles);
             assert.equal(await page.getByText('Personal', { exact: true }).count(), 0);
             await alice.getByText(/^3 sessions$/i).waitFor();
             await alice.getByRole('button', { name: 'New session on Personal' }).click();
             await alice.getByText(/^4 sessions$/i).waitFor();
+            await checkTitles(alice, [...ownerTitles, 'Untitled session']);
             const updated = new Set(await alice.evaluate(() => window.sessionIds));
             assert.equal(updated.size, 4);
             assert.ok(ownerSession.every(id => updated.has(id)));
@@ -532,9 +543,12 @@ async function run(engine) {
             if (i === 2) {
               personal = project;
               await page.getByText(/^0 sessions$/i).waitFor();
+              await checkTitles(page, []);
               await page.getByRole('button', { name: 'New session on Personal' }).click();
             }
             await page.getByText(/^1 session$/i).waitFor();
+            await checkTitles(page, ['Untitled session']);
+            assert.equal(await page.getByText(/Budget|Private plans|Report review/).count(), 0);
             if (i === 2) {
               const notes = page.getByRole('region', { name: 'Personal attachments' });
               const inspect = async (name, value) => {

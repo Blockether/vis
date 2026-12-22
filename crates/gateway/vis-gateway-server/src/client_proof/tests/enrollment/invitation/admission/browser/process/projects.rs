@@ -102,10 +102,11 @@ pub(super) fn exercise(
         ))
         .unwrap();
     let owner_pin = files.owner_pin();
-    let session = serde_json::from_slice::<serde_json::Value>(&response).unwrap()["sessions"][0]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let session =
+        serde_json::from_slice::<serde_json::Value>(&response).unwrap()["sessions"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
     let own = rt.block_on(async {
         admin
             .protect_personal(File::open(home.join("projects")).unwrap())
