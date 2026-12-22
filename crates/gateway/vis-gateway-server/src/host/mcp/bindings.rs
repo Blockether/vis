@@ -40,6 +40,12 @@ fn keywords(session: Option<&vis_guest::runtime::package::Session>, taken: &mut 
     }
 }
 
+fn member_keywords(session: Option<&vis_guest::runtime::package::Session>, words: &Names) -> Names {
+    session
+        .and_then(|s| s.member_keywords.as_ref())
+        .map_or_else(|| words.clone(), |names| names.iter().cloned().collect())
+}
+
 fn identifier(name: &str) -> String {
     name.chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
@@ -152,7 +158,7 @@ fn prompt_schema(row: &Value) -> Value {
             required.push(json!(name));
         }
     }
-    json!({"type":"object","properties":properties,"required":required})
+    json!({"type":"object","properties":properties,"required":required,"additionalProperties":false})
 }
 
 /// Build one binding from an MCP tool or prompt row.
@@ -176,8 +182,7 @@ fn binding(alias: &str, name: &str, row: &Value, kind: McpKind, words: &Names) -
     let mut first = Vec::new();
     let mut later = Vec::new();
     let mut fields = Vec::new();
-    let mut open =
-        !schema["additionalProperties"].is_null() && schema["additionalProperties"] != false;
+    let mut open = schema["additionalProperties"] != false;
     for (field, property) in properties {
         let need = required.contains(field.as_str());
         let note = clip(
@@ -321,6 +326,7 @@ pub(in crate::host) async fn tool_bindings(
     )
     .await;
     let words = keywords(session, &mut taken);
+    let members = member_keywords(session, &words);
     let mut out = Vec::new();
     for ((server, _), (rows, prompts)) in servers.iter().zip(catalogs) {
         let Some(alias) = server_alias(server, &taken) else {
@@ -332,8 +338,8 @@ pub(in crate::host) async fn tool_bindings(
             .filter(|row| mcp::visible_to(row, "model"))
             .collect();
         let prompts: Vec<&Value> = prompts.iter().collect();
-        let prompts = tool_names(&prompts, &words);
-        for (name, row) in tool_names(&visible, &words) {
+        let prompts = tool_names(&prompts, &members);
+        for (name, row) in tool_names(&visible, &members) {
             // `server.prompts` is the namespace of the prompts.
             if name == "prompts" && !prompts.is_empty() {
                 continue;
@@ -462,6 +468,21 @@ mod tests {
         assert!(!parameter("stop", &words));
         let row = json!({"name":"stop"});
         assert!(tool_names(&[&row], &words).is_empty());
+        let mut descriptor = serde_json::to_value(&session).unwrap();
+        descriptor["member_keywords"] = json!([]);
+        let session = serde_json::from_value(descriptor).unwrap();
+        let members = member_keywords(Some(&session), &words);
+        assert!(tool_names(&[&row], &members).contains_key("stop"));
+        assert!(!parameter("stop", &words));
+    }
+
+    #[test]
+    fn schemas_allow_extra_arguments_unless_closed() {
+        let mut row = json!({"name":"find","inputSchema":{"type":"object"}});
+        let bind = |row: &Value| binding("toy", "find", row, McpKind::Tool, &Names::new());
+        assert_eq!(bind(&row).rest.as_deref(), Some("extra"));
+        row["inputSchema"]["additionalProperties"] = json!(false);
+        assert!(bind(&row).rest.is_none());
     }
 
     #[test]

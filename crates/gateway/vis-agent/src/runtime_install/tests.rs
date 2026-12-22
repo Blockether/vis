@@ -91,10 +91,22 @@ fn local_manifest_installs_and_removes_without_selecting_a_fallback() {
     };
     assert!(!old.selected);
     assert!(new.selected);
+    let manifest = release(&fixture, "1.0.0", b"worker one");
+    let (_stage, package, approval) = local_prepare(&home.0, &manifest, None).unwrap();
+    assert!(runtime_store::publish(&home.0, None, &package, approval.clone(), None).is_err());
     runtime_store::remove(&home.0, None, "toy", "2.0.0").unwrap();
     let rows = runtime_store::list(&home.0, None, target().unwrap()).unwrap();
     assert_eq!(rows.len(), 1);
     assert!(!rows.first().unwrap().selected);
+    let bundle = home.0.join("bundle");
+    let version = bundle.join("runtimes/toy/1.0.0");
+    fs::create_dir_all(&version).unwrap();
+    fs::write(version.join("vis-runtime.json"), "{}").unwrap();
+    assert!(runtime_store::publish(&home.0, Some(&bundle), &package, approval, None).unwrap());
+    assert_eq!(
+        runtime_store::current(&home.0, "toy").unwrap().unwrap().0,
+        "1.0.0"
+    );
 }
 
 #[test]
@@ -125,8 +137,8 @@ fn existing_tree_cannot_be_replaced_and_only_managed_releases_can_be_removed() {
 }
 
 #[test]
-fn platform_protocol_preflight_accepts_supported_session_peers() {
-    assert!(!runtime_store::supports_protocol_range(1, 1));
+fn platform_protocol_preflight_accepts_each_wire() {
+    assert!(runtime_store::supports_protocol_range(1, 1));
     assert!(runtime_store::supports_protocol_range(2, 2));
     assert!(!runtime_store::supports_protocol_range(2, 1));
 }
@@ -288,4 +300,19 @@ fn local_http_resolves_against_redirect_and_redacts_query() {
     assert!(insecure && receipt.source_redacted);
     assert_eq!(receipt.source, format!("http://{addr}/start"));
     worker.join().unwrap();
+}
+
+#[test]
+fn every_declared_role_must_fit_the_release_range() {
+    let mut m: Manifest = serde_json::from_value(fixture()).unwrap();
+    let data: Value = serde_json::from_str(PACKAGE).unwrap();
+    let mut d = data["valid"]["The roles can use different hosts"]["value"].clone();
+    d["id"] = json!(m.id);
+    d["descriptor_version"] = json!(3);
+    d.as_object_mut().unwrap().remove("protocol_version");
+    d["protocols"] = json!({"session":2,"extension":1});
+    let descriptor: Descriptor = serde_json::from_value(d).unwrap();
+    assert!(m.check_descriptor(&descriptor).is_err());
+    m.protocol.min = 1;
+    m.check_descriptor(&descriptor).unwrap();
 }

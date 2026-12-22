@@ -139,6 +139,22 @@ pub struct Package {
 }
 
 impl Package {
+    /// Compare the candidate package with a selected release before publication.
+    pub fn downgrades(&self, selected: &str) -> bool {
+        match (
+            release_number(&self.descriptor().version),
+            release_number(selected),
+        ) {
+            (Some(candidate), Some(active)) => candidate.cmp_precedence(&active).is_lt(),
+            _ => false,
+        }
+    }
+
+    /// Managed releases must support the same ordering as runtime updates.
+    pub fn valid_release(version: &str) -> bool {
+        version.len() <= 80 && semver::Version::parse(version).is_ok()
+    }
+
     /// Read one installed version. A failed selection never falls back to PATH
     /// or to a different runtime or version.
     pub fn resolve_at(home: &Path, id: &str, version: &str, target: Target) -> io::Result<Self> {
@@ -596,42 +612,28 @@ fn name(path: &Path) -> io::Result<&str> {
         .ok_or_else(|| bad("Use UTF-8 runtime package names"))
 }
 
+// Local descriptors can use a short numeric version. Only managed releases require SemVer.
+fn release_number(version: &str) -> Option<semver::Version> {
+    if version.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        match version.matches('.').count() {
+            0 => return semver::Version::parse(&format!("{version}.0.0")).ok(),
+            1 => return semver::Version::parse(&format!("{version}.0")).ok(),
+            _ => {}
+        }
+    }
+    semver::Version::parse(version).ok()
+}
+
 fn newest_version(versions: &[&str]) -> Option<usize> {
     versions
         .iter()
         .enumerate()
-        .reduce(|best, candidate| {
-            if newer_release(best.1, candidate.1) {
-                best
-            } else {
-                candidate
-            }
+        .map(|(index, version)| (index, release_number(version)))
+        .max_by(|(_, a), (_, b)| match (a, b) {
+            (Some(a), Some(b)) => a.cmp_precedence(b),
+            _ => a.is_some().cmp(&b.is_some()),
         })
         .map(|(index, _)| index)
-}
-
-fn newer_release(a: &str, b: &str) -> bool {
-    fn parts(version: &str) -> Option<Vec<i64>> {
-        let prefix = version.trim().split(['-', '+']).next()?;
-        let mut parts = prefix
-            .split('.')
-            .map(|s| {
-                if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) {
-                    s.parse().ok()
-                } else {
-                    None
-                }
-            })
-            .collect::<Option<Vec<i64>>>()?;
-        while parts.last() == Some(&0) {
-            parts.pop();
-        }
-        Some(parts)
-    }
-    match (parts(a), parts(b)) {
-        (Some(a), Some(b)) => a > b,
-        _ => false,
-    }
 }
 
 /// The descriptor check accepts only command lists with 1 to 64 arguments.

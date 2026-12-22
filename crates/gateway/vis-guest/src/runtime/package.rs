@@ -481,6 +481,8 @@ pub struct Session {
     #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub keywords: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
+    pub member_keywords: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub presentation: Option<Presentation>,
 }
 

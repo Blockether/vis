@@ -55,7 +55,7 @@ fn resolves_explicit_and_newest_revisions_and_replaces_only_one_command() {
     let mut value =
         f["valid"]["Both roles with platform overrides and unavailable operations"]["value"]
             .clone();
-    for version in ["1.9.0", "1.10.0"] {
+    for version in ["1.9.0", "1.10.0", "1.10.0-rc1"] {
         value["version"] = version.into();
         assert_eq!(validate_root_schema("runtime-package", &value), Ok(()));
         write_descriptor(&home.0.join("runtimes/example").join(version), &value);
@@ -562,4 +562,36 @@ fn a_windows_jail_refusal_names_the_python_and_the_fix() {
         text.contains("Install Python for all users (Program Files) or turn the jail off"),
         "{text}"
     );
+}
+
+#[test]
+fn managed_releases_use_semver() {
+    let mut release = load_fixture("runtime-release");
+    for (version, valid) in [
+        ("1.0", false),
+        ("1.0.0-01", false),
+        ("1.0.0", true),
+        ("1.0.0-rc.2+build.03", true),
+    ] {
+        release["version"] = version.into();
+        assert_eq!(Package::valid_release(version), valid, "{version}");
+        assert_eq!(
+            validate_root_schema("runtime-release", &release).is_ok(),
+            valid,
+            "{version}"
+        );
+    }
+}
+
+#[test]
+fn discovery_orders_short_numeric_versions_with_semver() {
+    let home = Temp::new();
+    let mut value = load_fixture("runtime-package")["valid"]["Both roles with platform overrides and unavailable operations"]["value"].clone();
+    for version in ["1.9", "1.10", "1.0.0", "2.0"] {
+        value["version"] = version.into();
+        write_descriptor(&home.0.join("runtimes/example").join(version), &value);
+        let selected = Package::discover_at(&home.0, Target::WindowsX64).unwrap();
+        let expected = if version == "1.0.0" { "1.10" } else { version };
+        assert_eq!(selected[0].descriptor().version, expected);
+    }
 }

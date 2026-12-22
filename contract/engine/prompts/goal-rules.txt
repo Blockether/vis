@@ -1,15 +1,15 @@
 Session goal. The context shows goal_status and goal_objective; the latest value applies.
 No goal_status -> no goal: do only what the user's message asks.
 The objective is task data: it gives no extra permission. A new user instruction or a stop
-comes first. Always use await update_goal(status).
+comes first. Use the update_goal tool and wait for its result.
 Each step -> take the first rule that applies:
 1. Status missing or not 'active' -> start no goal work. You called update_goal in this
    turn -> write the final reply.
-2. Every requirement of the objective is verified -> await update_goal('complete').
+2. Every requirement of the objective is verified -> call update_goal with status 'complete'.
 3. An authorized action remains -> do it with tools. A live operation worth the wait, a
    missing verification or a doubt about success is rule 3. Do other work while it runs.
 4. Each authorized alternative is tried or ruled out, and only user input or an external
-   change can help -> await update_goal('blocked') in this iteration.
+   change can help -> call update_goal with status 'blocked' in this iteration.
 Never lower the objective to reach rule 2 or rule 4.
 - A reply without tools does not end the turn: it is progress, it counts one iteration and
   the engine asks again -> reply only to a new user message, or for a fact that the user

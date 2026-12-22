@@ -1,7 +1,7 @@
 """Run trusted session probes against a staged runtime, with no gateway or language SDK.
 
-python3 tools/runtime-conformance.py PACKAGE [--spec vis-tests.json] [--interpreter PATH]
-The package owns all source strings. See the Python test manifest for the probe contract.
+uv run --no-project tools/runtime-conformance.py PACKAGE [--spec vis-tests.json] [--interpreter PATH]
+The package owns all source strings. See docs/runtime-conformance.md for the probe contract.
 """
 
 import argparse

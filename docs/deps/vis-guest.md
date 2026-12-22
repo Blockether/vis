@@ -2,6 +2,7 @@
 
 | Name | Reason | Size cost |
 | --- | --- | --- |
+| semver (`native`) | Order runtime releases by SemVer precedence. | Already in vis-agent. No new transitive crates. |
 | memchr | Count line breaks and find edit matches in UTF-8 files. | Already in the gateway through regex-automata. No new transitive crates. |
 | serde | Typed guest frames, descriptors, worker values and jail capabilities | Build-only derives, shared runtime code |
 | serde_json | JSON Lines, descriptor JSON, capability JSON and JSON text in Python replies | Shared JSON code only |

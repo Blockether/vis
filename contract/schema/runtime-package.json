@@ -380,14 +380,18 @@
     "session": {
       "type": "object",
       "additionalProperties": false,
-      "maxProperties": 7,
+      "maxProperties": 8,
       "properties": {
         "reserved_names": {
           "description": "Root names owned by this runtime. Choose other aliases for MCP servers.",
           "$ref": "#/$defs/binding_names"
         },
+        "member_keywords": {
+          "description": "Reserved MCP tool and prompt names after a namespace. An empty list permits all keywords.",
+          "$ref": "#/$defs/binding_names"
+        },
         "keywords": {
-          "description": "Names unavailable as MCP servers, tools or parameters in this language.",
+          "description": "Reserved server and parameter names. Also applies to members unless overridden.",
           "$ref": "#/$defs/binding_names"
         },
         "required_features": {

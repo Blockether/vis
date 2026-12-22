@@ -5,6 +5,9 @@
 ## Runtime packages
 
 `vis-agent runtime install LINK` installs an archive or a `vis-runtime-release.json` manifest.
+Use a semantic version such as `1.0.0` for both the archive descriptor and the manifest.
+The manifest's protocol range must cover every role in the descriptor.
+For an older selection such as `1.0`, use `runtime install` to select a semantic version before using `runtime update`.
 See [Install a runtime package](../resources/vis-docs/write-runtime.md#install-a-runtime-package)
 for sources, approval and the manifest format.
 

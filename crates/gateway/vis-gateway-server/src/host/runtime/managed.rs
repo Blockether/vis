@@ -82,13 +82,22 @@ pub fn tree_sha256(package: &Package) -> io::Result<String> {
 
 /// Whether at least one runtime wire in the release can run on this host.
 pub fn supports_protocol_range(min: u8, max: u8) -> bool {
-    min > 0 && (min..=max).contains(&super::session_peer::PEER_PROTOCOL)
+    min > 0
+        && [
+            vis_guest::runtime::PROTOCOL_VERSION,
+            super::session_peer::PEER_PROTOCOL,
+        ]
+        .into_iter()
+        .any(|wire| (min..=max).contains(&wire))
 }
 
 /// Reject unsupported native session wires before approval.
 pub fn check_package(package: &Package) -> io::Result<()> {
     let d = package.descriptor();
     check_id_version(&d.id, &d.version)?;
+    if !Package::valid_release(&d.version) {
+        return Err(invalid("Runtime releases need semantic versions."));
+    }
     if d.roles.contains(&Role::Session) && !super::can_run(package) {
         return Err(invalid(
             "This engine cannot run the package's session role.",
@@ -220,12 +229,14 @@ pub fn publish(
     real_directory(&store)?;
     real_directory(&parent)?;
     let destination = parent.join(version);
-    if store_cleanup::bundle_owns(&home, bundle, id, version)? {
-        return if same_tree(&home, id, version, &approval)? {
-            Ok(false)
-        } else {
-            Err(invalid("A Vis bundle owns this runtime version."))
-        };
+    if state
+        .selected
+        .as_deref()
+        .is_some_and(|active| package.downgrades(active))
+    {
+        return Err(invalid(
+            "Remove the selected newer release before installing an older one.",
+        ));
     }
     if state
         .releases
@@ -236,17 +247,16 @@ pub fn publish(
             "This version already has an approval for different bytes.",
         ));
     }
-    if same_tree(&home, id, version, &approval)? {
-        if state.pending.as_ref() != Some(version) || !state.releases.contains_key(version) {
-            return Ok(false);
-        }
-    } else {
-        if state.releases.len() >= 256 {
-            return Err(invalid("Too many managed versions of this runtime."));
-        }
-        state = publish_tree(&store, state, package, &destination, &approval)?;
+    let installed = same_tree(&home, id, version, &approval)?;
+    if !installed && store_cleanup::bundle_owns(&home, bundle, id, version)? {
+        return Err(invalid("A Vis bundle owns this runtime version."));
     }
-    if state.selected.as_ref() == Some(version) {
+    if !state.releases.contains_key(version) && state.releases.len() >= 256 {
+        return Err(invalid("Too many managed versions of this runtime."));
+    }
+    if !installed {
+        state = publish_tree(&store, state, package, &destination, &approval)?;
+    } else if state.selected.as_ref() == Some(version) {
         return Ok(false);
     }
     state.releases.insert(version.to_owned(), approval);

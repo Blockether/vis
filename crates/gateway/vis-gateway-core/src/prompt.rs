@@ -72,19 +72,14 @@ pub fn system_section(o: &Overrides, name: &str, common: &str, runtime: (&str, &
             .split_once("\n\n")
             .filter(|(first, _)| first.starts_with("## Communication\n"))
             .unwrap_or(("", common));
-        let mut intro = format!("You are {name}.");
+        let intro = format!("You are {name}.");
         let mut defaults = Vec::new();
         let mut communication = (!communication.is_empty())
             .then(|| PromptPart::new("vis", "Communication", communication.into()));
         let mut body = rules;
-        if runtime_id == "python"
-            && let Some(at) = rules.find("\n\n## Built-in tools\n")
-        {
+        if let Some(at) = rules.find("\n\n## Built-in tools\n") {
             let (instructions, tools) = rules.split_at(at);
             body = instructions;
-            intro.push_str(
-                " Your current runtime is Python 3. Use Python and the built-in tools below.",
-            );
             defaults.push(PromptPart::new(
                 "vis",
                 "Built-in tools",
@@ -221,14 +216,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn python_lists_tools_before_communication_and_block_rules() {
-        let runtime = ("python", "Python rules.\n\n## Built-in tools\n- show");
+    fn any_runtime_lists_tools_before_communication_and_block_rules() {
+        let runtime = ("toy", "Toy rules.\n\n## Built-in tools\n- show");
         for common in ["## Communication\nSpeak.\n\n## Block", "## Block"] {
             let section = system_section(&Overrides::default(), "", common, runtime);
             assert_eq!(
                 section.content,
                 format!(
-                    ";; -- SYSTEM-PROMPT --\nYou are Vis. Your current runtime is Python 3. Use Python and the built-in tools below.\n\n## Built-in tools\n- show\n\n{common}\n\nPython rules.\n"
+                    ";; -- SYSTEM-PROMPT --\nYou are Vis.\n\n## Built-in tools\n- show\n\n{common}\n\nToy rules.\n"
                 )
             );
         }

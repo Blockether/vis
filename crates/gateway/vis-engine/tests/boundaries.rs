@@ -10,6 +10,12 @@ use vis_llm_providers::canonical::{CacheTtl, Role, Route, Usage};
 use vis_testkit::assert_schema;
 
 #[test]
+fn shared_goal_rules_leave_call_syntax_to_the_runtime() {
+    assert!(!goal::RULES.contains("await "));
+    assert!(!goal::RULES.contains("update_goal("));
+}
+
+#[test]
 fn goal_limit_applies_before_next_request_but_completion_allows_final_reply() {
     let started = Goal::replace(None, "g".into(), " verify it ", Some(1), 100).unwrap();
     let accounted = started

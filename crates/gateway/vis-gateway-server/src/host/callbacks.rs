@@ -306,8 +306,7 @@ impl McpTool {
                 }
             }
         }
-        // An optional parameter left out arrives as no key or as null.
-        named.retain(|_, value| !value.is_null());
+        // Omitted keys stay absent. An explicit null can clear a remote field.
         Ok(Value::Object(named))
     }
 }
@@ -976,6 +975,33 @@ mod tests {
             rest: None,
         });
         assert!(bindings.fixed_exports().is_none());
+    }
+
+    #[test]
+    fn mcp_keeps_explicit_nulls_in_named_and_extra_arguments() {
+        let tool = McpTool {
+            id: "fixture.update".into(),
+            server: "fixture".into(),
+            tool: "update".into(),
+            kind: McpKind::Tool,
+            params: vec![json!({"name":"owner","required":true})],
+            summary: String::new(),
+            detail: String::new(),
+            rest: Some("extra".into()),
+        };
+        let args = HostArguments {
+            args: vec![],
+            kwargs: json!({"owner":null,"extra":{"assignee":null}})
+                .as_object()
+                .cloned(),
+            session: None,
+            tool_args: None,
+            call_display: None,
+        };
+        assert_eq!(
+            tool.arguments(args).unwrap(),
+            json!({"owner":null,"assignee":null})
+        );
     }
 
     fn message(error: ApiError) -> String {

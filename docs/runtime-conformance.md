@@ -4,7 +4,7 @@ Run this from a Vis checkout against a trusted, staged package. The runner
 executes the package directly with your permissions. It does not start a jail.
 
 ```sh
-python3 tools/runtime-conformance.py /path/to/package
+uv run --no-project tools/runtime-conformance.py /path/to/package
 ```
 
 For a system interpreter, put its token on PATH or pass

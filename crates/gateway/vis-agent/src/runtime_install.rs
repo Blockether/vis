@@ -22,7 +22,7 @@ use vis_gateway_server::{
 };
 use vis_guest::{
     native::{Package, Target},
-    runtime::{Descriptor, Role, package::valid_id},
+    runtime::{Descriptor, package::valid_id},
 };
 
 const ASSET: &str = "vis-runtime-release.json";
@@ -159,7 +159,7 @@ struct Manifest {
 
 impl Manifest {
     fn select(&self, target: Target, hash: Option<&str>) -> io::Result<&Asset> {
-        if !valid_id(&self.id) || !runtime_store::valid_version(&self.version) {
+        if !valid_id(&self.id) || !Package::valid_release(&self.version) {
             return Err(invalid("Invalid runtime release manifest."));
         }
         if !runtime_store::supports_protocol_range(self.protocol.min, self.protocol.max) {
@@ -176,10 +176,11 @@ impl Manifest {
                 "The runtime descriptor does not match the manifest ID and version.",
             ));
         }
-        if d.protocol_for(Role::Session)
-            .or_else(|| d.protocol_for(Role::Extension))
-            .is_some_and(|protocol| !(self.protocol.min..=self.protocol.max).contains(&protocol))
-        {
+        let range = self.protocol.min..=self.protocol.max;
+        if d.roles.iter().any(|&role| {
+            d.protocol_for(role)
+                .is_none_or(|wire| !range.contains(&wire))
+        }) {
             return Err(invalid(
                 "The runtime descriptor protocol is outside the release range.",
             ));
