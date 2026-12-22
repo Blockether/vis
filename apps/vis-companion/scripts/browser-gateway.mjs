@@ -458,6 +458,7 @@ async function run(engine) {
           assert.equal(project, ownerProject);
           assert.deepEqual(sid, ownerSession);
           if (session) {
+            assert.equal(await alice.getByRole('button', { name: 'Choose host folder' }).count(), 0);
             const members = alice.getByRole('region', { name: 'Gateway members' });
             const choose = name => members.getByRole('button', { name, exact: true }).click();
             const row = members.getByRole('listitem');
@@ -531,6 +532,17 @@ async function run(engine) {
               assert.equal(await page.getByText(/Analytics|baseline.txt|report.txt/).count(), 0);
               await press(discover);
               await notes.getByText('No shared projects', { exact: true }).waitFor();
+              const folders = { name: 'Choose host folder', exact: true };
+              assert.equal(await page.getByRole('button', folders).count(), 0);
+              await press(alice.getByRole('button', folders));
+              await press(alice.getByRole('button', { name: /^Reports\// }));
+              await press(alice.getByRole('button', { name: 'Use folder /Reports', exact: true }));
+              await alice.getByText('Selected Reports', { exact: true }).waitFor();
+              assert.equal(await page.getByText(/Reports/).count(), 0);
+              await press(alice.getByRole('button', folders));
+              await alice.getByText('Host folders unavailable', { exact: true }).waitFor();
+              assert.equal(await alice.getByText(/Reports/).count(), 0);
+
               const sharing = alice.getByRole('region', { name: 'Project sharing' });
               const manage = name => sharing.getByRole('button', { name, exact: true }).click();
               await manage('Manage Analytics');
@@ -724,7 +736,7 @@ async function run(engine) {
         }
         await loginOwner();
         assert.ok(!new Set(ownerSession).has(session));
-        assert.equal(ownerCalls, 36);
+        assert.equal(ownerCalls, 39);
         assert.equal(calls, 45);
       }
       await checkSaved();

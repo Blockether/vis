@@ -74,3 +74,93 @@ it('drops a pending session update when the user changes', async () => {
   expect(onChange).not.toHaveBeenCalled();
   expect(screen.getByText('New private project')).toBeTruthy();
 });
+
+const operator = { ...base, management: { ...management, hostFolders: true } };
+const chooseHost = () => fireEvent.click(screen.getByRole('button', { name: 'Choose host folder' }));
+
+it('only offers host folders on an explicitly approved owner device', () => {
+  const view = render(<PersonalWorkspace workspace={login({ ...base, management }, true)} />);
+  expect(screen.queryByText('Choose host folder')).toBeNull();
+  expect(() => login(operator, false)).toThrow();
+  expect(() => login({ ...base, management: { ...management, hostFolders: 'true' } }, true)).toThrow();
+  view.rerender(<PersonalWorkspace workspace={login({ ...base, recipient: 'Alice' })} />);
+  expect(screen.queryByText('Choose host folder')).toBeNull();
+});
+
+it('filters only approved names and confirms one folder without reading host paths or creating directories', async () => {
+  const exchange = vi.fn().mockResolvedValueOnce({ folders: ['Reports', 'Data'] }).mockResolvedValueOnce(true);
+  render(<PersonalWorkspace workspace={login(operator, true, exchange)} />);
+  expect(exchange).not.toHaveBeenCalled();
+  chooseHost();
+  await screen.findByRole('button', { name: /^Reports\// });
+  expect(screen.getByRole('dialog', { name: 'Choose folder on Host' })).toBeVisible();
+  expect(screen.getByRole('button', { name: /^Use folder/ })).toBeDisabled();
+  const field = screen.getByRole('textbox', { name: 'Filter folders' });
+  fireEvent.change(field, { target: { value: '/private/' } });
+  fireEvent.keyDown(field, { key: 'Enter' });
+  expect(screen.queryByRole('button', { name: /^Create folder/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: /^Reports\// })).toBeNull();
+  fireEvent.change(field, { target: { value: 'rep' } });
+  fireEvent.click(screen.getByRole('button', { name: /^Reports\// }));
+  const use = await screen.findByRole('button', { name: 'Use folder /Reports' });
+  expect(screen.queryByRole('button', { name: /^Data\// })).toBeNull();
+  expect(exchange).toHaveBeenCalledExactlyOnceWith({ hostFolders: true });
+  fireEvent.click(use);
+  await screen.findByText('Selected Reports');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(exchange.mock.calls).toEqual([[{ hostFolders: true }], [{ chooseFolder: 'Reports' }]]);
+});
+
+it('drops denied choices and reopens with a fresh listing', async () => {
+  const exchange = vi.fn().mockResolvedValueOnce({ folders: ['Reports'] }).mockResolvedValueOnce(false)
+    .mockResolvedValueOnce({ folders: ['Data'] });
+  render(<PersonalWorkspace workspace={login(operator, true, exchange)} />);
+  chooseHost();
+  fireEvent.click(await screen.findByRole('button', { name: /^Reports\// }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Use folder /Reports' }));
+  await screen.findByText('Host folders unavailable');
+  expect(screen.queryByText(/Reports/)).toBeNull();
+  chooseHost();
+  await screen.findByRole('button', { name: /^Data\// });
+  expect(screen.queryByText(/Reports/)).toBeNull();
+  fireEvent.keyDown(window, { key: 'Escape' });
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(exchange).toHaveBeenCalledTimes(3);
+});
+
+it.each(['..', '/private', 'a/b', 'C:\\b', 'a\u202eb', 'x\nb'])('hides malformed listings with %j', async name => {
+  const exchange = vi.fn().mockResolvedValue({ folders: ['Reports', name] });
+  render(<PersonalWorkspace workspace={login(operator, true, exchange)} />);
+  chooseHost();
+  await screen.findByText('Host folders unavailable');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.queryByText(/Reports|\/private/)).toBeNull();
+});
+
+it('never presents a late listing after disconnect or sends duplicate requests', async () => {
+  let finish!: (value: unknown) => void;
+  const controller = new AbortController();
+  const exchange = vi.fn(() => new Promise(resolve => { finish = resolve; }));
+  render(<PersonalWorkspace workspace={login(operator, true, exchange, controller.signal)} />);
+  chooseHost();
+  chooseHost();
+  act(() => controller.abort());
+  await act(async () => finish({ folders: ['Reports'] }));
+  expect(screen.queryByText(/Reports/)).toBeNull();
+  expect(exchange).toHaveBeenCalledTimes(1);
+});
+
+it('clears the last selection when host access is withdrawn before reopening', async () => {
+  const exchange = vi.fn().mockResolvedValueOnce({ folders: ['Reports'] }).mockResolvedValueOnce(true)
+    .mockResolvedValueOnce({ denied: true });
+  render(<PersonalWorkspace workspace={login(operator, true, exchange)} />);
+  chooseHost();
+  fireEvent.click(await screen.findByRole('button', { name: /^Reports\// }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Use folder /Reports' }));
+  await screen.findByText('Selected Reports');
+  chooseHost();
+  expect(screen.queryByText(/Reports/)).toBeNull();
+  await screen.findByText('Host folders unavailable');
+  expect(screen.queryByText(/Reports/)).toBeNull();
+  expect(exchange.mock.calls).toEqual([[{ hostFolders: true }], [{ chooseFolder: 'Reports' }], [{ hostFolders: true }]]);
+});

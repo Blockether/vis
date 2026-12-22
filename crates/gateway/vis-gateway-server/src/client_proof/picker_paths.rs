@@ -292,14 +292,12 @@ impl RenameWatch {
     }
 }
 
-fn verify_set(
-    target: &Directory,
-    protected: &[Directory],
+fn verify_set<'a>(
+    directories: impl Iterator<Item = &'a Directory> + Clone,
     between: impl FnOnce(),
 ) -> Result<(), Invalid> {
     // Bracket one common interval for the entire set, including ancestors.
     // Never combine a target from one pass with protected roots from another.
-    let directories = std::iter::once(target).chain(protected);
     let mut watch = RenameWatch::new()?;
     for directory in directories.clone() {
         watch.include(directory)?;
@@ -358,7 +356,7 @@ fn target_and_protection_must_be_current_together() {
     let target = Directory::pin(&work).unwrap();
     let protected = Directory::pin(&private).unwrap();
     std::fs::rename(&private, work.join("secret")).unwrap();
-    let result = verify_set(&target, &[protected], || {
+    let result = verify_set([&target, &protected].into_iter(), || {
         std::fs::rename(&work, &moved).unwrap();
         std::fs::rename(moved.join("secret"), &private).unwrap();
     });
@@ -417,7 +415,16 @@ impl<R: Approved, M: Membership> Picker<'_, R, M> {
         relative: &str,
         action: PathAction,
     ) -> Result<Selection, Invalid> {
-        let pending = self.check(&request, |grant, generation| {
+        self.select_directory(&request, relative, action)
+    }
+
+    pub(super) fn select_directory(
+        &self,
+        request: &Client<'_, R>,
+        relative: &str,
+        action: PathAction,
+    ) -> Result<Selection, Invalid> {
+        let pending = self.check(request, |grant, generation| {
             Ok(Pending {
                 revision: grant.revision.clone(),
                 generation,
@@ -484,17 +491,17 @@ impl<R: Approved, M: Membership> Picker<'_, R, M> {
             }
             Ok(())
         })?;
-        self.validate_directory(request, &selection)
+        self.validate_directory(&request, &selection)
     }
 
     fn validate_directory(
         &self,
-        request: Client<'_, R>,
+        request: &Client<'_, R>,
         selection: &Selection,
     ) -> Result<(), Invalid> {
         let protected = self.0.protected.as_deref().ok_or(Invalid)?;
         let chains: Vec<_> = protected.iter().map(|p| p.chain.as_slice()).collect();
-        self.check(&request, |grant, generation| {
+        self.check(request, |grant, generation| {
             let roots;
             let policy = if let Some(scope) = &grant.scope {
                 roots = [scope.chain.as_slice()];
@@ -511,7 +518,50 @@ impl<R: Approved, M: Membership> Picker<'_, R, M> {
             // Membership lookup may itself take time. Resolve the names again
             // after it, not before. This is not an atomic filesystem snapshot:
             // no handle or callback can carry this decision into a later bind.
-            verify_set(&selection.directory, protected, || ())
+            verify_set(
+                std::iter::once(&selection.directory).chain(protected),
+                || (),
+            )
+        })
+    }
+}
+
+impl<R: Approved, M: Membership> Picker<'_, R, M> {
+    pub(super) fn publish_folders(
+        &self,
+        request: Client<'_, R>,
+        folders: &[(String, Selection)],
+        publish: impl FnOnce(),
+    ) -> Result<(), Invalid> {
+        let protected = self.0.protected.as_deref().ok_or(Invalid)?;
+        self.check(&request, |grant, generation| {
+            // Each selection passed Attach for this exact immutable grant and
+            // protection set. Revalidate every pinned chain together.
+            if folders.is_empty()
+                || folders.iter().any(|(_, selection)| {
+                    selection.action != PathAction::Attach
+                        || generation != selection.pending.generation
+                        || !std::sync::Arc::ptr_eq(&selection.pending.revision, &grant.revision)
+                })
+            {
+                return Err(Invalid);
+            }
+            verify_set(
+                folders
+                    .iter()
+                    .map(|(_, selection)| &selection.directory)
+                    .chain(protected),
+                || (),
+            )?;
+            let proof = super::super::Interactive {
+                target: request.target,
+                credential: request.credential,
+            };
+            if !proof.current() {
+                return Err(Invalid);
+            }
+            publish();
+            Ok(())
         })
     }
 }

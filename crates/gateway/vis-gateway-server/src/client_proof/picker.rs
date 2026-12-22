@@ -184,3 +184,75 @@ impl<R: Approved, M: Membership> Picker<'_, R, M> {
             })
     }
 }
+
+/// Only host-supplied names, pinned to one login and approval. A choice
+/// confirms eligibility only. It never grants access to the directory.
+pub(crate) struct Folders {
+    login: crate::client_proof::credentials::Login,
+    choices: Vec<(String, paths::Selection)>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum FolderRequest {
+    HostFolders(bool),
+    ChooseFolder(String),
+}
+
+impl Folders {
+    pub(crate) fn new<R: Approved>(
+        picker: &Picker<'_, R, impl Membership>,
+        request: Client<'_, R>,
+        names: &[&str],
+    ) -> Result<Self, Invalid> {
+        if names.is_empty() || names.len() > 64 {
+            return Err(Invalid);
+        }
+        let mut choices = Vec::with_capacity(names.len());
+        for (index, &name) in names.iter().enumerate() {
+            // Directory::walk rejects control characters, colon, backslash
+            // and dot segments. Also reject ambiguous display names.
+            if name.is_empty()
+                || name.len() > 255
+                || name.trim() != name
+                || name.starts_with('\u{feff}')
+                || name.ends_with('\u{feff}')
+                || name.chars().any(|c| matches!(c, '/' | '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+                || names[..index].contains(&name) {
+                return Err(Invalid);
+            }
+            let selection =
+                picker.select_directory(&request, name, vis_gateway_core::PathAction::Attach)?;
+            choices.push((name.to_owned(), selection));
+        }
+        Ok(Self {
+            login: request.credential.login(),
+            choices,
+        })
+    }
+
+    /// Enqueue synchronously. Never wait for the peer under the host locks.
+    pub(crate) fn dispatch<R: Approved>(
+        &self,
+        picker: &Picker<'_, R, impl Membership>,
+        request: Client<'_, R>,
+        body: &[u8],
+        send: impl FnOnce(serde_json::Value),
+    ) -> Result<(), Invalid> {
+        if !self.login.matches(request.credential) {
+            return Err(Invalid);
+        }
+        let reply = match serde_json::from_slice(body).map_err(|_| Invalid)? {
+            FolderRequest::HostFolders(true) => serde_json::json!({
+                "folders": self.choices.iter().map(|(name,_)| name).collect::<Vec<_>>()
+            }),
+            FolderRequest::ChooseFolder(name)
+                if self.choices.iter().any(|(allowed, _)| allowed == &name) =>
+            {
+                serde_json::Value::Bool(true)
+            }
+            _ => return Err(Invalid),
+        };
+        picker.publish_folders(request, &self.choices, || send(reply))
+    }
+}

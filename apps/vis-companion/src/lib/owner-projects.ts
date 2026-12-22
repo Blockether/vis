@@ -1,10 +1,17 @@
+import type { BrowseListing } from './types';
 import type { ComponentProps } from 'react';
 import type { CouncilAttachments } from '../components/CouncilAttachments';
 import type { ManagedProjectAccess } from '../components/ManagedProjects';
 import type { ProjectSharing } from '../components/ProjectSharing';
 import { sharedAttachment, type SharedAttachment } from './shared-attachment';
 
+export type HostFolders = {
+  browse: (path?: string) => Promise<BrowseListing>;
+  choose: (path: string) => Promise<string>;
+};
+
 type OwnerProjects = {
+  hostFolders?: () => Promise<HostFolders>;
   managed?: ManagedProjectAccess;
   sharing: ComponentProps<typeof ProjectSharing>['access'];
   council: ComponentProps<typeof CouncilAttachments>['access'];
@@ -54,11 +61,37 @@ function attachment(value: unknown): SharedAttachment {
   return result;
 }
 
+// Only the approved names cross this boundary. The root and child paths
+// exist solely for the folder sheet and never become gateway browse requests.
+function hostFolders(value: unknown, signal: AbortSignal, confirm: (body: unknown) => Promise<void>): HostFolders {
+  const names = ids(fields(value, 'folders').folders);
+  requireValid(names.every(name => name.trim() === name && name !== '.' && name !== '..' &&
+    !/[/:\\\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/u.test(name) && new TextEncoder().encode(name).length <= 255));
+  const entries = names.map(name => ({ name, path: '/' + name, entry_count: null, is_repo: false }));
+  return {
+    async browse(path = '/') {
+      signal.throwIfAborted();
+      requireValid(path === '/' || entries.some(entry => entry.path === path));
+      return {
+        path, home: '/', parent: path === '/' ? null : '/', is_truncated: false,
+        entries: path === '/' ? entries.map(entry => ({ ...entry })) : [],
+      };
+    },
+    async choose(path) {
+      const match = entries.find(entry => entry.path === path);
+      requireValid(match);
+      await confirm({ chooseFolder: match.name });
+      return match.name;
+    },
+  };
+}
+
 export function ownerProjects(
   management: unknown, exchange: (body: unknown) => Promise<unknown>, signal: AbortSignal,
 ): OwnerProjects {
   signal.throwIfAborted();
-  const config = fields(management, 'project', 'person', 'createManaged');
+  const config = fields(management, 'project', 'person', 'createManaged', 'hostFolders');
+  requireValid(config.hostFolders === undefined || typeof config.hostFolders === 'boolean');
   requireValid(config.createManaged === undefined || typeof config.createManaged === 'boolean');
 
   async function send(body: unknown) {
@@ -73,6 +106,9 @@ export function ownerProjects(
   }
 
   return {
+    hostFolders: config.hostFolders === true
+      ? async () => hostFolders(await send({ hostFolders: true }), signal, confirm)
+      : undefined,
     managed: config.createManaged ? {
       async create(name) {
         const project = fields(await send({ createManaged: { name: text(name) } }), 'id', 'name');

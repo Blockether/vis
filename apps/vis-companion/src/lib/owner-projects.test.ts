@@ -104,3 +104,21 @@ it('drops late replies and disables previously opened checks after logout', asyn
   await expect(council.visit('space', 's1')).rejects.toThrow();
   expect(exchange).toHaveBeenCalledTimes(2);
 });
+
+it('binds host choices to the exact approved names even if a rendered row changes', async () => {
+  const controller = new AbortController();
+  const exchange = vi.fn().mockResolvedValueOnce({ folders: ['Reports'] }).mockResolvedValue(true);
+  const api = ownerProjects({ ...config, hostFolders: true }, exchange, controller.signal);
+  const picker = await api.hostFolders!();
+  const root = await picker.browse('/');
+  root.entries[0].name = 'Private';
+  root.entries[0].path = '/Private';
+  await expect(picker.browse('/Private')).rejects.toThrow();
+  await expect(picker.choose('/Private')).rejects.toThrow();
+  await expect(picker.choose('/')).rejects.toThrow();
+  await expect(picker.choose('/Reports/sub')).rejects.toThrow();
+  controller.abort();
+  await expect(picker.browse('/')).rejects.toThrow();
+  await expect(picker.choose('/Reports')).rejects.toThrow();
+  expect(exchange).toHaveBeenCalledExactlyOnceWith({ hostFolders: true });
+});

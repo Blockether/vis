@@ -379,7 +379,7 @@ impl Applicant<'_> {
 impl Owner {
     pub fn login(
         &self,
-        a: &Authority<Host>,
+        operator: &folders::Operator,
         gateway: &History,
         pipe: &mut UnixStream,
         post: &std::sync::mpsc::Receiver<crate::server::test_login::Post>,
@@ -387,6 +387,7 @@ impl Owner {
         (next, seed, member): (&str, bool, Applicant<'_>),
     ) -> (Credential, Option<crate::client_proof::authority::Removal>) {
         let p = self.parties(gateway);
+        let a = operator.authority();
         let login = a.issue(self.target, &p, None).unwrap();
         send(pipe, login.document().unwrap());
         send(pipe, key.as_bytes());
@@ -435,11 +436,14 @@ impl Owner {
             parties: &p,
         };
         let review = admin.review_removal(member.person).unwrap();
+        let eligible = operator.picker().begin(admin).is_ok();
+        assert_eq!(eligible, seed);
         if seed {
             page["management"] = json!({
                 "project":"Analytics",
                 "person":member.label(),
                 "createManaged":create_managed,
+                "hostFolders":eligible,
             });
         } else {
             page["member"] = json!({"person":member.name,"human":member.person.id().as_bytes(),"role":"Member","surface":"Browser"});

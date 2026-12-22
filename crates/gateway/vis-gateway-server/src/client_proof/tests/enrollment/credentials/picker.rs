@@ -261,3 +261,144 @@ fn picker_requires_operator_and_continuous_owner_for_each_device() {
     drop(operator);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn host_folders_publish_only_live_allowlisted_attach_choices() {
+    use crate::client_proof::authority::picker::Folders;
+    use serde_json::json;
+    let (_, dir) = crate::host::runtime::scratch::create("vis-folders-").unwrap();
+    std::fs::write(dir.join("host-slot"), empty_seal()).unwrap();
+    let work = dir.canonicalize().unwrap().join("work");
+    for name in [
+        "public/sub",
+        "a\u{202e}b",
+        " spaces",
+        "second",
+        "other",
+        "private",
+        "installation/home",
+    ] {
+        std::fs::create_dir_all(work.join(name)).unwrap();
+    }
+    std::os::unix::fs::symlink(work.join("public"), work.join("alias")).unwrap();
+    let gateway = history(Kind::Gateway, 1, 2);
+    let human = history(Kind::Human, 3, 4);
+    let devices = [5, 7].map(|key| history(Kind::Client, key, key + 1));
+    let parties = devices.each_ref().map(|client| Parties {
+        gateway: &gateway,
+        human: &human,
+        client,
+    });
+    let mut registry = host(&gateway);
+    let mut db = ledger(&dir).unwrap();
+    let targets = [0, 1].map(|i| enroll(&mut db, &mut registry, &parties[i], [5, 7][i]));
+    let roles = Roles(
+        Mutex::new(Some((Role::Owner, 1))),
+        Mutex::new(None),
+        Directory::pin(&work.join("installation/home")).unwrap(),
+    );
+    let mut operator = Operator::new(db, registry, &roles);
+    operator.protect(&[work.join("private")]).unwrap();
+    for target in targets {
+        operator
+            .approve(target, Scope::Scoped(work.clone()))
+            .unwrap();
+    }
+    let login =
+        [0, 1].map(|i| restart::login(operator.authority(), &parties[i], [5, 7][i], 0, None));
+    macro_rules! device {
+        ($i:expr) => {
+            Client {
+                authority: operator.authority(),
+                credential: &login[$i],
+                target: targets[$i],
+                parties: &parties[$i],
+            }
+        };
+    }
+    for name in [
+        "",
+        "public/sub",
+        "a\u{202e}b",
+        " spaces",
+        "private",
+        "installation",
+        "alias",
+        "public",
+        "../work/public",
+    ] {
+        assert!(Folders::new(&operator.picker(), device!(0), &["public", name]).is_err());
+    }
+    let folders = Folders::new(&operator.picker(), device!(0), &["public", "second"]).unwrap();
+    let list = br#"{"hostFolders":true}"#;
+    let choose = br#"{"chooseFolder":"public"}"#;
+    let deny = |_| panic!("unexpected folder response");
+    for body in [
+        r#"{"hostFolders":false}"#,
+        r#"{"hostFolders":true,"hostFolders":true}"#,
+        r#"{"hostFolders":true,"chooseFolder":"public"}"#,
+        r#"{"chooseFolder":"other"}"#,
+        r#"{"chooseFolder":"public/sub"}"#,
+        r#"{"chooseFolder":"public","root":"/"}"#,
+        r#"["hostFolders",true]"#,
+    ] {
+        assert!(
+            folders
+                .dispatch(&operator.picker(), device!(0), body.as_bytes(), deny)
+                .is_err()
+        );
+    }
+    assert!(
+        folders
+            .dispatch(&operator.picker(), device!(1), list, deny)
+            .is_err()
+    );
+    let mut responses = Vec::new();
+    for body in [list.as_slice(), choose.as_slice()] {
+        folders
+            .dispatch(&operator.picker(), device!(0), body, |value| {
+                assert!(roles.0.try_lock().is_err());
+                responses.push(value);
+            })
+            .unwrap();
+    }
+    assert_eq!(
+        responses,
+        [json!({"folders":["public","second"]}), json!(true)]
+    );
+    std::fs::rename(work.join("second"), work.join("old")).unwrap();
+    std::fs::create_dir(work.join("second")).unwrap();
+    assert!(
+        folders
+            .dispatch(&operator.picker(), device!(0), choose, deny)
+            .is_err()
+    );
+    let fresh = Folders::new(&operator.picker(), device!(0), &["public"]).unwrap();
+    operator.withdraw(targets[0]).unwrap();
+    operator
+        .approve(targets[0], Scope::Scoped(work.clone()))
+        .unwrap();
+    assert!(
+        fresh
+            .dispatch(&operator.picker(), device!(0), list, deny)
+            .is_err()
+    );
+    let fresh = Folders::new(&operator.picker(), device!(0), &["public"]).unwrap();
+    operator.authority().logout(&login[0]).unwrap();
+    let next = restart::login(operator.authority(), &parties[0], 5, 0, None);
+    assert!(
+        fresh
+            .dispatch(
+                &operator.picker(),
+                Client {
+                    credential: &next,
+                    ..device!(0)
+                },
+                list,
+                deny
+            )
+            .is_err()
+    );
+    drop(operator);
+    std::fs::remove_dir_all(dir).unwrap();
+}

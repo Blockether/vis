@@ -1,4 +1,7 @@
 import { useRef, useState, useSyncExternalStore } from 'react';
+import type { HostFolders } from '../lib/owner-projects';
+import { ProjectFolderSheet } from './ProjectFolderSheet';
+import { Button } from './ui/button';
 import type { Workspace } from '../lib/personal-workspace';
 import { CouncilAttachments } from './CouncilAttachments';
 import { ManagedProjects } from './ManagedProjects';
@@ -47,10 +50,44 @@ function Project({ workspace, onChange }: Props) {
     </SectionHeader>
     {removal && <RemoveMember access={removal} />}
     {management && <>
+      {management.hostFolders && <HostPicker load={management.hostFolders} />}
       <ManagedProjects access={management.managed} />
       <ProjectSharing access={management.sharing} />
       <CouncilAttachments access={management.council} />
     </>}
     {personal && <PersonalAttachments access={personal} />}
   </div>;
+}
+
+function HostPicker({ load }: { load: () => Promise<HostFolders> }) {
+  const [folders, setFolders] = useState<HostFolders>();
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const flight = useRef(false);
+
+  async function run(operation: () => Promise<HostFolders | string>) {
+    if (flight.current) return;
+    flight.current = true;
+    setBusy(true);
+    setMessage('');
+    setFolders(undefined);
+    try {
+      const result = await operation();
+      if (typeof result === 'string') setMessage('Selected ' + result);
+      else setFolders(result);
+    } catch {
+      setMessage('Host folders unavailable');
+    }
+    setBusy(false);
+    flight.current = false;
+  }
+
+  return <>
+    <Button nativeClick disabled={busy || !!folders} onClick={() => void run(load)}>Choose host folder</Button>
+    {folders && <ProjectFolderSheet
+      label="Host" mode="pick" at={null} startAt="/" knownRoots={new Set()} client={folders}
+      onCancel={() => setFolders(undefined)} onChoose={path => run(() => folders.choose(path))}
+    />}
+    <output>{message}</output>
+  </>;
 }

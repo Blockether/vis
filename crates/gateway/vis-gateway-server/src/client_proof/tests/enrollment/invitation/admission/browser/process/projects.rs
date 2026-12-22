@@ -38,7 +38,7 @@ const ANALYTICS: &str = "11111111-2222-4333-8444-555555555555";
 
 pub(super) struct Browser {
     pub member: personal::Member,
-    pub authority: Authority<Host>,
+    pub operator: folders::Operator,
     pub current: Credential,
     pub label: String,
     pub target: Target,
@@ -127,7 +127,7 @@ pub(super) fn exercise(
             vec![(Read, u64::MAX), (Share, u64::MAX)],
         ))
         .unwrap();
-    let reader = owner.reader(&browser.authority, &browser.gateway, &alice);
+    let reader = owner.reader(browser.operator.authority(), &browser.gateway, &alice);
     assert_ne!(reader.person, person);
     let manager_id = reader.person;
     assert_ne!(reader.project, own);
@@ -157,7 +157,7 @@ pub(super) fn exercise(
     let mut browser = browser;
     let mut project_files = ProjectFiles::new(
         &Client {
-            authority: &browser.authority,
+            authority: browser.operator.authority(),
             credential: &browser.current,
             target: browser.target,
             parties: &Parties {
@@ -181,7 +181,7 @@ pub(super) fn exercise(
     let mut manager = Manager::new(
         offer,
         &Client {
-            authority: &browser.authority,
+            authority: browser.operator.authority(),
             credential: &alice,
             target: owner.target,
             parties: &owner.parties(&browser.gateway),
@@ -217,7 +217,7 @@ pub(super) fn exercise(
                 assert_eq!(body, json!({"visit":link,"session":selected}));
                 let peers = owner.parties(&browser.gateway);
                 let reader = Client {
-                    authority: &browser.authority,
+                    authority: browser.operator.authority(),
                     credential: alice,
                     target: owner.target,
                     parties: &peers,
@@ -280,7 +280,7 @@ pub(super) fn exercise(
                         pair.read(
                             &mut requests,
                             Client {
-                                authority: &browser.authority,
+                                authority: browser.operator.authority(),
                                 credential: &browser.current,
                                 target: browser.target,
                                 parties: &p
@@ -291,7 +291,7 @@ pub(super) fn exercise(
                     );
                     let parties = owner.parties(&browser.gateway);
                     let client = |credential| Client {
-                        authority: &browser.authority,
+                        authority: browser.operator.authority(),
                         credential,
                         target: owner.target,
                         parties: &parties,
@@ -343,14 +343,14 @@ pub(super) fn exercise(
                     client: &browser.client,
                 };
                 let bob = || Client {
-                    authority: &browser.authority,
+                    authority: browser.operator.authority(),
                     credential: &browser.current,
                     target: browser.target,
                     parties: &p,
                 };
                 let peers = owner.parties(&browser.gateway);
                 let reader = Client {
-                    authority: &browser.authority,
+                    authority: browser.operator.authority(),
                     credential: &alice,
                     target: owner.target,
                     parties: &peers,
@@ -386,7 +386,7 @@ pub(super) fn exercise(
                 use std::sync::atomic::Ordering::SeqCst;
                 let parties = owner.parties(&browser.gateway);
                 let client = |credential| Client {
-                    authority: &browser.authority, credential, target: owner.target, parties: &parties,
+                    authority: browser.operator.authority(), credential, target: owner.target, parties: &parties,
                 };
                 if revoked {
                     assert!(runtime.block_on(pair.check_report(&mut requests,client(&alice),&config,(&delivery,&open_id),|_| panic!("revoked grant"))).is_err());
@@ -462,7 +462,7 @@ pub(super) fn exercise(
                         };
                         let parties = owner.parties(&browser.gateway);
                         let client = |credential| Client {
-                            authority: &browser.authority,
+                            authority: browser.operator.authority(),
                             credential,
                             target: owner.target,
                             parties: &parties,
@@ -643,7 +643,7 @@ pub(super) fn exercise(
                         assert!(
                             pair.invitation(
                                 &Client {
-                                    authority: &browser.authority,
+                                    authority: browser.operator.authority(),
                                     credential: &browser.current,
                                     target: browser.target,
                                     parties: &p
@@ -668,7 +668,7 @@ pub(super) fn exercise(
         }
         if step == BASELINE {
             (browser, project_files) =
-                check_denials(&rt, &store, browser, project_files, post, &tickets[55..]);
+                check_denials(&rt, &store, browser, project_files, post, &tickets[55..59]);
         }
         if matches!(step, BASELINE | 7 | 8 | 10 | 11) {
             let actions: &[(&str, usize)] = match step {
@@ -684,6 +684,9 @@ pub(super) fn exercise(
                 _ => &[("discover", 44)],
             };
             for &(command, index) in actions {
+                if command == "manage" {
+                    folders::exercise(&mut browser, &owner, &alice, post, &tickets[59..62]);
+                }
                 let request = post.recv_timeout(WAIT).unwrap();
                 assert_eq!(
                     serde_json::from_slice::<serde_json::Value>(&request.proof).unwrap(),
@@ -694,7 +697,7 @@ pub(super) fn exercise(
                 let change = move |mut requests: crate::store::project_admin::Requests<'_>| {
                     let peers = owner.parties(&browser.gateway);
                     let alice_client = || Client {
-                        authority: &browser.authority,
+                        authority: browser.operator.authority(),
                         credential: &alice,
                         target: owner.target,
                         parties: &peers,
@@ -705,7 +708,7 @@ pub(super) fn exercise(
                         client: &browser.client,
                     };
                     let bob = || Client {
-                        authority: &browser.authority,
+                        authority: browser.operator.authority(),
                         credential: &browser.current,
                         target: browser.target,
                         parties: &p,
@@ -836,7 +839,7 @@ pub(super) fn exercise(
                     client: &browser.client,
                 };
                 let caller = || Client {
-                    authority: &browser.authority,
+                    authority: browser.operator.authority(),
                     credential: &browser.current,
                     target: browser.target,
                     parties: &parties,
@@ -926,7 +929,7 @@ pub(super) fn exercise(
         client: &browser.client,
     };
     let bob = || Client {
-        authority: &browser.authority,
+        authority: browser.operator.authority(),
         credential: &browser.current,
         target: browser.target,
         parties: &p,
@@ -938,7 +941,7 @@ pub(super) fn exercise(
     assert_eq!(fs::read_dir(&base).unwrap().count(), 0);
     let peers = owner.parties(&browser.gateway);
     let client = Client {
-        authority: &browser.authority,
+        authority: browser.operator.authority(),
         credential: &alice,
         target: owner.target,
         parties: &peers,
@@ -972,14 +975,14 @@ fn invitations(
         client: &browser.client,
     };
     let author = Client {
-        authority: &browser.authority,
+        authority: browser.operator.authority(),
         credential: &browser.current,
         target: browser.target,
         parties: &p,
     };
     let peers = owner.parties(&browser.gateway);
     let reader = Client {
-        authority: &browser.authority,
+        authority: browser.operator.authority(),
         credential: alice,
         target: owner.target,
         parties: &peers,
@@ -1178,7 +1181,7 @@ fn check_denials(
                     client: &browser.client,
                 };
                 let client = Client {
-                    authority: &browser.authority,
+                    authority: browser.operator.authority(),
                     credential: &browser.current,
                     target: browser.target,
                     parties: &parties,

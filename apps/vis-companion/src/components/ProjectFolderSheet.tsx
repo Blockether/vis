@@ -94,7 +94,9 @@ function folderKey(path: string) {
 
 // The client can outlive a permission change. Only remember folders while
 // this sheet is open so going back is fast without exposing a prior listing.
-function useFolderListing(client: GatewayClient, wanted: string, isTyping: boolean) {
+type FolderClient = Pick<GatewayClient, 'browse'> & Partial<Pick<GatewayClient, 'createDirectory'>>;
+
+function useFolderListing(client: FolderClient, wanted: string, isTyping: boolean) {
   const [folders, setFolders] = useState(() => new Map<string, BrowseListing>());
   const [read, setRead] = useState<BrowseListing | null>(null);
   // The folder read fresh in THIS opening; a remembered listing still gets one read.
@@ -179,7 +181,7 @@ type FolderProps = {
   mode: 'add' | 'move' | 'pick';
   /** Where the panel hangs from `sm:` up — the control that opened it. */
   at: MenuPosition | null;
-  client: GatewayClient;
+  client: FolderClient;
   /** Where browsing opens: the project's own folder, the machine's current one, or home. */
   startAt: string | null;
   /** Roots this machine already has as projects, so the common case is recognised. */
@@ -215,7 +217,8 @@ function FolderBrowser({
   const [isEmptyHidden, setEmptyHidden] = useState(true);
   const [saving, setSaving] = useState(false);
 
-  const typedSplit = isPathQuery(query) ? splitTyped(query) : null;
+  const scoped = !client.createDirectory;
+  const typedSplit = !scoped && isPathQuery(query) ? splitTyped(query) : null;
 
   // One read path for both kinds of text: the directory being listed is a value, and a
   // typed path just moves it. A filter keystroke must not re-ask the gateway.
@@ -226,8 +229,11 @@ function FolderBrowser({
 
   const {
     home, here, crumbs, shown, rows, repos, others, places, isPlacesShown,
-    exact, target, alreadyProject, createName, isCreatable, createdPath, isEnterCreate,
+    exact, target: folder, alreadyProject, createName, isCreatable: canCreate, createdPath, isEnterCreate,
   } = folderChoices(listing, settled, knownRoots, typedSplit, query, isGitOnly, isEmptyHidden);
+
+  const target = scoped && (!settled || folder === '/' || query.trim()) ? '' : folder;
+  const isCreatable = !scoped && canCreate;
 
   const fieldRef = useRef<HTMLInputElement>(null);
   const choose = useCallback(
@@ -251,8 +257,9 @@ function FolderBrowser({
   };
 
   const create = () => {
-    if (!isCreatable || saving) return;
-    void choose(async () => (await client.createDirectory(here, createName)).path);
+    if (!isCreatable || saving || !client.createDirectory) return;
+    const mkdir = client.createDirectory.bind(client);
+    void choose(async () => (await mkdir(here, createName)).path);
   };
 
   const enter = useCallback((path: string) => {
@@ -335,7 +342,7 @@ function FolderBrowser({
       )}
 
       <FolderSearch {...{
-        holdField, fieldRef, query, typedSplit, setQuery, onFieldKey, crumbs, shown, enter, isCreatable,
+        holdField, fieldRef, query, typedSplit, setQuery, onFieldKey, crumbs, shown, enter, isCreatable, scoped,
         isEnterCreate, words, createdPath, saving, create, isGitOnly, setGitOnly, isEmptyHidden,
         setEmptyHidden,
       }} />
@@ -428,7 +435,7 @@ function folderChoices(
 }
 
 function FolderSearch({
-  holdField, fieldRef, query, typedSplit, setQuery, onFieldKey, crumbs, shown, enter, isCreatable,
+  holdField, fieldRef, query, typedSplit, setQuery, onFieldKey, crumbs, shown, enter, isCreatable, scoped,
   isEnterCreate, words, createdPath, saving, create, isGitOnly, setGitOnly, isEmptyHidden,
   setEmptyHidden,
 }: {
@@ -442,6 +449,7 @@ function FolderSearch({
   shown: Crumb[];
   enter: (path: string) => void;
   isCreatable: boolean;
+  scoped: boolean;
   isEnterCreate: boolean;
   words: (typeof WORDS)[keyof typeof WORDS];
   createdPath: string;
@@ -463,8 +471,8 @@ function FolderSearch({
         ref={fieldRef}
         type="text"
         value={query}
-        aria-label="Filter folders or type a path"
-        placeholder={typedSplit ? undefined : 'Folder or path'}
+        aria-label={scoped ? 'Filter folders' : 'Filter folders or type a path'}
+        placeholder={scoped ? 'Filter folders' : typedSplit ? undefined : 'Folder or path'}
         onChange={(event) => setQuery(event.target.value)}
         onClear={() => setQuery('')}
         onKeyDown={onFieldKey}
@@ -520,14 +528,14 @@ function FolderSearch({
           </Button>
         )}
       </SearchInput>
-      <div className="rail-list-row">
+      {!scoped && <div className="rail-list-row">
         <Toggle pressed={isGitOnly} onClick={() => setGitOnly(!isGitOnly)}>
           Git only
         </Toggle>
         <Toggle pressed={isEmptyHidden} onClick={() => setEmptyHidden(!isEmptyHidden)}>
           Hide empty
         </Toggle>
-      </div>
+      </div>}
     </div>
   );
 }
