@@ -560,7 +560,7 @@ with `router.budget.max_tokens` unless you want one budget for all turns in the 
 ## Jail, filesystem and network
 
 The jail is off by default. Bash and language processes use your permissions. Enable
-`jail.enabled: true` before running untrusted code. It uses Seatbelt on macOS, bubblewrap
+`jail.enabled: true` before running untrusted code. It uses Seatbelt on macOS, namespaces or Landlock
 on Linux, and the gateway egress proxy. Unsupported hosts return an error.
 
 Declare `filesystem.roots` and allow IDs in `jail.filesystem.allow`. Vis still reads

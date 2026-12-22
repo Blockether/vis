@@ -5,7 +5,7 @@ The gateway uses installed runtime packages. A missing package fails without an 
 | Area | Windows x64 | Linux arm64 | macOS arm64 |
 | --- | --- | --- | --- |
 | Core and gateway | MSVC target. CI builds `vis`, runs portable tests, and checks a loopback text turn without a jail. | Native GNU target. | Native Darwin target. |
-| Path policy | Refuses with `Process denied: use WindowsJail on Windows; JailPolicy is not supported`. | Embedded bubblewrap from the pinned `libvisjail`. Applies read-only, writable, and denied path mounts. | Seatbelt from the pinned `libvisjail`. |
+| Path policy | Refuses with `Process denied: use WindowsJail on Windows; JailPolicy is not supported`. | Native namespaces or Landlock from the pinned `libvisjail`. Applies read-only, writable, and denied path mounts. | Seatbelt from the pinned `libvisjail`. |
 | File doors | Leave Unix directory-descriptor file doors unmounted. Windows has no adapter. | Native Unix file doors. | Native Unix file doors. |
 | Child and PTY | Pinned copy-in AppContainer provider with Windows Job Objects and pipe or ConPTY I/O. Native Windows proof is pending. | Confined pipe launch. No PTY adapter here. Stop the whole jail tree; worker-only stop is unsupported. | Confined pipe and PTY launch with a Seatbelt owner mark for descendant stop. |
 | Network | Copy-in launches deny direct network. Proxy goes through a relay in the AppContainer to a host socket. No inbound port. | Off uses a new network namespace; open uses host networking; proxy and the first inbound port use the native bridge. | Seatbelt network rules. |
@@ -23,7 +23,7 @@ The pinned Windows sidecar fixture checks staging, ACLs, streams, ConPTY and Job
 
 ## Linux jail
 
-`vis-policy::Profile` feeds Seatbelt and bubblewrap. Linux uses Landlock signal scope on ABI 6 or later. `Jail::signal_scope_gap()` reports when it is missing. WSL1 is unsupported. Load or launch failure blocks the child. Host file doors still check live rules after launch. [Linux jail rules](subsystems/guest.md#linux-bubblewrap)
+`vis-policy::Profile` feeds Seatbelt and the Linux jail. Linux uses Landlock signal scope on ABI 6 or later. `Jail::signal_scope_gap()` reports when it is missing. WSL1 is unsupported. Load or launch failure blocks the child. Host file doors still check live rules after launch. [Linux jail rules](subsystems/guest.md#linux-namespaces-and-landlock)
 
 Linux prefers the namespace jail. On a host that blocks unprivileged user or mount
 namespaces, it uses Landlock (ABI 3 or later) and seccomp. The latter uses host paths

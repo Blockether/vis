@@ -354,7 +354,10 @@ fn a_background_program_keeps_its_daemon_until_the_session_ends() {
         panic!("{answer:?}")
     };
     let daemon = pid_of(&value);
-    end_all();
+    let registry = Registry::new();
+    registry.register(&approved.live).unwrap();
+    registry.close();
+    assert!(registry.register(&approved.live).is_none());
     assert!(wait_dead(daemon), "the gateway exit stops the daemon");
     drop(approved);
 }
@@ -499,4 +502,149 @@ fn a_jailed_program_sees_only_its_private_directories() {
     assert_eq!(value["jailed"], true);
     assert!(out.contains("HOME_OK") && out.contains("TMP_OK"), "{value}");
     assert!(!out.contains("READ") && !out.contains("NET"), "{value}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "needs the staged Linux Landlock jail without user namespaces"]
+fn linux_jailed_background_runs_under_landlock() {
+    assert!(!vis_guest::jail::userns::proxy_available());
+    let (_scratch, mut approved, _) = reviewed();
+    approved.programs =
+        review(json!({"sh":{"reason":"Check Landlock.","jail":true,"background":true}})).1;
+    let answer = call(
+        Some(&approved),
+        json!({"name":"sh","args":["-c","printf ready; exit 7"]}),
+        &CallbackCancel::default(),
+    );
+    let HostResult::Value { value } = answer else {
+        panic!("{answer:?}")
+    };
+    assert_eq!(value["jailed"], true);
+    assert_eq!(value["exit_code"], 7);
+    assert_eq!(value["stdout"], "ready");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "needs the staged Linux namespace jail"]
+fn linux_jailed_background_tracks_session() {
+    use std::{
+        thread,
+        time::{Duration, Instant},
+    };
+    assert!(vis_guest::jail::userns::proxy_available());
+    for (background, gateway) in [(false, false), (true, false), (true, true)] {
+        let (_scratch, mut approved, _) = reviewed();
+        approved.programs = review(
+            json!({"sh":{"reason":"Session heartbeat.","jail":true,"background":background}}),
+        )
+        .1;
+        let path = approved.state.join("host/sh/home/heartbeat");
+        let request = json!({"name":"sh","args":["-c",r#"
+            printf . > heartbeat
+            (i=0; while [ "$i" -lt 200 ]; do printf . >> heartbeat; sleep .03; i=$((i+1)); done) </dev/null >/dev/null 2>&1 &
+            printf ready; exit 7
+        "#],"timeout_ms":2000});
+        let answer = call(Some(&approved), request, &CallbackCancel::default());
+        let HostResult::Value { value } = answer else {
+            panic!("{answer:?}")
+        };
+        assert_eq!(value["exit_code"], 7);
+        assert_eq!(value["stdout"], "ready");
+        let count = || std::fs::metadata(&path).unwrap().len();
+        let stopped = || {
+            thread::sleep(Duration::from_millis(150));
+            let n = count();
+            thread::sleep(Duration::from_millis(190));
+            assert_eq!(n, count(), "descendant still running");
+        };
+        if background {
+            let n = count();
+            let until = Instant::now() + Duration::from_secs(1);
+            while count() < n + 3 && Instant::now() < until {
+                thread::sleep(Duration::from_millis(20));
+            }
+            assert!(count() >= n + 3, "daemon died with principal");
+            if gateway {
+                let registry = Registry::new();
+                registry.register(&approved.live).unwrap();
+                registry.close();
+                assert!(registry.register(&approved.live).is_none());
+            } else {
+                drop(approved);
+            }
+        }
+        stopped();
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "needs the staged Linux namespace jail"]
+fn linux_jailed_background_before_handoff() {
+    use std::{
+        thread,
+        time::{Duration, Instant},
+    };
+    for case in ["timeout", "cancel", "shutdown", "limit"] {
+        let (_scratch, mut approved, _) = reviewed();
+        approved.programs = review(
+            json!({"sh":{"reason":"Test background cleanup.","jail":true,"background":true}}),
+        )
+        .1;
+        let path = approved.state.join("host/sh/home/heartbeat");
+        let count = || std::fs::metadata(&path).map_or(0, |m| m.len());
+        let script = if case == "limit" {
+            r#"
+            (i=0; while [ "$i" -lt 300 ]; do printf . >> heartbeat; sleep .03; i=$((i+1)); done) </dev/null >/dev/null 2>&1 &
+            while [ ! -f release ]; do sleep .02; done
+            while :; do printf '%4096d' 0; done
+        "#
+        } else {
+            "i=0; while [ \"$i\" -lt 300 ]; do printf . >> heartbeat; sleep .03; i=$((i+1)); done"
+        };
+        let request = json!({"name":"sh","args":["-c",script],"timeout_ms":if case=="timeout" {700} else {4000}});
+        let cancel = CallbackCancel::default();
+        thread::scope(|scope| {
+            let response = scope.spawn(|| call(Some(&approved), request, &cancel));
+            let limit = Instant::now() + Duration::from_secs(2);
+            while count() == 0 && Instant::now() < limit {
+                thread::sleep(Duration::from_millis(10));
+            }
+            assert!(count() > 0, "no heartbeat: {case}");
+            if case == "limit" {
+                let before = count();
+                while count() == before && Instant::now() < limit {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                assert!(count() > before);
+                std::fs::write(path.with_file_name("release"), b"ready").unwrap();
+            }
+            if case == "shutdown" {
+                approved.live.end();
+            }
+            if case == "cancel" {
+                cancel.cancel();
+            }
+            let answer = response.join().unwrap();
+            let HostResult::Error {
+                error, cancelled, ..
+            } = answer
+            else {
+                panic!("expected error: {case}")
+            };
+            match case {
+                "timeout" => assert!(error.contains("timed out")),
+                "limit" => assert!(error.contains("512 KiB")),
+                "cancel" => assert_eq!(cancelled, Some(true)),
+                "shutdown" => assert_eq!(error, "The host program was cancelled."),
+                _ => unreachable!(),
+            }
+        });
+        thread::sleep(Duration::from_millis(150));
+        let n = count();
+        thread::sleep(Duration::from_millis(190));
+        assert_eq!(n, count(), "still running: {case}");
+    }
 }

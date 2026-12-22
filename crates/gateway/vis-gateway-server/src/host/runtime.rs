@@ -3400,7 +3400,7 @@ mod start_failure_tests {
 
     #[test]
     fn a_refused_user_namespace_ends_the_turn_with_the_cause() {
-        let error = io::Error::other("bwrap: setting up uid map: Permission denied");
+        let error = io::Error::other("visjail: setting up uid map: Permission denied");
         let exe = env::current_exe().unwrap();
         let unavailable = Namespaces::Unavailable("cannot change mounts in the namespace".into());
         let result = start_failure(&error, &unavailable, false, &exe);

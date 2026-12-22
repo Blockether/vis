@@ -191,6 +191,12 @@ fn grant(grants: &mut Grants, path: &Path, rights: u8) -> io::Result<bool> {
         Err(error) => return Err(error),
     };
     grant_path(&real)?;
+    if rights & WRITE != 0 && real == Path::new("/usr") {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "The Linux system root /usr must be read-only",
+        ));
+    }
     *grants.entry(real).or_default() |= rights;
     Ok(true)
 }
@@ -271,6 +277,21 @@ fn unsupported(field: &str) -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refuses_usr_write_through_alias() {
+        let dir = tempfile::tempdir().unwrap();
+        let alias = dir.path().join("system");
+        std::os::unix::fs::symlink("/usr", &alias).unwrap();
+        for path in [PathBuf::from("/usr"), alias] {
+            let mut grants = Grants::new();
+            assert_eq!(
+                grant(&mut grants, &path, WRITE).unwrap_err().kind(),
+                io::ErrorKind::PermissionDenied
+            );
+            assert!(grants.is_empty());
+        }
+    }
 
     #[test]
     fn refuses_a_granted_socket_by_name() {

@@ -281,8 +281,15 @@ async fn execute(
     let network = jailed::Network::start(approved, pin).await?;
     let command = command(approved, pin, dirs, &input, &network.environment())?;
     let io = Io::new(&dirs.io, input.stdin.as_deref())?;
-    let mut running = start(approved, pin, dirs, command, &io, &network)?;
     let timeout = Duration::from_millis(input.timeout_ms.unwrap_or(300_000));
+    #[cfg(target_os = "linux")]
+    if pin.jail && pin.background && vis_guest::jail::userns::proxy_available() {
+        return background::execute(
+            approved, pin, dirs, command, &io, &network, begin, timeout, cancel,
+        )
+        .await;
+    }
+    let mut running = start(approved, pin, dirs, command, &io, &network)?;
     let status = loop {
         let failure = if cancel.is_cancelled() {
             Some(cancelled())
@@ -320,4 +327,438 @@ async fn execute(
         "stderr": stderr,
         "duration_ms": u64::try_from(begin.elapsed().as_millis()).unwrap_or(u64::MAX),
     }))
+}
+
+#[cfg(target_os = "linux")]
+pub(super) mod background {
+    use super::*;
+    use std::{
+        os::unix::process::ExitStatusExt,
+        sync::{Arc, Mutex},
+    };
+
+    struct Tree {
+        child: Box<dyn WorkerProcess>,
+        streams: [File; 2],
+    }
+    impl Tree {
+        // Bound each turn even when a descendant writes continuously.
+        fn drain(&mut self, mut capture: Option<&mut [Vec<u8>; 2]>) -> io::Result<()> {
+            let mut chunk = [0; 8192];
+            for (i, file) in self.streams.iter_mut().enumerate() {
+                let rounds = if capture.is_some() {
+                    OUTPUT_BYTES / 8192 + 1
+                } else {
+                    4
+                };
+                for _ in 0..rounds {
+                    match file.read(&mut chunk) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            if let Some(out) = capture.as_mut() {
+                                if out[i].len() + n > OUTPUT_BYTES as usize {
+                                    return Err(too_large());
+                                }
+                                out[i].extend_from_slice(&chunk[..n]);
+                            }
+                        }
+                        Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                        Err(e) => return Err(e),
+                    }
+                }
+            }
+            Ok(())
+        }
+    }
+    type Slot = Arc<Mutex<Option<Tree>>>;
+    #[derive(Default)]
+    struct State {
+        ended: bool,
+        next: u64,
+        pending: BTreeMap<u64, Slot>,
+        retained: BTreeMap<u64, Slot>,
+        watching: bool,
+    }
+    #[derive(Default)]
+    pub(in super::super) struct Pool(Arc<Mutex<State>>, Mutex<()>);
+    struct Pending<'a> {
+        pool: &'a Pool,
+        id: u64,
+        slot: Slot,
+        committed: bool,
+    }
+    // Never lock a slot while holding the registry. Cancellation keeps the
+    // slot visible until the handle is reaped or passed to the ABI reaper.
+    fn stop(slot: &Slot) {
+        let mut guard = slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(mut tree) = guard.take() {
+            let _ = tree.child.signal(StopScope::Tree, true);
+        }
+    }
+    impl Drop for Pending<'_> {
+        fn drop(&mut self) {
+            if !self.committed {
+                stop(&self.slot);
+                self.pool
+                    .0
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .pending
+                    .remove(&self.id);
+            }
+        }
+    }
+    impl Pending<'_> {
+        fn drain(&self, out: &mut [Vec<u8>; 2]) -> io::Result<()> {
+            self.slot
+                .lock()
+                .map_err(|_| cancelled())?
+                .as_mut()
+                .ok_or_else(cancelled)?
+                .drain(Some(out))
+        }
+        fn commit(&mut self, check: impl Fn() -> io::Result<()>) -> io::Result<()> {
+            let mut state = self.pool.active()?;
+            check()?;
+            if !state.watching {
+                let pool = Arc::clone(&self.pool.0);
+                std::thread::Builder::new()
+                    .name("vis-programs".into())
+                    .spawn(move || watch(pool))?;
+                state.watching = true;
+            }
+            check()?;
+            let slot = state.pending.remove(&self.id).ok_or_else(cancelled)?;
+            state.retained.insert(self.id, slot);
+            self.committed = true;
+            Ok(())
+        }
+    }
+    fn watch(pool: Arc<Mutex<State>>) {
+        let mut cursor = 0;
+        loop {
+            std::thread::sleep(Duration::from_millis(10));
+            let batch = {
+                let mut state = pool
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if state.retained.is_empty() {
+                    state.watching = false;
+                    return;
+                }
+                state
+                    .retained
+                    .range(cursor..)
+                    .chain(state.retained.range(..cursor))
+                    .take(8)
+                    .map(|(&id, slot)| (id, slot.clone()))
+                    .collect::<Vec<_>>()
+            };
+            for (id, slot) in batch {
+                cursor = id.saturating_add(1);
+                let mut guard = slot
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if let Some(tree) = guard.as_mut()
+                    && tree.drain(None).is_ok()
+                    && matches!(tree.child.try_wait(), Ok(None))
+                {
+                    continue;
+                }
+                drop(guard.take());
+                drop(guard);
+                pool.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .retained
+                    .remove(&id);
+            }
+        }
+    }
+    impl Pool {
+        fn active(&self) -> io::Result<std::sync::MutexGuard<'_, State>> {
+            let state = self.0.lock().map_err(|_| cancelled())?;
+            if state.ended {
+                return Err(cancelled());
+            }
+            Ok(state)
+        }
+        fn reserve(&self, slot: Slot) -> io::Result<Pending<'_>> {
+            let mut state = self.active()?;
+            state.next = state
+                .next
+                .checked_add(1)
+                .ok_or_else(|| io::Error::other("Program slots exhausted"))?;
+            let id = state.next;
+            state.pending.insert(id, slot.clone());
+            Ok(Pending {
+                pool: self,
+                id,
+                slot,
+                committed: false,
+            })
+        }
+        pub(in super::super) fn end(&self) {
+            let _closing = self
+                .1
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut state = self
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.ended = true;
+            let pending = std::mem::take(&mut state.pending);
+            let retained = std::mem::take(&mut state.retained);
+            drop(state);
+            for slot in pending.values().chain(retained.values()) {
+                stop(slot);
+            }
+        }
+    }
+    fn report_step(
+        pool: &Pool,
+        read: io::Result<usize>,
+        used: &mut usize,
+        check: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<bool> {
+        // Shutdown can close the writer after a successful stream drain.
+        drop(pool.active()?);
+        check()?;
+        match read {
+            Ok(0) if *used == 4 => Ok(true),
+            Ok(n) if n > 0 && n <= 4 - *used => {
+                *used += n;
+                Ok(false)
+            }
+            Ok(_) => Err(io::Error::other("Invalid principal status length")),
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+    pub(super) async fn execute(
+        approved: &Approved,
+        pin: &Program,
+        dirs: &Dirs,
+        command: Command,
+        io: &Io,
+        network: &jailed::Network,
+        begin: Instant,
+        timeout: Duration,
+        cancel: &CallbackCancel,
+    ) -> io::Result<Value> {
+        let pool = &approved.live.background;
+        let check = || {
+            if cancel.is_cancelled() {
+                return Err(cancelled());
+            }
+            if begin.elapsed() >= timeout {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "The host program timed out.",
+                ));
+            }
+            Ok(())
+        };
+        let slot = Arc::new(Mutex::new(None));
+        let mut pending = pool.reserve(slot.clone())?;
+        let mut report = {
+            let mut guard = slot.lock().map_err(|_| cancelled())?;
+            drop(pool.active()?);
+            check()?;
+            let (child, report, streams) =
+                jailed::background(approved, pin, dirs, command, io, network)?;
+            *guard = Some(Tree { child, streams });
+            report
+        };
+        let mut out = [Vec::new(), Vec::new()];
+        let mut word = [0u8; 5];
+        let mut used = 0;
+        loop {
+            check()?;
+            pending.drain(&mut out)?;
+            let read = report.read(&mut word[used..]);
+            let blocked = matches!(&read,Err(e) if e.kind()==io::ErrorKind::WouldBlock);
+            if report_step(pool, read, &mut used, check)? {
+                break;
+            }
+            if !blocked {
+                continue;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        drop(pool.active()?);
+        let raw = i32::from_ne_bytes([word[0], word[1], word[2], word[3]]);
+        if !(0..=65535).contains(&raw) || !(libc::WIFEXITED(raw) || libc::WIFSIGNALED(raw)) {
+            return Err(io::Error::other("Invalid principal status"));
+        }
+        pending.drain(&mut out)?;
+        let value = json!({"path": pin.path,"home_mode":pin.home,"jailed":true,"exit_code":ExitStatus::from_raw(raw).code(),"stdout":String::from_utf8_lossy(&out[0]),"stderr":String::from_utf8_lossy(&out[1]),"duration_ms":u64::try_from(begin.elapsed().as_millis()).unwrap_or(u64::MAX)});
+        pending.commit(check)?;
+        Ok(value)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        #[derive(Debug, Default)]
+        struct Counts {
+            killed: AtomicU64,
+            polled: AtomicU64,
+            dropped: AtomicU64,
+        }
+        #[derive(Debug)]
+        struct Handle(Arc<Counts>);
+        impl Drop for Handle {
+            fn drop(&mut self) {
+                self.0.dropped.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+        impl WorkerProcess for Handle {
+            fn id(&self) -> u32 {
+                1
+            }
+            fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+                self.0.polled.fetch_add(1, Ordering::SeqCst);
+                Ok(None)
+            }
+            fn capture_descendants(&mut self, _: StopScope) -> io::Result<()> {
+                unreachable!()
+            }
+            fn signal(&mut self, scope: StopScope, force: bool) -> io::Result<()> {
+                assert!(force && scope == StopScope::Tree);
+                self.0.killed.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            }
+            fn wait(&mut self) -> io::Result<ExitStatus> {
+                unreachable!()
+            }
+        }
+        fn live(counts: &Arc<Counts>) -> Slot {
+            Arc::new(Mutex::new(Some(Tree {
+                child: Box::new(Handle(counts.clone())),
+                streams: std::array::from_fn(|_| File::open("/dev/null").unwrap()),
+            })))
+        }
+        fn stopped(c: &Counts) {
+            assert_eq!(c.killed.load(Ordering::SeqCst), 1);
+            assert_eq!(c.dropped.load(Ordering::SeqCst), 1);
+        }
+        #[test]
+        fn background_watch_rotates_and_ends_once() {
+            let pool = Pool::default();
+            let handles: Vec<_> = (0..19).map(|_| Arc::new(Counts::default())).collect();
+            for handle in &handles {
+                pool.reserve(live(handle))
+                    .unwrap()
+                    .commit(|| Ok(()))
+                    .unwrap();
+            }
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while handles.iter().any(|c| c.polled.load(Ordering::SeqCst) < 2) {
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            pool.end();
+            pool.end();
+            for h in handles {
+                stopped(&h);
+            }
+        }
+        #[test]
+        fn background_eof_after_drain_is_cancelled() {
+            let pool = Pool::default();
+            let counts = Arc::new(Counts::default());
+            let pending = pool.reserve(live(&counts)).unwrap();
+            let mut used = 1;
+            let mut stream = io::empty();
+            let mut buf = [0; 4];
+            assert_eq!(
+                report_step(&pool, stream.read(&mut buf), &mut used, || Ok(()))
+                    .unwrap_err()
+                    .kind(),
+                io::ErrorKind::Other
+            );
+            pending.drain(&mut [vec![], vec![]]).unwrap();
+            pool.end();
+            assert_eq!(
+                report_step(&pool, stream.read(&mut buf), &mut used, || Ok(()))
+                    .unwrap_err()
+                    .kind(),
+                io::ErrorKind::Interrupted
+            );
+            drop(pending);
+            stopped(&counts);
+        }
+        #[test]
+        fn background_shutdown_during_spawn() {
+            let pool = Pool::default();
+            let counts = Arc::new(Counts::default());
+            let slot = Arc::new(Mutex::new(None));
+            let mut pending = pool.reserve(slot.clone()).unwrap();
+            let mut guard = slot.lock().unwrap();
+            std::thread::scope(|s| {
+                let close = s.spawn(|| pool.end());
+                let deadline = Instant::now() + Duration::from_secs(3);
+                while pool.active().is_ok() {
+                    assert!(Instant::now() < deadline);
+                    std::thread::yield_now();
+                }
+                *guard = live(&counts).lock().unwrap().take();
+                drop(guard);
+                close.join().unwrap();
+            });
+            assert_eq!(
+                pending.commit(|| Ok(())).unwrap_err().kind(),
+                io::ErrorKind::Interrupted
+            );
+            drop(pending);
+            stopped(&counts);
+        }
+        #[test]
+        fn background_handoff_rechecks_and_releases() {
+            for kind in [io::ErrorKind::Interrupted, io::ErrorKind::TimedOut] {
+                let pool = Pool::default();
+                let counts = Arc::new(Counts::default());
+                let mut pending = pool.reserve(live(&counts)).unwrap();
+                let calls = std::cell::Cell::new(0);
+                let failed = pending.commit(|| {
+                    calls.set(calls.get() + 1);
+                    if calls.get() == 2 {
+                        Err(io::Error::from(kind))
+                    } else {
+                        Ok(())
+                    }
+                });
+                assert_eq!(failed.unwrap_err().kind(), kind);
+                drop(pending);
+                stopped(&counts);
+                let state = pool.active().unwrap();
+                assert!(state.pending.is_empty() && state.retained.is_empty());
+            }
+        }
+        #[test]
+        fn background_future_drop_and_close() {
+            let pool = Pool::default();
+            let counts = Arc::new(Counts::default());
+            let mut work = Box::pin(async {
+                let _pending = pool.reserve(live(&counts)).unwrap();
+                std::future::pending::<()>().await;
+            });
+            let mut ctx = std::task::Context::from_waker(std::task::Waker::noop());
+            assert!(std::future::Future::poll(work.as_mut(), &mut ctx).is_pending());
+            assert_eq!(pool.active().unwrap().pending.len(), 1);
+            drop(work);
+            stopped(&counts);
+            assert!(pool.active().unwrap().pending.is_empty());
+            let mut pending = pool.reserve(Arc::new(Mutex::new(None))).unwrap();
+            pool.end();
+            assert_eq!(
+                pending.commit(|| Ok(())).unwrap_err().kind(),
+                io::ErrorKind::Interrupted
+            );
+            assert!(pool.reserve(Arc::new(Mutex::new(None))).is_err());
+        }
+    }
 }

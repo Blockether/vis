@@ -1,4 +1,4 @@
-//! Compile live paths for the bubblewrap in the pinned jail library.
+//! Compile live paths into a Linux namespace plan for the pinned jail library.
 
 #[path = "linux_landlock.rs"]
 pub(super) mod landlock;
@@ -96,6 +96,9 @@ pub(super) fn compile(
         }
     }
     for path in read {
+        if mounted.contains(&path) {
+            continue;
+        }
         bind(args, "--ro-bind-try", &path, &path);
         mounted.push(path);
     }
@@ -120,6 +123,12 @@ pub(super) fn compile(
         match path.canonicalize() {
             Ok(canonical) => {
                 record_links(path, &mut aliases)?;
+                if canonical == Path::new("/usr") {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "The Linux system root /usr must be read-only",
+                    ));
+                }
                 writes.insert(canonical);
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
@@ -153,15 +162,28 @@ pub(super) fn compile(
         }
         mounted.push(path);
     }
-    aliases.sort_by_key(|(link, _)| link.components().count());
-    for (link, target) in aliases {
-        if !mounted.iter().any(|dir| link.starts_with(dir)) {
-            bind(args, "--symlink", &target, &link);
-            mounted.push(link);
+    append_aliases(args, &mut mounted, aliases);
+    if profile.keychain
+        && let Some(runtime) = env::var_os("XDG_RUNTIME_DIR")
+        && let Some(bus) =
+            Some(Path::new(&runtime).join("bus")).filter(|p| p.is_absolute() && p.exists())
+    {
+        bind(args, "--ro-bind-try", &bus, &bus);
+        let mut address = OsString::from("unix:path=");
+        address.push(bus);
+        if !profile.explicit_env {
+            command.env("DBUS_SESSION_BUS_ADDRESS", address);
         }
     }
-    for path in expand(&profile.deny_write)? {
-        bind(args, "--ro-bind-try", &path, &path);
+    // A literal missing on the host may resolve inside the final guest view.
+    let mut denies = expand(&profile.deny_write)?;
+    for rule in &profile.deny_write {
+        if !rule.is_glob() {
+            denies.insert(rule.root().to_owned());
+        }
+    }
+    for path in denies {
+        args.extend(["--deny-write".into(), path.into_os_string()]);
     }
     let mut masked_dirs = Vec::new();
     for path in expand(&profile.deny_read)? {
@@ -181,18 +203,6 @@ pub(super) fn compile(
     }
     for path in masked.into_iter().filter(|p| p.exists()) {
         bind(args, "--ro-bind-try", Path::new("/dev/null"), &path);
-    }
-    if profile.keychain
-        && let Some(runtime) = env::var_os("XDG_RUNTIME_DIR")
-        && let Some(bus) =
-            Some(Path::new(&runtime).join("bus")).filter(|p| p.is_absolute() && p.exists())
-    {
-        bind(args, "--ro-bind-try", &bus, &bus);
-        let mut address = OsString::from("unix:path=");
-        address.push(bus);
-        if !profile.explicit_env {
-            command.env("DBUS_SESSION_BUS_ADDRESS", address);
-        }
     }
     launch.proxy_port = match profile.egress {
         Egress::Proxy { port, .. } if port > 0 => port,
@@ -253,8 +263,59 @@ fn worker_libraries(
             collect_libraries(root, &mut paths, true)?;
         }
     }
+    project_libraries(args, mounted, aliases, paths)
+}
+
+fn project_libraries(
+    args: &mut Vec<OsString>,
+    mounted: &mut Vec<PathBuf>,
+    aliases: &mut Vec<(PathBuf, PathBuf)>,
+    paths: BTreeSet<PathBuf>,
+) -> io::Result<()> {
+    // A loader may point into a different multiarch directory. Recreate
+    // that link inside the guest only for an independently listed file.
+    let mut targets = BTreeSet::new();
+    let mut links = BTreeSet::new();
+    for path in &paths {
+        if !path.is_symlink() {
+            continue;
+        }
+        let loader = path
+            .file_name()
+            .is_some_and(|name| name.as_encoded_bytes().starts_with(b"ld"));
+        let real = match path.canonicalize() {
+            Ok(real) if loader || paths.contains(&real) => real,
+            Err(error) if loader => return Err(error),
+            // Optional links into unlisted subdirectories grant nothing.
+            _ => {
+                links.insert(path.clone());
+                continue;
+            }
+        };
+        if !paths.contains(&real) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Worker library target is not in the library set",
+            ));
+        }
+        // Flatten even relative chains inside the guest: later hops may
+        // be absolute. Only the loader needs a mandatory target bind.
+        if loader {
+            targets.insert(real.clone());
+        }
+        links.insert(path.clone());
+        aliases.push((path.clone(), real));
+    }
     for path in paths {
-        bind(args, "--ro-bind-try", &path, &path);
+        if links.contains(&path) {
+            continue;
+        }
+        let mode = if targets.contains(&path) {
+            "--ro-bind"
+        } else {
+            "--ro-bind-try"
+        };
+        bind(args, mode, &path, &path);
         mounted.push(path);
     }
     Ok(())
@@ -324,6 +385,20 @@ fn grant_path(path: &Path) -> io::Result<()> {
     }
 }
 
+fn append_aliases(
+    args: &mut Vec<OsString>,
+    mounted: &mut Vec<PathBuf>,
+    mut aliases: Vec<(PathBuf, PathBuf)>,
+) {
+    aliases.sort_by_key(|(link, _)| link.components().count());
+    for (link, target) in aliases {
+        if !mounted.iter().any(|dir| link.starts_with(dir)) {
+            bind(args, "--symlink", &target, &link);
+            mounted.push(link);
+        }
+    }
+}
+
 fn bind(args: &mut Vec<OsString>, flag: &str, from: &Path, to: &Path) {
     args.extend([flag.into(), from.as_os_str().into(), to.as_os_str().into()]);
 }
@@ -374,6 +449,145 @@ fn expand(rules: &[Rule]) -> io::Result<BTreeSet<PathBuf>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn optional_chain_uses_guest_alias_and_optional_target() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let link = root.join("libsample.so");
+        let hop = root.join("libsample.so.1");
+        let file = root.join("libsample.so.1.0");
+        fs::write(&file, b"fixture").unwrap();
+        std::os::unix::fs::symlink("libsample.so.1", &link).unwrap();
+        std::os::unix::fs::symlink(&file, &hop).unwrap();
+        let mut args = Vec::new();
+        let mut aliases = Vec::new();
+        let mut mounted = Vec::new();
+        project_libraries(
+            &mut args,
+            &mut mounted,
+            &mut aliases,
+            BTreeSet::from([link.clone(), hop.clone(), file.clone()]),
+        )
+        .unwrap();
+        assert_eq!(mounted, [file.clone()]);
+        assert_eq!(args[0], "--ro-bind-try");
+        assert_eq!(aliases, [(link, file.clone()), (hop, file)]);
+    }
+
+    #[test]
+    fn restricted_worker_binds_loader_target_before_alias() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let loader = root.join("lib64/ld-linux-x86-64.so.2");
+        let file = root.join("lib/x86_64-linux-gnu/ld-linux-x86-64.so.2");
+        fs::create_dir_all(loader.parent().unwrap()).unwrap();
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, b"fixture").unwrap();
+        std::os::unix::fs::symlink(&file, &loader).unwrap();
+        let optional = root.join("lib/liboptional.so");
+        let hidden = root.join("lib/plugin/liboptional.so.1");
+        fs::create_dir_all(hidden.parent().unwrap()).unwrap();
+        fs::write(&hidden, b"not listed").unwrap();
+        std::os::unix::fs::symlink(&hidden, &optional).unwrap();
+        let mut args = Vec::new();
+        let mut aliases = Vec::new();
+        let mut mounted = Vec::new();
+        project_libraries(
+            &mut args,
+            &mut mounted,
+            &mut aliases,
+            BTreeSet::from([loader.clone(), file.clone(), optional]),
+        )
+        .unwrap();
+        assert_eq!(mounted, [file.clone()]);
+        assert_eq!(aliases, [(loader.clone(), file.clone())]);
+        append_aliases(&mut args, &mut mounted, std::mem::take(&mut aliases));
+        assert_eq!(
+            args,
+            [
+                OsString::from("--ro-bind"),
+                file.clone().into_os_string(),
+                file.clone().into_os_string(),
+                "--symlink".into(),
+                file.into_os_string(),
+                loader.clone().into_os_string()
+            ]
+        );
+        assert!(
+            project_libraries(
+                &mut args,
+                &mut mounted,
+                &mut aliases,
+                BTreeSet::from([loader])
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn explicit_usr_keeps_one_system_mount() {
+        let profile = Profile {
+            read_only: vec![PathBuf::from("/usr")],
+            ..Profile::default()
+        };
+        let mut command = Command::new("/bin/sh");
+        command.current_dir("/usr");
+        let plan = compile(
+            &profile,
+            Path::new("/home"),
+            Path::new("/tmp"),
+            &mut command,
+        )
+        .unwrap();
+        let binds = plan
+            .prefix
+            .windows(3)
+            .filter(|w| w[0] == "--ro-bind-try" && w[1] == "/usr" && w[2] == "/usr");
+        assert_eq!(binds.count(), 1);
+    }
+
+    #[test]
+    fn rejects_usr_write_before_launch() {
+        let profile = Profile {
+            read_write: vec![PathBuf::from("/usr")],
+            ..Profile::default()
+        };
+        let mut command = Command::new("/bin/sh");
+        command.current_dir("/usr");
+        let result = compile(
+            &profile,
+            Path::new("/home"),
+            Path::new("/tmp"),
+            &mut command,
+        );
+        assert_eq!(
+            result.err().unwrap().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+    }
+
+    #[test]
+    fn missing_write_deny_reaches_the_guest_view() {
+        let root = vis_testkit::current_workspace()
+            .unwrap()
+            .canonicalize()
+            .unwrap();
+        let missing = root.join("not-created");
+        assert!(!missing.try_exists().unwrap());
+        let profile = Profile {
+            deny_write: vec![Rule::literal(missing.clone()).unwrap()],
+            ..Profile::default()
+        };
+        let mut command = Command::new("/bin/sh");
+        command.current_dir("/usr");
+        let plan = compile(&profile, Path::new("/home"), &root, &mut command).unwrap();
+        assert!(
+            plan.prefix
+                .windows(2)
+                .any(|args| args[0] == "--deny-write" && args[1] == missing.as_os_str())
+        );
+    }
 
     #[test]
     fn host_program_mounts_private_temp_without_shared_tmp() {

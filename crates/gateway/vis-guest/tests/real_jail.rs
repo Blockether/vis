@@ -649,6 +649,17 @@ fn linux_jail_stops_a_confined_tree() {
             .kind(),
         io::ErrorKind::Unsupported
     );
+    assert_eq!(
+        child.signal(StopScope::Worker, true).unwrap_err().kind(),
+        io::ErrorKind::Unsupported
+    );
+    let before = bytes();
+    launcher.end_retired().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while bytes() == before && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(bytes() > before, "cleanup stopped a live tree");
     child.signal(StopScope::Tree, true).unwrap();
     child.wait().unwrap();
     drop(child);
@@ -656,6 +667,9 @@ fn linux_jail_stops_a_confined_tree() {
     let after = bytes();
     thread::sleep(Duration::from_millis(100));
     assert_eq!(bytes(), after, "a child survived tree stop");
+    // Worker-only stop was refused; the launcher has no retired trees.
+    launcher.end_retired().unwrap();
+    launcher.end_retired().unwrap();
 }
 
 #[test]

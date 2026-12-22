@@ -15,7 +15,7 @@
 | windows-sys (`native`) | Watch verified Windows package trees (`ReadDirectoryChangesW`) and Windows jail file access | Shared bindings only |
 | uds_windows (`native`) | Local Windows worker sockets | Shared with `vis-tools`. |
 | libc (`native`) | Unix socket ownership, private temp directories, listener polling, jail C ABI, process pipes and directory-relative opens | Types and system calls only |
-| libvisjail (host artifact) | Seatbelt, embedded bubblewrap or Windows LPAC before launch | Pinned artifacts. Windows DLL 183,808 bytes, helper 110,592 bytes |
+| libvisjail (host artifact) | Seatbelt, Linux namespaces or Landlock or Windows LPAC before launch | Pinned artifacts. Windows x64 DLL 196,608 bytes, helper 143,360 bytes |
 
 The default build has no system calls. The `native` feature adds two modules:
 

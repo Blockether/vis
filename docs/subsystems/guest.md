@@ -2,7 +2,7 @@
 
 On macOS, `vis_guest::jail::Jail::load(resources, scratch)` checks `vis-jail/prebuilds/<platform>/libvisjail.dylib` and its `.sha256` sidecar. It loads a private copy under a scratch parent guests cannot change. Use the staged library, independent of `PATH` and runtime packages.
 
-Vis pins `vis-jail` v0.2.2 at `9ebe8038d206e8e90db3efbff389c2da8cdf6b63`. For a local arm64 test, use build resources or verify `Blockether/vis-jail` asset `vis-jail-darwin-arm64.tar.gz` against SHA-256 `91f27dcb7ac10c60b3ab46264c40be5c56b4ab7b4ec5f10db183b259292fa258` before extracting. Copy its regular `libvisjail.dylib` to `vis-jail/prebuilds/darwin-arm64/` under a temporary resource root. Put the pinned library digest in `libvisjail.dylib.sha256` there. The loader checks both.
+`contract/engine/resources/vis-jail/release.json` pins the tag, commit and archive digests. For a local test, use staged resources. The loader checks the library and its digest sidecar against the compiled pin.
 
 Run the launcher tests on macOS with the staged jail resources. The tests need no runtime package or gateway state.
 
@@ -25,7 +25,9 @@ Set global `jail.mcp_stdio: true` to enforce the session root file policy and di
 
 Both load the pinned C library with arguments from `vis_guest::jail` (`linux.rs`, `macos/seatbelt.rs`, `abi.rs`, `process.rs`).
 
-### Linux: bubblewrap
+### Linux: namespaces and Landlock
+
+Linux ABI 3 uses a setup process from a sealed executable memfd. All launches need trusted procfs and an already dumpable launcher (value 1). Do not relax host policy to make a launch succeed. Serialize changes to that policy with launch. A namespace launch acknowledges supervisor setup, not guest readiness. Resolve `--chdir` in the guest. Keep `/usr` read-only. Refuse a missing literal write deny under a writable parent (10004).
 
 | Area | Rule | Test or gap |
 | --- | --- | --- |
@@ -36,9 +38,9 @@ Both load the pinned C library with arguments from `vis_guest::jail` (`linux.rs`
 | Temporary files | The compiler adds host `/tmp` and its configured temporary directory as writable binds. A read-only mask can override a bind. | No temporary-grant test. |
 | IP network | Off without inbound ports unshares the network. Open uses host networking. The C bridge gives a private network for an exact proxy port or the first inbound port. There is no separate direct-loopback allow list. A zero first inbound or proxy port is refused. | `linux_jail_enforces_path_masks_and_network` covers off, open and proxy. No inbound test. |
 | Local sockets and keys | Unix socket access follows path mounts, not a per-socket network filter. An explicit keychain grant can bind the XDG session bus and set its address. The profile can name an exact control socket; Linux accesses it through the mounted path. | The worker test covers the socket. No bus test. |
-| Landlock, seccomp and quotas | The C helper uses Landlock ABI 6 signal scope when available and warns when it is not. It does not use Landlock for file policy, install a seccomp filter, or set per-launch CPU or memory limits. Package protocol deadlines and reply bounds are not kernel limits. | `linux_jail_namespace_feature` and `confined_package_tool_runs_one_request_and_limits_its_reply`. No signal-scope test across independent jails. |
+| Landlock, seccomp and quotas | The C helper uses Landlock ABI 6 signal scope when available and warns when it is not. Without user namespaces the Landlock profile uses file rules and seccomp. Package protocol deadlines and reply bounds are not kernel limits. | `linux_jail_namespace_feature` and `confined_package_tool_runs_one_request_and_limits_its_reply`. No signal-scope test across independent jails. |
 | Environment and working directory | The native call gets only reviewed explicit values and non-interactive defaults. It removes blocked names and adds the bus address only for its grant. It requires absolute program and directory paths and also passes `--chdir`. | `copies_only_reviewed_explicit_environment_and_applies_defaults`. |
-| Worker exit and stop | Bubblewrap has parent-death handling. A dedicated spawn thread owns each package launch until cleanup. Root signal plus the private PID namespace stops the tree. Worker-only stop is refused. | `linux_jail_stops_a_confined_tree`; `extension-services.py --linux-worker-lifetime` checks both workers between completed calls in one live turn, then after gateway SIGKILL. |
+| Worker exit and stop | Use the library to signal and wait for the namespace supervisor. A hard stop tears down the PID namespace. Landlock alone covers the initial group, not detached processes. Worker-only stop is refused. | `linux_jail_stops_a_confined_tree`; `extension-services.py --linux-worker-lifetime` checks both workers between completed calls in one live turn, then after gateway SIGKILL. |
 
 ### macOS: Seatbelt
 
@@ -55,7 +57,7 @@ Both load the pinned C library with arguments from `vis_guest::jail` (`linux.rs`
 
 ## Windows x64: copy-in and project grants
 
-Windows x64 and arm64 use [vis-jail v0.3.2][windows-jail] on Windows 11 or Server 2022 without a service or driver.
+Windows x64 and arm64 use [vis-jail v0.4.0][windows-jail] on Windows 11 or Server 2022 without a service or driver.
 
 | Area | Pinned Windows policy |
 | --- | --- |
@@ -84,4 +86,4 @@ Before seal, call `WindowsJail::grant_project_root` per approved absolute root. 
 
 `.github/scripts/check --full` checks and lints installed Windows GNU LLVM targets. Install matching LLVM-MinGW and set the target Cargo linker and C compiler. Test LPAC, ACLs, desktops, console size, pipes and Job Object cleanup on real Windows with checked sidecars and a supported runtime per role. Wine can check refusal and non-jail paths.
 
-[windows-jail]: https://github.com/Blockether/vis-jail/blob/56eeb18be41ddb03385df71da62771034193f9fc/visjail_windows.c
+[windows-jail]: https://github.com/Blockether/vis-jail/blob/816805dde4021ed882584ef463256523b340ca57/visjail_windows.c

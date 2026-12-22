@@ -138,7 +138,7 @@ in managed children.
 | Enforcement | New files |
 | --- | --- |
 | macOS | Deny rules cover new files. |
-| Linux | bubblewrap mounts cover matches at session start. Vis tools enforce every matching rule. |
+| Linux | Namespace mounts cover matches at session start. Vis tools enforce every matching rule. |
 | Jail off | Vis tools still enforce denies. Bash and `py3` can open denied paths. |
 
 ### Environment filtering
@@ -260,12 +260,17 @@ session filters without changing gateway policy.
 | Host | Enforcer |
 | --- | --- |
 | macOS | Seatbelt via `libvisjail.dylib` |
-| Linux and WSL2 | Embedded bubblewrap via `libvisjail.so` |
+| Linux and WSL2 | Namespaces or Landlock via `libvisjail.so` |
 | WSL1 and other systems | Use a supported host for kernel confinement. |
 
 Vis ships the library with the gateway. The gateway checks the library and applies the jail before
 starting a child. It needs no system package, helper executable, or `PATH` entry. With the jail on,
 Vis refuses to start a child if enforcement fails or its session policy is unknown.
+
+Linux needs trusted procfs, executable sealed memory files and a launcher with
+`PR_GET_DUMPABLE` returning `1`. Vis refuses other settings rather than changing them.
+Keep `/usr` read-only. A missing write-denied path under a writable directory
+can prevent a namespace launch.
 
 On Linux, filtered proxy policy uses a private network namespace without routes. A proxy failure
 cuts network access.

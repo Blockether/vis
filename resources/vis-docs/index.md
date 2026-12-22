@@ -10,7 +10,7 @@ Vis gives the model a [CPython interpreter](python-sandbox.md). In each step, th
 short Python program that calls tools as functions and uses their results. It finds extension
 functions with `apropos`.
 The [process jail](jail.md) is off by default. With it on, commands use Seatbelt on macOS
-or bubblewrap on Linux.
+and either namespaces or Landlock on Linux.
 
 The web, desktop, and phone apps show the same sessions.
 

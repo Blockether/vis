@@ -3,7 +3,7 @@
 #[cfg(target_os = "macos")]
 mod leaf;
 
-use super::abi::{Jail, LaunchPolicy, Started};
+use super::abi::{Jail, LaunchPolicy, Started, invalid};
 use crate::native::{
     CommandPaths, ControlPipes, LaunchPurpose, LaunchStdio, Package, PackageEnvironment,
     PackageOperation, StopScope, WorkerProcess,
@@ -25,7 +25,7 @@ use std::{
 use vis_policy::{Profile, Rule};
 #[cfg(target_os = "macos")]
 use {
-    super::{abi::invalid, macos::seatbelt},
+    super::macos::seatbelt,
     std::{
         ffi::{CStr, CString},
         sync::Mutex,
@@ -186,7 +186,8 @@ impl Launcher {
     }
 
     /// Start a confined stdio service. Its protocol pipes are nonblocking;
-    /// the child owns the stderr drain and stops the process tree on drop.
+    /// Drop stops the namespace workload or the private group for Landlock
+    /// and unconfined services. A daemon outside that group is not covered.
     pub fn spawn_pipe(&self, command: Command, profile: &Profile) -> io::Result<ProcessPipe> {
         pipe(self.start(command, profile, false)?)
     }
@@ -195,11 +196,10 @@ impl Launcher {
     pub fn end_retired(&self) -> io::Result<()> {
         #[cfg(target_os = "macos")]
         return self.owned.end_retired();
+        // Linux rejects worker-only stop before it can retire a tree.
+        // Active children still belong to their individual process handles.
         #[cfg(target_os = "linux")]
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "The Linux jail stops the whole process tree",
-        ))
+        Ok(())
     }
 }
 
@@ -212,6 +212,7 @@ impl Jail {
         pipe(child_streams(
             stop,
             started,
+            #[cfg(target_os = "macos")]
             true,
             #[cfg(target_os = "macos")]
             None,
@@ -267,8 +268,6 @@ fn start(
     } else {
         super::linux::landlock::compile(profile, home, temp, &mut command)?
     };
-    #[cfg(target_os = "linux")]
-    let group = !namespace;
     #[cfg(target_os = "macos")]
     let group = terminal;
     let launch = launch.with_launch(profile)?;
@@ -278,16 +277,11 @@ fn start(
             .jail
             .spawn(&command, launch, terminal)
             .map_err(stage("spawn jailed child"))?,
+        #[cfg(target_os = "macos")]
         group,
         #[cfg(target_os = "macos")]
         Some((Arc::clone(owned), owner)),
     )?;
-    #[cfg(target_os = "linux")]
-    let child = {
-        let mut child = child;
-        child.landlock = !namespace;
-        child
-    };
     Ok((child, streams))
 }
 
@@ -308,6 +302,7 @@ fn unconfined(
             .jail
             .spawn(&command, launch, false)
             .map_err(stage("spawn unconfined child"))?,
+        #[cfg(target_os = "macos")]
         true,
         #[cfg(target_os = "macos")]
         None,
@@ -320,20 +315,23 @@ fn child_streams(
     stop: Arc<Stop>,
     Started {
         pid,
+        #[cfg(target_os = "linux")]
+        managed,
         stdin,
         stdout,
         stderr,
     }: Started,
-    group: bool,
+    #[cfg(target_os = "macos")] group: bool,
     #[cfg(target_os = "macos")] owner: Option<(Arc<Owned>, CString)>,
 ) -> io::Result<(Child, Streams)> {
-    let mut child = Child {
+    let child = Child {
         #[cfg(target_os = "macos")]
         owner,
         pid,
+        #[cfg(target_os = "macos")]
         group: false,
         #[cfg(target_os = "linux")]
-        landlock: false,
+        managed,
         status: None,
         #[cfg(target_os = "macos")]
         preserve: false,
@@ -341,11 +339,16 @@ fn child_streams(
         pumps: Vec::new(),
         control: None,
     };
-    // SAFETY: the PID is held by the child until it is reaped.
-    if group && unsafe { libc::getpgid(pid) } != pid {
-        return Err(io::Error::other("The process has no private group."));
+    #[cfg(target_os = "macos")]
+    let mut child = child;
+    #[cfg(target_os = "macos")]
+    {
+        // SAFETY: the PID is held by the child until it is reaped.
+        if group && unsafe { libc::getpgid(pid) } != pid {
+            return Err(io::Error::other("The process has no private group."));
+        }
+        child.group = group;
     }
-    child.group = group;
     Ok((
         child,
         Streams {
@@ -357,6 +360,45 @@ fn child_streams(
 }
 
 impl Launcher {
+    /// Launch only a reviewed program. The caller owns the namespace and
+    /// reads the principal status separately from the namespace exit.
+    #[cfg(target_os = "linux")]
+    pub fn spawn_background(
+        &self,
+        mut command: Command,
+        profile: &Profile,
+        input: File,
+    ) -> io::Result<(Box<dyn WorkerProcess>, File, [File; 2])> {
+        if !self.confined || !profile.program || !super::userns::proxy_available() {
+            return Err(invalid("Background programs require Linux namespaces"));
+        }
+        let mut policy = super::linux::compile(profile, &self.home, &self.temp, &mut command)?
+            .with_launch(profile)?;
+        let stop = Stop::new()?;
+        let (reader, writer) = io::pipe()?;
+        let report = File::from(std::os::fd::OwnedFd::from(reader));
+        nonblocking(&report)?;
+        policy.report_to(writer.as_raw_fd())?;
+        let started = self.owned.jail.spawn(&command, policy, false);
+        drop(writer);
+        let (mut child, streams) = child_streams(stop, started?)?;
+        let stdin = streams
+            .stdin
+            .ok_or_else(|| invalid("Missing program input"))?;
+        let stdout = streams
+            .stdout
+            .ok_or_else(|| invalid("Missing program output"))?;
+        let stderr = streams
+            .stderr
+            .ok_or_else(|| invalid("Missing program diagnostics"))?;
+        nonblocking(&stdout)?;
+        nonblocking(&stderr)?;
+        child
+            .pumps
+            .push(pump_input(input, stdin, Arc::clone(&child.stop))?);
+        Ok((Box::new(child), report, [stdout, stderr]))
+    }
+
     /// Start a confined command with separate streams and optional approved input.
     pub fn spawn_command(
         &self,
@@ -638,9 +680,10 @@ struct Child {
     #[cfg(target_os = "macos")]
     owner: Option<(Arc<Owned>, CString)>,
     pid: libc::pid_t,
+    #[cfg(target_os = "macos")]
     group: bool,
     #[cfg(target_os = "linux")]
-    landlock: bool,
+    managed: super::abi::Managed,
     status: Option<ExitStatus>,
     #[cfg(target_os = "macos")]
     preserve: bool,
@@ -655,9 +698,14 @@ impl Child {
             return Ok(self.status);
         }
         #[cfg(target_os = "linux")]
-        if self.landlock && !self.end_landlock_group(nohang)? {
-            return Ok(None);
+        {
+            self.status = self.managed.wait(nohang)?.map(ExitStatus::from_raw);
+            if self.status.is_some() {
+                self.stop.set();
+            }
+            return Ok(self.status);
         }
+        #[cfg(target_os = "macos")]
         loop {
             let mut status = 0;
             // SAFETY: this is our direct child; this object owns its one wait slot.
@@ -690,34 +738,13 @@ impl Child {
     }
 
     #[cfg(target_os = "linux")]
-    fn end_landlock_group(&self, nohang: bool) -> io::Result<bool> {
-        let flags = libc::WEXITED | libc::WNOWAIT | if nohang { libc::WNOHANG } else { 0 };
-        let pid = libc::id_t::try_from(self.pid).map_err(io::Error::other)?;
-        let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::zeroed();
-        loop {
-            // SAFETY: this child belongs to us, and waitid writes a siginfo_t.
-            if unsafe { libc::waitid(libc::P_PID, pid, info.as_mut_ptr(), flags) } == 0 {
-                // SAFETY: waitid succeeded. Zero si_pid means no child was ready.
-                let status = unsafe { info.assume_init() };
-                // SAFETY: waitid reports child status in the SIGCHLD fields.
-                let ready = unsafe { status.si_pid() } != 0;
-                if ready {
-                    // SAFETY: WNOWAIT keeps the child slot and its private group ID reserved.
-                    unsafe { libc::kill(-self.pid, libc::SIGKILL) };
-                }
-                return Ok(ready);
-            }
-            let error = io::Error::last_os_error();
-            // Let the main reap path record that this PID is no longer ours.
-            if error.raw_os_error() == Some(libc::ECHILD) {
-                return Ok(true);
-            }
-            if error.kind() != io::ErrorKind::Interrupted {
-                return Err(error);
-            }
+    fn group_or_root_signal(&mut self, signal: i32, tree: bool) -> io::Result<()> {
+        if !tree {
+            return Err(io::ErrorKind::Unsupported.into());
         }
+        self.managed.signal(signal)
     }
-
+    #[cfg(target_os = "macos")]
     fn root_signal(&mut self, signal: i32) -> io::Result<()> {
         if self.reap(true)?.is_some() {
             return Ok(());
@@ -746,6 +773,7 @@ impl Child {
         count == 1 && members[0] == self.pid
     }
 
+    #[cfg(target_os = "macos")]
     fn group_or_root_signal(&mut self, signal: i32, tree: bool) -> io::Result<()> {
         if self.group && tree && self.status.is_none() {
             // SAFETY: the unreaped child slot holds the private group ID.
@@ -809,7 +837,7 @@ impl WorkerProcess for Child {
         if scope == StopScope::Worker {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
-                "The Linux jail stops the whole process tree",
+                "Linux supports only backend-wide stop, not worker-only stop",
             ));
         }
         Ok(())
@@ -849,13 +877,18 @@ impl WorkerProcess for Child {
 impl Drop for Child {
     fn drop(&mut self) {
         #[cfg(target_os = "macos")]
-        let tree = !self.preserve;
+        {
+            let _ = self.group_or_root_signal(libc::SIGKILL, !self.preserve);
+            let _ = self.wait();
+        }
         #[cfg(target_os = "linux")]
-        let tree = true;
-        let _ = self.group_or_root_signal(libc::SIGKILL, tree);
-        let _ = self.wait();
+        self.managed.retire();
         self.stop.set();
+        #[cfg(target_os = "macos")]
         let _ = self.finish_pumps();
+        // Explicit wait joins the pumps. Drop must not wait on a blocked sink.
+        #[cfg(target_os = "linux")]
+        self.pumps.clear();
         #[cfg(target_os = "macos")]
         if let Some((owned, owner)) = &self.owner
             && (self.preserve || owned.end(owner).is_err())

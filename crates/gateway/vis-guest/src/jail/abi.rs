@@ -20,8 +20,8 @@ use std::{
 };
 use vis_policy::{LaunchOp, Profile};
 
-pub const RELEASE_TAG: &str = "v0.2.7";
-pub const RELEASE_COMMIT: &str = "61bad3edc5167b78307bdc51622aa7b230892cc0";
+pub const RELEASE_TAG: &str = "v0.4.0";
+pub const RELEASE_COMMIT: &str = "816805dde4021ed882584ef463256523b340ca57";
 #[cfg(target_os = "macos")]
 const LIBRARY: &str = "libvisjail.dylib";
 #[cfg(target_os = "linux")]
@@ -34,23 +34,23 @@ const MAX_LAUNCH: usize = 64;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 const PLATFORM: (&str, &str) = (
     "darwin-arm64",
-    "650848934eea5de56de949df24af3f846142012682a52715a2cc0736fbd854fa",
+    "e7f1afe1afce0ef4a5853e30ffa36ee62d09f3d6b51c95677744445a593fa1cc",
 );
 #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
 const PLATFORM: (&str, &str) = (
     "darwin-x64",
-    "c9327788743e35e8962530c1c0b4ed0fb72dc7b9707abd4632f1492911e3bd21",
+    "46a4232445575293afc3149559fcf2657ae31802845415364212421d98d5e31f",
 );
 
 #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
 const PLATFORM: (&str, &str) = (
     "linux-arm64",
-    "bc236eb17f2f24c73c9c1573ddc7d1c82b1c004e4781dd54179fa7c49f5a247b",
+    "5c2810ea02af515af0823217e71e79f2c8a7a452654b6763b25f2197721a7600",
 );
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 const PLATFORM: (&str, &str) = (
     "linux-x64",
-    "8294fa9c2ad376bc8af5265f0d3f94d4eb9351b96de251cb07ec5829ca5461a0",
+    "885a7ebb7e641f4cde7598c703ba440aeb680bea813f751c7bdb0741e61ac37e",
 );
 
 #[derive(Default)]
@@ -63,6 +63,8 @@ pub(super) struct LaunchPolicy {
     pub inbound_port: u16,
     pub ops: Vec<RawOp>,
     pub fds: Vec<RawFd>,
+    #[cfg(target_os = "linux")]
+    pub(super) background: bool,
 }
 
 /// `visjail_launch_op` from ABI 2.
@@ -124,6 +126,24 @@ impl LaunchPolicy {
             })
             .collect();
         Ok(self)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn report_to(&mut self, writer: c_int) -> io::Result<()> {
+        if !self.confined
+            || self.needs_v2()
+            || self.profile.is_some()
+            || self.proxy_port != 0
+            || self.inbound_port != 0
+        {
+            return Err(invalid("Background programs require a dedicated namespace"));
+        }
+        self.fds.push(RawFd {
+            source_fd: writer,
+            target_fd: 3,
+        });
+        self.background = true;
+        Ok(())
     }
 
     fn needs_v2(&self) -> bool {
@@ -241,6 +261,10 @@ impl Jail {
         let caps: Capabilities = unsafe { library.symbol(c"visjail_capabilities")? };
         // SAFETY: the version function takes no arguments and only returns a number.
         let v2 = has_spawn_v2(unsafe { version() })?;
+        #[cfg(target_os = "linux")]
+        if !v2 {
+            return Err(invalid("Linux requires managed jail ABI 3"));
+        }
         // SAFETY: the capabilities function takes no arguments; the null check follows.
         let json = unsafe { caps() };
         if json.is_null() {
@@ -262,6 +286,12 @@ impl Jail {
         Ok(Self(Arc::new(Symbols {
             spawn,
             spawn_v2,
+            #[cfg(target_os = "linux")]
+            // SAFETY: both signatures match the pinned Linux ABI header.
+            wait_status: unsafe { library.symbol(c"visjail_wait_status")? },
+            #[cfg(target_os = "linux")]
+            // SAFETY: the managed kill symbol has the pinned ABI signature.
+            kill: unsafe { library.symbol(c"visjail_kill")? },
             #[cfg(target_os = "macos")]
             end,
             _library: library,
@@ -315,9 +345,13 @@ impl Jail {
             .as_deref()
             .map_or(std::ptr::null(), CStr::as_ptr);
         let flags = (if policy.confined { CONFINED } else { 0 }) | if pty { PTY } else { 0 };
+        #[cfg(target_os = "linux")]
+        let flags = flags | if policy.background { 8 } else { 0 };
         let (rows, cols) = if pty { (40, 120) } else { (0, 0) };
         let argv_len = abi_len(&argv)?;
         let env_len = abi_len(&env)?;
+        #[cfg(target_os = "linux")]
+        ensure_reaper()?;
         let code = if policy.needs_v2() {
             let spawn_v2 = self.0.spawn_v2.ok_or_else(|| {
                 io::Error::new(
@@ -384,6 +418,12 @@ impl Jail {
             )));
         }
         let [pid, input, output, diagnostic] = result;
+        #[cfg(target_os = "linux")]
+        let managed = Managed {
+            jail: self.clone(),
+            pid,
+            live: true,
+        };
         // SAFETY: a nonnegative descriptor names an owned stream. A PTY
         // can report the same master for both input and output.
         let stdout = unsafe { File::from_raw_fd(output) };
@@ -399,6 +439,8 @@ impl Jail {
         };
         Ok(Started {
             pid,
+            #[cfg(target_os = "linux")]
+            managed,
             stdin,
             stdout,
             stderr,
@@ -413,8 +455,147 @@ impl Jail {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[derive(Debug)]
+pub(super) struct Managed {
+    jail: Jail,
+    pid: c_int,
+    live: bool,
+}
+#[cfg(target_os = "linux")]
+impl Managed {
+    pub(super) fn wait(&mut self, nohang: bool) -> io::Result<Option<c_int>> {
+        if !self.live {
+            return Err(io::Error::from_raw_os_error(libc::ECHILD));
+        }
+        let mut status = 0;
+        // SAFETY: this unique owner retains the spawning library and wait slot.
+        let rc = unsafe { (self.jail.0.wait_status)(self.pid, nohang.into(), &mut status) };
+        match rc {
+            1 => {
+                self.live = false;
+                Ok(Some(status))
+            }
+            0 if nohang => Ok(None),
+            n if n < 0 => {
+                if n == -libc::ECHILD {
+                    self.live = false;
+                }
+                Err(io::Error::from_raw_os_error(-n))
+            }
+            _ => Err(invalid("Invalid jail wait result")),
+        }
+    }
+    pub(super) fn signal(&mut self, signal: c_int) -> io::Result<()> {
+        if !self.live {
+            return Ok(());
+        }
+        // SAFETY: exclusive access serializes signals with the consuming wait.
+        let rc = unsafe { (self.jail.0.kill)(self.pid, signal) };
+        if rc == -libc::ECHILD {
+            self.live = false;
+        }
+        if rc == 0 || rc == -libc::ESRCH {
+            Ok(())
+        } else {
+            Err(io::Error::from_raw_os_error(-rc))
+        }
+    }
+}
+// Only failed or late kills reach this queue. Never release a wait slot to a raw PID caller.
+#[cfg(target_os = "linux")]
+static DEFERRED: Mutex<Vec<Managed>> = Mutex::new(Vec::new());
+// Aggregate failed retry rounds. Never block the reaper on an output sink.
+#[cfg(target_os = "linux")]
+static RETRY_ERRORS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+#[cfg(target_os = "linux")]
+impl Jail {
+    pub fn cleanup_retry_errors() -> usize {
+        RETRY_ERRORS.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+#[cfg(target_os = "linux")]
+static WAKE: std::sync::Condvar = std::sync::Condvar::new();
+#[cfg(target_os = "linux")]
+fn ensure_reaper() -> io::Result<()> {
+    static RUNNING: Mutex<bool> = Mutex::new(false);
+    let mut running = RUNNING
+        .lock()
+        .map_err(|_| invalid("Unavailable jail reaper"))?;
+    if !*running {
+        std::thread::Builder::new()
+            .name("jail-reap".into())
+            .spawn(|| {
+                let mut pending = Vec::new();
+                loop {
+                    {
+                        let mut queue = DEFERRED.lock().unwrap_or_else(PoisonError::into_inner);
+                        while pending.is_empty() && queue.is_empty() {
+                            queue = WAKE.wait(queue).unwrap_or_else(PoisonError::into_inner);
+                        }
+                        let mut batch = std::mem::take(&mut *queue);
+                        drop(queue);
+                        pending.append(&mut batch);
+                    }
+                    let mut failed = false;
+                    pending.retain_mut(|owner| {
+                        let sent = owner.signal(libc::SIGKILL);
+                        let result = owner.wait(true);
+                        failed |= sent.is_err() || result.is_err();
+                        owner.live
+                    });
+                    if failed {
+                        RETRY_ERRORS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+            })?;
+        *running = true;
+    }
+    Ok(())
+}
+#[cfg(target_os = "linux")]
+impl Managed {
+    pub(super) fn retire(&mut self) {
+        if !self.live {
+            return;
+        }
+        let sent = self.signal(libc::SIGKILL).is_ok();
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(250);
+        while self.live {
+            match self.wait(true) {
+                Ok(None) if sent && std::time::Instant::now() < until => {
+                    std::thread::sleep(std::time::Duration::from_millis(2))
+                }
+                _ => break,
+            }
+        }
+        if self.live {
+            let owner = Managed {
+                jail: self.jail.clone(),
+                pid: self.pid,
+                live: true,
+            };
+            self.live = false;
+            DEFERRED
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(owner);
+            WAKE.notify_one();
+        }
+    }
+}
+#[cfg(target_os = "linux")]
+impl Drop for Managed {
+    fn drop(&mut self) {
+        self.retire();
+    }
+}
+
 pub(super) struct Started {
     pub pid: libc::pid_t,
+    #[cfg(target_os = "linux")]
+    pub managed: Managed,
     pub stdin: Option<File>,
     pub stdout: File,
     pub stderr: Option<File>,
@@ -424,6 +605,10 @@ pub(super) struct Started {
 struct Symbols {
     spawn: Spawn,
     spawn_v2: Option<SpawnV2>,
+    #[cfg(target_os = "linux")]
+    wait_status: unsafe extern "C" fn(c_int, c_int, *mut c_int) -> c_int,
+    #[cfg(target_os = "linux")]
+    kill: unsafe extern "C" fn(c_int, c_int) -> c_int,
     #[cfg(target_os = "macos")]
     end: EndConfined,
     _library: Library,
@@ -481,9 +666,13 @@ impl Drop for Stage {
 /// ABI 2 keeps `visjail_spawn` and adds `visjail_spawn_v2`.
 fn has_spawn_v2(version: c_int) -> io::Result<bool> {
     match version {
+        #[cfg(not(target_os = "linux"))]
         1 => Ok(false),
+        #[cfg(not(target_os = "linux"))]
         2 => Ok(true),
-        _ => Err(invalid("The process jail does not use C ABI 1 or 2")),
+        #[cfg(target_os = "linux")]
+        3 => Ok(true),
+        _ => Err(invalid("Unsupported process jail ABI for this platform")),
     }
 }
 
@@ -579,7 +768,12 @@ fn capabilities(json: &[u8]) -> io::Result<()> {
     let (platform, required): (&str, &[&str]) = (
         "linux",
         &[
-            "bubblewrap_argv",
+            "namespace_argv",
+            "exec_setup",
+            "managed_wait",
+            "background_status",
+            "launch_ops",
+            "pass_fds",
             "proxy_port",
             "inbound_port",
             "unconfined",
@@ -733,8 +927,15 @@ mod tests {
 
     #[test]
     fn accepts_abi_one_and_two_only() {
-        assert!(!has_spawn_v2(1).unwrap());
-        assert!(has_spawn_v2(2).unwrap());
-        assert!(has_spawn_v2(3).is_err());
+        if cfg!(target_os = "linux") {
+            assert!(has_spawn_v2(1).is_err());
+            assert!(has_spawn_v2(2).is_err());
+            assert!(has_spawn_v2(3).unwrap());
+        } else {
+            assert!(!has_spawn_v2(1).unwrap());
+            assert!(has_spawn_v2(2).unwrap());
+            assert!(has_spawn_v2(3).is_err());
+        }
+        assert!(has_spawn_v2(4).is_err());
     }
 }

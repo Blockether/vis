@@ -52,6 +52,11 @@ impl Network {
             None => Egress::Open,
             Some([]) => Egress::Off,
             Some(hosts) => {
+                if pin.background {
+                    return Err(io::Error::other(
+                        "Background programs cannot use a host list",
+                    ));
+                }
                 check_host_filter()?;
                 let gate = Hosts {
                     rules: Rules {
@@ -196,4 +201,17 @@ pub(in super::super) fn spawn(
         },
         Some(io.input()?),
     )
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn background(
+    approved: &Approved,
+    pin: &Program,
+    dirs: &Dirs,
+    command: Command,
+    io: &Io,
+    network: &Network,
+) -> io::Result<(Box<dyn WorkerProcess>, fs::File, [fs::File; 2])> {
+    let profile = profile(approved, pin, dirs, network.egress.clone())?;
+    launcher(approved, pin, dirs)?.spawn_background(command, &profile, io.input()?)
 }

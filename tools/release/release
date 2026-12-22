@@ -55,13 +55,7 @@ def jail_files(tag):
     if tag.startswith("darwin-"):
         return common | {"libvisjail.dylib"}
     if tag.startswith("linux-"):
-        return common | {
-            "libvisjail.so",
-            "licenses/bubblewrap-LGPL-2.1-or-later.txt",
-            "licenses/libcap-license.txt",
-            "sources/bubblewrap-0.12.0.tar.gz",
-            "sources/libcap-2.75.tar.xz",
-        }
+        return common | {"libvisjail.so"}
     return common | {"visjail.dll", "visjail-ui.exe"}
 
 
