@@ -680,6 +680,9 @@ describe('ProjectGroup groups', () => {
     expect(sheet(name).style.getPropertyValue('--menu-width')).toBe('216px');
     expect(within(sheet(name)).getAllByRole('separator')).toHaveLength(3);
     await user.click(within(sheet(name)).getByText('Manage project'));
+    const backInset = 'pl-[calc(var(--layout-menu-inset)-var(--layout-menu-gap))]';
+    expect(within(sheet(name)).getByRole('button', { name: 'Back' })).toHaveClass(backInset);
+    expect(within(sheet(name)).getByRole('button', { name: 'Rename project' })).not.toHaveClass(backInset);
     // A group is not a folder: the two verbs must not share the project's folder mark.
     const icon = (title: string) => within(sheet(name)).getByText(title).closest('button')!.querySelector('svg');
     expect(icon('Change folder')).toHaveClass('lucide-folder');
