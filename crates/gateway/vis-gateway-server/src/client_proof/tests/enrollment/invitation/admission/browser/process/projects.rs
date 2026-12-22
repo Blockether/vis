@@ -973,6 +973,7 @@ fn invitations(
             }
             pair.assert_selected(chosen, second, other);
             pair.check_archived(&reader, second);
+            pair.check_withdrawal(&reader, second);
             return other.to_owned();
         }
         previous = Some(ticket);

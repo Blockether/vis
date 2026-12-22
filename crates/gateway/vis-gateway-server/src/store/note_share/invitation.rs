@@ -30,14 +30,21 @@ pub(in crate::store) struct Approval {
 
 impl Projects {
     pub fn get(&self, id: &str) -> Option<CouncilProject<'_>> {
-        self.0.get(id).map(|approval| CouncilProject::Owned {
-            project: &approval.project,
-            root: &approval.root,
-        })
+        self.0.get(id).map(Approval::pin)
+    }
+}
+
+impl Approval {
+    fn pin(&self) -> CouncilProject<'_> {
+        CouncilProject::Owned {
+            project: &self.project,
+            root: &self.root,
+        }
     }
 }
 
 struct Offer {
+    projects: Projects,
     key: Invitation,
     ticket: String,
     shown: Option<Login>,
@@ -47,6 +54,7 @@ struct Offer {
 }
 
 struct Edit {
+    projects: Projects,
     login: Login,
     ticket: String,
     issued: Instant,
@@ -143,11 +151,7 @@ impl Participants<'_> {
     ) -> Result<Reply> {
         let (from, a) = &self.author;
         let b = &self.reader;
-        if self.projects.0.len() > 100
-            || state
-                .as_ref()
-                .is_some_and(|link| link.projects != *self.projects)
-        {
+        if self.projects.0.len() > 100 {
             return Err(Error::Closed);
         }
         let selected = match action {
@@ -172,6 +176,17 @@ impl Participants<'_> {
                 .unwrap_or_default(),
             _ => Vec::new(),
         };
+        // A changed approval can only retire the old link. Rejoining requires
+        // a separate selection and a fresh Council membership generation.
+        let mut stale = std::collections::BTreeMap::new();
+        if let Some(link) = state.as_ref() {
+            for (id, _) in &link.selected {
+                let prior = link.projects.0.get(id);
+                if prior != self.projects.0.get(id) {
+                    stale.insert(id.clone(), prior.cloned());
+                }
+            }
+        }
         let host = self.host;
         let actor = match action {
             Action::Invite | Action::Status => a.owner,
@@ -221,7 +236,8 @@ impl Participants<'_> {
                     } else {
                         owner.personal_choices(b.store, personal.project, personal.root)?
                     };
-                    for id in self.projects.0.keys() {
+                    rows.retain(|(id, _)| !stale.contains_key(id));
+                    for id in self.projects.0.keys().filter(|id| !stale.contains_key(*id)) {
                         let project = self.projects.get(id).ok_or(Error::Closed)?;
                         if let Some(choice) = owner.council_choice(b.store, project, id)? {
                             rows.push(choice);
@@ -238,10 +254,20 @@ impl Participants<'_> {
                 if !selected.is_empty() {
                     let mut sessions = Vec::new();
                     for id in &selected {
+                        let project = if let Some(prior) = stale.get(id) {
+                            match action {
+                                Action::Manage(_) => (),
+                                Action::Replace(_, after) if !after.contains(id) => (),
+                                _ => return Err(Error::Closed),
+                            }
+                            prior.as_ref().map(Approval::pin)
+                        } else {
+                            self.projects.get(id)
+                        };
                         sessions.push(CouncilPin {
                             owner: pin(b)?,
                             id,
-                            project: self.projects.get(id).or(b.project),
+                            project: project.or(b.project),
                         });
                     }
                     pins.push(SessionStorePins {
@@ -283,7 +309,7 @@ impl Participants<'_> {
                             .generation()
                             .cast_unsigned();
                         *state = Some(Connection {
-                            projects: self.projects.clone(),
+                            projects: Projects::default(),
                             edit: None,
                             generations: [admin.generation().cast_unsigned(), generation, 0, 0],
                             space,
@@ -346,6 +372,7 @@ impl Participants<'_> {
                                 }
                                 let ticket = nonce()?;
                                 link.edit = Some(Edit {
+                                    projects: self.projects.clone(),
                                     login: client.credential.login(),
                                     ticket: ticket.clone(),
                                     issued: Instant::now(),
@@ -368,7 +395,10 @@ impl Participants<'_> {
                                             && e.login.matches(client.credential)
                                             && e.admin == admin
                                             && e.reader == member
-                                            && ids.iter().all(|s| e.options.contains(s))
+                                            && ids.iter().all(|s| {
+                                                e.options.contains(s)
+                                                    && e.projects.0.get(s) == self.projects.0.get(s)
+                                            })
                                     })
                                     .ok_or(Error::Closed)?;
                                 let after = ids
@@ -387,6 +417,7 @@ impl Participants<'_> {
                                 )?;
                                 link.generations[3] =
                                     generations.first().copied().unwrap_or_default();
+                                link.projects = self.projects.clone();
                                 link.selected = ids.iter().cloned().zip(generations).collect();
                                 link.edit = None;
                                 return Ok(Reply::Updated);
@@ -432,6 +463,7 @@ impl Participants<'_> {
                                 current,
                             )?;
                             link.offer = Some(Offer {
+                                projects: Projects::default(),
                                 key,
                                 ticket,
                                 shown: None,
@@ -448,6 +480,7 @@ impl Participants<'_> {
                         }),
                         Action::Check => {
                             let offer = link.offer.as_mut().ok_or(Error::Closed)?;
+                            offer.projects = self.projects.clone();
                             offer.shown = Some(client.credential.login());
                             offer.ticket = nonce()?;
                             offer.choices = choices.iter().map(|(id, _)| id.clone()).collect();
@@ -465,7 +498,10 @@ impl Participants<'_> {
                                 })
                                 .ok_or(Error::Closed)?;
                             if let Some(ids) = choice {
-                                if ids.iter().any(|id| !offer.choices.contains(id)) {
+                                if ids.iter().any(|id| {
+                                    !offer.choices.contains(id)
+                                        || offer.projects.0.get(id) != self.projects.0.get(id)
+                                }) {
                                     return Err(Error::Closed);
                                 }
                                 let addresses = ids
@@ -476,6 +512,7 @@ impl Participants<'_> {
                                     space, &reader, &addresses, offer.key, current,
                                 )?;
                                 link.generations[2..].copy_from_slice(&[person, joined[0]]);
+                                link.projects = self.projects.clone();
                                 link.selected = ids.iter().cloned().zip(joined).collect();
                             } else {
                                 spaces.revoke_invitation(&admin, offer.key, current)?;

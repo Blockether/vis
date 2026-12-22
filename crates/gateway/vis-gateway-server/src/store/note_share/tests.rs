@@ -209,15 +209,123 @@ impl Pair {
         let space = self.joined_space().to_owned();
         self.reader.store.session_set_archived(id, true).unwrap();
         let reply = self.invitation(client, InviteAction::Manage(&space));
-        self.reader.store.session_set_archived(id, false).unwrap();
         let Reply::Editing {
-            choices, linked, ..
+            choices,
+            linked,
+            ticket,
         } = reply.unwrap()
         else {
             panic!("missing editor")
         };
         assert!(!choices.iter().any(|(s, _)| s == id));
-        assert!(!linked.iter().any(|s| s == id));
+        assert_eq!(linked, std::slice::from_ref(&self.reader.session));
+        assert!(matches!(
+            self.invitation(client, InviteAction::Replace(&ticket, &linked)),
+            Ok(Reply::Updated)
+        ));
+        self.reader.store.session_set_archived(id, false).unwrap();
+        self.link_again(client, &space, id);
+    }
+
+    fn link_again(&mut self, client: &Client<'_, impl Approved>, space: &str, id: &str) {
+        assert!(
+            self.invitation(client, InviteAction::Visit(space, id))
+                .is_err()
+        );
+        let Reply::Editing {
+            ticket,
+            mut linked,
+            choices,
+        } = self
+            .invitation(client, InviteAction::Manage(space))
+            .unwrap()
+        else {
+            panic!("missing editor")
+        };
+        assert!(choices.iter().any(|(s, _)| s == id));
+        assert_eq!(linked, std::slice::from_ref(&self.reader.session));
+        linked.push(id.to_owned());
+        // Reissuing an unlinked choice invalidates the displayed edit even
+        // when its project, root and session ID stay the same.
+        let approval = self.projects.0.get_mut(id).unwrap();
+        approval.generation = approval.generation.checked_add(1).unwrap();
+        assert!(
+            self.invitation(client, InviteAction::Replace(&ticket, &linked))
+                .is_err()
+        );
+        let Reply::Editing { ticket, .. } = self
+            .invitation(client, InviteAction::Manage(space))
+            .unwrap()
+        else {
+            panic!("missing refreshed editor")
+        };
+        assert!(matches!(
+            self.invitation(client, InviteAction::Replace(&ticket, &linked)),
+            Ok(Reply::Updated)
+        ));
+    }
+
+    pub(crate) fn check_withdrawal(&mut self, client: &Client<'_, impl Approved>, id: &str) {
+        let space = self.joined_space().to_owned();
+        let primary = self.reader.session.clone();
+        let Reply::Editing { ticket, linked, .. } = self
+            .invitation(client, InviteAction::Manage(&space))
+            .unwrap()
+        else {
+            panic!("missing editor")
+        };
+        let mut approval = self.projects.0.remove(id).unwrap();
+        assert!(
+            self.invitation(client, InviteAction::Visit(&space, id))
+                .is_err()
+        );
+        assert!(matches!(
+            self.invitation(client, InviteAction::Visit(&space, &primary)),
+            Ok(Reply::Joined)
+        ));
+        let Reply::Editing {
+            choices,
+            linked: remaining,
+            ..
+        } = self
+            .invitation(client, InviteAction::Manage(&space))
+            .unwrap()
+        else {
+            panic!("withdrawal blocked editor")
+        };
+        assert_eq!(remaining, std::slice::from_ref(&primary));
+        assert!(!choices.iter().any(|(s, _)| s == id));
+        approval.generation = std::num::NonZeroU64::new(3).unwrap();
+        self.projects.0.insert(id.to_owned(), approval);
+        assert!(
+            self.invitation(client, InviteAction::Replace(&ticket, &linked))
+                .is_err()
+        );
+        assert!(
+            self.invitation(client, InviteAction::Visit(&space, id))
+                .is_err()
+        );
+        let Reply::Editing {
+            ticket,
+            linked: remaining,
+            choices,
+        } = self
+            .invitation(client, InviteAction::Manage(&space))
+            .unwrap()
+        else {
+            panic!("missing editor")
+        };
+        assert_eq!(remaining, [primary]);
+        assert!(!choices.iter().any(|(s, _)| s == id));
+        assert!(
+            self.invitation(client, InviteAction::Replace(&ticket, &linked))
+                .is_err()
+        );
+        assert!(matches!(
+            self.invitation(client, InviteAction::Replace(&ticket, &remaining)),
+            Ok(Reply::Updated)
+        ));
+        self.link_again(client, &space, id);
     }
 
     pub(crate) fn assert_selected(&self, selected: &str, second: &str, other: &str) {
