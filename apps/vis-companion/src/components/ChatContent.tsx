@@ -346,9 +346,7 @@ const DiffBlock = memo(function DiffBlock({
       aria-label="Unified diff"
     >
       {!frameless && (
-        <div
-          className={`absolute right-0 z-10 bg-code pr-(--layout-sm) ${compact ? 'top-0 mouse:top-0.5' : 'top-0.5 mouse:top-1'}`}
-        >
+        <div className="absolute right-(--layout-sm) top-(--layout-sm) z-10 bg-code">
           <CopyButton value={value} label="Copy code" />
         </div>
       )}
@@ -498,9 +496,7 @@ export const SyntaxCodeBlock = memo(function SyntaxCodeBlock({
       {/* An enclosing card (a tool result) owns ONE copy control for the whole
           body, so a frameless block does not add a second, third, … chip. */}
       {!frameless && (
-        <div
-          className={`absolute right-0 z-10 bg-code pr-(--layout-sm) ${compact ? 'top-0 mouse:top-0.5' : 'top-0.5 mouse:top-1'}`}
-        >
+        <div className="absolute right-(--layout-sm) top-(--layout-sm) z-10 bg-code">
           <CopyButton value={copyValue ?? source} label="Copy code" />
         </div>
       )}

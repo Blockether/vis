@@ -141,7 +141,7 @@ export const MermaidBlock = memo(function MermaidBlock({
   const copies = (
     <>
       <CopyButton
-        fixedIcon={<ImageIcon className="size-4" />}
+        fixedIcon={<ImageIcon className="size-3" />}
         title="Copy diagram as PNG"
         type="image/png"
         value={async () => {
@@ -150,7 +150,7 @@ export const MermaidBlock = memo(function MermaidBlock({
         }}
         label="Copy diagram as image"
       />
-      <CopyButton fixedIcon={<AppIcon name="code" className="size-4" />} value={source} label="Copy diagram source" />
+      <CopyButton fixedIcon={<AppIcon name="code" className="size-3" />} value={source} label="Copy diagram source" />
     </>
   );
 
@@ -163,7 +163,7 @@ export const MermaidBlock = memo(function MermaidBlock({
       data-mermaid-block=""
     >
       {!frameless && (
-        <div className="flex items-center gap-(--layout-lg) mx-(--layout-lg) mt-(--layout-md)">
+        <div className="flex items-center gap-(--layout-lg) mx-(--layout-sm) mt-(--layout-sm)">
           {copies}
           <Button
             variant="ghost"
