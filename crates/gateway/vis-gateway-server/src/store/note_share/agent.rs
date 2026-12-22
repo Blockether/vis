@@ -40,7 +40,6 @@ pub(super) struct Opened {
     available: std::collections::BTreeSet<String>,
 }
 
-#[cfg(test)]
 impl Opened {
     pub(super) fn matches(
         &self,

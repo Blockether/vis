@@ -262,7 +262,7 @@ fn serve_login(
                 create,
                 response,
                 &post,
-                &tickets[3..38],
+                &tickets[3..44],
             );
             let mut ack = [0];
             pipe.read_exact(&mut ack).unwrap();
@@ -339,7 +339,7 @@ fn gateway_child() {
     options.host = "127.0.0.1".into();
     let rt = crate::gateway_runtime().unwrap();
     tokio::task::LocalSet::new().block_on(&rt, async move {
-        let tickets:Vec<_>=(0..38).map(|_|transport::ticket()).collect();
+        let tickets:Vec<_>=(0..44).map(|_|transport::ticket()).collect();
         let host=format!("127.0.0.1:{port}");
         let (ready,post)=crate::server::test_login::install(move |request,key|transport::accepts(request,&host,key),tickets.clone());
         tokio::select! {

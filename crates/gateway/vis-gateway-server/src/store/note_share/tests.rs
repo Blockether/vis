@@ -70,7 +70,6 @@ pub(crate) struct Pair {
     publication: Pin,
     pending: Option<Pending>,
     delivery: Option<Delivery>,
-    checked: bool,
 }
 
 impl Pair {
@@ -154,7 +153,6 @@ impl Pair {
             publication,
             pending: None,
             delivery: None,
-            checked: false,
         }
     }
 
@@ -379,7 +377,7 @@ impl Pair {
         client: Client<'_, impl Approved>,
         project: &str,
         path: &str,
-        show: impl FnOnce(&str, &str),
+        show: impl FnOnce(&str, &str, u64),
     ) -> Result<()> {
         self.pending = None;
         if project != self.author.project {
@@ -403,7 +401,13 @@ impl Pair {
             expires_at: crate::server::wall_ms() + 60000,
             generations,
         };
-        self.pending = Some(requests.review_note(client, project, path, route, show)?);
+        let expires = route.expires_at;
+        self.pending =
+            Some(
+                requests.review_note(client, project, path, route, |ticket, text| {
+                    show(ticket, text, expires)
+                })?,
+            );
         Ok(())
     }
 
@@ -421,10 +425,11 @@ impl Pair {
         client: Client<'_, impl Approved>,
         project: &str,
         ticket: &str,
+        allow: bool,
     ) -> Result<()> {
         let pending = self.pending.take().ok_or(Error::Closed)?;
         let (route, delivery) = self.route();
-        *delivery = Some(pending.send(requests, client, project, ticket, route)?);
+        *delivery = Some(pending.send(requests, client, project, (ticket, allow), route)?);
         council::with_clients(|clients| {
             assert!(
                 self.read(requests, clients.client(0), |_| panic!("outsider"))
@@ -505,8 +510,20 @@ impl Pair {
             .open(requests, client, route, show)
     }
 
-    pub(crate) fn check_expiry(&self) -> u64 {
-        self.delivery.as_ref().unwrap().route.expires_at
+    pub(crate) fn check_expiry(&self) -> Option<u64> {
+        self.delivery.as_ref()?.check_expiry()
+    }
+
+    pub(crate) fn revoke_check(
+        &mut self,
+        client: Client<'_, impl Approved>,
+        project: &str,
+        ticket: &str,
+    ) -> Result<()> {
+        self.delivery
+            .as_mut()
+            .ok_or(Error::Closed)?
+            .revoke_check(client, project, ticket)
     }
 
     pub(crate) async fn check_report(
@@ -518,17 +535,6 @@ impl Pair {
         send: impl FnOnce(u64),
     ) -> Result<()> {
         use crate::host::extensions::package::report;
-        let note = self.delivery.as_ref().ok_or(Error::Closed)?;
-        if self.checked
-            || note.delivery_id != delivery
-            || note.descriptor.media_type() != "text/plain"
-            || !note
-                .opened
-                .as_ref()
-                .is_some_and(|o| o.matches(open, client.credential))
-        {
-            return Err(Error::Closed);
-        }
         let Client {
             authority,
             credential,
@@ -547,7 +553,7 @@ impl Pair {
             subject: identity(self.reader.person.id()),
             owner: identity(self.author.person.id()),
             space: self.joined_space().into(),
-            expires_at: self.check_expiry(),
+            expires_at: self.check_expiry().ok_or(Error::Closed)?,
             member: authority
                 .watch_member(target.human)
                 .map_err(|_| Error::Closed)?,
@@ -555,7 +561,10 @@ impl Pair {
         let mut bytes = None;
         self.read(requests, caller(), |data| bytes = Some(data))?;
         let bytes = bytes.ok_or(Error::Closed)?;
-        self.checked = true;
+        self.delivery
+            .as_mut()
+            .ok_or(Error::Closed)?
+            .claim_check(&caller(), delivery, open)?;
         let count = report::run(check, &bytes)
             .await
             .map_err(|_| Error::Closed)?;

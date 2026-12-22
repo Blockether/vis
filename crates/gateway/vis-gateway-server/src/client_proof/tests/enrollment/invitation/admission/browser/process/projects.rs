@@ -45,7 +45,15 @@ enum Action {
     Preview(String),
     Review(String),
     Cancel(String),
-    Send(String),
+    Send(Consent),
+    Revoke(String),
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Consent {
+    ticket: String,
+    allow_check: bool,
 }
 
 #[derive(serde::Deserialize)]
@@ -150,7 +158,11 @@ pub(super) fn exercise(
     let mut owner = owner;
     let mut alice = alice;
     let mut unselected: Option<String> = None;
-    for step in 0..10 {
+    for (position, step) in [0, 1, 2, 3, 4, 5, 6, 7, 5, 6, 7, 8, 9]
+        .into_iter()
+        .enumerate()
+    {
+        let revoked = position == 7;
         if step == 7 {
             let request = post.recv_timeout(WAIT).unwrap();
             let link = pair.joined_space().to_owned();
@@ -193,26 +205,30 @@ pub(super) fn exercise(
                     )
                     .unwrap();
             };
-            visit(request, &mut pair, &browser, &owner, &alice, 24, true);
-            visit(
-                post.recv_timeout(WAIT).unwrap(),
-                &mut pair,
-                &browser,
-                &owner,
-                &alice,
-                25,
-                true,
-            );
+            if revoked {
+                visit(request, &mut pair, &browser, &owner, &alice, 24, true);
+                visit(
+                    post.recv_timeout(WAIT).unwrap(),
+                    &mut pair,
+                    &browser,
+                    &owner,
+                    &alice,
+                    25,
+                    true,
+                );
+            } else {
+                visit(request, &mut pair, &browser, &owner, &alice, 31, true);
+            }
             let request = post.recv_timeout(WAIT).unwrap();
             assert_eq!(request.proof, br#"{"open":true}"#);
-            let next = tickets[26].clone();
+            let next = tickets[if revoked { 27 } else { 32 }].clone();
             let expires_at = pair.check_expiry();
 
             let clock = rt.clone();
             let calls = std::sync::Arc::<std::sync::atomic::AtomicUsize>::default();
             let counter = calls.clone();
             let config = home.clone();
-            let other = unselected.take().unwrap();
+            let other = unselected.clone().unwrap();
             let unlinked = other.clone();
             (browser, owner, alice, pair) = rt
                 .block_on(store.call(move |mut requests| {
@@ -276,6 +292,48 @@ pub(super) fn exercise(
                     Ok((browser, owner, alice, pair))
                 }))
                 .unwrap();
+            if revoked {
+                let withdrawal = post.recv_timeout(WAIT).unwrap();
+                let Request {
+                    project,
+                    action: Action::Revoke(key),
+                } = serde_json::from_slice(&withdrawal.proof).unwrap()
+                else {
+                    panic!("expected revocation")
+                };
+                let p = Parties {
+                    gateway: &browser.gateway,
+                    human: &browser.human,
+                    client: &browser.client,
+                };
+                let bob = || Client {
+                    authority: &browser.authority,
+                    credential: &browser.current,
+                    target: browser.target,
+                    parties: &p,
+                };
+                let peers = owner.parties(&browser.gateway);
+                let reader = Client {
+                    authority: &browser.authority,
+                    credential: &alice,
+                    target: owner.target,
+                    parties: &peers,
+                };
+                assert!(pair.revoke_check(reader, &project, &key).is_err());
+                assert!(pair.revoke_check(bob(), ANALYTICS, &key).is_err());
+                assert!(pair.revoke_check(bob(), &project, "stale").is_err());
+                assert!(pair.check_expiry().is_some());
+                pair.revoke_check(bob(), &project, &key).unwrap();
+                assert!(pair.check_expiry().is_none());
+                assert!(pair.revoke_check(bob(), &project, &key).is_err());
+                withdrawal
+                    .accepted
+                    .send(
+                        serde_json::to_vec(&json!({"next":tickets[28],"value":{"revoked":true}}))
+                            .unwrap(),
+                    )
+                    .unwrap();
+            }
             let check = post.recv_timeout(WAIT).unwrap();
             #[derive(serde::Deserialize)]
             #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -284,7 +342,7 @@ pub(super) fn exercise(
                 open_id: String,
             }
             let Check { delivery, open_id } = serde_json::from_slice(&check.proof).unwrap();
-            let reply_key = tickets[27].clone();
+            let reply_key = tickets[if revoked { 30 } else { 33 }].clone();
             let config = home.clone();
             let runtime = rt.clone();
             let counter = calls.clone();
@@ -294,6 +352,13 @@ pub(super) fn exercise(
                 let client = |credential| Client {
                     authority: &browser.authority, credential, target: owner.target, parties: &parties,
                 };
+                if revoked {
+                    assert!(runtime.block_on(pair.check_report(&mut requests,client(&alice),&config,(&delivery,&open_id),|_| panic!("revoked grant"))).is_err());
+                    pair.read(&mut requests,client(&alice),|bytes|assert_eq!(bytes,b"Account activations: 42 (35 + 7)"))?;
+                    assert_eq!(counter.load(SeqCst),0);
+                    check.accepted.send(serde_json::to_vec(&json!({"next":reply_key,"value":null})).unwrap()).unwrap();
+                    return Ok((browser, owner, alice, pair));
+                }
                 for (login, id, key) in [
                     (&browser.current, delivery.as_str(), open_id.as_str()),
                     (&alice, "wrong delivery", &open_id),
@@ -311,10 +376,13 @@ pub(super) fn exercise(
                 assert!(runtime.block_on(pair.check_report(&mut requests,client(&alice),&config,(&delivery,&open_id),|_| panic!("replayed grant"))).is_err());
                 Ok((browser, owner, alice, pair))
             })).unwrap();
+            if revoked {
+                continue;
+            }
             let mut first = None;
             for index in 0..2 {
                 let alternate = unlinked.clone();
-                let reply_key = tickets[28 + index].clone();
+                let reply_key = tickets[34 + index].clone();
                 let clock = clock.clone();
                 let calls = calls.clone();
                 let ask = post.recv_timeout(WAIT).unwrap();
@@ -558,7 +626,7 @@ pub(super) fn exercise(
                 &browser,
                 &owner,
                 &alice,
-                30,
+                36,
                 false,
             );
         }
@@ -571,7 +639,7 @@ pub(super) fn exercise(
                     ("discover", 5),
                 ],
                 7 => &[("withdraw", 0)],
-                _ => &[("discover", 33)],
+                _ => &[("discover", 39)],
             };
             for &(command, index) in actions {
                 let request = post.recv_timeout(WAIT).unwrap();
@@ -683,10 +751,11 @@ pub(super) fn exercise(
         let next = match step {
             0 => Some(tickets[1].clone()),
             1..=2 => Some(tickets[step + 5].clone()),
+            5 if position == 8 => Some(tickets[29].clone()),
             3..=5 => Some(tickets[step + 17].clone()),
-            6 => Some(tickets[31].clone()),
-            7 => Some(tickets[32].clone()),
-            8 => Some(tickets[34].clone()),
+            6 => Some(tickets[if position == 6 { 26 } else { 37 }].clone()),
+            7 => Some(tickets[38].clone()),
+            8 => Some(tickets[40].clone()),
             _ => None,
         };
         let personal = own.clone();
@@ -709,21 +778,21 @@ pub(super) fn exercise(
                         assert!(matches!(step, 3 | 5));
                         if step == 3 {
                             let mut expired = String::new();
-                            pair.review(&mut requests, caller(), project, path, |ticket, _| {
+                            pair.review(&mut requests, caller(), project, path, |ticket, _, _| {
                                 expired = ticket.to_owned()
                             })?;
                             pair.expire_source();
                             assert!(
-                                pair.send(&mut requests, caller(), project, &expired)
+                                pair.send(&mut requests, caller(), project, &expired,true)
                                     .is_err()
                             );
                         }
-                        pair.review(&mut requests, caller(), project, path, |ticket, text| {
+                        pair.review(&mut requests, caller(), project, path, |ticket, text,expires_at| {
                             request
                                 .accepted
                                 .send(
                                     serde_json::to_vec(
-                                        &json!({"next":next,"value":{"ticket":ticket,"text":text}}),
+                                        &json!({"next":next,"value":{"ticket":ticket,"text":text,"check":{"provider":"Activation report","expires_at":expires_at}}}),
                                     )
                                     .unwrap(),
                                 )
@@ -734,7 +803,7 @@ pub(super) fn exercise(
                     Action::Cancel(ticket) => {
                         assert_eq!(step, 4);
                         pair.cancel(ticket)?;
-                        assert!(pair.send(&mut requests, caller(), project, ticket).is_err());
+                        assert!(pair.send(&mut requests, caller(), project, ticket,true).is_err());
                         request
                             .accepted
                             .send(
@@ -746,10 +815,12 @@ pub(super) fn exercise(
                             .unwrap();
                         return Ok((browser, picker, pair));
                     }
-                    Action::Send(ticket) => {
+                    Action::Revoke(_) => unreachable!(),
+                    Action::Send(Consent{ticket,allow_check}) => {
                         assert_eq!(step, 6);
-                        pair.send(&mut requests, caller(), project, ticket)?;
-                        assert!(pair.send(&mut requests, caller(), project, ticket).is_err());
+                        pair.send(&mut requests, caller(), project, ticket,*allow_check)?;
+                        assert_eq!(pair.check_expiry().is_some(), *allow_check);
+                        assert!(pair.send(&mut requests, caller(), project, ticket,true).is_err());
                         request
                             .accepted
                             .send(

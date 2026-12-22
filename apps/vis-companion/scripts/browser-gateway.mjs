@@ -136,7 +136,7 @@ window.login = async function({ id, epoch, doc, key, owner }) {
         const { expires_at, ...note } = await exchange({ open: true });
         return {
           ...note,
-          check: {
+          check: expires_at === null ? undefined : {
             provider: 'Activation report',
             expires_at,
             run: () => exchange({ delivery: note.delivery, openId: note.openId }),
@@ -157,8 +157,9 @@ window.login = async function({ id, epoch, doc, key, owner }) {
         cancel: async ticket => {
           if ((await request(data.id, { cancel: ticket })).cancelled !== true) throw new Error('Rejected');
         },
-        send: async ticket => {
-          if ((await request(data.id, { send: ticket })).sent !== true) throw new Error('Rejected');
+        revokeCheck: async ticket => (await request(data.id, { revoke: ticket })).revoked === true,
+        send: async (ticket, allowCheck = false) => {
+          if ((await request(data.id, { send: { ticket, allowCheck } })).sent !== true) throw new Error('Rejected');
         },
       },
       save: async text => (await request(data.id, { save: text })).saved,
@@ -576,9 +577,14 @@ async function run(engine) {
               }
               await press(notes.getByRole('button', { name: 'Review for Alice' }));
               await notes.getByText('Account activations: 42 (35 + 7)', { exact: true }).waitFor();
+              const allow = notes.getByRole('checkbox', { name: 'Allow one report check' });
+              assert.equal(await allow.isChecked(), false);
+              await press(allow);
               await press(notes.getByRole('button', { name: 'Cancel' }));
               await press(notes.getByRole('button', { name: 'Review for Alice' }));
               await notes.getByText('Account activations: 42 (35 + 7)', { exact: true }).waitFor();
+              assert.equal(await allow.isChecked(), false);
+              await press(allow);
               await press(notes.getByRole('button', { name: 'Send to Alice' }));
               await notes.getByText('Sent to Alice', { exact: true }).waitFor();
               assert.equal(await alice.getByText('Account activations: 42 (35 + 7)', { exact: true }).count(), 0);
@@ -596,6 +602,19 @@ async function run(engine) {
               await alice.getByRole('button', { name: /^Close result-.*\.txt$/ }).click();
               const direct = council.getByRole('region', { name: 'Direct check' });
               assert.equal(await page.getByRole('button', { name: 'Check result' }).count(), 0);
+              await press(notes.getByRole('button', { name: 'Revoke report check' }));
+              await notes.getByText('Report check revoked', { exact: true }).waitFor();
+              await direct.getByRole('button', { name: 'Check result' }).click();
+              await council.getByText('Check unavailable').waitFor();
+              await council.getByRole('button', { name: 'Attach to Report review', exact: true }).waitFor();
+              await press(notes.getByRole('button', { name: 'Review for Alice' }));
+              assert.equal(await allow.isChecked(), false);
+              await press(allow);
+              await press(notes.getByRole('button', { name: 'Send to Alice' }));
+              await notes.getByText('Sent to Alice', { exact: true }).waitFor();
+              await council.getByRole('button', { name: 'Back to sessions' }).click();
+              await shortcut.click();
+              await openNote.click();
               await direct.getByRole('button', { name: 'Check result' }).click();
               await direct.getByText('Check complete').waitFor();
               await direct.getByRole('button', { name: 'Activity' }).click();
@@ -657,8 +676,8 @@ async function run(engine) {
         }
         await loginOwner();
         assert.ok(!new Set(ownerSession).has(session));
-        assert.equal(ownerCalls, 29);
-        assert.equal(calls, 27);
+        assert.equal(ownerCalls, 32);
+        assert.equal(calls, 30);
       }
       await checkSaved();
       assert.equal(unexpected, false);
