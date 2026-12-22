@@ -245,3 +245,270 @@ fn concurrent_entry_and_restart() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[tokio::test]
+async fn withdrawing_analytics_keeps_personal_notes_private_and_writable() {
+    use crate::store::{
+        backend::Backend,
+        project_admin::{ProjectAdmin, Right::*},
+    };
+    use std::fs::File;
+    let (_, dir) = crate::host::runtime::scratch::create("vis-project-notes-").unwrap();
+    let dir = dir.canonicalize().unwrap();
+    let base = dir.join("personal");
+    private(&base);
+    private(&dir.join("council"));
+    let analytics = "11111111-2222-4333-8444-555555555555";
+    let shared = dir.join("analytics");
+    private(&shared);
+    fs::write(shared.join("report"), "42").unwrap();
+    let mut setup = None;
+    council::with_people(|clients, people| {
+        let c = clients.client(1);
+        let personal =
+            Personal::enter_files(c.authority, c.credential, c.target, c.parties, &base, &LIVE)
+                .unwrap();
+        let files = base
+            .join(session::label(c.target.gateway, c.target.human))
+            .join("files");
+        setup = Some((c.target.gateway, people, personal, files));
+    });
+    let (gateway, people, personal, files) = setup.unwrap();
+    File::open(&base).unwrap().try_lock().unwrap();
+    let (store, mut admin, worker) =
+        ProjectAdmin::fixture(Backend::SqliteMemory, dir.clone(), gateway)
+            .await
+            .unwrap();
+    assert!(
+        admin
+            .bind_root(analytics, File::open(&dir).unwrap())
+            .await
+            .is_err()
+    );
+    admin
+        .protect_personal(File::open(&base).unwrap())
+        .await
+        .unwrap();
+    assert!(
+        admin
+            .protect_personal(File::open(&shared).unwrap())
+            .await
+            .is_err()
+    );
+    assert!(
+        admin
+            .bind_root(analytics, File::open(&files).unwrap())
+            .await
+            .is_err()
+    );
+    admin
+        .bind_root(analytics, File::open(&shared).unwrap())
+        .await
+        .unwrap();
+    let personal = admin.bind_personal(personal).await.unwrap();
+    let alias = "11111111-2222-4333-8444-555555555556";
+    for path in [
+        &dir,
+        &base,
+        &files,
+        &files.parent().unwrap().join("sessions"),
+    ] {
+        assert!(
+            admin
+                .bind_root(alias, File::open(path).unwrap())
+                .await
+                .is_err(),
+            "Personal overlap"
+        );
+    }
+    assert!(
+        admin
+            .grant(people[0], &personal.to_uppercase(), vec![(Read, u64::MAX)])
+            .await
+            .is_err()
+    );
+    assert!(
+        admin
+            .grant(people[0], &personal, vec![(Read, u64::MAX)])
+            .await
+            .is_err()
+    );
+    assert!(
+        admin
+            .appoint(people[1], &personal, u64::MAX, vec![])
+            .await
+            .is_err()
+    );
+    assert!(
+        admin
+            .grant(people[1], &personal, vec![(Share, u64::MAX)])
+            .await
+            .is_err()
+    );
+    let own = admin
+        .grant(
+            people[1],
+            &personal,
+            vec![(Read, u64::MAX), (Write, u64::MAX)],
+        )
+        .await
+        .unwrap();
+    let read = admin
+        .grant(people[1], analytics, vec![(Read, u64::MAX)])
+        .await
+        .unwrap();
+    let project = personal.clone();
+    let pin = own.clone();
+    let stale = read.clone();
+    let (note, pending) = store
+        .call(move |mut requests| {
+            let mut result = None;
+            council::with_clients(|clients| {
+                let bob = || clients.client(1);
+                let alice = || clients.client(0);
+                assert!(requests.save_note(bob(), &project, &pin, "a\0b").is_err());
+                assert!(
+                    requests
+                        .save_note(bob(), &project, &pin, &"x".repeat(2 * 1024 * 1024 + 1))
+                        .is_err()
+                );
+                let note = requests
+                    .save_note(bob(), &project, &pin, "private")
+                    .unwrap();
+                assert!(requests.file_size(alice(), &project, &pin, &note).is_err());
+                assert!(requests.file_names(alice(), &project, &pin, "").is_err());
+                assert!(
+                    requests
+                        .save_note(alice(), &project, &pin, "foreign")
+                        .is_err()
+                );
+                assert!(
+                    requests
+                        .save_note(bob(), analytics, &pin, "wrong project")
+                        .is_err()
+                );
+                assert!(
+                    requests
+                        .save_note(bob(), analytics, &read, "read only")
+                        .is_err()
+                );
+                assert!(requests.execution(&bob(), analytics, &read).is_err());
+                assert!(
+                    requests
+                        .file_size(bob(), analytics, &read, "../personal")
+                        .is_err()
+                );
+                let preview = |requests: &mut crate::store::project_admin::Requests<'_>| {
+                    requests
+                        .file_size(bob(), analytics, &read, "report")
+                        .unwrap()
+                        .preview(requests, bob())
+                        .unwrap()
+                };
+                let mut value = None;
+                preview(&mut requests)
+                    .publish(&mut requests, bob(), |v| value = Some(v))
+                    .unwrap();
+                assert_eq!(value.as_deref(), Some("42"));
+                result = Some((note, preview(&mut requests)));
+            });
+            Ok(result.unwrap())
+        })
+        .await
+        .unwrap();
+    assert_eq!(fs::read_to_string(files.join(&note)).unwrap(), "private");
+    assert_eq!(fs::read_dir(&shared).unwrap().count(), 1);
+    admin.withdraw(people[1], analytics).await.unwrap();
+    let project = personal.clone();
+    let pin = own.clone();
+    store
+        .call(move |mut requests| {
+            council::with_clients(|clients| {
+                let bob = || clients.client(1);
+                assert!(
+                    pending
+                        .publish(&mut requests, bob(), |_| panic!("stale read"))
+                        .is_err()
+                );
+                assert!(
+                    requests
+                        .file_size(bob(), analytics, &stale, "report")
+                        .is_err()
+                );
+                let next = requests.save_note(bob(), &project, &pin, "result").unwrap();
+                assert_ne!(next, note);
+                let mut value = None;
+                requests
+                    .file_size(bob(), &project, &pin, &next)
+                    .unwrap()
+                    .preview(&mut requests, bob())
+                    .unwrap()
+                    .publish(&mut requests, bob(), |v| value = Some(v))
+                    .unwrap();
+                assert_eq!(value.as_deref(), Some("result"));
+                clients.logout(1);
+                assert!(
+                    requests
+                        .save_note(bob(), &project, &pin, "logged out")
+                        .is_err()
+                );
+            });
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let renewed = admin
+        .grant(people[1], &personal, vec![(Write, u64::MAX)])
+        .await
+        .unwrap();
+    let project = personal.clone();
+    let current = renewed.clone();
+    store
+        .call(move |mut requests| {
+            council::with_clients(|clients| {
+                let bob = || clients.client(1);
+                assert!(requests.save_note(bob(), &project, &own, "stale").is_err());
+                let name = requests
+                    .save_note(bob(), &project, &current, "write only")
+                    .unwrap();
+                assert!(
+                    requests
+                        .file_size(bob(), &project, &current, &name)
+                        .is_err()
+                );
+            });
+            Ok(())
+        })
+        .await
+        .unwrap();
+    admin.detach_root(&personal).await.unwrap();
+    assert!(
+        admin
+            .grant(people[0], &personal, vec![(Read, u64::MAX)])
+            .await
+            .is_err()
+    );
+    assert!(
+        admin
+            .bind_root(alias, File::open(&files).unwrap())
+            .await
+            .is_err()
+    );
+    store
+        .call(move |mut requests| {
+            council::with_clients(|clients| {
+                assert!(
+                    requests
+                        .save_note(clients.client(1), &personal, &renewed, "detached")
+                        .is_err()
+                );
+            });
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(fs::read_dir(&files).unwrap().count(), 3);
+    drop((store, admin));
+    worker.join().unwrap();
+    fs::remove_dir_all(dir).unwrap();
+}

@@ -340,6 +340,16 @@ async fn direct_project_grants_do_not_share_same_root_histories() {
     assert!(admin.bind_root(&id.to_uppercase(), open()).await.is_err());
     let regular = std::fs::File::create(home.join("regular")).unwrap();
     assert!(admin.bind_root(id, regular).await.is_err());
+    let base = dir.join("personal");
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&base)
+        .unwrap();
+    assert!(admin.bind_root(id, open()).await.is_err());
+    admin
+        .protect_personal(std::fs::File::open(base).unwrap())
+        .await
+        .unwrap();
     admin.bind_root(id, open()).await.unwrap();
     assert!(
         admin

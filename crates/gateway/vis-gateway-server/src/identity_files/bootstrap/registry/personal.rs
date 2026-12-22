@@ -80,17 +80,19 @@ fn fingerprint(
     admission: &[u8; 32],
     row: &str,
     project: &str,
-) -> Result<[u8; 32], Invalid> {
+) -> Result<([u8; 32], fs::File), Invalid> {
     let mut bytes = b"vis:personal\0".to_vec();
     bytes.extend_from_slice(root.as_os_str().as_encoded_bytes());
     bytes.extend_from_slice(admission);
     bytes.extend_from_slice(row.as_bytes());
     bytes.extend_from_slice(project.as_bytes());
+    let mut files = None;
     for path in std::iter::once(root.to_owned()).chain(AREAS.map(|name| root.join(name))) {
-        pin(
-            &mut bytes,
-            &directory(&path)?.dir.metadata().map_err(|_| Invalid)?,
-        );
+        let handle = directory(&path)?.dir;
+        pin(&mut bytes, &handle.metadata().map_err(|_| Invalid)?);
+        if path == root.join("files") {
+            files = Some(handle);
+        }
     }
     let store = root.join("sessions");
     for entry in fs::read_dir(&store).map_err(|_| Invalid)? {
@@ -118,7 +120,7 @@ fn fingerprint(
         return Err(Invalid);
     }
     bytes.extend_from_slice(&sha256(&key));
-    Ok(sha256(&bytes))
+    Ok((sha256(&bytes), files.ok_or(Invalid)?))
 }
 
 fn text(bytes: &[u8]) -> Result<&str, Invalid> {
@@ -126,6 +128,28 @@ fn text(bytes: &[u8]) -> Result<&str, Invalid> {
         .ok()
         .filter(|s| vis_codec::id::is_uuid(s))
         .ok_or(Invalid)
+}
+
+/// Only the trusted project administrator may consume this pin. It does
+/// not confer any rights on the human or on the device entering Personal.
+pub(crate) struct Files {
+    project: Personal,
+    gateway: IdentityId,
+    human: IdentityId,
+    directory: fs::File,
+    base: (u64, u64),
+}
+
+impl Files {
+    pub(crate) fn into_parts(self) -> (String, IdentityId, IdentityId, fs::File, (u64, u64)) {
+        (
+            self.project.id,
+            self.gateway,
+            self.human,
+            self.directory,
+            self.base,
+        )
+    }
 }
 
 impl Personal {
@@ -138,6 +162,18 @@ impl Personal {
         base: &Path,
         policy: &impl Policy,
     ) -> Result<Self, Invalid> {
+        Self::enter_files(authority, credential, target, parties, base, policy)
+            .map(|files| files.project)
+    }
+
+    pub(crate) fn enter_files<R: Approved>(
+        authority: &Authority<R>,
+        credential: &Credential,
+        target: Target,
+        parties: &Parties<'_>,
+        base: &Path,
+        policy: &impl Policy,
+    ) -> Result<Files, Invalid> {
         // Wait outside the authority mutex. Validate after taking the lock,
         // never spend the credential lifetime waiting inside the commit.
         let pins = directory(base)?;
@@ -156,7 +192,7 @@ impl Personal {
         gateway: IdentityId,
         human: IdentityId,
         policy: &impl Policy,
-    ) -> Result<Self, Invalid> {
+    ) -> Result<Files, Invalid> {
         let membership = policy.active(gateway, human)?;
         if !matches!(membership.role, Role::Owner | Role::Admin | Role::Member) {
             return Err(Invalid);
@@ -172,7 +208,7 @@ impl Personal {
         let files = root.join("files");
         let path = files.to_str().ok_or(Invalid)?;
         let sessions = root.join("sessions");
-        let (row, id, seal) = match (reserved, existing) {
+        let (row, id, seal, directory) = match (reserved, existing) {
             (None, None) => {
                 policy.reserve(gateway, human, membership.admission)?;
                 pins.install(&intent, &[&membership.admission])
@@ -195,18 +231,19 @@ impl Personal {
                 for dir in [&sessions, &root] {
                     directory(dir)?.dir.sync_all().map_err(|_| Invalid)?;
                 }
-                let seal = fingerprint(&root, &membership.admission, &row, &project.id)?;
-                (row, project.id, seal)
+                let (seal, directory) =
+                    fingerprint(&root, &membership.admission, &row, &project.id)?;
+                (row, project.id, seal, directory)
             }
             (Some(held), Some(record)) if held == membership.admission && record.len() == 104 => {
                 let row = text(&record[..36])?.to_owned();
                 let id = text(&record[36..72])?.to_owned();
-                let seal = fingerprint(&root, &membership.admission, &row, &id)?;
+                let (seal, directory) = fingerprint(&root, &membership.admission, &row, &id)?;
                 if seal != record[72..] {
                     return Err(Invalid);
                 }
                 policy.reserve(gateway, human, membership.admission)?;
-                (row, id, seal)
+                (row, id, seal, directory)
             }
             _ => return Err(Invalid),
         };
@@ -239,6 +276,14 @@ impl Personal {
             // A previous rename may have succeeded but failed its directory sync.
             pins.dir.sync_all().map_err(|_| Invalid)?;
         }
-        Ok(Self { id })
+        // Never duplicate the descriptor holding the first-entry lock.
+        let base = pins.dir.metadata().map_err(|_| Invalid)?;
+        Ok(Files {
+            base: (base.dev(), base.ino()),
+            project: Self { id },
+            gateway,
+            human,
+            directory,
+        })
     }
 }

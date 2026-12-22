@@ -151,10 +151,18 @@ impl Drop for ProjectAdmin {
     }
 }
 
+struct Root {
+    directory: File,
+    personal: Option<vis_crypto::IdentityId>,
+    detached: bool,
+}
+
 pub(super) struct Hosted {
+    gateway: vis_crypto::IdentityId,
+    personal_base: Option<File>,
     archive: Archive,
-    // None seals an unbound or detached project for this worker's lifetime.
-    roots: HashMap<String, Option<File>>,
+    // None seals an unbound project for this worker's lifetime.
+    roots: HashMap<String, Option<Root>>,
     live: Arc<RwLock<bool>>,
     _lock: File,
 }
@@ -206,7 +214,7 @@ impl ProjectAdmin {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         crate::identity_files::private(&lock, true).map_err(|_| StoreError::Failed)?;
         lock.try_lock().map_err(|_| StoreError::Conflict)?;
-        let gateway = identity(bind(&home)?);
+        let gateway = bind(&home)?;
         let (store, opened, worker) =
             NativeStore::open(backend, home).map_err(|_| StoreError::Unavailable)?;
         opened
@@ -226,10 +234,12 @@ impl ProjectAdmin {
                     Ok(())
                 };
                 same_directory()?;
-                let archive = Archive::open(&private, &gateway)?;
+                let archive = Archive::open(&private, &identity(gateway))?;
                 same_directory()?;
                 w.hosted = Some(Hosted {
+                    gateway,
                     archive,
+                    personal_base: None,
                     roots: HashMap::new(),
                     live,
                     _lock: lock,
@@ -289,6 +299,20 @@ impl ProjectAdmin {
         let project = project.to_owned();
         self.store
             .call(move |w| {
+                if let Some(owner) = w
+                    .hosted
+                    .as_ref()
+                    .and_then(|host| host.roots.get(&project.to_ascii_lowercase()))
+                    .and_then(Option::as_ref)
+                    .and_then(|root| root.personal)
+                    && !rights.is_empty()
+                    && (owner != human.id()
+                        || rights
+                            .iter()
+                            .any(|(right, _)| matches!(right, Right::Manage | Right::Share)))
+                {
+                    return Err(vis_store::Error::Closed);
+                }
                 let pin = w
                     .project_archive()?
                     .replace_project(human, &project, &rights)?;

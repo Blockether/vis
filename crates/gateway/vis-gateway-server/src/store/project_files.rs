@@ -1,4 +1,4 @@
-//! Read files relative to a host-pinned project directory. No host paths in errors.
+//! Access files relative to a host-pinned project directory. No host paths in errors.
 use super::{Action, Pin, ProjectAdmin, Requests, StoreError, StoreResult};
 use crate::client_proof::{authority::Client, credentials::Approved, enrollment::Target};
 use std::{collections::hash_map::Entry, fs::File, os::unix::fs::MetadataExt};
@@ -118,10 +118,94 @@ pub(crate) struct FileSize {
     observed: Snapshot,
 }
 
+fn object(dir: &File) -> Result<(u64, u64)> {
+    let m = dir.metadata().map_err(|_| Error::Closed)?;
+    if !m.is_dir() || m.nlink() == 0 {
+        return Err(Error::Closed);
+    }
+    Ok((m.dev(), m.ino()))
+}
+
+// The operator protects Personal against moves and bind mounts. Compare the
+// physical parent chain on each lookup, including following a project rename.
+fn contains_dir(parent: &File, child: &File) -> Result<bool> {
+    use std::os::fd::{AsRawFd, FromRawFd};
+    let wanted = object(parent)?;
+    let mut here = child.try_clone().map_err(|_| Error::Closed)?;
+    for _ in 0..128 {
+        let current = object(&here)?;
+        if current == wanted {
+            return Ok(true);
+        }
+        // SAFETY: the directory stays open and the name is a constant C string.
+        let fd = unsafe {
+            libc::openat(
+                here.as_raw_fd(),
+                c"..".as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
+            )
+        };
+        if fd < 0 {
+            return Err(Error::Closed);
+        }
+        // SAFETY: a successful open returns a new descriptor.
+        let next = unsafe { File::from_raw_fd(fd) };
+        if object(&next)? == current {
+            return Ok(false);
+        }
+        here = next;
+    }
+    Err(Error::Closed)
+}
+
+fn separate(base: &File, external: &File) -> Result<()> {
+    if contains_dir(base, external)? || contains_dir(external, base)? {
+        return Err(Error::Closed);
+    }
+    Ok(())
+}
+
 impl ProjectAdmin {
+    /// Reserve the whole dedicated Personal tree before admitting any external
+    /// directory. A detach never releases this reservation.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(crate) async fn protect_personal(&mut self, base: File) -> StoreResult<()> {
+        crate::identity_files::private(&base, true).map_err(|_| StoreError::Failed)?;
+        self.store
+            .call(move |worker| {
+                let host = worker.hosted.as_mut().ok_or(Error::Closed)?;
+                if host.personal_base.is_some() {
+                    return Err(Error::Closed);
+                }
+                host.personal_base = Some(base);
+                Ok(())
+            })
+            .await
+    }
+
     /// Only the operator supplies a pre-approved directory handle, before any
     /// grants. Never attach a different directory to existing rights.
     pub(crate) async fn bind_root(&mut self, project: &str, directory: File) -> StoreResult<()> {
+        self.bind_directory(project, directory, None).await
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(crate) async fn bind_personal(
+        &mut self,
+        files: crate::identity_files::bootstrap::personal::Files,
+    ) -> StoreResult<String> {
+        let (project, gateway, human, directory, base) = files.into_parts();
+        self.bind_directory(&project, directory, Some((gateway, human, base)))
+            .await?;
+        Ok(project)
+    }
+
+    async fn bind_directory(
+        &mut self,
+        project: &str,
+        directory: File,
+        owner: Option<(vis_crypto::IdentityId, vis_crypto::IdentityId, (u64, u64))>,
+    ) -> StoreResult<()> {
         if !vis_codec::id::is_uuid(project)
             || project.bytes().any(|b| b.is_ascii_uppercase())
             || !directory.metadata().is_ok_and(|m| m.is_dir())
@@ -132,10 +216,27 @@ impl ProjectAdmin {
         self.store
             .call(move |worker| {
                 let hosted = worker.hosted.as_mut().ok_or(Error::Closed)?;
+                let base = hosted.personal_base.as_ref().ok_or(Error::Closed)?;
+                let personal = if let Some((gateway, human, origin)) = owner {
+                    if gateway != hosted.gateway
+                        || origin != object(base)?
+                        || !contains_dir(base, &directory)?
+                    {
+                        return Err(Error::Closed);
+                    }
+                    Some(human)
+                } else {
+                    separate(base, &directory)?;
+                    None
+                };
                 let Entry::Vacant(slot) = hosted.roots.entry(project) else {
                     return Err(Error::Closed);
                 };
-                slot.insert(Some(directory));
+                slot.insert(Some(super::Root {
+                    directory,
+                    personal,
+                    detached: false,
+                }));
                 Ok(())
             })
             .await
@@ -147,7 +248,13 @@ impl ProjectAdmin {
         self.store
             .call(move |worker| {
                 let hosted = worker.hosted.as_mut().ok_or(Error::Closed)?;
-                *hosted.roots.get_mut(&project).ok_or(Error::Closed)? = None;
+                let slot = hosted.roots.get_mut(&project).ok_or(Error::Closed)?;
+                if let Some(root) = slot.as_mut().filter(|r| r.personal.is_some()) {
+                    // Preserve the owner restriction after detaching the files.
+                    root.detached = true;
+                } else {
+                    *slot = None;
+                }
                 Ok(())
             })
             .await
@@ -156,12 +263,26 @@ impl ProjectAdmin {
 
 impl Requests<'_> {
     fn root(&self, project: &str) -> Result<&File> {
-        self.0
-            .hosted
-            .as_ref()
-            .and_then(|host| host.roots.get(project))
+        Ok(&self.binding(project)?.directory)
+    }
+
+    fn binding(&self, project: &str) -> Result<&super::Root> {
+        let host = self.0.hosted.as_ref().ok_or(Error::Closed)?;
+        let base = host.personal_base.as_ref().ok_or(Error::Closed)?;
+        let root = host
+            .roots
+            .get(project)
             .and_then(Option::as_ref)
-            .ok_or(Error::Closed)
+            .filter(|root| !root.detached)
+            .ok_or(Error::Closed)?;
+        if root.personal.is_some() {
+            if !contains_dir(base, &root.directory)? {
+                return Err(Error::Closed);
+            }
+        } else {
+            separate(base, &root.directory)?;
+        }
+        Ok(root)
     }
 
     pub(crate) fn file_size(
@@ -174,7 +295,7 @@ impl Requests<'_> {
         if relative.contains(['\\', ':', '\0'])
             || relative
                 .split('/')
-                .any(|part| matches!(part, "" | "." | ".."))
+                .any(|part| matches!(part, "" | "." | "..") || reserved(part))
         {
             return Err(Error::Closed);
         }
@@ -273,7 +394,8 @@ impl NameQuery {
 }
 
 fn visible_component(name: &str, query: &NameQuery) -> bool {
-    !name.contains(['/', '\\', ':'])
+    !reserved(name)
+        && !name.contains(['/', '\\', ':'])
         && !name.chars().any(char::is_control)
         && !(matches!(query, NameQuery::Suggest(_)) && name.starts_with('.'))
 }
@@ -601,5 +723,112 @@ impl FileSize {
                 Ok(())
             })
             .map_err(|_| Error::Closed)
+    }
+}
+
+// A failed or interrupted write never appears in project reads or searches.
+fn reserved(name: &str) -> bool {
+    name.get(..".vis-note-".len())
+        .is_some_and(|s| s.eq_ignore_ascii_case(".vis-note-"))
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+impl Requests<'_> {
+    /// Save a new text note in a private, host-managed files directory.
+    /// No client path, replacement or implied read access. Only the single
+    /// store worker writes this directory, which is never mounted in a guest.
+    pub(crate) fn save_note(
+        &mut self,
+        client: Client<'_, impl Approved>,
+        project: &str,
+        pin: &Pin,
+        text: &str,
+    ) -> Result<String> {
+        use crate::identity_files::private;
+        use std::{
+            ffi::CString,
+            io::Write,
+            os::fd::{AsRawFd, FromRawFd},
+        };
+
+        if text.len() > 2 * 1024 * 1024 || text.contains('\0') {
+            return Err(Error::Closed);
+        }
+        self.perform(&client, project, pin, Action::Write, || Ok(()))
+            .map_err(|_| Error::Closed)?;
+        let binding = self.binding(project)?;
+        if binding.personal != Some(client.target.human) {
+            return Err(Error::Closed);
+        }
+        let root = binding.directory.try_clone().map_err(|_| Error::Closed)?;
+        private(&root, true).map_err(|_| Error::Closed)?;
+        let fd = root.as_raw_fd();
+        let mut bytes = [0; 16];
+        getrandom::fill(&mut bytes).map_err(|_| Error::Closed)?;
+        let id = u128::from_be_bytes(bytes);
+        let name = format!("note-{id:032x}.txt");
+        let target = CString::new(name.as_str()).map_err(|_| Error::Closed)?;
+        let temp = CString::new(format!(".vis-note-{id:032x}")).map_err(|_| Error::Closed)?;
+        // SAFETY: pinned directory and one NUL-terminated generated component.
+        let raw = unsafe {
+            libc::openat(
+                fd,
+                temp.as_ptr(),
+                libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                0o600 as libc::c_int,
+            )
+        };
+        if raw < 0 {
+            return Err(Error::Closed);
+        }
+        // SAFETY: the successful exclusive create returned a new descriptor.
+        let mut file = unsafe { File::from_raw_fd(raw) };
+        let result = (|| {
+            private(&file, false).map_err(|_| Error::Closed)?;
+            file.write_all(text.as_bytes())
+                .and_then(|_| file.sync_all())
+                .map_err(|_| Error::Closed)?;
+            private(&root, true).map_err(|_| Error::Closed)?;
+            let staged = inspect_file(&root, &file)?;
+            if staged.bytes != text.len() as u64
+                || snapshot(&root, temp.to_str().map_err(|_| Error::Closed)?)?.1 != staged
+            {
+                return Err(Error::Closed);
+            }
+            self.perform(&client, project, pin, Action::Write, || {
+                // SAFETY: both single-component names and the descriptor stay live.
+                let rc = unsafe {
+                    #[cfg(target_os = "macos")]
+                    {
+                        libc::renameatx_np(
+                            fd,
+                            temp.as_ptr(),
+                            fd,
+                            target.as_ptr(),
+                            libc::RENAME_EXCL,
+                        )
+                    }
+                    #[cfg(target_os = "linux")]
+                    {
+                        libc::renameat2(
+                            fd,
+                            temp.as_ptr(),
+                            fd,
+                            target.as_ptr(),
+                            libc::RENAME_NOREPLACE,
+                        )
+                    }
+                };
+                if rc == 0 { Ok(()) } else { Err(Error::Closed) }
+            })
+            .map_err(|_| Error::Closed)
+        })();
+        if result.is_err() {
+            // SAFETY: only the worker owns this exclusive staging name.
+            unsafe { libc::unlinkat(fd, temp.as_ptr(), 0) };
+        }
+        result?;
+        root.sync_all().map_err(|_| Error::Closed)?;
+        Ok(name)
     }
 }
