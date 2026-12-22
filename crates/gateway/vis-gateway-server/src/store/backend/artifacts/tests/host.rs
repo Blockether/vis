@@ -460,10 +460,68 @@ async fn direct_project_grants_do_not_share_same_root_histories() {
                 assert_eq!(list(&mut requests, ""), ["alpha.txt", "note"]);
                 assert_eq!(list(&mut requests, "pha"), ["alpha.txt"]);
                 assert!(list(&mut requests, "missing").is_empty());
+                let suggest = |requests: &mut crate::store::project_admin::Requests<'_>,
+                               query: &str| {
+                    let mut names = None;
+                    requests
+                        .file_suggestions(clients.client(0), id, &read, query)
+                        .unwrap()
+                        .publish(requests, clients.client(0), |rows| names = Some(rows))
+                        .unwrap();
+                    names.unwrap()
+                };
+                std::fs::create_dir(root.join(".hidden")).unwrap();
+                std::fs::write(root.join(".hidden/note"), b"").unwrap();
+                std::fs::write(nested.join(".note"), b"").unwrap();
+                let extra = root.join(".hidden/extra");
+                std::fs::hard_link(&file, &extra).unwrap();
+                assert!(matches!(
+                    requests.file_suggestions(clients.client(0), id, &read, "NtE"),
+                    Err(vis_store::Error::Closed)
+                ));
+                std::fs::remove_file(&extra).unwrap();
+                let excluded = root.join(
+                    r"skip
+ame",
+                );
+                std::fs::write(&excluded, b"").unwrap();
+                std::fs::hard_link(&excluded, &extra).unwrap();
+                assert_eq!(suggest(&mut requests, "NtE"), ["note", "nested/note"]);
+                assert_eq!(suggest(&mut requests, "d/nt"), ["nested/note"]);
+                assert_eq!(
+                    suggest(&mut requests, ""),
+                    ["alpha.txt", "nested/note", "note"]
+                );
+                std::fs::remove_dir_all(root.join(".hidden")).unwrap();
+                std::fs::remove_file(nested.join(".note")).unwrap();
                 for n in 0..32 {
                     std::fs::write(root.join(format!("row-{n}")), b"").unwrap();
                 }
                 assert_eq!(list(&mut requests, "row-").len(), 32);
+                let mut racing = requests
+                    .file_suggestions(clients.client(0), id, &read, "row-")
+                    .unwrap();
+                let late = nested.join("row-late");
+                racing.after_rescan = Some(Box::new(move || std::fs::write(late, b"").unwrap()));
+                assert!(
+                    racing
+                        .publish(&mut requests, clients.client(0), |_| panic!("late entry"))
+                        .is_err()
+                );
+                std::fs::remove_file(nested.join("row-late")).unwrap();
+                let full = requests
+                    .file_suggestions(clients.client(0), id, &read, "row-")
+                    .unwrap();
+                std::fs::write(root.join("row-extra"), b"").unwrap();
+                assert!(
+                    full.publish(&mut requests, clients.client(0), |_| panic!("stale root"))
+                        .is_err()
+                );
+                assert!(matches!(
+                    requests.file_suggestions(clients.client(0), id, &read, "row-"),
+                    Err(vis_store::Error::Closed)
+                ));
+                std::fs::remove_file(root.join("row-extra")).unwrap();
                 assert!(matches!(
                     requests.file_names(clients.client(0), id, &read, ""),
                     Err(vis_store::Error::Closed)
@@ -473,6 +531,10 @@ async fn direct_project_grants_do_not_share_same_root_histories() {
                 }
                 for (actor, project, pin) in [(0, other, &unbound), (1, id, &write), (0, id, &old)]
                 {
+                    assert!(matches!(
+                        requests.file_suggestions(clients.client(actor), project, pin, ""),
+                        Err(vis_store::Error::Closed)
+                    ));
                     assert!(matches!(
                         requests.file_names(clients.client(actor), project, pin, ""),
                         Err(vis_store::Error::Closed)
@@ -524,6 +586,9 @@ async fn direct_project_grants_do_not_share_same_root_histories() {
                 let empty_names = requests
                     .file_names(clients.client(0), id, &read, "not-found")
                     .unwrap();
+                let suggestions = requests
+                    .file_suggestions(clients.client(0), id, &read, "d/nt")
+                    .unwrap();
                 let nested_names = requests
                     .file_names(clients.client(0), id, &read, "note")
                     .unwrap();
@@ -537,6 +602,11 @@ async fn direct_project_grants_do_not_share_same_root_histories() {
                         .publish(&mut requests, clients.client(0), |_| panic!(
                             "moved directory"
                         ))
+                        .is_err()
+                );
+                assert!(
+                    suggestions
+                        .publish(&mut requests, clients.client(0), |_| panic!())
                         .is_err()
                 );
                 assert!(

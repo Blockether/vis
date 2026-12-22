@@ -855,6 +855,7 @@ fn dir_at(dir: impl AsFd, name: &OsStr) -> Result<OwnedFd, Errno> {
 pub enum DirectoryCandidate {
     Directory(String),
     Regular(String),
+    MultipleLinks(String),
 }
 
 /// Count every raw entry against the caller's shared scan budget.
@@ -887,6 +888,7 @@ pub fn directory_candidates(
             FileType::RegularFile if stat.st_nlink == 1 => {
                 names.push(DirectoryCandidate::Regular(text.to_owned()))
             }
+            FileType::RegularFile => names.push(DirectoryCandidate::MultipleLinks(text.to_owned())),
             _ => (),
         }
     }

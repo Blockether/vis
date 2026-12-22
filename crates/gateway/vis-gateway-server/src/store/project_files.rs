@@ -198,17 +198,63 @@ impl DirectoryStamp {
 }
 
 struct Scan {
+    root_stamp: DirectoryStamp,
     directories: Vec<(String, DirectoryStamp)>,
     matches: Vec<Candidate>,
 }
 
-fn scan_names(root: &File, query: &str) -> Result<Scan> {
+enum NameQuery {
+    Search(String),
+    Suggest(String),
+}
+
+impl NameQuery {
+    // Never consult the host index or another user's access history.
+    fn rank(&self, path: &str) -> Option<u8> {
+        let query = match self {
+            Self::Search(text) => return path.contains(text).then_some(0),
+            Self::Suggest(query) => query,
+        };
+        if query.is_empty() {
+            return Some(0);
+        }
+        let base = path.rsplit('/').next()?;
+        if base.eq_ignore_ascii_case(query) {
+            return Some(0);
+        }
+        if base
+            .get(..query.len())
+            .is_some_and(|s| s.eq_ignore_ascii_case(query))
+        {
+            return Some(1);
+        }
+        let matches = |text: &str| {
+            let mut chars = text.chars();
+            query
+                .chars()
+                .all(|q| chars.any(|c| c.eq_ignore_ascii_case(&q)))
+        };
+        if matches(base) {
+            Some(2)
+        } else {
+            matches(path).then_some(3)
+        }
+    }
+}
+
+fn visible_component(name: &str, query: &NameQuery) -> bool {
+    !name.contains(['/', '\\', ':'])
+        && !name.chars().any(char::is_control)
+        && !(matches!(query, NameQuery::Suggest(_)) && name.starts_with('.'))
+}
+
+fn scan_names(root: &File, query: &NameQuery) -> Result<Scan> {
     use vis_tools::native::{DirectoryCandidate, directory_candidates};
     let mut directories = Vec::new();
     let mut remaining = SCAN_LIMIT;
     let mut matches = Vec::new();
     let mut pending = vec![(String::new(), 0)];
-    let device = root.metadata().map_err(|_| Error::Closed)?.dev();
+    let root_stamp = DirectoryStamp::read(root)?;
     while let Some((prefix, depth)) = pending.pop() {
         // Reopen from the pinned root, never from a previous scan's child handle.
         let entries = if prefix.is_empty() {
@@ -216,7 +262,7 @@ fn scan_names(root: &File, query: &str) -> Result<Scan> {
         } else {
             let child = open_metadata(root, &prefix)?;
             let stamp = DirectoryStamp::read(&child)?;
-            if stamp.device != device {
+            if stamp.device != root_stamp.device {
                 return Err(Error::Closed);
             }
             let entries =
@@ -228,11 +274,22 @@ fn scan_names(root: &File, query: &str) -> Result<Scan> {
         };
         for entry in entries {
             let (name, directory) = match entry {
-                DirectoryCandidate::Directory(_) if query.is_empty() => continue,
+                DirectoryCandidate::Directory(_) if matches!(query, NameQuery::Search(text) if text.is_empty()) =>
+                {
+                    continue;
+                }
                 DirectoryCandidate::Directory(name) => (name, true),
                 DirectoryCandidate::Regular(name) => (name, false),
+                // A link outside this tree can disappear without changing any
+                // scanned directory. Do not prepare suggestions from that set.
+                DirectoryCandidate::MultipleLinks(name) => {
+                    if matches!(query, NameQuery::Suggest(_)) && visible_component(&name, query) {
+                        return Err(Error::Closed);
+                    }
+                    continue;
+                }
             };
-            if name.contains(['/', '\\', ':']) || name.chars().any(char::is_control) {
+            if !visible_component(&name, query) {
                 continue;
             }
             let name = if prefix.is_empty() {
@@ -245,12 +302,16 @@ fn scan_names(root: &File, query: &str) -> Result<Scan> {
                     return Err(Error::Closed);
                 }
                 pending.push((name, depth + 1));
-            } else if name.contains(query) {
+            } else if let Some(rank) = query.rank(&name) {
                 if matches.len() == MATCH_LIMIT {
                     return Err(Error::Closed);
                 }
                 let (file, observed) = snapshot(root, &name)?;
                 matches.push(Candidate {
+                    rank: match query {
+                        NameQuery::Suggest(text) if !text.is_empty() => (rank, depth),
+                        _ => (rank, 0),
+                    },
                     name,
                     _file: file,
                     observed,
@@ -258,26 +319,57 @@ fn scan_names(root: &File, query: &str) -> Result<Scan> {
             }
         }
     }
+    if DirectoryStamp::read(root)? != root_stamp {
+        return Err(Error::Closed);
+    }
+    matches.sort_unstable_by(|a, b| (a.rank, &a.name).cmp(&(b.rank, &b.name)));
     Ok(Scan {
+        root_stamp,
         directories,
         matches,
     })
 }
 
 struct Candidate {
+    rank: (u8, usize),
     name: String,
     _file: File,
     observed: Snapshot,
+}
+
+fn bounded_query(text: &str) -> Result<String> {
+    if text.len() > 4096 {
+        return Err(Error::Closed);
+    }
+    Ok(text.to_owned())
 }
 
 pub(crate) struct FileNames {
     target: Target,
     project: String,
     pin: Pin,
+    query: NameQuery,
     scan: Scan,
+    #[cfg(test)]
+    pub(crate) after_rescan: Option<Box<dyn FnOnce() + Send>>,
 }
 
 impl Requests<'_> {
+    pub(crate) fn file_suggestions(
+        &mut self,
+        client: Client<'_, impl Approved>,
+        project: &str,
+        pin: &Pin,
+        query: &str,
+    ) -> Result<FileNames> {
+        self.query_names(
+            client,
+            project,
+            pin,
+            NameQuery::Suggest(bounded_query(query)?),
+        )
+    }
+
     pub(crate) fn file_names(
         &mut self,
         client: Client<'_, impl Approved>,
@@ -285,15 +377,32 @@ impl Requests<'_> {
         pin: &Pin,
         query: &str,
     ) -> Result<FileNames> {
+        self.query_names(
+            client,
+            project,
+            pin,
+            NameQuery::Search(bounded_query(query)?),
+        )
+    }
+
+    fn query_names(
+        &mut self,
+        client: Client<'_, impl Approved>,
+        project: &str,
+        pin: &Pin,
+        query: NameQuery,
+    ) -> Result<FileNames> {
         self.perform(&client, project, pin, Action::Read, || Ok(()))
             .map_err(|_| Error::Closed)?;
-        let mut scan = scan_names(self.root(project)?, query)?;
-        scan.matches.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+        let scan = scan_names(self.root(project)?, &query)?;
         Ok(FileNames {
             target: client.target,
             project: project.to_owned(),
             pin: pin.clone(),
+            query,
             scan,
+            #[cfg(test)]
+            after_rescan: None,
         })
     }
 }
@@ -313,13 +422,29 @@ impl FileNames {
             .perform(&client, &self.project, &self.pin, Action::Read, || Ok(()))
             .map_err(|_| Error::Closed)?;
         let root = requests.root(&self.project)?;
-        for (prefix, stamp) in &self.scan.directories {
-            stamp.verify(root, prefix)?;
+        // An external hard link can disappear without changing a scanned directory.
+        let current = scan_names(root, &self.query)?;
+        #[cfg(test)]
+        if let Some(change) = self.after_rescan {
+            change();
         }
-        for row in &self.scan.matches {
-            if snapshot(root, &row.name)?.1 != row.observed {
+        if current.matches.len() != self.scan.matches.len() {
+            return Err(Error::Closed);
+        }
+        for (row, fresh) in self.scan.matches.iter().zip(&current.matches) {
+            if fresh.name != row.name
+                || fresh.observed != row.observed
+                || snapshot(root, &row.name)?.1 != row.observed
+            {
                 return Err(Error::Closed);
             }
+        }
+        // Recheck even directories with no hits after all file lookups.
+        if DirectoryStamp::read(root)? != self.scan.root_stamp {
+            return Err(Error::Closed);
+        }
+        for (prefix, stamp) in &self.scan.directories {
+            stamp.verify(root, prefix)?;
         }
         requests
             .perform(&client, &self.project, &self.pin, Action::Read, || {
