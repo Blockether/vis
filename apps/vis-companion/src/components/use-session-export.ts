@@ -13,18 +13,18 @@ import type { ExportChoices, MadeExport } from './SessionExportMenu';
  * it failed.
  */
 export function useSessionExport(notices: Notices): {
-  open: (client: GatewayClient, session: ExportedSession, anchor: AnchorBox | null) => void;
+  open: (client: GatewayClient, session: ExportedSession, anchor: AnchorBox | null, onBack?: () => void) => void;
   menu: ComponentProps<typeof ExportChoices> | null;
 } {
-  const [asked, setAsked] = useState<{ client: GatewayClient; session: ExportedSession; at: MenuPosition } | null>(
+  const [asked, setAsked] = useState<ComponentProps<typeof ExportChoices>['asked']>(
     null,
   );
   const [made, setMade] = useState<(MadeExport & { at: MenuPosition }) | null>(null);
   const running = useRef(new Set<string>());
   const { push, dismiss } = notices;
-  const open = useCallback((client: GatewayClient, session: ExportedSession, anchor: AnchorBox | null) => {
+  const open = useCallback((client: GatewayClient, session: ExportedSession, anchor: AnchorBox | null, onBack?: () => void) => {
     const at = menuPosition(anchor, MENU_WIDTH);
-    if (at) setAsked({ client, session, at });
+    if (at) setAsked({ client, session, at, onBack });
   }, []);
   const close = useCallback(() => setAsked(null), []);
   const drop = useCallback(() => setMade(null), []);

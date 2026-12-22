@@ -11,14 +11,14 @@ import { useSessionExport } from './use-session-export';
 const session = { id: '123e4567-e89b-12d3-a456-426614174000', title: 'Stalled stream' };
 
 /** One screen that offers the export: a control, the formats and the toast. */
-function Screen({ client }: { client: GatewayClient }) {
+function Screen({ client, onBack }: { client: GatewayClient; onBack?: () => void }) {
   const notices = useNotices();
   const sessionExport = useSessionExport(notices);
   return (
     <>
       <button
         type="button"
-        onClick={(event) => sessionExport.open(client, session, event.currentTarget.getBoundingClientRect())}
+        onClick={(event) => sessionExport.open(client, session, event.currentTarget.getBoundingClientRect(), onBack)}
       >
         Export
       </button>
@@ -76,6 +76,15 @@ describe('the export choice of a session', () => {
     if (!('text' in file)) throw new Error('Expected a file download');
     expect(file.type).toBe('application/json');
     expect(await file.text()).toBe(json);
+  });
+
+  it('returns to the originating menu without exporting', () => {
+    const onBack = vi.fn();
+    render(<Screen client={{} as GatewayClient} onBack={onBack} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+    fireEvent.click(formats().getByRole('button', { name: 'Back' }));
+    expect(onBack).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('closes on its ✕ without an export', () => {

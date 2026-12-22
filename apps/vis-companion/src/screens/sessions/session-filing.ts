@@ -102,7 +102,7 @@ export function useMoveSession(
   { assignGroup }: ReturnType<typeof useSessionFiling>,
 ) {
   // The row's Move action opens the same anchored popup on a phone and a desktop.
-  const [moveMenu, setMoveMenu] = useState<{ id: string; at: MenuPosition } | null>(null);
+  const [moveMenu, setMoveMenu] = useState<{ id: string; at: MenuPosition; onBack?: () => void } | null>(null);
   const [moveFailure, setMoveFailure] = useState<string | null>(null);
   const [moveBusy, setMoveBusy] = useState(false);
   const moving = useRef(false);
@@ -262,12 +262,12 @@ export function useRowCommands(
       archive: archiveSession,
       retain,
       ...(bands.length > 0 && {
-        moveToGroup: (session: Session, _conn: GatewayConn, anchor: HTMLElement) => {
+        moveToGroup: (session: Session, _conn: GatewayConn, anchor: HTMLElement, onBack?: () => void) => {
           if (moving.current) return;
           const at = menuPosition(anchor.getBoundingClientRect(), MENU_WIDTH);
           if (!at) return;
           setMoveFailure(null);
-          setMoveMenu((held) => (held?.id === session.id ? null : { id: session.id, at }));
+          setMoveMenu((held) => (held?.id === session.id ? null : { id: session.id, at, onBack }));
         },
       }),
     }),

@@ -3,7 +3,7 @@ import { type MenuPosition } from '../lib/anchored-menu';
 import type { GatewayClient } from '../lib/gateway';
 import { SESSION_EXPORT_FORMATS, type ExportWay, type ExportedSession, type SessionExportFormat } from '../lib/session-export';
 import { DownloadIcon, ShareIcon } from './icons';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuItem } from '@/components/ui/dropdown-menu';
+import { DropdownMenu, DropdownMenuBack, DropdownMenuContent, DropdownMenuLabel, DropdownMenuItem } from '@/components/ui/dropdown-menu';
 
 /** An export that the gateway made, and that waits for the way to keep it. */
 export type MadeExport = { session: ExportedSession; format: SessionExportFormat; blob: Blob; ways: ExportWay[] };
@@ -21,12 +21,14 @@ function ChoiceMenu({
   heading,
   at,
   onDismiss,
+  onBack,
   children,
 }: {
   label: string;
   heading: string;
   at: MenuPosition;
   onDismiss: () => void;
+  onBack?: () => void;
   children: ReactNode;
 }) {
   const choices = useRef<HTMLDivElement>(null);
@@ -47,9 +49,11 @@ function ChoiceMenu({
   }, [onDismiss]);
   return (
     <DropdownMenu open onOpenChange={onDismiss}><DropdownMenuContent label={label} at={at}>
-      <DropdownMenuLabel closeLabel={`Close ${label}`} onClose={onDismiss}>
-        {heading}
-      </DropdownMenuLabel>
+      {onBack ? <DropdownMenuBack onSelect={onBack} /> : (
+        <DropdownMenuLabel closeLabel={`Close ${label}`} onClose={onDismiss}>
+          {heading}
+        </DropdownMenuLabel>
+      )}
       <div ref={choices} className="[&>*:last-child]:border-b-0">
         {children}
       </div>
@@ -63,16 +67,18 @@ export function SessionExportMenu({
   at,
   onPick,
   onDismiss,
+  onBack,
 }: {
   /** The title of the session that the menu exports. */
   title: string;
   at: MenuPosition;
   onPick: (format: SessionExportFormat) => void;
   onDismiss: () => void;
+  onBack?: () => void;
 }) {
   const name = title.trim() || 'this session';
   return (
-    <ChoiceMenu label={`Export ${name}`} heading="Export as…" at={at} onDismiss={onDismiss}>
+    <ChoiceMenu label={`Export ${name}`} heading="Export as…" onBack={onBack} at={at} onDismiss={onDismiss}>
       {SESSION_EXPORT_FORMATS.map((format) => (
         <DropdownMenuItem
           key={format.id}
@@ -88,7 +94,7 @@ export function SessionExportMenu({
 
 export function ExportChoices({ made, asked, drop, close, onKeep, onPick }: {
   made: (MadeExport & { at: MenuPosition }) | null;
-  asked: { client: GatewayClient; session: ExportedSession; at: MenuPosition } | null;
+  asked: { client: GatewayClient; session: ExportedSession; at: MenuPosition; onBack?: () => void } | null;
   drop: () => void;
   close: () => void;
   onKeep: (made: MadeExport, way: ExportWay) => void;
@@ -114,6 +120,10 @@ export function ExportChoices({ made, asked, drop, close, onKeep, onPick }: {
       title={asked.session.title}
       at={asked.at}
       onDismiss={close}
+      onBack={asked.onBack && (() => {
+        close();
+        asked.onBack?.();
+      })}
       onPick={(format) => {
         close();
         onPick(asked.client, asked.session, format, asked.at);

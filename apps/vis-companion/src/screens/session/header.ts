@@ -64,11 +64,11 @@ export function useHeaderActions({
 >) {
   // The export formats hang under `anchor`: the header menu gives its own control. The key and
   // the palette use the header, or the top of the pane.
-  const askExport = (anchor?: AnchorBox) => {
+  const askExport = (anchor?: AnchorBox, onBack?: () => void) => {
     const surface = surfaceRef.current?.getBoundingClientRect();
     const header = surfaceRef.current?.querySelector('[data-session-header]')?.getBoundingClientRect();
     const top = surface && { top: surface.top, bottom: surface.top, right: surface.right };
-    sessionExport.open(client, { id: sid, title: session?.title?.trim() ?? '' }, anchor ?? header ?? top ?? null);
+    sessionExport.open(client, { id: sid, title: session?.title?.trim() ?? '' }, anchor ?? header ?? top ?? null, onBack);
   };
   // A session without turns has nothing to export.
   const canExport = turns.length > 0;

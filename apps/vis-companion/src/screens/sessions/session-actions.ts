@@ -369,8 +369,8 @@ export function useSessionCommands(
   const sessionExport = useSessionExport(notices);
   const openExport = sessionExport.open;
   const exportRow = useCallback(
-    (session: Session, conn: GatewayConn, anchor: HTMLElement) =>
-      openExport(clientFor(conn), { id: session.id, title: session.title ?? '' }, anchor.getBoundingClientRect()),
+    (session: Session, conn: GatewayConn, anchor: HTMLElement, onBack?: () => void) =>
+      openExport(clientFor(conn), { id: session.id, title: session.title ?? '' }, anchor.getBoundingClientRect(), onBack),
     [openExport],
   );
   const rowCommands = useMemo<SessionRowCommands>(

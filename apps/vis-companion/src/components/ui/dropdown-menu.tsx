@@ -28,6 +28,7 @@ import {
   dropdownMenuLabelText,
   dropdownMenuLabelVariants,
 } from './dropdown-menu-variants';
+import { COMPACT_MENU } from './menu-sizes';
 import { Popover, PopoverContent } from './popover';
 import { showOption, useAnchoredLayer } from './use-anchored-layer';
 
@@ -125,11 +126,7 @@ function DropdownPanel({ id, label, items, branch, onSubmenu, onChoose, onBack, 
         showOption(event.currentTarget, rows[next]);
       }}
     >
-      {onBack && (
-        <DropdownMenuItem size="sm" variant="back" role="menuitem" tabIndex={-1} onClick={onBack}>
-          <ChevronIcon className="size-3 rotate-180" /> Back
-        </DropdownMenuItem>
-      )}
+      {onBack && <DropdownMenuBack menuItem onSelect={onBack} />}
       {items.map((item) => item.isSeparator ? (
         <DropdownMenuSeparator key={item.id} title={item.hint} />
       ) : (
@@ -448,6 +445,28 @@ export const DropdownMenuItem = forwardRef<HTMLElement, DropdownMenuItemProps>(
   },
 );
 DropdownMenuItem.displayName = 'DropdownMenuItem';
+
+export function DropdownMenuBack({ onSelect, disabled, menuItem }: {
+  onSelect: () => void;
+  disabled?: boolean;
+  menuItem?: boolean;
+}) {
+  return (
+    <>
+      <DropdownMenuItem
+        size="sm"
+        role={menuItem ? 'menuitem' : undefined}
+        tabIndex={menuItem ? -1 : undefined}
+        variant="back"
+        title="Back"
+        icon={<ChevronIcon back className="size-3" />}
+        disabled={disabled}
+        onSelect={onSelect}
+      />
+      <DropdownMenuSeparator className={COMPACT_MENU.separator} />
+    </>
+  );
+}
 
 export const DropdownMenuSeparator = forwardRef<HTMLHRElement, HTMLAttributes<HTMLHRElement>>(
   function DropdownMenuSeparator({ className, ...props }, ref) {

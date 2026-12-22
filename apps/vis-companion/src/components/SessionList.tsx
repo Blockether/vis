@@ -102,7 +102,7 @@ export type SessionRowCommands = {
    */
   archive?: (session: Session, conn: GatewayConn, away: boolean) => Promise<Session>;
   /** Open anchored group choices for this session in its project list, when available. */
-  moveToGroup?: (session: Session, conn: GatewayConn, anchor: HTMLElement) => void;
+  moveToGroup?: (session: Session, conn: GatewayConn, anchor: HTMLElement, onBack?: () => void) => void;
   open: (conn: GatewayConn, sid: string, fresh?: boolean) => void | Promise<void>;
   /** Remember the answers visible on this row before opening its transcript. */
   read?: (conn: GatewayConn, session: Session) => void;
@@ -114,7 +114,7 @@ export type SessionRowCommands = {
   /** Copy the entire conversation and open the fork; absent in standalone rows. */
   fork?: (session: Session, conn: GatewayConn) => Promise<void>;
   /** Show the export formats of this session under `anchor`; absent in standalone rows. */
-  exportSession?: (session: Session, conn: GatewayConn, anchor: HTMLElement) => void;
+  exportSession?: (session: Session, conn: GatewayConn, anchor: HTMLElement, onBack?: () => void) => void;
   /** Ask to delete the session, or the whole selection `ids` with its measured row `heights`. */
   requestDelete: (
     session: Session,
@@ -1078,7 +1078,7 @@ function filingActions({ commands, groupIsArchived, isPutAway, toggleArchive, se
             label: 'Move...',
             name: 'Move',
             icon: <FolderPlusIcon className="size-4" />,
-            onSelect: (anchor) => commands.moveToGroup?.(session, conn, anchor),
+            onSelect: (anchor, onBack) => commands.moveToGroup?.(session, conn, anchor, onBack),
           },
         ]
       : [];
@@ -1417,7 +1417,7 @@ function useRowActions({
               key: 'export',
               label: 'Export',
               icon: <DownloadIcon className="size-4" />,
-              onSelect: (anchor: HTMLElement) => commands.exportSession?.(session, conn, anchor),
+              onSelect: (anchor: HTMLElement, onBack?: () => void) => commands.exportSession?.(session, conn, anchor, onBack),
             },
           ]
         : []),

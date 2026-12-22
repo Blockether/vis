@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   DropdownMenu,
+  DropdownMenuBack,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuNote,
@@ -9,7 +10,6 @@ import {
 import { COMPACT_MENU, PANEL_SIZES } from '@/components/ui/menu-sizes';
 import {
   ArchiveIcon,
-  ChevronIcon,
   FolderPlusIcon,
   NewGroupIcon,
   NewSessionIcon,
@@ -32,16 +32,6 @@ import { fromProjectMenu, type MenuStep } from './project-actions';
 import type { Session } from '../../lib/types';
 import type { ProjectView } from './SessionProjectGroups';
 
-/** Where the new-group form goes back to, and where it goes after it creates the group. */
-function newGroupReturn(
-  step: Extract<MenuStep, { kind: 'new' }>,
-  project: string,
-): { label: string; back: MenuStep; next: MenuStep | 'close' } {
-  return step.from
-    ? { label: `Back to ${project}`, back: { kind: 'manage' }, next: 'close' }
-    : { label: `Back to Private Spaces in ${project}`, back: { kind: 'root' }, next: { kind: 'root' } };
-}
-
 const projectItem = { size: 'sm', className: COMPACT_MENU.item } as const;
 
 /** What a session is called in a list of choices. */
@@ -57,22 +47,18 @@ function Swatch({ color }: { color: string | null }) {
 /** The one field a group action needs, committed by Enter or by the cell beside it. */
 function NameForm({
   label,
-  backLabel,
   value,
   commit,
   isBusy,
-  onBack,
   onChange,
   onCommit,
 }: {
   /** What is being typed, for a reader who cannot see the field: `Private Space name`. */
   label: string;
-  backLabel: string;
   value: string;
   /** The verb on the commit: `Create`. */
   commit: string;
   isBusy: boolean;
-  onBack: () => void;
   onChange: (value: string) => void;
   onCommit: () => void;
 }) {
@@ -84,9 +70,6 @@ function NameForm({
         if (value.trim() !== '') onCommit();
       }}
     >
-      <Button size="icon" aria-label={backLabel} variant="outline" onClick={onBack}>
-        <ChevronIcon back className="size-3.5" />
-      </Button>
       <Input
         autoFocus
         aria-label={label}
@@ -134,6 +117,10 @@ export function MoveSessionMenu({ view }: { view: ProjectView }) {
             }
           }}
         >
+          {moveMenu.onBack && <DropdownMenuBack disabled={moveBusy} onSelect={() => {
+            setMoveMenu(null);
+            moveMenu.onBack?.();
+          }} />}
           {bands.filter((band) => band.id !== moveSource.group_id).map((band) => (
             <DropdownMenuItem
               key={band.id}
@@ -172,7 +159,7 @@ function SelectionMenu({ view, step }: { view: ProjectView; step: Extract<MenuSt
   const hasSelection = selectedIds.length > 0;
   if (step.kind === 'bulk-move') return (
     <>
-      <DropdownMenuItem title="Back" variant="back" onSelect={() => goTo({ kind: 'bulk', section: step.section })} />
+      <DropdownMenuBack onSelect={() => goTo({ kind: 'bulk', section: step.section })} />
       {choices.map((band) => (
         <DropdownMenuItem
           key={band.id}
@@ -219,7 +206,7 @@ function SelectionMenu({ view, step }: { view: ProjectView; step: Extract<MenuSt
 }
 
 function GroupListMenu({ view, step }: { view: ProjectView; step: Extract<MenuStep, { kind: 'root' | 'new' }> }) {
-  const { project, root, conn, getClient } = view.projectSource;
+  const { root, conn, getClient } = view.projectSource;
   const { isGroupRevealed } = view.pageWindow;
   const { revealGroups } = view.groupPages;
   const { setMenu, typed, setTyped, failure, isBusy, goTo, attempt } = view.groupMenu;
@@ -245,26 +232,25 @@ function GroupListMenu({ view, step }: { view: ProjectView; step: Extract<MenuSt
         {failure && <DropdownMenuNote>{failure}</DropdownMenuNote>}
       </>
     );
-    return (
-      <>
-        <NameForm
-          label="Private Space name"
-          backLabel={newGroupReturn(step, project).label}
-          onBack={() => goTo(newGroupReturn(step, project).back)}
-          value={typed}
-          commit="Create"
-          isBusy={isBusy}
-          onChange={setTyped}
-          onCommit={() =>
-            void attempt(
-              () => getClient(conn).createSessionGroup(root, typed.trim()),
-              newGroupReturn(step, project).next,
-            )
-          }
-        />
-        {failure && <DropdownMenuNote>{failure}</DropdownMenuNote>}
-      </>
-    );
+  return (
+    <>
+      <DropdownMenuBack disabled={isBusy} onSelect={() => goTo(step.from ? { kind: 'manage' } : { kind: 'root' })} />
+      <NameForm
+        label="Private Space name"
+        value={typed}
+        commit="Create"
+        isBusy={isBusy}
+        onChange={setTyped}
+        onCommit={() =>
+          void attempt(
+            () => getClient(conn).createSessionGroup(root, typed.trim()),
+            step.from ? 'close' : { kind: 'root' },
+          )
+        }
+      />
+      {failure && <DropdownMenuNote>{failure}</DropdownMenuNote>}
+    </>
+  );
 }
 
 function workingSessions(count: number) {
@@ -289,12 +275,14 @@ function ArchiveMenu({ view, step }: { view: ProjectView; step: Extract<MenuStep
       : null;
   return (
     <>
-      <DropdownMenuItem
-        title={count > 0 ? 'Keep them' : 'Back'}
-        icon={<ArchiveIcon className="size-3.5" />}
-        disabled={isBusy}
-        onSelect={() => goTo({ kind: 'project' })}
-      />
+      {count > 0 ? (
+        <DropdownMenuItem
+          title="Keep them"
+          icon={<ArchiveIcon className="size-3.5" />}
+          disabled={isBusy}
+          onSelect={() => goTo({ kind: 'project' })}
+        />
+      ) : <DropdownMenuBack disabled={isBusy} onSelect={() => goTo({ kind: 'project' })} />}
       {count > 0 ? (
         <DropdownMenuItem
           title={isBusy ? 'Archiving...' : `Archive ${count} ${count === 1 ? 'session' : 'sessions'}`}
@@ -320,9 +308,7 @@ function ManageProjectMenu({ view }: { view: ProjectView }) {
   if (!menu) return null;
   return (
     <>
-      <DropdownMenuItem {...projectItem} title="Back" variant="back" icon={<ChevronIcon className="rotate-180" />}
-        onSelect={() => goTo({ kind: 'project' })} />
-      <DropdownMenuSeparator className={COMPACT_MENU.separator} />
+      <DropdownMenuBack onSelect={() => goTo({ kind: 'project' })} />
       {projectActions && group.projectId && (
         <>
           <DropdownMenuItem {...projectItem}
@@ -511,7 +497,7 @@ function GroupActionsMenu({ view, step }: { view: ProjectView; step: Extract<Men
   const { bands } = view.groupBands;
   const { filed } = view.filedRows;
   const {
-    setRenamingGroupId, setSettingsTarget, setMenu, startSelectMode, failure, goTo, attempt,
+    setRenamingGroupId, setSettingsTarget, setMenu, startSelectMode, failure, isBusy, goTo, attempt,
   } = view.groupMenu;
   const { deleteGroup } = view.groupActions;
   const band = bands.find((one) => one.id === step.id);
@@ -544,16 +530,10 @@ function GroupActionsMenu({ view, step }: { view: ProjectView; step: Extract<Men
       </>
     );
   }
-  // COLOUR IS A PALETTE, NOT A COLUMN. Eight named rows stood as tall as the
-  // verbs above them and read as eight more of them; a tile says what it does
-  // by BEING the colour, so the choice is two rows of four and the group's own
-  // is the one wearing the accent frame (the pen strip in `AnnotationLayer`).
-  // Nothing is titled over it, either: a strip of colours under the row that
-  // asked for them needs no band spelling this group's name a third time, and
-  // a tile both picks and returns, so the step keeps its own way out.
   if (step.kind === 'colour')
     return (
       <>
+        <DropdownMenuBack disabled={isBusy} onSelect={() => goTo(here)} />
         <div
           role="group"
           aria-label={`Colour for ${band.name}`}

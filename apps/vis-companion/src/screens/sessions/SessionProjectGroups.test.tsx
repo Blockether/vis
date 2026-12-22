@@ -749,11 +749,24 @@ describe('ProjectGroup groups', () => {
     expect(list.querySelectorAll(`[data-session-id="${LOOSE.id}"]`)).toHaveLength(1);
   });
 
+  it('returns from the palette without changing the Space colour', async () => {
+    const updateSessionGroup = vi.fn();
+    const { user } = mount(machine({ updateSessionGroup }));
+    await band('Wallet work');
+    await user.click(screen.getByRole('button', { name: 'Actions for Wallet work' }));
+    await user.click(screen.getByText('Choose colour'));
+    await user.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.getByText('Choose colour')).toBeVisible();
+    expect(updateSessionGroup).not.toHaveBeenCalled();
+  });
+
   it('creates a group from the project menu', async () => {
     const { client, user } = mount();
     await band('Wallet work');
     await user.click(screen.getByRole('button', { name: `Actions for ${STORY_NEWER_PROJECT.name}` }));
     await user.click(within(sheet(STORY_NEWER_PROJECT.name)).getByText('Manage project'));
+    await user.click(within(sheet(STORY_NEWER_PROJECT.name)).getByText('New Private Space'));
+    await user.click(screen.getByRole('button', { name: 'Back' }));
     await user.click(within(sheet(STORY_NEWER_PROJECT.name)).getByText('New Private Space'));
     await user.type(screen.getByLabelText('Private Space name'), 'Receipts');
     await user.click(screen.getByRole('button', { name: 'Create' }));
@@ -1013,6 +1026,17 @@ describe('ProjectGroup groups', () => {
     expect(screen.getByText('That did not reach the machine. Try again.')).toBeVisible();
   });
 
+  it('returns from a move to the same session menu', async () => {
+    finePointer();
+    const { user, client } = mount();
+    await band('Wallet work');
+    await user.click(screen.getByRole('button', { name: `Actions for ${LOOSE.title}` }));
+    await user.click(within(sheet(`${LOOSE.title} actions`)).getByText('Move'));
+    await user.click(within(sheet(`Move ${LOOSE.title} to Space`)).getByText('Back'));
+    expect(within(sheet(`${LOOSE.title} actions`)).getByText('Move')).toBeVisible();
+    expect(client.assignSessionGroup).not.toHaveBeenCalled();
+  });
+
   it('keeps popup move choices visible and retryable after a failed filing', async () => {
     const assignSessionGroup = vi.fn()
       .mockRejectedValueOnce(new Error('Offline'))
@@ -1217,6 +1241,11 @@ describe('ProjectGroup groups', () => {
       fireEvent.click(selectAll('Sessions'));
       const menu = await openActions(sessionsActions);
       expect(menu.queryByRole('button', { name: 'Remove from Space' })).toBeNull();
+      fireEvent.click(menu.getByRole('button', { name: 'Move to Space…' }));
+      const back = menu.getByRole('button', { name: 'Back' });
+      expect(back.querySelector('svg')).toBeTruthy();
+      expect(back.nextElementSibling?.tagName).toBe('HR');
+      fireEvent.click(back);
       fireEvent.click(menu.getByRole('button', { name: 'Move to Space…' }));
       fireEvent.click(menu.getByRole('button', { name: 'Wallet work' }));
       await waitFor(() => expect(client.assignSessionGroup).toHaveBeenCalledTimes(ROWS.length - 2));

@@ -63,7 +63,7 @@ export type SessionHeaderModel = Readonly<{
 export type SessionHeaderCommands = Readonly<{
   toggleArtifacts: () => void;
   /** Show the export formats under `anchor`. Absent for a session without turns. */
-  exportSession?: (anchor: AnchorBox) => void;
+  exportSession?: (anchor: AnchorBox, onBack: () => void) => void;
   onMenuOpen?: () => void;
   promptAudit?: () => void;
   settings?: () => void;
@@ -297,7 +297,7 @@ export function SessionHeader({
         <DropdownMenu open onOpenChange={closeMenu}><DropdownMenuContent label="Session actions" at={menu} className="border border-edge py-(--layout-xs)">
           <SessionMenuLinks {...{ commands, closeMenu, setRenaming, apps }} />
           <SessionMenuArtifacts {...{ model, produced, closeMenu, commands, shortId, copy, copySessionId }} />
-          <SessionMenuActions {...{ commands, kebab, closeMenu, deleteArmed, setDeleteArmed }} />
+          <SessionMenuActions {...{ commands, kebab, openMenu, closeMenu, deleteArmed, setDeleteArmed }} />
         </DropdownMenuContent></DropdownMenu>
       )}
     </header>
@@ -400,9 +400,10 @@ function SessionMenuArtifacts({ model, produced, closeMenu, commands, shortId, c
   );
 }
 
-function SessionMenuActions({ commands, kebab, closeMenu, deleteArmed, setDeleteArmed }: {
+function SessionMenuActions({ commands, kebab, openMenu, closeMenu, deleteArmed, setDeleteArmed }: {
   commands: SessionHeaderCommands;
   kebab: React.RefObject<HTMLButtonElement | null>;
+  openMenu: () => void;
   closeMenu: () => void;
   deleteArmed: boolean;
   setDeleteArmed: React.Dispatch<React.SetStateAction<boolean>>;
@@ -419,7 +420,7 @@ function SessionMenuActions({ commands, kebab, closeMenu, deleteArmed, setDelete
             // The formats hang from the same control as this menu, which stays on screen.
             const anchor = kebab.current?.getBoundingClientRect();
             closeMenu();
-            if (anchor) commands.exportSession?.(anchor);
+            if (anchor) commands.exportSession?.(anchor, openMenu);
           }}
         />
       )}

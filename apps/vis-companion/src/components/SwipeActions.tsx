@@ -88,7 +88,7 @@ export interface SwipeAction {
    * menu can hang it under the thing the thumb actually touched — the row's own
    * strip is gone by the time the menu paints.
    */
-  onSelect: (anchor: HTMLElement) => void;
+  onSelect: (anchor: HTMLElement, onBack?: () => void) => void;
 }
 
 /**
@@ -274,8 +274,11 @@ function RowActionMenu({
                   variant={action.tone === 'danger' ? 'destructive' : 'default'}
                   onSelect={() => {
                     const anchor = triggerRef.current;
+                    const origin = anchorRef.current;
                     dismiss();
-                    if (anchor) action.onSelect(anchor);
+                    if (anchor) action.onSelect(anchor, () => {
+                      if (anchor.isConnected) openFrom(origin ?? anchor.getBoundingClientRect());
+                    });
                   }}
                 />
               </Fragment>
