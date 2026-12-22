@@ -3235,7 +3235,6 @@ function DigestPanels({ chunks, hasRun, thinking, children }: {
  * Open the row to see thinking, code, Activity and errors. Mirrors `render/step-digest-entries`.
  */
 function StepDigest({
-  progress,
   thinking,
   attachments,
   chunks,
@@ -3245,7 +3244,6 @@ function StepDigest({
   onToggle,
   children,
 }: {
-  progress: string;
   thinking: string;
   attachments: IterationAttachment[];
   chunks: Chunk[];
@@ -3285,7 +3283,7 @@ function StepDigest({
         : [],
     ),
   ];
-  const { icon, title } = digestCaption(thinking, activity.rows, forms, attachments, counts, progress);
+  const { icon, title } = digestCaption(thinking, activity.rows, forms, attachments, counts);
   // Total measured time of the steps, not wall time across concurrent calls.
   const measured = forms.reduce(
     (total, form) => total + (formatDuration(form.duration_ms) == null ? 0 : form.duration_ms!),
@@ -3791,7 +3789,6 @@ const TraceSegment = memo(function TraceSegment({
       <GoalUpdates segment={segment} live={live} open={ready} />
       {digest && (
         <StepDigest
-          progress={segment.head.prose}
           thinking={thinking}
           attachments={attachments}
           chunks={chunks}

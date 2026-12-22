@@ -419,6 +419,15 @@ pub struct Stream {
 impl Stream {
     pub fn new(request: &CanonicalRequest, facts: &ProviderFacts) -> Self {
         let mut output = Output::new(&request.model, facts);
+        output.data.continuation.thinking_titles = request.stream
+            && matches!(
+                facts.provider.as_str(),
+                "anthropic" | "anthropic-coding-plan"
+            )
+            && facts
+                .extra_body
+                .get("thinking")
+                .is_some_and(|t| t["display"] == "titles");
         output.data.continuation.public_updates = facts
             .extra_body
             .get("thinking")

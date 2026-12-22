@@ -1068,9 +1068,9 @@ impl StreamDeadline {
 
     fn event(&mut self, now: u64, event: &StreamEvent) {
         let progresses = match event {
-            StreamEvent::TextDelta { text, .. } | StreamEvent::ThinkingDelta { text, .. } => {
-                !text.is_empty()
-            }
+            StreamEvent::TextDelta { text, .. }
+            | StreamEvent::ThinkingTitle { text }
+            | StreamEvent::ThinkingDelta { text, .. } => !text.is_empty(),
             StreamEvent::ToolCallDelta { arguments, .. } => !arguments.is_empty(),
             StreamEvent::Progress
             | StreamEvent::ToolCallStart { .. }

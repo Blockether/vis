@@ -764,7 +764,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                 }
             }
             turn.input.turn_features.get_or_insert_with(Default::default)
-                .entry("thinking_display").or_insert_with(|| json!(thinking_display(interactive && summaries)));
+                .entry("thinking_display").or_insert_with(|| json!(thinking_display(interactive && summaries, updates)));
             let base = std::sync::Arc::new(base);
             let (cache_state, cache) = if let Some(position) = turn.position
                 && let Some(baseline) = standing_fields
@@ -3298,16 +3298,21 @@ pub(crate) async fn council_group(gw: &Gateway, facts: &SessionFacts) -> Option<
 }
 
 // Anthropic selects one display mode. Tool titles are independent of summaries.
-fn thinking_display(summaries: bool) -> &'static str {
-    if summaries { "summarized" } else { "omitted" }
+fn thinking_display(summaries: bool, updates: bool) -> &'static str {
+    match (summaries, updates) {
+        (false, _) => "omitted",
+        (true, true) => "auto",
+        (true, false) => "summarized",
+    }
 }
 
 #[cfg(test)]
 mod tests {
     #[test]
     fn thinking_summary_selects_summaries_instead_of_progress_notes() {
-        assert_eq!(super::thinking_display(true), "summarized");
-        assert_eq!(super::thinking_display(false), "omitted");
+        assert_eq!(super::thinking_display(true, true), "auto");
+        assert_eq!(super::thinking_display(true, false), "summarized");
+        assert_eq!(super::thinking_display(false, true), "omitted");
     }
 
     #[test]

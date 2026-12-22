@@ -1223,6 +1223,9 @@ impl<P: Policy> Driver<'_, P> {
             origin: reply.route.clone().or_else(|| request.route.clone()),
             finish: reply.finish.clone(),
         };
+        if reply.continuation.thinking_titles {
+            assistant.parts.mark_thinking_titles();
+        }
         let mut calls = self.invocations(&assistant);
         assistant.parts.mark_kind(if calls.is_empty() {
             MessageKind::AssistantResponse

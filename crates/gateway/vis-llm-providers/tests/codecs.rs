@@ -993,3 +993,42 @@ fn claude_56_replays_signed_blocks_in_place_after_text() {
         "drop_block"
     );
 }
+
+#[test]
+fn native_titles_are_not_summary_deltas() {
+    let mut facts = ProviderFacts {
+        provider: "anthropic-coding-plan".into(),
+        ..Default::default()
+    };
+    facts.extra_body.insert(
+        "thinking".into(),
+        json!({"type":"adaptive","display":"titles"}),
+    );
+    let mut stream = messages::Stream::new(
+        &CanonicalRequest {
+            stream: true,
+            model: "claude-opus-5-6".into(),
+            ..Default::default()
+        },
+        &facts,
+    );
+    let mut feed = |data| stream.feed(Event::Json { name: None, data });
+    feed(
+        json!({"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}),
+    );
+    let events = feed(
+        json!({"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Checking totals.\n"}}),
+    );
+    assert_eq!(
+        events,
+        vec![StreamEvent::ThinkingTitle {
+            text: "Checking totals.".into()
+        }]
+    );
+    feed(
+        json!({"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"sig"}}),
+    );
+    let reply = stream.response();
+    assert!(reply.continuation.thinking_titles);
+    assert_eq!(reply.parts, vec![thinking("Checking totals.\n", "sig")]);
+}

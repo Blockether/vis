@@ -92,6 +92,7 @@ export function runningTurnPhase(
       // The model is silent. The line under this one says for how long and what comes next.
       return `${agentName} is waiting for ${progress.model ?? 'the provider'} ${suffix}`;
     case 'provider-call':
+      if (progress.phrase) return progress.phrase.replace(/[.…。]+$/u, '');
       // Naming the model is what makes this line change during the longest
       // silence of the turn: "sent" -> "calling claude-opus-5" -> "thinking".
       return `${agentName} is calling ${progress.model ?? 'the provider'} ${suffix}`;

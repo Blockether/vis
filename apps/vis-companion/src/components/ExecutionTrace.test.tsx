@@ -609,12 +609,12 @@ describe('execution grouping', () => {
   );
 });
 
-it('separates legacy Astra notes and labels untitled code from public progress', () => {
+it('separates legacy Astra notes without repeating progress as the step title', () => {
   const view = renderOpenSteps(<IterationTrace whole iterations={[{
     id: 'notes', model: 'gpt-6.3-astra', assistant_prose: 'Sprawdzam harmonogramy.Jeśli się uda, porównam wyniki.',
     forms: [{ source: 'check()', error: 'failure' }],
   }]} />);
   expect(view.getByText('Sprawdzam harmonogramy.', { selector: 'p' })).toBeVisible();
   expect(view.getByText('Jeśli się uda, porównam wyniki.', { selector: 'p' })).toBeVisible();
-  expect(view.getByRole('button', { name: /Collapse steps: Sprawdzam harmonogramy/ })).toBeVisible();
+  expect(view.getByRole('button', { name: /Collapse steps: Execution failed/ })).toBeVisible();
 });

@@ -321,6 +321,9 @@ impl Step {
     }
 
     pub fn thinking(&self) -> Option<String> {
+        if self.assistant.parts.thinking_titles() {
+            return None;
+        }
         let text: String = self
             .assistant
             .parts
@@ -832,6 +835,23 @@ pub(crate) fn progress_prose(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_titles_stay_in_signed_replay_only() {
+        let mut step = tool_step();
+        step.assistant.parts.push(
+            Content::Thinking {
+                text: "Checking orders.".into(),
+                signature: Some("signed".into()),
+                redacted: false,
+            }
+            .into(),
+        );
+        assert_eq!(step.thinking().as_deref(), Some("Checking orders."));
+        step.assistant.parts.mark_thinking_titles();
+        assert_eq!(step.thinking(), None);
+        assert_eq!(step.assistant.parts.len(), 2);
+    }
 
     fn tool_step() -> Step {
         let call = ToolCall {

@@ -610,9 +610,9 @@ describe('the streamed note of a running step', () => {
     };
   }
   /** Whether `note` paints above the last step row. */
-  const noteAboveDigest = (note: string) => {
+  const noteAboveDigest = (note: string, heading: string) => {
     const text = document.body.textContent ?? '';
-    return text.includes(note) && text.indexOf(note) < text.lastIndexOf('Thinking');
+    return text.includes(note) && text.indexOf(note) < text.lastIndexOf(heading);
   };
 
   it('paints the note above the digest while it streams and after the step', async () => {
@@ -623,12 +623,12 @@ describe('the streamed note of a running step', () => {
       emit({ type: 'content.block.delta', iteration: 1, block_id: 't-live:reasoning:1', field: 'text', text: 'Plan it.', offset: 0, seq: 2, run });
       emit({ type: 'content.block.delta', iteration: 1, block_id: 't-live:content:1', field: 'markdown', text: 'Looking for the footer.', offset: 0, seq: 3, run });
     });
-    await waitFor(() => expect(noteAboveDigest('Looking for the footer.')).toBe(true));
+    await waitFor(() => expect(noteAboveDigest('Looking for the footer.', 'Plan it.')).toBe(true));
     act(() => {
       emit({ type: 'content.block.delta', iteration: 1, block_id: 't-live:assistant-prose:1', field: 'markdown', text: 'Looking for the footer.', offset: 0, seq: 4, run });
     });
     await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(noteAboveDigest('Looking for the footer.')).toBe(true);
+    expect(noteAboveDigest('Looking for the footer.', 'Plan it.')).toBe(true);
   });
 
   it('paints the note of a later step above its own digest', async () => {
@@ -643,7 +643,7 @@ describe('the streamed note of a running step', () => {
       emit({ type: 'content.block.delta', iteration: 2, block_id: 't-live:reasoning:2', field: 'text', text: 'Now read.', offset: 0, seq: 5, run });
       emit({ type: 'content.block.delta', iteration: 2, block_id: 't-live:content:2', field: 'markdown', text: 'Now I read a.', offset: 0, seq: 6, run });
     });
-    await waitFor(() => expect(noteAboveDigest('Now I read a.')).toBe(true));
+    await waitFor(() => expect(noteAboveDigest('Now I read a.', 'Now read.')).toBe(true));
     const text = document.body.textContent ?? '';
     expect(text.indexOf('First I list.')).toBeLessThan(text.indexOf('Now I read a.'));
   });
@@ -744,6 +744,17 @@ describe('the wait between a submit and the first token', () => {
       expect(phase.closest('[aria-hidden="true"], [role="status"]')).toHaveClass('select-none');
     }
     expect(screen.queryByText(/Vis is transcribing/)).toBeNull();
+    act(() => emit({
+      type: 'turn.progress', session_id: 's1', turn_id: 't-live', iteration: 1,
+      progress: 'provider-call', phrase: 'Checking order totals.', seq: 5,
+    }));
+    expect((await screen.findAllByText(/Checking order totals/)).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Checking order totals\.{4}/)).toBeNull();
+    act(() => emit({
+      type: 'content.block.delta', session_id: 's1', turn_id: 't-live', iteration: 1,
+      block_id: 't-live:assistant-prose:1', field: 'markdown', text: 'Found a duplicate.', offset: 0, seq: 6,
+    }));
+    await waitFor(() => expect(screen.queryAllByText(/Checking order totals/)).toHaveLength(0));
   });
 
   it('says how long the model is silent and when Svar acts, until output arrives', async () => {
