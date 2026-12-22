@@ -455,8 +455,9 @@ ol.markdown-list > li::before {
   padding-left: 0;
 }
 
-[data-mermaid-block] + p > em:only-child {
-  font-size: 80%;
+[data-mermaid-block] + p:has(> em:only-child) {
+  text-align: center;
+  & > em { font-size: 80%; }
 }
 
 /* A figure following a list shares the text column with the last item.
