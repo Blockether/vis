@@ -1714,6 +1714,39 @@ mod tests {
     const PROBE_MODE: &str = "VIS_TEST_WORKER_ACCESS";
     const PROBE_PORT: &str = "VIS_TEST_WORKER_PORT";
 
+    fn in_app_container() -> bool {
+        use windows_sys::Win32::{
+            Foundation::CloseHandle,
+            Security::{GetTokenInformation, TOKEN_QUERY, TokenIsAppContainer},
+            System::Threading::{GetCurrentProcess, OpenProcessToken},
+        };
+
+        let mut token = std::ptr::null_mut();
+        let mut flag = 0u32;
+        let mut used = 0;
+        let size = std::mem::size_of_val(&flag) as u32;
+        // SAFETY: The handle is queried only after a successful open. Both
+        // output pointers remain valid until the synchronous query returns.
+        let read = unsafe {
+            assert_ne!(
+                OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token),
+                0
+            );
+            let result = GetTokenInformation(
+                token,
+                TokenIsAppContainer,
+                std::ptr::addr_of_mut!(flag).cast(),
+                size,
+                &mut used,
+            );
+            CloseHandle(token);
+            result
+        };
+        assert_ne!(read, 0);
+        assert_eq!(used, size);
+        flag != 0
+    }
+
     #[test]
     fn worker_access_probe() {
         use std::net::{Ipv4Addr, SocketAddrV4, TcpStream};
@@ -1723,6 +1756,7 @@ mod tests {
             Ok("jailed") => true,
             _ => return,
         };
+        assert_eq!(in_app_container(), jailed);
         let port = std::env::var(PROBE_PORT).unwrap().parse::<u16>().unwrap();
         let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, port);
         let connection = TcpStream::connect_timeout(&address.into(), Duration::from_secs(5));
@@ -1732,8 +1766,16 @@ mod tests {
             return;
         }
         let error = connection.unwrap_err();
-        println!("worker loopback refused: {error}");
-        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{error}");
+        // The Windows ARM runner drops the connection attempt. The parent
+        // verifies a live listener on both sides of this probe and no accept.
+        println!("worker loopback failed: {error}");
+        assert!(
+            matches!(
+                error.kind(),
+                io::ErrorKind::PermissionDenied | io::ErrorKind::TimedOut
+            ),
+            "{error}"
+        );
         let outside = PathBuf::from(std::env::var_os("VIS_TEST_OUTSIDE").unwrap());
         fs::write("inside.txt", b"allowed").unwrap();
         assert!(fs::read(outside.join("private.txt")).is_err());
@@ -1812,10 +1854,17 @@ mod tests {
             command
         };
         // Prove the same binary reaches this live listener without confinement.
-        let control = host_worker(probe("control"), &purpose, LaunchStdio::default()).unwrap();
-        expect_worker(control, "worker loopback connected");
-        let (_, peer) = listener.accept().unwrap();
-        assert!(peer.ip().is_loopback());
+        let check_listener = || {
+            let control = host_worker(probe("control"), &purpose, LaunchStdio::default()).unwrap();
+            expect_worker(control, "worker loopback connected");
+            let (_, peer) = listener.accept().unwrap();
+            assert!(peer.ip().is_loopback());
+            assert_eq!(
+                listener.accept().unwrap_err().kind(),
+                io::ErrorKind::WouldBlock
+            );
+        };
+        check_listener();
 
         let launch = |resources| {
             let boot = vec![package.clone()];
@@ -1846,6 +1895,7 @@ mod tests {
             listener.accept().unwrap_err().kind(),
             io::ErrorKind::WouldBlock
         );
+        check_listener();
         assert_eq!(fs::read(run.join("inside.txt")).unwrap(), b"allowed");
         assert_eq!(fs::read(outside.join("private.txt")).unwrap(), b"private");
         assert!(!outside.join("unexpected.txt").try_exists().unwrap());
