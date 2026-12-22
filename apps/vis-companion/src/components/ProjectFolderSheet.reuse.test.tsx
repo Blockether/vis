@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Capacitor } from '@capacitor/core';
 import { ProjectFolderSheet } from './ProjectFolderSheet';
@@ -349,10 +349,8 @@ describe('creating a folder', () => {
   });
 });
 
-// Regression, user report: every open of the sheet listed the folders again from
-// nothing, and the "New project" band repeated the control that opened it.
-describe('a reopened sheet shows its folders at once', () => {
-  it('draws the remembered rows before the fresh read answers', async () => {
+describe('folder listings belong to one open sheet and client', () => {
+  it('waits for the new listing before showing or offering any previously visible folder', async () => {
     const client = machine();
     const props = {
       label: 'tower',
@@ -371,12 +369,78 @@ describe('a reopened sheet shows its folders at once', () => {
     let answer: (rows: BrowseListing) => void = () => {};
     client.browse.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
     render(<ProjectFolderSheet {...props} />);
-    expect(screen.getByRole('button', { name: /tools/ })).toBeVisible();
-    expect(screen.queryByText('Reading folders...')).toBeNull();
-    // It still asks again, so a new folder shows up.
+    expect(screen.queryByRole('button', { name: /tools/ })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Use project' })).toBeDisabled();
     await waitFor(() => expect(client.browse).toHaveBeenCalledTimes(2));
-    answer({ ...listing(CODE), entries: [...TREE[CODE], entry('fresh', CODE)] });
+    expect(screen.getByText('Reading folders...')).toBeVisible();
+    answer({ ...listing(CODE), entries: [entry('fresh', CODE)] });
     expect(await screen.findByRole('button', { name: /fresh/ })).toBeVisible();
+    expect(screen.queryByRole('button', { name: /tools/ })).toBeNull();
+  });
+
+  it('still shows a parent immediately within one opening, then drops denied rows and target', async () => {
+    const { client } = sheet();
+    await userEvent.click(await screen.findByRole('button', { name: /^vis/ }));
+    await screen.findByRole('button', { name: /^src/ });
+    let deny!: (error: Error) => void;
+    client.browse.mockImplementationOnce(() => new Promise((_, reject) => { deny = reject; }));
+    await userEvent.click(screen.getByRole('button', { name: 'code' }));
+    expect(screen.getByRole('button', { name: /tools/ })).toBeVisible();
+    await waitFor(() => expect(client.browse).toHaveBeenCalledTimes(3));
+    deny(new Error('Access denied'));
+    await screen.findByText('Access denied');
+    expect(screen.queryByRole('button', { name: 'code' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Use project' })).toBeDisabled();
+  });
+
+  it('resets the field and drops old rows and late replies on a client switch', async () => {
+    const first = machine();
+    const second = machine();
+    const panel = (client: ReturnType<typeof machine>) => (
+      <ProjectFolderSheet label="tower" mode="add" at={null} startAt={VIS}
+        client={client as unknown as GatewayClient} knownRoots={new Set()} onCancel={vi.fn()} onChoose={vi.fn()} />
+    );
+    const view = render(panel(first));
+    await screen.findByRole('button', { name: /tools/ });
+    let answer!: (rows: BrowseListing) => void;
+    first.browse.mockImplementationOnce(() => new Promise(resolve => { answer = resolve; }));
+    await userEvent.type(screen.getByLabelText('Filter folders or type a path'), '~/private/');
+    await waitFor(() => expect(first.browse).toHaveBeenCalledTimes(2));
+    second.browse.mockRejectedValue(new Error('No permission'));
+    view.rerender(panel(second));
+    expect(screen.getByLabelText('Filter folders or type a path')).toHaveValue('');
+    expect(screen.queryByRole('button', { name: /tools/ })).toBeNull();
+    await screen.findByText('No permission');
+    await act(async () => answer(listing(VIS)));
+    expect(second.browse).toHaveBeenCalledExactlyOnceWith(CODE, expect.anything());
+    expect(screen.queryByRole('button', { name: /^src/ })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Use project' })).toBeDisabled();
+  });
+
+  it.each(['close', 'switch'])('ignores a folder created after %s', async action => {
+    const { client, onChoose, view } = sheet();
+    await screen.findByRole('button', { name: /tools/ });
+    let finish!: (value: { path: string }) => void;
+    client.createDirectory.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    await userEvent.type(screen.getByLabelText('Filter folders or type a path'), 'fresh');
+    await userEvent.click(screen.getByRole('button', { name: 'Create project ~/code/fresh' }));
+    expect(client.createDirectory).toHaveBeenCalledExactlyOnceWith(CODE, 'fresh');
+    if (action === 'close') view.unmount();
+    else view.rerender(
+      <ProjectFolderSheet label="tower" mode="add" at={null} startAt={VIS}
+        client={machine() as unknown as GatewayClient} knownRoots={new Set()} onCancel={vi.fn()} onChoose={onChoose} />,
+    );
+    await act(async () => finish({ path: `${CODE}/fresh` }));
+    expect(onChoose).not.toHaveBeenCalled();
+  });
+
+  it('rejects a listing without a resolved path before caching it', async () => {
+    const client = machine();
+    client.browse.mockResolvedValueOnce({ ...listing(CODE), path: '' });
+    sheet({ client: client as unknown as GatewayClient });
+    expect(await screen.findByText('Invalid folder listing')).toBeVisible();
+    expect(screen.queryByRole('button', { name: /tools/ })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Use project' })).toBeDisabled();
   });
 
   it('has no title band when it adds a project', async () => {

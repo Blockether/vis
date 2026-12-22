@@ -85,42 +85,23 @@ function entryMeta(entry: BrowseEntry): string | undefined {
   return entry.entry_count === 0 ? 'empty' : undefined;
 }
 
-/**
- * The last listing of each folder, per machine, for this app's life. Reopening the
- * sheet or stepping back into a folder shows its rows at once, and a fresh read
- * replaces them quietly. Before this, every open waited on `GET /v1/fs` again.
- */
-const LISTINGS = new WeakMap<GatewayClient, Map<string, BrowseListing>>();
-
 /** How soon a listing with folders still waiting for macOS is read again. */
 export const PENDING_RETRY_MS = 3000;
 
-/** The remembered listing for a folder as asked (`~/code`) or as resolved. */
-function cachedListing(client: GatewayClient, path: string): BrowseListing | null {
-  return LISTINGS.get(client)?.get(path.replace(/(.)\/+$/, '$1')) ?? null;
+function folderKey(path: string) {
+  return path.replace(/(.)\/+$/, '$1');
 }
 
-/** Remember a listing under the path that asked for it and under its own path. */
-function rememberListing(client: GatewayClient, asked: string, rows: BrowseListing): void {
-  let byPath = LISTINGS.get(client);
-  if (!byPath) LISTINGS.set(client, (byPath = new Map()));
-  for (const key of [asked, rows.path, homeify(rows.path, rows.home)]) {
-    byPath.set(key.replace(/(.)\/+$/, '$1'), rows);
-  }
-}
-
-/**
- * The listing of `wanted` on this machine. A remembered listing shows at once and is
- * read again once per opening. A typed path waits a moment before it asks, unless
- * its folder is already remembered.
- */
+// The client can outlive a permission change. Only remember folders while
+// this sheet is open so going back is fast without exposing a prior listing.
 function useFolderListing(client: GatewayClient, wanted: string, isTyping: boolean) {
+  const [folders, setFolders] = useState(() => new Map<string, BrowseListing>());
   const [read, setRead] = useState<BrowseListing | null>(null);
   // The folder read fresh in THIS opening; a remembered listing still gets one read.
   const [freshFor, setFreshFor] = useState<string | null>(null);
   const [failure, setFailure] = useState<{ path: string; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const remembered = cachedListing(client, wanted);
+  const remembered = folders.get(folderKey(wanted));
   const listing = remembered ?? read;
   // `~/vis/` names the very folder already on screen, so the fetch is skipped and the
   // rows never move.
@@ -136,13 +117,28 @@ function useFolderListing(client: GatewayClient, wanted: string, isTyping: boole
       void client
         .browse(wanted, controller.signal)
         .then((rows) => {
-          rememberListing(client, wanted, rows);
+          if (controller.signal.aborted) return;
+          if (!rows || typeof rows.path !== 'string' || !rows.path || typeof rows.home !== 'string' || !Array.isArray(rows.entries)) {
+            throw new Error('Invalid folder listing');
+          }
+          setFolders(previous => {
+            const next = new Map(previous);
+            for (const key of [wanted, rows.path, homeify(rows.path, rows.home)]) {
+              next.set(folderKey(key), rows);
+            }
+            return next;
+          });
           setRead(rows);
           setFreshFor(rows.path);
           setFailure(null);
         })
         .catch((cause: unknown) => {
           if (controller.signal.aborted) return;
+          // A failed refresh invalidates cached aliases. A new path can be
+          // denied while the current home listing is still valid.
+          setFolders(previous => previous.has(folderKey(wanted)) ? new Map() : previous);
+          setRead(null);
+          setFreshFor(null);
           setFailure({ path: wanted, message: (cause as Error).message });
         })
         .finally(() => {
@@ -173,16 +169,7 @@ const WORDS = {
   pick: { title: 'Choose folder', close: 'choose folder', use: 'Use folder', create: 'Create folder' },
 } as const;
 
-export function ProjectFolderSheet({
-  label,
-  mode,
-  at,
-  client,
-  startAt,
-  knownRoots,
-  onCancel,
-  onChoose,
-}: {
+type FolderProps = {
   /** The machine whose files these are — the title says it, so no row has to. */
   label: string;
   /**
@@ -199,7 +186,27 @@ export function ProjectFolderSheet({
   knownRoots: Set<string>;
   onCancel: () => void;
   onChoose: (root: string) => void | Promise<void>;
-}) {
+};
+
+export function ProjectFolderSheet(props: FolderProps) {
+  const [scope, setScope] = useState({ client: props.client, key: 0 });
+  if (scope.client !== props.client) {
+    setScope({ client: props.client, key: scope.key + 1 });
+    return null;
+  }
+  return <FolderBrowser key={scope.key} {...props} />;
+}
+
+function FolderBrowser({
+  label,
+  mode,
+  at,
+  client,
+  startAt,
+  knownRoots,
+  onCancel,
+  onChoose,
+}: FolderProps) {
   const words = WORDS[mode];
   const [dir, setDir] = useState(() => startingDir(startAt) ?? '~');
   // The one field's text: a filter for the folder on screen, or a path (see `isPathQuery`).
@@ -222,11 +229,14 @@ export function ProjectFolderSheet({
     exact, target, alreadyProject, createName, isCreatable, createdPath, isEnterCreate,
   } = folderChoices(listing, settled, knownRoots, typedSplit, query, isGitOnly, isEmptyHidden);
 
+  const fieldRef = useRef<HTMLInputElement>(null);
   const choose = useCallback(
     async (pick: () => Promise<string>) => {
       setSaving(true);
       try {
-        await onChoose(await pick());
+        const path = await pick();
+        // Closing the sheet or switching clients detaches this opening's field.
+        if (fieldRef.current) await onChoose(path);
       } catch (cause) {
         setError((cause as Error).message);
         setSaving(false);
@@ -259,8 +269,6 @@ export function ProjectFolderSheet({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onCancel]);
-
-  const fieldRef = useRef<HTMLInputElement>(null);
 
   // The sheet opens ready to type in, like a new session's composer: only where a
   // keyboard is already on screen, because on a phone the focus raises the virtual one.
