@@ -1,3 +1,4 @@
+import { removeInBackground, useRemovalNotices } from './background-delete';
 import { deleteInOrder } from './delete-in-order';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSessionExport } from '../../components/use-session-export';
@@ -12,7 +13,7 @@ import { useCommands } from '../../lib/command-registry';
 import { machineKey, projectPath, type FleetMachine, type ProjectGroupView } from '../../lib/fleet';
 import { createAttempt, creationKey } from './creation-key';
 import { clientFor, type useFleet, type useReadMarks } from './fleet-state';
-import { GatewayError, type GatewayClient, type ProjectWindows } from '../../lib/gateway';
+import { filterProjects, GatewayError, type GatewayClient, type ProjectWindows } from '../../lib/gateway';
 import type { GatewayConn, Session } from '../../lib/types';
 import type { useMachineReader } from './fleet-reader';
 import type { usePollReader } from './fleet-polling';
@@ -35,36 +36,19 @@ export function useForget(
   const forgetSessions = useCallback(
     (conn: GatewayConn, ids: string[], project?: Pick<ProjectGroupView, 'projectId' | 'root'>) => {
       const api = clientFor(conn);
-      for (const sid of ids) api.forgetDeletedSession(sid);
+      for (const sid of ids) {
+        if (!api.isSessionDeleted(sid)) api.forgetDeletedSession(sid);
+      }
 
       const gone = new Set(ids);
       patchMachine(machineKey(conn), (machine) => {
         const rows = machine.sessions;
         const sessions = rows && gone.size > 0 ? rows.filter((row) => !gone.has(row.id)) : rows;
-        let overview = machine.overview;
-        if (project && overview) {
-          const projects = overview.projects.filter((entry) =>
-            project.projectId
-              ? entry.project_id !== project.projectId
-              : entry.root !== project.root,
-          );
-          if (projects.length !== overview.projects.length) {
-            overview = {
-              ...overview,
-              projects,
-              project_count: projects.length,
-              session_count: projects.reduce((total, entry) => total + entry.session_count, 0),
-              live_count: projects.reduce((total, entry) => total + entry.live_count, 0),
-              awaiting_count: projects.reduce((total, entry) => total + entry.awaiting_count, 0),
-              ...(typeof overview.unread_count === 'number' && {
-                unread_count: projects.reduce((total, entry) => total + (entry.unread_count ?? 0), 0),
-              }),
-              ...(typeof overview.stopped_count === 'number' && {
-                stopped_count: projects.reduce((total, entry) => total + (entry.stopped_count ?? 0), 0),
-              }),
-            };
-          }
-        }
+        const overview = project && machine.overview
+          ? filterProjects(machine.overview, (entry) =>
+              project.projectId ? entry.project_id !== project.projectId : entry.root !== project.root,
+            )
+          : machine.overview;
         if (sessions === rows && overview === machine.overview) return machine;
         return { ...machine, sessions, overview };
       });
@@ -195,7 +179,10 @@ export function useProjectUpdates(
         });
       },
       move: (conn, group, at) => setProjectFolder({ conn, at, project: group }),
-      remove: (conn, group) => removeProject(group, conn),
+      remove: (conn, target) => {
+        const projects = Array.isArray(target) ? target : [target];
+        removeInBackground(clientFor(conn).base, projects, (project) => removeProject(project, conn), projects[0]?.label);
+      },
     }),
     [patchMachine, removeProject],
   );
@@ -257,22 +244,14 @@ export function useRowActions(
   // inline; deleting asks through `ConfirmRow` exactly where that session row stood.
   // Forking from the row copies the whole conversation; a turn cuts it in the transcript.
   const [rowAction, setRowAction] = useState<SessionRowAction | null>(null);
-  const [actionBusy, setActionBusy] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
   const startDelete = useCallback(
     (session: Session, conn: GatewayConn, ids?: string[], heights?: Record<string, number>) => {
       setRowAction({ mode: 'delete', session, conn, ...(ids && ids.length > 1 && { ids, heights }) });
-      setActionError(null);
     },
     [],
   );
 
-  // Dismissable even mid-request. A delete already on the wire cannot be taken back, but
-  // the row must never trap the screen for the full timeout of an unreachable machine.
-  const cancelDelete = useCallback(() => {
-    setRowAction(null);
-    setActionError(null);
-  }, []);
+  const cancelDelete = useCallback(() => setRowAction(null), []);
 
   const renameSession = useCallback(
     async (session: Session, conn: GatewayConn, title: string) => {
@@ -318,35 +297,15 @@ export function useRowActions(
     [patchMachine],
   );
 
-  async function commitDelete() {
+  function commitDelete() {
     if (rowAction?.mode !== 'delete') return;
-    const action = rowAction;
-    setActionBusy(true);
-    setActionError(null);
-    const ids = action.ids ?? [];
-    try {
-      // Regression, user report: deleting one session used to end in `load()`, a full
-      // walk of every paired machine. The DELETE already names the one row to forget.
-      const api = clientFor(action.conn);
-      const anchor = action.session.id;
-      // The confirm stands on the anchor row, so it goes last: a refusal keeps the row
-      // and its note, and Yes retries only the sessions that remain.
-      const others = ids.filter((sid) => sid !== anchor);
-      const { gone, kept } = await deleteInOrder(others, (sid) => api.deleteSession(sid));
-      if (kept.length > 0) {
-        forgetSessions(action.conn, gone);
-        const remaining = { ...action, ids: [anchor, ...kept] };
-        setRowAction((current) => (current === action ? remaining : current));
-        setActionError(`${kept.length} of ${others.length + 1} sessions could not be deleted.`);
-      } else {
-        await api.deleteSession(anchor);
-        forgetSessions(action.conn, [...gone, anchor]);
-        setRowAction((current) => (current === action ? null : current));
-      }
-    } catch (cause) {
-      setActionError((cause as Error).message);
-    }
-    setActionBusy(false);
+    const { conn, ids, session } = rowAction;
+    const api = clientFor(conn);
+    setRowAction(null);
+    removeInBackground(api.base, ids ?? [session.id], async (sid) => {
+      await api.deleteSession(sid);
+      forgetSessions(conn, [sid]);
+    }, session.title);
   }
 
   // Deleting ONE session is confirmed IN the row, so the confirm has to reach
@@ -360,7 +319,7 @@ export function useRowActions(
   const confirmDelete = useCallback(() => commitRef.current(), []);
   const deleting = rowAction?.mode === 'delete' ? rowAction : null;
   return {
-    actionBusy, actionError, startDelete, cancelDelete, renameSession, archiveSession, confirmDelete, deleting,
+    startDelete, cancelDelete, renameSession, archiveSession, confirmDelete, deleting,
   };
 }
 
@@ -369,7 +328,7 @@ export function useSessionCommands(
   { machines }: ReturnType<typeof useFleet>,
   { creating, createSession, forkSession }: ReturnType<typeof useProjectUpdates>,
   {
-    actionBusy, actionError, startDelete, cancelDelete, renameSession, archiveSession, confirmDelete, deleting,
+    startDelete, cancelDelete, renameSession, archiveSession, confirmDelete, deleting,
   }: ReturnType<typeof useRowActions>,
   { noteOpenedRead }: ReturnType<typeof useReadMarks>,
   { toggleStar }: ReturnType<typeof useFavorite>,
@@ -384,6 +343,7 @@ export function useSessionCommands(
   const row = openSessionRow;
   const openRoot = row?.root;
   const notices = useNotices();
+  useRemovalNotices(notices);
   // The import of a snapshot: the file picker, then the new session opens as a created one does.
   const sessionImport = useSessionImport(notices);
   const openImport = sessionImport.open;
@@ -431,13 +391,13 @@ export function useSessionCommands(
       commands: rowCommands,
       deletion: {
         target: deleting,
-        isBusy: actionBusy,
-        error: actionError,
+        isBusy: false,
+        error: null,
         confirm: confirmDelete,
         cancel: cancelDelete,
       },
     }),
-    [rowCommands, deleting, actionBusy, actionError, confirmDelete, cancelDelete],
+    [rowCommands, deleting, confirmDelete, cancelDelete],
   );
   const projectCreation = useMemo<ProjectCreation>(
     () => ({ state: creating, start: createSession, importSnapshot }),

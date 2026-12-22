@@ -188,7 +188,7 @@ export type ProjectActions = {
   /** Open the folder browser that moves the project, where its menu stood. */
   move: (conn: GatewayConn, group: ProjectGroupView, at: MenuPosition) => void;
   /** Delete the project and every session in it. */
-  remove: (conn: GatewayConn, group: ProjectGroupView) => Promise<void>;
+  remove: (conn: GatewayConn, target: ProjectGroupView | ProjectGroupView[]) => void;
 };
 
 /**

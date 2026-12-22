@@ -327,6 +327,33 @@ describe('GatewayClient session-list validators', () => {
     expect(rows.map((row) => row.title)).toEqual(['First']);
   });
 
+  it('keeps a confirmed project delete out of a late list reply and the saved overview', async () => {
+    const { GatewayClient } = await import('./gateway');
+    const api = new GatewayClient(conn);
+    const head = () => Response.json({
+      sessions: [],
+      overview: {
+        projects: [{ project_id: 'p-old', root: '/work', session_count: 1 }],
+        project_count: 1, session_count: 1, live_count: 0, awaiting_count: 0,
+      },
+    });
+    let finish!: (value: Response) => void;
+    const pending = new Promise<Response>((resolve) => { finish = resolve; });
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(head())
+      .mockReturnValueOnce(pending)
+      .mockResolvedValueOnce(Response.json({ deleted_session_ids: [] })));
+    await api.listSessions();
+    const late = api.listSessions();
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    await api.deleteProject('p-old');
+    expect(api.cachedProjectsOverview()?.projects).toEqual([]);
+    finish(head());
+    await late;
+    expect(api.projectsOverview()?.projects).toEqual([]);
+    expect(new GatewayClient(conn).cachedProjectsOverview()?.project_count).toBe(0);
+  });
+
   // A busy project's rows can fill the head window. The other project headers
   // must survive a restart even when revalidation returns no response body.
   it('restores every project and its totals before a cold-start 304', async () => {

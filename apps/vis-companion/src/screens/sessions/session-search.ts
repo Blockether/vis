@@ -1,3 +1,4 @@
+import { hidesSession, useRemovals } from './background-delete';
 import { searchTerms } from '../../lib/search-highlight';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { draftSearchText } from '../../components/session-labels';
@@ -346,6 +347,7 @@ export function useMatches(
   // The recents use the list's own recency: the newest message first. Keep the open row
   // available when it falls outside the gateway's recent window, but do not pin it ahead
   // of newer work.
+  const removals = useRemovals();
   const found = useMemo(() => {
     if (!isSearchOpen) return [];
     const needle = searchNeedle.toLowerCase();
@@ -358,7 +360,7 @@ export function useMatches(
       const loaded = recentPage ?? (!needle && !searching
         ? loadedRecents(machine.sessions ?? []).filter((session) => searchFilter.includes(machine.conn, session))
         : []);
-      const answered = loaded.filter((session) => !api.isSessionDeleted(session.id));
+      const answered = loaded.filter((session) => !api.isSessionDeleted(session.id) && !hidesSession(removals, api.base, session));
       const isOpen = (session: Session) => sessionRowKey(machine.conn, session.id) === openRow;
       // The recents are painted as the gateway answered them: freshest first. Newer work
       // can push the open session out of their window; the row this device holds for it
@@ -371,7 +373,7 @@ export function useMatches(
           !api.isSessionDeleted(openSid)
             ? (machine.sessions?.find(isOpen) ?? api.cachedSession(openSid))
             : null);
-        const rows = open && searchFilter.includes(machine.conn, open)
+        const rows = open && !hidesSession(removals, api.base, open) && searchFilter.includes(machine.conn, open)
           ? [open, ...answered.filter((session) => session.id !== open.id)]
           : answered;
         return { machine, sessions: sessionOrder(rows) };
@@ -388,11 +390,11 @@ export function useMatches(
         (session) =>
           !answeredIds.has(session.id) &&
           !api.isSessionDeleted(session.id) &&
-          draftMatches(session),
+          !hidesSession(removals, api.base, session) && draftMatches(session),
       );
       return { machine, sessions: sessionOrder([...answered, ...drafted]) };
     });
-  }, [isSearchOpen, inScope, searching, searchNeedle, live, searchRows, draftMessages, openRow, openSid, searchFilter]);
+  }, [removals, isSearchOpen, inScope, searching, searchNeedle, live, searchRows, draftMessages, openRow, openSid, searchFilter]);
 
   // A search is a FLEET question: it runs on every machine in scope, so the dialog
   // reports what came back and from how many of them.

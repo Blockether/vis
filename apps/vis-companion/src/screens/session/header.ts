@@ -1,3 +1,4 @@
+import { removeInBackground } from '../sessions/background-delete';
 import { useEffect, useEffectEvent, useRef } from 'react';
 import { waitLine } from '../../components/agent-team';
 import type { SessionHeaderCommands, SessionHeaderModel } from '../../components/SessionHeader';
@@ -101,8 +102,10 @@ export function useHeaderActions({
         setSession(row);
       }, (cause: Error) => setError(cause.message)),
     } : undefined,
-    remove: isSubagent ? undefined : () =>
-      void client.deleteSession(sid).then(() => onBack(), (cause: Error) => setError(cause.message)),
+    remove: isSubagent ? undefined : () => {
+      removeInBackground(client.base, [sid], (id) => client.deleteSession(id), session?.title);
+      onBack();
+    },
     toggleArtifacts: () => {
       setLinkedAttachmentId(null);
       setArtifactsOpen((was) => !was);

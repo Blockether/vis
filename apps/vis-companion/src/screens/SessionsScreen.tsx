@@ -1,3 +1,4 @@
+import { hidesSession, hidesProject, useRemovals } from './sessions/background-delete';
 import { ExportChoices } from '../components/SessionExportMenu';
 import { SessionImport } from '../components/SessionImport';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -297,15 +298,17 @@ function useListed(
   // THE LIST NEVER FILTERS. It shows every session on each machine in scope, in the
   // gateway's order; a search answers in its own dialog (`SessionSearchDialog`), so the
   // list's rows, scroll position and open projects stay as the reader left them.
+  const removals = useRemovals();
   const listed = useMemo(
     () =>
       inScope.map((machine) => ({
         machine,
         sessions: (machine.sessions ?? []).filter(
-          (session) => !clientFor(machine.conn).isSessionDeleted(session.id),
+          (session) => !clientFor(machine.conn).isSessionDeleted(session.id) &&
+            !hidesSession(removals, clientFor(machine.conn).base, session),
         ),
       })),
-    [inScope],
+    [inScope, removals],
   );
 
   // The row the transcript beside this list belongs to, named the way a row names
@@ -320,7 +323,7 @@ function useListed(
     [listed, sessions],
   );
   return {
-    inScope, sessions, listed, openRow, openSid, visible,
+    inScope, sessions, listed, openRow, openSid, visible, removals,
   };
 }
 
@@ -399,7 +402,7 @@ function useSections(
   { projectNudges }: ReturnType<typeof useProjectUpdates>,
   { readFloors }: ReturnType<typeof useReadMarks>,
   { draftMessages }: ReturnType<typeof useFleet>,
-  { listed, openRow }: ReturnType<typeof useListed>,
+  { listed, openRow, removals }: ReturnType<typeof useListed>,
   { isRowUnread, isRowSeen }: ReturnType<typeof useMachineBadges>,
   { rowActions }: ReturnType<typeof useSessionCommands>,
 ) {
@@ -429,9 +432,9 @@ function useSections(
           (session) => isRowUnread(entry.machine.conn, session),
           readSinceCounted(entry.machine, (session) => isRowSeen(entry.machine.conn, session)),
           stoppedReadSinceCounted(entry.machine, (session) => isRowSeen(entry.machine.conn, session)),
-        ),
+        ).filter((group) => !hidesProject(removals, clientFor(entry.machine.conn).base, group)),
       })),
-    [listed, pageSize, isVisible, isRowUnread, isRowSeen, machineReads, pageCheck, projectNudges, foldAll],
+    [listed, removals, pageSize, isVisible, isRowUnread, isRowSeen, machineReads, pageCheck, projectNudges, foldAll],
   );
 
   // The list's rows answer no query: the search has its own rows, in its own dialog.

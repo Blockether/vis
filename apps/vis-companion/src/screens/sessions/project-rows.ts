@@ -1,3 +1,4 @@
+import { hidesSession, useRemovals } from './background-delete';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { isFavorite } from '../../lib/favorites';
 import {
@@ -104,8 +105,10 @@ export function useProjectRows(
   );
   const [pendingBulk, setPendingBulk] = useState<ReadonlySet<string> | null>(null);
   const [pendingArchives, setPendingArchives] = useState<ReadonlySet<string>>(() => new Set());
+  const removals = useRemovals();
   const paints = useCallback(
     (session: Session) => {
+      if (hidesSession(removals, getClient(conn).base, session)) return false;
       if (searching) return true;
       if (pendingArchives.has(session.id) || pendingBulk?.has(session.id)) return false;
       const gid = typeof session.group_id === 'string' ? session.group_id : '';
@@ -116,7 +119,7 @@ export function useProjectRows(
           : archivedGroupIds.has(gid);
       return (sessionIsArchived(session) || archivedByGroup) === isGroupRevealing;
     },
-    [searching, pendingArchives, pendingBulk, groupArchive, archivedGroupIds, isGroupRevealing, isSessionRevealing],
+    [removals, getClient, conn, searching, pendingArchives, pendingBulk, groupArchive, archivedGroupIds, isGroupRevealing, isSessionRevealing],
   );
   // Keep the gateway order as liveness and content recency change on this page.
   const rows = useMemo(() => {

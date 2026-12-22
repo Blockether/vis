@@ -1291,6 +1291,28 @@ const GROUP_WALL_VALIDATOR_LIMIT = 64;
 /** The saved first page of a project's wall of bands (`listSessionGroups`). */
 type SavedGroupWall = { key: string; etag?: string; page: SessionGroupPage };
 
+export function filterProjects(
+  overview: GatewayOverview,
+  keep: (project: GatewayOverview['projects'][number]) => boolean,
+): GatewayOverview {
+  const projects = overview.projects.filter(keep);
+  if (projects.length === overview.projects.length) return overview;
+  return {
+    ...overview,
+    projects,
+    project_count: projects.length,
+    session_count: projects.reduce((total, entry) => total + entry.session_count, 0),
+    live_count: projects.reduce((total, entry) => total + entry.live_count, 0),
+    awaiting_count: projects.reduce((total, entry) => total + entry.awaiting_count, 0),
+    ...(typeof overview.unread_count === 'number' && {
+      unread_count: projects.reduce((total, entry) => total + (entry.unread_count ?? 0), 0),
+    }),
+    ...(typeof overview.stopped_count === 'number' && {
+      stopped_count: projects.reduce((total, entry) => total + (entry.stopped_count ?? 0), 0),
+    }),
+  };
+}
+
 /**
  * A digest of the head rows and the project totals that a session-list ETag was issued
  * for. The ETag and the rows are separate saved items: another tab or an interrupted
@@ -2178,6 +2200,7 @@ export class GatewayClient {
   // Shared with the snapshot cache: a late read from another client instance must
   // not resurrect a confirmed deletion. Session UUIDs are never reused.
   private static readonly deletedSessions = new Set<string>();
+  private static readonly deletedProjects = new Set<string>();
   /** Last canonical queue hold read with this session's backlog. */
   private readonly queuePaused = new Map<string, QueuePausedInfo | null>();
   // (session, iteration, index) → the produced artifact's downloaded Blob and its
@@ -2648,6 +2671,15 @@ export class GatewayClient {
 
   // ── Projects overview ───────────────────────────────────────────
 
+  // A read started before DELETE can arrive afterwards. A new project in the
+  // same folder gets its own id and must remain visible.
+  private withoutDeletedProjects(overview: GatewayOverview | null): GatewayOverview | null {
+    if (!overview || GatewayClient.deletedProjects.size === 0) return overview;
+    return filterProjects(overview, (entry) =>
+      !entry.project_id || !GatewayClient.deletedProjects.has(this.snapshotKey('project', entry.project_id)),
+    );
+  }
+
   /** Last project totals seen for THIS gateway — paint them before revalidation. */
   cachedProjectsOverview(): GatewayOverview | null {
     return readSnapshot<GatewayOverview>(this.snapshotKey('projects-overview'));
@@ -2655,7 +2687,7 @@ export class GatewayClient {
 
   /** Project totals carried by the most recent session-list head. */
   projectsOverview(): GatewayOverview | null {
-    return this.overview;
+    return this.withoutDeletedProjects(this.overview);
   }
 
   // ── Native push devices ─────────────────────────────────────────
@@ -5064,7 +5096,7 @@ export class GatewayClient {
       );
       if (res.status === 304 && pin) return pin;
       const rows = res.data?.sessions ?? [];
-      const overview = after === HEAD_CURSOR ? (res.data?.overview ?? null) : null;
+      const overview = after === HEAD_CURSOR ? this.withoutDeletedProjects(res.data?.overview ?? null) : null;
       if (after === HEAD_CURSOR) {
         this.overview = overview;
         writeSnapshot(this.snapshotKey('projects-overview'), overview);
@@ -5089,7 +5121,7 @@ export class GatewayClient {
     listedSessions.add(key);
     // The stable project totals ride BESIDE the window and are complete there,
     // whatever depth this device is holding.
-    this.overview = head.overview;
+    this.overview = this.withoutDeletedProjects(head.overview);
     if (head.sessionGroups !== this.headGroups) {
       this.headGroups = head.sessionGroups;
       this.headWalls.clear();
@@ -5755,6 +5787,10 @@ export class GatewayClient {
       'DELETE',
       `/v1/projects/${encodeURIComponent(pid)}?is_recursive=true`,
     );
+    GatewayClient.deletedProjects.add(this.snapshotKey('project', pid));
+    this.overview = this.withoutDeletedProjects(this.overview);
+    const saved = this.cachedProjectsOverview();
+    if (saved) writeSnapshot(this.snapshotKey('projects-overview'), this.withoutDeletedProjects(saved));
     const ids = res?.deleted_session_ids ?? [];
     for (const sid of ids) this.forgetDeletedSession(sid);
     return ids;

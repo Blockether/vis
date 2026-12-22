@@ -1,4 +1,3 @@
-import { deleteInOrder } from './delete-in-order';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 import { COMPACT_MENU, MENU_WIDTH } from '@/components/ui/menu-sizes';
 import type { SettingsTarget } from '../../lib/types';
@@ -7,7 +6,6 @@ import { GatewayError } from '../../lib/gateway';
 import { isIosAppOnMac } from '../../lib/host';
 import { hasHardwarePointer } from '../../lib/pointer';
 import { isKeyboardInputElement } from '../../lib/viewport';
-import type { ProjectGroupView } from '../../lib/fleet';
 import type { useProjectSource, useGroupPages } from './project-pages';
 import type { useProjectRows, useVisibleRows } from './project-rows';
 import type { useSelectionScope, getRowSelection, SelectionSection } from './project-selection';
@@ -192,39 +190,14 @@ export function getGroupActions(
       setIsBusy(false);
     });
   };
-  // A project's verbs run on the screen that holds its machine. A refusal stays in this
-  // sheet; a partial delete says how many sessions stayed.
-  const runProject = async (act: () => Promise<void>) => {
-    setIsBusy(true);
-    setFailure(null);
-    try {
-      await act();
-      setMenu(null);
-    } catch (failed) {
-      const errorType =
-        failed instanceof GatewayError
-          ? (failed.body as { error?: { type?: string } } | null)?.error?.type
-          : null;
-      setFailure(
-        errorType === 'session-busy'
-          ? 'A session in this project is still active. Try again once its turn is done.'
-          : failed instanceof Error && !(failed instanceof GatewayError) && failed.message
-            ? failed.message
-            : 'That did not reach the machine. Try again.',
-      );
-    }
-    setIsBusy(false);
-  };
-  return {
-    deleteGroup, archiveAll, runProject,
-  };
+  return { deleteGroup, archiveAll };
 }
 
 export function useProjectPicks(
   { group, projectActions, picking }: ProjectGroupProps,
   { root, conn }: ReturnType<typeof useProjectSource>,
   { pickedRoots, clearPicks }: ReturnType<typeof getRowSelection>,
-  { openMenu }: ReturnType<typeof useGroupMenu>,
+  { openMenu, setMenu }: ReturnType<typeof useGroupMenu>,
 ) {
   // SELECTING PROJECTS. Shift or Command (Control off Apple) on the header selects it like a
   // session row; a plain click folds it and ends the selection. Delete asks once, on the
@@ -265,19 +238,10 @@ export function useProjectPicks(
     clearPicks();
     return false;
   };
-  // The confirm stands on this header, so this project goes last: a refusal keeps it,
-  // its note and the other refused projects selected, and Yes retries only those.
-  const removePicked = async (picked: readonly ProjectGroupView[]) => {
-    if (!projectActions || !picking) return;
-    const others = picked.filter((one) => one.root !== root);
-    const { kept: failures } = await deleteInOrder(others, (other) => projectActions.remove(conn, other));
-    const kept = new Set(failures.map((other) => other.root));
-    if (kept.size > 0) {
-      picking.setRoots(picking.groups.map((one) => one.root).filter((one) => one === root || kept.has(one)));
-      throw new Error(`${kept.size} of ${picked.length} projects could not be deleted.`);
-    }
-    await projectActions.remove(conn, group);
-    picking.setRoots([]);
+  const removePicked = () => {
+    setMenu(null);
+    picking?.setRoots([]);
+    projectActions?.remove(conn, batch ?? group);
   };
   const sectionRef = useRef<HTMLElement>(null);
   const latestAskPicked = useRef<() => void>(() => {});

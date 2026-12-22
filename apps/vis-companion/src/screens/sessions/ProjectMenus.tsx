@@ -446,17 +446,15 @@ function ProjectMenu({ view }: { view: ProjectView }) {
 }
 
 function RemoveProjectMenu({ view }: { view: ProjectView }) {
-  const { group, projectActions } = view.props;
-  const { tally, conn } = view.projectSource;
-  const { failure, isBusy, goTo } = view.groupMenu;
-  const { runProject } = view.groupActions;
+  const { projectActions } = view.props;
+  const { tally } = view.projectSource;
+  const { goTo } = view.groupMenu;
   const { batch, removePicked } = view.projectPicks;
   return (
     <>
       <DropdownMenuItem
         title={batch ? 'Keep them' : 'Keep the project'}
         icon={<ProjectsIcon className="size-3.5" />}
-        disabled={isBusy}
         onSelect={() => goTo({ kind: 'project' })}
       />
       {projectActions && (() => {
@@ -465,26 +463,14 @@ function RemoveProjectMenu({ view }: { view: ProjectView }) {
           : tally.count;
         return (
           <DropdownMenuItem
-            title={
-              isBusy
-                ? 'Deleting...'
-                : batch
-                  ? `Delete ${batch.length} projects and their sessions`
-                  : 'Delete it and its sessions'
-            }
+            title={batch ? `Delete ${batch.length} projects and their sessions` : 'Delete it and its sessions'}
             meta={`${count} ${count === 1 ? 'session' : 'sessions'}`}
             variant="destructive"
             icon={<TrashIcon className="size-3.5" />}
-            disabled={isBusy}
-            onSelect={() =>
-              void runProject(() =>
-                batch ? removePicked(batch) : projectActions.remove(conn, group),
-              )
-            }
+            onSelect={removePicked}
           />
         );
       })()}
-      {failure && <DropdownMenuNote>{failure}</DropdownMenuNote>}
     </>
   );
 }

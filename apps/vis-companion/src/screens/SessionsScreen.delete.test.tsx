@@ -72,6 +72,33 @@ describe('a project band holds only its own menu', () => {
   // Regression, user report: a completed project deletion left its "Deleting..."
   // rectangle in place. A same-root group can survive the saved project's removal
   // (for example, sessions not assigned to that project); success must settle the UI.
+  it('restores a refused project without reopening the menu', async () => {
+    const view = renderSessionsScreen({
+      machines: [{
+        label: 'alpha',
+        sessions: [listSession({ id: 'a1', title: 'First', project_id: 'p-busy' })],
+        projects: [{
+          project_id: 'p-busy', root: '/Users/dev/project', name: 'project',
+          session_count: 1, live_count: 1, awaiting_count: 0, last_activity_ms: 0,
+        }],
+      }],
+    });
+    restore = view.restore;
+    await screen.findByText('First');
+    const gateway = globalThis.fetch;
+    globalThis.fetch = async (input, init) => init?.method === 'DELETE'
+      ? new Response(JSON.stringify({ error: { type: 'session-busy' } }), { status: 409 })
+      : gateway(input, init);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for project' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete project' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Delete it and its sessions/ }));
+    expect(screen.queryByText('First')).toBeNull();
+    expect(await screen.findByText(/Could not delete project/)).toBeVisible();
+    expect(await screen.findByText('First')).toBeVisible();
+    expect(screen.queryByRole('dialog', { name: 'project' })).toBeNull();
+  });
+
   it('clears the completed confirmation when the root group stays mounted', async () => {
     const view = renderSessionsScreen({
       machines: [
@@ -110,7 +137,8 @@ describe('a project band holds only its own menu', () => {
     const menu = await screen.findByRole('dialog', { name: 'project' });
     fireEvent.click(within(menu).getByRole('button', { name: 'Delete project' }));
     fireEvent.click(await screen.findByRole('button', { name: /^Delete it and its sessions/ }));
-    expect(await screen.findByRole('button', { name: /^Deleting\.\.\./ })).toBeDisabled();
+    expect(screen.queryByRole('dialog', { name: 'project' })).toBeNull();
+    expect(screen.queryByText('Deleting...')).toBeNull();
     await act(async () => complete());
 
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'project' })).toBeNull());
@@ -234,7 +262,7 @@ describe('deleting a session does not re-download the fleet', () => {
     );
     fireEvent.click(await screen.findByText('Yes, delete'));
 
-    // The row goes because the delete succeeded, not because a fresh list said so.
+    // No full fleet read is needed to remove the row.
     await waitFor(() => expect(screen.queryByText('First')).toBeNull());
     expect(screen.getByText('Second')).toBeVisible();
     expect(screen.queryByText('Elsewhere')).toBeNull();
@@ -319,6 +347,31 @@ describe('deleting a Shift-selected batch of sessions', () => {
     return view;
   }
 
+  it('hides the entire batch immediately and restores only a refused session', async () => {
+    await selectAll();
+    const gateway = globalThis.fetch;
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    globalThis.fetch = async (input, init) => {
+      if (init?.method === 'DELETE') {
+        await pending;
+        if (String(input).includes('/sessions/b2')) {
+          return new Response(JSON.stringify({ error: { type: 'session-busy' } }), { status: 409 });
+        }
+      }
+      return gateway(input, init);
+    };
+    fireEvent.keyDown(window, { key: 'Delete' });
+    fireEvent.click(await screen.findByText('Yes, delete'));
+    expect(screen.queryByText('Deleting...')).toBeNull();
+    for (const id of ['b1', 'b2', 'b3']) expect(surface(id)).toBeNull();
+    await act(async () => finish());
+    expect(await screen.findByText('Two')).toBeVisible();
+    expect(await screen.findByText(/1 of 3 sessions could not be deleted/)).toBeVisible();
+    expect(surface('b1')).toBeNull();
+    expect(surface('b3')).toBeNull();
+  });
+
   it('the Delete key asks once and deletes every selected session', async () => {
     const view = await selectAll();
     fireEvent.keyDown(window, { key: 'Delete' });
@@ -328,6 +381,7 @@ describe('deleting a Shift-selected batch of sessions', () => {
     await waitFor(() =>
       expect(deletes(view)).toEqual(['/v1/sessions/b1', '/v1/sessions/b2', '/v1/sessions/b3']),
     );
+    expect(await screen.findByText('Deleted 3 sessions.')).toBeVisible();
     await waitFor(() => expect(screen.queryByText('Two')).toBeNull());
     expect(screen.queryByText('One')).toBeNull();
     expect(screen.queryByText('Three')).toBeNull();
@@ -447,6 +501,9 @@ describe('deleting a selected batch of projects', () => {
     const sheet = await screen.findByRole('dialog', { name: 'one' });
     expect(view.requests.some((request) => request.method === 'DELETE')).toBe(false);
     fireEvent.click(within(sheet).getByRole('button', { name: /^Delete 2 projects and their sessions/ }));
+    expect(screen.queryByRole('dialog', { name: 'one' })).toBeNull();
+    expect(screen.queryByRole('region', { name: /^one sessions/ })).toBeNull();
+    expect(screen.queryByRole('region', { name: /^two sessions/ })).toBeNull();
 
     await waitFor(() =>
       expect(
