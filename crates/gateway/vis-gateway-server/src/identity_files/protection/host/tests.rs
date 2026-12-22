@@ -149,6 +149,20 @@ fn solo_owner_rechecks_both_slots_without_unlocking_or_enrolling() {
             })
             .unwrap();
     }
+    // Identical records at the same path do not restore the original directory.
+    for path in [&host.home, &host.root, &host.owner] {
+        let saved = host.dir.join("saved");
+        fs::rename(path, &saved).unwrap();
+        fs::DirBuilder::new().mode(0o700).create(path).unwrap();
+        for entry in fs::read_dir(&saved).unwrap() {
+            let entry = entry.unwrap();
+            fs::copy(entry.path(), path.join(entry.file_name())).unwrap();
+        }
+        assert!(check().is_err(), "replacement accepted: {path:?}");
+        fs::remove_dir_all(path).unwrap();
+        fs::rename(&saved, path).unwrap();
+        assert_eq!(check().unwrap(), Role::Owner);
+    }
     let slots: Vec<_> = host.vault.0.borrow().keys().copied().collect();
     assert_eq!(slots.len(), 2);
     for id in slots {

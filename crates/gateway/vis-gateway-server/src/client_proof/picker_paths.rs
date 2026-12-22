@@ -60,7 +60,7 @@ fn open(root: &File, relative: &str) -> Result<File, Invalid> {
     Ok(unsafe { File::from_raw_fd(fd) })
 }
 
-pub(super) struct Directory {
+pub(crate) struct Directory {
     path: PathBuf,
     chain: Vec<DirectoryId>,
     changes: Vec<(i64, i64)>,
@@ -68,7 +68,7 @@ pub(super) struct Directory {
 }
 
 impl Directory {
-    pub(super) fn pin(path: &Path) -> Result<Self, Invalid> {
+    pub(crate) fn pin(path: &Path) -> Result<Self, Invalid> {
         let root = File::open("/").map_err(|_| Invalid)?;
         let chain = vec![id(&root)?];
         let text = path
@@ -136,7 +136,11 @@ impl Directory {
         })
     }
 
-    pub(super) fn verify(&self) -> Result<(), Invalid> {
+    pub(crate) fn matches(&self, file: &File) -> Result<(), Invalid> {
+        (id(file)? == id(&self.file)?).then_some(()).ok_or(Invalid)
+    }
+
+    pub(crate) fn verify(&self) -> Result<(), Invalid> {
         self.observation().map(drop)
     }
 
@@ -363,16 +367,23 @@ fn target_and_protection_must_be_current_together() {
 }
 
 impl<R: Approved, M: Membership> Operator<R, M> {
-    /// Trusted startup supplies the complete protected set. No replacement
+    /// Trusted startup supplies additional workspace and private roots. No replacement
     /// during the operator lifetime. Missing or stale policy denies all paths.
     pub(crate) fn protect(&mut self, roots: &[PathBuf]) -> Result<(), Invalid> {
         if self.protected.is_some() || roots.is_empty() || roots.len() > 64 {
             return Err(Invalid);
         }
-        let protected = roots
+        let mut protected = roots
             .iter()
             .map(|p| Directory::pin(p))
             .collect::<Result<Vec<_>, _>>()?;
+        for required in self.membership.installation() {
+            let pinned = Directory::pin(&required.path)?;
+            if pinned.chain != required.chain {
+                return Err(Invalid);
+            }
+            protected.push(pinned);
+        }
         #[cfg(target_os = "macos")]
         let protected = {
             // APFS firmlinks expose user data both directly and under Data,
@@ -385,7 +396,6 @@ impl<R: Approved, M: Membership> Operator<R, M> {
             {
                 return Err(Invalid);
             }
-            let mut protected = protected;
             protected.push(data);
             protected
         };

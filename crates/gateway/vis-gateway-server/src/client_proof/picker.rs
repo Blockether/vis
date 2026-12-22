@@ -5,12 +5,16 @@ use crate::client_proof::enrollment::ClientPurpose;
 use std::{path::PathBuf, sync::Arc};
 #[path = "picker_paths.rs"]
 mod paths;
+pub(crate) use paths::Directory;
 use vis_crypto::IdentityId;
 use vis_gateway_core::membership::Role;
 
 /// The host holds the live membership lock through the callback. Change the
 /// epoch on every role change and rejoin; never reuse an old epoch.
 pub(crate) trait Membership {
+    /// These exclusions are mandatory even when the host adds other roots.
+    fn installation(&self) -> &[Directory];
+
     fn current<T>(
         &self,
         gateway: IdentityId,

@@ -1,15 +1,23 @@
 use super::*;
 use crate::client_proof::authority::{
     Client,
-    picker::{Membership, Operator, Scope},
+    picker::{Directory, Membership, Operator, Scope},
 };
 use std::sync::Mutex;
 use vis_gateway_core::PathAction::{Attach, Browse};
 use vis_gateway_core::membership::Role;
 
-struct Roles(Mutex<Option<(Role, u64)>>, Mutex<Option<Box<dyn FnMut()>>>);
+struct Roles(
+    Mutex<Option<(Role, u64)>>,
+    Mutex<Option<Box<dyn FnMut()>>>,
+    Directory,
+);
 
 impl Membership for &Roles {
+    fn installation(&self) -> &[Directory] {
+        std::slice::from_ref(&self.2)
+    }
+
     fn current<T>(
         &self,
         _: IdentityId,
@@ -58,7 +66,13 @@ fn picker_requires_operator_and_continuous_owner_for_each_device() {
     let mut db = ledger(&dir).unwrap();
     let first = enroll(&mut db, &mut registry, &parties[0], 5);
     let second = enroll(&mut db, &mut registry, &parties[1], 7);
-    let roles = Roles(Mutex::new(Some((Role::Owner, 1))), Mutex::new(None));
+    let home = work.join("installation/home");
+    std::fs::create_dir_all(home.join("runtimes")).unwrap();
+    let roles = Roles(
+        Mutex::new(Some((Role::Owner, 1))),
+        Mutex::new(None),
+        Directory::pin(&home).unwrap(),
+    );
     let mut operator = Operator::new(db, registry, &roles);
     let login =
         [0, 1].map(|i| restart::login(operator.authority(), &parties[i], [5, 7][i], 0, None));
@@ -96,7 +110,10 @@ fn picker_requires_operator_and_continuous_owner_for_each_device() {
     assert!(operator.protect(&[base.join("other")]).is_err());
     assert!(path!("", Browse).is_ok());
     assert!(path!("", Attach).is_err());
+    assert!(path!("installation", Attach).is_err());
     for denied in [
+        "installation/home",
+        "installation/home/runtimes",
         "private",
         "private/keys",
         "alias",
@@ -153,6 +170,8 @@ fn picker_requires_operator_and_continuous_owner_for_each_device() {
             .unwrap()
             .to_owned()
     };
+    assert!(path!(&host_name("work/installation"), Attach).is_err());
+    assert!(path!(&host_name("work/installation/home"), Browse).is_err());
     #[cfg(target_os = "macos")]
     {
         assert!(path!("System/Volumes/Data", Attach).is_err());

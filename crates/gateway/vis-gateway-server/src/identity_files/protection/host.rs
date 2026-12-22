@@ -149,6 +149,15 @@ fn with_host<V: Vault, T>(
     platform: impl FnOnce(&str) -> Result<V, StoreError>,
     action: impl FnOnce(Startup<'_>) -> Result<T, StoreError>,
 ) -> Result<T, StoreError> {
+    with_grant(root, home, platform, |host, _| action(host))
+}
+
+fn with_grant<V: Vault, T>(
+    root: &Path,
+    home: &Path,
+    platform: impl FnOnce(&str) -> Result<V, StoreError>,
+    action: impl FnOnce(Startup<'_>, &Grant) -> Result<T, StoreError>,
+) -> Result<T, StoreError> {
     let gateway = LocalFiles::open(root, Custodian::Gateway)?;
     let grant = Grant::read(&gateway)?;
     grant.check(root, home)?;
@@ -169,15 +178,18 @@ fn with_host<V: Vault, T>(
             Ok::<_, StoreError>((files, bind(Custodian::Human)?))
         })
         .transpose()?;
-    action(Startup {
-        home: &grant.home,
-        gateway: HostSlot {
-            files: &gateway,
-            secrets: &secrets,
+    action(
+        Startup {
+            home: &grant.home,
+            gateway: HostSlot {
+                files: &gateway,
+                secrets: &secrets,
+            },
+            local: local
+                .as_ref()
+                .map(|(files, secrets)| HostSlot { files, secrets }),
+            allow_first_use: grant.allow_first_use,
         },
-        local: local
-            .as_ref()
-            .map(|(files, secrets)| HostSlot { files, secrets }),
-        allow_first_use: grant.allow_first_use,
-    })
+        &grant,
+    )
 }
