@@ -69,7 +69,7 @@ fn read(pipe: &mut UnixStream) -> Vec<u8> {
     bytes
 }
 
-fn launch(home: &Path, port: u16) -> (Guard, UnixStream) {
+fn launch(home: &Path, port: u16, digest: &str) -> (Guard, UnixStream) {
     let (parent, child) = UnixStream::pair().unwrap();
     parent.set_read_timeout(Some(WAIT)).unwrap();
     parent.set_write_timeout(Some(WAIT)).unwrap();
@@ -77,6 +77,11 @@ fn launch(home: &Path, port: u16) -> (Guard, UnixStream) {
         Command::new(env::current_exe().unwrap())
             .args(["--exact", TEST, "--ignored", "--nocapture"])
             .env_clear()
+            .env("VIS_REPORT_DIGEST", digest)
+            .env(
+                "VIS_JAIL_TEST_RESOURCES",
+                env::var_os("VIS_JAIL_TEST_RESOURCES").unwrap(),
+            )
             .current_dir(home)
             .env("HOME", home)
             .env("VIS_HOME", home)
@@ -112,6 +117,7 @@ impl Restart {
     ) {
         let (_, home) = crate::host::runtime::scratch::create("vis-login-home-").unwrap();
         let home = home.canonicalize().unwrap();
+        let digest = crate::host::extensions::package::report::build(&home).unwrap();
         // One active membership fixture, not a grant derived from a login.
         std::fs::write(
             home.join("fixture.json"),
@@ -120,7 +126,7 @@ impl Restart {
         .unwrap();
         let mut ticket = Zeroizing::new(*prior);
         for phase in 0..3 {
-            let (child, mut pipe) = launch(&home, port);
+            let (child, mut pipe) = launch(&home, port, &digest);
             let config = serde_json::to_vec(&(phase, *slot.0.lock().unwrap())).unwrap();
             send(&mut pipe, &config);
             if phase < 2 {
@@ -256,7 +262,7 @@ fn serve_login(
                 create,
                 response,
                 &post,
-                &tickets[3..37],
+                &tickets[3..38],
             );
             let mut ack = [0];
             pipe.read_exact(&mut ack).unwrap();
@@ -333,7 +339,7 @@ fn gateway_child() {
     options.host = "127.0.0.1".into();
     let rt = crate::gateway_runtime().unwrap();
     tokio::task::LocalSet::new().block_on(&rt, async move {
-        let tickets:Vec<_>=(0..37).map(|_|transport::ticket()).collect();
+        let tickets:Vec<_>=(0..38).map(|_|transport::ticket()).collect();
         let host=format!("127.0.0.1:{port}");
         let (ready,post)=crate::server::test_login::install(move |request,key|transport::accepts(request,&host,key),tickets.clone());
         tokio::select! {

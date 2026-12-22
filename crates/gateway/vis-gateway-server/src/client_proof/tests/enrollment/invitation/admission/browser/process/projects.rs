@@ -206,6 +206,7 @@ pub(super) fn exercise(
             let request = post.recv_timeout(WAIT).unwrap();
             assert_eq!(request.proof, br#"{"open":true}"#);
             let next = tickets[26].clone();
+            let expires_at = pair.check_expiry();
 
             let clock = rt.clone();
             let calls = std::sync::Arc::<std::sync::atomic::AtomicUsize>::default();
@@ -256,7 +257,7 @@ pub(super) fn exercise(
                     pair.open_note(&mut requests, client(&alice), |bytes,sessions,delivery,open,file| {
                         assert_eq!(sessions.len(),2);
                         assert!(!sessions.contains(&other));
-                        assert_eq!(bytes, b"Account activations: 42");
+                        assert_eq!(bytes, b"Account activations: 42 (35 + 7)");
                         request
                             .accepted
                             .send(
@@ -265,7 +266,7 @@ pub(super) fn exercise(
                                         "filename":file.name(), "media_type":file.media_type(),
                                         "version":file.revision().get(), "size":file.size(),
                                         "base64":vis_codec::base64::base64_encode(&bytes)
-                                    },"sessions":sessions,"delivery":delivery,"openId":open,"next":next}),
+                                    },"sessions":sessions,"delivery":delivery,"openId":open,"expires_at":expires_at,"next":next}),
                                 )
                                 .unwrap(),
                             )
@@ -275,10 +276,45 @@ pub(super) fn exercise(
                     Ok((browser, owner, alice, pair))
                 }))
                 .unwrap();
+            let check = post.recv_timeout(WAIT).unwrap();
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields, rename_all = "camelCase")]
+            struct Check {
+                delivery: String,
+                open_id: String,
+            }
+            let Check { delivery, open_id } = serde_json::from_slice(&check.proof).unwrap();
+            let reply_key = tickets[27].clone();
+            let config = home.clone();
+            let runtime = rt.clone();
+            let counter = calls.clone();
+            (browser, owner, alice, pair) = rt.block_on(store.call(move |mut requests| {
+                use std::sync::atomic::Ordering::SeqCst;
+                let parties = owner.parties(&browser.gateway);
+                let client = |credential| Client {
+                    authority: &browser.authority, credential, target: owner.target, parties: &parties,
+                };
+                for (login, id, key) in [
+                    (&browser.current, delivery.as_str(), open_id.as_str()),
+                    (&alice, "wrong delivery", &open_id),
+                    (&alice, &delivery, "wrong open"),
+                ] {
+                    assert!(runtime.block_on(pair.check_report(&mut requests,client(login),&config,(id,key),|_| panic!("wrong grant"))).is_err());
+                }
+                assert_eq!(counter.load(SeqCst),0);
+                runtime.block_on(pair.check_report(&mut requests,client(&alice),&config,(&delivery,&open_id),|count| {
+                    assert_eq!(counter.load(SeqCst),0);
+                    check.accepted.send(serde_json::to_vec(&json!({
+                        "next":reply_key,"value":{"activations":count,"model_calls":counter.load(SeqCst)}
+                    })).unwrap()).unwrap();
+                }))?;
+                assert!(runtime.block_on(pair.check_report(&mut requests,client(&alice),&config,(&delivery,&open_id),|_| panic!("replayed grant"))).is_err());
+                Ok((browser, owner, alice, pair))
+            })).unwrap();
             let mut first = None;
             for index in 0..2 {
                 let alternate = unlinked.clone();
-                let reply_key = tickets[27 + index].clone();
+                let reply_key = tickets[28 + index].clone();
                 let clock = clock.clone();
                 let calls = calls.clone();
                 let ask = post.recv_timeout(WAIT).unwrap();
@@ -522,7 +558,7 @@ pub(super) fn exercise(
                 &browser,
                 &owner,
                 &alice,
-                29,
+                30,
                 false,
             );
         }
@@ -535,7 +571,7 @@ pub(super) fn exercise(
                     ("discover", 5),
                 ],
                 7 => &[("withdraw", 0)],
-                _ => &[("discover", 32)],
+                _ => &[("discover", 33)],
             };
             for &(command, index) in actions {
                 let request = post.recv_timeout(WAIT).unwrap();
@@ -648,9 +684,9 @@ pub(super) fn exercise(
             0 => Some(tickets[1].clone()),
             1..=2 => Some(tickets[step + 5].clone()),
             3..=5 => Some(tickets[step + 17].clone()),
-            6 => Some(tickets[30].clone()),
-            7 => Some(tickets[31].clone()),
-            8 => Some(tickets[33].clone()),
+            6 => Some(tickets[31].clone()),
+            7 => Some(tickets[32].clone()),
+            8 => Some(tickets[34].clone()),
             _ => None,
         };
         let personal = own.clone();

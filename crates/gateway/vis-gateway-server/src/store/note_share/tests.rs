@@ -70,6 +70,7 @@ pub(crate) struct Pair {
     publication: Pin,
     pending: Option<Pending>,
     delivery: Option<Delivery>,
+    checked: bool,
 }
 
 impl Pair {
@@ -153,6 +154,7 @@ impl Pair {
             publication,
             pending: None,
             delivery: None,
+            checked: false,
         }
     }
 
@@ -501,6 +503,70 @@ impl Pair {
             .as_mut()
             .ok_or(Error::Closed)?
             .open(requests, client, route, show)
+    }
+
+    pub(crate) fn check_expiry(&self) -> u64 {
+        self.delivery.as_ref().unwrap().route.expires_at
+    }
+
+    pub(crate) async fn check_report(
+        &mut self,
+        requests: &mut Requests<'_>,
+        client: Client<'_, impl Approved>,
+        home: &Path,
+        (delivery, open): (&str, &str),
+        send: impl FnOnce(u64),
+    ) -> Result<()> {
+        use crate::host::extensions::package::report;
+        let note = self.delivery.as_ref().ok_or(Error::Closed)?;
+        if self.checked
+            || note.delivery_id != delivery
+            || note.descriptor.media_type() != "text/plain"
+            || !note
+                .opened
+                .as_ref()
+                .is_some_and(|o| o.matches(open, client.credential))
+        {
+            return Err(Error::Closed);
+        }
+        let Client {
+            authority,
+            credential,
+            target,
+            parties,
+        } = client;
+        let caller = || Client {
+            authority,
+            credential,
+            target,
+            parties,
+        };
+        let check = report::Check {
+            home,
+            gateway: identity(self.host.id()),
+            subject: identity(self.reader.person.id()),
+            owner: identity(self.author.person.id()),
+            space: self.joined_space().into(),
+            expires_at: self.check_expiry(),
+            member: authority
+                .watch_member(target.human)
+                .map_err(|_| Error::Closed)?,
+        };
+        let mut bytes = None;
+        self.read(requests, caller(), |data| bytes = Some(data))?;
+        let bytes = bytes.ok_or(Error::Closed)?;
+        self.checked = true;
+        let count = report::run(check, &bytes)
+            .await
+            .map_err(|_| Error::Closed)?;
+        let mut delivered = false;
+        self.read(requests, caller(), |current| {
+            if current == bytes {
+                send(count);
+                delivered = true;
+            }
+        })?;
+        delivered.then_some(()).ok_or(Error::Closed)
     }
 
     pub(crate) async fn ask(

@@ -40,6 +40,17 @@ pub(super) struct Opened {
     available: std::collections::BTreeSet<String>,
 }
 
+#[cfg(test)]
+impl Opened {
+    pub(super) fn matches(
+        &self,
+        id: &str,
+        credential: &crate::client_proof::credentials::Credential,
+    ) -> bool {
+        self.id == id && self.login.matches(credential)
+    }
+}
+
 impl Delivery {
     pub(in crate::store) fn open<'a>(
         &mut self,

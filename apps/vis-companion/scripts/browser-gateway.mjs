@@ -101,7 +101,7 @@ window.login = async function({ id, epoch, doc, key, owner }) {
       if (body.open || body.ask) {
         token = reply.next;
         delete reply.next;
-        if (body.open && Object.keys(reply).sort().join() === 'attachment,delivery,openId,sessions') return reply;
+        if (body.open && Object.keys(reply).sort().join() === 'attachment,delivery,expires_at,openId,sessions') return reply;
         if (Object.keys(reply).join() !== 'text' || typeof reply.text !== 'string') throw new Error('Invalid attachment');
         return reply.text;
       }
@@ -132,7 +132,17 @@ window.login = async function({ id, epoch, doc, key, owner }) {
       manage: manageSpace => exchange({ manageSpace }),
       replace: (replace, sessions) => exchange({ replace, sessions }),
       visit: (visit, session) => exchange({ visit, session }),
-      open: () => exchange({ open: true }),
+      open: async () => {
+        const { expires_at, ...note } = await exchange({ open: true });
+        return {
+          ...note,
+          check: {
+            provider: 'Activation report',
+            expires_at,
+            run: () => exchange({ delivery: note.delivery, openId: note.openId }),
+          },
+        };
+      },
       ask: (session, question, delivery, open) => exchange({ ask: { session, question, delivery, open } }),
     };
     const request = (project, action) => exchange({ project, action });
@@ -525,7 +535,7 @@ async function run(engine) {
               await press(discover);
               await press(report);
               await notes.getByText('42', { exact: true }).waitFor();
-              await save('Account activations: 42');
+              await save('Account activations: 42 (35 + 7)');
               const council = alice.getByRole('region', { name: 'Council' });
               const openNote = council.getByRole('button', { name: 'Open shared note' });
               for (const accept of [false, true]) {
@@ -565,13 +575,13 @@ async function run(engine) {
                 } else await council.getByRole('group', { name: 'User activation analysis' }).waitFor();
               }
               await press(notes.getByRole('button', { name: 'Review for Alice' }));
-              await notes.getByText('Account activations: 42', { exact: true }).waitFor();
+              await notes.getByText('Account activations: 42 (35 + 7)', { exact: true }).waitFor();
               await press(notes.getByRole('button', { name: 'Cancel' }));
               await press(notes.getByRole('button', { name: 'Review for Alice' }));
-              await notes.getByText('Account activations: 42', { exact: true }).waitFor();
+              await notes.getByText('Account activations: 42 (35 + 7)', { exact: true }).waitFor();
               await press(notes.getByRole('button', { name: 'Send to Alice' }));
               await notes.getByText('Sent to Alice', { exact: true }).waitFor();
-              assert.equal(await alice.getByText('Account activations: 42', { exact: true }).count(), 0);
+              assert.equal(await alice.getByText('Account activations: 42 (35 + 7)', { exact: true }).count(), 0);
               const recent = council.getByRole('button', { name: 'Shared Space Report' });
               const shortcut = council.getByRole('group',{ name: 'User activation analysis' }).getByRole('button', { name: 'Open Report from session' });
               assert.equal(await council.getByRole('button',{name:'Open Report from session'}).count(),2);
@@ -582,8 +592,15 @@ async function run(engine) {
               await shortcut.click();
               await openNote.click();
               await council.getByRole('button', { name: /^Open result-.*\.txt$/ }).click();
-              await alice.getByText('Account activations: 42', { exact: true }).waitFor();
+              await alice.getByText('Account activations: 42 (35 + 7)', { exact: true }).waitFor();
               await alice.getByRole('button', { name: /^Close result-.*\.txt$/ }).click();
+              const direct = council.getByRole('region', { name: 'Direct check' });
+              assert.equal(await page.getByRole('button', { name: 'Check result' }).count(), 0);
+              await direct.getByRole('button', { name: 'Check result' }).click();
+              await direct.getByText('Check complete').waitFor();
+              await direct.getByRole('button', { name: 'Activity' }).click();
+              await direct.getByText('42 activations', { exact: true }).waitFor();
+              await direct.getByText('0 model calls', { exact: true }).waitFor();
               const attach = council.getByRole('button', { name: 'Attach to Report review', exact: true });
               const ask = council.getByRole('button', { name: 'Send to agent', exact: true });
               await attach.click();
@@ -624,10 +641,10 @@ async function run(engine) {
               await notes.getByText('No shared projects', { exact: true }).waitFor();
               assert.equal(await page.getByText(/Analytics|report.txt/).count(), 0);
               await press(notes.getByRole('button', { name: 'Open saved note' }));
-              await notes.getByText('Account activations: 42', { exact: true }).waitFor();
+              await notes.getByText('Account activations: 42 (35 + 7)', { exact: true }).waitFor();
               await save('Still private');
               assert.notEqual(personal, ownerProject);
-              assert.equal(await council.getByText('Account activations: 42', { exact: true }).count(), 0);
+              assert.equal(await council.getByText('Account activations: 42 (35 + 7)', { exact: true }).count(), 0);
               assert.equal(await alice.getByText(/Still private|Private draft|report.txt/).count(), 0);
             }
             const ids = await page.evaluate(() => window.sessionIds);
@@ -640,7 +657,7 @@ async function run(engine) {
         }
         await loginOwner();
         assert.ok(!new Set(ownerSession).has(session));
-        assert.equal(ownerCalls, 28);
+        assert.equal(ownerCalls, 29);
         assert.equal(calls, 27);
       }
       await checkSaved();

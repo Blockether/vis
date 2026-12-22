@@ -39,7 +39,7 @@ fn browser_requires_unpinned_person_and_exact_scan() {
 }
 
 #[test]
-#[ignore = "requires browser_join WASM, Companion dependencies, Chromium and WebKit"]
+#[ignore = "requires browser_join WASM, Companion dependencies, Chromium, WebKit, cc and VIS_JAIL_TEST_RESOURCES"]
 fn companion_private_gateway() {
     let transport = transport::Transport::bind();
     use std::{

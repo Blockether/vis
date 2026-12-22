@@ -16,6 +16,12 @@ mod commands;
     )
 )]
 mod direct;
+#[cfg(all(
+    test,
+    feature = "identity-bootstrap",
+    any(target_os = "linux", target_os = "macos")
+))]
+pub(crate) use direct::report;
 pub(in crate::host::extensions) mod grants;
 mod installed;
 pub(in crate::host) mod loose;

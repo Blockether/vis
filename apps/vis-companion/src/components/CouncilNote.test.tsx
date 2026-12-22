@@ -679,3 +679,145 @@ it.each([
   expect(screen.queryByText('Attach to Second session')).toBeNull();
   expect(access.ask).not.toHaveBeenCalled();
 });
+
+function grant() {
+  return {
+    provider: 'Report tools',
+    expires_at: Date.now() + 30000,
+    run: vi.fn(async () => ({ activations: 42, model_calls: 0 })),
+  };
+}
+
+async function opened(check?: ReturnType<typeof grant> & { revoke?: () => Promise<boolean> }) {
+  const account = login();
+  const access = { ...account, ask: vi.fn(), open: async () => ({ ...await account.open(), check }) };
+  const view = render(<CouncilNote access={access} />);
+  await join();
+  expect(screen.queryByText('Report tools')).toBeNull();
+  click('Open shared note');
+  await screen.findByText('Version 1');
+  return { ...view, access };
+}
+
+it('checks only the open attachment on demand and keeps the private draft separate', async () => {
+  const check = grant();
+  const { access } = await opened(check);
+  expect(screen.getByText('Report tools')).toBeVisible();
+  expect(screen.getByText('Only Shared text.txt')).toBeVisible();
+  expect(document.querySelector('time')).toHaveAttribute('datetime', new Date(check.expires_at).toISOString());
+  expect(screen.queryByRole('button', { name: 'Revoke access' })).toBeNull();
+  click('Attach to Second session');
+  typeQuestion('Private draft');
+  expect(check.run).not.toHaveBeenCalled();
+  click('Check result');
+  expect(screen.getByText('Checking result…')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Check result' })).toBeDisabled();
+  await screen.findByText('Check complete');
+  expect(check.run).toHaveBeenCalledExactlyOnceWith();
+  expect(screen.queryByText('42 activations')).toBeNull();
+  click('Activity');
+  expect(screen.getByText('42 activations')).toBeVisible();
+  expect(screen.getByText('0 model calls')).toBeVisible();
+  click('Activity');
+  expect(screen.queryByText('42 activations')).toBeNull();
+  expect(screen.getByDisplayValue('Private draft')).toBeVisible();
+  expect(access.ask).not.toHaveBeenCalled();
+});
+
+it('hides the action and receipt after an explicit revoke', async () => {
+  const revoke = vi.fn(async () => true);
+  await opened({ ...grant(), revoke });
+  click('Check result');
+  await screen.findByText('Check complete');
+  click('Activity');
+  click('Revoke access');
+  await screen.findByText('Access revoked');
+  expect(revoke).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText('42 activations')).toBeNull();
+  expect(screen.queryByText('Report tools')).toBeNull();
+  expect(screen.queryByText('Check result')).toBeNull();
+  expect(screen.getByText('Attach to Second session')).toBeVisible();
+});
+
+it.each([undefined, { ...grant(), expires_at: 1 }, { ...grant(), expires_at: NaN }, { ...grant(), provider: '  ' }])(
+  'hides unavailable grants without hiding the attachment %#', async check => {
+    await opened(check);
+    expect(screen.queryByText('Check result')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Open Shared text.txt' })).toBeVisible();
+  },
+);
+
+it('checks expiry on click even when the timer is late', async () => {
+  const check = grant();
+  await opened(check);
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    vi.setSystemTime(check.expires_at);
+    click('Check result');
+    expect(check.run).not.toHaveBeenCalled();
+    expect(screen.queryByText('Report tools')).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('drops late results after switching accounts', async () => {
+  const check = grant();
+  let resolve!: (value: { activations: number; model_calls: number }) => void;
+  check.run.mockImplementation(() => new Promise(done => { resolve = done; }));
+  const view = await opened(check);
+  click('Check result');
+  view.rerender(<CouncilNote access={login()} />);
+  await act(async () => resolve({ activations: 42, model_calls: 0 }));
+  expect(screen.queryByText('Activity')).toBeNull();
+  expect(screen.queryByText('Report tools')).toBeNull();
+});
+
+it.each([{ activations: -1, model_calls: 0 }, { activations: 42, model_calls: 1 }, null])(
+  'rejects invalid receipts and hides error details %#', async result => {
+    const check = grant();
+    if (result) check.run.mockResolvedValue(result);
+    else check.run.mockRejectedValue(new Error('private details'));
+    await opened(check);
+    click('Check result');
+    await screen.findByText('Check unavailable');
+    expect(screen.queryByText('Activity')).toBeNull();
+    expect(screen.queryByText('private details')).toBeNull();
+    expect(screen.queryByText('Check result')).toBeNull();
+  },
+);
+
+it('hides the check on expiry even when the response arrives later', async () => {
+  const check = grant();
+  let resolve!: (value: { activations: number; model_calls: number }) => void;
+  check.run.mockImplementation(() => new Promise(done => { resolve = done; }));
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  try {
+    const access = login();
+    render(<CouncilNote access={{ ...access, open: async () => ({ ...await access.open(), check }) }} />);
+    await act(async () => click('Check invitations'));
+    choose();
+    await act(async () => click('Join Council'));
+    await act(async () => click('Shared Space Report'));
+    await act(async () => click('Open shared note'));
+    click('Check result');
+    expect(screen.getByText('Checking result…')).toBeVisible();
+    act(() => vi.advanceTimersByTime(31000));
+    expect(screen.queryByText('Report tools')).toBeNull();
+    await act(async () => resolve({ activations: 42, model_calls: 0 }));
+    expect(screen.queryByText('Activity')).toBeNull();
+    expect(screen.queryByText('Check result')).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('does not claim that a failed revoke succeeded or keep the stale action', async () => {
+  const check = grant();
+  await opened({ ...check, revoke: async () => false });
+  click('Revoke access');
+  await screen.findByText('Could not confirm revocation');
+  expect(screen.queryByText('Access revoked')).toBeNull();
+  expect(screen.queryByText('Check result')).toBeNull();
+  expect(check.run).not.toHaveBeenCalled();
+});

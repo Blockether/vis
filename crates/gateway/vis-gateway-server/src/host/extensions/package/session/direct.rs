@@ -7,6 +7,12 @@ pub(super) mod approval;
 pub(super) mod audit;
 pub(super) mod dispatch;
 pub(super) mod quota;
+#[cfg(all(
+    test,
+    feature = "identity-bootstrap",
+    any(target_os = "linux", target_os = "macos")
+))]
+pub(crate) mod report;
 use approval::Queued;
 use std::process::Command;
 use vis_gateway_core::extensions::capabilities::{

@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { pendingFromGateway, type PendingAttachment } from '../lib/attachments';
+import { CheckResult, type ResultGrant } from './CheckResult';
 import { ConversationAttachment } from './ChatContent';
 import { ComposerPayloadShelf } from './ComposerPayloadShelf';
 import { RecentSpaces, SpaceShortcut, type SpaceEntry } from './RecentSpaces';
@@ -17,7 +18,7 @@ type Access = {
   manage?: (space: string) => Promise<Management>;
   replace?: (ticket: string, sessions: string[]) => Promise<boolean>;
   visit: (space: string, session: string) => Promise<boolean>;
-  open: () => Promise<{ attachment: SharedAttachment; sessions: string[]; delivery: string; openId: string }>;
+  open: () => Promise<{ attachment: SharedAttachment; sessions: string[]; delivery: string; openId: string; check?: ResultGrant }>;
   ask?: (session: string, question: string, delivery: string, openId: string) => Promise<string>;
 };
 
@@ -249,7 +250,7 @@ function SpaceView({ sessions: initial, space, access }: { sessions: Session[]; 
 
 type Entry = { draft: string } | { reply: string };
 type Saved = { delivery: string; version: number; entries: Map<string, Entry> };
-type Note = { attachment: PendingAttachment; version: number; targets: Session[]; delivery: string; openId: string };
+type Note = { attachment: PendingAttachment; version: number; targets: Session[]; delivery: string; openId: string; check?: ResultGrant };
 
 function validAttachment({ filename, media_type, size, version, base64 }: SharedAttachment) {
   if (typeof filename !== 'string' || filename.length > 128 || new TextEncoder().encode(filename).length > 128 ||
@@ -264,14 +265,14 @@ function validAttachment({ filename, media_type, size, version, base64 }: Shared
   return bytes.length === size && btoa(bytes) === base64;
 }
 
-function preview(sessions: Session[], { attachment, sessions: eligible, delivery, openId }: Awaited<ReturnType<Access['open']>>): Note | null {
+function preview(sessions: Session[], { attachment, sessions: eligible, delivery, openId, check }: Awaited<ReturnType<Access['open']>>): Note | null {
   if (!validAttachment(attachment) || !Array.isArray(eligible) || typeof delivery !== 'string' || !delivery.trim() ||
       typeof openId !== 'string' || !openId.trim()) return null;
   const ids = new Set(eligible);
   const targets = sessions.filter(session => ids.has(session.value));
   if (targets.length !== eligible.length || ids.size !== eligible.length) return null;
   const { filename, media_type, size, base64, version } = attachment;
-  return { attachment: pendingFromGateway({ filename, media_type, size, base64 }), version, targets, delivery, openId };
+  return { attachment: pendingFromGateway({ filename, media_type, size, base64 }), version, targets, delivery, openId, check };
 }
 
 function SharedNote({ sessions, space, access, saved, clear, back }: {
@@ -324,6 +325,7 @@ function SharedNote({ sessions, space, access, saved, clear, back }: {
     {note && <>
       <span>Version {note.version}</span>
       <ConversationAttachment attachment={note.attachment} />
+      {note.check && <CheckResult grant={note.check} filename={note.attachment.filename} />}
     </>}
     {note && access.ask && !destination && note.targets.map(session => {
       const entry = entries.get(session.value);
