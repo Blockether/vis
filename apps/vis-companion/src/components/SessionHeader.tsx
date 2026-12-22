@@ -1,5 +1,8 @@
 import { SessionSpaceActions, type SessionSpaces } from './SessionSpaceActions';
-import { iconSize } from '@/components/ui/classes';
+import { CircleAlert, CircleX, Pause, Play, TimerOff } from 'lucide-react';
+import { MENU_WIDTH } from '@/components/ui/menu-sizes';
+import { TimeLabel } from '@/components/ui/time-label';
+import { Popover, PopoverContent } from '@/components/ui/popover';
 import { sessionBarClass } from './session-bar';
 import { Input } from '@/components/ui/input';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
@@ -18,7 +21,6 @@ import {
   ClipIcon,
   CopyIcon,
   DownloadIcon,
-  GoalIcon,
   LivePanelIcon,
   LogIcon,
   SettingsIcon,
@@ -42,12 +44,55 @@ function GoalMark({ goal }: { goal: SessionGoal }) {
   const seconds = Math.floor(elapsed / 1_000);
   const hours = Math.floor(seconds / 3_600);
   const minutes = Math.floor(seconds / 60) % 60;
-  const duration = `${hours ? `${hours}h ` : ''}${hours || minutes ? `${minutes}m ` : ''}${seconds % 60}s`;
+  const mm = hours ? String(minutes).padStart(2, '0') : minutes;
+  const ss = String(seconds % 60).padStart(hours || minutes ? 2 : 1, '0');
+  const duration = `${hours ? `${hours}h ` : ''}${hours || minutes ? `${mm}m ` : ''}${ss}s`;
   const label = `Goal: ${GOAL_STATUS[goal.status]} - ${duration}`;
+  const [at, setAt] = useState<MenuPosition | null>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const details = useRef<HTMLDivElement>(null);
+  const { status } = goal;
+  const hidden = status === 'complete' || status === 'cleared';
+  useEffect(() => {
+    if (!at || hidden) return;
+    details.current?.focus({ preventScroll: true });
+    const close = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      setAt(null);
+      trigger.current?.focus();
+    };
+    window.addEventListener('keydown', close, true);
+    return () => window.removeEventListener('keydown', close, true);
+  }, [at, hidden]);
+  if (hidden) return null;
+  const Icon = {
+    active: Play, paused: Pause, blocked: CircleAlert, budget_limited: TimerOff, cancelled: CircleX,
+  }[status];
+  const ink = goal.status === 'active' ? 'text-ok'
+    : goal.status === 'blocked' || goal.status === 'cancelled' ? 'text-err-ink' : 'text-warn';
   return (
-    <sup role="img" title={label} aria-label={label} className="relative -top-1.5 ml-(--layout-fixed-3) shrink-0">
-      <GoalIcon className={`${iconSize.sm} ${goal.status === 'active' ? 'text-ok' : 'text-warn'}`} />
-    </sup>
+    <div className="flex shrink-0 items-center border-l border-edge-strong pl-(--layout-sm)">
+      <Button ref={trigger} variant="plain" title={label} aria-label={label}
+        aria-haspopup="dialog" aria-expanded={!!at}
+        className={`flex items-center gap-(--layout-xs) hover:text-accent-ink ${ink}`}
+        onClick={(event) => {
+          const box = event.currentTarget.getBoundingClientRect();
+          const bottom = event.currentTarget.closest('header')?.getBoundingClientRect().bottom || box.bottom;
+          setAt(menuPosition({ top: box.top, bottom, right: box.right }, MENU_WIDTH));
+        }}>
+        <Icon aria-hidden="true" strokeWidth={1.8} className="size-3.5" />
+        <TimeLabel>{duration}</TimeLabel>
+      </Button>
+      <Popover open={!!at} onOpenChange={() => setAt(null)}>
+        <PopoverContent ref={details} tabIndex={-1} label="Goal" size="menu" at={at}
+          className="gap-(--layout-xs) overflow-y-auto p-(--layout-md) face-app type-control-detail">
+          <span className={ink}>{GOAL_STATUS[goal.status]} · <TimeLabel>{duration}</TimeLabel></span>
+          <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{goal.objective}</p>
+        </PopoverContent>
+      </Popover>
+    </div>
   );
 }
 
@@ -85,7 +130,6 @@ function SessionTitle({ model, rename, stopRename, openMenu, expanded }: {
   openMenu: () => void;
   expanded: boolean;
 }) {
-  const goal = model.goal?.status === 'cleared' || model.goal?.status === 'complete' ? null : model.goal;
   return (
     <h1 className="flex min-w-0 items-center type-navigation-copy emphasis-heading text-white">
       {rename ? (
@@ -111,7 +155,6 @@ function SessionTitle({ model, rename, stopRename, openMenu, expanded }: {
           {model.title}
         </Button>
       )}
-      {goal && <GoalMark key={goal.id} goal={goal} />}
     </h1>
   );
 }
@@ -288,6 +331,7 @@ export function SessionHeader({
         )}
       </div>
       <div className="flex min-w-0 shrink items-center gap-(--layout-gap) self-center pl-(--layout-xs) pr-(--layout-safe-right-lg)">
+        {model.goal && <GoalMark key={model.goal.id} goal={model.goal} />}
         {panel && (
           <Button size="icon" variant="ghost"
             nativeClick aria-label="Right sidebar" title="Right sidebar" aria-expanded={panel.isOpen} onClick={panel.onToggle}>

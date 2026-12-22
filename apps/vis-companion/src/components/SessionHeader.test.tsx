@@ -184,7 +184,7 @@ describe('SessionHeader', () => {
       window.removeEventListener('keydown', below);
     }
   });
-  it('marks the title with a non-interactive goal icon instead of a status line', () => {
+  it('shows goal time outside the title and opens the objective', () => {
     const { rerender } = render(
       <SessionHeader model={model} commands={{ toggleArtifacts: vi.fn() }} />,
     );
@@ -200,11 +200,14 @@ describe('SessionHeader', () => {
         commands={{ toggleArtifacts: vi.fn() }}
       />,
     );
-    const goalText = within(screen.getByRole('heading')).getByRole('img', { name: /^Goal: Blocked/ });
+    const goalText = screen.getByRole('button', { name: /^Goal: Blocked/ });
     expect(screen.queryByText(/^Goal:/)).toBeNull();
     expect(goalText).toHaveAttribute('title', 'Goal: Blocked - 32s');
-    expect(goalText.closest('button')).toBeNull();
+    expect(goalText.closest('[data-session-title]')).toBeNull();
+    expect(goalText).toHaveTextContent('32s');
     fireEvent.click(goalText);
+    expect(screen.getByRole('dialog', { name: 'Goal' })).toHaveTextContent(goal.objective.trim());
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(screen.queryByText(goal.objective.trim())).not.toBeInTheDocument();
   });
@@ -231,9 +234,9 @@ describe('SessionHeader', () => {
         />,
       );
       const goalText = () => screen.getByTitle(/^Goal:/).title;
-      expect(goalText()).toMatch('Goal: Active - 1h 2m 5s');
+      expect(goalText()).toMatch('Goal: Active - 1h 02m 05s');
       act(() => vi.advanceTimersByTime(2_000));
-      expect(goalText()).toMatch('Goal: Active - 1h 2m 7s');
+      expect(goalText()).toMatch('Goal: Active - 1h 02m 07s');
       for (const status of [
         'paused',
         'blocked',
@@ -247,7 +250,7 @@ describe('SessionHeader', () => {
           />,
         );
         act(() => vi.advanceTimersByTime(5_000));
-        expect(goalText()).toMatch(/ - 1h 2m 7s$/);
+        expect(goalText()).toMatch(/ - 1h 02m 07s$/);
       }
       rerender(
         <SessionHeader
@@ -259,7 +262,7 @@ describe('SessionHeader', () => {
         />,
       );
       act(() => vi.advanceTimersByTime(1_000));
-      expect(goalText()).toMatch('Goal: Active - 1h 2m 8s');
+      expect(goalText()).toMatch('Goal: Active - 1h 02m 08s');
       rerender(
         <SessionHeader
           model={{
