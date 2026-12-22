@@ -155,7 +155,6 @@ describe('ImageViewer', () => {
   it('edits a custom pen colour inline and remembers it after reopening', () => {
     act(() => control('Pen colour').click());
     expect(document.querySelector('input[type="color"]')).toBeNull();
-    act(() => control('Custom colour').click());
     const hex = () => document.querySelector<HTMLInputElement>('input[aria-label="Hex colour"]')!;
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(hex(), '#12ab34');
@@ -166,7 +165,6 @@ describe('ImageViewer', () => {
     expect(document.querySelector('[aria-label="Apply colour"], [aria-label="Cancel colour"]')).toBeNull();
     act(() => control('Pen colour').click());
     act(() => control('Pen colour').click());
-    act(() => control('Custom colour').click());
     expect(hex().value.toLowerCase()).toBe('#12ab34');
   });
 
@@ -255,6 +253,11 @@ describe('ImageViewer', () => {
     expect(control('White pen')).not.toBeVisible();
     act(() => control('Pen colour').click());
     expect(control('White pen')).toBeVisible();
+    const colours = document.querySelector('[aria-label="Image colours"]');
+    expect(colours).not.toHaveTextContent('Colour');
+    expect(control('Pen colour').querySelector('svg')).toBeNull();
+    expect(colours?.querySelector('[aria-label="Custom colour"]')).toBeNull();
+    expect(colours?.querySelector('[aria-label="Colour spectrum"]')).toBeVisible();
     expect(control('White pen').getAttribute('aria-pressed')).toBe('true');
     expect(document.querySelectorAll('[aria-label="Pen colours"] button')).toHaveLength(5);
     act(() => control('Adjustments').click());

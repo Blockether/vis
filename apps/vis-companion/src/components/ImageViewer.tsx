@@ -38,7 +38,6 @@ import {
   MoveMenuIcon,
   TextToolIcon,
   PenToolIcon,
-  PaletteIcon,
   EditorAdjustmentsIcon,
   TrashIcon,
   TrimIcon,
@@ -802,8 +801,8 @@ function ImageTools({ editor, widthSlider, zoomShare, zoomTo, scale, reset, labe
               }}>
               <TrimIcon className="size-4" />
             </Button>
-            <Button size="icon" variant="ghost" className="aria-expanded:text-accent-ink" aria-label="Pen colour" title="Pen colour" aria-expanded={panel === 'colour'} onClick={() => togglePanel('colour')}>
-              <PaletteIcon className="size-4" />
+            <Button size="icon" variant="ghost" className="mix-blend-normal! aria-expanded:outline aria-expanded:outline-offset-2 aria-expanded:outline-white" aria-label="Pen colour" title="Pen colour" aria-expanded={panel === 'colour'} onClick={() => togglePanel('colour')}>
+              <span aria-hidden="true" className="block size-4 border border-edge-strong [background:var(--hue-swatch)]" />
             </Button>
           </>
         )}
@@ -948,9 +947,7 @@ function useAnnotationControls({ editor, editable, setError }: {
 
   const colours = (
     <DropdownMenuItem className={cn(COMPACT_MENU.item, 'flex-wrap gap-y-0 py-0')}>
-      <PaletteIcon className="size-3 text-dialog-hint" />
-      <span className="w-20 shrink-0">Colour</span>
-      <ColorPicker key={panel === 'colour' ? 'open' : 'idle'} label="Custom colour" presets={PEN_COLORS}
+      <ColorPicker key={panel === 'colour' ? 'open' : 'idle'} inline={panel === 'colour'} label="Custom colour" presets={PEN_COLORS}
         color={activeColor} onColor={changeColour} onPick={() => { setError(''); setPanel('sample'); }} />
     </DropdownMenuItem>
   );
