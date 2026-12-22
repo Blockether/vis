@@ -48,7 +48,7 @@ it('reloads a missing result once and reuses a refresh already in flight', async
   const visit = () => render(<FileFinder client={client} sid="eviction" hasFiles={false} onOpen={vi.fn()} />);
   const first = visit();
   await screen.findByText('first.ts');
-  suggestFiles.mockResolvedValueOnce([{ ...row, name: 'second.ts' }]);
+  suggestFiles.mockResolvedValueOnce([{ ...row, name: 'second.ts' }, { ...row, name: 'src/' }]);
   first.unmount();
   fileFolders(client).forget('eviction');
   const second = visit();
@@ -134,8 +134,9 @@ it('keeps the expanded tree in place until the refreshed files arrive', async ()
   expect(file).not.toBeInTheDocument();
 });
 
-it('uses compact icons beside the file search field', () => {
+it('uses compact icons beside the file search field', async () => {
   setup(true);
+  await screen.findByText('src');
   for (const label of ['Refresh files', 'Show hidden files', 'Browse files']) {
     expect(screen.getByLabelText(label).querySelector('svg')).toHaveClass('size-3.5');
   }
@@ -143,7 +144,7 @@ it('uses compact icons beside the file search field', () => {
 
 it('keeps the tree open beside file tabs until manually collapsed', async () => {
   const { onOpen } = setup(true);
-  const toggle = screen.getByLabelText('Browse files');
+  const toggle = await screen.findByLabelText('Browse files');
   expect(toggle).toHaveAttribute('aria-expanded', 'true');
   fireEvent.click(await screen.findByText('README.md'));
   expect(onOpen).toHaveBeenCalledWith('README.md');
@@ -201,7 +202,7 @@ it('shows ranked search hits with their parent path even inside closed folders',
 
 it('starts the file rail with search and keeps actions after the field', async () => {
   setup();
-  const field = screen.getByLabelText('Find files');
+  const field = await screen.findByLabelText('Find files');
   const actions = screen.getByLabelText('Refresh files').parentElement;
   expect(actions).toHaveClass('search-actions');
   expect(field.compareDocumentPosition(actions!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
@@ -209,4 +210,25 @@ it('starts the file rail with search and keeps actions after the field', async (
   fireEvent.change(field, { target: { value: 'path' } });
   expect(screen.getByLabelText('Clear query').parentElement).toBe(actions);
   expect((await screen.findByText('path.ts')).closest('button')).toHaveClass('rail-list-row');
+});
+
+it('shows only files when the root has no folders', async () => {
+  const suggestFiles = vi.fn(async () => [{ name: 'sample.log', size: '', age: '', status: '' }]);
+  const onOpen = vi.fn();
+  render(<FileFinder client={{ suggestFiles }} sid="flat" hasFiles={false} onOpen={onOpen} />);
+  fireEvent.click(await screen.findByText('sample.log'));
+  expect(onOpen).toHaveBeenCalledWith('sample.log');
+  for (const label of ['Find files', 'Refresh files', 'Show hidden files', 'Expand visible folders']) {
+    expect(screen.queryByLabelText(label)).toBeNull();
+  }
+});
+
+it('keeps search available to clear empty results', async () => {
+  const { suggestFiles } = setup();
+  await screen.findByText('src');
+  suggestFiles.mockResolvedValueOnce([]);
+  fireEvent.change(screen.getByLabelText('Find files'), { target: { value: 'absent' } });
+  await screen.findByText('No matching files.');
+  fireEvent.click(screen.getByLabelText('Clear query'));
+  expect(await screen.findByText('src')).toBeVisible();
 });

@@ -167,6 +167,7 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
     return () => setPosition(node.scrollTop);
   }, [show, position, setPosition]);
   const { root, paths } = useMemo(() => fileIndex(query ? [] : result?.rows ?? []), [query, result]);
+  const showTools = !show || !!query || hidden || !!result?.error || paths.size > 0;
   const collapse = expanded.size > 0;
   function search(value: string) {
     setPosition(0);
@@ -227,38 +228,40 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
   }
   return (
     <>
-      <SearchInput
-        aria-label="Find files"
-        placeholder="Search files"
-        value={query}
-        onClear={() => search('')}
-        onChange={(event) => search(event.target.value)}
-        actions={(
-          <>
-            <Button variant="ghost" size="icon" aria-label="Refresh files" onClick={() => {
-              setVisible(true); setRevision((n) => n + 1);
-            }}>
-              <RefreshIcon isBusy={show && result?.revision !== revision} />
-            </Button>
-            <Button variant="ghost" size="icon" aria-label="Show hidden files" aria-pressed={hidden}
-              aria-keyshortcuts="Meta+Shift+. Control+Shift+." title="Show hidden files (⌘⇧. / Ctrl+Shift+.)"
-              className="aria-pressed:text-accent-ink aria-pressed:enabled:hover:text-white"
-              onClick={toggleHidden}>
-              <VisibilityIcon shown={hidden} />
-            </Button>
-            {hasFiles && !query ? (
-              <Button variant="ghost" size="icon" aria-label="Browse files" aria-expanded={visible} className={toggleClass}
-                onClick={() => setVisible(!visible)}>
-                <FileTreeIcon />
+      {showTools && (
+        <SearchInput
+          aria-label="Find files"
+          placeholder="Search files"
+          value={query}
+          onClear={() => search('')}
+          onChange={(event) => search(event.target.value)}
+          actions={(
+            <>
+              <Button variant="ghost" size="icon" aria-label="Refresh files" onClick={() => {
+                setVisible(true); setRevision((n) => n + 1);
+              }}>
+                <RefreshIcon isBusy={show && result?.revision !== revision} />
               </Button>
-            ) : <Button variant="ghost" size="icon" aria-label={collapse ? 'Collapse all folders' : 'Expand visible folders'}
-              aria-expanded={!query && collapse} className={toggleClass}
-              disabled={!!query || !paths.size} onClick={() => setExpanded(collapse ? new Set() : paths)}>
-              {collapse ? <CollapseAllIcon /> : <ExpandAllIcon />}
-            </Button>}
-          </>
-        )}
-      />
+              <Button variant="ghost" size="icon" aria-label="Show hidden files" aria-pressed={hidden}
+                aria-keyshortcuts="Meta+Shift+. Control+Shift+." title="Show hidden files (⌘⇧. / Ctrl+Shift+.)"
+                className="aria-pressed:text-accent-ink aria-pressed:enabled:hover:text-white"
+                onClick={toggleHidden}>
+                <VisibilityIcon shown={hidden} />
+              </Button>
+              {hasFiles && !query ? (
+                <Button variant="ghost" size="icon" aria-label="Browse files" aria-expanded={visible} className={toggleClass}
+                  onClick={() => setVisible(!visible)}>
+                  <FileTreeIcon />
+                </Button>
+              ) : <Button variant="ghost" size="icon" aria-label={collapse ? 'Collapse all folders' : 'Expand visible folders'}
+                aria-expanded={!query && collapse} className={toggleClass}
+                disabled={!!query || !paths.size} onClick={() => setExpanded(collapse ? new Set() : paths)}>
+                {collapse ? <CollapseAllIcon /> : <ExpandAllIcon />}
+              </Button>}
+            </>
+          )}
+        />
+      )}
       {show && <nav ref={tree}
         aria-label="Project files" className={`sidebar-scroll min-h-0 pb-(--layout-sm) type-detail ${hasFiles ? 'max-h-[45%]' : 'flex-1'}`}>
         {contents()}
