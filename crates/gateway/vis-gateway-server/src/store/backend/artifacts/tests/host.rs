@@ -365,7 +365,7 @@ async fn direct_project_grants_do_not_share_same_root_histories() {
         .await
         .unwrap();
     let queued = write.clone();
-    let pending = store
+    let (pending, pending_names) = store
         .call(move |mut requests| {
             let mut pending = None;
             with_clients(|clients| {
@@ -444,7 +444,57 @@ async fn direct_project_grants_do_not_share_same_root_histories() {
                         Err(vis_store::Error::Closed)
                     ));
                 }
+                let list = |requests: &mut crate::store::project_admin::Requests<'_>,
+                            query: &str| {
+                    let mut names = None;
+                    requests
+                        .file_names(clients.client(0), id, &read, query)
+                        .unwrap()
+                        .publish(requests, clients.client(0), |rows| names = Some(rows))
+                        .unwrap();
+                    names.unwrap()
+                };
+                assert!(list(&mut requests, "").is_empty());
                 std::fs::remove_file(root.join("copy")).unwrap();
+                std::fs::write(root.join("alpha.txt"), b"ok").unwrap();
+                assert_eq!(list(&mut requests, ""), ["alpha.txt", "note"]);
+                assert_eq!(list(&mut requests, "pha"), ["alpha.txt"]);
+                assert!(list(&mut requests, "missing").is_empty());
+                for n in 0..32 {
+                    std::fs::write(root.join(format!("row-{n}")), b"").unwrap();
+                }
+                assert_eq!(list(&mut requests, "row-").len(), 32);
+                assert!(matches!(
+                    requests.file_names(clients.client(0), id, &read, ""),
+                    Err(vis_store::Error::Closed)
+                ));
+                for n in 0..32 {
+                    std::fs::remove_file(root.join(format!("row-{n}"))).unwrap();
+                }
+                for (actor, project, pin) in [(0, other, &unbound), (1, id, &write), (0, id, &old)]
+                {
+                    assert!(matches!(
+                        requests.file_names(clients.client(actor), project, pin, ""),
+                        Err(vis_store::Error::Closed)
+                    ));
+                }
+                let names = requests
+                    .file_names(clients.client(0), id, &read, "")
+                    .unwrap();
+                std::fs::remove_file(root.join("alpha.txt")).unwrap();
+                assert!(
+                    names
+                        .publish(&mut requests, clients.client(0), |_| panic!())
+                        .is_err()
+                );
+                let names = requests
+                    .file_names(clients.client(0), id, &read, "")
+                    .unwrap();
+                assert!(
+                    names
+                        .publish(&mut requests, clients.client(1), |_| panic!())
+                        .is_err()
+                );
                 let nested_size = requests
                     .file_size(clients.client(0), id, &read, "nested/note")
                     .unwrap();
@@ -489,11 +539,14 @@ async fn direct_project_grants_do_not_share_same_root_histories() {
                         .is_err()
                 );
                 std::fs::write(&file, b"shared").unwrap();
-                pending = Some(
+                pending = Some((
                     requests
                         .file_size(clients.client(0), id, &read, "note")
                         .unwrap(),
-                );
+                    requests
+                        .file_names(clients.client(0), id, &read, "")
+                        .unwrap(),
+                ));
                 for (i, pin, denied) in [(0, &read, Action::Write), (1, &write, Action::Read)] {
                     let peer = 1 - i;
                     for (actor, project, generation, action) in [
@@ -597,6 +650,11 @@ async fn direct_project_grants_do_not_share_same_root_histories() {
         .call(move |mut requests| {
             with_clients(|clients| {
                 assert!(
+                    pending_names
+                        .publish(&mut requests, clients.client(0), |_| panic!())
+                        .is_err()
+                );
+                assert!(
                     pending
                         .publish(&mut requests, clients.client(0), |_| panic!())
                         .is_err()
@@ -618,7 +676,7 @@ async fn direct_project_grants_do_not_share_same_root_histories() {
     std::fs::write(path.join("note"), b"not the approved directory").unwrap();
     let current = renewed.clone();
     let shutdown_blocked = admin.shutdown_blocked();
-    let pending = store
+    let (pending, detached_names) = store
         .call(move |mut requests| {
             let mut size = None;
             with_clients(|clients| {
@@ -634,11 +692,14 @@ async fn direct_project_grants_do_not_share_same_root_histories() {
                     .unwrap();
                 assert_eq!(bytes, Some(6));
                 assert!(!shutdown_blocked());
-                size = Some(
+                size = Some((
                     requests
                         .file_size(clients.client(0), id, &current, "note")
                         .unwrap(),
-                );
+                    requests
+                        .file_names(clients.client(0), id, &current, "no-results")
+                        .unwrap(),
+                ));
             });
             Ok(size.unwrap())
         })
@@ -654,6 +715,11 @@ async fn direct_project_grants_do_not_share_same_root_histories() {
     store
         .call(move |mut requests| {
             with_clients(|clients| {
+                assert!(
+                    detached_names
+                        .publish(&mut requests, clients.client(0), |_| panic!())
+                        .is_err()
+                );
                 assert!(
                     requests
                         .file_size(clients.client(0), id, &renewed, "note")

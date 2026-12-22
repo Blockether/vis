@@ -850,6 +850,30 @@ fn dir_at(dir: impl AsFd, name: &OsStr) -> Result<OwnedFd, Errno> {
         Mode::empty(),
     )
 }
+/// Enumerate single-link regular file candidates under an already opened directory.
+/// Callers must still check confinement and authorization before disclosing names.
+#[cfg(unix)]
+pub fn regular_file_candidates(root: &File, limit: usize) -> io::Result<Vec<String>> {
+    let mut names = Vec::new();
+    let mut entries = Dir::read_from(root)?;
+    for (index, entry) in entries.by_ref().enumerate() {
+        if index >= limit {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let entry = entry?;
+        let name = entry.file_name();
+        let Ok(text) = name.to_str() else { continue };
+        if matches!(text, "." | "..") {
+            continue;
+        }
+        let stat = fs::statat(root, name, AtFlags::SYMLINK_NOFOLLOW)?;
+        if kind(&stat) == FileType::RegularFile && stat.st_nlink == 1 {
+            names.push(text.to_owned());
+        }
+    }
+    Ok(names)
+}
+
 fn entries(dir: impl AsFd) -> Result<Vec<OsString>, ApiError> {
     let mut entries = Vec::new();
     let mut dir = Dir::read_from(dir).map_err(sys)?;

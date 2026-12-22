@@ -163,6 +163,94 @@ impl Requests<'_> {
     }
 }
 
+// Bound the scan and the number of descriptors held by an unpublished response.
+// This private root-only operation has no cursor: never present a partial page.
+const SCAN_LIMIT: usize = 1024;
+const MATCH_LIMIT: usize = 32;
+
+struct Candidate {
+    name: String,
+    _file: File,
+    observed: Snapshot,
+}
+
+pub(crate) struct FileNames {
+    target: Target,
+    project: String,
+    pin: Pin,
+    matches: Vec<Candidate>,
+}
+
+impl Requests<'_> {
+    pub(crate) fn file_names(
+        &mut self,
+        client: Client<'_, impl Approved>,
+        project: &str,
+        pin: &Pin,
+        query: &str,
+    ) -> Result<FileNames> {
+        self.perform(&client, project, pin, Action::Read, || Ok(()))
+            .map_err(|_| Error::Closed)?;
+        let root = self.root(project)?;
+        let mut matches = Vec::new();
+        let names = vis_tools::native::regular_file_candidates(root, SCAN_LIMIT)
+            .map_err(|_| Error::Closed)?;
+        for name in names {
+            if !name.contains(query)
+                || name.contains(['/', '\\', ':'])
+                || name.chars().any(char::is_control)
+            {
+                continue;
+            }
+            if matches.len() == MATCH_LIMIT {
+                return Err(Error::Closed);
+            }
+            let (file, observed) = snapshot(root, &name)?;
+            matches.push(Candidate {
+                name,
+                _file: file,
+                observed,
+            });
+        }
+        matches.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+        Ok(FileNames {
+            target: client.target,
+            project: project.to_owned(),
+            pin: pin.clone(),
+            matches,
+        })
+    }
+}
+
+impl FileNames {
+    /// No reusable names or counts leave the worker before the final live check.
+    pub(crate) fn publish(
+        self,
+        requests: &mut Requests<'_>,
+        client: Client<'_, impl Approved>,
+        send: impl FnOnce(Vec<String>),
+    ) -> Result<()> {
+        if self.target != client.target {
+            return Err(Error::Closed);
+        }
+        requests
+            .perform(&client, &self.project, &self.pin, Action::Read, || Ok(()))
+            .map_err(|_| Error::Closed)?;
+        let root = requests.root(&self.project)?;
+        for row in &self.matches {
+            if snapshot(root, &row.name)?.1 != row.observed {
+                return Err(Error::Closed);
+            }
+        }
+        requests
+            .perform(&client, &self.project, &self.pin, Action::Read, || {
+                send(self.matches.into_iter().map(|row| row.name).collect());
+                Ok(())
+            })
+            .map_err(|_| Error::Closed)
+    }
+}
+
 impl FileSize {
     /// Recheck before local publication. Never hold the credential lock during I/O.
     pub(crate) fn publish(
