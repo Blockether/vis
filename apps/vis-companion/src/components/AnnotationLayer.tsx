@@ -791,11 +791,11 @@ function SelectionBox({ stroke, width, height, zoom }: { stroke: Stroke; width: 
 }
 
 const TOOLS: { tool: Tool; label: string; icon: ReactNode }[] = [
-  { tool: 'select', label: 'Move', icon: <SelectToolIcon className="size-4" /> },
-  { tool: 'pen', label: 'Pen', icon: <PenToolIcon className="size-4" /> },
-  { tool: 'text', label: 'Text', icon: <TextToolIcon className="size-4" /> },
+  { tool: 'select', label: 'Move', icon: <SelectToolIcon className="size-(--layout-icon)" /> },
+  { tool: 'pen', label: 'Pen', icon: <PenToolIcon className="size-(--layout-icon)" /> },
+  { tool: 'text', label: 'Text', icon: <TextToolIcon className="size-(--layout-icon)" /> },
   { tool: 'shape', label: 'Rectangle', icon: null },
-  { tool: 'eraser', label: 'Eraser', icon: <EraserToolIcon className="size-4" /> },
+  { tool: 'eraser', label: 'Eraser', icon: <EraserToolIcon className="size-(--layout-icon)" /> },
 ];
 
 const CHOSEN = 'aria-pressed:text-accent-ink';
@@ -829,7 +829,7 @@ function ShapePicker({ tool, onTool, shapesOpen, onShapes }: ToolPickerProps) {
         onContextMenu={(event) => { event.preventDefault(); onShapes(); }}
         onClick={onShapes}
       >
-        <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="2"><path d={current.path} /></svg>
+        <svg viewBox="0 0 24 24" className="size-(--layout-icon)" fill="none" stroke="currentColor" strokeWidth="2"><path d={current.path} /></svg>
       </Button>
       {shapesOpen && (
         <DropdownMenuContent size="sm" label="Shapes" style={{ width: COMPACT_MENU.width }}
@@ -898,7 +898,7 @@ export function HistoryButtons({
         onClick={onUndo}
         disabled={!canUndo}
       >
-        <UndoIcon className="size-4" />
+        <UndoIcon className="size-(--layout-icon)" />
       </Button>
       <Button
         type="button"
@@ -910,7 +910,7 @@ export function HistoryButtons({
         onClick={onRedo}
         disabled={!canRedo}
       >
-        <RedoIcon className="size-4" />
+        <RedoIcon className="size-(--layout-icon)" />
       </Button>
     </div>
   );
@@ -932,9 +932,9 @@ export function EditorSlider({
   return (
     <div title={label} className="flex h-full flex-col items-center gap-2 face-app type-media-detail">
       {label === 'Font size' ? (
-        <TextSizeIcon className="size-4 shrink-0" />
+        <TextSizeIcon className="size-(--layout-icon) shrink-0" />
       ) : (
-        <svg aria-hidden="true" className="size-4 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor">
+        <svg aria-hidden="true" className="size-(--layout-icon) shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor">
           <path d="M1 2.5h14" />
           <path d="M1 7h14" strokeWidth="2" />
           <path d="M1 12.5h14" strokeWidth="3" />

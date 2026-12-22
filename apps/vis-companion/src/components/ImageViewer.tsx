@@ -478,11 +478,11 @@ function SelectionTools({ isText, onEdit, onDelete }: {
   return (
     <div ref={strip} className="absolute flex h-9 items-center gap-5 bg-panel px-3" role="group" aria-label="Selection tools">
       <Button nativeClick size="icon" variant="outline" aria-label={editLabel} title={editLabel} onClick={onEdit}>
-        <EditIcon className="size-4" />
+        <EditIcon className="size-(--layout-icon)" />
       </Button>
       <Button nativeClick size="icon" variant="destructive" aria-label="Delete selection" title="Delete"
         aria-keyshortcuts="Delete Backspace" onClick={onDelete}>
-        <TrashIcon className="size-4" />
+        <TrashIcon className="size-(--layout-icon)" />
       </Button>
     </div>
   );
@@ -658,7 +658,7 @@ function ImageActions({
           aria-label={redrawing ? 'Cancel redraw' : `Close ${shown.name}`}
           title={redrawing ? 'Cancel redraw' : 'Close'}
           onClick={redrawing ? () => setPanel(null) : onClose}>
-          <CloseIcon className="size-4" />
+          <CloseIcon className="size-(--layout-icon)" />
         </Button>
       </div>
       <div data-slot="viewer-footer" inert={cropping}
@@ -706,7 +706,7 @@ function ImageActions({
                 <span role="separator" aria-orientation="vertical" className="pointer-events-none h-5 w-px bg-current opacity-30" />
                 <Button size="icon" nativeClick aria-label={applyName} title={applyName}
                   onClick={() => void applyEdit()} disabled={cropping || busy !== null}>
-                  {busy === 'apply' ? <Spinner /> : <SaveIcon className="size-4" />}
+                  {busy === 'apply' ? <Spinner /> : <SaveIcon className="size-(--layout-icon)" />}
                 </Button>
               </>
             )}
@@ -747,10 +747,10 @@ function ImageTools({ editor, beginCrop, editable, colours, busy }: {
             />
             <Button size="icon" variant="outline" className="aria-pressed:text-accent-ink" aria-pressed={!!crop}
               aria-label="Crop" title="Crop" disabled={busy !== null} onClick={beginCrop}>
-              <TrimIcon className="size-4" />
+              <TrimIcon className="size-(--layout-icon)" />
             </Button>
             <Button size="icon" variant="outline" className="aria-expanded:outline aria-expanded:outline-offset-2 aria-expanded:outline-white" aria-label="Pen colour" title="Pen colour" aria-expanded={panel === 'colour'} onClick={() => togglePanel('colour')}>
-              <span aria-hidden="true" className="block size-4 border border-edge-strong" style={{ backgroundColor: editor.activeColor }} />
+              <span aria-hidden="true" className="block size-(--layout-icon) border border-edge-strong" style={{ backgroundColor: editor.activeColor }} />
             </Button>
           </>
         )}
