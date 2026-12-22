@@ -4,7 +4,7 @@ import { KeepAwake } from './KeepAwake';
 import { ProviderMark } from './ProviderMark';
 import { ResourcePanel } from './ResourcePanel';
 import { useClock } from '../lib/clock';
-import { ROUTER_TTL_MS, type GatewayClient } from '../lib/gateway';
+import { onProviderAuthChange, ROUTER_TTL_MS, type GatewayClient } from '../lib/gateway';
 import type { ProviderLimitRow, RouterProvider } from '../lib/types';
 import { onAway, onWake } from '../lib/wake';
 import { AppIcon, ChevronIcon } from './icons';
@@ -41,6 +41,9 @@ export function UsageBar({ client, sessionId, onManage, compact = false }: {
 }) {
   const [open, setOpen] = useState(false);
   const { providers, err, reload } = useProviderFleet(client, sessionId, false, false);
+  useEffect(() => onProviderAuthChange(client.base, () => {
+    void reload(undefined, { force: true });
+  }), [client.base, reload]);
   const panel = useRef<HTMLDivElement>(null);
   const keyDown = useDialogFocus(panel, () => setOpen(false), undefined, open);
   const now = useClock(open, 60_000);

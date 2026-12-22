@@ -969,6 +969,18 @@ function withContextSession(path: string, contextSessionId?: string): string {
   const join = path.includes('?') ? '&' : '?';
   return `${path}${join}context_session_id=${encodeURIComponent(contextSessionId)}`;
 }
+const providerAuthListeners = new Map<string, Set<() => void>>();
+
+export function onProviderAuthChange(base: string, receive: () => void): () => void {
+  const listeners = providerAuthListeners.get(base) ?? new Set();
+  listeners.add(receive);
+  providerAuthListeners.set(base, listeners);
+  return () => {
+    listeners.delete(receive);
+    if (!listeners.size) providerAuthListeners.delete(base);
+  };
+}
+
 const providerLimitsListeners = new Map<
   string,
   Set<(providerId: string, limits: ProviderLimits) => void>
@@ -4183,6 +4195,14 @@ export class GatewayClient {
     return account;
   }
 
+  private finishProviderAuth(verdict: AuthVerdict): AuthVerdict {
+    if (verdict?.status !== 'pending') this.invalidateRouter();
+    if (verdict?.status === 'ok') {
+      for (const receive of providerAuthListeners.get(this.base) ?? []) receive();
+    }
+    return verdict;
+  }
+
   /** Sign one chosen account out. Other accounts of the provider keep their sign-in. */
   async logoutProviderAccount(providerId: string, account: string): Promise<AuthVerdict> {
     const verdict = await this.request<AuthVerdict>(
@@ -4190,8 +4210,7 @@ export class GatewayClient {
       providerPath(providerId, account, 'logout'),
       {},
     );
-    this.invalidateRouter();
-    return verdict;
+    return this.finishProviderAuth(verdict);
   }
 
   /** The limits report of one chosen account. The provider row keeps its own report. */
@@ -4216,8 +4235,7 @@ export class GatewayClient {
       `/v1/providers/${encodeURIComponent(providerId)}/logout`,
       { purpose: 'console' },
     );
-    this.invalidateRouter();
-    return verdict;
+    return this.finishProviderAuth(verdict);
   }
 
   async completeProviderAuth(
@@ -4231,8 +4249,7 @@ export class GatewayClient {
       providerPath(providerId, account, 'auth/complete'),
       { flow_id: flowId, redirect_url: redirectUrl },
     );
-    this.invalidateRouter();
-    return verdict;
+    return this.finishProviderAuth(verdict);
   }
 
   /** Finish an `api-key` flow: the DAEMON persists the key in its own config. */
@@ -4248,8 +4265,7 @@ export class GatewayClient {
       providerPath(providerId, account, 'auth/complete'),
       { ...fields, flow_id: flowId, api_key: apiKey },
     );
-    this.invalidateRouter();
-    return verdict;
+    return this.finishProviderAuth(verdict);
   }
 
   /** Answer `confirm-account` with the person's choice: the same account, or a new one. */
@@ -4264,8 +4280,7 @@ export class GatewayClient {
       providerPath(providerId, account, 'auth/complete'),
       { flow_id: flowId, confirm },
     );
-    this.invalidateRouter();
-    return verdict;
+    return this.finishProviderAuth(verdict);
   }
 
   async pollProviderAuth(providerId: string, flowId: string, account?: string): Promise<AuthVerdict> {
@@ -4274,9 +4289,7 @@ export class GatewayClient {
       providerPath(providerId, account, 'auth/poll'),
       { flow_id: flowId },
     );
-    // A settled verdict changed the daemon's credentials; a pending one did not.
-    if (verdict?.status !== 'pending') this.invalidateRouter();
-    return verdict;
+    return this.finishProviderAuth(verdict);
   }
 
   cancelProviderAuth(providerId: string, flowId: string, account?: string): Promise<AuthVerdict> {

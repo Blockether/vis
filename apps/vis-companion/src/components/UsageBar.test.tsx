@@ -235,3 +235,25 @@ it('keeps statistics as an icon at the right edge', async () => {
   expect(button.textContent).toBe('');
   expect(button.closest('footer')?.lastElementChild).toBe(button);
 });
+
+it('shows the first subscription as soon as another client finishes sign-in', async () => {
+  const conn = { url: 'http://first-login.example.com' };
+  const client = new GatewayClient(conn);
+  vi.spyOn(client, 'status').mockResolvedValue({});
+  const router = vi.spyOn(client, 'router').mockResolvedValueOnce([]).mockResolvedValue([{
+    id: 'anthropic', label: 'Claude', models: [], is_managed: false,
+    is_default: true, default_model: null, is_fallback: false, fallback_model: null,
+    limits: { dynamic: { limits: [{ presentation: {
+      rank: 0, label: 'Weekly', value: '81% left',
+      summary_text: '', percent_left: 81, is_exhausted: false,
+    } }] } },
+  }]);
+  render(<UsageBar client={client} onManage={vi.fn()} />);
+  await screen.findByText('—');
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ status: 'ok' })));
+  await act(async () => {
+    await new GatewayClient(conn).pollProviderAuth('anthropic', 'flow');
+  });
+  expect(router).toHaveBeenCalledTimes(2);
+  expect(screen.getByText('81%')).toBeTruthy();
+});
