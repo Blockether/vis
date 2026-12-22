@@ -1,0 +1,211 @@
+//! Reuse the browser's real login on the project worker. Only the test
+//! operator binds directories and grants or withdraws access.
+use super::*;
+use crate::{
+    client_proof::{authority::Client, credentials::Credential},
+    identity_files::bootstrap::personal::Files,
+    server::test_login::Post,
+    store::{
+        backend::Backend,
+        project_admin::{
+            ProjectAdmin,
+            Right::*,
+            picker::{Picker, Query, Reply},
+        },
+    },
+};
+use std::{
+    fs::{self, File},
+    os::unix::fs::DirBuilderExt,
+    sync::mpsc::Receiver,
+};
+use vis_crypto::genesis::HumanId;
+
+const ANALYTICS: &str = "11111111-2222-4333-8444-555555555555";
+
+pub(super) struct Browser {
+    pub authority: Authority<Host>,
+    pub current: Credential,
+    pub target: Target,
+    pub gateway: History,
+    pub human: History,
+    pub client: History,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "lowercase")]
+enum Action {
+    Save(String),
+    Preview(String),
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Request {
+    project: String,
+    action: Action,
+}
+
+pub(super) fn exercise(
+    browser: Browser,
+    person: HumanId,
+    files: Files,
+    create: Post,
+    response: Vec<u8>,
+    post: &Receiver<Post>,
+    tickets: &[String],
+) {
+    let home = env::current_dir().unwrap();
+    let fixture = home.join("shared");
+    for path in [
+        &fixture,
+        &fixture.join("council"),
+        &fixture.join("analytics"),
+    ] {
+        fs::DirBuilder::new().mode(0o700).create(path).unwrap();
+    }
+    fs::write(fixture.join("analytics/report.txt"), "42").unwrap();
+    let rt = tokio::runtime::Handle::current();
+    let (store, mut admin, worker) = rt
+        .block_on(ProjectAdmin::fixture(
+            Backend::SqliteMemory,
+            fixture.clone(),
+            browser.target.gateway,
+        ))
+        .unwrap();
+    let own = rt.block_on(async {
+        admin
+            .protect_personal(File::open(home.join("projects")).unwrap())
+            .await
+            .unwrap();
+        admin
+            .bind_root(ANALYTICS, File::open(fixture.join("analytics")).unwrap())
+            .await
+            .unwrap();
+        let own = admin.bind_personal(files).await.unwrap();
+        admin
+            .grant(person, &own, vec![(Read, u64::MAX), (Write, u64::MAX)])
+            .await
+            .unwrap();
+        own
+    });
+    let mut browser = browser;
+    let mut picker = Picker::default();
+    rt.block_on(admin.grant(person, ANALYTICS, vec![(Read, u64::MAX)]))
+        .unwrap();
+    // Discover the shared file under the same grant used to read it.
+    browser = rt
+        .block_on(store.call(move |mut requests| {
+            let parties = Parties {
+                gateway: &browser.gateway,
+                human: &browser.human,
+                client: &browser.client,
+            };
+            let caller = || Client {
+                authority: &browser.authority,
+                credential: &browser.current,
+                target: browser.target,
+                parties: &parties,
+            };
+            let mut listing = Picker::default();
+            let selection = listing.select(&mut requests, caller(), ANALYTICS)?;
+            let mut page: serde_json::Value = serde_json::from_slice(&response).unwrap();
+            listing.request(
+                &mut requests,
+                caller(),
+                ANALYTICS,
+                &selection,
+                Query::Search(""),
+                |reply| {
+                    let Reply::Names(paths) = reply else {
+                        panic!("expected a listing")
+                    };
+                    assert_eq!(paths, ["report.txt"]);
+                    page["shared"] =
+                        json!({"project":ANALYTICS,"name":"Analytics","path":paths[0]});
+                    create
+                        .accepted
+                        .send(serde_json::to_vec(&page).unwrap())
+                        .unwrap();
+                },
+            )?;
+            Ok(browser)
+        }))
+        .unwrap();
+    for step in 0..6 {
+        let request = post.recv_timeout(WAIT).unwrap();
+        let input: Request = serde_json::from_slice(&request.proof).unwrap();
+        if step == 3 {
+            rt.block_on(admin.withdraw(person, ANALYTICS)).unwrap();
+        }
+        let next = tickets.get(step + 1).cloned();
+        let personal = own.clone();
+        let result = rt
+            .block_on(store.call(move |mut requests| {
+                let parties = Parties {
+                    gateway: &browser.gateway,
+                    human: &browser.human,
+                    client: &browser.client,
+                };
+                let caller = || Client {
+                    authority: &browser.authority,
+                    credential: &browser.current,
+                    target: browser.target,
+                    parties: &parties,
+                };
+                let project = input.project.as_str();
+                let query = match &input.action {
+                    Action::Save(text) => Query::SaveNote(text),
+                    Action::Preview(path) => Query::Preview(path),
+                };
+                let mut answer = Some(request.accepted);
+                let run = || {
+                    let id = picker.select(&mut requests, caller(), project)?;
+                    if step == 1 {
+                        assert!(
+                            picker
+                                .request(
+                                    &mut requests,
+                                    caller(),
+                                    project,
+                                    &id,
+                                    Query::SaveNote("forbidden"),
+                                    |_| panic!("read-only write")
+                                )
+                                .is_err()
+                        );
+                    }
+                    picker.request(&mut requests, caller(), project, &id, query, |reply| {
+                        let value = match reply {
+                            Reply::Saved(name) => json!({"saved":name}),
+                            Reply::Preview(text) => json!({"text":text}),
+                            _ => panic!("unexpected project result"),
+                        };
+                        answer
+                            .take()
+                            .unwrap()
+                            .send(serde_json::to_vec(&json!({"value":value,"next":next})).unwrap())
+                            .unwrap();
+                    })
+                };
+                if step == 3 {
+                    assert_eq!(project, ANALYTICS);
+                    assert!(run().is_err());
+                    answer
+                        .take()
+                        .unwrap()
+                        .send(serde_json::to_vec(&json!({"value":null,"next":next})).unwrap())
+                        .unwrap();
+                } else {
+                    assert_eq!(project, if step == 1 { ANALYTICS } else { &personal });
+                    run()?;
+                }
+                Ok((browser, picker))
+            }))
+            .unwrap();
+        (browser, picker) = result;
+    }
+    assert_eq!(fs::read_dir(fixture.join("analytics")).unwrap().count(), 1);
+    drop((store, admin));
+    worker.join().unwrap();
+}

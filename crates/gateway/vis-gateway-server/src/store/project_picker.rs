@@ -27,6 +27,8 @@ struct Download {
 }
 
 pub(crate) enum Query<'a> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    SaveNote(&'a str),
     Search(&'a str),
     Suggest(&'a str),
     Size(&'a str),
@@ -36,6 +38,8 @@ pub(crate) enum Query<'a> {
 }
 
 pub(crate) enum Reply {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    Saved(String),
     Names(Vec<String>),
     Size(u64),
     Preview(String),
@@ -132,6 +136,15 @@ impl Picker {
             requests.file_size(caller(), project, pin, path)
         };
         let result = match query {
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            Query::SaveNote(text) => {
+                let name = requests
+                    .save_note(caller(), project, pin, text)
+                    .map_err(|_| Error::Closed)?;
+                // A write alone cannot publish the generated name.
+                stat(requests, &name)
+                    .and_then(|file| file.publish(requests, caller(), |_| send(Reply::Saved(name))))
+            }
             Query::Search(text) => requests
                 .file_names(caller(), project, pin, text)
                 .and_then(|names| names.publish(requests, caller(), |v| send(Reply::Names(v)))),

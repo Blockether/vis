@@ -383,6 +383,7 @@ async fn withdrawing_analytics_keeps_personal_notes_private_and_writable() {
     let project = personal.clone();
     let pin = own.clone();
     check_project_picker(&store, analytics, personal.clone(), read.clone(), &shared).await;
+    assert_eq!(fs::read_dir(&files).unwrap().count(), 1);
     let stale = read.clone();
     let (note, pending) = store
         .call(move |mut requests| {
@@ -531,7 +532,7 @@ async fn withdrawing_analytics_keeps_personal_notes_private_and_writable() {
         })
         .await
         .unwrap();
-    assert_eq!(fs::read_dir(&files).unwrap().count(), 3);
+    assert_eq!(fs::read_dir(&files).unwrap().count(), 4);
     drop((store, admin));
     worker.join().unwrap();
     fs::remove_dir_all(dir).unwrap();
@@ -660,7 +661,62 @@ async fn check_project_picker(
                 );
                 fs::write(&report, "42").unwrap();
                 let key = issue(&mut picker, &mut requests, &id);
-                picker.select(&mut requests, file(), &personal_id).unwrap();
+                assert!(
+                    picker
+                        .request(
+                            &mut requests,
+                            file(),
+                            analytics,
+                            &id,
+                            SaveNote("forbidden"),
+                            denied
+                        )
+                        .is_err()
+                );
+                let own = picker.select(&mut requests, file(), &personal_id).unwrap();
+                assert!(
+                    picker
+                        .request(
+                            &mut requests,
+                            file(),
+                            &personal_id,
+                            &id,
+                            SaveNote("stale"),
+                            denied
+                        )
+                        .is_err()
+                );
+                let mut saved = None;
+                picker
+                    .request(
+                        &mut requests,
+                        same(),
+                        &personal_id,
+                        &own,
+                        SaveNote("result"),
+                        |reply| {
+                            if let Reply::Saved(name) = reply {
+                                saved = Some(name)
+                            }
+                        },
+                    )
+                    .unwrap();
+                let mut value = None;
+                picker
+                    .request(
+                        &mut requests,
+                        file(),
+                        &personal_id,
+                        &own,
+                        Preview(&saved.unwrap()),
+                        |reply| {
+                            if let Reply::Preview(text) = reply {
+                                value = Some(text)
+                            }
+                        },
+                    )
+                    .unwrap();
+                assert_eq!(value.as_deref(), Some("result"));
                 let next = picker.select(&mut requests, file(), analytics).unwrap();
                 assert!(
                     picker

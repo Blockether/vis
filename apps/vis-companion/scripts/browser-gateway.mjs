@@ -19,6 +19,7 @@ const decoder = readFileSync(new URL('../node_modules/jsqr/dist/jsQR.js', import
 const privateLabel = 'local-only-machine-label';
 const entry = `
 import { createElement } from 'react';
+import { PersonalNotes } from './src/components/PersonalNotes';
 import { createRoot } from 'react-dom/client';
 import { Enrollment } from './src/components/Enrollment';
 import { connectBrowser } from './src/lib/browser-channel';
@@ -56,8 +57,33 @@ window.login = async function({ id, epoch, doc, key }) {
   const project = await response.json();
   if (project === true) return null;
   const root = createRoot(document.querySelector('main'));
+  function access(data) {
+    let token = data.next;
+    const request = async (project, action) => {
+      const current = token;
+      if (!current) throw new Error('Closed');
+      token = null;
+      const response = await fetch('/exchange', {
+        method: 'POST', mode: 'same-origin', credentials: 'omit', redirect: 'error',
+        signal: lease.signal, cache: 'no-store',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + current },
+        body: JSON.stringify({ project, action }),
+      });
+      if (!response.ok) throw new Error('Project request failed');
+      const { value, next } = await response.json();
+      token = next;
+      if (!value) throw new Error('Unavailable');
+      return value;
+    };
+    return {
+      personal: data.id,
+      shared: data.shared,
+      save: async text => (await request(data.id, { save: text })).saved,
+      preview: async (project, path) => (await request(project, { preview: path })).text,
+    };
+  }
   function show(data) {
-    if (Object.keys(data).sort().join() !== 'count,id,name,next,sessions' || data.name !== 'Personal' ||
+    if (!['count,id,name,next,sessions', 'count,id,name,next,sessions,shared'].includes(Object.keys(data).sort().join()) || data.name !== 'Personal' ||
         typeof data.id !== 'string' || !data.id || data.id !== project.id ||
         !Array.isArray(data.sessions) || data.sessions.length !== data.count ||
         data.sessions.some(id => typeof id !== 'string' || !id)) throw new Error('Invalid project');
@@ -75,10 +101,11 @@ window.login = async function({ id, epoch, doc, key }) {
       show(await result.json());
     };
     window.sessionIds = data.sessions;
-    root.render(createElement(SectionHeader, { key: data.id },
+    root.render(createElement('div', null, createElement(SectionHeader, { key: data.id },
       createElement(HeaderTitle, { name: data.name }),
       createElement(HeaderTally, { count: data.count, unit: 'session' }),
-      data.next && createElement(NewSessionButton, { machine: data.name, onPress: create })));
+      data.next && !data.count && createElement(NewSessionButton, { machine: data.name, onPress: create })),
+      data.next && data.count === 1 && createElement(PersonalNotes, { access: access(data) })));
   }
   show(project);
   return project.id;
@@ -244,6 +271,25 @@ async function run(engine) {
               await page.getByRole('button', { name: 'New session on Personal' }).click();
             }
             await page.getByText(/^1 session$/i).waitFor();
+            if (i === 2) {
+              const notes = page.getByRole('region', { name: 'Personal notes' });
+              const save = async text => {
+                await notes.getByRole('textbox').fill(text);
+                await press(notes.getByRole('button', { name: 'Save note' }));
+                await notes.getByText('Note saved', { exact: true }).waitFor();
+              };
+              const report = notes.getByRole('button', { name: 'Analytics / report.txt' });
+              await save('Private draft');
+              await press(report);
+              await notes.getByText('42', { exact: true }).waitFor();
+              await save('Result 42');
+              await press(report);
+              await notes.getByText('Project unavailable', { exact: true }).waitFor();
+              assert.equal(await report.count(), 0);
+              await press(notes.getByRole('button', { name: 'Open saved note' }));
+              await notes.getByText('Result 42', { exact: true }).waitFor();
+              await save('Still private');
+            }
             const ids = await page.evaluate(() => window.sessionIds);
             assert.equal(ids.length, 1);
             if (i === 2) session = ids[0];
@@ -252,7 +298,7 @@ async function run(engine) {
             send(true);
           }
         }
-        assert.equal(calls, 9);
+        assert.equal(calls, 15);
       }
       // Keep the first attempt fresh. Model an existing private label on retry.
       if (name === 'disconnect') await page.evaluate(label => window.remember(label), privateLabel);

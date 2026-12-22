@@ -2,6 +2,7 @@
 //! The browser posts to each restarted gateway on the original port. The
 //! inherited socket carries fixture control and previous credentials only.
 mod personal;
+mod projects;
 use super::*;
 use crate::client_proof::{authority::Authority, invitation::admission::restore_browser};
 use std::{
@@ -142,24 +143,23 @@ impl Restart {
     }
 }
 
-fn restore(raw: &str, kind: Kind, live: &Host) -> History {
+fn verified(raw: &str, kind: Kind) -> Genesis {
     let [doc, proof, recovery]: [String; 3] = serde_json::from_str(raw).unwrap();
     let id = IdentityId::from_genesis(doc.as_bytes()).unwrap();
-    let genesis = Genesis::verify(
+    Genesis::verify(
         kind,
         id,
         doc.as_bytes(),
         proof.as_bytes(),
         recovery.as_bytes(),
     )
-    .unwrap();
-    History::restore(genesis, [], live).unwrap()
+    .unwrap()
 }
 
 fn serve_login(
     mut pipe: UnixStream,
     key: String,
-    next: String,
+    tickets: Vec<String>,
     post: std::sync::mpsc::Receiver<crate::server::test_login::Post>,
 ) {
     pipe.set_read_timeout(Some(WAIT)).unwrap();
@@ -180,8 +180,10 @@ fn serve_login(
     let slot = Slot(Arc::new(Mutex::new(anchor)));
     let db = Credentials::open(&dir, slot.clone()).unwrap();
     let mut live = host(&gateway);
-    let human = restore(&state.evidence[0], Kind::Human, &live);
-    let client = restore(&state.evidence[1], Kind::Client, &live);
+    let genesis = verified(&state.evidence[0], Kind::Human);
+    let person = genesis.human_id().unwrap();
+    let human = History::restore(genesis, [], &live).unwrap();
+    let client = History::restore(verified(&state.evidence[1], Kind::Client), [], &live).unwrap();
     assert_eq!(*human.id().as_bytes(), state.member);
     live.member = Some(human.id());
     let p = Parties {
@@ -212,17 +214,42 @@ fn serve_login(
         assert!(personal::page(&a, &current, target, &p, &ledger, scope.owner, None).is_err());
         login_post
             .accepted
-            .send(page((phase == 0).then_some(next.as_str())).unwrap())
+            .send(page((phase == 0).then_some(tickets[1].as_str())).unwrap())
             .unwrap();
         if phase == 0 {
             let create = post.recv_timeout(WAIT).unwrap();
             let id = personal::create(&a, &current, target, &p, &ledger, &create.proof).unwrap();
-            let response = page(None).unwrap();
+            let response = page(Some(&tickets[2])).unwrap();
             assert_eq!(
                 serde_json::from_slice::<serde_json::Value>(&response).unwrap()["sessions"],
                 json!([id])
             );
-            create.accepted.send(response).unwrap();
+            let files = personal::files(&a, &current, target, &p, &ledger, &id).unwrap();
+            let ticket = Zeroizing::new(*current.ticket());
+            let browser = projects::Browser {
+                authority: a,
+                current,
+                target,
+                gateway,
+                human,
+                client,
+            };
+            projects::exercise(
+                browser,
+                person,
+                files,
+                create,
+                response,
+                &post,
+                &tickets[2..],
+            );
+            let mut ack = [0];
+            pipe.read_exact(&mut ack).unwrap();
+            assert_eq!(ack, [1]);
+            pipe.write_all(&*ticket).unwrap();
+            send(&mut pipe, &login_post.proof);
+            pipe.write_all(&*slot.0.lock().unwrap()).unwrap();
+            return;
         }
         let mut ack = [0];
         pipe.read_exact(&mut ack).unwrap();
@@ -255,21 +282,14 @@ fn gateway_child() {
     options.host = "127.0.0.1".into();
     let rt = crate::gateway_runtime().unwrap();
     tokio::task::LocalSet::new().block_on(&rt, async move {
-        let key = transport::ticket();
-        let expected = key.clone();
-        let host = format!("127.0.0.1:{port}");
-        let next = transport::ticket();
-        let create_key = next.clone();
-        let create_host = host.clone();
-        let (ready, post) = crate::server::test_login::install(
-            move |request| transport::accepts(request, &host, &expected),
-            move |request| transport::accepts(request, &create_host, &create_key),
-        );
+        let tickets:Vec<_>=(0..8).map(|_|transport::ticket()).collect();
+        let host=format!("127.0.0.1:{port}");
+        let (ready,post)=crate::server::test_login::install(move |request,key|transport::accepts(request,&host,key),tickets.clone());
         tokio::select! {
             result = crate::server::serve(options) => panic!("early shutdown: {result:?}"),
             result = async move {
                 ready.await.unwrap();
-                tokio::task::spawn_blocking(move || serve_login(pipe,key,next,post)).await
+                tokio::task::spawn_blocking(move || serve_login(pipe,tickets[0].clone(),tickets,post)).await
             } => result.unwrap(),
         }
     });

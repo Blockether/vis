@@ -1,0 +1,72 @@
+import { useRef, useState } from 'react';
+import { Button } from './ui/button';
+import { Textarea } from './ui/textarea';
+
+type SharedFile = { project: string; name: string; path: string };
+
+export interface NoteAccess {
+  personal: string;
+  save: (text: string) => Promise<string>;
+  shared?: SharedFile;
+  preview: (project: string, path: string) => Promise<string>;
+}
+
+// Replace the access object on login, project switch or policy change.
+export function PersonalNotes({ access }: { access: NoteAccess }) {
+  const [scope, setScope] = useState({ access, key: 0 });
+  if (scope.access !== access) {
+    setScope({ access, key: scope.key + 1 });
+    return null;
+  }
+  return <Editor key={scope.key} access={access} />;
+}
+
+function Editor({ access }: { access: NoteAccess }) {
+  const [text, edit] = useState('');
+  const [saved, remember] = useState('');
+  const [shared, share] = useState(access.shared);
+  const [message, display] = useState('');
+  const [busy, pending] = useState(false);
+  const flight = useRef(false);
+
+  async function run(read?: { project: string; path: string }) {
+    if (flight.current) return;
+    flight.current = true;
+    pending(true);
+    display('');
+    try {
+      if (read) {
+        display(await access.preview(read.project, read.path));
+      } else {
+        const note = await access.save(text);
+        remember(note);
+        edit('');
+        display('Note saved');
+      }
+    } catch {
+      if (read && read.project === access.personal) remember('');
+      else if (read) share(undefined);
+      display('Project unavailable');
+    }
+    flight.current = false;
+    pending(false);
+  }
+
+  return (
+    <section aria-label="Personal notes" className="flex flex-col gap-(--layout-gap)">
+      <Textarea aria-label="Note" value={text} disabled={busy} onChange={event => edit(event.target.value)} />
+      <Button disabled={busy || !text} onClick={() => void run()}>Save note</Button>
+      {saved && (
+        <Button disabled={busy} onClick={() => void run({ project: access.personal, path: saved })}>
+          Open saved note
+        </Button>
+      )}
+      {shared && (
+        <Button disabled={busy} onClick={() => void run(shared)}>
+          {shared.name} / {shared.path}
+        </Button>
+      )}
+      <output className="whitespace-pre-wrap">{message}</output>
+    </section>
+  );
+}

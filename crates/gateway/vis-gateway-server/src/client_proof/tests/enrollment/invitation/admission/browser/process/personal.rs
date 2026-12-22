@@ -172,3 +172,28 @@ fn member_policy(t: Target, ledger: &Ledger, member: Head) -> Result<Member, Inv
         row: None,
     })
 }
+
+pub(super) fn files(
+    a: &Authority<Host>,
+    c: &Credential,
+    t: Target,
+    p: &Parties<'_>,
+    ledger: &Ledger,
+    id: &str,
+) -> Result<crate::identity_files::bootstrap::personal::Files, Invalid> {
+    let policy = member_policy(t, ledger, *t.human.as_bytes())?;
+    let personal = Personal::enter(a, c, t, p, &policy.base, &policy)?;
+    Personal::session_title(
+        Client {
+            authority: a,
+            credential: c,
+            target: t,
+            parties: p,
+        },
+        &policy.base,
+        &policy,
+        &personal.id,
+        id,
+    )?;
+    Personal::enter_files(a, c, t, p, &policy.base, &policy)
+}

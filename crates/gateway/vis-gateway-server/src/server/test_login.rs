@@ -9,10 +9,10 @@ pub(crate) struct Post {
     pub proof: Vec<u8>,
     pub accepted: oneshot::Sender<Vec<u8>>,
 }
-type Accept = dyn Fn(&HttpRequest<Incoming>) -> bool;
+type Accept = dyn Fn(&HttpRequest<Incoming>, &str) -> bool;
 struct Login {
     accepts: Box<Accept>,
-    next: Option<Box<Accept>>,
+    tickets: std::collections::VecDeque<String>,
     post: std::sync::mpsc::SyncSender<Post>,
 }
 thread_local! {
@@ -21,8 +21,8 @@ thread_local! {
 }
 
 pub(crate) fn install(
-    accepts: impl Fn(&HttpRequest<Incoming>) -> bool + 'static,
-    next: impl Fn(&HttpRequest<Incoming>) -> bool + 'static,
+    accepts: impl Fn(&HttpRequest<Incoming>, &str) -> bool + 'static,
+    tickets: Vec<String>,
 ) -> (oneshot::Receiver<()>, std::sync::mpsc::Receiver<Post>) {
     let (ready, wait) = oneshot::channel();
     let (post, receive) = std::sync::mpsc::sync_channel(1);
@@ -32,7 +32,7 @@ pub(crate) fn install(
                 ready,
                 Login {
                     accepts: Box::new(accepts),
-                    next: Some(Box::new(next)),
+                    tickets: tickets.into(),
                     post
                 }
             )))
@@ -49,11 +49,18 @@ pub(super) fn ready() {
 }
 
 pub(super) fn accepts(request: &HttpRequest<Incoming>) -> bool {
-    LIVE.with_borrow(|slot| slot.as_ref().is_some_and(|login| (login.accepts)(request)))
+    LIVE.with_borrow(|slot| {
+        slot.as_ref().is_some_and(|login| {
+            login
+                .tickets
+                .front()
+                .is_some_and(|ticket| (login.accepts)(request, ticket))
+        })
+    })
 }
 
 pub(super) async fn answer(request: HttpRequest<Incoming>) -> HttpResponse<WireBody> {
-    let login = LIVE.take().unwrap();
+    let mut login = LIVE.take().unwrap();
     let denied = || {
         HttpResponse::builder()
             .status(403)
@@ -77,12 +84,9 @@ pub(super) async fn answer(request: HttpRequest<Incoming>) -> HttpResponse<WireB
     let Ok(body) = confirmed.await else {
         return denied();
     };
-    if let Some(accepts) = login.next {
-        LIVE.set(Some(Login {
-            accepts,
-            post: login.post,
-            next: None,
-        }));
+    login.tickets.pop_front();
+    if !login.tickets.is_empty() {
+        LIVE.set(Some(login));
     }
     HttpResponse::builder()
         .header("cache-control", "no-store")
