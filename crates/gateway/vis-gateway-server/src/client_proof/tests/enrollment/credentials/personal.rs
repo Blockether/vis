@@ -359,6 +359,7 @@ async fn withdrawing_analytics_keeps_personal_notes_private_and_writable() {
         .unwrap();
     let project = personal.clone();
     let pin = own.clone();
+    check_project_picker(&store, analytics, personal.clone(), read.clone(), &shared).await;
     let stale = read.clone();
     let (note, pending) = store
         .call(move |mut requests| {
@@ -511,4 +512,207 @@ async fn withdrawing_analytics_keeps_personal_notes_private_and_writable() {
     drop((store, admin));
     worker.join().unwrap();
     fs::remove_dir_all(dir).unwrap();
+}
+
+async fn check_project_picker(
+    store: &crate::store::project_admin::ProjectStore,
+    analytics: &'static str,
+    personal_id: String,
+    selected: crate::store::project_admin::Pin,
+    shared: &Path,
+) {
+    let report = shared.join("report");
+    store
+        .call(move |mut requests| {
+            council::with_clients(|mut clients| {
+                let file = || clients.client(1);
+                let names = requests
+                    .file_names(file(), analytics, &selected, "")
+                    .unwrap();
+                let suggestions = requests
+                    .file_suggestions(file(), analytics, &selected, "rep")
+                    .unwrap();
+                let stat = requests
+                    .file_size(file(), analytics, &selected, "report")
+                    .unwrap();
+                let download = requests
+                    .file_size(file(), analytics, &selected, "report")
+                    .unwrap()
+                    .download(&mut requests, file())
+                    .unwrap();
+                use crate::store::project_admin::picker::{Picker, Query::*, Reply};
+                let mut picker = Picker::default();
+                let id = picker.select(&mut requests, file(), analytics).unwrap();
+                let c = file();
+                let resumed = c
+                    .authority
+                    .resume(c.target, c.parties, c.credential.ticket())
+                    .unwrap();
+                let same = || crate::client_proof::authority::Client {
+                    credential: &resumed,
+                    ..c
+                };
+                let mut ask = |query| {
+                    let mut value = None;
+                    picker
+                        .request(&mut requests, same(), analytics, &id, query, |reply| {
+                            value = Some(reply)
+                        })
+                        .unwrap();
+                    value.unwrap()
+                };
+                for query in [Search(""), Search("port"), Suggest("rep")] {
+                    assert!(matches!(ask(query),Reply::Names(v) if v==["report"]));
+                }
+                assert!(matches!(ask(Size("report")), Reply::Size(2)));
+                assert!(matches!(ask(Preview("report")),Reply::Preview(v) if v=="42"));
+                let denied = |_| panic!("picker published denied data");
+                for (project, key, path) in [
+                    (analytics, id.as_str(), "../report"),
+                    (analytics, "guess", "report"),
+                    (&personal_id, &id, "report"),
+                    (analytics, &id, "missing"),
+                    (analytics, &id, "report\n"),
+                ] {
+                    assert!(matches!(
+                        picker.request(&mut requests, file(), project, key, Size(path), denied),
+                        Err(vis_store::Error::Closed)
+                    ));
+                }
+                let issue = |picker: &mut Picker,
+                             requests: &mut crate::store::project_admin::Requests<'_>,
+                             id: &str| {
+                    let mut key = None;
+                    picker
+                        .request(
+                            requests,
+                            file(),
+                            analytics,
+                            id,
+                            Prepare("report"),
+                            |reply| {
+                                if let Reply::Ticket(v) = reply {
+                                    key = Some(v)
+                                }
+                            },
+                        )
+                        .unwrap();
+                    key.unwrap()
+                };
+                let key = issue(&mut picker, &mut requests, &id);
+                let mut bytes = None;
+                picker
+                    .request(
+                        &mut requests,
+                        same(),
+                        analytics,
+                        &id,
+                        Redeem(&key),
+                        |reply| {
+                            if let Reply::Bytes(v) = reply {
+                                bytes = Some(v)
+                            }
+                        },
+                    )
+                    .unwrap();
+                assert_eq!(bytes.unwrap(), b"42");
+                assert!(
+                    picker
+                        .request(&mut requests, file(), analytics, &id, Redeem(&key), denied)
+                        .is_err()
+                );
+                let key = issue(&mut picker, &mut requests, &id);
+                picker.expire();
+                assert!(
+                    picker
+                        .request(&mut requests, file(), analytics, &id, Redeem(&key), denied)
+                        .is_err()
+                );
+                let key = issue(&mut picker, &mut requests, &id);
+                fs::write(&report, "changed").unwrap();
+                assert!(
+                    picker
+                        .request(&mut requests, file(), analytics, &id, Redeem(&key), denied)
+                        .is_err()
+                );
+                fs::write(&report, "42").unwrap();
+                let key = issue(&mut picker, &mut requests, &id);
+                picker.select(&mut requests, file(), &personal_id).unwrap();
+                let next = picker.select(&mut requests, file(), analytics).unwrap();
+                assert!(
+                    picker
+                        .request(&mut requests, file(), analytics, &id, Search(""), denied)
+                        .is_err()
+                );
+                assert!(
+                    picker
+                        .request(
+                            &mut requests,
+                            file(),
+                            analytics,
+                            &next,
+                            Redeem(&key),
+                            denied
+                        )
+                        .is_err()
+                );
+                assert!(
+                    picker
+                        .request(
+                            &mut requests,
+                            clients.client(0),
+                            analytics,
+                            &next,
+                            Search(""),
+                            denied
+                        )
+                        .is_err()
+                );
+                assert!(
+                    picker
+                        .select(&mut requests, clients.client(0), &personal_id)
+                        .is_err()
+                );
+                let id = picker.select(&mut requests, file(), analytics).unwrap();
+                let key = issue(&mut picker, &mut requests, &id);
+                clients.login_again(1, 9);
+                assert!(
+                    picker
+                        .request(
+                            &mut requests,
+                            clients.client(1),
+                            analytics,
+                            &id,
+                            Redeem(&key),
+                            denied
+                        )
+                        .is_err()
+                );
+                let bob = || clients.client(1);
+                assert!(
+                    names
+                        .publish(&mut requests, bob(), |_| panic!("listing crossed login"))
+                        .is_err()
+                );
+                assert!(
+                    suggestions
+                        .publish(&mut requests, bob(), |_| panic!("suggestion crossed login"))
+                        .is_err()
+                );
+                assert!(stat.preview(&mut requests, bob()).is_err());
+                assert!(
+                    download
+                        .publish(&mut requests, bob(), |_| panic!("bytes crossed login"))
+                        .is_err()
+                );
+                assert!(
+                    requests
+                        .file_size(bob(), analytics, &selected, "report")
+                        .is_ok()
+                );
+            });
+            Ok(())
+        })
+        .await
+        .unwrap();
 }

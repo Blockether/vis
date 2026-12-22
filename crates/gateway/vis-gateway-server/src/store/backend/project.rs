@@ -292,6 +292,11 @@ fn denied() -> Error {
 }
 
 impl Assignment<'_> {
+    pub(in crate::store) fn read_pin(&self) -> Result<Pin> {
+        self.deadline(&self.row.generation, Right::Read)?;
+        Ok(self.row.generation.clone())
+    }
+
     pub(in crate::store) fn current(&self, pin: &Pin) -> bool {
         Arc::ptr_eq(&pin.0, &self.row.generation.0)
     }

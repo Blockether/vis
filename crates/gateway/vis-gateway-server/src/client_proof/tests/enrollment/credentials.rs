@@ -38,6 +38,12 @@ pub(crate) mod council {
                 parties,
             }
         }
+        pub(crate) fn login_again(&mut self, index: usize, seed: u8) {
+            self.logout(index);
+            let (credential, parties) = &mut self.clients[index];
+            *credential = restart::login(&self.auth, parties, seed, 0, None);
+        }
+
         pub(crate) fn logout(&self, index: usize) {
             self.auth.logout(&self.clients[index].0).unwrap();
         }

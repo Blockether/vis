@@ -233,7 +233,21 @@ impl std::fmt::Debug for Credential {
     }
 }
 
+/// Local identity of one ticket. Resuming the same ticket preserves its clock.
+/// A refresh, new login or authority restart gets a different allocation.
+pub(crate) struct Login(std::sync::Weak<AtomicU64>);
+
+impl Login {
+    pub(crate) fn matches(&self, credential: &Credential) -> bool {
+        self.0.ptr_eq(&Arc::downgrade(&credential.latest))
+    }
+}
+
 impl Credential {
+    pub(crate) fn login(&self) -> Login {
+        Login(Arc::downgrade(&self.latest))
+    }
+
     /// Private host transport only. Treat the whole ticket as a secret.
     pub fn ticket(&self) -> &[u8; TICKET] {
         &self.secret

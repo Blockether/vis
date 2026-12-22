@@ -1031,6 +1031,22 @@ async fn host_admin_controls_the_live_worker_and_restart_starts_empty() {
     impl<T: vis_gateway_core::store::Store> Restricted<u8> for T {}
     Restricted::check(&store);
     assert!(open().await.is_err());
+    let base = dir.join("personal");
+    let shared = dir.join("analytics");
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&base)
+        .unwrap();
+    std::fs::create_dir(&shared).unwrap();
+    std::fs::write(shared.join("report"), "42").unwrap();
+    admin
+        .protect_personal(std::fs::File::open(base).unwrap())
+        .await
+        .unwrap();
+    admin
+        .bind_root(id, std::fs::File::open(shared).unwrap())
+        .await
+        .unwrap();
     let grant = |store: ProjectStore, offer| async move {
         store
             .call(move |mut requests| {
@@ -1075,6 +1091,24 @@ async fn host_admin_controls_the_live_worker_and_restart_starts_empty() {
                         );
                         last = Some((pin, mandate.clone()));
                     }
+                    use crate::store::project_admin::picker::{Picker, Query, Reply};
+                    let mut picker = Picker::default();
+                    let selection = picker.select(&mut requests, clients.client(1), id).unwrap();
+                    let mut key = None;
+                    picker
+                        .request(
+                            &mut requests,
+                            clients.client(1),
+                            id,
+                            &selection,
+                            Query::Prepare("report"),
+                            |reply| {
+                                if let Reply::Ticket(v) = reply {
+                                    key = Some(v)
+                                }
+                            },
+                        )
+                        .unwrap();
                     let seen = requests.revision(clients.client(0), reader, id).unwrap();
                     let renewed = requests
                         .manage(
@@ -1097,6 +1131,20 @@ async fn host_admin_controls_the_live_worker_and_restart_starts_empty() {
                             )
                             .is_err()
                     );
+                    // Same login and rights, new assignment. Only a fresh selection works.
+                    assert!(
+                        picker
+                            .request(
+                                &mut requests,
+                                clients.client(1),
+                                id,
+                                &selection,
+                                Query::Redeem(&key.unwrap()),
+                                |_| panic!("old grant")
+                            )
+                            .is_err()
+                    );
+                    picker.select(&mut requests, clients.client(1), id).unwrap();
                     last = Some((renewed, mandate));
                 });
                 Ok(last)

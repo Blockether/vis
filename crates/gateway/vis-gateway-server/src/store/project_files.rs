@@ -1,6 +1,10 @@
 //! Access files relative to a host-pinned project directory. No host paths in errors.
 use super::{Action, Pin, ProjectAdmin, Requests, StoreError, StoreResult};
-use crate::client_proof::{authority::Client, credentials::Approved, enrollment::Target};
+use crate::client_proof::{
+    authority::Client,
+    credentials::{Approved, Login},
+    enrollment::Target,
+};
 use std::{collections::hash_map::Entry, fs::File, os::unix::fs::MetadataExt};
 use vis_store::{Error, Result};
 
@@ -110,6 +114,7 @@ fn inspect_file(root: &File, file: &File) -> Result<Snapshot> {
 
 pub(crate) struct FileSize {
     target: Target,
+    login: Login,
     project: String,
     pin: Pin,
     relative: String,
@@ -262,7 +267,7 @@ impl ProjectAdmin {
 }
 
 impl Requests<'_> {
-    fn root(&self, project: &str) -> Result<&File> {
+    pub(super) fn root(&self, project: &str) -> Result<&File> {
         Ok(&self.binding(project)?.directory)
     }
 
@@ -292,7 +297,9 @@ impl Requests<'_> {
         pin: &Pin,
         relative: &str,
     ) -> Result<FileSize> {
-        if relative.contains(['\\', ':', '\0'])
+        if relative.len() > 4096
+            || relative.chars().any(char::is_control)
+            || relative.contains(['\\', ':', '\0'])
             || relative
                 .split('/')
                 .any(|part| matches!(part, "" | "." | "..") || reserved(part))
@@ -305,6 +312,7 @@ impl Requests<'_> {
         let (file, observed) = snapshot(self.root(project)?, relative)?;
         Ok(FileSize {
             target,
+            login: client.credential.login(),
             project: project.to_owned(),
             pin: pin.clone(),
             relative: relative.to_owned(),
@@ -498,6 +506,7 @@ fn bounded_query(text: &str) -> Result<String> {
 
 pub(crate) struct FileNames {
     target: Target,
+    login: Login,
     project: String,
     pin: Pin,
     query: NameQuery,
@@ -549,6 +558,7 @@ impl Requests<'_> {
         let scan = scan_names(self.root(project)?, &query)?;
         Ok(FileNames {
             target: client.target,
+            login: client.credential.login(),
             project: project.to_owned(),
             pin: pin.clone(),
             query,
@@ -567,7 +577,7 @@ impl FileNames {
         client: Client<'_, impl Approved>,
         send: impl FnOnce(Vec<String>),
     ) -> Result<()> {
-        if self.target != client.target {
+        if self.target != client.target || !self.login.matches(client.credential) {
             return Err(Error::Closed);
         }
         requests
@@ -670,7 +680,10 @@ impl FileSize {
         limit: u64,
     ) -> Result<Vec<u8>> {
         use std::io::Read;
-        if self.target != client.target || self.observed.bytes > limit {
+        if self.target != client.target
+            || !self.login.matches(client.credential)
+            || self.observed.bytes > limit
+        {
             return Err(Error::Closed);
         }
         requests
@@ -708,7 +721,7 @@ impl FileSize {
         client: Client<'_, impl Approved>,
         send: impl FnOnce(u64),
     ) -> Result<()> {
-        if self.target != client.target {
+        if self.target != client.target || !self.login.matches(client.credential) {
             return Err(Error::Closed);
         }
         requests

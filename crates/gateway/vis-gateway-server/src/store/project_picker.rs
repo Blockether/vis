@@ -1,0 +1,190 @@
+//! One picker per connection and tab. Device uploads and host paths never enter it.
+use super::{Action, Pin, Requests, project_files::FileContent};
+use crate::client_proof::{
+    authority::Client,
+    credentials::{Approved, Login},
+    enrollment::Target,
+};
+use std::time::{Duration, Instant};
+use vis_store::{Error, Result};
+
+#[derive(Default)]
+pub(crate) struct Picker(Option<Selection>);
+
+struct Selection {
+    id: String,
+    project: String,
+    pin: Pin,
+    target: Target,
+    login: Login,
+    pending: Option<Download>,
+}
+
+struct Download {
+    ticket: String,
+    issued: Instant,
+    content: FileContent<Vec<u8>>,
+}
+
+pub(crate) enum Query<'a> {
+    Search(&'a str),
+    Suggest(&'a str),
+    Size(&'a str),
+    Preview(&'a str),
+    Prepare(&'a str),
+    Redeem(&'a str),
+}
+
+pub(crate) enum Reply {
+    Names(Vec<String>),
+    Size(u64),
+    Preview(String),
+    Ticket(String),
+    Bytes(Vec<u8>),
+}
+
+fn identifier() -> Result<String> {
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes).map_err(|_| Error::Closed)?;
+    Ok(format!("{:032x}", u128::from_be_bytes(bytes)))
+}
+
+fn valid(issued: Instant) -> bool {
+    Instant::now()
+        .checked_duration_since(issued)
+        .is_some_and(|age| age < Duration::from_secs(60))
+}
+
+impl Picker {
+    pub(crate) fn select(
+        &mut self,
+        requests: &mut Requests<'_>,
+        client: Client<'_, impl Approved>,
+        project: &str,
+    ) -> Result<String> {
+        self.0 = None;
+        let pin = client
+            .authority
+            .interactive(client.credential, client.target, client.parties, |proof| {
+                requests
+                    .0
+                    .project_archive()?
+                    .assignment(proof, project)?
+                    .read_pin()
+            })
+            .map_err(|_| Error::Closed)?
+            .map_err(|_| Error::Closed)?;
+        requests.root(project).map_err(|_| Error::Closed)?;
+        let id = identifier()?;
+        requests
+            .perform(&client, project, &pin, Action::Read, || {
+                self.0 = Some(Selection {
+                    id: id.clone(),
+                    project: project.to_owned(),
+                    pin: pin.clone(),
+                    target: client.target,
+                    login: client.credential.login(),
+                    pending: None,
+                });
+                Ok(())
+            })
+            .map_err(|_| Error::Closed)?;
+        Ok(id)
+    }
+
+    /// The callback must publish synchronously under the final live grant.
+    pub(crate) fn request(
+        &mut self,
+        requests: &mut Requests<'_>,
+        client: Client<'_, impl Approved>,
+        project: &str,
+        id: &str,
+        query: Query<'_>,
+        send: impl FnOnce(Reply),
+    ) -> Result<()> {
+        let selection = self.0.as_mut().ok_or(Error::Closed)?;
+        if selection.id != id || selection.project != project {
+            return Err(Error::Closed);
+        }
+        let pin = &selection.pin;
+        if selection.target != client.target
+            || !selection.login.matches(client.credential)
+            || requests
+                .perform(&client, project, pin, Action::Read, || Ok(()))
+                .is_err()
+        {
+            self.0 = None;
+            return Err(Error::Closed);
+        }
+        let Client {
+            authority,
+            credential,
+            target,
+            parties,
+        } = &client;
+        let caller = || Client {
+            authority: *authority,
+            credential,
+            target: *target,
+            parties,
+        };
+        let stat = |requests: &mut Requests<'_>, path: &str| {
+            requests.file_size(caller(), project, pin, path)
+        };
+        let result = match query {
+            Query::Search(text) => requests
+                .file_names(caller(), project, pin, text)
+                .and_then(|names| names.publish(requests, caller(), |v| send(Reply::Names(v)))),
+            Query::Suggest(text) => requests
+                .file_suggestions(caller(), project, pin, text)
+                .and_then(|names| names.publish(requests, caller(), |v| send(Reply::Names(v)))),
+            Query::Size(path) => stat(requests, path)
+                .and_then(|file| file.publish(requests, caller(), |v| send(Reply::Size(v)))),
+            Query::Preview(path) => stat(requests, path)
+                .and_then(|file| file.preview(requests, caller()))
+                .and_then(|preview| {
+                    preview.publish(requests, caller(), |v| send(Reply::Preview(v)))
+                }),
+            Query::Prepare(path) => {
+                selection.pending = None;
+                let ticket = identifier()?;
+                let content = stat(requests, path)
+                    .and_then(|file| file.download(requests, caller()))
+                    .map_err(|_| Error::Closed)?;
+                requests.perform(&client, project, pin, Action::Read, || {
+                    selection.pending = Some(Download {
+                        ticket: ticket.clone(),
+                        issued: Instant::now(),
+                        content,
+                    });
+                    send(Reply::Ticket(ticket));
+                    Ok(())
+                })
+            }
+            Query::Redeem(ticket) => {
+                let pending = selection
+                    .pending
+                    .take()
+                    .filter(|d| d.ticket == ticket && valid(d.issued))
+                    .ok_or(Error::Closed)?;
+                let mut delivered = false;
+                pending
+                    .content
+                    .publish(requests, caller(), |v| {
+                        if valid(pending.issued) {
+                            delivered = true;
+                            send(Reply::Bytes(v));
+                        }
+                    })
+                    .map_err(|_| Error::Closed)?;
+                delivered.then_some(()).ok_or(Error::Closed)
+            }
+        };
+        result.map_err(|_| Error::Closed)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn expire(&mut self) {
+        self.0.as_mut().unwrap().pending.as_mut().unwrap().issued -= Duration::from_secs(60);
+    }
+}

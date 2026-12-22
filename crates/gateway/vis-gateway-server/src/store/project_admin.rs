@@ -17,6 +17,8 @@ use std::{
 };
 use vis_crypto::genesis::HumanId;
 
+#[path = "project_picker.rs"]
+pub(crate) mod picker;
 #[path = "project_files.rs"]
 mod project_files;
 
