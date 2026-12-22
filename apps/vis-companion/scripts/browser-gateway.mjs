@@ -434,6 +434,15 @@ async function run(engine) {
           const approve = name === 'approve';
           await press(alice.getByRole('button', { name: approve ? 'Approve' : 'Decline' }));
           await alice.getByText(approve ? 'Member added' : 'Request declined').waitFor();
+          const members = alice.getByRole('list', { name: 'Members' });
+          if (approve) {
+            const row = members.getByRole('listitem');
+            await row.getByText('Bob', { exact: true }).waitFor();
+            await row.getByText('Member · Browser', { exact: true }).waitFor();
+          } else {
+            assert.equal(await members.count(), 0);
+          }
+          assert.equal(await alice.getByRole('button', { name: 'Approve' }).count(), 0);
         } else send(result);
       } else {
         await page.getByRole('alert').waitFor();

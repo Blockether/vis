@@ -14,7 +14,8 @@ type Owner = {
 };
 
 type State =
-  | { step: 'ready' | 'issuing' | 'failed' | 'expired' | 'added' | 'declined' }
+  | { step: 'ready' | 'issuing' | 'failed' | 'expired' | 'declined' }
+  | { step: 'added'; member: Pick<Review, 'name' | 'human' | 'role' | 'surface'> }
   | { step: 'invite' | 'scan' | 'checking'; offer: Offer }
   | { step: 'review' | 'deciding'; offer: Offer; review: Review };
 
@@ -54,7 +55,7 @@ function Invitation({ access }: { access: Owner }) {
   useEffect(() => {
     if (expiresAt === undefined) return;
     const timer = setTimeout(() => {
-      show(previous => previous.step === 'deciding' ? previous : { step: 'expired' });
+      show(previous => 'offer' in previous && previous.step !== 'deciding' ? { step: 'expired' } : previous);
     }, Math.max(0, expiresAt - Date.now()));
     return () => clearTimeout(timer);
   }, [expiresAt]);
@@ -97,8 +98,10 @@ function Invitation({ access }: { access: Owner }) {
     if (state.step !== 'review') return;
     const { offer, review } = state;
     void run({ step: 'deciding', offer, review }, async () => {
-      if (Date.now() >= offer.expiresAt || await access.decide(review.request, allow) !== true) return { step: 'failed' };
-      return { step: allow ? 'added' : 'declined' };
+      if (Date.now() >= offer.expiresAt) return { step: 'expired' };
+      const { name, human, role, surface, request } = review;
+      if (await access.decide(request, allow) !== true) return { step: 'failed' };
+      return allow ? { step: 'added', member: { name, human, role, surface } } : { step: 'declined' };
     });
   }
 
@@ -133,7 +136,15 @@ function Invitation({ access }: { access: Owner }) {
       </>}
       {state.step === 'failed' && <p role="alert">Could not confirm the request. Check People before trying again.</p>}
       {state.step === 'expired' && <p role="alert">Invitation expired</p>}
-      {state.step === 'added' && <output>Member added</output>}
+      {state.step === 'added' && (
+        <ul aria-label="Members">
+          <li className="flex flex-col gap-(--layout-xs)">
+            <bdi className="emphasis-label">{state.member.name ?? state.member.human}</bdi>
+            <span>{state.member.role} · {state.member.surface}</span>
+            <output className="type-control-caption text-muted">Member added</output>
+          </li>
+        </ul>
+      )}
       {state.step === 'declined' && <output>Request declined</output>}
     </section>
   );

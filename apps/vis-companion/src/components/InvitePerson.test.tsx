@@ -18,7 +18,7 @@ afterEach(() => {
 const code = 'vis://applicant#' + 'ab'.repeat(32);
 const review = {
   human: '11'.repeat(32), client: '22'.repeat(32), request: '33'.repeat(32),
-  name: 'Bob', role: 'Member', surface: 'Browser',
+  name: 'Bob' as string | null, role: 'Member', surface: 'Browser',
 };
 function owner() {
   return {
@@ -46,6 +46,51 @@ it.each(['Approve', 'Decline'])('requires an explicit %s for the scanned applica
   fireEvent.click(button);
   expect(access.decide).toHaveBeenCalledExactlyOnceWith(review.request, action === 'Approve');
   await screen.findByText(action === 'Approve' ? 'Member added' : 'Request declined');
+  const members = screen.queryByRole('list', { name: 'Members' });
+  if (action === 'Approve') {
+    expect(members).toContainElement(screen.getByRole('listitem'));
+    expect(members).toHaveTextContent('Bob');
+    expect(members).toHaveTextContent('Member · Browser');
+  } else {
+    expect(members).toBeNull();
+  }
+  expect(screen.queryByText(review.request)).toBeNull();
+});
+
+it('identifies an unnamed member by the verified person ID', async () => {
+  const access = owner();
+  access.scan.mockResolvedValue({ ...review, name: null });
+  vi.mocked(scanWithNativeScanner).mockResolvedValue(code);
+  render(<InvitePerson access={access} />);
+  await scan();
+  fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
+  expect(await screen.findByRole('listitem')).toHaveTextContent(review.human);
+});
+
+it('rejects a stale click before the expiration timer runs', async () => {
+  const access = owner();
+  vi.mocked(scanWithNativeScanner).mockResolvedValue(code);
+  render(<InvitePerson access={access} />);
+  await scan();
+  const approve = await screen.findByRole('button', { name: 'Approve' });
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(Date.now() + 31000);
+  fireEvent.click(approve);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Invitation expired');
+  expect(access.decide).not.toHaveBeenCalled();
+  expect(screen.queryByRole('listitem')).toBeNull();
+});
+
+it('never shows the member when the gateway refuses approval', async () => {
+  const access = owner();
+  access.decide.mockResolvedValue(false);
+  vi.mocked(scanWithNativeScanner).mockResolvedValue(code);
+  render(<InvitePerson access={access} />);
+  await scan();
+  fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
+  await screen.findByRole('alert');
+  expect(screen.queryByRole('listitem')).toBeNull();
+  expect(screen.queryByText('Member added')).toBeNull();
 });
 
 it.each(['vis://gateway?url=http://localhost', code + ' ', 'vis://invite/person/anything'])('rejects a different QR %#', async raw => {
