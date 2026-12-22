@@ -799,7 +799,7 @@ function ImageTools({ editor, widthSlider, zoomShare, zoomTo, scale, reset, labe
               <TrimIcon className="size-4" />
             </Button>
             <Button size="icon" variant="outline" className="aria-expanded:outline aria-expanded:outline-offset-2 aria-expanded:outline-white" aria-label="Pen colour" title="Pen colour" aria-expanded={panel === 'colour'} onClick={() => togglePanel('colour')}>
-              <span aria-hidden="true" className="block size-4 border border-edge-strong [background:var(--hue-swatch)]" />
+              <span aria-hidden="true" className="block size-4 border border-edge-strong" style={{ backgroundColor: editor.activeColor }} />
             </Button>
           </>
         )}
@@ -1015,7 +1015,7 @@ function useImageEditor() {
   const annotationRef = useRef<AnnotationSurface | null>(null);
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
-  const [penColor, setPenColor] = useState<string>(PEN_COLORS[0].value);
+  const [penColor, setPenColor] = useState<string>(PEN_COLORS[1].value);
   // The picture opens to look at: the hand moves it until a tool is chosen.
   const [crop, setCrop] = useState<Rect | null>(null);
   const [tool, setTool] = useState<Tool>('select');

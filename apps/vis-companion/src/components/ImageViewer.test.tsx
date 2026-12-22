@@ -155,6 +155,7 @@ describe('ImageViewer', () => {
   it('edits a custom pen colour inline and remembers it after reopening', () => {
     act(() => control('Pen colour').click());
     expect(document.querySelector('input[type="color"]')).toBeNull();
+    expect(document.querySelector('[aria-label="Hex colour"]')).toHaveValue('#dc2626');
     const hex = () => document.querySelector<HTMLInputElement>('input[aria-label="Hex colour"]')!;
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(hex(), '#12ab34');
@@ -698,7 +699,7 @@ describe('a mouse while the pen is out', () => {
     drawStroke();
     selectMark();
     act(() => control('Selection actions').click());
-    act(() => control('Red pen').click());
+    act(() => control('Blue pen').click());
     expect(control('Move menu').parentElement!.parentElement).toContainElement(control('Edit stroke'));
     act(() => control('Edit stroke').click());
     act(() => control('Cancel redraw').click());
@@ -713,7 +714,7 @@ describe('a mouse while the pen is out', () => {
     mouse(viewport, 'pointerdown', 350, 300);
     mouse(viewport, 'pointerup', 350, 300);
     act(() => control('Selection actions').click());
-    expect(control('Red pen')).toHaveAttribute('aria-pressed', 'true');
+    expect(control('Blue pen')).toHaveAttribute('aria-pressed', 'true');
     act(() => control('Undo').click());
     selectMark();
     expect(control('Selection actions')).toBeVisible();
@@ -729,14 +730,14 @@ describe('a mouse while the pen is out', () => {
     image.getBoundingClientRect = stage.getBoundingClientRect;
     vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValueOnce({
       drawImage: vi.fn(),
-      getImageData: () => ({ data: new Uint8ClampedArray([220, 38, 38, 255]) }),
+      getImageData: () => ({ data: new Uint8ClampedArray([59, 95, 240, 255]) }),
     } as unknown as CanvasRenderingContext2D);
     mouse(image, 'pointerdown', 210, 230);
     mouse(image, 'pointerup', 210, 230);
     expect(document.querySelector('[aria-label="Delete selection"]')).toBeNull();
     act(() => image.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 210, clientY: 230 })));
     expect(control('Delete selection')).toBeVisible();
-    expect(control('Red pen')).toHaveAttribute('aria-pressed', 'true');
+    expect(control('Blue pen')).toHaveAttribute('aria-pressed', 'true');
   });
 
   it.each([
@@ -901,13 +902,13 @@ describe('a mouse while the pen is out', () => {
     }
     const width = () => document.querySelector<HTMLInputElement>('input[aria-label="Stroke width"]')!;
     const range = width();
-    expect(tools).toContainElement(control('Red pen'));
+    expect(tools).toContainElement(control('Blue pen'));
     expect(tools).toContainElement(range);
     expect(range).toBeVisible();
-    expect(control('Red pen')).toBeVisible();
-    act(() => control('Red pen').click());
+    expect(control('Blue pen')).toBeVisible();
+    act(() => control('Blue pen').click());
     expect(trigger).toHaveAttribute('aria-expanded', 'true');
-    expect(control('Red pen')).toHaveAttribute('aria-pressed', 'true');
+    expect(control('Blue pen')).toHaveAttribute('aria-pressed', 'true');
     expect(control('Delete selection')).toBeVisible();
     expect(range).toBeVisible();
     expect(control('Pen colour')).toHaveAttribute('aria-expanded', 'false');
@@ -921,22 +922,22 @@ describe('a mouse while the pen is out', () => {
       }
       range.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
     });
-    expect(control('Red pen')).toBeVisible();
+    expect(control('Blue pen')).toBeVisible();
     expect(control('Delete selection')).toBeVisible();
     expect(range.value).toBe('2');
     act(() => control('Pen').click());
     expect(width().value).toBe('1');
-    expect(control('White pen')).toHaveAttribute('aria-pressed', 'true');
-    selectMark();
     expect(control('Red pen')).toHaveAttribute('aria-pressed', 'true');
+    selectMark();
+    expect(control('Blue pen')).toHaveAttribute('aria-pressed', 'true');
     expect(width().value).toBe('2');
     act(() => control('Undo').click());
     selectMark();
     expect(width().value).toBe('1');
-    expect(control('Red pen')).toHaveAttribute('aria-pressed', 'true');
+    expect(control('Blue pen')).toHaveAttribute('aria-pressed', 'true');
     act(() => control('Undo').click());
     selectMark();
-    expect(control('White pen')).toHaveAttribute('aria-pressed', 'true');
+    expect(control('Red pen')).toHaveAttribute('aria-pressed', 'true');
   });
 
   it.each(['button', 'Delete', 'Backspace'])('deletes a selection with %s and restores it with Undo', (key) => {
