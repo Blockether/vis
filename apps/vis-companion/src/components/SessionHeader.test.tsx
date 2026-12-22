@@ -227,7 +227,7 @@ describe('SessionHeader', () => {
     expect(panel.getByText('12s')).toBeVisible();
     expect(panel.getByText('Turn failed')).toBeVisible();
     expect(panel.queryByText('Gateway')).toBeNull();
-    expect(panel.getByText(goal.objective)).toHaveClass('line-clamp-4');
+    expect(panel.getByText(goal.objective)).toHaveClass('line-clamp-4', 'text-justify');
     const chart = within(panel.getByRole('group', { name: 'Goal intervals' }));
     expect(chart.getAllByRole('button')).toHaveLength(2);
     fireEvent.click(chart.getByRole('button', { name: /Turn failed/ }));

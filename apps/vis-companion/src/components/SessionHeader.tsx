@@ -1,7 +1,7 @@
 import { SessionSpaceActions, type SessionSpaces } from './SessionSpaceActions';
 import { CircleAlert, CircleX, Pause, Play, TimerOff } from 'lucide-react';
 import { GoalTimeline, GoalObjective } from './GoalTimeline';
-import { MENU_WIDTH } from '@/components/ui/menu-sizes';
+import { PANEL_SIZES } from '@/components/ui/menu-sizes';
 import { TimeLabel } from '@/components/ui/time-label';
 import { Popover, PopoverContent } from '@/components/ui/popover';
 import { sessionBarClass } from './session-bar';
@@ -82,13 +82,13 @@ function GoalMark({ goal, commands }: { goal: SessionGoal; commands: SessionHead
         onClick={(event) => {
           const box = event.currentTarget.getBoundingClientRect();
           const bottom = event.currentTarget.closest('header')?.getBoundingClientRect().bottom || box.bottom;
-          setAt(menuPosition({ top: box.top, bottom, right: box.right }, MENU_WIDTH));
+          setAt(menuPosition({ top: box.top, bottom, right: box.right }, PANEL_SIZES.browse.width));
         }}>
         <Icon aria-hidden="true" strokeWidth={1.8} className="size-3.5" />
         <TimeLabel inheritTypography>{duration}</TimeLabel>
       </Button>
       <Popover open={!!at} onOpenChange={() => setAt(null)}>
-        <PopoverContent ref={details} tabIndex={-1} label="Goal" size="menu" at={at}
+        <PopoverContent ref={details} tabIndex={-1} label="Goal" size="browse" at={at}
           className="gap-(--layout-xs) overflow-y-auto p-(--layout-md) face-app type-control-detail outline-none">
           <GoalObjective text={goal.objective} />
           <GoalTimeline goal={goal} now={now} excerpt={commands.goalExcerpt} jump={commands.jumpToGoalTurn && ((id) => {

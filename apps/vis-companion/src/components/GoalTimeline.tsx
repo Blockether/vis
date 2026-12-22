@@ -4,6 +4,8 @@ import type { GoalTransition, SessionGoal } from '../lib/types';
 import { GOAL_STATUSES } from '../lib/gateway-vocabulary.generated';
 import { formatDuration } from '../lib/time-axis';
 import { Button } from './ui/button';
+import { JustifiedProse } from './JustifiedProse';
+import { PROSE } from './ui/text';
 import { TimeLabel } from './ui/time-label';
 
 const reasons: Record<GoalTransition['reason'], string> = {
@@ -27,11 +29,11 @@ const icons = {
 const stamp = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
 
 export function GoalObjective({ text }: { text: string }) {
-  const ref = useRef<HTMLParagraphElement>(null);
+  const ref = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
   const [clipped, setClipped] = useState(false);
   useLayoutEffect(() => {
-    const node = ref.current;
+    const node = ref.current?.querySelector('p');
     if (!node || expanded) return;
     const measure = () => setClipped(node.scrollHeight > node.clientHeight + 1);
     measure();
@@ -40,8 +42,10 @@ export function GoalObjective({ text }: { text: string }) {
     return () => observer.disconnect();
   }, [text, expanded]);
   return (
-    <div>
-      <p ref={ref} className={`whitespace-pre-wrap [overflow-wrap:anywhere] ${expanded ? '' : 'line-clamp-4'}`}>{text}</p>
+    <div ref={ref} className="shrink-0">
+      <JustifiedProse className={`${PROSE} whitespace-pre-wrap [overflow-wrap:anywhere] ${expanded ? '' : 'line-clamp-4 max-h-[4lh]'}`}>
+        {text}
+      </JustifiedProse>
       {clipped && <Button variant="plain" nativeClick aria-expanded={expanded}
         className="min-h-6 whitespace-nowrap type-trace-caption rhythm-tab text-accent-ink hover:underline"
         onClick={() => setExpanded(!expanded)}>
@@ -101,7 +105,7 @@ export function GoalTimeline({ goal, now, jump, excerpt }: {
                 </Button>}
                 <TimeLabel className="ml-auto text-dialog-hint">{next ? (ms < 1000 ? '<1s' : formatDuration(ms)) : ended ? '' : 'Now'}</TimeLabel>
               </div>
-              <p className="mt-0.5 text-justify [overflow-wrap:anywhere]">{note || reason}</p>
+              <JustifiedProse className={`mt-0.5 ${PROSE} [overflow-wrap:anywhere]`}>{note || reason}</JustifiedProse>
             </li>
           );
         })}
