@@ -1,5 +1,6 @@
 mod peers;
 mod projects;
+mod removal;
 use super::*;
 use crate::client_proof::{
     authority::Authority,
@@ -129,7 +130,11 @@ int main(void) {
     if (fork()>=0 || (errno!=EPERM && errno!=EACCES)) return 6;
     char c; int n, count=0;
     while ((n=read(0,&c,1))>0) count++;
-    if(count==2) { sleep(5); return 0; }
+    if(count==2) {
+        if (close(open("sleeping", O_CREAT | O_EXCL | O_WRONLY, 0600))) return 8;
+        sleep(5);
+        return 0;
+    }
     while(count-->0) if(write(1,"x",1)!=1) return 7;
     return n!=0 || write(1,"x",1)!=1;
 }
@@ -168,7 +173,11 @@ fn real_private_worker() {
             .env("VIS_HOME", "GATEWAY_HOME_CANARY")
             .output()
             .unwrap();
-        assert!(child.status.success());
+        assert!(
+            child.status.success(),
+            "{}",
+            String::from_utf8_lossy(&child.stdout)
+        );
         assert!(String::from_utf8_lossy(&child.stdout).contains("1 passed"));
         return;
     }
@@ -206,6 +215,8 @@ fn exercise_pair(resources: Option<&Path>, shared_project: bool) {
     let proof = sign(&e, b.client, 9, Purpose::ClientProof);
     e.finish(b, &bob, &mut registry, &human, &proof).unwrap();
     provision(&mut db, registry.rows.last().unwrap()).unwrap();
+    registry.owner = Some(a.human);
+    registry.member = Some(b.human);
     let auth = Authority::new(db, registry);
     let first = restart::login(&auth, &alice, 5, 0, None);
     let second = restart::login(&auth, &bob, 9, 0, None);
@@ -507,12 +518,16 @@ fn exercise_pair(resources: Option<&Path>, shared_project: bool) {
     assert!(bind(&right, &other, Start::Resume).is_err());
     policy.moved.set(false);
     assert!(bind(&right, &other, Start::Resume).is_ok());
+    let original = fs::read(dir.join("right/worker.state")).unwrap();
     fs::copy(
         dir.join("left/worker.state"),
         dir.join("right/worker.state"),
     )
     .unwrap();
     assert!(bind(&right, &other, Start::Resume).is_err());
+    fs::write(dir.join("right/worker.state"), original).unwrap();
+    let mut pending = bind(&right, &other, Start::Resume).unwrap();
+    let queued = call(pending.binding(&right).unwrap().tool);
     let cached = auth.resume(a, &alice, first.ticket()).unwrap();
     assert!(
         auth.dispatch_with_clock(
@@ -533,6 +548,20 @@ fn exercise_pair(resources: Option<&Path>, shared_project: bool) {
     let reopened = auth.resume(a, &alice, first.ticket()).unwrap();
     assert!(dispatch(&reopened).is_err());
     assert!(auth.dispatch(&second, b, &bob, || Ok(|| Ok(()))).is_ok());
+    let renewed = restart::login(&auth, &alice, 5, 0, None);
+    let owner = crate::client_proof::authority::Client {
+        authority: &auth,
+        credential: &renewed,
+        target: a,
+        parties: &alice,
+    };
+    removal::interrupt(&owner, &mut pending, &right, &queued, &dir, resources);
+    assert!(pending.binding(&right).is_err());
+    drop(pending);
+    assert!(bind(&right, &other, Start::Resume).is_err());
+    assert!(sessions.create(&second, b, &bob, &input).is_err());
+    assert!(sessions.create(&renewed, a, &alice, &input).is_ok());
+    assert!(auth.dispatch(&second, b, &bob, || Ok(|| Ok(()))).is_err());
     projects.close(&replacement, a);
     assert!(replacement.guard(a, LEFT).is_err());
     drop(store);

@@ -8,6 +8,8 @@ use vis_gateway_core::membership::Role;
 use vis_store::{NavigationStore, NewSession, SessionStore};
 use vis_store_sqlite::SqliteStore;
 
+mod removal;
+
 #[derive(Clone, Copy)]
 struct Limits {
     role: Role,

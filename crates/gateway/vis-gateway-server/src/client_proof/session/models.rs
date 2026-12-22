@@ -158,9 +158,11 @@ impl<R: Approved> Models<'_, '_, R> {
             provider: route.provider.clone(),
             model: route.model.clone(),
         };
+        // A silent provider may never wake the task after the member is removed.
+        let mut membership = self.sessions.authority.watch_member(self.target.human)?;
         let grants = self.checked(|_, _| self.allowed(&pin))?;
         let mut work = Box::pin(grants.driver.private_request(call, &grants.revision));
-        poll_fn(|cx| {
+        let request = poll_fn(|cx| {
             self.checked(|binding, proof| {
                 if !Rc::ptr_eq(&grants, &self.allowed(&pin)?) {
                     return Err(Invalid);
@@ -191,8 +193,12 @@ impl<R: Approved> Models<'_, '_, R> {
             .map_or(Poll::Ready(Err(Invalid)), |result| {
                 result.map(|reply| reply.ok_or(Invalid))
             })
-        })
-        .await
+        });
+        tokio::select! {
+            biased;
+            _ = membership.changed() => Err(Invalid),
+            result = request => result,
+        }
     }
 
     fn checked<T>(

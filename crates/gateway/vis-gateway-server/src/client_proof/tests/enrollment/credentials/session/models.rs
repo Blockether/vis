@@ -99,6 +99,35 @@ fn request(session: &str, pin: &ModelPin) -> CallRequest {
     }
 }
 
+mod removal;
+
+fn provider_config() -> ProviderConfig {
+    ProviderConfig {
+        providers: ["primary", "other"]
+            .map(|id| ConfiguredProvider {
+                id: id.into(),
+                api_key: Some("SECRET_CANARY".into()),
+                options: [
+                    (
+                        "headers".into(),
+                        serde_json::json!({"x-tenant":"TENANT_CANARY"}),
+                    ),
+                    ("responses_path".into(), "/PATH_CANARY".into()),
+                ]
+                .into(),
+                api_style: Some("chat".into()),
+                base_url: Some("https://config.invalid".into()),
+                models: vec![ConfiguredModel {
+                    name: "same".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            })
+            .to_vec(),
+        ..Default::default()
+    }
+}
+
 #[test]
 fn gateway_models_are_scoped_by_client_and_session_on_every_use() {
     council::with_clients(|clients| {
@@ -132,30 +161,7 @@ fn gateway_models_are_scoped_by_client_and_session_on_every_use() {
         let b = sessions
             .create(bob.credential, bob.target, bob.parties, &input)
             .unwrap();
-        let config = ProviderConfig {
-            providers: ["primary", "other"]
-                .map(|id| ConfiguredProvider {
-                    id: id.into(),
-                    api_key: Some("SECRET_CANARY".into()),
-                    options: [
-                        (
-                            "headers".into(),
-                            serde_json::json!({"x-tenant":"TENANT_CANARY"}),
-                        ),
-                        ("responses_path".into(), "/PATH_CANARY".into()),
-                    ]
-                    .into(),
-                    api_style: Some("chat".into()),
-                    base_url: Some("https://config.invalid".into()),
-                    models: vec![ConfiguredModel {
-                        name: "same".into(),
-                        ..Default::default()
-                    }],
-                    ..Default::default()
-                })
-                .to_vec(),
-            ..Default::default()
-        };
+        let config = provider_config();
         let [first, second] = ["primary", "other"].map(|provider| ModelPin {
             provider: provider.into(),
             model: "same".into(),
