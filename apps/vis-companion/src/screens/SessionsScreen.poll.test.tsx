@@ -100,6 +100,7 @@ describe('a poll that changes nothing leaves the list alone', () => {
     await settle(50);
 
     fireEvent.click(screen.getByRole('button', { name: 'Actions for alpha' }));
+    await settle(50);
     fireEvent.click(screen.getByText('Show archived sessions'));
     await settle(50);
     expect(screen.getByText('Old title')).toBeVisible();

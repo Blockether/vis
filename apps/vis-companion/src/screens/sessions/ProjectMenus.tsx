@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -370,6 +371,33 @@ function ManageProjectMenu({ view }: { view: ProjectView }) {
   );
 }
 
+// Ask only for an open menu. One row and one shelf give both archive totals.
+function useArchives(view: ProjectView) {
+  const { root, conn, getClient } = view.projectSource;
+  const { isInProjectMenu } = view.projectLayout.groupView;
+  const [archives, setArchives] = useState({ sessions: false, groups: false });
+  useEffect(() => {
+    const control = new AbortController();
+    const { signal } = control;
+    const window = { limit: 1, offset: 0 };
+    async function read() {
+      const api = getClient(conn);
+      const page = await api.listProjectPage(root, 1, '', new Map(), signal, false, 'only', window, false, 1);
+      if (signal.aborted) return;
+      const wall = isInProjectMenu
+        ? page.groupPage ?? await api.listSessionGroups(root, signal, 'only', window)
+        : null;
+      if (!signal.aborted) setArchives({ sessions: page.total > 0, groups: (wall?.total ?? 0) > 0 });
+    }
+    void read().catch(() => {
+      // A failed read cannot establish that the archive is empty.
+      if (!signal.aborted) setArchives({ sessions: true, groups: true });
+    });
+    return () => control.abort();
+  }, [root, conn, getClient, isInProjectMenu]);
+  return archives;
+}
+
 function ProjectMenu({ view }: { view: ProjectView }) {
   const { projectActions } = view.props;
   const { root, sessions, conn, rowActions, importSnapshot } = view.projectSource;
@@ -381,17 +409,23 @@ function ProjectMenu({ view }: { view: ProjectView }) {
   const { archiveAll } = view.groupActions;
   const { batch } = view.projectPicks;
   const { groupView } = view.projectLayout;
+  const archives = useArchives(view);
+  const showSessions = isSessionRevealed || archives.sessions;
+  const showGroups = groupView.isInProjectMenu && archives.groups;
+  const canArchive = rowActions.commands.archive && !isSessionRevealing &&
+    (searching ? sessions.length : view.projectSource.tally.count) > 0;
   return (
     <>
       <DropdownMenuItem {...projectItem} title="Manage project" icon={<ProjectsIcon />} isNavigation
         onSelect={() => goTo({ kind: 'manage' })} />
       <DropdownMenuSeparator className={COMPACT_MENU.separator} />
-      <DropdownMenuItem {...projectItem}
-        title="Select sessions"
-        icon={<SelectIcon className="size-3.5" />}
-        disabled={listed.length === 0}
-        onSelect={() => startSelectMode(null)}
-      />
+      {listed.length > 0 && (
+        <DropdownMenuItem {...projectItem}
+          title="Select sessions"
+          icon={<SelectIcon className="size-3.5" />}
+          onSelect={() => startSelectMode(null)}
+        />
+      )}
       <DropdownMenuItem {...projectItem}
         title="Import snapshot"
         icon={<UploadIcon className="size-3.5" />}
@@ -400,16 +434,18 @@ function ProjectMenu({ view }: { view: ProjectView }) {
           importSnapshot(conn, root);
         }}
       />
-      <DropdownMenuSeparator className={COMPACT_MENU.separator} />
-      <DropdownMenuItem {...projectItem}
-        title={isSessionRevealed ? 'Hide archived sessions' : 'Show archived sessions'}
-        icon={<ArchiveIcon className="size-3.5" />}
-        onSelect={() => {
-          revealSessions(!isSessionRevealed);
-          setMenu(null);
-        }}
-      />
-      {groupView.isInProjectMenu && (
+      {(showSessions || showGroups) && <DropdownMenuSeparator className={COMPACT_MENU.separator} />}
+      {showSessions && (
+        <DropdownMenuItem {...projectItem}
+          title={isSessionRevealed ? 'Hide archived sessions' : 'Show archived sessions'}
+          icon={<ArchiveIcon className="size-3.5" />}
+          onSelect={() => {
+            revealSessions(!isSessionRevealed);
+            setMenu(null);
+          }}
+        />
+      )}
+      {showGroups && (
         <DropdownMenuItem {...projectItem}
           title="Show archived Private Spaces"
           icon={<ArchiveIcon />}
@@ -419,10 +455,10 @@ function ProjectMenu({ view }: { view: ProjectView }) {
           }}
         />
       )}
-      {(projectActions || (rowActions.commands.archive && !isSessionRevealing)) && (
+      {(projectActions || canArchive) && (
         <DropdownMenuSeparator className={COMPACT_MENU.separator} />
       )}
-      {rowActions.commands.archive && !isSessionRevealing && (
+      {canArchive && (
         <DropdownMenuItem {...projectItem}
           title={searching ? 'Archive all matches' : 'Archive all'}
           icon={<ArchiveIcon className="size-3.5" />}
@@ -447,7 +483,6 @@ function ProjectMenu({ view }: { view: ProjectView }) {
 
 function RemoveProjectMenu({ view }: { view: ProjectView }) {
   const { projectActions } = view.props;
-  const { tally } = view.projectSource;
   const { goTo } = view.groupMenu;
   const { batch, removePicked } = view.projectPicks;
   return (
@@ -457,20 +492,14 @@ function RemoveProjectMenu({ view }: { view: ProjectView }) {
         icon={<ProjectsIcon className="size-3.5" />}
         onSelect={() => goTo({ kind: 'project' })}
       />
-      {projectActions && (() => {
-        const count = batch
-          ? batch.reduce((sum, one) => sum + one.tally.count, 0)
-          : tally.count;
-        return (
-          <DropdownMenuItem
-            title={batch ? `Delete ${batch.length} projects and their sessions` : 'Delete it and its sessions'}
-            meta={`${count} ${count === 1 ? 'session' : 'sessions'}`}
-            variant="destructive"
-            icon={<TrashIcon className="size-3.5" />}
-            onSelect={removePicked}
-          />
-        );
-      })()}
+      {projectActions && (
+        <DropdownMenuItem
+          title="Delete"
+          variant="destructive"
+          icon={<TrashIcon className="size-3.5" />}
+          onSelect={removePicked}
+        />
+      )}
     </>
   );
 }

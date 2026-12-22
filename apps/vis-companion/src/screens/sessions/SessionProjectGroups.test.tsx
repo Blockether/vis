@@ -668,6 +668,7 @@ describe('ProjectGroup groups', () => {
     await band('Wallet work');
 
     expect(fireEvent.contextMenu(dots.closest('header')!, { clientX: 40, clientY: 40 })).toBe(false);
+    await within(sheet(name)).findByText('Show archived sessions');
     expect(within(sheet(name)).getAllByRole('button').map((button) => button.textContent)).toEqual([
       'Manage project',
       'Select sessions',
@@ -697,7 +698,7 @@ describe('ProjectGroup groups', () => {
     await user.click(dots);
     await user.click(within(sheet(name)).getByText('Delete project'));
     expect(actions.remove).not.toHaveBeenCalled();
-    await user.click(within(sheet(name)).getByText('Delete it and its sessions'));
+    await user.click(within(sheet(name)).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(actions.remove).toHaveBeenCalledWith(conn, expect.objectContaining({ root: ROOT })));
     await waitFor(() => expect(screen.queryByRole('dialog', { name })).toBeNull());
   });

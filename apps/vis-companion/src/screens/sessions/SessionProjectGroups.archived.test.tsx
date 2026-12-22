@@ -377,26 +377,27 @@ describe('a project shows the sessions it archived', () => {
     expect(painted()).toEqual([AWAY_FILED.id]);
   });
 
-  it('shows an empty archived session set beside active groups', async () => {
-    const { client, user } = mount(machine(EMPTY_PAGE));
-    expect(painted(await band('Wallet work'))).toEqual([ACTIVE.id]);
-    await press(user, 'Show archived sessions', 'sessions');
+  it('offers no session actions for an empty project', async () => {
+    const { user } = mount({
+      ...machine(EMPTY_PAGE, []),
+      heldProjectPage: () => EMPTY_PAGE,
+      listProjectPage: async () => EMPTY_PAGE,
+      listSessionGroups: async () => ({ groups: [], total: 0 }),
+    }, [], vi.fn());
+    await user.click(await screen.findByRole('button', { name: `Actions for ${STORY_NEWER_PROJECT.name}` }));
+    await settle();
+    expect(screen.queryByText('Archive all')).toBeNull();
+    expect(screen.queryByText('Select sessions')).toBeNull();
+    expect(screen.queryAllByText(/Show archived/)).toHaveLength(0);
+  });
 
-    await screen.findByText('No archived sessions in this project.');
-    await waitFor(() => expect(painted()).toEqual([ACTIVE.id]));
-    expect(screen.queryByText('No archived Private Spaces in this project.')).toBeNull();
-    expect(client.listProjectPage).toHaveBeenCalledWith(
-      ROOT,
-      1,
-      '',
-      expect.any(Map),
-      expect.any(AbortSignal),
-      false,
-      'exclude',
-      undefined,
-      true,
-      SHELF_ROWS,
-    );
+  it('omits empty archives from the project menu', async () => {
+    const { user } = mount(machine(EMPTY_PAGE, []));
+    await band('Wallet work');
+    await user.click(screen.getByRole('button', { name: `Actions for ${STORY_NEWER_PROJECT.name}` }));
+    await settle();
+    expect(screen.queryByText(/Show archived/)).toBeNull();
+    expect(screen.getByText('Import snapshot')).toBeVisible();
   });
 
   it('paints the archived bands and the archived loose rows, and nothing live', async () => {
@@ -449,9 +450,7 @@ describe('a project shows the sessions it archived', () => {
     await user.click(within(wallet).getByRole('button', { name: 'Actions for Wallet work' }));
     await user.click(within(screen.getByRole('dialog', { name: MENU })).getByText('Unarchive Space'));
     await waitFor(() => expect(client.updateSessionGroup).toHaveBeenCalledWith(WALLET.id, { archived: false }));
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Collapse Wallet work' })).toBeNull());
-
-    await press(user, 'Hide archived Private Spaces');
+    await waitFor(() => expect(screen.queryByText('ARCHIVED')).toBeNull());
     expect(painted(await band('Wallet work'))).toEqual([ACTIVE.id]);
   });
 
@@ -466,10 +465,11 @@ describe('a project shows the sessions it archived', () => {
     await user.click(within(screen.getByRole('dialog', { name: MENU })).getByText('Archive Space'));
     await waitFor(() => expect(client.listProjectPage.mock.calls.length).toBeGreaterThan(pageReads));
     await waitFor(() => expect(client.listSessionGroups.mock.calls.length).toBeGreaterThan(groupReads));
+    await press(user, 'Show archived Private Spaces');
+    await band('Wallet work');
     // Another client restores the group without notifying this view.
     await client.updateSessionGroup(WALLET.id, { archived: false });
 
-    await press(user, 'Show archived Private Spaces');
     await press(user, 'Hide archived Private Spaces');
     await waitFor(() => expect(painted()).toEqual([ACTIVE.id]));
   });

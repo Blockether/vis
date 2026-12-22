@@ -302,12 +302,25 @@ export function useGroupPages(
     resetPage();
     fold(true);
   };
+  // The last item may have been restored on another device.
+  useEffect(() => {
+    if (archived === 'only' && paged?.view === 'only' && paged.total === 0) {
+      writeProjectFold(sessionRevealKey, false);
+      setIsSessionRevealed(false);
+    }
+  }, [archived, paged, sessionRevealKey, setIsSessionRevealed]);
+
   const acceptGroups = useCallback((answer: SessionGroupPage | null) => {
+    if (groupArchived === 'only' && answer?.total === 0) {
+      writeProjectFold(groupRevealKey, false);
+      setIsGroupRevealed(false);
+      setGroupPage(1);
+    }
     setGroups((current) => keepUnchanged(current, answer?.groups ?? []));
     setGroupTotal(answer?.total ?? 0);
     setGroupsReady({ view: groupArchived, offset: bandOffset, read: groupsRead });
     noteRefresh('groups', groupsRead);
-  }, [groupArchived, bandOffset, groupsRead, noteRefresh]);
+  }, [groupArchived, bandOffset, groupsRead, noteRefresh, groupRevealKey, setIsGroupRevealed, setGroupPage]);
   return {
     groupTotal, groups, setGroups, acceptGroups, groupsRead, setGroupsRead, groupsReady,
     presentedGroups, setPresentedGroups, groupArchive, setGroupArchive, noteRefresh, revealGroups,

@@ -578,7 +578,7 @@ export function ProjectBands({ view }: { view: ProjectView }) {
   const { dropSessions } = view.bulkDrop;
   const { nestedRow } = view.sessionRows;
   const { groupPager, groupView, emptyGroups } = view.projectLayout;
-  if (!groupView.isPainted) return null;
+  if (!groupView.isPainted || emptyGroups) return null;
   return (
     <div role="group" aria-label="Private Spaces">
       {groupView.hasHeader && <SetHeader
@@ -591,11 +591,6 @@ export function ProjectBands({ view }: { view: ProjectView }) {
           open: (anchor, point) => openMenu(anchor, { kind: 'root' }, point),
         }}
       />}
-      {emptyGroups && (
-        <p className="bg-set-groups px-(--layout-lg) py-(--layout-md) face-app type-caption text-dialog-hint">
-          No archived Private Spaces in this project.
-        </p>
-      )}
       {bands.map((band) => {
         const isBandOpen = isGroupOpen(band.id);
         return (
@@ -674,7 +669,7 @@ export function LooseSessions({ view }: { view: ProjectView }) {
     >
       {/* The loose rows carry no caption. A header shows only while it has
           something to say: a selection, or the archived view. */}
-      {(selecting === null || isSessionRevealing) && (
+      {(selecting === null || (isSessionRevealing && !emptySessions)) && (
         <SetHeader
           label="Sessions"
           selection={selecting === null ? sectionSelection : undefined}
@@ -689,11 +684,6 @@ export function LooseSessions({ view }: { view: ProjectView }) {
       {nestAgentSessions(listed).map(nestedRow)}
       {hasMore && isShowing && (
         <GrowOnReach key={depth} onReach={() => setSteps((held) => held + 1)} />
-      )}
-      {emptySessions && (
-        <p className="px-(--layout-lg) py-(--layout-md) face-app type-caption text-dialog-hint">
-          No archived sessions in this project.
-        </p>
       )}
     </SessionDropArea>
   );

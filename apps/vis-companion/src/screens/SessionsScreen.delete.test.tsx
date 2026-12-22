@@ -92,7 +92,7 @@ describe('a project band holds only its own menu', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Actions for project' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Delete project' }));
-    fireEvent.click(await screen.findByRole('button', { name: /^Delete it and its sessions/ }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'project' })).getByRole('button', { name: 'Delete' }));
     expect(screen.queryByText('First')).toBeNull();
     expect(await screen.findByText(/Could not delete project/)).toBeVisible();
     expect(await screen.findByText('First')).toBeVisible();
@@ -136,7 +136,7 @@ describe('a project band holds only its own menu', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Actions for project' }));
     const menu = await screen.findByRole('dialog', { name: 'project' });
     fireEvent.click(within(menu).getByRole('button', { name: 'Delete project' }));
-    fireEvent.click(await screen.findByRole('button', { name: /^Delete it and its sessions/ }));
+    fireEvent.click(within(menu).getByRole('button', { name: 'Delete' }));
     expect(screen.queryByRole('dialog', { name: 'project' })).toBeNull();
     expect(screen.queryByText('Deleting...')).toBeNull();
     await act(async () => complete());
@@ -169,13 +169,13 @@ describe('deleting a project asks inside its own menu', () => {
     view.requests.length = 0;
     fireEvent.click(within(sheet).getByRole('button', { name: 'Delete project' }));
 
-    await screen.findByRole('button', { name: /^Delete it and its sessions/ });
+    within(sheet).getByRole('button', { name: 'Delete' });
     expect(screen.getAllByRole('dialog')).toEqual([sheet]);
     expect(view.requests.some((request) => request.method === 'DELETE')).toBe(false);
 
     fireEvent.click(screen.getByRole('button', { name: 'Keep the project' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Delete project' }));
-    fireEvent.click(await screen.findByRole('button', { name: /^Delete it and its sessions/ }));
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Delete' }));
 
     await waitFor(() =>
       expect(
@@ -210,7 +210,7 @@ describe('deleting a folder-only project', () => {
     const sheet = await screen.findByRole('dialog', { name: 'project' });
     view.requests.length = 0;
     fireEvent.click(within(sheet).getByRole('button', { name: 'Delete project' }));
-    fireEvent.click(await screen.findByRole('button', { name: /^Delete it and its sessions/ }));
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Delete' }));
 
     await waitFor(() =>
       expect(
@@ -500,7 +500,7 @@ describe('deleting a selected batch of projects', () => {
     fireEvent.keyDown(window, { key: 'Delete' });
     const sheet = await screen.findByRole('dialog', { name: 'one' });
     expect(view.requests.some((request) => request.method === 'DELETE')).toBe(false);
-    fireEvent.click(within(sheet).getByRole('button', { name: /^Delete 2 projects and their sessions/ }));
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Delete' }));
     expect(screen.queryByRole('dialog', { name: 'one' })).toBeNull();
     expect(screen.queryByRole('region', { name: /^one sessions/ })).toBeNull();
     expect(screen.queryByRole('region', { name: /^two sessions/ })).toBeNull();
