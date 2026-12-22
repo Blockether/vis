@@ -2247,3 +2247,32 @@ fn public_tool_progress_is_optional_and_never_echoes_a_preamble() {
         );
     }
 }
+
+#[test]
+fn progress_can_come_from_any_call_in_a_batch() {
+    let mut turn = plan();
+    std::sync::Arc::make_mut(&mut turn.base).tools[0].schema =
+        json!({"properties":{"src":{},"title":{},"progress":{}}});
+    let batch = vec![
+        call("a", "do", json!({"src":"a"})),
+        call("b", "do", json!({"src":"b","progress":"Checking records."})),
+        call("c", "do", json!({"src":"c","progress":"Another note."})),
+    ];
+    let host = Scripted::new(vec![
+        Script::Frames(vec![finish(batch, FinishReason::ToolCalls)]),
+        reply("Done."),
+    ]);
+    host.results
+        .borrow_mut()
+        .extend((0..3).map(|_| ToolResult::default()));
+    run_ready(run_turn(host.ports(&Ordinary), turn, &Cancel::default())).unwrap();
+    let records = host.records.borrow();
+    let notes = records
+        .iter()
+        .filter_map(|record| match record {
+            Record::Step(step) => step.assistant_prose.as_deref(),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(notes, ["Checking records."]);
+}

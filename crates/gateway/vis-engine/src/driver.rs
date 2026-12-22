@@ -1382,7 +1382,6 @@ impl<P: Policy> Driver<'_, P> {
                     && tool.schema["properties"].get("title").is_some()
             }) && let Some(fields) = call.call.input.as_object_mut()
                 && let Some(value) = fields.remove("progress")
-                && call.index == 0
                 && step.assistant_prose.is_none()
                 && self.ports.policy.expose_reply_prose()
                 && let Some(note) = value.as_str().map(str::trim)

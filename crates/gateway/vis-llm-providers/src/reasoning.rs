@@ -178,10 +178,7 @@ pub fn controls(
             } else if adaptive(provider, style, model) {
                 let display = if display.is_some_and(|d| d.trim().eq_ignore_ascii_case("omitted")) {
                     "omitted"
-                } else if direct
-                    && ((display == Some("titles") && name.starts_with("claude-"))
-                        || (display == Some("auto") && always_on))
-                {
+                } else if direct && display == Some("titles") && name.starts_with("claude-") {
                     "titles"
                 } else if display == Some("updates")
                     && direct
@@ -301,15 +298,17 @@ mod tests {
                 reasoning: Some(true),
                 ..Model::default()
             };
-            let auto = controls(
-                "anthropic",
-                ApiStyle::Messages,
-                &model,
-                None,
-                None,
-                Some("auto"),
-            );
-            assert_eq!(auto["thinking"]["display"], "titles");
+            for provider in ["anthropic", "anthropic-coding-plan"] {
+                let auto = controls(
+                    provider,
+                    ApiStyle::Messages,
+                    &model,
+                    None,
+                    None,
+                    Some("auto"),
+                );
+                assert_eq!(auto["thinking"]["display"], "summarized");
+            }
             for display in ["titles", "updates", "summarized", "omitted"] {
                 let body = controls(
                     "anthropic-coding-plan",
