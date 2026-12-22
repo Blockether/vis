@@ -8,8 +8,8 @@ import { iconSize } from './ui/classes';
  */
 import {
   AudioLines,
-  ALargeSmall,
-  Signature,
+  LetterA,
+  PenTool,
   CornerDownLeft,
   MousePointer2,
   PenLine,
@@ -555,16 +555,20 @@ export function SelectToolIcon({ className }: { className?: string }) {
 
 /** The editor pen. */
 export function PenToolIcon({ className }: { className?: string }) {
-  return <Mark icon={Signature} className={className} />;
+  return <Mark icon={PenLine} className={className} />;
 }
 
 /** The editor tool that writes text on a picture. */
 export function TextToolIcon({ className }: { className?: string }) {
-  return <Mark icon={ALargeSmall} className={className} />;
+  return <EditorGlyph icon={LetterA} span={16} className={className} />;
+}
+
+export function TextSizeIcon({ className }: { className?: string }) {
+  return <EditorGlyph icon={Type} span={16} className={className} />;
 }
 
 export function EditMarkIcon({ className }: { className?: string }) {
-  return <Mark icon={PenLine} className={className} />;
+  return <Mark icon={PenTool} className={className} />;
 }
 
 /** The editor tool that draws a rectangle. */

@@ -882,7 +882,7 @@ describe('a mouse while the pen is out', () => {
     }
     const actions = control('Edit text').parentElement!;
     expect(actions).toContainElement(control('Edit text'));
-    expect(control('Edit text').querySelector('svg')).toHaveClass('lucide-pen-line');
+    expect(control('Edit text').querySelector('svg')).toHaveClass('lucide-pen-tool');
     Object.defineProperties(actions, { offsetWidth: { value: 76 }, offsetHeight: { value: 36 } });
     const box = document.querySelector<HTMLElement>('[data-slot="selection-box"]')!;
     actions.parentElement!.getBoundingClientRect = () => new DOMRect(0, 0, 1024, 768);
@@ -899,6 +899,7 @@ describe('a mouse while the pen is out', () => {
       range.dispatchEvent(new Event('input', { bubbles: true }));
     });
     expect(range).toHaveAttribute('aria-valuetext', '36px');
+    expect(range.closest('[data-slot="viewer-size"]')?.querySelector('svg')).toHaveClass('lucide-type');
     expect(box.style.width).not.toBe(originalWidth);
     expect(parseFloat(actions.style.left) + actions.offsetWidth).toBeCloseTo(box.getBoundingClientRect().right);
     actions.parentElement!.getBoundingClientRect = () => new DOMRect(0, 0, 320, 667);
@@ -953,9 +954,9 @@ describe('a mouse while the pen is out', () => {
     drawStroke();
     selectMark();
     const trigger = control('Pen colour');
-    expect(control('Text').querySelector('svg')).toHaveClass('lucide-a-large-small');
-    expect(control('Pen').querySelector('svg')).toHaveClass('lucide-signature');
-    expect(control('Redraw stroke').querySelector('svg')).toHaveClass('lucide-pen-line');
+    expect(control('Text').querySelector('svg')).toHaveClass('lucide-letter-a');
+    expect(control('Pen').querySelector('svg')).toHaveClass('lucide-pen-line');
+    expect(control('Redraw stroke').querySelector('svg')).toHaveClass('lucide-pen-tool');
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
     expect([...control('Redraw stroke').parentElement!.querySelectorAll('button')]).toEqual([
       control('Redraw stroke'), control('Delete selection'),
