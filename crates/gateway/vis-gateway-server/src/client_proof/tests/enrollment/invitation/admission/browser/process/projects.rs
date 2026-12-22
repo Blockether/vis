@@ -256,7 +256,7 @@ pub(super) fn exercise(
                     pair.open_note(&mut requests, client(&alice), |bytes,sessions,delivery,open,file| {
                         assert_eq!(sessions.len(),2);
                         assert!(!sessions.contains(&other));
-                        assert_eq!(bytes, b"Result 42");
+                        assert_eq!(bytes, b"Account activations: 42");
                         request
                             .accepted
                             .send(
@@ -843,7 +843,7 @@ fn invitations(
         else {
             panic!("missing invitation")
         };
-        assert_eq!(choices.len(), 3);
+        assert_eq!(choices.len(), 4);
         choices.sort_by(|a, b| a.1.cmp(&b.1));
         let id = |name: &str| {
             choices
@@ -854,7 +854,7 @@ fn invitations(
                 .as_str()
         };
         let chosen = id("Report review");
-        let second = id("Weekly plan");
+        let second = id("User activation analysis");
         let ids = vec![chosen.to_owned(), second.to_owned()];
         let other = id("Private plans");
         assert_ne!(chosen, other);
@@ -972,6 +972,7 @@ fn invitations(
                 reply(json!(true), if index == 16 { 17 } else { 23 });
             }
             pair.assert_selected(chosen, second, other);
+            pair.check_archived(&reader, second);
             return other.to_owned();
         }
         previous = Some(ticket);

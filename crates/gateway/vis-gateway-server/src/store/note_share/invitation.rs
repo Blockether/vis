@@ -4,7 +4,7 @@ use super::*;
 use crate::client_proof::{credentials::Login, session::label};
 use vis_crypto::genesis::Participant;
 use vis_store_sqlite::{
-    ownership::session::{Binding, SessionPin, SessionStorePins, with_pinned_unlink},
+    ownership::session::{Binding, CouncilPin, SessionStorePins, with_pinned_unlink},
     spaces::membership::{Address, Change, Invitation, Membership, Role, history::Backlog},
 };
 
@@ -12,6 +12,29 @@ pub(in crate::store) struct Participants<'a> {
     pub host: &'a Genesis,
     pub author: (&'a str, Assigned<'a>),
     pub reader: Assigned<'a>,
+    /// Current host approvals for this reader's sessions outside Personal.
+    /// No client-provided IDs, file grants or inferred directory access.
+    pub projects: &'a Projects,
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(in crate::store) struct Projects(pub std::collections::BTreeMap<String, Approval>);
+
+/// The host issues a fresh generation on each approval, even at the same root.
+#[derive(Clone, PartialEq, Eq)]
+pub(in crate::store) struct Approval {
+    pub project: String,
+    pub root: String,
+    pub generation: std::num::NonZeroU64,
+}
+
+impl Projects {
+    pub fn get(&self, id: &str) -> Option<CouncilProject<'_>> {
+        self.0.get(id).map(|approval| CouncilProject::Owned {
+            project: &approval.project,
+            root: &approval.root,
+        })
+    }
 }
 
 struct Offer {
@@ -33,6 +56,7 @@ struct Edit {
 }
 
 pub(in crate::store) struct Connection {
+    projects: Projects,
     edit: Option<Edit>,
     space: SpaceId,
     author: (HumanId, String),
@@ -73,6 +97,26 @@ fn now() -> Option<i64> {
 }
 
 impl Connection {
+    /// Refuse a stale link if the host withdrew or changed the project assignment.
+    pub fn destination<'a>(
+        &'a self,
+        projects: &'a Projects,
+        mut reader: Assigned<'a>,
+        id: &str,
+    ) -> Option<Assigned<'a>> {
+        if reader.owner != self.reader
+            || !self.selected.iter().any(|(s, _)| s == id)
+            || projects.0.get(id) != self.projects.0.get(id)
+        {
+            return None;
+        }
+        let Some(CouncilProject::Personal(_)) = reader.project else {
+            return None;
+        };
+        reader.project = projects.get(id).or(reader.project);
+        Some(reader)
+    }
+
     pub fn recipient(&self) -> Result<&str> {
         self.selected
             .first()
@@ -99,6 +143,13 @@ impl Participants<'_> {
     ) -> Result<Reply> {
         let (from, a) = &self.author;
         let b = &self.reader;
+        if self.projects.0.len() > 100
+            || state
+                .as_ref()
+                .is_some_and(|link| link.projects != *self.projects)
+        {
+            return Err(Error::Closed);
+        }
         let selected = match action {
             Action::Decide(_, Some(ids)) if ids.is_empty() || ids.len() > 100 => {
                 return Err(Error::Closed);
@@ -148,17 +199,19 @@ impl Participants<'_> {
                 };
                 let first = SessionStorePins {
                     store: a.store,
-                    sessions: vec![SessionPin {
+                    sessions: vec![CouncilPin {
                         owner: pin(a)?,
                         id: from,
-                        personal: Some(a.personal.ok_or(Error::Closed)?),
+                        project: Some(a.project.ok_or(Error::Closed)?),
                     }],
                 };
                 let owner = pin(b)?;
-                let personal = b.personal.ok_or(Error::Closed)?;
+                let Some(CouncilProject::Personal(personal)) = b.project else {
+                    return Err(Error::Closed);
+                };
                 let mut choices = Vec::new();
                 if matches!(action, Action::Check | Action::Manage(_)) {
-                    let rows = if matches!(action, Action::Manage(_)) {
+                    let mut rows = if matches!(action, Action::Manage(_)) {
                         owner.personal_link_choices(
                             b.store,
                             personal.project,
@@ -168,6 +221,12 @@ impl Participants<'_> {
                     } else {
                         owner.personal_choices(b.store, personal.project, personal.root)?
                     };
+                    for id in self.projects.0.keys() {
+                        let project = self.projects.get(id).ok_or(Error::Closed)?;
+                        if let Some(choice) = owner.council_choice(b.store, project, id)? {
+                            rows.push(choice);
+                        }
+                    }
                     for (id, title) in rows {
                         let name = title
                             .filter(|t| !t.trim().is_empty())
@@ -179,10 +238,10 @@ impl Participants<'_> {
                 if !selected.is_empty() {
                     let mut sessions = Vec::new();
                     for id in &selected {
-                        sessions.push(SessionPin {
+                        sessions.push(CouncilPin {
                             owner: pin(b)?,
                             id,
-                            personal: Some(personal),
+                            project: self.projects.get(id).or(b.project),
                         });
                     }
                     pins.push(SessionStorePins {
@@ -224,6 +283,7 @@ impl Participants<'_> {
                             .generation()
                             .cast_unsigned();
                         *state = Some(Connection {
+                            projects: self.projects.clone(),
                             edit: None,
                             generations: [admin.generation().cast_unsigned(), generation, 0, 0],
                             space,

@@ -19,7 +19,7 @@ use vis_gateway_core::{
     membership::Actor,
 };
 use vis_store::{Error, NewCouncilEntry, Result};
-use vis_store_sqlite::{SqliteStore, spaces::Spaces};
+use vis_store_sqlite::{SqliteStore, ownership::session::CouncilProject, spaces::Spaces};
 
 #[path = "note_share/agent.rs"]
 mod agent;
@@ -221,7 +221,7 @@ impl Pending {
             ]
             || from.owner.id() != target.human
             || to.owner != route.reader
-            || from.personal.is_none_or(|p| p.project != project)
+            || !matches!(from.project, Some(CouncilProject::Personal(p)) if p.project == project)
         {
             return Err(Error::Closed);
         }

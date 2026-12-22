@@ -121,7 +121,7 @@ pub(super) fn overview(
         if policy.role == Role::Owner {
             assert!(matches!(
                 title.as_deref(),
-                Some("Report review" | "Private plans" | "Weekly plan")
+                Some("Report review" | "Private plans" | "Budget")
             ));
         } else {
             assert!(title.is_none());
@@ -292,7 +292,7 @@ impl Owner {
             let root = policy
                 .base
                 .join(session::label(self.target.gateway, self.target.human));
-            for name in ["Report review", "Private plans", "Weekly plan"] {
+            for name in ["Report review", "Private plans", "Budget"] {
                 let id = Personal::create_session(
                     Client {
                         authority: a,

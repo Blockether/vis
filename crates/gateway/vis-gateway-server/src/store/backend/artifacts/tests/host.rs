@@ -1334,7 +1334,7 @@ fn check_clients<const N: usize>(
         let pins =
             SessionPins::open(dir, host.id(), |id| id == owner.id() || active.get()).unwrap();
         use vis_store::{NavigationStore, NewProject};
-        use vis_store_sqlite::ownership::session::{Binding, PersonalPin};
+        use vis_store_sqlite::ownership::session::{Binding, CouncilProject, PersonalPin};
         let second = SqliteStore::memory().unwrap();
         let personal = matches!(scenario, Scenario::Personal);
         let recipient_store = if personal { &second } else { &store };
@@ -1389,15 +1389,19 @@ fn check_clients<const N: usize>(
                     return None;
                 },
                 members: &pins,
-                personal: if id == from {
-                    source.as_deref().map(|project| PersonalPin {
-                        project,
-                        root: "/author/files",
+                project: if id == from {
+                    source.as_deref().map(|project| {
+                        CouncilProject::Personal(PersonalPin {
+                            project,
+                            root: "/author/files",
+                        })
                     })
                 } else {
-                    destination.as_deref().map(|project| PersonalPin {
-                        project,
-                        root: "/reader/files",
+                    destination.as_deref().map(|project| {
+                        CouncilProject::Personal(PersonalPin {
+                            project,
+                            root: "/reader/files",
+                        })
                     })
                 },
                 store: if id == to { recipient_store } else { &store },
@@ -1459,14 +1463,14 @@ fn check_clients<const N: usize>(
                 .is_err()
             );
             swapped[1] = rows[1];
-            swapped[1].personal = rows[0].personal;
+            swapped[1].project = rows[0].project;
             assert!(
                 db.with_sessions(&host, &mut spaces, &swapped, grants, |_, _| -> Result<()> {
                     panic!("wrong project")
                 })
                 .is_err()
             );
-            swapped[1].personal = None;
+            swapped[1].project = None;
             assert!(
                 db.with_sessions(&host, &mut spaces, &swapped, grants, |_, _| -> Result<()> {
                     panic!("missing project")
@@ -1833,7 +1837,7 @@ fn check_clients<const N: usize>(
                     Some(Assigned {
                         owner: outsider,
                         members: &pins,
-                        personal: None,
+                        project: None,
                         store: &store,
                         expires_at: u64::MAX,
                     })
@@ -2170,7 +2174,7 @@ fn one_hosted_session_has_one_owner_across_spaces() {
             space,
             owner,
             members: &pins,
-            personal: None,
+            project: None,
             store: &store,
             session,
             membership: NonZeroU64::new(generation).unwrap(),
@@ -2195,7 +2199,7 @@ fn one_hosted_session_has_one_owner_across_spaces() {
                 (id == shared).then_some(Assigned {
                     owner: alice,
                     members: &pins,
-                    personal: None,
+                    project: None,
                     store: &store,
                     expires_at: u64::MAX,
                 })

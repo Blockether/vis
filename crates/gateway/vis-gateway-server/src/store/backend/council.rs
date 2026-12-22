@@ -10,7 +10,7 @@ use vis_crypto::{
     genesis::{Genesis, HostedSession, HumanId, Kind, Participant},
 };
 use vis_store::{Error, Result};
-use vis_store_sqlite::ownership::session::{PersonalPin, SessionPin, SessionStorePins};
+use vis_store_sqlite::ownership::session::{CouncilPin, CouncilProject, SessionStorePins};
 use vis_store_sqlite::spaces::{Spaces, membership::Address};
 
 /// Local host assignments only. Resolve by hosted session, never by a message
@@ -19,7 +19,7 @@ pub(in crate::store) struct Assigned<'a> {
     pub owner: HumanId,
     pub members: &'a dyn Members,
     pub store: &'a vis_store_sqlite::SqliteStore,
-    pub personal: Option<PersonalPin<'a>>,
+    pub project: Option<CouncilProject<'a>>,
     pub expires_at: u64,
 }
 
@@ -53,7 +53,7 @@ impl Roster {
                     session,
                     owner: assigned.owner,
                     store: assigned.store,
-                    personal: assigned.personal,
+                    project: assigned.project,
                     members: assigned.members,
                     expires_at: assigned.expires_at,
                     membership: generation(Address::person(assigned.owner))?,
@@ -75,7 +75,7 @@ pub(in crate::store) struct Ownership<'a> {
     pub owner: HumanId,
     pub members: &'a dyn Members,
     pub store: &'a vis_store_sqlite::SqliteStore,
-    pub personal: Option<PersonalPin<'a>>,
+    pub project: Option<CouncilProject<'a>>,
     pub session: HostedSession<'a>,
     pub membership: NonZeroU64,
     pub incarnation: NonZeroU64,
@@ -164,8 +164,8 @@ pub(in crate::store) fn with_roster<T>(
                 });
                 pins.len() - 1
             });
-        // A Personal store cannot also serve another owner or unscoped sessions.
-        let dedicated = row.personal.map(|_| row.owner);
+        // A dedicated project store cannot also serve another owner or unscoped sessions.
+        let dedicated = row.project.map(|_| row.owner);
         if isolated
             .insert(index, dedicated)
             .is_some_and(|prior| prior != dedicated)
@@ -173,7 +173,7 @@ pub(in crate::store) fn with_roster<T>(
             return Err(denied());
         }
         // Neither another space nor a second copy of a store can rebind a leader.
-        let identity = (index, binding.row.clone(), row.personal);
+        let identity = (index, binding.row.clone());
         if people
             .insert(*row.owner.id().as_bytes(), identity.clone())
             .is_some_and(|prior| prior != identity)
@@ -181,15 +181,15 @@ pub(in crate::store) fn with_roster<T>(
             return Err(denied());
         }
         if session_owners
-            .insert(id, row.owner)
-            .is_some_and(|owner| owner != row.owner)
+            .insert(id, (row.owner, row.project))
+            .is_some_and(|prior| prior != (row.owner, row.project))
         {
             return Err(denied());
         }
-        pins[index].sessions.push(SessionPin {
+        pins[index].sessions.push(CouncilPin {
             owner: binding,
             id,
-            personal: row.personal,
+            project: row.project,
         });
         let session = Address::verified(Participant::Session(row.session), host)?;
         for (address, generation) in [

@@ -199,25 +199,53 @@ impl Binding {
         root: &str,
         id: &str,
     ) -> vis_store::Result<Option<String>> {
-        store.read(|db| self.personal_in(db, project, root, id, false))
+        store.read(|db| {
+            self.project_in(
+                db,
+                CouncilProject::Personal(PersonalPin { project, root }),
+                id,
+                false,
+            )
+            .map(|(title, _)| title)
+        })
     }
 
-    fn personal_in(
+    /// Only for a host-selected Council session. Never use a project file grant here.
+    pub fn council_choice(
+        &self,
+        store: &SqliteStore,
+        project: CouncilProject<'_>,
+        id: &str,
+    ) -> vis_store::Result<Option<(String, Option<String>)>> {
+        store.read(|db| {
+            let (title, archived) = self.project_in(db, project, id, true)?;
+            Ok((!archived).then(|| (id.to_owned(), title)))
+        })
+    }
+
+    fn project_in(
         &self,
         db: &Connection,
-        project: &str,
-        root: &str,
+        project: CouncilProject<'_>,
         id: &str,
-        unlink: bool,
-    ) -> crate::Result<Option<String>> {
+        include_archived: bool,
+    ) -> crate::Result<(Option<String>, bool)> {
         self.check(db)?;
+        let (project, root, personal) = match project {
+            CouncilProject::Personal(pin) => (pin.project, pin.root, true),
+            CouncilProject::Owned { project, root } => (project, root, false),
+        };
+        if project.is_empty() || root.is_empty() {
+            return Err(Error::Invalid("missing Council project"));
+        }
         db.query_row(
             &format!(
-                "SELECT st.title {} AND s.id=?4 AND (?5 OR s.archived_at IS NULL)",
-                Self::PERSONAL
+                "SELECT CASE WHEN s.archived_at IS NULL THEN st.title END,s.archived_at IS NOT NULL {} AND s.id=?4 AND (?5 OR s.archived_at IS NULL)
+                 AND (p.name='Personal')=?6",
+                Self::PROJECT
             ),
-            params![self.row, project, root, id, unlink],
-            |row| row.get(0),
+            params![self.row, project, root, id, include_archived, personal],
+            |row| Ok((row.get(0)?,row.get(1)?)),
         )
         .map_err(Into::into)
     }
@@ -249,12 +277,12 @@ impl Binding {
                 db,
                 &format!(
                     "WITH active AS NOT MATERIALIZED (
-                        SELECT s.id,st.title,s.created_at {} AND s.archived_at IS NULL
+                        SELECT s.id,st.title,s.created_at {} AND p.name='Personal' AND s.archived_at IS NULL
                      ), recent AS (SELECT * FROM active ORDER BY created_at DESC,id LIMIT 100)
                      SELECT id,title FROM (
                         SELECT * FROM recent UNION SELECT * FROM active WHERE id IN (SELECT value FROM json_each(?4))
                      ) ORDER BY created_at DESC,id",
-                    Self::PERSONAL
+                    Self::PROJECT
                 ),
                 params![self.row, project, root,serde_json::to_string(linked)?],
                 |row| Ok((row.get(0)?, row.get(1)?)),
@@ -262,13 +290,13 @@ impl Binding {
         })
     }
 
-    const PERSONAL: &str = "FROM session_soul s
+    const PROJECT: &str = "FROM session_soul s
                  JOIN project p ON p.id=s.project_id AND p.owner_id=s.owner_id
                  JOIN session_state st ON st.id=(SELECT id FROM session_state
                     WHERE session_soul_id=s.id ORDER BY version DESC LIMIT 1)
                  JOIN session_root r ON r.id=st.root_id AND r.root=p.root
                  WHERE s.owner_id=?1 AND p.id=?2 AND p.root=?3
-                   AND p.name='Personal' AND p.archived_at IS NULL
+                   AND p.archived_at IS NULL
                    AND s.parent_state_id IS NULL AND st.parent_state_id IS NULL
                    AND s.forked_from_session_id IS NULL AND s.group_id IS NULL
                    AND s.imported_from IS NULL AND s.external_id IS NULL AND s.claimed_at IS NOT NULL";
@@ -311,7 +339,7 @@ impl SessionPin<'_> {
     fn require_active(&self, db: &Connection) -> crate::Result<()> {
         if let Some(personal) = self.personal {
             self.owner
-                .personal_in(db, personal.project, personal.root, self.id, false)?;
+                .project_in(db, CouncilProject::Personal(personal), self.id, false)?;
         } else {
             self.owner.require_active(db, self.id)?;
         }
@@ -352,11 +380,34 @@ impl SessionPin<'_> {
     }
 }
 
-pub struct SessionStorePins<'a> {
-    pub store: &'a SqliteStore,
-    pub sessions: Vec<SessionPin<'a>>,
+/// Host approval for one session in a dedicated owner store. No file or runtime rights.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CouncilProject<'a> {
+    Personal(PersonalPin<'a>),
+    Owned { project: &'a str, root: &'a str },
 }
 
+pub struct CouncilPin<'a> {
+    pub owner: Binding,
+    pub id: &'a str,
+    pub project: Option<CouncilProject<'a>>,
+}
+
+pub struct SessionStorePins<'a> {
+    pub store: &'a SqliteStore,
+    pub sessions: Vec<CouncilPin<'a>>,
+}
+
+impl std::fmt::Debug for CouncilProject<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CouncilProject(..)")
+    }
+}
+impl std::fmt::Debug for CouncilPin<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CouncilPin(..)")
+    }
+}
 impl std::fmt::Debug for PersonalPin<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("PersonalPin(..)")
@@ -381,7 +432,7 @@ pub fn with_pinned<T>(
     with_pinned_unlink(groups, &[], operation)
 }
 
-/// For unlinking only. Archived Personal sessions must be listed explicitly
+/// For unlinking only. Archived project sessions must be listed explicitly
 /// and pinned in the final (reader) store. Never use this for data access.
 pub fn with_pinned_unlink<T>(
     groups: &[SessionStorePins<'_>],
@@ -394,7 +445,7 @@ pub fn with_pinned_unlink<T>(
                 group
                     .sessions
                     .iter()
-                    .any(|pin| pin.id == *id && pin.personal.is_some())
+                    .any(|pin| pin.id == *id && pin.project.is_some())
             })
         })
     {
@@ -405,11 +456,10 @@ pub fn with_pinned_unlink<T>(
         &stores,
         |index, db| {
             for pin in &groups[index].sessions {
-                if let Some(personal) = pin.personal {
-                    pin.owner.personal_in(
+                if let Some(project) = pin.project {
+                    pin.owner.project_in(
                         db,
-                        personal.project,
-                        personal.root,
+                        project,
                         pin.id,
                         index + 1 == groups.len() && retired.contains(&pin.id),
                     )?;
@@ -426,6 +476,93 @@ pub fn with_pinned_unlink<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn council_project_does_not_grant_personal_access_or_survive_a_move() {
+        use vis_store::{NavigationStore, SessionStore};
+        let store = SqliteStore::memory().unwrap();
+        let row = provision(&store, "alice").unwrap();
+        let owner = || Binding {
+            row: row.clone(),
+            subject: "alice".into(),
+        };
+        let other = Binding {
+            row: provision(&store, "bob").unwrap(),
+            subject: "bob".into(),
+        };
+        store
+            .write(|db| {
+                db.execute(
+                    "INSERT INTO project(id,owner_id,name,root,created_at) VALUES
+                ('one',?1,'Growth','/growth',1),('two',?1,'Personal','/home',1)",
+                    [&row],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let id = owner()
+            .create(
+                &store,
+                &NewSession {
+                    root: "/growth".into(),
+                    title: Some("Private".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let project = CouncilProject::Owned {
+            project: "one",
+            root: "/growth",
+        };
+        let title = |project| owner().council_choice(&store, project, &id);
+        assert!(title(project).is_err());
+        store.session_set_project(&id, Some("one")).unwrap();
+        assert_eq!(
+            title(project).unwrap().unwrap().1.as_deref(),
+            Some("Private")
+        );
+        assert!(other.council_choice(&store, project, &id).is_err());
+        assert!(
+            owner()
+                .personal_title(&store, "one", "/growth", &id)
+                .is_err()
+        );
+        assert!(
+            title(CouncilProject::Owned {
+                project: "one",
+                root: "/wrong"
+            })
+            .is_err()
+        );
+        let pins = [SessionStorePins {
+            store: &store,
+            sessions: vec![CouncilPin {
+                owner: owner(),
+                id: &id,
+                project: Some(project),
+            }],
+        }];
+        with_pinned(&pins, || Ok(())).unwrap();
+        store.session_change_root(&id, "/home").unwrap();
+        assert!(title(project).is_err());
+        assert!(
+            title(CouncilProject::Owned {
+                project: "two",
+                root: "/home"
+            })
+            .is_err()
+        );
+        assert!(with_pinned::<()>(&pins, || panic!("stale destination")).is_err());
+        assert_eq!(
+            store
+                .session_get(&id)
+                .unwrap()
+                .unwrap()
+                .project_id
+                .as_deref(),
+            Some("two")
+        );
+    }
 
     #[test]
     fn personal_session_is_created_inside_the_pinned_project() {
@@ -745,13 +882,13 @@ mod tests {
         );
         let group = |owner, root| SessionStorePins {
             store: &store,
-            sessions: vec![SessionPin {
+            sessions: vec![CouncilPin {
                 owner,
                 id: &retired,
-                personal: Some(PersonalPin {
+                project: Some(CouncilProject::Personal(PersonalPin {
                     project: "mine",
                     root,
-                }),
+                })),
             }],
         };
         let groups = [group(owner(), "/bob")];
@@ -849,18 +986,18 @@ mod tests {
         let groups = [
             SessionStorePins {
                 store: &sender,
-                sessions: vec![SessionPin {
+                sessions: vec![CouncilPin {
                     owner: alice,
                     id: &from,
-                    personal: None,
+                    project: None,
                 }],
             },
             SessionStorePins {
                 store: &reader,
-                sessions: vec![SessionPin {
+                sessions: vec![CouncilPin {
                     owner: bob,
                     id: &to,
-                    personal: None,
+                    project: None,
                 }],
             },
         ];
@@ -920,10 +1057,10 @@ mod tests {
         let delete = || other.execute("DELETE FROM session_soul WHERE id=?1", [&id]);
         let pins = [SessionStorePins {
             store: &store,
-            sessions: vec![SessionPin {
+            sessions: vec![CouncilPin {
                 owner: binding,
                 id: &id,
-                personal: None,
+                project: None,
             }],
         }];
         with_pinned(&pins, || {

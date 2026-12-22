@@ -108,7 +108,7 @@ impl Attachments<'_> {
                 && row.session.local_id(host).ok() == Some(id)
                 && row.incarnation.get() == generation
                 && Some(row.membership) == self.caller.access.membership
-                && row.personal.is_some()
+                && row.project.is_some()
                 && live(row.expires_at)
         })
     }

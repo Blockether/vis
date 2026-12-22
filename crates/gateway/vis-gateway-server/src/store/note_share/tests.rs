@@ -4,9 +4,11 @@ use crate::client_proof::{
     session::{self, Members},
     tests::{enrollment::credentials::council, pair, verified_genesis},
 };
-use invitation::{Action as InviteAction, Connection, Participants, Reply};
+use invitation::{Action as InviteAction, Connection, Participants, Projects, Reply};
 use std::path::Path;
 use vis_crypto::{IdentityId, genesis::Kind, jws::Invalid};
+use vis_store::{NavigationStore, NewProject, NewSession, SessionStore};
+use vis_store_sqlite::ownership::session::Binding;
 use vis_store_sqlite::{
     ownership::session::PersonalPin,
     spaces::membership::{Address, Change, Role},
@@ -42,10 +44,10 @@ impl Member {
             owner: self.person,
             members: self,
             store: &self.store,
-            personal: Some(PersonalPin {
+            project: Some(CouncilProject::Personal(PersonalPin {
                 project: &self.project,
                 root: &self.root,
-            }),
+            })),
             expires_at: u64::MAX,
         }
     }
@@ -63,6 +65,7 @@ pub(crate) struct Pair {
     reader: Member,
     spaces: Spaces,
     messages: SqliteStore,
+    projects: Projects,
     connection: Option<Connection>,
     publication: Pin,
     pending: Option<Pending>,
@@ -97,12 +100,53 @@ impl Pair {
         };
         let author = open(person, owner, project, session);
         let reader = open(reader.person, reader.owner, reader.project, String::new());
+        let growth = home.join("growth");
+        std::fs::create_dir(&growth).unwrap();
+        let root = growth.to_str().unwrap();
+        let project = reader
+            .store
+            .project_create(&NewProject {
+                owner_id: Some(reader.owner.clone()),
+                name: "Growth".into(),
+                root: Some(root.into()),
+                ..Default::default()
+            })
+            .unwrap();
+        let binding = Binding {
+            row: reader.owner.clone(),
+            subject: session::label(gateway, reader.person.id()),
+        };
+        let weekly = binding
+            .create(
+                &reader.store,
+                &NewSession {
+                    root: root.into(),
+                    title: Some("User activation analysis".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        reader
+            .store
+            .session_set_project(&weekly, Some(&project.id))
+            .unwrap();
         let dir = home.join("shared/council");
         let spaces = Spaces::open(&dir, &identity(gateway)).unwrap();
         Self {
             host,
             author,
             reader,
+            projects: Projects(
+                [(
+                    weekly,
+                    invitation::Approval {
+                        project: project.id,
+                        root: root.into(),
+                        generation: std::num::NonZeroU64::MIN,
+                    },
+                )]
+                .into(),
+            ),
             connection: None,
             spaces,
             messages: SqliteStore::memory().unwrap(),
@@ -121,6 +165,7 @@ impl Pair {
             host: &self.host,
             author: (&self.author.session, self.author.assigned()),
             reader: self.reader.assigned(),
+            projects: &self.projects,
         }
         .request(&mut self.spaces, &mut self.connection, client, action)?;
         if matches!(result, Reply::Updated) {
@@ -160,8 +205,54 @@ impl Pair {
             .as_str()
     }
 
+    pub(crate) fn check_archived(&mut self, client: &Client<'_, impl Approved>, id: &str) {
+        let space = self.joined_space().to_owned();
+        self.reader.store.session_set_archived(id, true).unwrap();
+        let reply = self.invitation(client, InviteAction::Manage(&space));
+        self.reader.store.session_set_archived(id, false).unwrap();
+        let Reply::Editing {
+            choices, linked, ..
+        } = reply.unwrap()
+        else {
+            panic!("missing editor")
+        };
+        assert!(!choices.iter().any(|(s, _)| s == id));
+        assert!(!linked.iter().any(|s| s == id));
+    }
+
     pub(crate) fn assert_selected(&self, selected: &str, second: &str, other: &str) {
         assert_eq!(self.reader.session, selected);
+        let project = |id| {
+            self.reader
+                .store
+                .session_get(id)
+                .unwrap()
+                .unwrap()
+                .project_id
+                .unwrap()
+        };
+        assert_eq!(project(selected), self.reader.project);
+        assert_eq!(project(second), self.projects.0[second].project);
+        assert_ne!(project(second), self.reader.project);
+        let link = self.connection.as_ref().unwrap();
+        let mut reissued = self.projects.clone();
+        reissued.0.get_mut(second).unwrap().generation = std::num::NonZeroU64::new(2).unwrap();
+        assert!(
+            link.destination(&reissued, self.reader.assigned(), second)
+                .is_none()
+        );
+        assert!(
+            link.destination(&Projects::default(), self.reader.assigned(), second)
+                .is_none()
+        );
+        assert!(
+            link.destination(&self.projects, self.author.assigned(), second)
+                .is_none()
+        );
+        assert!(
+            link.destination(&self.projects, self.reader.assigned(), other)
+                .is_none()
+        );
         let rows = self
             .spaces
             .local_sessions(&identity(self.host.id()), &self.host)
@@ -345,7 +436,8 @@ impl Pair {
     ) {
         let author = &self.author;
         let reader = &self.reader;
-        let linked = self.connection.as_ref().unwrap().destinations();
+        let connection = self.connection.as_ref().unwrap();
+        let projects = &self.projects;
         let council = Council {
             host: &self.host,
             spaces: &mut self.spaces,
@@ -353,10 +445,8 @@ impl Pair {
             assigned: move |id: &str| {
                 if author.session == id {
                     Some(author.assigned())
-                } else if linked.iter().any(|(s, _)| s == id) {
-                    Some(reader.assigned())
                 } else {
-                    None
+                    connection.destination(projects, reader.assigned(), id)
                 }
             },
         };

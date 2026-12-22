@@ -103,7 +103,7 @@ function Reader({ access }: { access: Access }) {
       {state.step === 'decide' && <>
         <p className="break-words"><bdi>{state.invitation.from}</bdi> invited you to the <bdi>{state.invitation.space}</bdi> space in Council.</p>
         <p>Joining connects only the sessions you choose. Your prior history stays private.</p>
-        {state.invitation.sessions.length === 0 && <p>No Personal sessions available.</p>}
+        {state.invitation.sessions.length === 0 && <p>No eligible sessions available.</p>}
         {choices(state.invitation).map(({ label, value }) => (
           <Checkbox
             key={value}
@@ -118,7 +118,7 @@ function Reader({ access }: { access: Access }) {
           </Checkbox>
         ))}
         <div className="flex flex-wrap gap-(--layout-gap)">
-          <Button disabled={busy || !state.selected.length} onClick={() => void run(true)}>Join Council</Button>
+          <Button disabled={busy || !state.selected.length || state.selected.length > 100} onClick={() => void run(true)}>Join Council</Button>
           <Button disabled={busy} onClick={() => void run(false)}>Decline</Button>
         </div>
       </>}
