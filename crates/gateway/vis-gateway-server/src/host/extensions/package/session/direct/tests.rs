@@ -2,7 +2,10 @@ use super::approval::{Authority, Cache, Current, Epoch, Grant, Layer, Resource, 
 use super::*;
 use vis_gateway_core::membership::Actor;
 pub(super) mod approval;
-#[cfg(target_os = "macos")]
+#[cfg(all(
+    any(target_os = "macos", target_os = "linux"),
+    any(target_arch = "aarch64", target_arch = "x86_64")
+))]
 mod dispatch_tests;
 use vis_gateway_core::extensions::{
     capabilities::{Effects, Execution, Helper, Limits, Manifest, Provider, Target},
@@ -126,7 +129,10 @@ fn no_implicit_export_or_weaker_hop() {
         );
         assert_eq!(
             check(true, true, true, &[]),
-            cfg!(target_os = "macos").then_some(Isolation::Jailed)
+            (cfg!(any(target_arch = "aarch64", target_arch = "x86_64"))
+                && (cfg!(target_os = "macos")
+                    || (cfg!(target_os = "linux") && vis_guest::jail::userns::proxy_available())))
+            .then_some(Isolation::Jailed)
         );
         assert_eq!(check(false, true, false, &[]), None);
         assert_eq!(check(true, false, true, &[]), None);
@@ -141,7 +147,31 @@ fn no_implicit_export_or_weaker_hop() {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "aarch64", target_arch = "x86_64")
+))]
+#[test]
+#[ignore = "requires pinned VIS_JAIL_TEST_RESOURCES on a Landlock-only host"]
+fn unavailable_namespaces_refuse_leaf_before_authorization() {
+    assert!(!vis_guest::jail::userns::proxy_available());
+    let resources = PathBuf::from(env::var_os("VIS_JAIL_TEST_RESOURCES").unwrap());
+    let snapshot = snapshot(Path::new("/bin/true"));
+    let run = snapshot.scratch.0.join("denied");
+    fs::create_dir(&run).unwrap();
+    let jail = Jail::load(&resources, &run).unwrap();
+    let entry = snapshot.native_entry.as_ref().unwrap();
+    let result = jail.spawn_leaf(entry, &run, || -> io::Result<()> {
+        panic!("unsupported leaf reached launch authorization")
+    });
+    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Unsupported);
+    assert!(run.read_dir().unwrap().next().is_none());
+}
+
+#[cfg(all(
+    any(target_os = "macos", target_os = "linux"),
+    any(target_arch = "aarch64", target_arch = "x86_64")
+))]
 fn snapshot(probe: &Path) -> Snapshot {
     let (id, base) = crate::host::runtime::scratch::create("vis-ext-").unwrap();
     let scratch = Scratch(base);
@@ -175,7 +205,10 @@ fn snapshot(probe: &Path) -> Snapshot {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(
+    any(target_os = "macos", target_os = "linux"),
+    any(target_arch = "aarch64", target_arch = "x86_64")
+))]
 fn stalled_reader(resources: &Path, probe: &Path) {
     use std::io::Write;
     let snapshot = snapshot(probe);
@@ -202,9 +235,12 @@ fn stalled_reader(resources: &Path, probe: &Path) {
     );
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(
+    any(target_os = "macos", target_os = "linux"),
+    any(target_arch = "aarch64", target_arch = "x86_64")
+))]
 #[tokio::test]
-#[ignore = "requires pinned VIS_JAIL_TEST_RESOURCES and macOS cc"]
+#[ignore = "requires pinned VIS_JAIL_TEST_RESOURCES and cc (Linux requires user namespaces)"]
 async fn real_leaf_rechecks_before_spawn_and_call_and_rejects_all_callbacks() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let resources = PathBuf::from(env::var_os("VIS_JAIL_TEST_RESOURCES").unwrap());
@@ -214,6 +250,7 @@ async fn real_leaf_rechecks_before_spawn_and_call_and_rejects_all_callbacks() {
     fs::write(&source, include_str!("probe.c")).unwrap();
     assert!(
         Command::new("/usr/bin/cc")
+            .arg("-pthread")
             .arg(source)
             .arg("-o")
             .arg(&probe)

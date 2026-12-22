@@ -338,7 +338,8 @@ jobs:
           landlock=$(cat "$VIS_JAIL_TEST_REPORT/landlock")
           echo "Linux jail policy tests ($(uname -mr), $GITHUB_SHA): userns=$userns, Landlock + seccomp=$landlock" | tee -a "$GITHUB_STEP_SUMMARY"
           case "$userns:$landlock" in
-            PASS:SKIP|SKIP:PASS) ;;
+            PASS:SKIP) bash tools/testenv/leaf.sh userns ;;
+            SKIP:PASS) bash tools/testenv/leaf.sh landlock ;;
             *) echo "Expected exactly one completed Linux policy test" >&2; exit 1 ;;
           esac
       - name: Check the installed runtime upgrade, fallback and jailed bundled session
@@ -426,6 +427,7 @@ jobs:
           VIS_TEST_SESSION_PACKAGE=$(dirname "$(ls "$store/$runtime"/*/vis-runtime.json)")
           VIS_HOME=$(mktemp -d "$RUNNER_TEMP/vis-test.XXXXXX")
           export VIS_HOME VIS_GATEWAY_RESOURCES VIS_TEST_SESSION_PACKAGE
+          VIS_JAIL_TEST_RESOURCES="$VIS_GATEWAY_RESOURCES" bash tools/testenv/leaf.sh seatbelt
           cargo test --locked -j2 -p vis-gateway-server --lib host::runtime::session_peer::tests::jailed \
             -- --ignored --test-threads=1
 

@@ -18,7 +18,12 @@ fn compile(dir: &Path, runs: &[PathBuf; 2]) -> PathBuf {
 #include <unistd.h>
 
 static int denied(const char *path, int mode) {
-    return open(path, mode) < 0 && (errno == EPERM || errno == EACCES);
+    if (open(path, mode) >= 0) return 0;
+#ifdef __linux__
+    return errno == ENOENT;
+#else
+    return errno == EPERM || errno == EACCES;
+#endif
 }
 // EOF detects leaked writers, not leaked readers. Inspect the descriptor
 // table before opening any files of our own and again with both peers live.
@@ -96,7 +101,7 @@ fn barrier(children: &mut [Box<dyn WorkerProcess>; 2], runs: &[PathBuf; 2], mark
 }
 
 #[test]
-#[ignore = "requires pinned VIS_JAIL_TEST_RESOURCES and macOS cc"]
+#[ignore = "requires pinned VIS_JAIL_TEST_RESOURCES and cc (Linux requires user namespaces)"]
 fn concurrent_leaves_keep_workspaces_and_control_pipes_private() {
     let (_, dir) = crate::host::runtime::scratch::create("vis-peers-").unwrap();
     let resources = PathBuf::from(std::env::var_os("VIS_JAIL_TEST_RESOURCES").unwrap());

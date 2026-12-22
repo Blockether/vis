@@ -27,22 +27,22 @@ use std::{
 #[cfg(not(target_arch = "aarch64"))]
 const DLL: (&str, &str) = (
     "visjail.dll",
-    "8e0cc6cc1bb34043862dcf17e59fc1158b45065878caadb4aa4ba26833382115",
+    "5e70da21e52f5f48959984e91439bba42509a3dd5249f8f5ae15371c7c1be36b",
 );
 #[cfg(not(target_arch = "aarch64"))]
 const HELPER: (&str, &str) = (
     "visjail-ui.exe",
-    "57c15ae59d1ce4da813f583b3c2b6722d7689f8588abc4fcccc87ed89c62f33e",
+    "e44b725361b41a329468c050b405d1435f9e734d89ab6e835b345b74e65883e0",
 );
 #[cfg(target_arch = "aarch64")]
 const DLL: (&str, &str) = (
     "visjail.dll",
-    "2245842bf92a7d69d81501dda1c6048f9fd22c0404a9f96ced04a750b9af23e1",
+    "e1c49c334a9d4dc73295ff2b9fa5dbb429258253af0e46ec6140ae1a3cb19886",
 );
 #[cfg(target_arch = "aarch64")]
 const HELPER: (&str, &str) = (
     "visjail-ui.exe",
-    "4c8f86c1165d5127ffb8232d0e358f832a2438ea71b5a4ae7135cc2ce32bfb26",
+    "17be24355cebe0f894789b29df3e78ffddd590042cbf348b55e29b30be9fe3fa",
 );
 /// The release folder of the jail for this architecture.
 const PLATFORM: &str = if cfg!(target_arch = "aarch64") {

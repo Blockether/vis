@@ -1,6 +1,5 @@
 //! Confined child and platform-specific ownership of descendants.
 
-#[cfg(target_os = "macos")]
 mod leaf;
 
 use super::abi::{Jail, LaunchPolicy, Started, invalid};

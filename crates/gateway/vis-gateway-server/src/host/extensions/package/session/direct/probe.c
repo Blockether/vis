@@ -1,5 +1,10 @@
 // Synthetic native worker. Files count real starts independently of protocol replies.
+#ifdef __linux__
+#define _GNU_SOURCE
+#include <pthread.h>
+#else
 #include <sys/sysctl.h>
+#endif
 #include <sys/file.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -23,13 +28,29 @@ static void mark(const char *name) {
 // Query only the synthetic sibling whose PID the test supplies.
 static int can_read(int pid) {
     if (pid <= 0) exit(11);
+#ifdef __linux__
+    char path[64], data[65536];
+    snprintf(path, sizeof path, "/proc/%d/environ", pid);
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return errno == ENOENT ? 0 : 3;
+    ssize_t size = read(fd, data, sizeof data);
+    close(fd);
+    return size > 0 && memmem(data, size, "PROBE_TOKEN=synthetic", 21) ? 1 : 2;
+#else
     int mib[] = {CTL_KERN, KERN_PROCARGS2, pid};
     char data[65536];
     size_t size = sizeof data;
     if (sysctl(mib, 3, data, &size, NULL, 0) == 0)
         return memmem(data, size, "PROBE_TOKEN=synthetic", 21) ? 1 : 2;
     return errno == EPERM || errno == EACCES ? 0 : 3;
+#endif
 }
+
+#ifdef __linux__
+static void *unexpected_thread(void *arg) {
+    return arg;
+}
+#endif
 
 int main(int argc, char **argv, char **env) {
     if (argc == 2) return getchar() == EOF ? 0 : 12;
@@ -37,13 +58,26 @@ int main(int argc, char **argv, char **env) {
     mark("started");
     if (argc != 1 || env[0]) return 4;
     for (int i = 3; i < 256; i++) if (fcntl(i, F_GETFD) != -1) return 5;
+#ifdef __linux__
+    if (open("../secret", O_RDONLY) >= 0 || errno != ENOENT) return 6;
+    if (open("../outside", O_CREAT | O_WRONLY, 0600) >= 0 || errno != EROFS) return 7;
+#else
     if (open("../secret", O_RDONLY) >= 0 || errno != EPERM) return 6;
     if (open("../outside", O_CREAT | O_WRONLY, 0600) >= 0 || errno != EPERM) return 7;
+#endif
     pid_t pid = fork();
     if (!pid) { mark("child"); _exit(8); }
     if (pid != -1 || errno != EPERM) return 9;
+#ifdef __linux__
+    pthread_t thread;
+    if (pthread_create(&thread, NULL, unexpected_thread, NULL) != EPERM) return 18;
+#endif
     execl("/bin/sh", "sh", "-c", ": >shell", (char *)0);
+#ifdef __linux__
+    if (errno != ENOENT) return 10;
+#else
     if (errno != EPERM && errno != EACCES) return 10;
+#endif
     mark("confined");
     receive("hello");
     if (strstr(line, "stall")) {

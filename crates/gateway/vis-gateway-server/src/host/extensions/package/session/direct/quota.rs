@@ -109,7 +109,10 @@ impl Drop for Reservation {
 
 // Worker shutdown is asynchronous. Keep the reservation through the actual
 // process drop (kill and wait), not just until the call future completes.
-#[cfg(target_os = "macos")]
+#[cfg(all(
+    any(target_os = "macos", target_os = "linux"),
+    any(target_arch = "aarch64", target_arch = "x86_64")
+))]
 pub(super) fn track(
     child: Box<dyn super::WorkerProcess>,
     slot: Arc<Reservation>,

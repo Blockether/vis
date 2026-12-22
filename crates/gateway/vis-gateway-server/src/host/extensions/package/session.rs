@@ -5,7 +5,11 @@ pub(crate) mod built_in;
 mod commands;
 #[cfg(unix)]
 #[cfg_attr(
-    not(all(test, target_os = "macos")),
+    not(all(
+        test,
+        any(target_os = "macos", target_os = "linux"),
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    )),
     expect(
         dead_code,
         reason = "the local dispatcher stays private until all admission controls are wired"

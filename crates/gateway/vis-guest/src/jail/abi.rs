@@ -20,8 +20,8 @@ use std::{
 };
 use vis_policy::{LaunchOp, Profile};
 
-pub const RELEASE_TAG: &str = "v0.4.0";
-pub const RELEASE_COMMIT: &str = "816805dde4021ed882584ef463256523b340ca57";
+pub const RELEASE_TAG: &str = "v0.5.0";
+pub const RELEASE_COMMIT: &str = "9264c13b0be14be03660921b2c325bc6efd218a3";
 #[cfg(target_os = "macos")]
 const LIBRARY: &str = "libvisjail.dylib";
 #[cfg(target_os = "linux")]
@@ -34,23 +34,23 @@ const MAX_LAUNCH: usize = 64;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 const PLATFORM: (&str, &str) = (
     "darwin-arm64",
-    "e7f1afe1afce0ef4a5853e30ffa36ee62d09f3d6b51c95677744445a593fa1cc",
+    "8978b629c2287e8bf8ed15281dbfdbd11e42642504e293efbb0e2fea0cc9a550",
 );
 #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
 const PLATFORM: (&str, &str) = (
     "darwin-x64",
-    "46a4232445575293afc3149559fcf2657ae31802845415364212421d98d5e31f",
+    "f9126c39d74d79f2067317eab50f0dd7122440836d1723e0ea8168a44bf9b738",
 );
 
 #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
 const PLATFORM: (&str, &str) = (
     "linux-arm64",
-    "5c2810ea02af515af0823217e71e79f2c8a7a452654b6763b25f2197721a7600",
+    "847520b53c8e8b4bb683dec176bb737d9758e2990b18a17eeffcfc2678a94fb8",
 );
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 const PLATFORM: (&str, &str) = (
     "linux-x64",
-    "885a7ebb7e641f4cde7598c703ba440aeb680bea813f751c7bdb0741e61ac37e",
+    "f6084da624b60f41bb8695fd38f7a50bcc54fa51c1a47f580be5292b2bb0652a",
 );
 
 #[derive(Default)]
@@ -64,15 +64,16 @@ pub(super) struct LaunchPolicy {
     pub ops: Vec<RawOp>,
     pub fds: Vec<RawFd>,
     #[cfg(target_os = "linux")]
-    pub(super) status: StatusMode,
+    pub(super) mode: LaunchMode,
 }
 
 #[cfg(target_os = "linux")]
 #[derive(Default)]
-pub(super) enum StatusMode {
+pub(super) enum LaunchMode {
     #[default]
     Namespace,
     Principal,
+    Leaf,
 }
 
 /// `visjail_launch_op` from ABI 2.
@@ -150,11 +151,15 @@ impl LaunchPolicy {
             source_fd: writer,
             target_fd: 3,
         });
-        self.status = StatusMode::Principal;
+        self.mode = LaunchMode::Principal;
         Ok(())
     }
 
     fn needs_v2(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        if matches!(self.mode, LaunchMode::Leaf) {
+            return true;
+        }
         !self.ops.is_empty() || !self.fds.is_empty()
     }
 }
@@ -355,9 +360,10 @@ impl Jail {
         let flags = (if policy.confined { CONFINED } else { 0 }) | if pty { PTY } else { 0 };
         #[cfg(target_os = "linux")]
         let flags = flags
-            | match policy.status {
-                StatusMode::Namespace => 0,
-                StatusMode::Principal => 8,
+            | match policy.mode {
+                LaunchMode::Namespace => 0,
+                LaunchMode::Principal => 8,
+                LaunchMode::Leaf => 16,
             };
         let (rows, cols) = if pty { (40, 120) } else { (0, 0) };
         let argv_len = abi_len(&argv)?;
@@ -790,6 +796,7 @@ fn capabilities(json: &[u8]) -> io::Result<()> {
         "linux",
         &[
             "namespace_argv",
+            "namespace_leaf_no_tasks",
             "exec_setup",
             "managed_wait",
             "background_status",
@@ -822,6 +829,27 @@ impl fmt::Display for Jail {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn leaf_requires_an_explicit_namespace_capability() {
+        let legacy = br#"{"platform":"linux","profile":"live-path","policy_fields":["namespace_argv","exec_setup","managed_wait","background_status","launch_ops","pass_fds","proxy_port","inbound_port","unconfined"]}"#;
+        assert!(capabilities(legacy).is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn leaf_uses_v2_without_a_status_pipe() {
+        let mut policy = LaunchPolicy {
+            confined: true,
+            explicit_env: true,
+            mode: LaunchMode::Leaf,
+            ..LaunchPolicy::default()
+        };
+        assert!(policy.needs_v2());
+        assert!(policy.report_to(4).is_err());
+        assert!(policy.fds.is_empty());
+    }
 
     #[test]
     fn copies_only_reviewed_explicit_environment_and_applies_defaults() {

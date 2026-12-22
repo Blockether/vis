@@ -159,7 +159,11 @@ impl Drop for Attempt {
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(
+    test,
+    any(target_os = "macos", target_os = "linux"),
+    any(target_arch = "aarch64", target_arch = "x86_64")
+))]
 pub(super) fn check(id: &str, expected: Outcome) {
     let row = records()
         .unwrap()

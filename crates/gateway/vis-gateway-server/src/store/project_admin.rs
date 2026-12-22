@@ -1,6 +1,6 @@
 //! Host startup owns the sole administration handle. Never pass it to a
 //! request handler or infer authority from a user role or a local connection.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) use super::backend::project::execution::Execution;
 pub(crate) use super::backend::project::{Pin, Right};
 use super::{
@@ -36,7 +36,7 @@ impl ProjectStore {
 }
 
 impl Requests<'_> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(crate) fn execution(
         &mut self,
         client: &Client<'_, impl Approved>,

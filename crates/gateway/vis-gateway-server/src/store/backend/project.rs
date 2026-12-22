@@ -1,6 +1,6 @@
 //! Host-owned project assignments. Keep them under the authority lock and
 //! replace rights on every policy change. No path, session or history access.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(in crate::store) mod execution;
 use crate::client_proof::authority::Interactive;
 use std::{
@@ -123,7 +123,7 @@ impl Projects {
             self.rows.insert(
                 key,
                 Project {
-                    #[cfg(target_os = "macos")]
+                    #[cfg(any(target_os = "macos", target_os = "linux"))]
                     lifetime: execution::Lifetime::new(),
                     pending: next.contains_key(&Right::Manage),
                     issuer: None,
@@ -214,7 +214,7 @@ impl Projects {
         if self.revision(&key) != revision {
             return Err(denied());
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         let lifetime = manager.row.lifetime.delegated();
         self.bump(key.clone())?;
         let generation = Pin::fresh();
@@ -224,7 +224,7 @@ impl Projects {
             self.rows.insert(
                 key,
                 Project {
-                    #[cfg(target_os = "macos")]
+                    #[cfg(any(target_os = "macos", target_os = "linux"))]
                     lifetime,
                     pending: false,
                     issuer: Some(actor),
@@ -259,7 +259,7 @@ impl Projects {
 }
 
 struct Project {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     lifetime: execution::Lifetime,
     pending: bool,
     issuer: Option<IdentityId>,
@@ -269,11 +269,11 @@ struct Project {
 
 impl Project {
     fn current(&self, until: u64) -> bool {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
             self.lifetime.current(until)
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         {
             let now = crate::server::wall_ms();
             now != 0 && now < until

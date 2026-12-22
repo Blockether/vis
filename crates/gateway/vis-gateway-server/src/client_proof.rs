@@ -7,7 +7,7 @@ pub mod enrollment;
 pub mod invitation;
 pub mod session;
 pub mod sse;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
 pub mod worker;
 use std::time::{Duration, Instant, SystemTime};
 use vis_crypto::{

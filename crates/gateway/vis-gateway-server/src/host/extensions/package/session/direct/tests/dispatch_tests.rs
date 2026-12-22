@@ -97,6 +97,7 @@ async fn reject_extra_reply(resources: &Path, probe: &Path, raw: &[u8]) {
     let extra = probe.with_file_name("extra");
     assert!(
         Command::new("/usr/bin/cc")
+            .arg("-pthread")
             .arg("-DEXTRA_BINDING")
             .arg(probe.with_extension("c"))
             .arg("-o")

@@ -9,7 +9,7 @@ mod restart;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod session;
 mod sse;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
 mod worker;
 use super::*;
 use crate::client_proof::credentials::{

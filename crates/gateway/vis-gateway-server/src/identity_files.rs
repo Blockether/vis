@@ -6,7 +6,10 @@ pub mod bootstrap;
 #[cfg(all(test, feature = "identity-bootstrap"))]
 mod ordinary;
 pub mod protection;
-#[cfg(all(feature = "identity-bootstrap", target_os = "macos"))]
+#[cfg(all(
+    feature = "identity-bootstrap",
+    any(target_arch = "aarch64", target_arch = "x86_64")
+))]
 pub(crate) mod worker_state;
 mod wrapping;
 #[cfg(all(test, feature = "identity-bootstrap"))]

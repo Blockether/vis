@@ -22,7 +22,11 @@ impl Jail {
                 "Expected a separate entry and empty scratch directory",
             ));
         }
+        #[cfg(target_os = "linux")]
+        let policy = crate::jail::linux::leaf(entry, run)?;
+        #[cfg(target_os = "macos")]
         let owner = owner_service()?;
+        #[cfg(target_os = "macos")]
         let policy = LaunchPolicy {
             confined: true,
             explicit_env: true,
@@ -31,13 +35,21 @@ impl Jail {
         };
         let mut command = Command::new(entry);
         command.env_clear().current_dir(run);
+        #[cfg(target_os = "macos")]
         let owned = Arc::new(Owned {
             jail: self.clone(),
             retired: Mutex::new(Vec::new()),
         });
         let stop = Stop::new().map_err(stage("create stop pipe"))?;
         let started = self.spawn_checked(&command, policy, false, authorize)?;
-        let (mut child, streams) = child_streams(stop, started, false, Some((owned, owner)))?;
+        let (mut child, streams) = child_streams(
+            stop,
+            started,
+            #[cfg(target_os = "macos")]
+            false,
+            #[cfg(target_os = "macos")]
+            Some((owned, owner)),
+        )?;
         let write = streams.stdin.ok_or_else(|| invalid("Missing leaf input"))?;
         let read = streams
             .stdout

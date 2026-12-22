@@ -56,7 +56,15 @@ impl Permit {
         mut context: Context,
         tree: &str,
     ) -> io::Result<Self> {
-        context.jail_available &= cfg!(target_os = "macos");
+        context.jail_available &= cfg!(all(
+            any(target_os = "macos", target_os = "linux"),
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        ));
+        // The Linux leaf needs namespaces even when ordinary sessions use Landlock.
+        #[cfg(target_os = "linux")]
+        if context.jail_configured && context.jail_available {
+            context.jail_available = vis_guest::jail::userns::proxy_available();
+        }
         let isolation = active
             .export(Some(tool), Some(installation), Some(delegation), context)
             .ok_or_else(denied)?;
@@ -153,7 +161,10 @@ impl NativeLauncher for Leaf {
         {
             return Err(denied());
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(all(
+            any(target_os = "macos", target_os = "linux"),
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        ))]
         if self.queued.permit().isolation == Isolation::Jailed {
             let process = self.jail.spawn_leaf(&self.entry, &self.run, || {
                 let guard = self.queued.guard()?;

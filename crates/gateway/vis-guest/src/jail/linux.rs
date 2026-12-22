@@ -44,6 +44,56 @@ const BIN: &[&str] = &[
     "/usr/local/sbin",
 ];
 
+fn namespace_prefix(args: &mut Vec<OsString>) {
+    args.extend(
+        [
+            "visjail",
+            "--die-with-parent",
+            "--unshare-pid",
+            "--proc",
+            "/proc",
+            "--dev",
+            "/dev",
+        ]
+        .map(OsString::from),
+    );
+}
+
+// A leaf gets no session mounts, host commands, proxy or inherited descriptors.
+// The library requires both the v2 flag and the matching offline plan.
+pub(super) fn leaf(entry: &Path, run: &Path) -> io::Result<LaunchPolicy> {
+    if !super::userns::proxy_available() {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "Linux leaf workers require user and mount namespaces",
+        ));
+    }
+    let mut launch = LaunchPolicy {
+        confined: true,
+        explicit_env: true,
+        mode: super::abi::LaunchMode::Leaf,
+        ..LaunchPolicy::default()
+    };
+    let args = &mut launch.prefix;
+    namespace_prefix(args);
+    args.push("--leaf-no-tasks".into());
+    let mut mounted = Vec::new();
+    let mut aliases = Vec::new();
+    worker_libraries(args, &mut mounted, &mut aliases)?;
+    append_aliases(args, &mut mounted, aliases);
+    bind(args, "--ro-bind", entry, entry);
+    bind(args, "--bind-try", run, run);
+    args.extend([
+        "--unshare-net".into(),
+        "--remount-ro".into(),
+        "/".into(),
+        "--chdir".into(),
+        run.as_os_str().into(),
+        "--".into(),
+    ]);
+    Ok(launch)
+}
+
 pub(super) fn compile(
     profile: &Profile,
     _home: &Path,
@@ -58,18 +108,7 @@ pub(super) fn compile(
     let args = &mut launch.prefix;
     // The PID namespace gives forced tree stop a kernel boundary even if a
     // descendant calls setsid. Do not share the host PID namespace.
-    args.extend(
-        [
-            "visjail",
-            "--die-with-parent",
-            "--unshare-pid",
-            "--proc",
-            "/proc",
-            "--dev",
-            "/dev",
-        ]
-        .map(OsString::from),
-    );
+    namespace_prefix(args);
     if profile.start_new_session {
         args.push(OsString::from("--new-session"));
     }
@@ -470,7 +509,7 @@ mod tests {
             BTreeSet::from([link.clone(), hop.clone(), file.clone()]),
         )
         .unwrap();
-        assert_eq!(mounted, [file.clone()]);
+        assert_eq!(mounted, std::slice::from_ref(&file));
         assert_eq!(args[0], "--ro-bind-try");
         assert_eq!(aliases, [(link, file.clone()), (hop, file)]);
     }
@@ -500,7 +539,7 @@ mod tests {
             BTreeSet::from([loader.clone(), file.clone(), optional]),
         )
         .unwrap();
-        assert_eq!(mounted, [file.clone()]);
+        assert_eq!(mounted, std::slice::from_ref(&file));
         assert_eq!(aliases, [(loader.clone(), file.clone())]);
         append_aliases(&mut args, &mut mounted, std::mem::take(&mut aliases));
         assert_eq!(

@@ -109,13 +109,21 @@ fn probe(dir: &Path, entry: &Path) {
 #include <stdlib.h>
 #include <unistd.h>
 #include <errno.h>
+static int denied(int mode) {
+    if (open(PRIVATE_FILE, mode) >= 0) return 0;
+#ifdef __linux__
+    return errno == ENOENT;
+#else
+    return errno == EPERM || errno == EACCES;
+#endif
+}
 int main(void) {
     if (getenv("HOME")) return 1;
     int file = open("workspace", O_CREAT | O_EXCL | O_WRONLY, 0600);
     if (file < 0 || write(file, "ok", 2)!=2 || close(file)) return 2;
     if (open("workspace", O_RDONLY)<0) return 3;
-    if (open(PRIVATE_FILE,O_RDONLY)>=0 || (errno!=EPERM && errno!=EACCES)) return 4;
-    if (open(PRIVATE_FILE,O_WRONLY)>=0 || (errno!=EPERM && errno!=EACCES)) return 5;
+    if (!denied(O_RDONLY)) return 4;
+    if (!denied(O_WRONLY)) return 5;
     if (fork()>=0 || (errno!=EPERM && errno!=EACCES)) return 6;
     char c; int n, count=0;
     while ((n=read(0,&c,1))>0) count++;
@@ -142,7 +150,7 @@ fn requires_live_owner_and_project() {
     exercise(None);
 }
 #[test]
-#[ignore = "requires pinned VIS_JAIL_TEST_RESOURCES and macOS cc"]
+#[ignore = "requires pinned VIS_JAIL_TEST_RESOURCES and cc (Linux requires user namespaces)"]
 fn real_private_worker() {
     exercise(Some(
         std::env::var_os("VIS_JAIL_TEST_RESOURCES").unwrap().into(),
