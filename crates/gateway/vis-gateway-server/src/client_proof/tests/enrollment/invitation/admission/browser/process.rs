@@ -284,6 +284,7 @@ fn serve_login(
             let files = personal::files(&a, &current, target, &p, &ledger, &id).unwrap();
             let ticket = Zeroizing::new(*current.ticket());
             let browser = projects::Browser {
+                member: personal::member_policy(target, &ledger, state.member).unwrap(),
                 authority: a,
                 label,
                 current,
@@ -299,7 +300,7 @@ fn serve_login(
                 create,
                 response,
                 &post,
-                &tickets[3..49],
+                &tickets[3..50],
             );
             let mut ack = [0];
             pipe.read_exact(&mut ack).unwrap();
@@ -408,7 +409,7 @@ fn gateway_child() {
     options.host = "127.0.0.1".into();
     let rt = crate::gateway_runtime().unwrap();
     tokio::task::LocalSet::new().block_on(&rt, async move {
-        let tickets:Vec<_>=(0..49).map(|_|transport::ticket()).collect();
+        let tickets:Vec<_>=(0..50).map(|_|transport::ticket()).collect();
         let host=format!("127.0.0.1:{port}");
         let (ready,post)=crate::server::test_login::install(move |request,key|transport::accepts(request,&host,key),tickets.clone());
         tokio::select! {

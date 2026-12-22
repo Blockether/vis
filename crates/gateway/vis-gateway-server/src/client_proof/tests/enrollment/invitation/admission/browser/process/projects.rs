@@ -37,6 +37,7 @@ fn attachment(file: &Descriptor, bytes: &[u8]) -> serde_json::Value {
 const ANALYTICS: &str = "11111111-2222-4333-8444-555555555555";
 
 pub(super) struct Browser {
+    pub member: personal::Member,
     pub authority: Authority<Host>,
     pub current: Credential,
     pub label: String,
@@ -77,6 +78,26 @@ struct Request {
     action: Action,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct CreateRequest {
+    create_managed: ProjectName,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectName {
+    name: String,
+}
+
+#[test]
+fn managed_creation_accepts_only_a_name() {
+    for field in ["path", "owner", "role", "id"] {
+        let request = json!({"createManaged":{"name":"Analysis", (field):"other"}});
+        assert!(serde_json::from_value::<CreateRequest>(request).is_err());
+    }
+}
+
 pub(super) fn exercise(
     (browser, owner, alice): (Browser, personal::Owner, Credential),
     person: HumanId,
@@ -89,6 +110,7 @@ pub(super) fn exercise(
     let home = env::current_dir().unwrap();
     let fixture = home.join("shared");
     for path in [
+        &home.join("managed"),
         &fixture,
         &fixture.join("council"),
         &fixture.join("analytics"),
@@ -651,7 +673,7 @@ pub(super) fn exercise(
                 ],
                 7 => &[("withdraw", 37), ("share", 41)],
                 10 => &[("discover", 40)],
-                11 => &[("withdraw", 0)],
+                11 => &[("withdraw", 46)],
                 _ => &[("discover", 44)],
             };
             for &(command, index) in actions {
@@ -660,7 +682,7 @@ pub(super) fn exercise(
                     serde_json::from_slice::<serde_json::Value>(&request.proof).unwrap(),
                     json!({(command):true})
                 );
-                let next = (index != 0).then(|| tickets[index].clone());
+                let next = tickets[index].clone();
                 let change = move |mut requests: crate::store::project_admin::Requests<'_>| {
                     let peers = owner.parties(&browser.gateway);
                     let alice_client = || Client {
@@ -916,6 +938,43 @@ pub(super) fn exercise(
             .unwrap();
         (browser, shared_picker, pair) = result;
     }
+    let request = post.recv_timeout(WAIT).unwrap();
+    let CreateRequest {
+        create_managed: input,
+    } = serde_json::from_slice(&request.proof).unwrap();
+    assert_eq!(input.name, "Monthly analysis");
+    let base = home.join("managed");
+    let p = Parties {
+        gateway: &browser.gateway,
+        human: &browser.human,
+        client: &browser.client,
+    };
+    let bob = || Client {
+        authority: &browser.authority,
+        credential: &browser.current,
+        target: browser.target,
+        parties: &p,
+    };
+    let policy = owner.policy();
+    for member in [&browser.member, &policy] {
+        assert!(personal::managed_project(bob(), member, &base, &input.name).is_err());
+    }
+    assert_eq!(fs::read_dir(&base).unwrap().count(), 0);
+    let peers = owner.parties(&browser.gateway);
+    let client = Client {
+        authority: &browser.authority,
+        credential: &alice,
+        target: owner.target,
+        parties: &peers,
+    };
+    let value = personal::managed_project(client, &policy, &base, &input.name).unwrap();
+    assert_eq!(value["name"], input.name);
+    assert_eq!(value.as_object().unwrap().len(), 2);
+    assert!(vis_codec::id::is_uuid(value["id"].as_str().unwrap()));
+    request
+        .accepted
+        .send(serde_json::to_vec(&json!({"next":null,"value":value})).unwrap())
+        .unwrap();
     assert_eq!(fs::read_dir(fixture.join("analytics")).unwrap().count(), 1);
     drop((store, admin));
     worker.join().unwrap();

@@ -4,10 +4,13 @@ use super::*;
 use crate::{
     client_proof::{
         authority::Client,
-        credentials::Credential,
+        credentials::{Approved, Credential},
         session::{self, Members, Sessions},
     },
-    identity_files::bootstrap::personal::{Membership, Personal, Policy},
+    identity_files::bootstrap::{
+        managed::{self, Managed},
+        personal::{Membership, Personal, Policy},
+    },
 };
 use std::os::unix::fs::DirBuilderExt;
 use vis_store::NavigationStore;
@@ -54,6 +57,69 @@ impl Members for Member {
         self.active(gateway, human)?;
         self.row.clone().ok_or(Invalid)
     }
+}
+
+struct ManagedPolicy<'a> {
+    member: &'a Member,
+    base: &'a Path,
+}
+
+impl Policy for ManagedPolicy<'_> {
+    fn active(&self, gateway: IdentityId, human: IdentityId) -> Result<Membership, Invalid> {
+        self.member.active(gateway, human)
+    }
+
+    fn reserve(
+        &self,
+        gateway: IdentityId,
+        human: IdentityId,
+        admission: Head,
+    ) -> Result<(), Invalid> {
+        self.member.reserve(gateway, human, admission)
+    }
+
+    fn isolated(&self, gateway: IdentityId, human: IdentityId, root: &Path) -> Result<(), Invalid> {
+        self.active(gateway, human)?;
+        let slot = root.file_name().and_then(|s| s.to_str()).ok_or(Invalid)?;
+        (root.parent() == Some(self.base) && vis_codec::id::is_uuid(slot))
+            .then_some(())
+            .ok_or(Invalid)
+    }
+}
+
+// This rehearsal grants no managed creation rights to ordinary members.
+impl managed::Policy for ManagedPolicy<'_> {}
+
+pub(super) fn managed_project(
+    client: Client<'_, impl Approved>,
+    member: &Member,
+    base: &Path,
+    name: &str,
+) -> Result<serde_json::Value, Invalid> {
+    if client.target != member.target
+        || base != env::current_dir().map_err(|_| Invalid)?.join("managed")
+    {
+        return Err(Invalid);
+    }
+    let policy = ManagedPolicy { member, base };
+    let Client {
+        authority,
+        credential,
+        target,
+        parties,
+    } = client;
+    let login = || Client {
+        authority,
+        credential,
+        target,
+        parties,
+    };
+    let project = Managed::create(login(), base, &policy, name)?;
+    let reopened = Managed::open(login(), base, &policy, &project.id)?;
+    if reopened != project {
+        return Err(Invalid);
+    }
+    Ok(json!({"id":reopened.id,"name":reopened.name}))
 }
 
 pub(super) fn page(
@@ -181,7 +247,7 @@ pub(super) fn create_owned(
     )
 }
 
-fn member_policy(t: Target, ledger: &Ledger, member: Head) -> Result<Member, Invalid> {
+pub(super) fn member_policy(t: Target, ledger: &Ledger, member: Head) -> Result<Member, Invalid> {
     let (decision, _) = ledger
         .registration(*t.client.as_bytes())
         .map_err(|_| Invalid)?
@@ -350,6 +416,15 @@ impl Owner {
                 assert!(db.session_update_title(&id, Some(name)).unwrap());
             }
         }
+        let create_managed = seed
+            && a.interactive(&c, self.target, &p, |proof| {
+                let target = proof.target();
+                policy
+                    .active(target.gateway, target.human)
+                    .is_ok_and(|membership| membership.role == Role::Owner)
+                    && proof.current()
+            })
+            .unwrap_or(false);
         let mut page: serde_json::Value =
             serde_json::from_slice(&overview(a, &c, self.target, &p, policy, Some(next)).unwrap())
                 .unwrap();
@@ -361,7 +436,11 @@ impl Owner {
         };
         let review = admin.review_removal(member.person).unwrap();
         if seed {
-            page["management"] = json!({"project":"Analytics","person":member.label()});
+            page["management"] = json!({
+                "project":"Analytics",
+                "person":member.label(),
+                "createManaged":create_managed,
+            });
         } else {
             page["member"] = json!({"person":member.name,"human":member.person.id().as_bytes(),"role":"Member","surface":"Browser"});
         }

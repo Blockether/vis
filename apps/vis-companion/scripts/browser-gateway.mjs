@@ -26,6 +26,7 @@ import { InvitePerson } from './src/components/InvitePerson';
 import { AddMachine } from './src/components/Machines';
 import { connectBrowser } from './src/lib/browser-channel';
 import { RemoveMember } from './src/components/RemoveMember';
+import { ManagedProjects } from './src/components/ManagedProjects';
 import { ProjectSharing } from './src/components/ProjectSharing';
 import { CouncilAttachments } from './src/components/CouncilAttachments';
 import { enrollOwner, browserLogin } from './src/lib/browser-join';
@@ -127,6 +128,7 @@ window.login = async function({ id, epoch, doc, key, owner }) {
       } };
     }
     if (owner) return {
+      managed: data.management.createManaged === true ? { create: name => exchange({ createManaged: { name } }) } : undefined,
       sharing: {
         project: data.management.project,
         person: data.management.person,
@@ -208,6 +210,7 @@ window.login = async function({ id, epoch, doc, key, owner }) {
       actions?.create && createElement(NewSessionButton, { machine: data.name, onPress: actions.create }),
       data.next && !owner && !actions && createElement(NewSessionButton, { machine: data.name, onPress: create })),
       actions?.removal && createElement(RemoveMember, { access: actions.removal }),
+      createElement(ManagedProjects, { access: actions?.managed }),
       actions?.sharing && createElement(ProjectSharing, { access: actions.sharing }),
       actions && !actions.removal && createElement(owner ? CouncilAttachments : PersonalAttachments, { access: actions })));
   }
@@ -722,6 +725,14 @@ async function run(engine) {
               await press(notes.getByRole('button', { name: 'Open saved attachment' }));
               await inspect('attachment.md', activations);
               await save('Still private');
+              const newProject = { name: 'New private project', exact: true };
+              assert.equal(await page.getByRole('button', newProject).count(), 0);
+              await press(alice.getByRole('button', newProject));
+              await alice.getByRole('textbox', { name: 'Project name' }).fill('Monthly analysis');
+              await press(alice.getByRole('button', { name: 'Create project', exact: true }));
+              await alice.getByText('Private project created', { exact: true }).waitFor();
+              await alice.getByText('Monthly analysis', { exact: true }).waitFor();
+              assert.equal(await page.getByText('Monthly analysis').count(), 0);
               assert.notEqual(personal, ownerProject);
               assert.equal(await council.getByText('Account activations: 42 (35 + 7)', { exact: true }).count(), 0);
               assert.equal(await alice.getByText(/Still private|Private draft|report.txt/).count(), 0);
@@ -736,7 +747,7 @@ async function run(engine) {
         }
         await loginOwner();
         assert.ok(!new Set(ownerSession).has(session));
-        assert.equal(ownerCalls, 35);
+        assert.equal(ownerCalls, 36);
         assert.equal(calls, 33);
       }
       await checkSaved();
