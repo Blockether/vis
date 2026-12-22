@@ -18,6 +18,14 @@ pub use activation::{Activation, ActivationHost, StoragePlan};
 mod anchor;
 mod change;
 mod client_log;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "managed projects stay private until authenticated routing is active"
+    )
+)]
+pub(crate) mod managed;
 mod migration;
 mod owner;
 pub mod personal;

@@ -24,7 +24,7 @@ use vis_store::{NavigationStore, NewProject};
 use vis_store_sqlite::{SqliteStore, ownership::session::Binding};
 use zeroize::Zeroizing;
 
-const AREAS: [&str; 5] = ["files", "sessions", "artifacts", "checkpoints", "runtime"];
+pub(super) const AREAS: [&str; 5] = ["files", "sessions", "artifacts", "checkpoints", "runtime"];
 
 /// The host supplies a stable admission ID, distinct on rejoin. No implicit
 /// restoration. A role change or a second device does not change this ID.
@@ -55,11 +55,11 @@ pub struct Personal {
     pub id: String,
 }
 
-fn directory(path: &Path) -> Result<LocalFiles, Invalid> {
+pub(super) fn directory(path: &Path) -> Result<LocalFiles, Invalid> {
     LocalFiles::open(path, Custodian::Gateway).map_err(|_| Invalid)
 }
 
-fn create(path: &Path) -> Result<(), Invalid> {
+pub(super) fn create(path: &Path) -> Result<(), Invalid> {
     fs::DirBuilder::new()
         .mode(0o700)
         .create(path)
@@ -75,7 +75,7 @@ fn pin(bytes: &mut Vec<u8>, meta: &fs::Metadata) {
 
 // Validate before opening SQLite, which otherwise creates missing stores
 // and replaces a lost keyring. Host-only state is never mounted in a guest.
-fn fingerprint(
+pub(super) fn fingerprint(
     root: &Path,
     admission: &[u8; 32],
     row: &str,
@@ -123,7 +123,7 @@ fn fingerprint(
     Ok((sha256(&bytes), files.ok_or(Invalid)?))
 }
 
-fn text(bytes: &[u8]) -> Result<&str, Invalid> {
+pub(super) fn text(bytes: &[u8]) -> Result<&str, Invalid> {
     std::str::from_utf8(bytes)
         .ok()
         .filter(|s| vis_codec::id::is_uuid(s))

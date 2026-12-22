@@ -12,6 +12,8 @@ use zeroize::Zeroizing;
 pub mod headless;
 mod registry;
 pub(crate) use registry::OwnerPins;
+#[cfg(test)]
+pub(crate) use registry::managed;
 pub use registry::personal;
 pub use registry::{
     Activation, ActivationHost, ClientLog, CredentialAnchor, Invitation, Migration, Permission,
