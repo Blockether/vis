@@ -28,6 +28,13 @@ describe('a mermaid fence', () => {
     expect(block).toHaveClass('[--pele-surface:var(--color-code-ok)]', '[--pele-surface-alt:var(--color-accent-surface)]');
   });
 
+  it('fits the preview to the column and limits its height without a scroll stop', () => {
+    render(<MermaidBlock source={SOURCE} compact={false} fallback={fallback} />);
+    const preview = screen.getByRole('img', { name: 'Diagram' });
+    expect(preview).not.toHaveAttribute('tabindex');
+    expect(preview).toHaveClass('[&>svg]:max-w-[min(100%,40rem)]!', '[&>svg]:max-h-[min(36svh,18rem)]');
+  });
+
   it('opens the diagram in the zoomable image viewer and closes it with Escape', async () => {
     render(<MermaidBlock source={SOURCE} compact={false} fallback={fallback} />);
     const open = screen.getByRole('button', { name: 'Open diagram full screen' });

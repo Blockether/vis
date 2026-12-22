@@ -893,7 +893,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
           start={start}
           role="list"
           style={{ '--marker-column': `${String(last).length + 2}ch` } as CSSProperties}
-          className={`${compact ? 'my-(--layout-sm)' : 'my-(--layout-md)'} markdown-list space-y-(--layout-hairline) mouse:pl-(--layout-marker)`}
+          className={`${compact ? 'my-(--layout-sm)' : 'my-(--layout-md)'} markdown-list space-y-(--layout-hairline) mouse:pl-(--layout-xs)`}
         >
           {list}
         </ol>
@@ -1066,7 +1066,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
     ul: ({ children: list }) => (
       <ul
         role="list"
-        className={`${compact ? 'my-(--layout-sm)' : 'my-(--layout-md)'} markdown-list space-y-(--layout-hairline) mouse:pl-(--layout-marker)`}
+        className={`${compact ? 'my-(--layout-sm)' : 'my-(--layout-md)'} markdown-list space-y-(--layout-hairline) mouse:pl-(--layout-xs)`}
       >
         {list}
       </ul>

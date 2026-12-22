@@ -403,10 +403,23 @@
    marker is positioned out of flow and the item pays for it in padding. The columns
    follow the TUI: every marker sits on the block's left
    edge and the text starts one marker width in. A phone puts the marker on the text
-   column itself; a mouse layout indents the list by one more marker width. `role="list"` on the list element keeps
+   column itself; a mouse layout adds a small gutter. `role="list"` on the list element keeps
    the semantics WebKit drops together with `list-style: none`. */
 .markdown-list {
   list-style: none;
+}
+
+/* Keep an introductory paragraph and its list together across collapsed margins. */
+p:has(+ .markdown-list) {
+  margin-bottom: var(--layout-xs);
+}
+
+p + .markdown-list {
+  margin-top: var(--layout-xs);
+}
+
+.markdown-list > li > p:first-child {
+  margin-top: 0;
 }
 
 .markdown-list > li {
@@ -451,7 +464,7 @@ ol.markdown-list > li::before {
   margin-left: calc(var(--list-gutter) + var(--list-indent) + var(--last-sublist, 0px));
 
   @variant mouse {
-    --list-gutter: var(--layout-marker);
+    --list-gutter: var(--layout-xs);
   }
 }
 

@@ -181,12 +181,11 @@ export const MermaidBlock = memo(function MermaidBlock({
         </div>
       )}
       <div
-        className={`max-w-full overflow-x-auto overscroll-x-contain px-(--layout-md) text-center ${
+        className={`max-w-full px-(--layout-md) ${
           compact ? 'py-(--layout-sm)' : 'py-(--layout-control)'
-        } [&_svg]:mx-auto [&_svg]:h-auto [&_svg]:max-w-none!`}
+        } [&>svg]:mx-auto [&>svg]:h-auto [&>svg]:w-auto [&>svg]:max-w-[min(100%,40rem)]! [&>svg]:max-h-[min(36svh,18rem)]`}
         role="img"
         aria-label="Diagram"
-        tabIndex={0}
         // Pele escapes every label and filters links and styles; links and
         // images are off, and the markup is the SVG it just drew from this fence.
         dangerouslySetInnerHTML={{ __html: drawing.svg }}
