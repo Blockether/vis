@@ -6,6 +6,8 @@ pub struct Call {
     pub id: u64,
     pub tool: String,
     pub args: Map<String, Value>,
+    /// Inner literal bytes attested by the peer for this invoke only.
+    pub fold_span: Option<std::ops::Range<usize>>,
 }
 
 /// Invoked in receive order off the reader. Enqueue work on your executor and return.
@@ -358,11 +360,12 @@ pub(super) fn invoke(core: &Arc<Core>, mut frame: Value, charge: usize) -> io::R
         eval,
         revision,
     };
-    let call = Call {
+    let mut call = Call {
         key,
         id,
         tool,
         args,
+        fold_span: None,
     };
     let charge = charge * 2;
     {
@@ -371,6 +374,11 @@ pub(super) fn invoke(core: &Arc<Core>, mut frame: Value, charge: usize) -> io::R
             reply(&mut state, id, Err(refusal))?;
             core.changed.notify_all();
             return Ok(());
+        }
+        if let Some(span) = frame.get("fold_span")
+            && let Some(live) = &state.eval
+        {
+            call.fold_span = fold_span(span, &live.source, &call.args);
         }
         let lease = Arc::new(Lease {
             core: Arc::downgrade(core),
@@ -389,6 +397,17 @@ pub(super) fn invoke(core: &Arc<Core>, mut frame: Value, charge: usize) -> io::R
             .map_err(|_| wire::invalid("invoke dispatcher overloaded"))?;
     }
     Ok(())
+}
+
+// Bad evidence must not change the result of an otherwise valid call.
+fn fold_span(
+    span: &Value,
+    source: &str,
+    args: &Map<String, Value>,
+) -> Option<std::ops::Range<usize>> {
+    let range = serde_json::from_value::<std::ops::Range<usize>>(span.clone()).ok()?;
+    let gist = args.get("gist")?.as_str()?;
+    (!gist.is_empty() && source.get(range.clone())? == gist).then_some(range)
 }
 
 fn admission(

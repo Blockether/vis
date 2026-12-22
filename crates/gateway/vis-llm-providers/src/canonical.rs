@@ -117,8 +117,8 @@ pub struct ReplayMarks {
     kind: Option<MessageKind>,
     #[serde(skip_serializing_if = "Option::is_none")]
     result_scope: Option<(u64, u64)>,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    single_fold: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fold_span: Option<(usize, usize)>,
     #[serde(skip_serializing_if = "Option::is_none")]
     upload_turn: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -171,13 +171,13 @@ impl Parts {
         self.1.result_scope
     }
 
-    /// Only a single successful block with one commit can identify its fold.
-    pub fn mark_single_fold(&mut self) {
-        self.1.single_fold = true;
+    /// Only the issuing runtime can identify the literal in a mixed block.
+    pub fn mark_fold_span(&mut self, span: std::ops::Range<usize>) {
+        self.1.fold_span = Some((span.start, span.end));
     }
 
-    pub fn single_fold(&self) -> bool {
-        self.1.single_fold
+    pub fn fold_span(&self) -> Option<std::ops::Range<usize>> {
+        self.1.fold_span.map(|(start, end)| start..end)
     }
 
     /// The original user turn, independent of tool result scopes and fold ranges.

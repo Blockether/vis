@@ -83,6 +83,9 @@ fn replay_result(row: &Value) -> ToolResult {
         model_text: text("model_text").map(str::to_owned),
         error: text("error").map(str::to_owned),
         fold_count: row["vis/fold-count"].as_u64().unwrap_or_default(),
+        fold_span: row
+            .get("vis/fold-span")
+            .and_then(|span| serde_json::from_value(span.clone()).ok()),
         is_timeout: row["is_timeout"].as_bool().unwrap_or_default(),
         ..ToolResult::default()
     }

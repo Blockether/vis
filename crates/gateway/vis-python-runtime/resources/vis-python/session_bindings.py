@@ -5,6 +5,7 @@ import base64
 import builtins
 import inspect
 import keyword
+import sys
 import unicodedata
 from itertools import count
 from types import CodeType, MappingProxyType, SimpleNamespace
@@ -248,6 +249,9 @@ def stub(binding, revision, invoke, facts):
         if discovery:
             return invoke(revision, tool_id, dict(bound.arguments, facts=facts))
         payload = {wire_names[k]: v for k, v in bound.arguments.items()}
+        if tool_id == "session.fold_session":
+            # The generated public stub is the only frame between us and its caller.
+            return invoke(revision, tool_id, payload, caller=sys._getframe(1).f_back)
         if tool_id == "session.read_attachment":
             return read_attachment(invoke, revision, payload)
         if tool_id == "session.read_session":

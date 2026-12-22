@@ -15,6 +15,7 @@ import traceback
 import types
 import weakref
 from collections import deque
+from itertools import islice
 
 from session_platform import WakeupPipe
 from session_state import DECLARATIONS, TRACKED, declaration
@@ -361,7 +362,69 @@ def remember_source(code, source):
         weakref.finalize(item, release)
 
 
-async def execute(source, filename, namespace, declared=None):
+def literal_span(source, node, value):
+    """Only a verbatim, unprefixed string has a removable byte range."""
+    if (
+        not isinstance(node, ast.Constant)
+        or type(value) is not str
+        or node.value != value
+        or not value
+        or "\\" in value
+    ):
+        return None
+    loc = span(
+        source, node.lineno, node.end_lineno, node.col_offset, node.end_col_offset
+    )
+    if loc is None:
+        return None
+    start, end = loc["start"], loc["end"]
+    raw = source.encode()[start:end]
+    body = value.encode()
+    for quote in (b"'", b'"', b"'''", b'"""'):
+        if raw == quote + body + quote:
+            return {"start": start + len(quote), "end": end - len(quote)}
+    return None
+
+
+def fold_span(program, caller, args):
+    """Match the executing instruction, never another call with the same text."""
+    if program is None or caller is None:
+        return None
+    code, tree, source = program
+    if caller.f_code is not code or caller.f_lasti < 0:
+        return None
+    # CPython stores one source position per two-byte instruction unit.
+    site = next(islice(code.co_positions(), caller.f_lasti // 2, None), None)
+    for stmt in tree.body:
+        if not isinstance(stmt, (ast.Expr, ast.Assign, ast.AnnAssign)):
+            continue
+        # An inlined comprehension can shadow the tool in this very frame.
+        if any(isinstance(n, ast.comprehension) for n in ast.walk(stmt)):
+            continue
+        for node in ast.walk(stmt):
+            if not (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "fold_session"
+                and len(node.args) + len(node.keywords) == 2
+                and (node.lineno, node.end_lineno, node.col_offset, node.end_col_offset)
+                == site
+            ):
+                continue
+            fields = dict(zip(("key", "gist"), node.args, strict=False))
+            for kw in node.keywords:
+                if kw.arg is None:
+                    return None
+                fields[kw.arg] = kw.value
+            if fields.keys() != {"key", "gist"}:
+                return None
+            if literal_span(source, fields["key"], args.get("key")) is None:
+                return None
+            return literal_span(source, fields["gist"], args.get("gist"))
+    return None
+
+
+async def execute(source, filename, namespace, declared=None, *, active):
     tree = ast.parse(source, filename)
     code = compile(
         tree,
@@ -371,11 +434,13 @@ async def execute(source, filename, namespace, declared=None):
         dont_inherit=True,
     )
     remember_source(code, source)
+    active.program = (code, tree, source)
     try:
         value = eval(code, namespace)
         if inspect.iscoroutine(value):
             await value
     finally:
+        active.program = None
         # `declared` runs even when the block raised or was interrupted: the
         # statements before that point are bound all the same.
         if declared is not None:

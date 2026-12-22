@@ -65,6 +65,7 @@ pub(in crate::host) struct Invoke {
     pub id: u64,
     pub tool: String,
     pub args: Object,
+    pub fold_span: Option<std::ops::Range<usize>>,
 }
 
 #[derive(Default)]

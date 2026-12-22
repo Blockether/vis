@@ -170,6 +170,31 @@ pub(crate) struct Publication {
     _guard: OwnedMutexGuard<()>,
 }
 
+/// One evaluation can issue several calls. Only one commit can own a span.
+#[derive(Default)]
+pub(crate) struct BlockFolds {
+    pub(crate) count: Cell<u64>,
+    span: Cell<Option<Range<usize>>>,
+}
+
+impl BlockFolds {
+    pub(crate) fn take(&self) -> (u64, Option<Range<usize>>) {
+        (self.count.take(), self.span.take())
+    }
+
+    pub(crate) fn issued(self: &Rc<Self>, span: Option<Range<usize>>) -> IssuedFold {
+        IssuedFold {
+            block: self.clone(),
+            span,
+        }
+    }
+}
+
+pub(crate) struct IssuedFold {
+    block: Rc<BlockFolds>,
+    span: Option<Range<usize>>,
+}
+
 pub(crate) async fn publication(ledger: &Rc<fold::Ledger>) -> Publication {
     let gate = GATES.with_borrow_mut(|gates| {
         gates.retain(|_, gate| gate.strong_count() != 0);
@@ -187,14 +212,16 @@ pub(crate) async fn publication(ledger: &Rc<fold::Ledger>) -> Publication {
 }
 
 impl Publication {
-    fn apply(&self, snapshot: FoldSnapshot, count: Option<&Cell<u64>>) {
+    fn apply(&self, snapshot: FoldSnapshot, issued: Option<IssuedFold>) {
         // Every committed fold appends an intent. An empty update is a no-op.
         if snapshot.is_empty() {
             return;
         }
         self.ledger.install(snapshot);
-        if let Some(count) = count {
-            count.set(count.get().saturating_add(1));
+        if let Some(IssuedFold { block, span }) = issued {
+            let count = block.count.get().saturating_add(1);
+            block.count.set(count);
+            block.span.set(if count == 1 { span } else { None });
         }
     }
 
@@ -202,13 +229,13 @@ impl Publication {
     // wait for the ledger and the issuing block's count to advance together.
     pub(crate) fn publish<E: 'static>(
         self,
-        count: Option<Rc<Cell<u64>>>,
+        issued: Option<IssuedFold>,
         save: impl Future<Output = Result<(String, FoldSnapshot), E>> + 'static,
     ) -> oneshot::Receiver<Result<String, E>> {
         let (send, receive) = oneshot::channel();
         crate::server::spawn_local(Box::pin(async move {
             let result = save.await.map(|(reply, snapshot)| {
-                self.apply(snapshot, count.as_deref());
+                self.apply(snapshot, issued);
                 reply
             });
             drop(self);

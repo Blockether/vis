@@ -1456,6 +1456,115 @@ except asyncio.CancelledError:
         self.assertEqual(host.read(), {"id": 4, "value": {}})
         return host
 
+    def fold_host(self):
+        host = self.host()
+        fold = {
+            "id": "session.fold_session",
+            "path": ["session", "fold_session"],
+            "params": [
+                {"name": name, "kind": "positional_or_keyword", "required": True}
+                for name in ("key", "gist")
+            ],
+        }
+        host.send(dict(self.valid["configure"], id=3, revision=2, tools=[fold]))
+        self.assertEqual(host.read(), {"id": 3, "value": {}})
+        return host
+
+    def test_fold_span_points_inside_the_executed_literal(self):
+        host = self.fold_host()
+        for ident, (prefix, gist, suffix) in enumerate(
+            [
+                ("x = 'Łódź'; await fold_session('t1', '", "Łódź", "'); x = 'Łódź'"),
+                ('x = "🐍"\r\ny = await fold_session(\r\n "t1", """', "a;\nβ", '""")'),
+                ("print(await fold_session(gist='''", "o'k", "''', key='t1'))"),
+            ],
+            4,
+        ):
+            with self.subTest(prefix=prefix):
+                self.evaluate(host, ident, prefix + gist + suffix, revision=2)
+                frame = host.read()
+                host.send({"id": frame["id"], "value": "ok"})
+                self.assertEqual(self.terminal(host, ident)[0]["status"], "ok")
+                self.assertEqual(frame["args"], {"key": "t1", "gist": gist})
+                self.assertEqual(
+                    frame.get("fold_span"),
+                    {
+                        "start": len(prefix.encode()),
+                        "end": len((prefix + gist).encode()),
+                    },
+                )
+
+    def test_fold_span_requires_a_direct_call_and_plain_literals(self):
+        host = self.fold_host()
+        for ident, text in enumerate(
+            [
+                "note = 'fact'; await fold_session('t1', note)",
+                "key = 't1'; await fold_session(key, 'fact')",
+                "await fold_session('t1', 'fa' + 'ct')",
+                "await fold_session('t1', 'fa' 'ct')",
+                "await fold_session('t1', f'fact')",
+                "await fold_session('t1', r'fact')",
+                r"await fold_session('t1', 'fa\x63t')",
+                "await fold_session('t1', *['fact'])",
+                "await fold_session('t1', 'fact', *())",
+                "alias = fold_session; await alias('t1', 'fact')",
+                "async def commit():\n    return await fold_session('t1', 'fact')\n"
+                "class User:\n    async def fold_session(self, key, text): return text\n"
+                "session = User()\nawait commit(); await session.fold_session('t1', 'fact')",
+                "await commit();\nif False: await fold_session('t1', 'fact')",
+                "from functools import partial\n"
+                "[await fold_session('t1', 'fact') for fold_session in [partial(fold_session)]]",
+                "from functools import partial\n"
+                "fold_session = partial(fold_session)\nawait fold_session('t1', 'fact')",
+            ],
+            4,
+        ):
+            with self.subTest(text=text):
+                self.evaluate(host, ident, text, revision=2)
+                frame = host.read()
+                host.send({"id": frame["id"], "value": "ok"})
+                self.assertEqual(self.terminal(host, ident)[0]["status"], "ok")
+                self.assertEqual(frame["args"], {"key": "t1", "gist": "fact"})
+                self.assertNotIn("fold_span", frame)
+
+    def test_equal_fold_arguments_on_one_line_have_distinct_spans(self):
+        host = self.fold_host()
+        call = "fold_session('t1', 'same')"
+        source = f"await gather({call}, {call})"
+        self.evaluate(host, 4, source, revision=2)
+        for offset in (source.index("same"), source.rindex("same")):
+            frame = host.read()
+            self.assertEqual(frame["fold_span"], {"start": offset, "end": offset + 4})
+            host.send({"id": frame["id"], "value": "ok"})
+        self.assertEqual(self.terminal(host, 4)[0]["status"], "ok")
+
+    def test_queued_fold_keeps_its_span_on_bulk_invoke(self):
+        host = self.fold_host()
+        prefix = (
+            b"pending = [fold_session('t1', str(i)) for i in range(16)]\n"
+            b"await fold_session('t1', '"
+        )
+        gist = b"x" * 70_000
+        source = prefix + gist + b"')\nawait gather(*pending)"
+        seal = {"bytes": len(source), "sha256": hashlib.sha256(source).hexdigest()}
+        host.send(
+            dict(self.valid["blob eval"], id=4, revision=2, source={"blob": seal})
+        )
+        host.send_bulk(4, source)
+        first = [host.read() for _ in range(16)]
+        for invoke in first:
+            self.assertNotIn("fold_span", invoke)
+            host.send({"id": invoke["id"], "value": "ok"})
+        frame = host.read()
+        self.assertIn("args_blob", frame)
+        args = json.loads(host.read_bulk(frame["id"]))
+        self.assertEqual(args, {"key": "t1", "gist": gist.decode()})
+        self.assertEqual(
+            frame.get("fold_span"), {"start": len(prefix), "end": len(prefix + gist)}
+        )
+        host.send({"id": frame["id"], "value": "ok"})
+        self.assertEqual(self.terminal(host, 4)[0]["status"], "ok")
+
     def test_session_tools_use_public_names_and_hide_transport_fields(self):
         host = self.host()
         tools = []

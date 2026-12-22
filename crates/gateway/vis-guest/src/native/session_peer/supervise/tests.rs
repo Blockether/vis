@@ -483,14 +483,49 @@ fn large_eval_streams_exact_source_then_accepts_inline_eval() {
 }
 
 #[test]
+fn fold_spans_belong_to_one_invoke_and_match_eval_bytes() {
+    let (tx, rx) = mpsc::channel();
+    let (session, fake) = make_session(Arc::new(Calls(tx)), |mut peer| {
+        peer.hello(|_| {});
+        peer.configure();
+        let eval = peer.recv("eval")["id"].clone();
+        for (id, start, end, gist) in [
+            (1, 3, 10, "Łódź"),
+            (2, 4, 10, "Łódź"),
+            (3, 3, 10, "other"),
+            (4, 3, 99, "Łódź"),
+        ] {
+            peer.send(json!({"id":id,"op":"invoke","eval":eval,"revision":1,
+                "tool":"session.fold_session","args":{"key":"t1","gist":gist},
+                "fold_span":{"start":start,"end":end}}));
+            assert_eq!(peer.frame()["id"], id);
+        }
+        peer.terminal(&eval, 0);
+        let _ = peer.frame();
+    });
+    thread::scope(|scope| {
+        let eval = scope.spawn(|| session.eval("λ'Łódź'", None, FOREGROUND).unwrap());
+        for expected in [Some(3..10), None, None, None] {
+            let (call, reply) = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+            assert_eq!(call.fold_span, expected);
+            assert!(!call.args.contains_key("fold_span"));
+            assert!(reply.finish(Ok("done".into())));
+        }
+        assert!(eval.join().unwrap().reusable);
+    });
+    session.core.enqueue("shutdown", "ack", json!({})).unwrap();
+    fake.join().unwrap();
+}
+
+#[test]
 fn a_reverse_invoke_stream_keeps_control_live_and_returns_a_blob() {
     let (tx, rx) = mpsc::channel();
     let (session, fake) = make_session(Arc::new(Calls(tx)), |mut peer| {
         peer.hello(|_| {});
         peer.configure();
         let eval = peer.recv("eval")["id"].clone();
-        let args = serde_json::to_vec(&json!({"text":"a".repeat(70_000)})).unwrap();
-        peer.send(json!({"id":1,"op":"invoke","eval":eval,"revision":1,"tool":"echo","args_blob":bulk::seal(&args)}));
+        let args = serde_json::to_vec(&json!({"key":"a".repeat(70_000),"gist":"fact"})).unwrap();
+        peer.send(json!({"id":1,"op":"invoke","eval":eval,"revision":1,"tool":"session.fold_session","args_blob":bulk::seal(&args),"fold_span":{"start":1,"end":5}}));
         bulk::write_chunk(&mut peer.write, 1, &args[..bulk::CHUNK_BYTES]).unwrap();
         peer.output(&eval, 1, "routed between chunks");
         bulk::write_chunk(&mut peer.write, 1, &args[bulk::CHUNK_BYTES..]).unwrap();
@@ -508,9 +543,10 @@ fn a_reverse_invoke_stream_keeps_control_live_and_returns_a_blob() {
         peer.send(json!({"id":stop["id"],"value":{}}));
     });
     thread::scope(|scope| {
-        let eval = scope.spawn(|| session.eval("", None, FOREGROUND).unwrap());
+        let eval = scope.spawn(|| session.eval("'fact'", None, FOREGROUND).unwrap());
         let (call, reply) = rx.recv_timeout(Duration::from_secs(2)).unwrap();
-        assert_eq!(call.args["text"], "a".repeat(70_000));
+        assert_eq!(call.args["key"], "a".repeat(70_000));
+        assert_eq!(call.fold_span, Some(1..5));
         let prepared = reply
             .encoder()
             .unwrap()

@@ -47,6 +47,9 @@ pub struct ToolResult {
     /// Folds that the block completed. Session usage counts them.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub fold_count: u64,
+    /// UTF-8 bytes inside the committed gist literal in the original block.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fold_span: Option<std::ops::Range<usize>>,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -291,6 +294,9 @@ impl Step {
                 }
                 if result.fold_count > 0 {
                     row["vis/fold-count"] = json!(result.fold_count);
+                    if let Some(span) = &result.fold_span {
+                        row["vis/fold-span"] = json!(span);
+                    }
                 }
                 if let Some(activity) = &result.activity {
                     row["activity"] = activity.clone();
@@ -369,7 +375,7 @@ impl Step {
         let mut ordinal = 0;
         let mut results = Vec::new();
         let mut receipts = Vec::new();
-        let mut single_fold = false;
+        let mut fold_span = None;
         assistant.parts.retain_mut(|p| match &mut p.content {
             Content::Thinking { .. } => old_turn.is_none() && same_route && !failed,
             Content::ToolCall(call) if paired => {
@@ -384,11 +390,16 @@ impl Step {
                     receipts.push(form);
                     return false;
                 }
-                single_fold = self.forms.len() == 1
+                if self.forms.len() == 1
                     && form.result.fold_count == 1
                     && !form.result.fatal
                     && !form.result.is_timeout
-                    && call.input.get("code").and_then(Value::as_str) == Some(&form.code);
+                    && !form.result.is_repaired
+                    && let Some(span) = &form.result.fold_span
+                    && mixed_fold::source(&mut call.input).as_deref() == Some(&form.code)
+                {
+                    fold_span = Some(span.clone());
+                }
                 let mut text = form.result.replay_text();
                 if blank(&text) {
                     text = self.no_output_text.clone().unwrap_or_default();
@@ -440,8 +451,8 @@ impl Step {
         });
         if !results.is_empty() {
             let mut message = Message::new(Role::User, results).with_kind(MessageKind::ToolResult);
-            if single_fold {
-                message.parts.mark_single_fold();
+            if let Some(span) = fold_span {
+                message.parts.mark_fold_span(span);
             }
             if protected {
                 message.parts.mark_protected_step();
@@ -1042,6 +1053,10 @@ mod tests {
             serde_json::to_string(&messages).unwrap()
         };
         let one = std::slice::from_ref(&intent);
+        // Old rows and calls through a helper have no evidence.
+        assert!(!replay(&step, one).contains("[gist omitted]"));
+        let start = code.find("first finding").unwrap();
+        step.forms[0].result.fold_span = Some(start..start + "first finding".len());
         assert!(replay(&step, one).contains("[gist omitted]"));
         let replaced = replay(&step, &[intent.clone(), later.clone()]);
         assert!(replaced.contains(code.lines().last().unwrap()));

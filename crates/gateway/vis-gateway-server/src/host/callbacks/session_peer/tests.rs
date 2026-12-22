@@ -156,6 +156,7 @@ fn send(bridge: &Bridge, tx: &mpsc::UnboundedSender<Event>, id: u64, tool: &str,
             id,
             tool: tool.into(),
             args: args.as_object().unwrap().clone(),
+            fold_span: None,
         },
         Box::new(FakeReply(id, tx.clone())),
     );

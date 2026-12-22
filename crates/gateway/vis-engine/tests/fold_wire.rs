@@ -68,29 +68,33 @@ fn mixed_fold_changes_only_the_gist_in_the_replayed_call() {
             "(work)\n(println (fold-session \"t1/i1\" \"Łódź checked\"))\n(more)",
         ),
     ] {
+        let source_key = if tool == "eval" { "source" } else { "code" };
         let call = ToolCall {
             id: "call_m".into(),
             name: tool.into(),
-            input: json!({"code":code,"title":"Title"}),
+            input: json!({(source_key):code,"title":"Title"}),
         };
+        let start = code.find("Łódź checked").unwrap();
+        let span = start..start + "Łódź checked".len();
         let step: Step = serde_json::from_value(json!({
             "position": 2, "turn_position": 1, "input": [], "follow_up": [],
             "assistant": Message::new(Role::Assistant, vec![Content::ToolCall(call.clone()).into()]),
             "forms": [{"call": call, "code": code, "finished_at": 1, "result": ToolResult {
-                fold_count: 1, stdout: Some("real result".into()), ..ToolResult::default()
+                fold_count: 1, fold_span: Some(span.clone()), stdout: Some("real result".into()), ..ToolResult::default()
             }}]
         })).unwrap();
         let mut first = step.clone();
         first.position = 1;
         let mut steps = [first, step];
         let before = steps[1].stored_forms();
+        assert_eq!(before[0]["vis/fold-span"], json!(span));
         let messages = project_history(&[], &steps, 1, None, std::slice::from_ref(&intent));
         let Content::ToolCall(sent) = &messages[1].parts[0].content else {
             panic!("missing call")
         };
         assert_eq!(
             sent.input,
-            json!({"code":code.replace("Łódź checked", "[gist omitted]"),"title":"Title"})
+            json!({(source_key):code.replace("Łódź checked", "[gist omitted]"),"title":"Title"})
         );
         assert_eq!(steps[1].stored_forms(), before);
         assert_eq!(steps[1].to_wire()["blocks"][0]["code"], code);

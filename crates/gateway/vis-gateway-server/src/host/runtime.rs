@@ -650,7 +650,7 @@ impl Installed {
             live: live.clone(),
             audit: Rc::default(),
             folds: Rc::default(),
-            fold_count: Rc::default(),
+            block_folds: Rc::default(),
             sampling,
             skills: self.skill_gate(&facts.session.id),
         };
@@ -1096,7 +1096,7 @@ pub(super) struct LazyWorker {
     live: Rc<crate::turns::LiveCapabilities>,
     audit: Rc<crate::turns::FoldAudit>,
     folds: Rc<vis_engine::fold::Ledger>,
-    fold_count: Rc<Cell<u64>>,
+    block_folds: Rc<crate::store::folds::BlockFolds>,
     /// The model of the turn, for an MCP sampling request.
     sampling: Option<Rc<super::mcp::SamplingModel>>,
     skills: vis_tools::native::SkillGate,
@@ -1159,9 +1159,12 @@ impl Tools for LazyWorker {
     }
 }
 
-async fn take_fold_count(ledger: &Rc<vis_engine::fold::Ledger>, count: &Cell<u64>) -> u64 {
+async fn take_folds(
+    ledger: &Rc<vis_engine::fold::Ledger>,
+    block: &crate::store::folds::BlockFolds,
+) -> (u64, Option<std::ops::Range<usize>>) {
     let _guard = crate::store::folds::publication(ledger).await;
-    count.replace(0)
+    block.take()
 }
 
 #[cfg(test)]
@@ -1170,11 +1173,11 @@ async fn settlement_counts_only_committed_folds_after_callback_cancellation() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let ledger = Rc::new(vis_engine::fold::Ledger::default());
-            let count = Rc::new(Cell::new(0));
+            let block = Rc::new(crate::store::folds::BlockFolds::default());
             for commit in [true, false] {
                 let (release, wait) = tokio::sync::oneshot::channel();
                 let guard = crate::store::folds::publication(&ledger).await;
-                let reply = guard.publish(Some(count.clone()), async move {
+                let reply = guard.publish(Some(block.issued(Some(4..9))), async move {
                     wait.await.unwrap();
                     let intent = vis_engine::fold::Intent {
                         compaction: None,
@@ -1188,17 +1191,20 @@ async fn settlement_counts_only_committed_folds_after_callback_cancellation() {
                     commit.then_some((String::new(), snapshot)).ok_or(())
                 });
                 drop(reply);
-                let mut settlement = Box::pin(take_fold_count(&ledger, &count));
+                let mut settlement = Box::pin(take_folds(&ledger, &block));
                 tokio::select! {
                     biased;
                     _ = &mut settlement => panic!("settled with a save in flight"),
                     () = std::future::ready(()) => {}
                 }
                 release.send(()).unwrap();
-                assert_eq!(settlement.await, u64::from(commit));
+                assert_eq!(
+                    settlement.await,
+                    (u64::from(commit), commit.then_some(4..9))
+                );
                 assert_eq!(ledger.revision(), 1);
                 assert_eq!(ledger.snapshot().intents().len(), 1);
-                assert_eq!(take_fold_count(&ledger, &count).await, 0);
+                assert_eq!(take_folds(&ledger, &block).await, (0, None));
             }
         })
         .await;
@@ -1470,7 +1476,7 @@ impl LazyWorker {
             return Err(Box::new(failed(error)));
         }
         // A dropped evaluation may have left a save in flight.
-        take_fold_count(&self.folds, &self.fold_count).await;
+        take_folds(&self.folds, &self.block_folds).await;
         Ok(admitted)
     }
 
@@ -1508,6 +1514,7 @@ impl LazyWorker {
                 return failed(error);
             }
             let mut slot = self.worker.lock().await;
+            let has_secrets = super::callbacks::secrets::has_marker(&call.source);
             let Admitted { op, mut hook, hold } =
                 match self.prepare_evaluation(&mut slot, &mut call).await {
                     Ok(prepared) => prepared,
@@ -1530,7 +1537,16 @@ impl LazyWorker {
                 return failed("Cannot start a block in this session peer.".into());
             }
             let (mut result, retire_peer) = self.run_evaluation(worker, call, interrupt).await;
-            result.fold_count = take_fold_count(&self.folds, &self.fold_count).await;
+            let (count, span) = take_folds(&self.folds, &self.block_folds).await;
+            result.fold_count = count;
+            if !has_secrets
+                && !result.is_repaired
+                && !result.fatal
+                && !result.is_timeout
+                && result.error.is_none()
+            {
+                result.fold_span = span;
+            }
             if interrupt.is_some_and(EvalInterrupt::unbind) {
                 hook = None;
             }
@@ -2100,7 +2116,7 @@ impl LazyWorker {
                 active: scope.owner.clone(),
                 audit: Rc::clone(&self.audit),
                 ledger: Rc::clone(&self.folds),
-                count: Rc::clone(&self.fold_count),
+                block: Rc::clone(&self.block_folds),
             });
             bindings.mcp_sampling.clone_from(&self.sampling);
             bindings.installed = Some(scope.extensions.clone());

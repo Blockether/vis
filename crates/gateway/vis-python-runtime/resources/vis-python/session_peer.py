@@ -606,6 +606,7 @@ class Fault(RuntimeError):
 class Call:
     def __init__(self, loop, tool):
         self.tool = tool
+        self.fold_span = None
         self.result = bindings.InvokeFuture(loop)
         self.cancel_sent = False
         self.cancel_pending = False
@@ -622,6 +623,7 @@ class Active:
         self.loop = loop
         self.output = wire.output = evaluation.Output(ident, wire.limits, wire.send)
         self.task = None
+        self.program = None
         self.calls = {}
         # Calls past the pending limit wait here for a free slot.
         self.waiting = deque()
@@ -672,7 +674,7 @@ class Peer:
             self.wire.send_bulk(self.sent, (bulk,), len(bulk))
         return self.sent
 
-    def invoke(self, revision, tool, args):
+    def invoke(self, revision, tool, args, *, caller=None):
         active, limits = self.active, self.wire.limits
         if (
             threading.get_ident() != self.owner
@@ -690,6 +692,13 @@ class Peer:
                 "invalid-args", f"{tool.removeprefix('session.')}: {error}."
             ) from error
         call = Call(active.loop, tool)
+        if tool == "session.fold_session" and caller is not None:
+            installed = self.injected.get("fold_session")
+            if (
+                installed is not None
+                and caller.f_globals.get("fold_session") is installed
+            ):
+                call.fold_span = evaluation.fold_span(active.program, caller, args)
         if len(active.calls) >= limits["pending_invokes"]:
             active.waiting.append((call, revision, raw))
             call.result.add_done_callback(
@@ -703,15 +712,14 @@ class Peer:
 
     def send_call(self, active, call, revision, raw):
         limits, tool = self.wire.limits, call.tool
+        fields = {"revision": revision, "tool": tool}
+        if call.fold_span is not None:
+            fields["fold_span"] = call.fold_span
         if len(raw) > BULK_BYTES or len(raw) + 512 > limits["frame_bytes"]:
             seal = {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
-            ident = self.request(
-                "invoke", call, raw, revision=revision, tool=tool, args_blob=seal
-            )
+            ident = self.request("invoke", call, raw, **fields, args_blob=seal)
         else:
-            ident = self.request(
-                "invoke", call, revision=revision, tool=tool, args_json=raw
-            )
+            ident = self.request("invoke", call, **fields, args_json=raw)
         active.calls[ident] = call
         call.result.add_done_callback(
             lambda future: (
@@ -838,6 +846,7 @@ class Peer:
                     filename=filename,
                     reserved=self.injected,
                 ),
+                active=self.active,
             )
         except asyncio.CancelledError:
             return {"status": "interrupted"}

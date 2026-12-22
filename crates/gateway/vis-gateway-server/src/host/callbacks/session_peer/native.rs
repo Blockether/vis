@@ -24,6 +24,7 @@ impl CallHandler for Bridge {
                 id: call.id,
                 tool: call.tool,
                 args: call.args,
+                fold_span: call.fold_span,
             },
             Box::new(reply),
         );

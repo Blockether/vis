@@ -83,6 +83,32 @@ def interactive_session(client):
 
 
 class FoldReplayTest(unittest.TestCase):
+    def test_helper_cannot_authorize_masking_an_unrelated_method(self):
+        requests = []
+        gist = "saved alpha result"
+        blocks = [
+            f'async def save():\n    return await fold_session("t1/i1", "{gist}")\n'
+            'class Client:\n    async def fold_session(self, key, text):\n'
+            '        return len(text)\nsession = Client()',
+            f'print(await save())\nprint(await session.fold_session("t1/i1", "{gist}"))',
+        ]
+        with gateway(scripted=False, chat=script(requests, blocks)) as client:
+            sid = client.prompt("Keep the method intact.")["session_id"]
+            client.close()
+            client.start()
+            client.prompt("Resume.", session=sid)
+            self.assertIn(blocks[1], client.export(sid).stdout)
+        self.assertEqual(len(requests), 4)
+        for messages in requests[2:]:
+            self.assertIn(
+                {"role": "user", "content": f"[Working memory: t1/i1]\n{gist}"}, messages
+            )
+            calls = [c for m in messages for c in m.get("tool_calls", [])]
+            code = [json.loads(c["function"]["arguments"])["code"] for c in calls]
+            self.assertEqual(code, [blocks[1]])
+            output = next(m["content"] for m in messages if m["role"] == "tool")
+            self.assertTrue(output.endswith(f"\n{len(gist)}"))
+
     def test_only_the_committed_literal_changes_in_mixed_blocks(self):
         store = staged_packages()
         self.assertIsNotNone(store, "Run tools/test-env stage first")
@@ -100,7 +126,9 @@ class FoldReplayTest(unittest.TestCase):
         literals = {1: gist}
         runtime = package["id"]
         tool = package["session"]["tool"]["name"]
+        repeat = "exact same note"
         if package["language"] == "clojure":
+            duplicate = f'(println (fold-session "t1/i7" "{repeat}"))'
             blocks = [
                 '(println "old value")',
                 f'(println "sibling output")\n(println (fold-session "t1/i1" "{gist}"))\n'
@@ -109,11 +137,14 @@ class FoldReplayTest(unittest.TestCase):
                 '(def note "variable value")\n(println (fold-session "t1/i3" note))',
                 '(defn save [] (fold-session "t1/i5" "saved fact"))',
                 '(println (save)) ; await fold_session("t1/i5", "saved fact")',
+                '(println "previous")',
+                f'(println "{repeat}")\n{duplicate}\n{duplicate}',
             ]
         else:
             self.assertEqual(tool, "py3")
             example = package["session"].get("presentation", {}).get("fold_call", "")
             fold = "fold_session" if "await fold_session(" in example else "session.fold_session"
+            duplicate = f'print(await {fold}("t1/i11", "{repeat}"))'
             detail = "Gdańsk; 'ok'\n# line two"
             note = 'second "check"'
             literals.update({5: detail, 7: note})
@@ -130,8 +161,10 @@ class FoldReplayTest(unittest.TestCase):
                 f"print(17); await {fold}('t1/i7', '''{note}'''); print(29)",
                 f'async def save():\n    return await {fold}("t1/i9", "saved fact")',
                 f'print(await save()) # ignored; await {fold}("t1/i9", "saved fact")',
+                'print("previous")',
+                f'print("{repeat}"); {duplicate}; {duplicate}',
                 'print("old error")',
-                f'print("before error"); await {fold}("t1/i11", """keep this"""); '
+                f'print("before error"); await {fold}("t1/i13", """keep this"""); '
                 'raise RuntimeError("after fold")',
             ]
         requests = []
@@ -164,6 +197,8 @@ class FoldReplayTest(unittest.TestCase):
             expected.pop()  # A failed block replays as an error message.
         for step, value in literals.items():
             expected[step // 2] = blocks[step].replace(value, "[gist omitted]")
+        # Leave the unrelated print and the no-op repeat byte-for-byte intact.
+        expected[-1] = expected[-1].replace(duplicate, duplicate.replace(repeat, "[gist omitted]"), 1)
         outputs = {}
         self.assertEqual(len(requests), len(blocks) + 3)
         # Inspect the request after each fold, the next turn and the restart.
@@ -186,8 +221,12 @@ class FoldReplayTest(unittest.TestCase):
                     output = result["content"]
                     self.assertEqual(output, outputs.setdefault(n, output))
                     step = 2 * n + 1
-                    if step != 7:  # The bare call does not print its receipt.
+                    if tool != "py3" or step != 7:  # The bare call does not print its receipt.
                         self.assertIn(f"folded t1/i{step}", output)
+                    if n == len(expected) - 1:
+                        self.assertIn("No change: already folded", output)
+                        memory = f"[Working memory: t1/i{step}]\n{repeat}"
+                        self.assertEqual(messages.count({"role": "user", "content": memory}), 1)
                 self.assertRegex(outputs[0], r"\nsibling output\nfolded t1/i1[^\n]*\n42$")
                 if tool == "py3" and index >= 6:
                     self.assertRegex(outputs[2], r"\nbefore; fold\nfolded t1/i5[^\n]*\nafter fold$")

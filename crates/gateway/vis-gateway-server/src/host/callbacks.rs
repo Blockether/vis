@@ -316,8 +316,7 @@ pub(super) struct FoldBinding {
     pub active: crate::store::guest_files::Active,
     pub audit: Rc<crate::turns::FoldAudit>,
     pub ledger: Rc<vis_engine::fold::Ledger>,
-    /// Folds that blocks completed since the session tool last read this count.
-    pub count: Rc<std::cell::Cell<u64>>,
+    pub block: Rc<crate::store::folds::BlockFolds>,
 }
 
 impl Bindings {
@@ -582,6 +581,7 @@ struct Dispatch {
 struct Control<'a> {
     cancel: &'a CallbackCancel,
     waiting: &'a dyn Fn(bool),
+    fold_span: Option<std::ops::Range<usize>>,
 }
 
 fn fold_failed() -> ApiError {
@@ -662,7 +662,7 @@ async fn dispatch(
         let audit = binding.audit.clone();
         let before = binding.ledger.snapshot();
         return guard
-            .publish(Some(binding.count.clone()), async move {
+            .publish(Some(binding.block.issued(control.fold_span)), async move {
                 store
                     .fold_session(run, iteration, key, gist)
                     .await
@@ -854,7 +854,7 @@ mod tests {
             .run_until(async {
                 use crate::store::folds::publication;
                 let ledger = Rc::new(vis_engine::fold::Ledger::default());
-                let count = Rc::new(std::cell::Cell::new(0));
+                let block = Rc::new(crate::store::folds::BlockFolds::default());
                 let intent = |gist: &str| vis_engine::fold::Intent {
                     compaction: None,
                     issued_turn: 2,
@@ -868,12 +868,13 @@ mod tests {
                 };
                 let (queued, started) = tokio::sync::oneshot::channel();
                 let (commit, saved) = tokio::sync::oneshot::channel();
-                let waiter = publication(&ledger)
-                    .await
-                    .publish(Some(count.clone()), async move {
+                let waiter = publication(&ledger).await.publish(
+                    Some(block.issued(Some(1..4))),
+                    async move {
                         queued.send(()).unwrap();
                         saved.await.unwrap()
-                    });
+                    },
+                );
                 // Cancel before the detached save even runs. Settlement must wait.
                 drop(waiter);
                 started.await.unwrap();
@@ -889,7 +890,7 @@ mod tests {
                 let guard = settle.await;
                 assert_eq!(ledger.revision(), 1);
                 assert_eq!(*ledger.borrow(), vec![intent("one")]);
-                assert_eq!(count.replace(0), 1);
+                assert_eq!(block.take(), (1, Some(1..4)));
 
                 // A cancelled rescue must publish before the next callback too.
                 let (commit, saved) = tokio::sync::oneshot::channel();
@@ -906,10 +907,10 @@ mod tests {
                 let guard = publication(&ledger).await;
                 assert_eq!(ledger.revision(), 2);
                 assert_eq!(*ledger.borrow(), vec![intent("two")]);
-                assert_eq!(count.get(), 0);
+                assert_eq!(block.count.get(), 0);
 
                 guard
-                    .publish(Some(count.clone()), async move {
+                    .publish(Some(block.issued(Some(1..4))), async move {
                         Ok::<_, ApiError>(("second".into(), snapshot(3, "three")))
                     })
                     .await
@@ -917,11 +918,11 @@ mod tests {
                     .unwrap();
                 assert_eq!(ledger.revision(), 3);
                 assert_eq!(*ledger.borrow(), vec![intent("three")]);
-                assert_eq!(count.get(), 1);
+                assert_eq!(block.count.get(), 1);
 
                 let reply = publication(&ledger)
                     .await
-                    .publish(Some(count.clone()), async {
+                    .publish(Some(block.issued(Some(7..10))), async {
                         Ok::<_, ApiError>(("nothing to fold".into(), Default::default()))
                     })
                     .await
@@ -930,18 +931,21 @@ mod tests {
                 assert_eq!(reply, "nothing to fold");
                 assert_eq!(ledger.revision(), 3);
                 assert_eq!(*ledger.borrow(), vec![intent("three")]);
-                assert_eq!(count.get(), 1);
+                assert_eq!(block.count.get(), 1);
 
                 let guard = publication(&ledger).await;
-                let failed = guard.publish(Some(count.clone()), async { Err(fold_failed()) });
+                let failed = guard.publish(Some(block.issued(Some(7..10))), async {
+                    Err(fold_failed())
+                });
                 assert!(failed.await.unwrap().is_err());
                 assert_eq!(ledger.revision(), 3);
-                assert_eq!(count.get(), 1);
+                assert_eq!(block.count.get(), 1);
 
-                count.set(u64::MAX);
+                assert_eq!(block.take(), (1, Some(1..4)));
+                block.count.set(u64::MAX);
                 publication(&ledger)
                     .await
-                    .publish(Some(count.clone()), async move {
+                    .publish(Some(block.issued(Some(7..10))), async move {
                         Ok::<_, ApiError>(("last".into(), snapshot(4, "four")))
                     })
                     .await
@@ -949,7 +953,7 @@ mod tests {
                     .unwrap();
                 assert_eq!(ledger.revision(), 4);
                 assert_eq!(*ledger.borrow(), vec![intent("four")]);
-                assert_eq!(count.get(), u64::MAX);
+                assert_eq!(block.take(), (u64::MAX, None));
             })
             .await;
     }

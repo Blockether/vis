@@ -20,6 +20,7 @@ impl Services {
             id,
             tool: requested,
             args,
+            fold_span,
             ..
         } = call;
         let tool = scope.catalog.admit(&requested, &args)?;
@@ -97,7 +98,7 @@ impl Services {
                 .await
             }
             _ if is_gateway(tool, bindings) => {
-                interruptible(cancel, self.gateway_call(&request, tool, args)).await
+                interruptible(cancel, self.gateway_call(&request, tool, args, fold_span)).await
             }
             _ => {
                 return self
@@ -242,7 +243,13 @@ impl Services {
         Ok(result)
     }
 
-    async fn gateway_call(&self, request: &Request<'_>, tool: &str, args: Object) -> Answer {
+    async fn gateway_call(
+        &self,
+        request: &Request<'_>,
+        tool: &str,
+        args: Object,
+        fold_span: Option<std::ops::Range<usize>>,
+    ) -> Answer {
         let Dispatch {
             sid,
             activation,
@@ -265,6 +272,7 @@ impl Services {
             Control {
                 cancel: &request.cancel.flag,
                 waiting: &|waiting| request.reply.waiting(waiting),
+                fold_span,
             },
         )
         .await
