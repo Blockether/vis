@@ -14,6 +14,7 @@ import threading
 import traceback
 import types
 import weakref
+from collections import deque
 
 from session_platform import WakeupPipe
 from session_state import DECLARATIONS, TRACKED, declaration
@@ -131,8 +132,9 @@ class Output:
         self.bytes = 0
         self.truncated = False
         self.attached = True
-        self.lock = threading.Lock()
-
+        self.lock = threading.RLock()
+        self.busy = False
+        self.deferred = deque()
         self.pending = []
         self.pending_bytes = 0
         self.stream = None
@@ -144,33 +146,58 @@ class Output:
             self.pending_bytes = 0
             self._write(self.stream, text)
 
+    def _submit(self, stream=None, text=None):
+        # A finalizer can print while we encode a frame. Only the outer
+        # writer can advance its sequence number or flush pending bytes.
+        if self.busy:
+            if len(self.deferred) < self.limits["output_events"]:
+                self.deferred.append((stream, text))
+            else:
+                self.truncated = True
+            return
+        self.busy = True
+        try:
+            self._buffer(stream, text)
+            while self.deferred:
+                self._buffer(*self.deferred.popleft())
+                if stream is None and not self.deferred:
+                    self._flush()
+        finally:
+            self.busy = False
+
     def flush(self, *, blocking=True):
         if self.lock.acquire(blocking):
             try:
-                self._flush()
+                self._submit()
             finally:
                 self.lock.release()
 
     def detach(self):
         with self.lock:
-            self._flush()
+            self._submit()
             self.attached = False
 
     def write(self, stream, text):
         with self.lock:
-            if not self.attached or self.truncated or not text:
-                return len(text)
-            cap = self.limits["output_event_bytes"]
-            if self.stream != stream or self.pending_bytes + len(text) >= cap:
-                self._flush()
-            if len(text) >= cap:
-                return self._write(stream, text)
-            self.stream = stream
-            self.pending.append(text)
-            self.pending_bytes += len(text.encode("utf-8", "replace"))
-            if self.pending_bytes >= cap:
-                self._flush()
+            self._submit(stream, text)
             return len(text)
+
+    def _buffer(self, stream, text):
+        if stream is None:
+            return self._flush()
+        if not self.attached or self.truncated or not text:
+            return len(text)
+        cap = self.limits["output_event_bytes"]
+        if self.stream != stream or self.pending_bytes + len(text) >= cap:
+            self._flush()
+        if len(text) >= cap:
+            return self._write(stream, text)
+        self.stream = stream
+        self.pending.append(text)
+        self.pending_bytes += len(text.encode("utf-8", "replace"))
+        if self.pending_bytes >= cap:
+            self._flush()
+        return len(text)
 
     def _write(self, stream, text):
         if not self.attached or self.truncated:
@@ -198,7 +225,7 @@ class Output:
             offset += len(chunk)
             self.seq += 1
             self.bytes += len(chunk.encode())
-        self.truncated = offset < len(text)
+        self.truncated |= offset < len(text)
         return len(text)
 
 

@@ -181,6 +181,32 @@ class IdlePeer(unittest.TestCase):
 
         self.peer = session_peer
 
+    def test_nested_print_during_send_keeps_output_order(self):
+        with patch.object(sys, "path", [str(ROOT / "resources/vis-python"), *sys.path]):
+            import session_eval
+
+        frames = []
+
+        def send(frame, **kwargs):
+            if not frames:
+                frames.append(frame)
+                output.write("stderr", "nested")
+                output.flush()
+            else:
+                frames.append(frame)
+            return True
+
+        output = session_eval.Output(1, self.peer.PEER_LIMITS, send)
+        output.write("stdout", "outer")
+        thread = threading.Thread(target=output.detach, daemon=True)
+        thread.start()
+        thread.join(timeout=1)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(
+            [(f["seq"], f["stream"], f["text"]) for f in frames],
+            [(1, "stdout", "outer"), (2, "stderr", "nested")],
+        )
+
     def test_reader_releases_consumed_stream_before_next_frame(self):
         source = {"bytes": 1, "sha256": hashlib.sha256(b"x").hexdigest()}
         frame = {"op": "restore", "id": 2, "source": source, "codec": CODEC}
