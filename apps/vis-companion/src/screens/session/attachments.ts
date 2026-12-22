@@ -386,7 +386,7 @@ export function useComposerPayload({
       const attached = result.attachments[0];
       if (!attached) throw new Error(result.rejected[0] ?? 'This page could not be attached');
       stageAttachments([attached], maximum);
-      setComposerNotice(`${attached.filename} is attached to your message`);
+      setComposerNotice(null);
     },
     [attachments.length, capabilities, stageAttachments, intakeGenerationRef, setComposerNotice],
   );
