@@ -251,6 +251,11 @@ describe('ImageViewer', () => {
       expect(strip).toContainElement(control(tool));
       expect(control(tool)).toBeVisible();
     }
+    expect(strip?.className).not.toContain('mix-blend');
+    for (const name of ['Move', 'Pen', 'Text', 'Rectangle', 'Eraser', 'Crop', 'Adjustments']) {
+      expect(control(name)).toHaveClass('text-white');
+    }
+    expect(control('Move')).toHaveClass('aria-pressed:text-accent-ink');
     expect(control('Move').getAttribute('aria-pressed')).toBe('true');
     expect(control('Save changes')).toBeVisible();
     expect(control('Copy image')).not.toBeVisible();

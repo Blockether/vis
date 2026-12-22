@@ -808,7 +808,7 @@ function ShapePicker({ tool, onTool, shapesOpen, onShapes }: ToolPickerProps) {
   return (
     <div className="relative">
       <Button
-        type="button" size="icon" variant="ghost" className={CHOSEN}
+        type="button" size="icon" variant="outline" className={CHOSEN}
         nativeClick aria-label={current.label} title="Choose shape" aria-expanded={shapesOpen} aria-pressed={tool === current.tool}
         onPointerDown={() => { stop(); timer.current = window.setTimeout(onShapes, 400); }}
         onPointerUp={stop} onPointerCancel={stop} onPointerLeave={stop}
@@ -847,7 +847,7 @@ export function ToolPicker(props: ToolPickerProps) {
           key={item.tool}
           type="button"
           size="icon"
-          variant="ghost"
+          variant="outline"
           className={CHOSEN}
           aria-label={item.label}
           title={item.label}

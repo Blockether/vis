@@ -599,7 +599,8 @@ function ImageViewport({
         'absolute inset-0 grid cursor-grab place-items-center active:cursor-grabbing',
         editable && 'bg-edge-strong/80',
         (panel === 'sample' || redrawing) && 'cursor-crosshair [&_*]:cursor-crosshair',
-        'top-[calc(var(--layout-header)+env(safe-area-inset-top))] bottom-[env(safe-area-inset-bottom)]',
+        crop ? '[--tools-height:0px]' : '[--tools-height:3.5rem]',
+        'top-[calc(var(--layout-header)+env(safe-area-inset-top))] bottom-[calc(var(--tools-height)+env(safe-area-inset-bottom))]',
         ZOOM_FRAME_CLASS,
       )}
       {...(crop || panel === 'sample' ? {} : handlers)}
@@ -632,7 +633,7 @@ function ImageViewport({
           alt={shown.name}
           draggable={false}
           onLoad={fitAnnotations}
-          className="block max-h-[calc(100cqh-var(--layout-header)-env(safe-area-inset-top)-env(safe-area-inset-bottom))] max-w-[100cqw] select-none object-contain"
+          className="block max-h-[calc(100cqh-var(--layout-header)-var(--tools-height)-env(safe-area-inset-top)-env(safe-area-inset-bottom))] max-w-[100cqw] select-none object-contain"
         />
         {editable ? (
           <AnnotationLayer
@@ -759,8 +760,8 @@ function ImageTools({ editor, widthSlider, zoomShare, zoomTo, scale, reset, labe
 }) {
   const { panel, selectionOpen, tool, setPanel, annotationRef, setTextColor, setTool, setCrop, togglePanel } = editor;
   return (
-    <div className="absolute inset-x-0 bottom-[calc(1.75rem+env(safe-area-inset-bottom))] mx-auto w-fit">
-      <div className="absolute bottom-full left-1/2 mb-(--layout-xxl) -translate-x-1/2">
+    <div className="absolute inset-x-0 bottom-[env(safe-area-inset-bottom)] mx-auto flex h-14 w-fit items-center">
+      <div className="absolute bottom-full left-1/2 -translate-x-1/2">
         <DropdownMenuContent hidden={panel !== 'settings'} size="sm" label="Image adjustments"
           className={settingsClass}>
           {!selectionOpen && widthSlider}
@@ -777,7 +778,7 @@ function ImageTools({ editor, widthSlider, zoomShare, zoomTo, scale, reset, labe
           </DropdownMenuContent>
         )}
       </div>
-      <div data-slot="viewer-island" className="flex items-center icon-row [&_.icon-control:has(svg)]:mix-blend-difference">
+      <div data-slot="viewer-island" className="flex items-center icon-row">
         {editable && (
           <>
             <ToolPicker
@@ -786,7 +787,7 @@ function ImageTools({ editor, widthSlider, zoomShare, zoomTo, scale, reset, labe
               onShapes={() => setPanel('shapes')}
               onTool={(next) => { annotationRef.current?.deselect(); setPanel(null); setTextColor(null); setTool(next); }}
             />
-            <Button size="icon" variant="ghost" className="aria-expanded:text-accent-ink" aria-label="Crop" title="Crop" disabled={busy !== null}
+            <Button size="icon" variant="outline" className="aria-expanded:text-accent-ink" aria-label="Crop" title="Crop" disabled={busy !== null}
               onClick={() => {
                 setPanel(null);
                 reset();
@@ -797,12 +798,12 @@ function ImageTools({ editor, widthSlider, zoomShare, zoomTo, scale, reset, labe
               }}>
               <TrimIcon className="size-4" />
             </Button>
-            <Button size="icon" variant="ghost" className="mix-blend-normal! aria-expanded:outline aria-expanded:outline-offset-2 aria-expanded:outline-white" aria-label="Pen colour" title="Pen colour" aria-expanded={panel === 'colour'} onClick={() => togglePanel('colour')}>
+            <Button size="icon" variant="outline" className="aria-expanded:outline aria-expanded:outline-offset-2 aria-expanded:outline-white" aria-label="Pen colour" title="Pen colour" aria-expanded={panel === 'colour'} onClick={() => togglePanel('colour')}>
               <span aria-hidden="true" className="block size-4 border border-edge-strong [background:var(--hue-swatch)]" />
             </Button>
           </>
         )}
-        <Button size="icon" variant="ghost" className="aria-expanded:text-accent-ink" aria-label="Adjustments" title="Adjustments" aria-expanded={panel === 'settings'} onClick={() => togglePanel('settings')}>
+        <Button size="icon" variant="outline" className="aria-expanded:text-accent-ink" aria-label="Adjustments" title="Adjustments" aria-expanded={panel === 'settings'} onClick={() => togglePanel('settings')}>
           <EditorAdjustmentsIcon className="size-4" />
         </Button>
       </div>
