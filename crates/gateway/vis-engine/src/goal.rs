@@ -57,8 +57,61 @@ pub fn prompt(interactive: bool, status: Option<Status>) -> Option<&'static str>
     (!interactive || status.is_some_and(Status::visible)).then(crate::prompt_text::goal_rules)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Actor {
+    User,
+    Model,
+    Gateway,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reason {
+    GoalSet,
+    PauseCommand,
+    ResumeCommand,
+    CancelCommand,
+    ClearCommand,
+    NewMessage,
+    ModelBlocked,
+    ModelComplete,
+    IterationLimit,
+    TurnFailed,
+    TurnCancelled,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Transition {
+    pub status: Status,
+    pub changed_at: u64,
+    pub actor: Actor,
+    pub reason: Reason,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn_id: Option<String>,
+}
+
+impl Transition {
+    fn new(status: Status, changed_at: u64, reason: Reason) -> Self {
+        let actor = match reason {
+            Reason::ModelBlocked | Reason::ModelComplete => Actor::Model,
+            Reason::IterationLimit | Reason::TurnFailed | Reason::TurnCancelled => Actor::Gateway,
+            _ => Actor::User,
+        };
+        Self {
+            status,
+            changed_at,
+            actor,
+            reason,
+            turn_id: None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Goal {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub history: Vec<Transition>,
     pub id: String,
     pub objective: String,
     pub status: Status,
@@ -195,6 +248,7 @@ impl Goal {
         }
         Ok(Self {
             id,
+            history: vec![Transition::new(Status::Active, now, Reason::GoalSet)],
             objective: objective.into(),
             status: Status::Active,
             iteration_budget: budget,
@@ -264,7 +318,13 @@ impl Goal {
                 "Goal iteration budget is exhausted. Set a new explicit goal and budget.".into(),
             ));
         }
-        Ok(self.set_status(next, now, true))
+        let reason = match action {
+            Control::Pause => Reason::PauseCommand,
+            Control::Resume => Reason::ResumeCommand,
+            Control::Cancel => Reason::CancelCommand,
+            Control::Clear => Reason::ClearCommand,
+        };
+        Ok(self.set_status(next, now, reason))
     }
 
     /// The caller excludes command-only, cancelled, resumed and Council turns.
@@ -272,7 +332,7 @@ impl Goal {
         (self.version_matches(observed)
             && matches!(self.status, Status::Paused | Status::Blocked)
             && !self.reached())
-        .then(|| self.set_status(Status::Active, now, true))
+        .then(|| self.set_status(Status::Active, now, Reason::NewMessage))
         .flatten()
     }
 
@@ -296,7 +356,12 @@ impl Goal {
             return Err(inactive());
         }
         // The new status is never Active, so it always changes.
-        self.set_status(status, now, true).ok_or_else(inactive)
+        let reason = if status == Status::Blocked {
+            Reason::ModelBlocked
+        } else {
+            Reason::ModelComplete
+        };
+        self.set_status(status, now, reason).ok_or_else(inactive)
     }
 
     /// Account once for a complete response, before any of its tools change the goal.
@@ -321,7 +386,7 @@ impl Goal {
             && self.status == Status::Active
             && self.version_matches(started)
             && self.reached())
-        .then(|| self.set_status(Status::BudgetLimited, now, false))
+        .then(|| self.set_status(Status::BudgetLimited, now, Reason::IterationLimit))
         .flatten()
     }
 
@@ -330,17 +395,30 @@ impl Goal {
             && started.status == Status::Active
             && self.status == Status::Active
             && matches!(status, TurnStatus::Failed | TurnStatus::Cancelled))
-        .then(|| self.set_status(Status::Paused, now, true))
+        .then(|| {
+            self.set_status(
+                Status::Paused,
+                now,
+                if status == TurnStatus::Failed {
+                    Reason::TurnFailed
+                } else {
+                    Reason::TurnCancelled
+                },
+            )
+        })
         .flatten()
     }
 
-    fn set_status(&self, status: Status, now: u64, bump: bool) -> Option<Self> {
+    fn set_status(&self, status: Status, now: u64, reason: Reason) -> Option<Self> {
         if status == self.status {
             return None;
         }
         self.change(now, |g| {
             g.status = status;
-            g.version += u64::from(bump);
+            g.version += u64::from(reason != Reason::IterationLimit);
+            // Bound the session snapshot carried by list and stream responses.
+            g.history.push(Transition::new(status, now, reason));
+            g.history.drain(..g.history.len().saturating_sub(128));
         })
     }
 }

@@ -211,6 +211,27 @@ describe('SessionHeader', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(screen.queryByText(goal.objective.trim())).not.toBeInTheDocument();
   });
+  it('links goal intervals to their turns and leaves the total in the header', () => {
+    const jumpToGoalTurn = vi.fn();
+    const goal = { ...STORY_GOAL, status: 'paused', history: [
+      { status: 'active', changed_at: 1000, actor: 'user', reason: 'goal_set', turn_id: 't1' },
+      { status: 'paused', changed_at: 13000, actor: 'gateway', reason: 'turn_failed', turn_id: 't2' },
+    ] } as const;
+    render(<SessionHeader model={{ ...model, goal }} commands={{ toggleArtifacts: vi.fn(), jumpToGoalTurn }} />);
+    fireEvent.click(screen.getByTitle(/^Goal:/));
+    const panel = within(screen.getByRole('dialog', { name: 'Goal' }));
+    expect(panel.queryByText('32s')).toBeNull();
+    expect(panel.getByText('12s')).toBeVisible();
+    expect(panel.getByText('Turn failed')).toBeVisible();
+    expect(panel.queryByText('Gateway')).toBeNull();
+    expect(panel.getByText(goal.objective)).toHaveClass('line-clamp-4');
+    const chart = within(panel.getByRole('group', { name: 'Goal intervals' }));
+    expect(chart.getAllByRole('button')).toHaveLength(2);
+    fireEvent.click(chart.getByRole('button', { name: /Turn failed/ }));
+    expect(jumpToGoalTurn).toHaveBeenCalledWith('t2');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it('shows no goal after /goal --clear or a complete goal', () => {
     for (const status of ['cleared', 'complete'] as const) {
       const { unmount } = render(

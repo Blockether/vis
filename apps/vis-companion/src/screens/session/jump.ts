@@ -352,5 +352,5 @@ export function useTranscriptJump({
     outlineLandingRef, outlineGlidingRef, setSearchHit, disclosureScrollFrameRef, jumpToEndRef,
   ]);
 
-  return { revealTranscriptHit, handleFeedKey };
+  return { revealTranscriptHit, handleFeedKey, jumpToTurn };
 }

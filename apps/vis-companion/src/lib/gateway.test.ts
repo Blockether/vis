@@ -2586,6 +2586,9 @@ describe('session goal revisions', () => {
     for (const invalid of [
       { objective: 'o'.repeat(properties.objective.maxLength + 1) },
       { status: 'unknown' },
+      { history: [null] },
+      { history: [{ status: 'active', changed_at: -1, actor: 'user', reason: 'goal_set' }] },
+      { history: [{ status: 'active', changed_at: Number.MAX_SAFE_INTEGER, actor: 'user', reason: 'goal_set' }] },
     ]) {
       expect(
         client.noteSessionGoal('s1', { ...STORY_GOAL, revision: revision++, ...invalid })?.goal,

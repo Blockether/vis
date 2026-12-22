@@ -45,7 +45,15 @@ async fn load(host: &NativeTurns, sid: &str) -> Result<Option<Goal>, RunError> {
         .map_err(store_error)
 }
 
-async fn save(host: &NativeTurns, sid: &str, goal: &Goal) -> Result<(), RunError> {
+async fn save(
+    host: &NativeTurns,
+    sid: &str,
+    goal: &mut Goal,
+    turn_id: &str,
+) -> Result<(), RunError> {
+    if let Some(change) = goal.history.last_mut() {
+        change.turn_id.get_or_insert_with(|| turn_id.to_owned());
+    }
     let value = json!(goal);
     if !host
         .0
@@ -97,8 +105,8 @@ pub(super) async fn start(
             host_commands::progress(host, run, turn, "/goal").await?;
             match next(command, current.as_ref(), host.wall_ms()) {
                 Ok(change) => {
-                    if let Some(updated) = change {
-                        save(host, sid, &updated).await?;
+                    if let Some(mut updated) = change {
+                        save(host, sid, &mut updated, &policy.turn_id).await?;
                         current = Some(updated);
                     }
                     if let Some(goal) = &current
@@ -116,11 +124,11 @@ pub(super) async fn start(
                 }
             }
         } else if turn.council_entry_id.is_none()
-            && let Some(updated) = current
+            && let Some(mut updated) = current
                 .as_ref()
                 .and_then(|goal| goal.resume_user(goal, host.wall_ms()))
         {
-            save(host, sid, &updated).await?;
+            save(host, sid, &mut updated, &policy.turn_id).await?;
             current = Some(updated);
         }
     }
@@ -146,11 +154,11 @@ pub(super) async fn halt(policy: &TurnPolicy) -> Result<Option<driver::Halt>, Ru
     let owned = policy.goal.borrow().owner.clone();
     let Some(owner) = owned else { return Ok(None) };
     let mut current = load(&policy.host, &policy.sid).await?;
-    if let Some(updated) = current
+    if let Some(mut updated) = current
         .as_ref()
         .and_then(|g| g.check_budget(&owner, policy.host.wall_ms()))
     {
-        save(&policy.host, &policy.sid, &updated).await?;
+        save(&policy.host, &policy.sid, &mut updated, &policy.turn_id).await?;
         current = Some(updated);
     }
     let halt = goal::halt(&owner, current.as_ref());
@@ -169,9 +177,9 @@ pub(super) async fn account(
     let owned = policy.goal.borrow().owner.clone();
     if let Some(owner) = owned
         && let Some(current) = load(&policy.host, &policy.sid).await?
-        && let Some(next) = update(&current, &owner, policy.host.wall_ms())
+        && let Some(mut next) = update(&current, &owner, policy.host.wall_ms())
     {
-        save(&policy.host, &policy.sid, &next).await?;
+        save(&policy.host, &policy.sid, &mut next, &policy.turn_id).await?;
         policy.goal.borrow_mut().current = Some(next);
     }
     Ok(())
@@ -249,10 +257,12 @@ pub(super) async fn update(
     if current.id != owner.id || current.version != owner.version {
         return Err(no_goal());
     }
-    let next = current
+    let mut next = current
         .update_goal(&status, host.wall_ms())
         .map_err(|GoalError(message)| ApiError::new(400, "invalid-request", message))?;
-    save(host, &sid, &next).await.map_err(run_error)?;
+    save(host, &sid, &mut next, &activation)
+        .await
+        .map_err(run_error)?;
     let result = json!({"goal_status":next.status});
     live.borrow_mut().current = Some(next);
     Ok(result)

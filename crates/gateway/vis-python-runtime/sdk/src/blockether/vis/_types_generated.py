@@ -2395,6 +2395,34 @@ class SessionGroupDeleted(TypedDict):
     session_count: int
 
 
+class GoalTransition(TypedDict):
+    status: Literal[
+        "active",
+        "paused",
+        "blocked",
+        "budget_limited",
+        "complete",
+        "cancelled",
+        "cleared",
+    ]
+    changed_at: int
+    actor: Literal["user", "model", "gateway"]
+    reason: Literal[
+        "goal_set",
+        "pause_command",
+        "resume_command",
+        "cancel_command",
+        "clear_command",
+        "new_message",
+        "model_blocked",
+        "model_complete",
+        "iteration_limit",
+        "turn_failed",
+        "turn_cancelled",
+    ]
+    turn_id: NotRequired[str]
+
+
 class SessionGoal(TypedDict):
     id: str
     objective: str
@@ -2407,6 +2435,7 @@ class SessionGoal(TypedDict):
         "cancelled",
         "cleared",
     ]
+    history: NotRequired[list[GoalTransition]]
     iteration_budget: int | None
     tokens_used: int
     time_used_ms: int

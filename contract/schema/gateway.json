@@ -12166,6 +12166,62 @@
         }
       }
     },
+    "goal_transition": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "active",
+            "paused",
+            "blocked",
+            "budget_limited",
+            "complete",
+            "cancelled",
+            "cleared"
+          ]
+        },
+        "changed_at": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "actor": {
+          "type": "string",
+          "enum": [
+            "user",
+            "model",
+            "gateway"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "goal_set",
+            "pause_command",
+            "resume_command",
+            "cancel_command",
+            "clear_command",
+            "new_message",
+            "model_blocked",
+            "model_complete",
+            "iteration_limit",
+            "turn_failed",
+            "turn_cancelled"
+          ]
+        },
+        "turn_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "status",
+        "changed_at",
+        "actor",
+        "reason"
+      ]
+    },
     "session_goal": {
       "type": "object",
       "additionalProperties": false,
@@ -12212,6 +12268,14 @@
               "description": "The user forgot the goal with /goal --clear. Clients show no goal, and the model does not see it. The record stays so that clients keep the highest revision."
             }
           ]
+        },
+        "history": {
+          "type": "array",
+          "description": "The latest status changes of this goal, oldest first. Older records may have no history.",
+          "maxItems": 128,
+          "items": {
+            "$ref": "#/$defs/goal_transition"
+          }
         },
         "iteration_budget": {
           "type": [

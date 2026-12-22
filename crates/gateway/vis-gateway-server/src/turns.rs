@@ -799,6 +799,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
             };
             audit.start(measured.as_ref());
             let policy = TurnPolicy {
+                turn_id: turn.turn_id.clone(),
                 sample: Cell::default(),
                 accepts_audio: execution.accepts_audio,
                 turn_position: turn.position.unwrap_or(1),
@@ -2462,6 +2463,7 @@ impl RuntimePrompt {
 }
 
 struct TurnPolicy {
+    turn_id: String,
     sample: Cell<Option<vis_engine::title::ThreadSample>>,
     accepts_audio: Box<dyn Fn(&str) -> bool>,
     turn_position: u64,

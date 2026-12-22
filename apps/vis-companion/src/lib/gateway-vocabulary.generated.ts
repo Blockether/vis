@@ -31,6 +31,25 @@ export const TURN_SETTLED = [
   "error",
   "sent"
 ] as const;
+export const GOAL_HISTORY_LIMIT = 128 as const;
+export const GOAL_REASONS = [
+  "goal_set",
+  "pause_command",
+  "resume_command",
+  "cancel_command",
+  "clear_command",
+  "new_message",
+  "model_blocked",
+  "model_complete",
+  "iteration_limit",
+  "turn_failed",
+  "turn_cancelled"
+] as const;
+export const GOAL_ACTORS = [
+  "user",
+  "model",
+  "gateway"
+] as const;
 export const GOAL_OBJECTIVE_LIMIT = 44000 as const;
 export const GOAL_STATUSES = [
   {

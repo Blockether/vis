@@ -16,7 +16,7 @@ import {
 import taskSchema from '../../../../contract/schema/task.json';
 import type gatewaySchema from '../../../../contract/schema/gateway.json';
 import {
-  GOAL_OBJECTIVE_LIMIT, GOAL_STATUSES, SPEECH_JOB_EVENT, TURN_EXECUTION_TERMINAL,
+  GOAL_HISTORY_LIMIT, GOAL_ACTORS, GOAL_REASONS, GOAL_OBJECTIVE_LIMIT, GOAL_STATUSES, SPEECH_JOB_EVENT, TURN_EXECUTION_TERMINAL,
   TURN_SETTLED, TURN_STREAM_EVENTS, TURN_TERMINAL_EVENTS,
 } from './gateway-vocabulary.generated';
 import type {
@@ -1815,6 +1815,14 @@ export function sessionGoalFromWire(raw: unknown): SessionGoal | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const g = raw as Record<string, unknown>;
   if (
+    (g.history !== undefined && (
+      !Array.isArray(g.history) || g.history.length > GOAL_HISTORY_LIMIT ||
+      !g.history.every((item) => item && Number.isSafeInteger(item.changed_at) && item.changed_at >= 0 &&
+        item.changed_at <= 8_640_000_000_000_000 &&
+        GOAL_STATUSES.some(({ status }) => status === item.status) &&
+        GOAL_ACTORS.includes(item.actor) && GOAL_REASONS.includes(item.reason) &&
+        (item.turn_id === undefined || (typeof item.turn_id === 'string' && item.turn_id.length > 0)))
+    )) ||
     typeof g.id !== 'string' ||
     !g.id ||
     typeof g.objective !== 'string' ||

@@ -3,6 +3,7 @@
 
 // Type-only, so it is erased at compile time and the `activity` -> `types`
 // import stays the one real edge between these two modules.
+import type { GOAL_ACTORS, GOAL_REASONS } from './gateway-vocabulary.generated';
 import type gatewayAnswers from '../../../../contract/fixtures/gateway-answers.json';
 import type { ActivityProjection } from './activity';
 import type { LiveViewOwner } from './live-view';
@@ -47,7 +48,16 @@ export interface GatewayConn {
   pinned?: boolean;
 }
 
+export interface GoalTransition {
+  changed_at: number;
+  status: SessionGoal['status'];
+  actor: typeof GOAL_ACTORS[number];
+  reason: typeof GOAL_REASONS[number];
+  turn_id?: string;
+}
+
 export interface SessionGoal {
+  history?: readonly GoalTransition[];
   id: string;
   objective: string;
   status: 'active' | 'paused' | 'blocked' | 'budget_limited' | 'complete' | 'cancelled' | 'cleared';

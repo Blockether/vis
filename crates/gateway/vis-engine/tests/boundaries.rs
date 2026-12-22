@@ -393,3 +393,50 @@ fn child_prefix_reuses_handoff_only_for_the_same_runtime() {
         ]
     );
 }
+
+#[test]
+fn goal_history_tracks_transitions_across_reload_without_meter_ticks() {
+    let first = Goal::replace(None, "g".into(), "Verify the build", None, 100).unwrap();
+    let counted = first.account_reply(&first, None, 125).unwrap();
+    let paused = counted.control(goal::Control::Pause, 150).unwrap().unwrap();
+    let loaded: Goal = serde_json::from_value(json!(paused)).unwrap();
+    let active = loaded.resume_user(&loaded, 200).unwrap();
+    let blocked = active.update_goal("blocked", 300).unwrap();
+    let wire = json!(blocked);
+    assert_eq!(wire["history"].as_array().map(Vec::len), Some(4));
+    assert_eq!(wire["history"][1]["reason"], "pause_command");
+    assert_eq!(wire["history"][2]["reason"], "new_message");
+    assert_eq!(wire["history"][3]["actor"], "model");
+    assert_eq!(wire["history"][3]["changed_at"], 300);
+    assert_eq!(blocked.time_used_ms, 150);
+    assert_schema("gateway", "session_goal", &wire);
+    let next = Goal::replace(Some(&blocked), "new".into(), "Another task", None, 400).unwrap();
+    assert_eq!(json!(next)["history"].as_array().map(Vec::len), Some(1));
+}
+
+#[test]
+fn goal_history_preserves_known_causes_and_bounds_the_snapshot() {
+    let first = Goal::replace(None, "g".into(), "Build", None, 100).unwrap();
+    let mut legacy = json!(first);
+    legacy.as_object_mut().unwrap().remove("history");
+    let old: Goal = serde_json::from_value(legacy).unwrap();
+    assert!(old.history.is_empty());
+    let mut row = old
+        .pause_on_failure(&old, queue::Status::Failed, 200)
+        .unwrap();
+    assert_eq!(row.history.len(), 1);
+    assert_eq!(row.history[0].reason, goal::Reason::TurnFailed);
+    assert_eq!(row.history[0].actor, goal::Actor::Gateway);
+    for now in 201..=332 {
+        let control = if row.status == Status::Paused {
+            goal::Control::Resume
+        } else {
+            goal::Control::Pause
+        };
+        row = row.control(control, now).unwrap().unwrap();
+    }
+    assert_eq!(row.history.len(), 128);
+    assert_eq!(row.history[0].changed_at, 205);
+    assert_eq!(row.history.last().unwrap().changed_at, 332);
+    assert_schema("gateway", "session_goal", &json!(row));
+}

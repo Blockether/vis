@@ -74,7 +74,7 @@ export function useHeaderActions({
   completionState: { refreshSlashCommands },
   responseSettings: { setSettingsOpen },
   appPicker: { refreshAppLaunchers },
-  transcriptJump: { revealTranscriptHit },
+  transcriptJump: { revealTranscriptHit, jumpToTurn },
   headerModel: { isSubagent },
 }: Pick<SessionParts,
   'route' | 'conversation' | 'sessionNotices' | 'turnState' | 'readStatus' | 'artifacts' |
@@ -99,6 +99,13 @@ export function useHeaderActions({
   }, [isActive, loading, searchTarget]);
   const spaces = useSessionSpaces(client, sid, session, setSession, isArchived || isSubagent);
   const headerCommands: SessionHeaderCommands = {
+    jumpToGoalTurn: (id) => jumpToTurn(id, 0),
+    goalExcerpt: (id) => {
+      const turn = turns.find(row => row.turn_id === id);
+      const block = turn?.content?.slice().reverse().find(item => item.type === 'error' ||
+        (item.type === 'prose' && item.phase !== 'progress'));
+      return (block?.markdown ?? block?.text)?.trim().slice(0, 240);
+    },
     spaces,
     exportSession: canExport ? askExport : undefined,
     onMenuOpen: () => { refreshSlashCommands(); void refreshAppLaunchers(); },

@@ -1,5 +1,6 @@
 import { SessionSpaceActions, type SessionSpaces } from './SessionSpaceActions';
 import { CircleAlert, CircleX, Pause, Play, TimerOff } from 'lucide-react';
+import { GoalTimeline, GoalObjective } from './GoalTimeline';
 import { MENU_WIDTH } from '@/components/ui/menu-sizes';
 import { TimeLabel } from '@/components/ui/time-label';
 import { Popover, PopoverContent } from '@/components/ui/popover';
@@ -37,8 +38,9 @@ const GOAL_STATUS = Object.fromEntries(GOAL_STATUSES.map(({ status, title }) => 
 
 
 /** Active wall time includes tools; inactive goals keep their persisted duration. */
-function GoalMark({ goal }: { goal: SessionGoal }) {
-  const now = useClock(goal.status === 'active');
+function GoalMark({ goal, commands }: { goal: SessionGoal; commands: SessionHeaderCommands }) {
+  const [at, setAt] = useState<MenuPosition | null>(null);
+  const now = useClock(goal.status === 'active' || (!!at && (goal.status === 'paused' || goal.status === 'blocked')));
   const elapsed =
     goal.time_used_ms + (goal.status === 'active' ? Math.max(0, now - goal.updated_at) : 0);
   const seconds = Math.floor(elapsed / 1_000);
@@ -48,7 +50,6 @@ function GoalMark({ goal }: { goal: SessionGoal }) {
   const ss = String(seconds % 60).padStart(hours || minutes ? 2 : 1, '0');
   const duration = `${hours ? `${hours}h ` : ''}${hours || minutes ? `${mm}m ` : ''}${ss}s`;
   const label = `Goal: ${GOAL_STATUS[goal.status]} - ${duration}`;
-  const [at, setAt] = useState<MenuPosition | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const details = useRef<HTMLDivElement>(null);
   const { status } = goal;
@@ -87,9 +88,12 @@ function GoalMark({ goal }: { goal: SessionGoal }) {
       </Button>
       <Popover open={!!at} onOpenChange={() => setAt(null)}>
         <PopoverContent ref={details} tabIndex={-1} label="Goal" size="menu" at={at}
-          className="gap-(--layout-xs) overflow-y-auto p-(--layout-md) face-app type-control-detail">
-          <span className={ink}>{GOAL_STATUS[goal.status]} · <TimeLabel>{duration}</TimeLabel></span>
-          <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{goal.objective}</p>
+          className="gap-(--layout-xs) overflow-y-auto p-(--layout-md) face-app type-control-detail outline-none">
+          <GoalObjective text={goal.objective} />
+          <GoalTimeline goal={goal} now={now} excerpt={commands.goalExcerpt} jump={commands.jumpToGoalTurn && ((id) => {
+            setAt(null);
+            commands.jumpToGoalTurn?.(id);
+          })} />
         </PopoverContent>
       </Popover>
     </div>
@@ -108,6 +112,8 @@ export type SessionHeaderModel = Readonly<{
 
 export type SessionHeaderCommands = Readonly<{
   toggleArtifacts: () => void;
+  goalExcerpt?: (id: string) => string | undefined;
+  jumpToGoalTurn?: (id: string) => void;
   /** Show the export formats under `anchor`. Absent for a session without turns. */
   exportSession?: (anchor: AnchorBox, onBack: () => void) => void;
   onMenuOpen?: () => void;
@@ -331,7 +337,7 @@ export function SessionHeader({
         )}
       </div>
       <div className="flex min-w-0 shrink items-center gap-(--layout-gap) self-center pl-(--layout-xs) pr-(--layout-safe-right-lg)">
-        {model.goal && <GoalMark key={model.goal.id} goal={model.goal} />}
+        {model.goal && <GoalMark key={model.goal.id} goal={model.goal} commands={commands} />}
         {panel && (
           <Button size="icon" variant="ghost"
             nativeClick aria-label="Right sidebar" title="Right sidebar" aria-expanded={panel.isOpen} onClick={panel.onToggle}>
