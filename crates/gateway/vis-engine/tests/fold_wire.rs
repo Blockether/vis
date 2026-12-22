@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use vis_engine::{
     cache::{Checkpoint, Completion, Miss, Namespace, Pending, Resume, Standing},
     fold::{Intent, TransportReason},
-    transcript::{fold_message, text_message},
+    transcript::{Step, ToolResult, fold_message, project_history, text_message},
 };
 use vis_llm_providers::{
     canonical::{CanonicalRequest, Content, Message, MessageKind, Role, Route, ToolCall},
@@ -34,6 +34,89 @@ fn encode(route: &Route, messages: &[Message]) -> Vec<u8> {
         other => panic!("unexpected style {other:?}"),
     }
     .body
+}
+
+#[test]
+fn mixed_fold_changes_only_the_gist_in_the_replayed_call() {
+    let intent = Intent {
+        issued_turn: 1,
+        issued_iteration: Some(2),
+        compaction: None,
+        scopes: ["t1/i1".into()].into(),
+        turns: Default::default(),
+        gist: Some("Łódź checked".into()),
+    };
+    for (tool, code) in [
+        (
+            "py3",
+            "work()\nawait fold_session('t1/i1', 'Łódź checked')\nmore()",
+        ),
+        (
+            "py3",
+            "await session.fold_session('t1/i1', 'Łódź checked')\nmore()",
+        ),
+        (
+            "eval",
+            "(work)\n(println (fold-session \"t1/i1\" \"Łódź checked\"))\n(more)",
+        ),
+    ] {
+        let call = ToolCall {
+            id: "call_m".into(),
+            name: tool.into(),
+            input: json!({"code":code,"title":"Title"}),
+        };
+        let step: Step = serde_json::from_value(json!({
+            "position": 2, "turn_position": 1, "input": [], "follow_up": [],
+            "assistant": Message::new(Role::Assistant, vec![Content::ToolCall(call.clone()).into()]),
+            "forms": [{"call": call, "code": code, "finished_at": 1, "result": ToolResult {
+                fold_count: 1, stdout: Some("real result".into()), ..ToolResult::default()
+            }}]
+        })).unwrap();
+        let mut first = step.clone();
+        first.position = 1;
+        let mut steps = [first, step];
+        let before = steps[1].stored_forms();
+        let messages = project_history(&[], &steps, 1, None, std::slice::from_ref(&intent));
+        let Content::ToolCall(sent) = &messages[1].parts[0].content else {
+            panic!("missing call")
+        };
+        assert_eq!(
+            sent.input,
+            json!({"code":code.replace("Łódź checked", "[gist omitted]"),"title":"Title"})
+        );
+        assert_eq!(steps[1].stored_forms(), before);
+        assert_eq!(steps[1].to_wire()["blocks"][0]["code"], code);
+        assert_eq!(
+            messages,
+            project_history(&[], &steps, 1, None, std::slice::from_ref(&intent))
+        );
+        let reasoning = Content::Thinking {
+            text: "route reasoning".into(),
+            signature: Some("signed".into()),
+            redacted: false,
+        };
+        steps[1].assistant.parts.insert(0, reasoning.clone().into());
+        for (provider, model) in ROUTES {
+            let route = Route {
+                provider: provider.into(),
+                model: model.into(),
+            };
+            steps[1].assistant.origin = Some(route.clone());
+            let signed =
+                project_history(&[], &steps, 1, Some(&route), std::slice::from_ref(&intent));
+            assert_eq!(signed[1].parts[0].content, reasoning);
+            let wire = String::from_utf8(encode(&route, &signed)).unwrap();
+            for value in [
+                "Łódź checked",
+                "[gist omitted]",
+                "real result",
+                "more",
+                "route reasoning",
+            ] {
+                assert_eq!(wire.matches(value).count(), 1, "{provider}: {value}");
+            }
+        }
+    }
 }
 
 fn rescue(route: &Route) -> Checkpoint {

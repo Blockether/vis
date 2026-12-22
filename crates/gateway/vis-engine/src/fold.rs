@@ -278,6 +278,8 @@ pub struct Universe {
     pub prior_turns: BTreeSet<u64>,
 }
 
+pub(crate) const OMITTED_GIST: &str = "[gist omitted]";
+
 /// Resolve against a snapshot. Commit the intent under the active run before replying.
 /// Every selector is frozen here so work that settles later cannot disappear.
 pub fn select(
@@ -363,6 +365,12 @@ pub fn select(
             other => Some(other.to_string()),
         })
         .and_then(|s| trim_nonblank(&s).map(str::to_owned));
+    if gist.as_deref() == Some(OMITTED_GIST) {
+        return Err(error(
+            "vis/fold-session-gist",
+            "Supply a summary instead of the replay marker.".into(),
+        ));
+    }
     Ok(Some(Fold {
         intent: Intent {
             compaction: None,
@@ -555,14 +563,20 @@ pub fn fold_owner(ledger: &[Intent], turn: u64, scope: Option<Scope>) -> Option<
 struct Index {
     turns: BTreeMap<u64, usize>,
     steps: BTreeMap<Scope, usize>,
-    receipts: BTreeSet<Scope>,
+    receipts: BTreeMap<Scope, Option<usize>>,
 }
 
 impl Index {
     fn new(ledger: &[Intent]) -> Self {
         let mut visible = Self::default();
         for (index, intent) in ledger.iter().enumerate() {
-            visible.receipts.extend(intent.receipt_scope());
+            if let Some(scope) = intent.receipt_scope() {
+                visible
+                    .receipts
+                    .entry(scope)
+                    .and_modify(|one| *one = None)
+                    .or_insert(Some(index));
+            }
             for turn in intent.turns.iter().filter(|t| **t != intent.issued_turn) {
                 visible.turns.insert(*turn, index);
             }
@@ -612,7 +626,15 @@ impl<'a> Visibility<'a> {
     }
 
     pub(crate) fn is_receipt(&self, scope: Scope) -> bool {
-        self.index.receipts.contains(&scope)
+        self.index.receipts.contains_key(&scope)
+    }
+
+    pub(crate) fn shown_gist(&self, scope: Scope, shown: &[bool]) -> Option<&'a str> {
+        let index = (*self.index.receipts.get(&scope)?)?;
+        if !shown.get(index).copied()? {
+            return None;
+        }
+        self.ledger.get(index)?.gist.as_deref()
     }
 
     pub fn hidden(&self, turn: u64, scope: Option<Scope>) -> bool {

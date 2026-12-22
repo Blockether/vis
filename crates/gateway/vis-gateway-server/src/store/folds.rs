@@ -11,7 +11,7 @@ use tokio::sync::{Mutex, OwnedMutexGuard};
 use vis_engine::{
     fold::{self, FoldError, FoldSnapshot, Intent, Scope, Visibility},
     request_health::HistoryEstimate,
-    transcript::fold_message,
+    transcript::{fold_message, project_mixed_folds},
 };
 use vis_llm_providers::{canonical::Message, codec::chat::History as ChatHistory};
 
@@ -93,6 +93,7 @@ impl Prior {
                 output.extend_from_slice(history.get(span).unwrap_or_default());
             }
         });
+        project_mixed_folds(&mut output, visible, &shown);
         messages.splice(self.start..end, output);
     }
 

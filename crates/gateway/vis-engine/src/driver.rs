@@ -854,6 +854,7 @@ impl<P: Policy> Driver<'_, P> {
                 crate::cache::root_key(self.plan.root.as_deref(), self.plan.leader_id.as_deref());
         }
         let (ledger, mut shown) = self.ports.policy.folds();
+        let current = request.messages.len();
         let spans = finish_replay(
             &mut request.messages,
             &mut shown,
@@ -877,6 +878,14 @@ impl<P: Policy> Driver<'_, P> {
             history: None,
         };
         self.ports.policy.replay_spans(&call, spans);
+        // The fold estimate needs original literals when a later gist replaces an earlier one.
+        if !ledger.is_empty() {
+            crate::transcript::project_mixed_folds(
+                &mut call.request_mut().messages[current..],
+                &ledger.visibility(),
+                &shown,
+            );
+        }
         self.ports.policy.project(&mut call);
         if !self.plan.attachment_descriptors.is_empty() {
             call.history = None;

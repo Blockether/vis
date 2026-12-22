@@ -1,11 +1,14 @@
 """Run the real session worker against a loopback provider after tools/test-env stage."""
 
 import json
+import shutil
 import unittest
 from http.client import HTTPConnection
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from harness import ready
+from stage import staged_packages
 from test_gateways import MODEL, gateway
 
 BLOCKS = [
@@ -26,7 +29,7 @@ BLOCKS = [
 PROGRESS = "Checking the lexer next."
 
 
-def script(requests, blocks, progress=None):
+def script(requests, blocks, progress=None, *, tool="py3"):
     def chat(body):
         if not body.get("tools"):
             return None  # Ignore title and suggestion requests.
@@ -39,7 +42,7 @@ def script(requests, blocks, progress=None):
             "id": f"step-{index}",
             "type": "function",
             "function": {
-                "name": "py3",
+                "name": tool,
                 "arguments": json.dumps({"code": blocks[index]}),
             },
         }
@@ -80,7 +83,118 @@ def interactive_session(client):
 
 
 class FoldReplayTest(unittest.TestCase):
+    def test_only_the_committed_literal_changes_in_mixed_blocks(self):
+        store = staged_packages()
+        self.assertIsNotNone(store, "Run tools/test-env stage first")
+        for path in sorted(store.glob("*/*/vis-runtime.json")):
+            package = json.loads(path.read_text())
+            if "session" in package["roles"]:
+                with self.subTest(runtime=package["id"]):
+                    self.check_mixed_replay(package)
+
+    def check_mixed_replay(self, package):
+        gist = "Łódź build verified"
+        runtime = package["id"]
+        tool = package["session"]["tool"]["name"]
+        if package["language"] == "clojure":
+            blocks = [
+                '(println "old value")',
+                f'(println "sibling output")\n(println (fold-session "t1/i1" "{gist}"))\n'
+                '(println (+ 19 23))',
+                '(println "more work")',
+                '(def note "variable value")\n(println (fold-session "t1/i3" note))',
+            ]
+        else:
+            self.assertEqual(tool, "py3")
+            example = package["session"].get("presentation", {}).get("fold_call", "")
+            fold = "fold_session" if "await fold_session(" in example else "session.fold_session"
+            blocks = [
+                'print("old value")',
+                f'print("sibling output")\nprint(await {fold}("t1/i1", "{gist}"))\n'
+                'print(19 + 23)',
+                'print("more work")',
+                f'note = "variable value"\nprint(await {fold}("t1/i3", note))',
+            ]
+        requests = []
+        with gateway(scripted=False, chat=script(requests, blocks, tool=tool)) as client:
+            if package["language"] == "clojure":
+                command = package["commands"]["session"][0].removeprefix("${").removesuffix("}")
+                interpreter = shutil.which(command)
+                if not interpreter:
+                    self.skipTest(f"Install {command} to run the external interpreter.")
+                client.close()
+                with (Path(client.env["VIS_HOME"]) / "config.yml").open("a") as config:
+                    config.write(f"\nruntime_settings:\n  {runtime}:\n")
+                    config.write(f"    interpreter: {json.dumps(interpreter)}\n")
+                client.start()
+            first = client.cli(
+                "--runtime", runtime, "-p", "--json", "--persist", "--provider",
+                "script", "--model", MODEL, "Work and fold.", remote=client,
+            )
+            sid = json.loads(first.stdout)["session_id"]
+            client.prompt("Continue.", session=sid)
+            client.close()
+            client.start()
+            client.prompt("Check again.", session=sid)
+            history = client.export(sid).stdout
+
+        self.assertIn(blocks[1], history)
+        self.assertIn(blocks[3], history)
+        self.assertEqual(len(requests), len(blocks) + 3)
+        for index in (2, 4, 5, 6):
+            with self.subTest(request=index):
+                messages = requests[index]
+                text = json.dumps(messages, ensure_ascii=False)
+                self.assertIn(
+                    {"role": "user", "content": f"[Working memory: t1/i1]\n{gist}"},
+                    messages,
+                )
+                calls = [c for m in messages for c in m.get("tool_calls", [])]
+                code = [json.loads(c["function"]["arguments"])["code"] for c in calls]
+                results = [m for m in messages if m["role"] == "tool"]
+                self.assertEqual([r["tool_call_id"] for r in results], [c["id"] for c in calls])
+                self.assertEqual(results[0]["content"].count("sibling output"), 1)
+                self.assertIn("folded t1/i1", results[0]["content"])
+                self.assertIn("42", results[0]["content"])
+                if index >= 4:
+                    self.assertEqual(code[1:], [blocks[3]])
+                    self.assertIn("folded t1/i3", results[1]["content"])
+                self.assertEqual(code[0], blocks[1].replace(gist, "[gist omitted]"))
+                self.assertEqual(text.count(gist), 1)
+
+    def test_helper_and_superseded_literal_keep_their_source(self):
+        requests = []
+        blocks = [
+            'print("initial")',
+            'await fold_session("t1/i1", "original finding")\nprint(12 + 6)',
+            'await fold_session("t1/i1", "[gist omitted]")',
+            'async def save(note):\n    return await fold_session("t1/i1", note)\n'
+            'print(await save("updated finding"))',
+        ]
+        with gateway(scripted=False, chat=script(requests, blocks)) as client:
+            sid = client.prompt("Update the finding.")["session_id"]
+            client.close()
+            client.start()
+            client.prompt("Check the change.", session=sid)
+        self.assertIn("replay marker", requests[3][-1]["content"])
+        self.assertEqual(len(requests), 6)
+        for messages in requests[4:]:
+            self.assertIn(
+                {"role": "user", "content": "[Working memory: t1/i1]\nupdated finding"},
+                messages,
+            )
+            calls = [c for m in messages for c in m.get("tool_calls", [])]
+            self.assertEqual(
+                [json.loads(c["function"]["arguments"])["code"] for c in calls],
+                [blocks[1], blocks[3]],
+            )
+
     def test_current_fold_keeps_the_prior_wire_prefix(self):
+        for suffix in ("", "\nprint(7 * 9)"):
+            with self.subTest(mixed=bool(suffix)):
+                self.check_prior_prefix(suffix)
+
+    def check_prior_prefix(self, suffix):
         requests = []
         # Start the runtime before measuring so the standing context stays fixed.
         steps = [
@@ -89,7 +203,7 @@ class FoldReplayTest(unittest.TestCase):
             'print("prior")',
             None,
             'print("discard")',
-            'await fold_session("t3/i1", "Retained fact")',
+            'await fold_session("t3/i1", "Retained fact")' + suffix,
         ]
         with gateway(
             scripted=False, chat=script(requests, steps), cache_route=True
@@ -110,6 +224,8 @@ class FoldReplayTest(unittest.TestCase):
         )
         self.assertEqual(after[: len(before)], before)
         self.assertEqual(json.dumps(after).count("Retained fact"), 1)
+        if suffix:
+            self.assertIn("63", after[-1]["content"])
         self.assertNotIn("discard", json.dumps(after[len(before) :]))
 
     def test_fold_replay_across_turns_and_restart(self):
@@ -156,7 +272,7 @@ class FoldReplayTest(unittest.TestCase):
                     with self.subTest(step=step):
                         memory = f"[Working memory: t1/i{step}]\n{gist}"
                         self.assertIn({"role": "user", "content": memory}, messages)
-                        if step not in (5, 8):  # Mixed code can still contain its gist.
+                        if step != 8:  # Keep the source of a failed block.
                             self.assertEqual(text.count(gist), 1, gist)
                 for step in (3, 10, 11):
                     self.assertEqual(text.count(f"folded t1/i{step} ·"), 1)
@@ -168,7 +284,7 @@ class FoldReplayTest(unittest.TestCase):
                     m for m in messages if "RuntimeError: after fold" in str(m)
                 )
                 self.assertEqual(error["role"], "user")
-                self.assertIn("raise RuntimeError", error["content"])
+                self.assertIn(BLOCKS[8], error["content"])
                 # Only the mixed block still has a tool call and a matching result.
                 calls = [c for m in messages for c in m.get("tool_calls", [])]
                 results = [m for m in messages if m["role"] == "tool"]

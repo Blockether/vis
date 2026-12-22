@@ -5,7 +5,7 @@ use std::{cmp::Ordering, ops::Range, sync::Arc};
 use vis_engine::{
     fold::{FoldSnapshot, Scope},
     request_health::estimate_input,
-    transcript::fold_message,
+    transcript::{fold_message, project_mixed_folds},
 };
 
 struct Replay {
@@ -44,6 +44,9 @@ impl Replay {
             cursor = span.end;
         }
         projected.extend_from_slice(messages.get(cursor..)?);
+        if let Some((_, span)) = self.spans.first() {
+            project_mixed_folds(projected.get_mut(span.start..)?, &visible, &shown);
+        }
         *messages = projected;
         if let Some(prior) = &self.prior {
             prior.project(messages, &visible);

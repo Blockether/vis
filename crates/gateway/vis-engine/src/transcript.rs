@@ -1,6 +1,8 @@
 //! Settled turn items and their model replay.
 
 mod fold_call;
+mod mixed_fold;
+pub use mixed_fold::project_mixed_folds;
 
 use crate::stdout::{preview, without_tables};
 use crate::{
@@ -367,6 +369,7 @@ impl Step {
         let mut ordinal = 0;
         let mut results = Vec::new();
         let mut receipts = Vec::new();
+        let mut single_fold = false;
         assistant.parts.retain_mut(|p| match &mut p.content {
             Content::Thinking { .. } => old_turn.is_none() && same_route && !failed,
             Content::ToolCall(call) if paired => {
@@ -381,6 +384,11 @@ impl Step {
                     receipts.push(form);
                     return false;
                 }
+                single_fold = self.forms.len() == 1
+                    && form.result.fold_count == 1
+                    && !form.result.fatal
+                    && !form.result.is_timeout
+                    && call.input.get("code").and_then(Value::as_str) == Some(&form.code);
                 let mut text = form.result.replay_text();
                 if blank(&text) {
                     text = self.no_output_text.clone().unwrap_or_default();
@@ -432,6 +440,9 @@ impl Step {
         });
         if !results.is_empty() {
             let mut message = Message::new(Role::User, results).with_kind(MessageKind::ToolResult);
+            if single_fold {
+                message.parts.mark_single_fold();
+            }
             if protected {
                 message.parts.mark_protected_step();
             }
@@ -592,6 +603,7 @@ pub fn project_history(
         target,
         &visible,
     );
+    project_mixed_folds(&mut messages, &visible, &shown);
     messages
 }
 
@@ -1008,6 +1020,56 @@ mod tests {
                 if id == expected && text == "# t3/i2\n42\n\nqueue changed")
             );
         }
+    }
+
+    #[test]
+    fn a_mixed_fold_needs_one_visible_commit_on_its_own_step() {
+        let code = "work()\nawait fold_session('t3/i1', 'first finding')";
+        let mut first = tool_step();
+        first.position = 1;
+        let mut step = fold_step(code);
+        let intent: Intent = serde_json::from_value(json!({
+            "issued_turn":3,"issued_iteration":2,"scopes":["t3/i1"],"gist":"first finding"
+        }))
+        .unwrap();
+        let later = Intent {
+            issued_iteration: Some(3),
+            gist: Some("new result".into()),
+            ..intent.clone()
+        };
+        let replay = |step: &Step, ledger: &[Intent]| {
+            let messages = project_history(&[], &[first.clone(), step.clone()], 3, None, ledger);
+            serde_json::to_string(&messages).unwrap()
+        };
+        let one = std::slice::from_ref(&intent);
+        assert!(replay(&step, one).contains("[gist omitted]"));
+        let replaced = replay(&step, &[intent.clone(), later.clone()]);
+        assert!(replaced.contains(code.lines().last().unwrap()));
+        assert!(replaced.contains("new result"));
+        for ledger in [
+            vec![],
+            vec![later],
+            vec![Intent {
+                issued_iteration: None,
+                ..intent.clone()
+            }],
+            vec![Intent {
+                scopes: ["t3/i9".into()].into(),
+                ..intent.clone()
+            }],
+            vec![intent.clone(), intent.clone()],
+        ] {
+            assert!(!replay(&step, &ledger).contains("[gist omitted]"));
+        }
+        for count in [0, 2] {
+            step.forms[0].result.fold_count = count;
+            assert!(!replay(&step, one).contains("[gist omitted]"));
+        }
+        step.forms[0].result.fold_count = 1;
+        step.forms[0].result.error = Some("failed later".into());
+        let failed = replay(&step, one);
+        assert!(failed.contains("failed later"));
+        assert!(!failed.contains("[gist omitted]"));
     }
 
     #[test]
