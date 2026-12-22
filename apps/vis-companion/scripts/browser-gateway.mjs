@@ -565,14 +565,14 @@ async function run(engine) {
               const save = async text => {
                 await press(notes.getByRole('button', { name: 'Attach', exact: true }));
                 await press(notes.getByRole('button', { name: 'Markdown', exact: true }));
-                await notes.getByRole('textbox').fill(text);
+                await notes.getByRole('textbox', { name: 'Markdown' }).fill(text);
                 await press(notes.getByRole('button', { name: 'Save Markdown attachment' }));
                 await notes.getByText('Attachment saved', { exact: true }).waitFor();
               };
               const report = notes.getByRole('button', { name: 'Analytics / report.txt' });
               await save('Private draft');
               const discover = notes.getByRole('button', { name: 'Check shared projects' });
-              assert.equal(await page.getByText(/Analytics|report.txt/).count(), 0);
+              assert.equal(await page.getByText(/Analytics|baseline.txt|report.txt/).count(), 0);
               await press(discover);
               await notes.getByText('No shared projects', { exact: true }).waitFor();
               const sharing = alice.getByRole('region', { name: 'Project sharing' });
@@ -581,6 +581,17 @@ async function run(engine) {
               await manage('Share read-only with Bob');
               await sharing.getByText('Shared read-only with Bob', { exact: true }).waitFor();
               await press(discover);
+              const baseline = notes.getByRole('button', { name: 'Analytics / baseline.txt' });
+              const filter = notes.getByLabel('Filter shared files');
+              await baseline.waitFor();
+              await report.waitFor();
+              const beforeFilter = calls;
+              await filter.fill('base');
+              assert.equal(await report.count(), 0);
+              assert.equal(calls, beforeFilter);
+              await press(baseline);
+              await inspect('baseline.txt', '35');
+              await filter.fill('');
               await press(report);
               await notes.getByText('Owner · Alice · Read only', { exact: true }).waitFor();
               await inspect('report.txt', '42');
@@ -707,9 +718,11 @@ async function run(engine) {
               await sharing.getByText('Shared read-only with Bob', { exact: true }).waitFor();
               await press(report);
               await notes.getByText('Shared project access lost', { exact: true }).waitFor();
-              assert.equal(await notes.getByText(/Analytics|report.txt|Owner · Alice/).count(), 0);
+              assert.equal(await notes.getByText(/Analytics|baseline.txt|report.txt|Owner · Alice/).count(), 0);
               await press(notes.getByRole('button', { name: 'Return to Personal' }));
               assert.equal(await report.count(), 0);
+              assert.equal(await baseline.count(), 0);
+              assert.equal(await filter.count(), 0);
               await press(discover);
               await press(report);
               await inspect('report.txt', '42');
@@ -721,7 +734,7 @@ async function run(engine) {
               await press(notes.getByRole('button', { name: 'Return to Personal' }));
               await press(discover);
               await notes.getByText('No shared projects', { exact: true }).waitFor();
-              assert.equal(await page.getByText(/Analytics|report.txt/).count(), 0);
+              assert.equal(await page.getByText(/Analytics|baseline.txt|report.txt/).count(), 0);
               await press(notes.getByRole('button', { name: 'Open saved attachment' }));
               await inspect('attachment.md', activations);
               await save('Still private');
@@ -735,7 +748,7 @@ async function run(engine) {
               assert.equal(await page.getByText('Monthly analysis').count(), 0);
               assert.notEqual(personal, ownerProject);
               assert.equal(await council.getByText('Account activations: 42 (35 + 7)', { exact: true }).count(), 0);
-              assert.equal(await alice.getByText(/Still private|Private draft|report.txt/).count(), 0);
+              assert.equal(await alice.getByText(/Still private|Private draft|baseline.txt|report.txt/).count(), 0);
             }
             const ids = await page.evaluate(() => window.sessionIds);
             assert.equal(ids.length, 1);
@@ -748,7 +761,7 @@ async function run(engine) {
         await loginOwner();
         assert.ok(!new Set(ownerSession).has(session));
         assert.equal(ownerCalls, 36);
-        assert.equal(calls, 33);
+        assert.equal(calls, 34);
       }
       await checkSaved();
       assert.equal(unexpected, false);

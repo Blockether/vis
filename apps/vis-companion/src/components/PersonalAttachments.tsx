@@ -4,20 +4,42 @@ import { sharedAttachment, type SharedAttachment } from '../lib/shared-attachmen
 import { ConversationAttachment } from './ChatContent';
 import { Button } from './ui/button';
 import { Checkbox } from './ui/checkbox';
+import { Input } from './ui/input';
 import { Textarea } from './ui/textarea';
 
 type Draft = { text: string; format: 'markdown' | 'text' };
-type SharedFile = { project: string; name: string; path: string; owner: string; selection: string };
+type SharedFile = { project: string; name: string; paths: string[]; owner: string; selection: string };
 const lostAccess = 'Shared project access lost';
 
 function denied(error: unknown) {
   return error instanceof Error && 'status' in error && error.status === 403;
 }
 
-function SharedProject({ file, busy, open }: { file: SharedFile; busy: boolean; open: () => void }) {
+function safePath(path: string) {
+  return typeof path === 'string' && !/[\\:\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/u.test(path) &&
+    new TextEncoder().encode(path).length <= 4096 &&
+    path.split('/').every(part => !!part && part !== '.' && part !== '..' && !/^\.vis-note-/i.test(part));
+}
+
+function listing(file: SharedFile | null | undefined, personal: string) {
+  if (!file || file.project === personal || !Array.isArray(file.paths)) return undefined;
+  return { ...file, paths: [...new Set(file.paths.filter(safePath))] };
+}
+
+function SharedProject({ file, busy, open }: { file: SharedFile; busy: boolean; open: (path: string) => void }) {
+  const [filter, setFilter] = useState('');
+  const query = filter.trim().toLowerCase();
+  const matches = file.paths.filter(path => path.toLowerCase().includes(query));
   return <div className="flex flex-col gap-(--layout-xs)">
-    <Button disabled={busy} onClick={open}>{file.name} / {file.path}</Button>
     <p className="type-control-caption text-muted break-words">Owner · {file.owner} · Read only</p>
+    {file.paths.length > 1 && (
+      <Input aria-label="Filter shared files" placeholder="Filter shared files" autoComplete="off"
+        value={filter} onChange={event => setFilter(event.target.value)} />
+    )}
+    {matches.map(path => (
+      <Button key={path} disabled={busy} onClick={() => open(path)}>{file.name} / {path}</Button>
+    ))}
+    {!matches.length && <p>{query ? 'No matching files' : 'No shared files'}</p>}
   </div>;
 }
 
@@ -243,7 +265,7 @@ function Editor({ access }: { access: PersonalAttachmentAccess }) {
   const personal = useRef<HTMLElement>(null);
   const [draft, edit] = useState<Draft>();
   const [saved, remember] = useState('');
-  const [shared, share] = useState(access.shared);
+  const [shared, share] = useState(() => listing(access.shared, access.personal));
   const [preview, present] = useState<PendingAttachment>();
   const [message, display] = useState('');
   const [busy, pending] = useState(false);
@@ -291,12 +313,12 @@ function Editor({ access }: { access: PersonalAttachmentAccess }) {
   }
 
   async function discover() {
-    const file = await access.discover?.();
-    share(file ?? undefined);
+    const file = listing(await access.discover?.(), access.personal);
+    share(file);
     if (!file) display('No shared projects');
   }
 
-  async function run(read?: 'discover' | { project: string; path: string }) {
+  async function run(read?: 'discover' | { project: string; path: string; selection?: string }) {
     if (flight.current) return;
     if (read === 'discover' && !access.discover) return;
     if (!read && (!draft || !validText(draft.text))) return;
@@ -343,7 +365,8 @@ function Editor({ access }: { access: PersonalAttachmentAccess }) {
         </Button>
       )}
       {shared && (
-        <SharedProject file={shared} busy={busy || !!review} open={() => void run(shared)} />
+        <SharedProject file={shared} busy={busy || !!review} open={path =>
+          void run({ project: shared.project, path, selection: shared.selection })} />
       )}
       {preview && <ConversationAttachment attachment={preview} />}
       {saved && council && !draft && (

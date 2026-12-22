@@ -19,7 +19,7 @@ function access(): PersonalAttachmentAccess {
   return {
     personal: 'home',
     save: vi.fn().mockResolvedValue('result.txt'),
-    shared: { project: 'shared', name: 'Analytics', path: 'report', owner: 'Alice', selection: 'first-listing' },
+    shared: { project: 'shared', name: 'Analytics', paths: ['report'], owner: 'Alice', selection: 'first-listing' },
     preview: vi.fn().mockResolvedValue(payload('private result')),
   };
 }
@@ -539,5 +539,56 @@ it('never refreshes a missing selection implicitly', async () => {
   render(<PersonalAttachments access={{ ...host, shared }} />);
   click('Analytics / report');
   await screen.findByText('Project unavailable');
+  expect(host.preview).not.toHaveBeenCalled();
+});
+
+it('filters only listed paths locally and opens the exact nested result with its listing', async () => {
+  const host = access();
+  const shared = { ...host.shared!, paths: ['report.txt', 'weekly/Overview.md'] };
+  const discover = vi.fn(async () => shared);
+  render(<PersonalAttachments access={{ ...host, shared: undefined, discover }} />);
+  click('Check shared projects');
+  await screen.findByText('Analytics / report.txt');
+  expect(screen.getByText('Analytics / weekly/Overview.md')).toBeVisible();
+  expect(screen.getAllByText('Owner · Alice · Read only')).toHaveLength(1);
+  const filter = screen.getByRole('textbox', { name: 'Filter shared files' });
+  fireEvent.change(filter, { target: { value: 'absent' } });
+  expect(screen.getByText('No matching files')).toBeVisible();
+  expect(screen.queryByText(/Analytics \//)).toBeNull();
+  fireEvent.change(filter, { target: { value: 'overVIEW' } });
+  expect(screen.queryByText('Analytics / report.txt')).toBeNull();
+  expect(discover).toHaveBeenCalledTimes(1);
+  expect(host.preview).not.toHaveBeenCalled();
+  click('Analytics / weekly/Overview.md');
+  await readText('private result');
+  expect(host.preview).toHaveBeenCalledExactlyOnceWith('shared', 'weekly/Overview.md', 'first-listing');
+});
+
+it('drops all paths and filter on denial and starts the next listing unfiltered', async () => {
+  const host = access();
+  const shared = { ...host.shared!, paths: ['report.txt', 'plans.md'] };
+  const discover = vi.fn(async () => ({ ...shared, selection: 'fresh' }));
+  vi.mocked(host.preview).mockRejectedValueOnce(Object.assign(new Error('Denied'), { status: 403 }));
+  render(<PersonalAttachments access={{ ...host, shared, discover }} />);
+  const filter = () => screen.getByRole('textbox', { name: 'Filter shared files' });
+  fireEvent.change(filter(), { target: { value: 'plans' } });
+  click('Analytics / plans.md');
+  await screen.findByText('Shared project access lost');
+  expect(screen.queryByRole('textbox', { name: 'Filter shared files' })).toBeNull();
+  expect(screen.queryByText(/Analytics|Alice|plans|report/)).toBeNull();
+  click('Check shared projects');
+  await screen.findByText('Analytics / report.txt');
+  expect(filter()).toHaveValue('');
+  expect(screen.getByText('Analytics / plans.md')).toBeVisible();
+});
+
+it('never offers unsafe paths and deduplicates authorized file names', () => {
+  const host = access();
+  const paths = ['ok.txt', 'ok.txt', '', '.', '..', '/private', 'a/../b', 'a/./b', 'a//b', 'a/',
+    'C:x', 'a\\b', 'a\0b', 'a\tb', 'a/.VIS-NOTE-temp', 'a\u202eb', 'ą'.repeat(2049)];
+  render(<PersonalAttachments access={{ ...host, shared: { ...host.shared!, paths } }} />);
+  const buttons = screen.getAllByRole('button', { name: /^Analytics/ });
+  expect(buttons).toHaveLength(1);
+  expect(buttons[0]).toHaveTextContent('Analytics / ok.txt');
   expect(host.preview).not.toHaveBeenCalled();
 });

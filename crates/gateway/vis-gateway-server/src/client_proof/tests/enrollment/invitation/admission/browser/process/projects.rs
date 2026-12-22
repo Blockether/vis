@@ -117,6 +117,7 @@ pub(super) fn exercise(
     ] {
         fs::DirBuilder::new().mode(0o700).create(path).unwrap();
     }
+    fs::write(fixture.join("analytics/baseline.txt"), "35").unwrap();
     fs::write(fixture.join("analytics/report.txt"), "42").unwrap();
     let rt = tokio::runtime::Handle::current();
     let (store, mut admin, worker) = rt
@@ -194,11 +195,13 @@ pub(super) fn exercise(
     let mut owner = owner;
     let mut alice = alice;
     let mut unselected: Option<String> = None;
-    for (position, step) in [0, 1, 2, 3, 4, 5, 6, 7, 5, 6, 7, 10, 11, 8, 9]
+    // Both initial previews use the selection from the same authorized listing.
+    const BASELINE: usize = 12;
+    for (position, step) in [0, BASELINE, 1, 2, 3, 4, 5, 6, 7, 5, 6, 7, 10, 11, 8, 9]
         .into_iter()
         .enumerate()
     {
-        let revoked = position == 7;
+        let revoked = position == 8;
         if step == 7 {
             let request = post.recv_timeout(WAIT).unwrap();
             let link = pair.joined_space().to_owned();
@@ -663,9 +666,9 @@ pub(super) fn exercise(
                 false,
             );
         }
-        if matches!(step, 1 | 7 | 8 | 10 | 11) {
+        if matches!(step, BASELINE | 7 | 8 | 10 | 11) {
             let actions: &[(&str, usize)] = match step {
-                1 => &[
+                BASELINE => &[
                     ("discover", 4),
                     ("manage", 3),
                     ("share", 8),
@@ -706,19 +709,34 @@ pub(super) fn exercise(
                     let mut value = json!(true);
                     match command {
                         "discover" => {
-                            let mut shared = serde_json::Value::Null;
                             let selection = shared_picker.select(&mut requests, bob(), ANALYTICS);
                             if matches!(index, 5 | 40) {
                                 let selection = selection?;
-                                shared_picker.request(&mut requests,bob(),ANALYTICS,&selection,Query::Search(""),|reply|{
-                                    let Reply::Names(paths)=reply else{panic!("expected a listing")};
-                                    assert_eq!(paths,["report.txt"]);
-                                    shared=json!({"project":ANALYTICS,"name":"Analytics","owner":"Alice","path":paths[0],"selection":selection});
-                                })?;
-                            } else {
-                                assert!(selection.is_err());
+                                shared_picker.request(
+                                    &mut requests, bob(), ANALYTICS, &selection, Query::Search(""),
+                                    |reply| {
+                                        let Reply::Names(paths) = reply else { panic!("expected a listing") };
+                                        assert_eq!(paths, ["baseline.txt", "report.txt"]);
+                                        let shared = json!({
+                                            "project":ANALYTICS, "name":"Analytics", "owner":"Alice",
+                                            "paths":paths, "selection":selection
+                                        });
+                                        request.accepted.send(serde_json::to_vec(
+                                            &json!({"next":next,"value":{"shared":shared}})
+                                        ).unwrap()).unwrap();
+                                    },
+                                )?;
+                                return Ok((
+                                    browser,
+                                    owner,
+                                    alice,
+                                    pending,
+                                    manager,
+                                    shared_picker,
+                                ));
                             }
-                            value = json!({"shared":shared});
+                            assert!(selection.is_err());
+                            value = json!({"shared":null});
                         }
                         "manage" => {
                             let offer = pending.take().unwrap();
@@ -786,10 +804,11 @@ pub(super) fn exercise(
 
         let next = match step {
             0 => Some(tickets[1].clone()),
+            BASELINE => Some(tickets[47].clone()),
             1..=2 => Some(tickets[step + 5].clone()),
-            5 if position == 8 => Some(tickets[29].clone()),
+            5 if position == 9 => Some(tickets[29].clone()),
             3..=5 => Some(tickets[step + 17].clone()),
-            6 => Some(tickets[if position == 6 { 26 } else { 38 }].clone()),
+            6 => Some(tickets[if position == 7 { 26 } else { 38 }].clone()),
             7 => Some(tickets[39].clone()),
             10 => Some(tickets[42].clone()),
             11 => Some(tickets[43].clone()),
@@ -905,9 +924,25 @@ pub(super) fn exercise(
                             Reply::Saved(name) => json!({"saved":name}),
                             Reply::Preview(text) => {
                                 let Action::Preview { path, .. } = &input.action else { unreachable!() };
-                                let format = TextFormat::from_path(path).unwrap();
+                                let Some(format) = TextFormat::from_path(path) else {
+                                    answer.take().unwrap().send(serde_json::to_vec(
+                                        &json!({"value":{"denied":true},"next":next})
+                                    ).unwrap()).unwrap();
+                                    return;
+                                };
+                                let filename = if project == ANALYTICS {
+                                    let expected = if step == BASELINE {
+                                        ("baseline.txt", "35")
+                                    } else {
+                                        ("report.txt", "42")
+                                    };
+                                    assert_eq!((path.as_str(), text.as_str()), expected);
+                                    path.clone()
+                                } else {
+                                    format!("attachment.{}",format.extension())
+                                };
                                 json!({"attachment":{
-                                    "filename": if project == ANALYTICS {"report.txt".to_owned()} else {format!("attachment.{}",format.extension())},
+                                    "filename": filename,
                                     "media_type":format.media_type(), "size":text.len(), "version":1,
                                     "base64":vis_codec::base64::base64_encode(text.as_bytes())
                                 }})
@@ -930,7 +965,7 @@ pub(super) fn exercise(
                         .send(serde_json::to_vec(&json!({"value":{"denied":true},"next":next})).unwrap())
                         .unwrap();
                 } else {
-                    assert_eq!(project, if matches!(step, 1 | 10) { ANALYTICS } else { &personal });
+                    assert_eq!(project, if matches!(step, BASELINE | 1 | 10) { ANALYTICS } else { &personal });
                     run()?;
                 }
                 Ok((browser, shared_picker, pair))
@@ -975,7 +1010,7 @@ pub(super) fn exercise(
         .accepted
         .send(serde_json::to_vec(&json!({"next":null,"value":value})).unwrap())
         .unwrap();
-    assert_eq!(fs::read_dir(fixture.join("analytics")).unwrap().count(), 1);
+    assert_eq!(fs::read_dir(fixture.join("analytics")).unwrap().count(), 2);
     drop((store, admin));
     worker.join().unwrap();
 }
