@@ -1,7 +1,20 @@
+import type { KatexOptions } from 'katex';
 import type { Root } from 'mdast';
 import { visit } from 'unist-util-visit';
 import 'katex/dist/katex.min.css';
 import './markdown-math.css';
+
+export const mathOptions: KatexOptions = {
+  maxExpand: 500,
+  maxSize: 20,
+  // KaTeX writes global definitions into this object. Start fresh for each formula.
+  get macros() {
+    return { '\\textsc': '\\htmlClass{math-small-caps}{\\text{#1}}' };
+  },
+  // Allow only the fixed class used by the small caps macro.
+  trust: (context) => context.command === '\\htmlClass' && context.class === 'math-small-caps',
+  strict: (code) => code === 'htmlExtension' ? 'ignore' : 'warn',
+};
 
 /** A single-line $$…$$ is inline math to remark. Keep the author's display intent. */
 export function remarkMathDelimiters() {

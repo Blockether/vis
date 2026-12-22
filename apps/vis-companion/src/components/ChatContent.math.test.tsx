@@ -61,3 +61,22 @@ it('skips display math only after measuring it and releases the observer', () =>
     vi.unstubAllGlobals();
   }
 });
+
+it('sets solver names in small caps without allowing arbitrary HTML classes', () => {
+  const { container } = render(<Markdown>{String.raw`$$ C^\star = \min\{T:\ \textsc{Feasible}(T)\} $$
+
+Inline $\textsc{Fast Path}$ and $\htmlClass{hidden}{x}$.`}</Markdown>);
+  const labels = container.querySelectorAll('.katex-html .math-small-caps');
+  expect(labels).toHaveLength(2);
+  expect(labels[0]).toHaveTextContent('Feasible');
+  expect(labels[1]).toHaveTextContent('Fast Path');
+  expect(container.querySelector('.katex-display .katex-html')).not.toHaveTextContent('\\textsc');
+  expect(container.querySelector('.katex-html .hidden')).toBeNull();
+});
+
+it('isolates macro definitions between formulas', () => {
+  const { container } = render(<Markdown>{String.raw`$\gdef\textsc#1{changed}x$
+
+$\textsc{Original}$`}</Markdown>);
+  expect(container.querySelector('.math-small-caps')).toHaveTextContent('Original');
+});

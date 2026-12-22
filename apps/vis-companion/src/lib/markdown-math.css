@@ -4,3 +4,8 @@
   overscroll-behavior-x: contain;
   padding-block: 0.25em;
 }
+
+.katex .math-small-caps {
+  font-variant-caps: small-caps;
+  font-synthesis: small-caps;
+}

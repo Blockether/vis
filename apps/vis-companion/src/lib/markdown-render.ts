@@ -6,7 +6,7 @@ import { Fragment, jsx, jsxs } from 'react/jsx-runtime';
 import { defaultUrlTransform, type Components, type Options } from 'react-markdown';
 import rehypeKatex from 'rehype-katex';
 import remarkMath from 'remark-math';
-import { measureEquation, remarkMathDelimiters } from './markdown-math';
+import { mathOptions, measureEquation, remarkMathDelimiters } from './markdown-math';
 import remarkParse from 'remark-parse';
 import remarkRehype from 'remark-rehype';
 import { unified } from 'unified';
@@ -51,7 +51,7 @@ export function markdownRenderer(settings: MarkdownSettings): MarkdownRenderer {
     .use(settings.remarkPlugins ?? [])
     .use(remarkRehype, { allowDangerousHtml: true })
     .use(settings.rehypePlugins ?? [])
-    .use(math ? [[rehypeKatex, { trust: false, maxExpand: 500, maxSize: 20 }]] : [])
+    .use(math ? [[rehypeKatex, mathOptions]] : [])
     .freeze();
   made += 1;
   const prefix = `${made}\u0000`;
