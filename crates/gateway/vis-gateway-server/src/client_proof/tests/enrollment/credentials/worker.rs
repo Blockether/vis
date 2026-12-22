@@ -42,6 +42,7 @@ struct HostPolicy {
     revoke_after: Cell<Option<u8>>,
     revision: Cell<u8>,
     moved: Cell<bool>,
+    shared_project: bool,
 }
 impl Members for HostPolicy {
     fn owner(&self, gateway: IdentityId, human: IdentityId) -> Result<String, Invalid> {
@@ -71,7 +72,8 @@ impl Policy for HostPolicy {
         if !self.active.get() {
             return Err(Invalid);
         }
-        let project = if (t.human == self.owners[0].0) ^ self.moved.get() {
+        let on_left = t.human == self.owners[0].0 || self.shared_project;
+        let project = if on_left ^ self.moved.get() {
             LEFT
         } else {
             RIGHT
@@ -157,6 +159,12 @@ fn real_private_worker() {
     ));
 }
 fn exercise(resources: Option<PathBuf>) {
+    // The same directory is never a grant. Repeat with the same project ID too.
+    for shared_project in [false, true] {
+        exercise_pair(resources.as_deref(), shared_project);
+    }
+}
+fn exercise_pair(resources: Option<&Path>, shared_project: bool) {
     let (_, dir) = crate::host::runtime::scratch::create("vis-worker-").unwrap();
     let gateway = history(Kind::Gateway, 1, 2);
     let alice = Parties {
@@ -189,7 +197,9 @@ fn exercise(resources: Option<PathBuf>) {
     }
     let grants = [
         projects.issue(0, LEFT, Right::Execute).unwrap(),
-        projects.issue(1, RIGHT, Right::Execute).unwrap(),
+        projects
+            .issue(1, if shared_project { LEFT } else { RIGHT }, Right::Execute)
+            .unwrap(),
         projects.issue(0, RIGHT, Right::Execute).unwrap(),
     ];
     let policy = HostPolicy {
@@ -203,6 +213,7 @@ fn exercise(resources: Option<PathBuf>) {
         revoke_after: Cell::new(None),
         revision: Cell::new(1),
         moved: Cell::new(false),
+        shared_project,
     };
     let sessions = Sessions {
         authority: &auth,
@@ -300,6 +311,18 @@ fn exercise(resources: Option<PathBuf>) {
     assert!(bind(&left, &sid, Start::Resume).is_err());
     assert!(l.binding(&agent).is_err());
     assert!(l.binding(&right).is_err());
+    assert!(r.binding(&left).is_err());
+    assert!(r.binding(&agent).is_err());
+    assert!(child.binding(&right).is_err());
+    assert!(bind(&right, &sid, Start::Resume).is_err());
+    assert!(bind(&left, &other, Start::Resume).is_err());
+    if shared_project {
+        let alice_grant = policy.execution(a, &sid, Source::Direct).unwrap();
+        let bob_grant = policy.execution(b, &other, Source::Direct).unwrap();
+        assert_eq!(alice_grant.project, bob_grant.project);
+        assert!(Permit::issue(b, &other, agent.source, alice_grant).is_err());
+        assert!(Permit::issue(a, &sid, agent.source, bob_grant).is_err());
+    }
     let ac = call(l.binding(&left).unwrap().tool);
     let bc = call(r.binding(&right).unwrap().tool);
     let cc = call(child.binding(&agent).unwrap().tool);
@@ -319,13 +342,27 @@ fn exercise(resources: Option<PathBuf>) {
     assert!(Jail::load(&dir, &dir).is_err());
     if let Some(resources) = resources {
         probe(&dir, &policy.entry);
-        let jail = Jail::load(&resources, &dir).unwrap();
+        let jail = Jail::load(resources, &dir).unwrap();
         // A malformed or foreign call must stop before policy lookup, not just
         // return an error after starting a worker. The next lookup trips this latch.
         policy.revoke_after.set(Some(0));
-        for name in ["shell", "session.task_operation", "council", "extension"] {
-            assert!(l.invoke(&call(name.into()), &left, &jail).is_err());
+        for name in [
+            "shell",
+            "session.shell",
+            "session.shell_operation",
+            "session.shell_wait",
+            "session.task_operation",
+            "session.pool",
+            "council",
+            "extension",
+        ] {
+            let foreign = call(name.into());
+            assert!(l.invoke(&foreign, &left, &jail).is_err());
+            assert!(r.invoke(&foreign, &right, &jail).is_err());
+            assert!(child.invoke(&foreign, &agent, &jail).is_err());
         }
+        assert!(r.invoke(&cc, &right, &jail).is_err());
+        assert!(child.invoke(&bc, &agent, &jail).is_err());
         for bad in [
             Call {
                 kind: CallKind::Callback,
@@ -369,6 +406,20 @@ fn exercise(resources: Option<PathBuf>) {
         let ac = call(l.binding(&left).unwrap().tool);
         assert_eq!(&**l.invoke(&ac, &left, &jail).unwrap(), b"xx");
         assert_eq!(&**r.invoke(&bc, &right, &jail).unwrap(), b"x");
+        if shared_project {
+            let alice_state = dir.join("left/worker.state");
+            let bob_state = dir.join("right/worker.state");
+            let saved = fs::read(&alice_state).unwrap();
+            let other_state = fs::read(&bob_state).unwrap();
+            fs::write(&alice_state, &other_state).unwrap();
+            fs::write(&bob_state, &saved).unwrap();
+            assert!(l.invoke(&ac, &left, &jail).is_err());
+            assert!(r.invoke(&bc, &right, &jail).is_err());
+            assert_eq!(fs::read(&alice_state).unwrap(), other_state);
+            assert_eq!(fs::read(&bob_state).unwrap(), saved);
+            fs::write(&alice_state, saved).unwrap();
+            fs::write(&bob_state, other_state).unwrap();
+        }
         let start = std::time::Instant::now();
         assert!(l.invoke(&ac, &left, &jail).is_err());
         assert!(start.elapsed() < std::time::Duration::from_secs(4));

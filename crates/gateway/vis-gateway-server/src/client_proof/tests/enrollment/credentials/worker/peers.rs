@@ -41,6 +41,13 @@ int main(void) {
     if (reader < 3 || private_stdio() || close(reader)) return 10;
     char id, step, own;
     if (read(0, &id, 1) != 1 || (id != 'A' && id != 'B')) return 1;
+#ifdef __linux__
+    char ipc[64];
+    ssize_t n = readlink("/proc/self/ns/ipc", ipc, sizeof ipc);
+    int out = open("ipc", O_CREAT | O_EXCL | O_WRONLY, 0600);
+    if (n <= 0 || n >= (ssize_t)sizeof ipc || out < 0 ||
+        write(out, ipc, n) != n || close(out)) return 11;
+#endif
     int fd = open("state", O_CREAT | O_EXCL | O_WRONLY, 0600);
     if (fd < 0 || write(fd, &id, 1) != 1 || close(fd)) return 2;
     // Both files exist and both processes are alive before either check.
@@ -123,6 +130,17 @@ fn concurrent_leaves_keep_workspaces_and_control_pipes_private() {
         channel.write.write_all(&[*id]).unwrap();
     }
     barrier(&mut children, &runs, "state");
+    #[cfg(target_os = "linux")]
+    {
+        let host = fs::read_link("/proc/self/ns/ipc").unwrap();
+        let peers = runs
+            .each_ref()
+            .map(|run| fs::read(run.join("ipc")).unwrap());
+        assert_ne!(peers[0], peers[1]);
+        for peer in peers {
+            assert_ne!(peer, host.as_os_str().as_encoded_bytes());
+        }
+    }
     for channel in &mut channels {
         channel.write.write_all(b"?").unwrap();
     }

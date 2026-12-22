@@ -20,8 +20,8 @@ use std::{
 };
 use vis_policy::{LaunchOp, Profile};
 
-pub const RELEASE_TAG: &str = "v0.5.0";
-pub const RELEASE_COMMIT: &str = "9264c13b0be14be03660921b2c325bc6efd218a3";
+pub const RELEASE_TAG: &str = "v0.5.1";
+pub const RELEASE_COMMIT: &str = "ded1472d7313edd7ce14504c9811f4af4e3ee361";
 #[cfg(target_os = "macos")]
 const LIBRARY: &str = "libvisjail.dylib";
 #[cfg(target_os = "linux")]
@@ -45,12 +45,12 @@ const PLATFORM: (&str, &str) = (
 #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
 const PLATFORM: (&str, &str) = (
     "linux-arm64",
-    "847520b53c8e8b4bb683dec176bb737d9758e2990b18a17eeffcfc2678a94fb8",
+    "4824abae3a259af43befb4f4e453886dd03028d4b55f315e666dfed0ef6ad55d",
 );
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 const PLATFORM: (&str, &str) = (
     "linux-x64",
-    "f6084da624b60f41bb8695fd38f7a50bcc54fa51c1a47f580be5292b2bb0652a",
+    "1546fa4f5f0da096bffff8d8b7dd8e2f4c31b757cd0b60b00692132a7067bb90",
 );
 
 #[derive(Default)]
@@ -797,6 +797,7 @@ fn capabilities(json: &[u8]) -> io::Result<()> {
         &[
             "namespace_argv",
             "namespace_leaf_no_tasks",
+            "namespace_private_ipc",
             "exec_setup",
             "managed_wait",
             "background_status",
@@ -833,8 +834,35 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn leaf_requires_an_explicit_namespace_capability() {
-        let legacy = br#"{"platform":"linux","profile":"live-path","policy_fields":["namespace_argv","exec_setup","managed_wait","background_status","launch_ops","pass_fds","proxy_port","inbound_port","unconfined"]}"#;
-        assert!(capabilities(legacy).is_err());
+        let fields = [
+            "namespace_argv",
+            "namespace_leaf_no_tasks",
+            "namespace_private_ipc",
+            "exec_setup",
+            "managed_wait",
+            "background_status",
+            "launch_ops",
+            "pass_fds",
+            "proxy_port",
+            "inbound_port",
+            "unconfined",
+        ];
+        for missing in [
+            None,
+            Some("namespace_leaf_no_tasks"),
+            Some("namespace_private_ipc"),
+        ] {
+            let present = fields
+                .into_iter()
+                .filter(|field| Some(*field) != missing)
+                .collect::<Vec<_>>();
+            let caps = serde_json::json!({"platform":"linux","profile":"live-path","policy_fields":present});
+            assert_eq!(
+                capabilities(caps.to_string().as_bytes()).is_ok(),
+                missing.is_none(),
+                "{missing:?}"
+            );
+        }
     }
 
     #[cfg(target_os = "linux")]

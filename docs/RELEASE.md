@@ -16,7 +16,7 @@ tools/release/release
 | `--output` | Defaults to `target/release-artifacts/<target>/` for the archive, the bootstrap `vis-agent-<target>` (`.exe` on Windows) and `SHA256SUMS`. |
 | `--version` | Numeric version. Defaults to the workspace version locally. The executable, health response and build stamp agree. |
 | Verification | Archives are checked before publication. A matching host also runs a loopback text turn from each extracted archive. Cross-builds check files only. |
-| `VIS_RELEASE_CACHE` | Directory of jail archives, e.g. `v0.5.0/vis-jail-darwin-arm64.tar.gz` and `v0.5.0/vis-jail-windows-x64.zip`. Cached files need the pinned SHA-256. |
+| `VIS_RELEASE_CACHE` | Directory of jail archives, e.g. `v0.5.1/vis-jail-darwin-arm64.tar.gz` and `v0.5.1/vis-jail-windows-x64.zip`. Cached files need the pinned SHA-256. |
 
 Run `tools/release/test-release` without arguments to test the packer without builds or downloads. [Size reports](SIZE.md).
 

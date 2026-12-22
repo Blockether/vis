@@ -32,8 +32,9 @@ Vis uses `visjail_spawn_v2` with `VISJAIL_LEAF_NO_TASKS`, a private network
 namespace, the reviewed entry, system libraries and an empty writable run
 directory. It passes no arguments, environment or extra descriptors. The jail
 blocks new processes and threads. Never retry a leaf as a session or under
-Landlock. Version 0.5.0 shares the host System V IPC namespace. Keep multi-user
-admission closed until private IPC is enforced and tested.
+Landlock. Vis requires `namespace_private_ipc`. Each namespace job has
+private System V queues, semaphores and shared memory. Landlock blocks
+System V IPC calls. These worker checks do not enable multi-user admission.
 
 Linux ABI 3 uses a setup process from a sealed executable memfd. All launches need trusted procfs and an already dumpable launcher (value 1). Do not relax host policy to make a launch succeed. Serialize changes to that policy with launch. A namespace launch acknowledges supervisor setup, not guest readiness. Resolve `--chdir` in the guest. Keep `/usr` read-only. Refuse a missing literal write deny under a writable parent (10004).
 
@@ -65,7 +66,7 @@ Linux ABI 3 uses a setup process from a sealed executable memfd. All launches ne
 
 ## Windows x64: copy-in and project grants
 
-Windows x64 and arm64 use [vis-jail v0.5.0][windows-jail] on Windows 11 or Server 2022 without a service or driver.
+Windows x64 and arm64 use [vis-jail v0.5.1][windows-jail] on Windows 11 or Server 2022 without a service or driver.
 
 | Area | Pinned Windows policy |
 | --- | --- |
@@ -94,4 +95,4 @@ Before seal, call `WindowsJail::grant_project_root` per approved absolute root. 
 
 `.github/scripts/check --full` checks and lints installed Windows GNU LLVM targets. Install matching LLVM-MinGW and set the target Cargo linker and C compiler. Test LPAC, ACLs, desktops, console size, pipes and Job Object cleanup on real Windows with checked sidecars and a supported runtime per role. Wine can check refusal and non-jail paths.
 
-[windows-jail]: https://github.com/Blockether/vis-jail/blob/9264c13b0be14be03660921b2c325bc6efd218a3/visjail_windows.c
+[windows-jail]: https://github.com/Blockether/vis-jail/blob/ded1472d7313edd7ce14504c9811f4af4e3ee361/visjail_windows.c
