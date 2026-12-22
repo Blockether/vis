@@ -16,7 +16,7 @@ import { PEN_COLORS, contrastingText, flattenAnnotations, type Tool } from '../l
 import { copyImage } from '../lib/image-share';
 import { editedFilename } from '../lib/image-file';
 import { isAppForeground, isKeyboardInputElement } from '../lib/viewport';
-import { MAX_SCALE, MIN_SCALE, partPixels, type Rect } from '../lib/zoom-pan';
+import { partPixels, type Rect } from '../lib/zoom-pan';
 import { useZoomPan, ZOOM_FRAME_CLASS, ZOOMED_CLASS } from '../lib/zoom-surface';
 import {
   AnnotationLayer,
@@ -33,6 +33,7 @@ import {
   CopyIcon,
   ShareIcon,
   SaveIcon,
+  FitImageIcon,
   DotsIcon,
   MoveMenuIcon,
   TextToolIcon,
@@ -364,13 +365,6 @@ export function ImageViewer({
   const applyName =
     applyLabel === 'Save' ? (busy === 'apply' ? 'Saving changes' : 'Save changes') : applyLabel;
 
-  /** The zoom slider is logarithmic: each step reads as the same change. */
-  const zoomShare = Math.log(scale / MIN_SCALE) / Math.log(MAX_SCALE / MIN_SCALE);
-  const zoomTo = (share: number) => {
-    const next = MIN_SCALE * (MAX_SCALE / MIN_SCALE) ** share;
-    zoomBy((Math.round(next * 100) / 100) / transformRef.current.scale);
-  };
-
   const { host, position } = within === 'session' ? sessionLayer() : overlayLayer();
   const { widthSlider, sampleColour, colours } = useAnnotationControls({ editor, setError });
   const viewer = (
@@ -382,8 +376,7 @@ export function ImageViewer({
       aria-modal="true"
       aria-label={`${shown.name} image viewer`}
     >
-      <div className="absolute inset-0 overflow-hidden bg-panel"
-        style={{ '--zoom-width': crop ? '0px' : '2.75rem' } as React.CSSProperties}>
+      <div className="absolute inset-0 overflow-hidden bg-panel">
         <ImageFeedback {...{ status, gallery, step, error }} />
 
         {/* Keep the image below the header in both modes. */}
@@ -399,13 +392,19 @@ export function ImageViewer({
         <SelectionOverlay {...{ editor, colours }} />
 
         {!crop && (
-          <div data-slot="viewer-zoom"
-            className="absolute left-0 top-[calc(var(--layout-header)+env(safe-area-inset-top))] bottom-[calc(var(--layout-header)+env(safe-area-inset-bottom))] flex w-(--zoom-width) items-center justify-center">
-            <EditorSlider label="Zoom" amount={zoomShare} onChange={zoomTo} valueText={`${Math.round(scale * 100)}%`}>
-              <Button variant="plain" nativeClick onClick={reset} aria-label="Reset zoom" title="Fit">
-                <span ref={labelRef}>{Math.round(scale * 100)}%</span>
-              </Button>
-            </EditorSlider>
+          <div className="absolute bottom-[calc(var(--layout-header)+env(safe-area-inset-bottom)+1rem)] left-4 flex mix-blend-difference">
+            <Button size="icon" variant="outline" nativeClick onClick={reset}
+              aria-label="Reset zoom" title="Fit image" aria-description={`Zoom ${Math.round(scale * 100)}%`}
+              className="!text-[#fff]"
+              onKeyDown={(event) => {
+                if (event.ctrlKey || event.metaKey || event.altKey) return;
+                if (event.key !== '+' && event.key !== '-' && event.key !== '=') return;
+                event.preventDefault();
+                zoomBy(event.key === '-' ? 0.8 : 1.25);
+              }}>
+              <FitImageIcon />
+              <span className="sr-only" ref={labelRef}>{Math.round(scale * 100)}%</span>
+            </Button>
           </div>
         )}
 
@@ -625,7 +624,6 @@ function ImageViewport({
         'absolute inset-0 grid grid-cols-1 grid-rows-1 cursor-grab place-items-center active:cursor-grabbing',
         editable && 'bg-edge-strong/80',
         (panel === 'sample' || redrawing) && 'cursor-crosshair [&_*]:cursor-crosshair',
-        'left-(--zoom-width)',
         'top-[calc(var(--layout-header)+env(safe-area-inset-top))] bottom-[calc(var(--layout-header)+env(safe-area-inset-bottom))]',
         ZOOM_FRAME_CLASS,
       )}
@@ -670,7 +668,7 @@ function ImageViewport({
             maxWidth: turns % 2 ? cropHeight : '100cqw',
             maxHeight: turns % 2 ? '100cqw' : cropHeight,
           } : undefined}
-          className="block max-h-[calc(100cqh-var(--layout-header)-var(--layout-header)-env(safe-area-inset-top)-env(safe-area-inset-bottom))] max-w-[calc(100cqw-var(--zoom-width))] select-none object-contain"
+          className="block max-h-[calc(100cqh-var(--layout-header)-var(--layout-header)-env(safe-area-inset-top)-env(safe-area-inset-bottom))] max-w-[100cqw] select-none object-contain"
         />
         {editable ? (
           <AnnotationLayer

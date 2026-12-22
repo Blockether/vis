@@ -25,7 +25,6 @@ import {
 import type { Point, Rect } from '../lib/zoom-pan';
 import {
   EraserToolIcon,
-  SearchIcon,
   CheckIcon,
   PenToolIcon,
   RedoIcon,
@@ -903,24 +902,21 @@ export function HistoryButtons({
 }
 
 export function EditorSlider({
-  label, amount, onChange, valueText, min = 0, max = 1, step = 0.001, children,
+  label, amount, onChange, valueText, min = 0, max = 1, step = 0.001,
 }: {
-  label: 'Zoom' | 'Stroke width' | 'Font size';
+  label: 'Stroke width' | 'Font size';
   amount: number;
   onChange: (value: number, continuing: boolean) => void;
   valueText: string;
   min?: number;
   max?: number;
   step?: number;
-  children?: ReactNode;
 }) {
   const dragging = useRef<'start' | 'moving' | null>(null);
   const end = () => { dragging.current = null; };
   return (
-    <div title={label} className={label === 'Zoom'
-      ? 'flex h-full max-h-52 flex-col items-center justify-center gap-1 face-app type-media-detail'
-      : 'flex min-w-0 max-w-[12rem] flex-1 items-center gap-1 face-app type-media-detail'}>
-      {label === 'Zoom' ? <SearchIcon className="size-4 shrink-0" /> : label === 'Font size' ? (
+    <div title={label} className="flex min-w-0 max-w-[12rem] flex-1 items-center gap-1 face-app type-media-detail">
+      {label === 'Font size' ? (
         <TextToolIcon className="size-4 shrink-0" />
       ) : (
         <svg aria-hidden="true" className="size-4 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor">
@@ -930,9 +926,9 @@ export function EditorSlider({
         </svg>
       )}
       <RangeSlider
-        className={label === 'Zoom' ? 'w-11 min-h-0 flex-1 mouse:min-h-0' : 'h-(--layout-header) min-h-0 flex-1 mouse:min-h-0'}
+        className="h-(--layout-header) min-h-0 flex-1 mouse:min-h-0"
         aria-label={label}
-        aria-orientation={label === 'Zoom' ? 'vertical' : 'horizontal'}
+        aria-orientation="horizontal"
         aria-valuetext={valueText}
         min={min}
         max={max}
@@ -949,7 +945,7 @@ export function EditorSlider({
           if (dragging.current) dragging.current = 'moving';
         }}
       />
-      <span className={label === 'Zoom' ? 'text-center figures-table' : 'w-9 shrink-0 text-left figures-table'}>{children ?? valueText}</span>
+      <span className="w-9 shrink-0 text-left face-app type-media-detail figures-table">{valueText}</span>
     </div>
   );
 }

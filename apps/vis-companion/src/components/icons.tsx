@@ -26,6 +26,7 @@ import {
   SquareTerminal,
   Crosshair,
   ListTree,
+  Scan,
   ScanSearch,
   ScanQrCode,
   Monitor,
@@ -731,6 +732,10 @@ export function SidebarIcon({ className }: { className?: string }) {
 /** The live apps of a session, as a grid of tiles. */
 export function AppsIcon({ className }: { className?: string }) {
   return <Mark icon={LayoutGrid} className={className} />;
+}
+
+export function FitImageIcon() {
+  return <Mark icon={Scan} className="size-4" />;
 }
 
 /** Full screen: the app grows from its place to the whole session. */

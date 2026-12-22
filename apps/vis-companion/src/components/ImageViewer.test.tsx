@@ -3,7 +3,6 @@ import { Capacitor } from '@capacitor/core';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MIN_SCALE, MAX_SCALE } from '../lib/zoom-pan';
 import { AttachImageContext } from '../lib/attach-image';
 import { ExpandableImage, ImageViewer } from './ImageViewer';
 import { MediaGrid, MediaTile } from './Media';
@@ -47,13 +46,9 @@ function control(label: string): HTMLButtonElement {
   return button;
 }
 
-function setZoom(scale: number) {
-  const range = document.querySelector<HTMLInputElement>('input[aria-label="Zoom"]')!;
-  const share = Math.log(scale / MIN_SCALE) / Math.log(MAX_SCALE / MIN_SCALE);
-  act(() => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(range, String(share));
-    range.dispatchEvent(new Event('input', { bubbles: true }));
-  });
+function wheelZoom(deltaY: number) {
+  const stage = document.querySelector('[data-slot="viewer-stage"]')!;
+  act(() => { stage.dispatchEvent(new WheelEvent('wheel', { deltaY, cancelable: true })); });
 }
 
 function named(text: string): HTMLButtonElement {
@@ -125,11 +120,11 @@ describe('ImageViewer', () => {
   // pinch that re-rendered React on every frame stutters on exactly the devices
   // that pinch — so this is the only proof the shared maths reached the screen.
   it('zooms through the shared geometry and resets back to fitted', () => {
-    setZoom(1.35);
-    expect(control('Reset zoom').textContent).toBe('135%');
-    setZoom(1);
+    wheelZoom(-100);
+    expect(control('Reset zoom').textContent).toBe('125%');
+    wheelZoom(100);
     expect(control('Reset zoom').textContent).toBe('100%');
-    setZoom(1.35);
+    wheelZoom(-100);
     act(() => control('Reset zoom').click());
     expect(control('Reset zoom').textContent).toBe('100%');
   });
@@ -151,13 +146,11 @@ describe('ImageViewer', () => {
     act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
     expect(share).toHaveAttribute('aria-expanded', 'false');
     expect(menu).not.toBeInTheDocument();
-    const rail = document.querySelector<HTMLElement>('[data-slot="viewer-zoom"]')!;
-    expect(footer).not.toContainElement(rail);
-    expect(rail).toHaveClass('left-0');
-    expect(rail).toContainElement(control('Reset zoom'));
-    const slider = rail.querySelector('input[aria-label="Zoom"]');
-    expect(slider).toBeVisible();
-    expect(slider).toHaveClass('[&::-webkit-slider-thumb]:size-3', '[&::-moz-range-thumb]:size-3');
+    const fit = control('Reset zoom');
+    expect(footer).not.toContainElement(fit);
+    expect(fit.querySelector('svg')).toBeVisible();
+    expect(document.querySelector('[data-slot="viewer-zoom"]')).toBeNull();
+    expect(document.querySelector('input[aria-label="Zoom"]')).toBeNull();
   });
 
   it('edits a custom pen colour inline and remembers it after reopening', () => {
@@ -217,7 +210,7 @@ describe('ImageViewer', () => {
     const layout = stage.className;
     const tools = control('Crop');
     const footer = control('Undo').closest('[data-slot="viewer-footer"]');
-    setZoom(1.35);
+    wheelZoom(-100);
     act(() => tools.click());
     const actions = stage.querySelectorAll('[aria-label="Crop options"] button');
     expect(actions[0]).toBe(control('Cancel crop'));
@@ -227,12 +220,12 @@ describe('ImageViewer', () => {
     expect(close).toBeDisabled();
     expect(save).toBeDisabled();
     expect(stage.className).toBe(layout);
-    expect(document.querySelector('[data-slot="viewer-zoom"]')).toBeNull();
+    expect(document.querySelector('[aria-label="Reset zoom"]')).toBeNull();
     expect(footer).toHaveAttribute('inert');
     expect(tools).toHaveAttribute('aria-pressed', 'true');
     act(() => control('Cancel crop').click());
     expect(footer).not.toHaveAttribute('inert');
-    expect(control('Reset zoom')).toHaveTextContent('135%');
+    expect(control('Reset zoom')).toHaveTextContent('125%');
   });
 
   it('shows crop presets over the picture and resets them on cancel', () => {
@@ -374,7 +367,7 @@ describe('ImageViewer', () => {
     act(() => control('Pen colour').click());
     expect(document.querySelector('[aria-label="Colour spectrum"]')).toBeNull();
     expect(document.querySelector('input[aria-label="Stroke width"]')).toBeNull();
-    expect(document.querySelector('input[aria-label="Zoom"]')).toHaveAttribute('aria-orientation', 'vertical');
+    expect(control('Reset zoom')).toBeVisible();
     expect(control('Undo')).toBeVisible();
   });
 
@@ -540,10 +533,10 @@ it('suspends the snap transition while a pinch or pan is live, and restores it o
 // layer lets the second finger reach its move handler.
 it('still pinch-zooms with a second finger while a stroke is in progress', () => {
   Element.prototype.setPointerCapture = vi.fn();
-  setZoom(1.35);
+  wheelZoom(-100);
   act(() => control('Pen').click());
   const stage = document.querySelector<HTMLElement>('dialog[open] .transform-gpu');
-  expect(stage?.style.transform).toMatch(/scale\(1\.35\)$/);
+  expect(stage?.style.transform).toMatch(/scale\(1\.25\)$/);
 
   const canvas = document.querySelector('canvas');
   if (!canvas) throw new Error('annotation canvas not found');
@@ -582,7 +575,7 @@ it('still pinch-zooms with a second finger while a stroke is in progress', () =>
     );
   });
 
-  expect(stage?.style.transform).not.toMatch(/scale\(1\.35\)$/);
+  expect(stage?.style.transform).not.toMatch(/scale\(1\.25\)$/);
 });
 
 // Regression, reported on mobile: pinching to zoom while the pen was out kept
@@ -1016,7 +1009,7 @@ describe('a mouse while the pen is out', () => {
     expect(control('Delete selection')).toBeVisible();
     expect(range).toBeVisible();
     expect(control('Pen colour')).toHaveAttribute('aria-expanded', 'false');
-    expect(document.querySelector('input[aria-label="Zoom"]')).toBeVisible();
+    expect(control('Reset zoom')).toBeVisible();
     act(() => {
       range.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
       for (const width of ['1.5', '2']) {
@@ -1147,9 +1140,9 @@ describe('a mouse while the pen is out', () => {
 
   // The view a person chose is the place they want to draw.
   it('keeps the zoom when the pen comes out', () => {
-    setZoom(1.35);
+    wheelZoom(-100);
     act(() => control('Pen').click());
-    expect(surface().stage.style.transform).toMatch(/scale\(1\.35\)$/);
+    expect(surface().stage.style.transform).toMatch(/scale\(1\.25\)$/);
   });
 
   // Move is the hand that moves the picture: a drag on it pans and draws nothing.
@@ -1370,7 +1363,7 @@ describe('a gallery in the viewer', () => {
   // picture is moved, and only a fitted one walks the gallery.
   it('drags a zoomed-out picture from the margin instead of swiping', () => {
     open(1);
-    setZoom(0.75);
+    wheelZoom(100);
     Element.prototype.setPointerCapture = vi.fn();
     finger('pointerdown', 200);
     finger('pointermove', 60, 360);
