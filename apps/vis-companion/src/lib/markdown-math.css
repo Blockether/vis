@@ -1,5 +1,14 @@
+:not(.katex-display) > .katex {
+  font-size: 1.1em;
+}
+
+p:has(.katex) {
+  text-align: left;
+}
+
 .katex-display {
   font-size: 92%;
+  margin-block: 1.6em;
   max-width: 100%;
   overflow-x: auto;
   overscroll-behavior-x: contain;
