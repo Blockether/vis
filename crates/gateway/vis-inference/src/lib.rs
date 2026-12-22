@@ -29,6 +29,7 @@ pub use live_language::DictationLanguageStore;
 mod pressure;
 mod readings;
 mod resident;
+mod vox;
 mod zonos;
 pub use resident::{Limits as SpeechLimits, ModelIdle};
 mod regions;
@@ -412,6 +413,13 @@ fn preload(worker: &Arc<speech::Worker>, request: &SpeechModel, state: &Value) {
 }
 
 fn model(worker: &speech::Worker, request: &SpeechModel, prepare: bool) -> Value {
+    if request.engine == vox::ENGINE {
+        return if vox::executable().is_some() && vox::validate(request.voice.as_deref()).is_ok() {
+            json!({"status":"ready"})
+        } else {
+            json!({"status":"failed","error":"Vox or its voice is unavailable"})
+        };
+    }
     let assets = &worker.assets;
     let needed = match worker.required(&request.engine, request.voice.as_deref()) {
         Ok(needed) => needed,
@@ -537,6 +545,13 @@ impl Inference for NativeInference {
                 .collect();
             if let Some(remote) = self.remote.0.get() {
                 engines.extend(remote.engines(direction));
+            }
+            if direction == Direction::Synthesize && vox::executable().is_some() {
+                engines.push(SpeechEngine {
+                    id: vox::ENGINE.into(),
+                    label: "VoxCPM2 (local)".into(),
+                    voice_import: false,
+                });
             }
             let selected = std::env::var(key)
                 .ok()
@@ -997,6 +1012,49 @@ mod tests {
                 "notice":"Preset voices only.","source_url":"https://example.com/optional"}])
         );
         assert_eq!(terms(&[]), json!([]));
+    }
+
+    #[test]
+    fn offline_vox_speech() {
+        if std::env::var("VIS_INFERENCE_TEST_VOX").as_deref() != Ok("1") {
+            return;
+        }
+        let home = env_path("VIS_INFERENCE_TEST_HOME").expect("set the test home");
+        let port = NativeInference::open(&home);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let audio = runtime.block_on(async {
+            let catalog = port.speech_catalog(Direction::Synthesize).await.unwrap();
+            assert!(catalog.engines.iter().any(|e| e.id == "vox-local"));
+            assert_eq!(port.work.live_readiness().tts, Some("vox-local"));
+            port.synthesize(SpeechWork {
+                engine: "vox-local".into(),
+                voice: None,
+                text: "Zaraz do ciebie wrócę.".into(),
+                seed: Some(4200),
+                language: Some("pl".into()),
+            })
+            .await
+            .unwrap()
+        });
+        let (rate, channels, pcm) = speech::pcm_wave(&audio.bytes).unwrap();
+        assert_eq!((rate, channels), (48000, 1));
+        assert!(pcm.len() > 48000 && pcm.iter().any(|v| *v != 0));
+        let mut frames = 0;
+        port.work
+            .tts_stream(
+                None,
+                "I will be right back.",
+                24000,
+                &|| false,
+                &mut |part| {
+                    frames += part.len();
+                    true
+                },
+            )
+            .unwrap();
+        assert!(frames > 12000);
     }
 
     #[test]

@@ -177,6 +177,23 @@ impl Worker {
         work: &SpeechWork,
         mut progress: impl FnMut(u32),
     ) -> Result<(u32, Audio), String> {
+        if work.engine == crate::vox::ENGINE {
+            crate::vox::validate(work.voice.as_deref())?;
+            let _batch = self.batch.lock().map_err(|_| "The speech worker failed")?;
+            let mut pcm = Vec::new();
+            crate::vox::speak(
+                &self.lexicon.spelling(&work.text),
+                work.seed.unwrap_or(4200),
+                &|| false,
+                &mut |part| {
+                    pcm.extend_from_slice(part);
+                    true
+                },
+            )?;
+            let audio = wav_with(crate::vox::RATE, &pcm, |n| (n * 32767.).round() as i16)?;
+            progress(100);
+            return Ok((crate::vox::RATE, audio));
+        }
         let assets = self.required(&work.engine, work.voice.as_deref())?;
         if assets.iter().any(|asset| !self.assets.installed(asset)) {
             return Err("The speech model is not installed".into());
@@ -227,6 +244,9 @@ impl Worker {
 
     pub(crate) fn voices(&self, engine: &str) -> Vec<Value> {
         match engine {
+            crate::vox::ENGINE if crate::vox::executable().is_some() => {
+                vec![json!({"id":crate::vox::VOICE,"name":"Poziomka"})]
+            }
             crate::zonos::ENGINE => self.zonos_voices(),
             _ => Vec::new(),
         }
