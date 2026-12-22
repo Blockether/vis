@@ -18,19 +18,24 @@ const goalTurn: TranscriptTurn = {
   duration_ms: 1_200,
 };
 
+function footerWidth(width: number) {
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(width);
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    const sample = this.dataset.sample;
+    return new DOMRect(340, 400, sample === undefined ? 16 : sample.length * 7 + (this.previousElementSibling ? 16 : 0), 16);
+  });
+}
+
 describe('goal usage footer', () => {
   it.each(['openai-codex', 'anthropic-coding-plan', 'google', 'custom'])(
     'keeps the complete %s route at every width',
     (provider) => {
+      footerWidth((provider.length + '/model, ~$0.0123, 1.2s'.length) * 7 + 16);
       const meta_summary = provider + '/model · 100→20 (cached 70) · 42.6 tok/s · ~$0.0123 · 1.2s';
       const view = render(<AssistantMessage turn={{ ...goalTurn, meta_summary }} />);
       const full = provider + '/model, 100→20 ↺ 70, 42.6 tok/s, ~$0.0123, 1.2s';
-      expect(view.container.querySelector('footer > div')).toHaveClass('max-lg:hidden');
-      expect(view.container.querySelector('footer > div')).toHaveTextContent(full);
-      expect(view.getByText(provider + '/model, ~$0.0123, 1.2s')).toHaveClass('sm:hidden');
-      expect(view.getByText(provider + '/model, 100→20, ~$0.0123, 1.2s')).toHaveClass('hidden', 'sm:block');
+      expect(view.container.querySelector('footer')).toHaveTextContent(provider + '/model, ~$0.0123, 1.2s');
       const button = view.getByRole('button', { name: 'Usage details' });
-      expect(button.parentElement).toHaveClass('lg:hidden');
       fireEvent.click(button);
       expect(view.getByRole('dialog')).toHaveTextContent(full);
     },
@@ -41,9 +46,7 @@ describe('goal usage footer', () => {
   // User request 2026-12-18: the details spanned the whole message and read too long.
   // The panel is as wide as its one line and ends at the icon.
   it('sizes the usage details to their line and right-aligns them to the icon', () => {
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
-      { top: 400, bottom: 416, left: 340, right: 356, width: 16, height: 16, x: 340, y: 400, toJSON: () => ({}) } as DOMRect,
-    );
+    footerWidth(200);
     vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(200);
     const view = render(<AssistantMessage turn={goalTurn} />);
     fireEvent.click(view.getByRole('button', { name: 'Usage details' }));
@@ -54,6 +57,7 @@ describe('goal usage footer', () => {
   });
 
   it('includes the full route in compact details', () => {
+    footerWidth(320);
     const meta_summary = 'anthropic/claude-opus-5-5  ·  414.3k→5.2k (cached 404k)  ·  89.3 tok/s  ·  ~$0.7816  ·  3m 46s';
     const view = render(<AssistantMessage turn={{ ...goalTurn, meta_summary }} />);
     fireEvent.click(view.getByRole('button', { name: 'Usage details' }));
@@ -71,17 +75,27 @@ describe('goal usage footer', () => {
   // Regression: the gateway joins its summary with two spaces around the dot, and the phone
   // line split on one, so it showed the model alone.
   it('keeps cost and time on the phone line for a gateway summary', () => {
+    footerWidth(320);
     const meta_summary = 'anthropic/claude-opus-5-5  ·  414.3k→5.2k (cached 404k)  ·  89.3 tok/s  ·  ~$0.7816  ·  3m 46s';
     const view = render(<AssistantMessage turn={{ ...goalTurn, meta_summary }} />);
     const phone = view.getByRole('button', { name: 'Usage details' }).parentElement!;
-    expect(phone.firstElementChild).toHaveTextContent('anthropic/claude-opus-5-5, ~$0.7816, 3m 46s');
+    expect(phone).toHaveTextContent('anthropic/claude-opus-5-5, ~$0.7816, 3m 46s');
+  });
+
+  it('keeps the model when only the provider and extra stats need to move into details', () => {
+    footerWidth(280);
+    const meta_summary = 'anthropic-coding-plan/claude-sonnet-5-5 · 100→20 · ~$0.2401 · 2m 49s';
+    const view = render(<AssistantMessage turn={{ ...goalTurn, meta_summary }} />);
+    expect(view.container.querySelector('footer')?.textContent).toBe('claude-sonnet-5-5, ~$0.2401, 2m 49s');
+    fireEvent.click(view.getByRole('button', { name: 'Usage details' }));
+    expect(view.getByRole('dialog')).toHaveTextContent('anthropic-coding-plan/claude-sonnet-5-5, 100→20, ~$0.2401, 2m 49s');
   });
 
   // Regression: on phones the stats wrapped onto a second line.
   it('keeps the stats on one line at every width', () => {
     const view = render(<AssistantMessage turn={goalTurn} />);
     const line = view.container.querySelector('footer > div');
-    expect(line).toHaveClass('overflow-hidden', 'text-ellipsis', 'whitespace-nowrap');
+    expect(line).toHaveClass('whitespace-nowrap');
     expect(line).not.toHaveClass('wrap-anywhere');
   });
 

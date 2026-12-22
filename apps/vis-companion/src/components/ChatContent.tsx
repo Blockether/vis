@@ -1258,60 +1258,123 @@ function turnRouting(turn: TranscriptTurn) {
   };
 }
 
-function splitFooterSummary(meta: string) {
+function footerLines(meta: string, note: string | null) {
   const [route, ...stats] = meta.split(/\s+·\s+/).map(part => part.trim());
+  const model = route.slice(route.lastIndexOf('/') + 1);
   const tokens = stats.find(part => part.includes('→'))?.split(' ↺')[0];
   const cost = stats.find(part => /^~?\$/.test(part));
   const duration = stats.find(part => /^(<1ms|\d+(\.\d+)?(ms|s)|\d+m \d+s)$/.test(part));
-  return {
-    full: [route, ...stats].join(', '),
-    tablet: [route, tokens, cost, duration].filter(Boolean).join(', '),
-    phone: [route, cost, duration].filter(Boolean).join(', '),
-  };
+  const line = (...parts: (string | null | undefined)[]) => parts.filter(Boolean).join(', ');
+  return [...new Set([
+    line(route, ...stats, note),
+    line(route, ...stats),
+    line(route, tokens, cost, duration),
+    line(route, cost, duration),
+    line(model, cost, duration),
+    line(model, cost),
+    model,
+    line(cost, duration),
+    cost || duration || '',
+    '',
+  ])];
 }
+
+// Share one observer across transcripts. A font change can resize the text
+// without changing the space left by the message actions.
+const footerFits = new WeakMap<Element, (remeasure: boolean) => void>();
+let footerObserver: ResizeObserver | undefined;
 
 const MIN_DETAILS_WIDTH = 160;
 
-function FooterStats({ meta }: { meta: string }) {
+function FooterStats({ meta, note }: { meta: string; note: string | null }) {
   const [at, setAt] = useState<MenuPosition | null>(null);
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
   const panel = useRef<HTMLDivElement>(null);
-  const { full, phone, tablet } = splitFooterSummary(meta);
-  // The panel is as wide as its one line, so it right-aligns to the icon from its measured width.
+  const lines = useMemo(() => footerLines(meta, note), [meta, note]);
+  const full = lines[0];
+  const row = useRef<HTMLDivElement>(null);
+  const samples = useRef<HTMLDivElement>(null);
+  const [index, setIndex] = useState(0);
   useLayoutEffect(() => {
+    const box = row.current!;
+    const sizes = samples.current!;
+    let widths: number[] | undefined;
+    let lastWidth = 0;
+    const fit = (remeasure: boolean) => {
+      const width = box.clientWidth;
+      if (!width || (!remeasure && width === lastWidth)) return;
+      lastWidth = width;
+      if (!widths || remeasure) {
+        widths = Array.from(sizes.children, child => child.getBoundingClientRect().width);
+      }
+      const next = widths.findIndex(size => size <= width);
+      setIndex(next < 0 ? lines.length - 1 : next);
+    };
+    fit(true);
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = footerObserver ??= new ResizeObserver(entries => {
+      const fits = new Map<typeof fit, boolean>();
+      for (const { target } of entries) {
+        const update = footerFits.get(target);
+        if (update) fits.set(update, target.hasAttribute('data-sample') || !!fits.get(update));
+      }
+      for (const [update, remeasure] of fits) update(remeasure);
+    });
+    const targets = [box, sizes.firstElementChild!];
+    for (const target of targets) {
+      footerFits.set(target, fit);
+      observer.observe(target);
+    }
+    return () => {
+      for (const target of targets) {
+        observer.unobserve(target);
+        footerFits.delete(target);
+      }
+    };
+  }, [lines]);
+  const more = index > 0;
+  // Anchor the details to the icon even when the panel wraps on a phone.
+  useLayoutEffect(() => {
+    if (!more && anchor) {
+      setAt(null);
+      setAnchor(null);
+      return;
+    }
     const width = panel.current?.offsetWidth;
     if (anchor && width) setAt(menuPosition(anchor, width));
-  }, [anchor]);
+  }, [anchor, more]);
   return (
-    <>
-      <div className="overflow-hidden text-ellipsis whitespace-nowrap max-lg:hidden" title={full}>{full}</div>
-      <div className="flex min-w-0 items-center justify-end gap-(--layout-xs) lg:hidden" title={full}>
-        <span className="min-w-0 wrap-anywhere text-balance sm:hidden">{phone}</span>
-        <span className="hidden min-w-0 wrap-anywhere text-balance sm:block">{tablet}</span>
-        {full !== phone && <Button
-          variant="ghost"
-          size="icon"
-          className={messageAction}
-          aria-label="Usage details"
-          aria-haspopup="dialog"
-          aria-expanded={!!at}
-          onClick={(event) => {
-            const box = event.currentTarget.getBoundingClientRect();
-            setAnchor(box);
-            setAt(menuPosition(box, MIN_DETAILS_WIDTH));
-          }}
-        >
-          <MoreIcon />
-        </Button>}
-        {at && full !== phone && (
-          <Popover open onOpenChange={(open) => { if (!open) { setAt(null); setAnchor(null); } }}>
-            <PopoverContent ref={panel} size="menu" label="Usage details" at={at} className="w-max max-w-[calc(100vw-1.5rem)] px-(--layout-md) py-(--layout-sm) face-app type-trace-caption rhythm-note text-footer-muted">
-              <div className="wrap-anywhere">{full}</div>
-            </PopoverContent>
-          </Popover>
-        )}
+    <div ref={row} className="relative flex min-w-0 items-center justify-end gap-(--layout-xs) whitespace-nowrap" title={full}>
+      <div ref={samples} aria-hidden="true" className="invisible absolute inset-0 overflow-hidden pointer-events-none">
+        {lines.map((text, i) => (
+          <span key={text} data-sample={text}
+            className={cn('block w-max before:content-[attr(data-sample)]', i > 0 && 'pr-[calc(var(--layout-md)+var(--layout-xs))]')} />
+        ))}
       </div>
-    </>
+      {lines[index] && <span className="truncate">{lines[index]}</span>}
+      {more && <Button
+        variant="ghost"
+        size="icon"
+        className={messageAction}
+        aria-label="Usage details"
+        aria-haspopup="dialog"
+        aria-expanded={!!at}
+        onClick={(event) => {
+          const box = event.currentTarget.getBoundingClientRect();
+          setAnchor(box);
+          setAt(menuPosition(box, MIN_DETAILS_WIDTH));
+        }}
+      >
+        <MoreIcon />
+      </Button>}
+      {at && more && (
+        <Popover open onOpenChange={(open) => { if (!open) { setAt(null); setAnchor(null); } }}>
+          <PopoverContent ref={panel} size="menu" label="Usage details" at={at} className="w-max max-w-[calc(100vw-1.5rem)] px-(--layout-md) py-(--layout-sm) face-app type-trace-caption rhythm-note text-footer-muted">
+            <div className="wrap-anywhere">{full}</div>
+          </PopoverContent>
+        </Popover>
+      )}
+    </div>
   );
 }
 
@@ -5776,16 +5839,8 @@ function AssistantFooter({ metadata, copyText, onFork, isForking = false }:
     <div className="mt-(--layout-sm) flex min-w-0 items-center gap-(--layout-md)">
       {!inFlight && <MessageActions text={copyText} onFork={onFork} isForking={isForking} />}
       {meta && (
-        <footer className="ml-auto min-w-0 text-right face-app type-turn-meta text-footer-muted">
-          <FooterStats meta={meta} />
-          {fallbackNote && (
-            <div
-              className="overflow-hidden text-ellipsis whitespace-nowrap slant-aside text-footer-muted"
-              title={fallbackNote}
-            >
-              {fallbackNote}
-            </div>
-          )}
+        <footer className="ml-auto min-w-0 flex-1 text-right face-app type-turn-meta text-footer-muted">
+          <FooterStats meta={meta} note={fallbackNote} />
         </footer>
       )}
     </div>
