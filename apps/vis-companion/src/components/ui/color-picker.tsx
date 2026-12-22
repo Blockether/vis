@@ -1,4 +1,5 @@
 import { useRef, useState, type CSSProperties, type PointerEvent } from 'react';
+import { Select } from './select';
 import { PipetteIcon } from '../icons';
 import { Button } from './button';
 import { Input } from './input';
@@ -51,6 +52,10 @@ function fromChannels(format: Exclude<Format, 'HEX'>, values: number[], lastHue:
   return { hue, value, saturation: value ? clamp(2 * (1 - light / value)) : 0 };
 }
 
+const formats = ['HEX', 'RGB', 'HSL'] as const;
+const formatOptions = formats.map(value => ({ value, label: value }));
+const fieldInk = 'h-6 py-0 px-1 text-center figures-table focus:ring-1 focus:ring-accent';
+
 function ChannelFields({ format, hsv, onChange }: {
   format: Exclude<Format, 'HEX'>;
   hsv: HSV;
@@ -59,24 +64,47 @@ function ChannelFields({ format, hsv, onChange }: {
   const values = channels(format, hsv);
   const labels = format === 'RGB' ? ['Red', 'Green', 'Blue'] : ['Hue degrees', 'Saturation percent', 'Lightness percent'];
   const [draft, setDraft] = useState<{ index: number; text: string } | null>(null);
+  const original = useRef(hsv);
   return labels.map((label, index) => {
     const max = format === 'RGB' ? 255 : index === 0 ? 360 : 100;
+    const unit = format === 'RGB' ? '' : index === 0 ? '°' : '%';
     const text = draft?.index === index ? draft.text : String(Math.round(values[index]));
     const valid = (value: string) => /^\d{1,3}$/.test(value) && Number(value) <= max;
+    function change(next: string) {
+      setDraft({ index, text: next });
+      if (!valid(next)) return;
+      const updated = [...values];
+      updated[index] = Number(next);
+      onChange(fromChannels(format, updated, hsv.hue));
+    }
     return (
-      <label key={label} className="flex min-w-0 flex-1 items-center gap-1">
-        <span aria-hidden="true">{format[index]}</span>
-        <Input aria-label={label} inputMode="numeric" maxLength={3} value={text}
-          title={label + ' (0–' + max + ')'} aria-invalid={!valid(text)} inputClassName="px-1 text-center"
-          onFocus={event => event.currentTarget.select()} onBlur={() => setDraft(null)}
-          onChange={event => {
-            const next = event.currentTarget.value;
-            setDraft({ index, text: next });
-            if (!valid(next)) return;
-            const updated = [...values];
-            updated[index] = Number(next);
-            onChange(fromChannels(format, updated, hsv.hue));
-          }} />
+      <label key={label} className="grid min-w-0 flex-1 gap-1 text-center">
+        <Input aria-label={label} inputMode="numeric" role="spinbutton" value={text}
+          aria-valuemin={0} aria-valuemax={max} aria-valuenow={Math.round(values[index])}
+          title={label + ' (0–' + max + ')'} aria-invalid={!valid(text)} inputClassName={fieldInk}
+          onFocus={event => {
+            original.current = hsv;
+            event.currentTarget.select();
+          }}
+          onBlur={() => {
+            if (!valid(text)) onChange(original.current);
+            setDraft(null);
+          }}
+          onKeyDown={event => {
+            const input = event.currentTarget;
+            if (event.key === 'Enter' || event.key === 'Escape') {
+              event.preventDefault();
+              if (event.key === 'Escape') onChange(original.current);
+              input.blur();
+              return;
+            }
+            if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+            event.preventDefault();
+            const step = (event.shiftKey ? 10 : 1) * (event.key === 'ArrowUp' ? 1 : -1);
+            change(String(Math.max(0, Math.min(max, Math.round(values[index]) + step))));
+          }}
+          onChange={event => change(event.currentTarget.value)} />
+        <span aria-hidden="true" className="text-dialog-hint">{format[index]}{unit}</span>
       </label>
     );
   });
@@ -128,38 +156,46 @@ function ColourEditor({ color, onColor, onPick }: {
         <span className="pointer-events-none absolute size-2.5 -translate-x-1/2 -translate-y-1/2 border border-white outline outline-1 outline-black"
           style={{ left: `clamp(6px,${100 * hsv.saturation}%,100% - 6px)`, top: `clamp(6px,${100 * (1 - hsv.value)}%,100% - 6px)` }} />
       </div>
-      <RangeSlider aria-label="Hue" min={0} max={360} value={Math.round(hsv.hue)}
-        className="min-h-6 mouse:min-h-5" style={{ '--range-gradient': 'var(--hue-track)' } as CSSProperties}
-        onPointerDown={() => { draggingHue.current = true; }}
-        onPointerCancel={() => { draggingHue.current = false; setHsv(fromHex(color)); }}
-        onPointerUp={(event) => {
-          draggingHue.current = false;
-          update({ ...hsv, hue: event.currentTarget.valueAsNumber }, true);
-        }}
-        onBlur={() => { draggingHue.current = false; }}
-        onChange={(event) => update({ ...hsv, hue: event.currentTarget.valueAsNumber }, !draggingHue.current)} />
-      <div role="group" aria-label="Colour format" className="flex min-h-(--layout-menu-row) items-center gap-(--layout-lg)">
-        {(['HEX', 'RGB', 'HSL'] as const).map(name => (
-          <Button key={name} nativeClick variant="plain" aria-label={name} aria-pressed={format === name}
-            className="text-dialog-hint hover:text-white aria-pressed:text-accent-ink"
-            onClick={() => { setDraft(null); setFormat(name); }}>{name}</Button>
-        ))}
+      <div className="flex items-center gap-(--layout-md)">
+        {onPick && <Button nativeClick size="icon" variant="outline" aria-label="Pick colour from image"
+          className="mx-1 after:size-8" title="Pick colour from image" onClick={onPick}><PipetteIcon className="size-4" /></Button>}
+        <RangeSlider aria-label="Hue" min={0} max={360} value={Math.round(hsv.hue)}
+          className="min-h-6 flex-1 mouse:min-h-5" style={{ '--range-gradient': 'var(--hue-track)' } as CSSProperties}
+          onPointerDown={() => { draggingHue.current = true; }}
+          onPointerCancel={() => { draggingHue.current = false; setHsv(fromHex(color)); }}
+          onPointerUp={(event) => {
+            draggingHue.current = false;
+            update({ ...hsv, hue: event.currentTarget.valueAsNumber }, true);
+          }}
+          onBlur={() => { draggingHue.current = false; }}
+          onChange={(event) => update({ ...hsv, hue: event.currentTarget.valueAsNumber }, !draggingHue.current)} />
       </div>
-      <div className="flex min-h-11 items-center gap-1 mouse:min-h-8">
-        <span className="size-5 shrink-0 border border-edge-strong" style={{ backgroundColor: preview }} />
+      <div className="flex items-start gap-(--layout-sm) pb-(--layout-sm)">
+        <span className="mt-0.5 size-5 shrink-0 border border-edge-strong"
+          style={{ backgroundColor: preview }} />
         {format === 'HEX' ? (
-          <Input aria-label="Hex colour" value={draft ?? preview} aria-invalid={draft !== null} spellCheck={false}
-          inputClassName="face-app casing-heading px-1 text-left" onBlur={() => setDraft(null)}
-          onChange={(event) => {
-            const text = event.currentTarget.value;
-            if (/^#?[0-9a-f]{6}$/i.test(text)) update(fromHex('#' + text.replace(/^#/, ''), hsv.hue), true);
-            else setDraft(text);
-          }} />
+          <label className="grid min-w-0 flex-1 gap-1">
+            <Input aria-label="Hex colour" value={draft ?? preview} aria-invalid={draft !== null} spellCheck={false}
+              inputClassName={cn(fieldInk, 'casing-heading text-left')} onBlur={() => setDraft(null)}
+              onFocus={event => event.currentTarget.select()}
+              onKeyDown={event => {
+                if (event.key === 'Enter' || event.key === 'Escape') event.currentTarget.blur();
+              }}
+              onChange={event => {
+                const text = event.currentTarget.value;
+                if (/^#?[0-9a-f]{6}$/i.test(text)) update(fromHex('#' + text.replace(/^#/, ''), hsv.hue), true);
+                else setDraft(text);
+              }} />
+            <span aria-hidden="true" className="text-center text-dialog-hint">HEX</span>
+          </label>
         ) : (
           <ChannelFields key={format} format={format} hsv={hsv} onChange={next => update(next, true)} />
         )}
-        {onPick && <Button nativeClick size="icon" variant="outline" aria-label="Pick colour from image"
-          className="after:size-8" title="Pick colour from image" onClick={onPick}><PipetteIcon className="size-4" /></Button>}
+        <Select aria-label="Colour format" className="h-6 shrink-0 self-start mouse:h-6"
+          options={formatOptions} value={format} onValueChange={(value: string) => {
+            const next = formats.find(name => name === value);
+            if (next) { setDraft(null); setFormat(next); }
+          }} />
       </div>
     </div>
   );

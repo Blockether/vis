@@ -177,14 +177,26 @@ describe('ImageViewer', () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field(name), value);
       field(name).dispatchEvent(new Event('input', { bubbles: true }));
     });
+    const choose = (format: string) => {
+      const trigger = control('Colour format');
+      expect(trigger).toHaveAttribute('role', 'combobox');
+      act(() => trigger.click());
+      const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(row => row.textContent === format)!;
+      act(() => option.click());
+    };
+    expect(field('Hex colour')).toHaveClass('h-6');
     enter('Hex colour', '#ff0000');
-    act(() => control('RGB').click());
+    choose('RGB');
+    expect(field('Red')).toHaveClass('h-6');
     expect(field('Red')).toHaveValue('255');
-    enter('Green', '255');
-    act(() => control('HSL').click());
+    expect(field('Green').parentElement?.parentElement).toHaveTextContent('G');
+    enter('Green', '254');
+    act(() => field('Green').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true })));
+    expect(field('Green')).toHaveValue('255');
+    choose('HSL');
     expect(field('Hue degrees')).toHaveValue('60');
     enter('Hue degrees', '240');
-    act(() => control('HEX').click());
+    choose('HEX');
     expect(field('Hex colour')).toHaveValue('#0000ff');
   });
 
