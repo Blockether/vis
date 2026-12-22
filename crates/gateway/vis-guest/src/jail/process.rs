@@ -703,7 +703,7 @@ impl Child {
             if self.status.is_some() {
                 self.stop.set();
             }
-            return Ok(self.status);
+            Ok(self.status)
         }
         #[cfg(target_os = "macos")]
         loop {

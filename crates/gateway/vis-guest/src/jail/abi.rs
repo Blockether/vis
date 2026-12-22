@@ -518,12 +518,12 @@ impl Jail {
 static WAKE: std::sync::Condvar = std::sync::Condvar::new();
 #[cfg(target_os = "linux")]
 fn ensure_reaper() -> io::Result<()> {
-    static RUNNING: Mutex<bool> = Mutex::new(false);
-    let mut running = RUNNING
+    static REAPER: Mutex<Option<std::thread::JoinHandle<()>>> = Mutex::new(None);
+    let mut reaper = REAPER
         .lock()
         .map_err(|_| invalid("Unavailable jail reaper"))?;
-    if !*running {
-        std::thread::Builder::new()
+    if reaper.is_none() {
+        let handle = std::thread::Builder::new()
             .name("jail-reap".into())
             .spawn(|| {
                 let mut pending = Vec::new();
@@ -550,7 +550,7 @@ fn ensure_reaper() -> io::Result<()> {
                     std::thread::sleep(std::time::Duration::from_millis(100));
                 }
             })?;
-        *running = true;
+        *reaper = Some(handle);
     }
     Ok(())
 }
