@@ -210,13 +210,22 @@ describe('ImageViewer', () => {
   });
 
   it('offers alternate shapes from the toolbar', () => {
+    expect(control('Rectangle').querySelector('.rotate-45')).toBeNull();
     act(() => control('Rectangle').click());
     const shapes = control('Ellipse').closest('[data-slot="dropdown-menu-content"]');
     expect(shapes).toHaveClass('bg-menu');
-    expect(shapes!.querySelectorAll('[data-slot="dropdown-menu-item"] svg')).toHaveLength(3);
+    expect(shapes!.querySelectorAll('[data-slot="dropdown-menu-item"] svg')).toHaveLength(4);
+    const chosen = () => document.querySelectorAll('[data-slot="dropdown-menu-item"][aria-pressed="true"]');
+    expect(chosen()).toHaveLength(1);
+    expect(chosen()[0]).toHaveAttribute('aria-label', 'Rectangle');
     expect(control('Ellipse')).toBeVisible();
     act(() => control('Triangle').click());
     expect(control('Triangle').getAttribute('aria-pressed')).toBe('true');
+    act(() => control('Text').click());
+    act(() => control('Triangle').click());
+    expect(chosen()).toHaveLength(1);
+    expect(chosen()[0]).toHaveAttribute('aria-label', 'Triangle');
+    expect(control('Text')).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('uses square corners and bare icons, including active tools and crop actions', () => {

@@ -802,7 +802,8 @@ type ToolPickerProps = {
 
 function ShapePicker({ tool, onTool, shapesOpen, onShapes }: ToolPickerProps) {
   const timer = useRef<number | undefined>(undefined);
-  const current = figures.find((item) => item.tool === tool) ?? figures[0];
+  const [lastShape, setLastShape] = useState<(typeof figures)[number]>(figures[0]);
+  const current = figures.find((item) => item.tool === tool) ?? lastShape;
   const stop = () => window.clearTimeout(timer.current);
   useEffect(() => () => window.clearTimeout(timer.current), []);
   return (
@@ -816,17 +817,16 @@ function ShapePicker({ tool, onTool, shapesOpen, onShapes }: ToolPickerProps) {
         onClick={onShapes}
       >
         <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="2"><path d={current.path} /></svg>
-        <span aria-hidden="true" className="pointer-events-none absolute top-full left-1/2 size-1.5 -translate-x-1/2 rotate-45 border-r border-b" />
       </Button>
       {shapesOpen && (
         <DropdownMenuContent size="sm" label="Shapes" style={{ width: COMPACT_MENU.width }}
           className="absolute bottom-full left-1/2 z-30 mb-(--layout-xxl) max-w-[80cqw] -translate-x-1/2">
           {figures.map((item) => (
             <DropdownMenuItem key={item.tool} size="sm" className={COMPACT_MENU.item}
-              aria-label={item.label} aria-pressed={tool === item.tool} onSelect={() => onTool(item.tool)}>
+              aria-label={item.label} aria-pressed={current === item} onSelect={() => { setLastShape(item); onTool(item.tool); }}>
               <svg aria-hidden="true" viewBox="0 0 24 24" className="size-3 text-dialog-hint" fill="none" stroke="currentColor" strokeWidth="2"><path d={item.path} /></svg>
               {item.label}
-              {tool === item.tool && <CheckIcon className="ml-auto size-3 text-accent-ink" />}
+              {current === item && <CheckIcon className="ml-auto size-3 text-accent-ink" />}
             </DropdownMenuItem>
           ))}
         </DropdownMenuContent>
