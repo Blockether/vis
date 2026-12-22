@@ -237,6 +237,9 @@ describe('ImageViewer', () => {
     expect(control('Free')).toHaveAttribute('aria-pressed', 'true');
     act(() => control('1:1').click());
     expect(control('1:1')).toHaveAttribute('aria-pressed', 'true');
+    const transforms = control('Flip vertically').parentElement!;
+    expect(transforms).toHaveClass('icon-row');
+    expect(transforms).not.toContainElement(control('16:9'));
     act(() => control('Flip vertically').click());
     expect(control('Flip vertically')).toHaveAttribute('aria-pressed', 'true');
     expect(control('Flip horizontally')).toHaveAttribute('aria-pressed', 'false');

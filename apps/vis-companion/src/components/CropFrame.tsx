@@ -36,20 +36,24 @@ export function CropTools({ options, change, area, onChange, imageRef }: {
   }
   return (
     <div role="group" aria-label="Crop options"
-      className="absolute bottom-1 left-1/2 flex h-10 -translate-x-1/2 cursor-default items-center gap-3 bg-panel px-3 text-xs">
-      {([['Free', 0], ['1:1', 1], ['4:3', 4 / 3], ['16:9', 16 / 9]] as const).map(([label, value]) => (
-        <Button key={label} variant="plain" aria-label={label} aria-pressed={ratio === value}
-          className="min-w-8 aria-pressed:text-accent-ink aria-pressed:underline underline-offset-4"
-          onClick={() => fit({ ...options, ratio: value })}>{label}</Button>
-      ))}
-      <Button size="icon" variant="outline" aria-label="Flip horizontally" title="Flip horizontally"
-        aria-pressed={horizontal} className="aria-pressed:text-accent-ink"
-        onClick={() => change({ ...options, horizontal: !horizontal })}><FlipIcon /></Button>
-      <Button size="icon" variant="outline" aria-label="Flip vertically" title="Flip vertically"
-        aria-pressed={vertical} className="aria-pressed:text-accent-ink"
-        onClick={() => change({ ...options, vertical: !vertical })}><FlipVerticalIcon /></Button>
-      <Button size="icon" variant="outline" aria-label="Rotate left" title="Rotate left"
-        onClick={() => fit({ ...options, turns: (turns + 1) % 4, horizontal: vertical, vertical: horizontal })}><RotateLeftIcon /></Button>
+      className="absolute bottom-1 left-1/2 flex h-10 -translate-x-1/2 cursor-default items-center gap-6 bg-panel px-3 text-xs">
+      <div className="flex items-center gap-3 @min-[360px]:gap-4">
+        {([['Free', 0], ['1:1', 1], ['4:3', 4 / 3], ['16:9', 16 / 9]] as const).map(([label, value]) => (
+          <Button key={label} variant="plain" aria-label={label} aria-pressed={ratio === value}
+            className="min-w-8 aria-pressed:text-accent-ink aria-pressed:underline underline-offset-4"
+            onClick={() => fit({ ...options, ratio: value })}>{label}</Button>
+        ))}
+      </div>
+      <div className="flex items-center icon-row [--layout-icon-gap:1.25rem] @min-[360px]:[--layout-icon-gap:1.5rem]">
+        <Button size="icon" variant="outline" aria-label="Flip horizontally" title="Flip horizontally"
+          aria-pressed={horizontal} className="aria-pressed:text-accent-ink"
+          onClick={() => change({ ...options, horizontal: !horizontal })}><FlipIcon /></Button>
+        <Button size="icon" variant="outline" aria-label="Flip vertically" title="Flip vertically"
+          aria-pressed={vertical} className="aria-pressed:text-accent-ink"
+          onClick={() => change({ ...options, vertical: !vertical })}><FlipVerticalIcon /></Button>
+        <Button size="icon" variant="outline" aria-label="Rotate left" title="Rotate left"
+          onClick={() => fit({ ...options, turns: (turns + 1) % 4, horizontal: vertical, vertical: horizontal })}><RotateLeftIcon /></Button>
+      </div>
     </div>
   );
 }
