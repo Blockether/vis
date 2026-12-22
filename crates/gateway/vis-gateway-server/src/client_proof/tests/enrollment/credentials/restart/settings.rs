@@ -232,6 +232,14 @@ pub(super) fn check(dir: &Path, create: bool, tickets: &mut [Ticket; 2]) {
         let id = &project.members[i].2;
         let resume = |j: usize| sessions.resume(&credentials[j], targets[j], &parties[j], id);
         assert!(resume(1 - i).is_err());
+        let visible = resume(i).unwrap();
+        assert!(visible.model_pref.is_none());
+        assert!(visible.model.is_none() && visible.provider.is_none());
+        assert!(
+            !serde_json::to_string(&visible)
+                .unwrap()
+                .contains(accounts[i])
+        );
         for request in [
             Request::Effective(&empty),
             Request::Edit(&off),
@@ -245,7 +253,14 @@ pub(super) fn check(dir: &Path, create: bool, tickets: &mut [Ticket; 2]) {
             }
         }
         assert_eq!(
-            resume(i).unwrap().model_pref.unwrap().account.as_deref(),
+            store
+                .session_get(id)
+                .unwrap()
+                .unwrap()
+                .model_pref
+                .unwrap()
+                .account
+                .as_deref(),
             Some(accounts[i])
         );
         assert_eq!(

@@ -96,6 +96,57 @@ impl Binding {
         })
     }
 
+    /// Recheck ownership under the writer lock. No retry may repeat a provider call.
+    pub fn with_active_session<T>(
+        &self,
+        store: &SqliteStore,
+        id: &str,
+        current: impl FnOnce() -> bool,
+        operation: impl FnOnce() -> vis_store::Result<T>,
+    ) -> vis_store::Result<T> {
+        store
+            .try_write_maintenance(|db| {
+                self.require_active(db, id)?;
+                if !current() {
+                    return Err(Error::Invalid("expired session request"));
+                }
+                Ok(operation())
+            })?
+            .ok_or(Error::Invalid("session writer unavailable"))?
+    }
+
+    fn require_active(&self, db: &Connection, id: &str) -> crate::Result<()> {
+        if self
+            .resume_in(db, id)?
+            .is_none_or(|s| s.archived_at.is_some())
+        {
+            return Err(Error::Invalid("inactive private session"));
+        }
+        Ok(())
+    }
+
+    /// The host has authorized this exact route. Account selection stays with the gateway.
+    pub fn select_model(
+        &self,
+        store: &SqliteStore,
+        id: &str,
+        provider: &str,
+        model: &str,
+        current: impl Fn() -> bool,
+    ) -> vis_store::Result<()> {
+        store.write_session_metadata(id, |db| {
+            self.require_active(db, id)?;
+            if !current() {
+                return Err(Error::Invalid("expired session request"));
+            }
+            db.execute(
+                "UPDATE session_soul SET llm_pref_provider=?2,llm_pref_model=?3,llm_pref_at=?4,llm_pref_account=NULL WHERE id=?1",
+                params![id, provider, model, now_ms()],
+            )?;
+            Ok(())
+        })
+    }
+
     /// Check the owner and load the session in the same read transaction.
     pub fn resume(&self, store: &SqliteStore, id: &str) -> vis_store::Result<Option<Session>> {
         store.read(|db| self.resume_in(db, id))
@@ -139,6 +190,47 @@ pub fn with_pinned<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expired_model_request_cannot_write_or_start() {
+        let store = SqliteStore::memory().unwrap();
+        let binding = Binding {
+            row: provision(&store, "owner").unwrap(),
+            subject: "owner".into(),
+        };
+        let id = binding
+            .create(
+                &store,
+                &NewSession {
+                    root: "/private".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        binding
+            .select_model(&store, &id, "first", "same", || true)
+            .unwrap();
+        assert!(
+            binding
+                .select_model(&store, &id, "other", "same", || false)
+                .is_err()
+        );
+        let pref = binding
+            .resume(&store, &id)
+            .unwrap()
+            .unwrap()
+            .model_pref
+            .unwrap();
+        assert_eq!(pref.provider.as_deref(), Some("first"));
+        assert!(
+            binding
+                .with_active_session::<()>(&store, &id, || false, || panic!("expired call started"))
+                .is_err()
+        );
+        binding
+            .with_active_session(&store, &id, || true, || Ok(()))
+            .unwrap();
+    }
 
     #[test]
     fn pinned_session_cannot_be_deleted_by_another_connection() {

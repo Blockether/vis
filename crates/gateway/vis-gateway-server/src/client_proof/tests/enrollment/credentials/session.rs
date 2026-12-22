@@ -1,4 +1,5 @@
 mod events;
+mod models;
 mod settings;
 use super::*;
 use crate::client_proof::{
@@ -196,6 +197,14 @@ fn private_session_owner_survives_reopen_and_cannot_be_substituted() {
     let sid = sessions.create(&first, a, &owner, &input).unwrap();
     let other = sessions.create(&second, b, &member, &input).unwrap();
     for forged in [
+        NewSession {
+            provider: Some("private-provider".into()),
+            ..input.clone()
+        },
+        NewSession {
+            model: Some("private-model".into()),
+            ..input.clone()
+        },
         NewSession {
             owner_id: Some(pins.1[0].1.clone()),
             ..input.clone()

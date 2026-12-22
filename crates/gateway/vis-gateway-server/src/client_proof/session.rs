@@ -1,5 +1,6 @@
 //! Private host only. The host serializes membership changes with dispatch,
 //! approves the root and runtime separately, and never accepts row IDs from peers.
+pub mod models;
 pub mod settings;
 use super::{
     IdentityId, Invalid,
@@ -68,6 +69,10 @@ impl<R: Approved> Sessions<'_, R> {
         input: &NewSession,
     ) -> Result<String, Invalid> {
         self.authority.dispatch(credential, target, parties, || {
+            // Only the gateway can bind an authorized model to a private session.
+            if input.provider.is_some() || input.model.is_some() {
+                return Err(Invalid);
+            }
             let binding = self.binding(target)?;
             Ok(move || binding.create(self.store, input).map_err(|_| Invalid))
         })
@@ -99,11 +104,16 @@ impl<R: Approved> Sessions<'_, R> {
         id: &str,
     ) -> Result<Session, Invalid> {
         self.authority.dispatch(credential, target, parties, || {
-            let session = self
+            let mut session = self
                 .binding(target)?
                 .resume(self.store, id)
                 .map_err(|_| Invalid)?
                 .ok_or(Invalid)?;
+            // Stored routing and account pins belong to the gateway. A session
+            // can outlive a model grant, even across a restart.
+            session.model_pref = None;
+            session.provider = None;
+            session.model = None;
             Ok(move || Ok(session))
         })
     }
