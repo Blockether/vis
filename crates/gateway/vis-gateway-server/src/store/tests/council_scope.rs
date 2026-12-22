@@ -193,3 +193,102 @@ async fn ping_all_reaches_top_level_sessions_and_the_own_team() {
     drop(store);
     worker.join().unwrap();
 }
+
+#[tokio::test]
+async fn local_council_follows_current_scope_without_moving_history_on_restart() {
+    let home = Shadow::new();
+    let path = home.0.join("local.db").to_string_lossy().into_owned();
+    let (store, opened, worker) = NativeStore::start(path.clone(), home.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let root = home.0.to_string_lossy().into_owned();
+    let (sid, original, other, first, second) = store
+        .call(move |w| {
+            let sid = w.db.session_create(&db::NewSession {
+                root,
+                ..Default::default()
+            })?;
+            let project = |name: &str| {
+                w.db.project_create(&db::NewProject {
+                    name: name.into(),
+                    ..Default::default()
+                })
+            };
+            let original = project("Analytics")?.id;
+            let other = project("Personal")?.id;
+            let first = w.db.group_create(&original, "Notes", None)?.id;
+            let second = w.db.group_create(&other, "Notes", None)?.id;
+            w.db.session_set_group(&sid, Some(&first))?;
+            Ok((sid, original, other, first, second))
+        })
+        .await
+        .unwrap();
+    let store = Rc::new(store);
+    let host = Rc::new(Active::default());
+    join(&host, &sid);
+    let g = gateway(&store, &host);
+    let entry = publish(
+        &g,
+        &sid,
+        json!({"title":"Original","content":"Private"}),
+        200,
+    )
+    .await;
+    assert_eq!(entry["group_id"], first);
+    let endpoint = format!("/v1/sessions/{sid}/council/entries/{}", entry["entry_id"]);
+    async fn move_to(store: &NativeStore, sid: &str, project: &str, group: Option<&str>) {
+        let id = sid.to_owned();
+        let project = project.to_owned();
+        let group = group.map(str::to_owned);
+        store
+            .call(move |w| {
+                w.db.session_set_project(&id, Some(&project))?;
+                w.db.session_set_group(&id, group.as_deref())
+            })
+            .await
+            .unwrap();
+    }
+    move_to(&store, &sid, &other, Some(&second)).await;
+    drop(g);
+    drop(store);
+    worker.join().unwrap();
+
+    let (store, opened, worker) = NativeStore::start(path, home.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let store = Rc::new(store);
+    let g = gateway(&store, &Rc::new(Active::default()));
+    for (scope, project, group) in [
+        (&second, &other, None),
+        (&other, &original, None),
+        (&original, &original, Some(first.as_str())),
+    ] {
+        assert_eq!(
+            vis_gateway_core::council::group(&g, &sid, None)
+                .await
+                .unwrap(),
+            *scope
+        );
+        assert!(
+            vis_gateway_core::council::group(&g, &sid, Some(&first))
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            call(&g, "GET", &endpoint, Value::Null, 404, None).await["error"]["type"],
+            "entry-not-found"
+        );
+        move_to(&store, &sid, project, group).await;
+    }
+    let restored = call(
+        &g,
+        "GET",
+        &endpoint,
+        Value::Null,
+        200,
+        Some("council_entry"),
+    )
+    .await;
+    assert_eq!(restored, entry);
+    drop(g);
+    drop(store);
+    worker.join().unwrap();
+}
