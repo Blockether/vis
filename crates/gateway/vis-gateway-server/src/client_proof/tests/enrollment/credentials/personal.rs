@@ -270,6 +270,92 @@ fn concurrent_entry_and_restart() {
 }
 
 #[tokio::test]
+async fn changed_personal_note_cannot_publish_after_review() {
+    use crate::store::{
+        backend::Backend,
+        project_admin::{ProjectAdmin, Right},
+    };
+    use std::{fs::File, os::unix::fs::FileExt};
+
+    let (_, dir) = crate::host::runtime::scratch::create("vis-note-review-").unwrap();
+    let base = dir.join("personal");
+    private(&base);
+    private(&dir.join("council"));
+    let mut setup = None;
+    council::with_people(|clients, people| {
+        let c = clients.client(1);
+        let personal =
+            Personal::enter_files(c.authority, c.credential, c.target, c.parties, &base, &LIVE)
+                .unwrap();
+        let files = base
+            .join(session::label(c.target.gateway, c.target.human))
+            .join("files");
+        setup = Some((c.target.gateway, people[1], personal, files));
+    });
+    let (gateway, owner, personal, files) = setup.unwrap();
+    let (store, mut admin, worker) =
+        ProjectAdmin::fixture(Backend::SqliteMemory, dir.clone(), gateway)
+            .await
+            .unwrap();
+    admin
+        .protect_personal(File::open(&base).unwrap())
+        .await
+        .unwrap();
+    let project = admin.bind_personal(personal).await.unwrap();
+    let pin = admin
+        .grant(
+            owner,
+            &project,
+            vec![(Right::Read, u64::MAX), (Right::Write, u64::MAX)],
+        )
+        .await
+        .unwrap();
+    store
+        .call(move |mut requests| {
+            council::with_clients(|clients| {
+                let owner = || clients.client(1);
+                let name = requests
+                    .save_note(owner(), &project, &pin, "before")
+                    .unwrap();
+                let preview = |requests: &mut crate::store::project_admin::Requests<'_>| {
+                    requests
+                        .file_size(owner(), &project, &pin, &name)
+                        .unwrap()
+                        .preview(requests, owner())
+                        .unwrap()
+                };
+                let note = preview(&mut requests);
+                let mut shown = None;
+                note.review(&mut requests, owner(), |text| shown = Some(text.to_owned()))
+                    .unwrap();
+                assert_eq!(shown.as_deref(), Some("before"));
+                // Overwrite in place, keeping the inode and length unchanged.
+                File::options()
+                    .write(true)
+                    .open(files.join(&name))
+                    .unwrap()
+                    .write_all_at(b"edited", 0)
+                    .unwrap();
+                assert!(
+                    note.publish(&mut requests, owner(), |_| panic!("published stale note"))
+                        .is_err()
+                );
+                let mut fresh = None;
+                preview(&mut requests)
+                    .publish(&mut requests, owner(), |text| fresh = Some(text))
+                    .unwrap();
+                assert_eq!(fresh.as_deref(), Some("edited"));
+            });
+            Ok(())
+        })
+        .await
+        .unwrap();
+    drop((store, admin));
+    worker.join().unwrap();
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
 async fn withdrawing_analytics_keeps_personal_notes_private_and_writable() {
     use crate::store::{
         backend::Backend,

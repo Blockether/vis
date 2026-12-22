@@ -271,7 +271,7 @@ impl Requests<'_> {
         Ok(&self.binding(project)?.directory)
     }
 
-    fn binding(&self, project: &str) -> Result<&super::Root> {
+    pub(super) fn binding(&self, project: &str) -> Result<&super::Root> {
         let host = self.0.hosted.as_ref().ok_or(Error::Closed)?;
         let base = host.personal_base.as_ref().ok_or(Error::Closed)?;
         let root = host
@@ -623,6 +623,18 @@ pub(crate) struct FileContent<T> {
     data: T,
 }
 
+impl FileContent<String> {
+    pub(crate) fn review(
+        &self,
+        requests: &mut Requests<'_>,
+        client: Client<'_, impl Approved>,
+        show: impl FnOnce(&str),
+    ) -> Result<()> {
+        self.selection
+            .publish(requests, client, |_| show(&self.data))
+    }
+}
+
 impl<T: AsRef<[u8]>> FileContent<T> {
     pub(crate) fn publish(
         self,
@@ -716,7 +728,7 @@ impl FileSize {
 
     /// Recheck before local publication. Never hold the credential lock during I/O.
     pub(crate) fn publish(
-        self,
+        &self,
         requests: &mut Requests<'_>,
         client: Client<'_, impl Approved>,
         send: impl FnOnce(u64),

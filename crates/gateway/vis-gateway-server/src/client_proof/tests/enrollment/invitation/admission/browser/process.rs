@@ -282,7 +282,7 @@ fn gateway_child() {
     options.host = "127.0.0.1".into();
     let rt = crate::gateway_runtime().unwrap();
     tokio::task::LocalSet::new().block_on(&rt, async move {
-        let tickets:Vec<_>=(0..8).map(|_|transport::ticket()).collect();
+        let tickets:Vec<_>=(0..12).map(|_|transport::ticket()).collect();
         let host=format!("127.0.0.1:{port}");
         let (ready,post)=crate::server::test_login::install(move |request,key|transport::accepts(request,&host,key),tickets.clone());
         tokio::select! {

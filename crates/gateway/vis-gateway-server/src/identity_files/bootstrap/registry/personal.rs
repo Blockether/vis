@@ -143,6 +143,11 @@ pub(crate) struct Files {
 }
 
 impl Files {
+    #[cfg(test)]
+    pub(crate) fn owner_pin(&self) -> String {
+        self.owner.clone()
+    }
+
     pub(crate) fn into_parts(self) -> (String, IdentityId, IdentityId, fs::File, (u64, u64)) {
         (
             self.project.id,

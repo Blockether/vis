@@ -21,7 +21,7 @@ impl Journal for Seal {
     }
 }
 
-fn pair(seed: u8) -> SigningPair {
+pub(crate) fn pair(seed: u8) -> SigningPair {
     SigningPair {
         ml: SecretSeed::import(Algorithm::MlDsa65, Material::Seed, vec![seed; 32]).unwrap(),
         ed: SecretSeed::import(Algorithm::Ed25519, Material::Seed, vec![!seed; 32]).unwrap(),
@@ -62,7 +62,7 @@ fn with_keys(kind: Kind, keys: SigningPair, backup: SigningPair) -> (History, Se
     (History::restore(genesis, [], &seal).unwrap(), seal)
 }
 
-fn verified_genesis(kind: Kind, keys: SigningPair, backup: SigningPair) -> Genesis {
+pub(crate) fn verified_genesis(kind: Kind, keys: SigningPair, backup: SigningPair) -> Genesis {
     let doc = body(
         kind,
         &keys.public_keys().unwrap(),

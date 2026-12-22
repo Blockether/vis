@@ -4,7 +4,15 @@ import { Textarea } from './ui/textarea';
 
 type SharedFile = { project: string; name: string; path: string };
 
+type Review = { ticket: string; text: string };
+
 export interface NoteAccess {
+  council?: {
+    recipient: string;
+    review: (path: string) => Promise<Review>;
+    cancel: (ticket: string) => Promise<void>;
+    send: (ticket: string) => Promise<void>;
+  };
   personal: string;
   save: (text: string) => Promise<string>;
   shared?: SharedFile;
@@ -29,11 +37,38 @@ function Editor({ access }: { access: NoteAccess }) {
   const [busy, pending] = useState(false);
   const flight = useRef(false);
 
+  const [review, show] = useState<Review>();
+  const { council } = access;
+
+  async function publish(cancel = false) {
+    if (!council || !saved || flight.current) return;
+    flight.current = true;
+    pending(true);
+    display('');
+    show(undefined);
+    const cancelling = cancel && review;
+    try {
+      if (cancelling) {
+        await council.cancel(cancelling.ticket);
+      } else if (review) {
+        await council.send(review.ticket);
+        display(`Sent to ${council.recipient}`);
+      } else {
+        show(await council.review(saved));
+      }
+    } catch {
+      display('Sharing unavailable');
+    }
+    flight.current = false;
+    pending(false);
+  }
+
   async function run(read?: { project: string; path: string }) {
     if (flight.current) return;
     flight.current = true;
     pending(true);
     display('');
+    show(undefined);
     try {
       if (read) {
         display(await access.preview(read.project, read.path));
@@ -54,17 +89,30 @@ function Editor({ access }: { access: NoteAccess }) {
 
   return (
     <section aria-label="Personal notes" className="flex flex-col gap-(--layout-gap)">
-      <Textarea aria-label="Note" value={text} disabled={busy} onChange={event => edit(event.target.value)} />
+      <Textarea aria-label="Note" value={text} disabled={busy || !!review} onChange={event => edit(event.target.value)} />
       <Button disabled={busy || !text} onClick={() => void run()}>Save note</Button>
       {saved && (
-        <Button disabled={busy} onClick={() => void run({ project: access.personal, path: saved })}>
+        <Button disabled={busy || !!review} onClick={() => void run({ project: access.personal, path: saved })}>
           Open saved note
         </Button>
       )}
       {shared && (
-        <Button disabled={busy} onClick={() => void run(shared)}>
+        <Button disabled={busy || !!review} onClick={() => void run(shared)}>
           {shared.name} / {shared.path}
         </Button>
+      )}
+      {saved && council && !text && (
+        <>
+          {review && (
+            <>
+              <pre className="whitespace-pre-wrap break-all">{review.text}</pre>
+              <Button disabled={busy} onClick={() => void publish(true)}>Cancel</Button>
+            </>
+          )}
+          <Button disabled={busy} onClick={() => void publish()}>
+            {review ? 'Send to' : 'Review for'} {council.recipient}
+          </Button>
+        </>
       )}
       <output className="whitespace-pre-wrap">{message}</output>
     </section>

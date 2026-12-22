@@ -78,12 +78,22 @@ window.login = async function({ id, epoch, doc, key }) {
     return {
       personal: data.id,
       shared: data.shared,
+      council: {
+        recipient: data.recipient,
+        review: path => request(data.id, { review: path }),
+        cancel: async ticket => {
+          if ((await request(data.id, { cancel: ticket })).cancelled !== true) throw new Error('Rejected');
+        },
+        send: async ticket => {
+          if ((await request(data.id, { send: ticket })).sent !== true) throw new Error('Rejected');
+        },
+      },
       save: async text => (await request(data.id, { save: text })).saved,
       preview: async (project, path) => (await request(project, { preview: path })).text,
     };
   }
   function show(data) {
-    if (!['count,id,name,next,sessions', 'count,id,name,next,sessions,shared'].includes(Object.keys(data).sort().join()) || data.name !== 'Personal' ||
+    if (!['count,id,name,next,sessions', 'count,id,name,next,recipient,sessions,shared'].includes(Object.keys(data).sort().join()) || data.name !== 'Personal' ||
         typeof data.id !== 'string' || !data.id || data.id !== project.id ||
         !Array.isArray(data.sessions) || data.sessions.length !== data.count ||
         data.sessions.some(id => typeof id !== 'string' || !id)) throw new Error('Invalid project');
@@ -283,6 +293,13 @@ async function run(engine) {
               await press(report);
               await notes.getByText('42', { exact: true }).waitFor();
               await save('Result 42');
+              await press(notes.getByRole('button', { name: 'Review for Alice' }));
+              await notes.getByText('Result 42', { exact: true }).waitFor();
+              await press(notes.getByRole('button', { name: 'Cancel' }));
+              await press(notes.getByRole('button', { name: 'Review for Alice' }));
+              await notes.getByText('Result 42', { exact: true }).waitFor();
+              await press(notes.getByRole('button', { name: 'Send to Alice' }));
+              await notes.getByText('Sent to Alice', { exact: true }).waitFor();
               await press(report);
               await notes.getByText('Project unavailable', { exact: true }).waitFor();
               assert.equal(await report.count(), 0);
@@ -298,7 +315,7 @@ async function run(engine) {
             send(true);
           }
         }
-        assert.equal(calls, 15);
+        assert.equal(calls, 19);
       }
       // Keep the first attempt fresh. Model an existing private label on retry.
       if (name === 'disconnect') await page.evaluate(label => window.remember(label), privateLabel);

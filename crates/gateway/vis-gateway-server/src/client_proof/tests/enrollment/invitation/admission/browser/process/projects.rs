@@ -10,6 +10,7 @@ use crate::{
         project_admin::{
             ProjectAdmin,
             Right::*,
+            note_share::tests::{PUBLICATION, Pair},
             picker::{Picker, Query, Reply},
         },
     },
@@ -37,6 +38,9 @@ pub(super) struct Browser {
 enum Action {
     Save(String),
     Preview(String),
+    Review(String),
+    Cancel(String),
+    Send(String),
 }
 
 #[derive(serde::Deserialize)]
@@ -73,6 +77,11 @@ pub(super) fn exercise(
             browser.target.gateway,
         ))
         .unwrap();
+    let owner_pin = files.owner_pin();
+    let session = serde_json::from_slice::<serde_json::Value>(&response).unwrap()["sessions"][0]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let own = rt.block_on(async {
         admin
             .protect_personal(File::open(home.join("projects")).unwrap())
@@ -89,6 +98,14 @@ pub(super) fn exercise(
             .unwrap();
         own
     });
+    let publication = rt
+        .block_on(admin.grant(
+            person,
+            PUBLICATION,
+            vec![(Read, u64::MAX), (Share, u64::MAX)],
+        ))
+        .unwrap();
+    let mut pair = Pair::new(&home, person, owner_pin, own.clone(), session, publication);
     let mut browser = browser;
     let mut picker = Picker::default();
     rt.block_on(admin.grant(person, ANALYTICS, vec![(Read, u64::MAX)]))
@@ -121,6 +138,7 @@ pub(super) fn exercise(
                         panic!("expected a listing")
                     };
                     assert_eq!(paths, ["report.txt"]);
+                    page["recipient"] = json!("Alice");
                     page["shared"] =
                         json!({"project":ANALYTICS,"name":"Analytics","path":paths[0]});
                     create
@@ -132,10 +150,10 @@ pub(super) fn exercise(
             Ok(browser)
         }))
         .unwrap();
-    for step in 0..6 {
+    for step in 0..10 {
         let request = post.recv_timeout(WAIT).unwrap();
         let input: Request = serde_json::from_slice(&request.proof).unwrap();
-        if step == 3 {
+        if step == 7 {
             rt.block_on(admin.withdraw(person, ANALYTICS)).unwrap();
         }
         let next = tickets.get(step + 1).cloned();
@@ -155,6 +173,60 @@ pub(super) fn exercise(
                 };
                 let project = input.project.as_str();
                 let query = match &input.action {
+                    Action::Review(path) => {
+                        assert!(matches!(step, 3 | 5));
+                        if step == 3 {
+                            let mut expired = String::new();
+                            pair.review(&mut requests, caller(), project, path, |ticket, _| {
+                                expired = ticket.to_owned()
+                            })?;
+                            pair.expire_source();
+                            assert!(
+                                pair.send(&mut requests, caller(), project, &expired)
+                                    .is_err()
+                            );
+                        }
+                        pair.review(&mut requests, caller(), project, path, |ticket, text| {
+                            request
+                                .accepted
+                                .send(
+                                    serde_json::to_vec(
+                                        &json!({"next":next,"value":{"ticket":ticket,"text":text}}),
+                                    )
+                                    .unwrap(),
+                                )
+                                .unwrap()
+                        })?;
+                        return Ok((browser, picker, pair));
+                    }
+                    Action::Cancel(ticket) => {
+                        assert_eq!(step, 4);
+                        pair.cancel(ticket)?;
+                        assert!(pair.send(&mut requests, caller(), project, ticket).is_err());
+                        request
+                            .accepted
+                            .send(
+                                serde_json::to_vec(
+                                    &json!({"next":next,"value":{"cancelled":true}}),
+                                )
+                                .unwrap(),
+                            )
+                            .unwrap();
+                        return Ok((browser, picker, pair));
+                    }
+                    Action::Send(ticket) => {
+                        assert_eq!(step, 6);
+                        pair.send(&mut requests, caller(), project, ticket)?;
+                        assert!(pair.send(&mut requests, caller(), project, ticket).is_err());
+                        request
+                            .accepted
+                            .send(
+                                serde_json::to_vec(&json!({"next":next,"value":{"sent":true}}))
+                                    .unwrap(),
+                            )
+                            .unwrap();
+                        return Ok((browser, picker, pair));
+                    }
                     Action::Save(text) => Query::SaveNote(text),
                     Action::Preview(path) => Query::Preview(path),
                 };
@@ -188,7 +260,7 @@ pub(super) fn exercise(
                             .unwrap();
                     })
                 };
-                if step == 3 {
+                if step == 7 {
                     assert_eq!(project, ANALYTICS);
                     assert!(run().is_err());
                     answer
@@ -200,10 +272,10 @@ pub(super) fn exercise(
                     assert_eq!(project, if step == 1 { ANALYTICS } else { &personal });
                     run()?;
                 }
-                Ok((browser, picker))
+                Ok((browser, picker, pair))
             }))
             .unwrap();
-        (browser, picker) = result;
+        (browser, picker, pair) = result;
     }
     assert_eq!(fs::read_dir(fixture.join("analytics")).unwrap().count(), 1);
     drop((store, admin));
