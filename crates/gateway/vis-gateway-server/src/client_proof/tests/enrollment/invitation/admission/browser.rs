@@ -1,4 +1,5 @@
 //! Pipes control the QR rehearsal. The ignored browser test joins via loopback.
+mod guest;
 mod owner;
 mod preview;
 mod process;
@@ -82,13 +83,18 @@ fn companion_private_gateway() {
                 "approve",
                 "new-pair",
                 "old-approval",
+                "guest",
             ] {
                 let interactive = matches!(case, "approve" | "decline");
                 let owner_ticket = transport::ticket();
                 let scan_ticket = transport::ticket();
                 let decision_ticket = transport::ticket();
-                let issue =
-                    || Offer::issue(gateway, db, None, Surface::Browser, Role::Member).unwrap();
+                let role = if case == "guest" {
+                    Role::Guest
+                } else {
+                    Role::Member
+                };
+                let issue = || Offer::issue(gateway, db, None, Surface::Browser, role).unwrap();
                 let (offer, slot) = if interactive {
                     writeln!(input, "{}", json!(owner_ticket)).unwrap();
                     transport.post(&owner_ticket, |body| {
@@ -147,7 +153,7 @@ fn companion_private_gateway() {
                     ((challenge, keys, [human, client]), reply)
                 });
                 let original = first.get_or_insert(keys);
-                if case == "new-pair" {
+                if matches!(case, "new-pair" | "guest") {
                     assert_ne!(original[0], keys[0]);
                     assert_ne!(original[1], keys[1]);
                     replacement = Some(keys);
@@ -260,6 +266,9 @@ fn companion_private_gateway() {
                     approved = Some(shown);
                     previous_qr = qr;
                     (Approve(shown), Outcome::Member)
+                } else if case == "guest" {
+                    assert_eq!(shown.role, Role::Guest);
+                    (Approve(shown), Outcome::Guest)
                 } else {
                     (Decline(shown), Outcome::Declined)
                 };
@@ -291,7 +300,17 @@ fn companion_private_gateway() {
                 assert_eq!(saved.request, receipt);
                 let reopened = open();
                 let registration = reopened.registration(saved.client).unwrap();
-                if expected == Outcome::Member {
+                if expected == Outcome::Guest {
+                    assert_eq!(registration.unwrap().0, saved);
+                    guest::exercise(
+                        &review,
+                        &reopened,
+                        evidence,
+                        &alice.registration,
+                        &transport,
+                        &mut input,
+                    );
+                } else if expected == Outcome::Member {
                     let seal = *anchor.0.lock().unwrap();
                     let input = std::cell::RefCell::new(&mut input);
                     reconnect::exercise(

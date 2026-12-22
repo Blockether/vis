@@ -265,8 +265,52 @@ mod tests {
                         ask(&mut first, 1, preview)["attachment"]["filename"],
                         "data.txt"
                     );
-                    ask(&mut first, 1, discover);
+                    let listing = ask(&mut first, 1, discover.clone());
                     assert_eq!(ask(&mut first, 1, prepare), no);
+                    // This reader has no Personal binding. Withdraw the sole
+                    // Read grant while the same login holds a download ticket.
+                    let selection = &listing["shared"]["selection"];
+                    let ticket = ask(
+                        &mut first,
+                        1,
+                        action(json!({"prepare":{
+                            "path":"data.txt","selection":selection
+                        }})),
+                    )["ticket"]
+                        .as_str()
+                        .unwrap()
+                        .to_owned();
+                    // Apply the same empty replacement as ProjectAdmin::withdraw
+                    // on this worker, without dropping the client's authority.
+                    requests
+                        .0
+                        .project_archive()
+                        .unwrap()
+                        .replace_project(reader, project, &[])
+                        .unwrap();
+                    for (body, expected) in [
+                        (
+                            action(json!({"redeem":{"ticket":ticket,"selection":selection}})),
+                            no,
+                        ),
+                        (discover, json!({"shared":null})),
+                    ] {
+                        let mut out = None;
+                        first.dispatch(
+                            &mut requests,
+                            clients.client(1),
+                            &serde_json::to_vec(&body).unwrap(),
+                            |v| out = Some(v),
+                        );
+                        assert_eq!(out, Some(expected));
+                    }
+                    // Restore access so the login test still isolates login changes.
+                    requests
+                        .0
+                        .project_archive()
+                        .unwrap()
+                        .replace_project(reader, project, &[(Right::Read, u64::MAX)])
+                        .unwrap();
                     clients.login_again(1, 9);
                     first.dispatch(
                         &mut requests,

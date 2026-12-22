@@ -84,6 +84,14 @@ impl Transport {
         ticket: &str,
         handle: impl FnOnce(&[u8]) -> (T, Option<serde_json::Value>),
     ) -> T {
+        self.post_async(ticket, async move |body| handle(&body))
+    }
+
+    pub(super) fn post_async<T>(
+        &self,
+        ticket: &str,
+        handle: impl AsyncFnOnce(Vec<u8>) -> (T, Option<serde_json::Value>),
+    ) -> T {
         let listener = self.listener.borrow().clone().unwrap();
         let pending = RefCell::new(Some(handle));
         let result = RefCell::new(None);
@@ -110,7 +118,7 @@ impl Transport {
                         let Some(call) = pending.take() else {
                             return Ok(deny());
                         };
-                        let (value, reply) = call(&body.to_bytes());
+                        let (value, reply) = call(body.to_bytes().to_vec()).await;
                         result.replace(Some(value));
                         let Some(reply) = reply else {
                             return Err(io::Error::other("lost reply"));

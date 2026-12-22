@@ -11,7 +11,7 @@ const member = { person: 'Bob', role: 'Member', surface: 'Browser', human: Array
 const management = { person: 'Bob', project: 'Analytics', createManaged: true };
 
 function login(data: unknown, owner = false, exchange = vi.fn(), signal = new AbortController().signal) {
-  return personalWorkspace(data, { owner, signal, exchange });
+  return personalWorkspace(data, { role: owner ? 'Owner' : 'Member', signal, exchange });
 }
 
 it('uses granted actions independently of how many sessions are open', () => {
@@ -183,4 +183,30 @@ it('clears the last selection when host access is withdrawn before reopening', a
   await screen.findByText('Host folders unavailable');
   expect(screen.queryByText(/Reports/)).toBeNull();
   expect(exchange.mock.calls).toEqual([[{ hostFolders: true }], [{ chooseFolder: 'Reports' }], [{ hostFolders: true }]]);
+});
+
+it('limits Guest to an explicit listing and clears it on denial', async () => {
+  const signal = new AbortController().signal;
+  const shared = { project: base.id, selection: 'a'.repeat(32), name: 'Analytics', owner: 'Alice', paths: ['report.md'] };
+  const exchange = vi.fn().mockResolvedValueOnce({ shared: null }).mockResolvedValueOnce({ shared })
+    .mockResolvedValueOnce({ denied: true });
+  const guest = { role: 'Guest' as const, signal, exchange };
+  expect(() => personalWorkspace(base, guest)).toThrow();
+  expect(() => personalWorkspace({ guest: true, ...base }, guest)).toThrow();
+  expect(() => login({ guest: true })).toThrow();
+  const page = personalWorkspace({ guest: true }, guest);
+  expect(page.create).toBeUndefined();
+  expect(page.personal?.save).toBeUndefined();
+  expect(page.personal?.council).toBeUndefined();
+  render(<PersonalWorkspace workspace={page} />);
+  expect(screen.queryByText(/Personal|Analytics/)).toBeNull();
+  expect(screen.getAllByRole('button')).toHaveLength(1);
+  fireEvent.click(screen.getByText('Check shared projects'));
+  await screen.findByText('No shared projects');
+  fireEvent.click(screen.getByText('Check shared projects'));
+  fireEvent.click(await screen.findByText('Analytics / report.md'));
+  await screen.findByText('Shared project access lost');
+  expect(screen.queryByText(/Alice|Personal|Analytics/)).toBeNull();
+  await expect(page.personal!.preview(shared.project, 'report.md', shared.selection)).rejects.toThrow();
+  expect(exchange).toHaveBeenCalledTimes(3);
 });

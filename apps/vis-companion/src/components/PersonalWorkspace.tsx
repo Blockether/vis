@@ -43,11 +43,11 @@ function Project({ workspace, onChange }: Props) {
     onChange?.(updated);
   }
   return <div ref={root}>
-    <SectionHeader>
+    {page.id !== null && <SectionHeader>
       <HeaderTitle name="Personal" />
       <HeaderTally count={sessions.length} unit="session" />
       {create && <NewSessionButton machine="Personal" onPress={add} />}
-    </SectionHeader>
+    </SectionHeader>}
     {removal && <RemoveMember access={removal} />}
     {management && <>
       {management.hostFolders && <HostPicker load={management.hostFolders} />}

@@ -23,7 +23,7 @@ function safePath(path: string) {
     path.split('/').every(part => !!part && part !== '.' && part !== '..' && !/^\.vis-note-/i.test(part));
 }
 
-function listing(file: SharedFile | null | undefined, personal: string) {
+function listing(file: SharedFile | null | undefined, personal: string | null) {
   if (!file || file.project === personal || !Array.isArray(file.paths)) return undefined;
   return { ...file, paths: [...new Set(file.paths.filter(safePath))] };
 }
@@ -58,10 +58,10 @@ function SharedProject({ file, busy, open, canDownload }: {
   </div>;
 }
 
-function Notice({ message, dismiss }: { message: string; dismiss: () => void }) {
+function Notice({ message, dismiss }: { message: string; dismiss?: () => void }) {
   return <>
     <output className="whitespace-pre-wrap">{message}</output>
-    {message === lostAccess && <Button nativeClick onClick={dismiss}>Return to Personal</Button>}
+    {message === lostAccess && dismiss && <Button nativeClick onClick={dismiss}>Return to Personal</Button>}
   </>;
 }
 
@@ -95,9 +95,16 @@ export interface PersonalAttachmentAccess {
   preview: (project: string, path: string, selection?: string) => Promise<SharedAttachment>;
 }
 
+export type GuestAttachmentAccess = Pick<PersonalAttachmentAccess, 'discover' | 'preview' | 'download' | 'shared'> & {
+  personal: null;
+  save?: never;
+  council?: never;
+};
+
+type Access = PersonalAttachmentAccess | GuestAttachmentAccess;
 type Read = { project: string; path: string; selection?: string; action?: 'preview' | 'download' };
 
-function readAttachment(access: PersonalAttachmentAccess, file: Read) {
+function readAttachment(access: Access, file: Read) {
   if (file.project === access.personal && file.selection === undefined) return access.preview(file.project, file.path);
   if (file.project === access.personal || typeof file.selection !== 'string' || !file.selection.trim()) {
     throw new Error('Invalid project selection');
@@ -274,7 +281,7 @@ function Create({ busy, draft, edit, save, pending }: {
 }
 
 // Replace the access object on login, project switch or policy change.
-export function PersonalAttachments({ access }: { access: PersonalAttachmentAccess }) {
+export function PersonalAttachments({ access }: { access: Access }) {
   const [scope, setScope] = useState({ access, key: 0 });
   if (scope.access !== access) {
     setScope({ access, key: scope.key + 1 });
@@ -283,7 +290,29 @@ export function PersonalAttachments({ access }: { access: PersonalAttachmentAcce
   return <Editor key={scope.key} access={access} />;
 }
 
-function Editor({ access }: { access: PersonalAttachmentAccess }) {
+function saveDraft(access: Access, draft: Draft) {
+  if (access.personal === null) throw new Error('Save unavailable');
+  return access.save(draft.text, draft.format);
+}
+
+function PersonalDraft({ access, busy, review, draft, edit, run, saved, pending }: {
+  pending: (busy: boolean) => void; access: Access; busy: boolean; review?: Ready; draft?: Draft;
+  edit: (draft?: Draft) => void; run: (read?: Read) => Promise<void>; saved: string;
+}) {
+  const project = access.personal;
+  if (project === null) return null;
+  return <>
+    <Create key={review ? 'review' : 'create'} pending={pending} busy={busy || !!review} draft={draft} edit={edit} save={() => void run()} />
+    {saved && (
+      <Button disabled={busy || !!review} onClick={() => void run({ project, path: saved })}>
+        Open saved attachment
+      </Button>
+    )}
+  </>;
+}
+
+function Editor({ access }: { access: Access }) {
+  const guest = access.personal === null;
   const personal = useRef<HTMLElement>(null);
   const [draft, edit] = useState<Draft>();
   const [saved, remember] = useState('');
@@ -367,7 +396,7 @@ function Editor({ access }: { access: PersonalAttachmentAccess }) {
       } else if (read) {
         await readFile(read);
       } else if (draft) {
-        remember(await access.save(draft.text, draft.format));
+        remember(await saveDraft(access, draft));
         edit(undefined);
         display('Attachment saved');
       }
@@ -386,13 +415,8 @@ function Editor({ access }: { access: PersonalAttachmentAccess }) {
   }
 
   return (
-    <section ref={personal} aria-label="Personal attachments" className="flex flex-col gap-(--layout-gap)">
-      <Create key={review ? 'review' : 'create'} pending={pending} busy={busy || !!review} draft={draft} edit={edit} save={() => void run()} />
-      {saved && (
-        <Button disabled={busy || !!review} onClick={() => void run({ project: access.personal, path: saved })}>
-          Open saved attachment
-        </Button>
-      )}
+    <section ref={personal} aria-label={guest ? 'Shared attachments' : 'Personal attachments'} className="flex flex-col gap-(--layout-gap)">
+      <PersonalDraft pending={pending} access={access} busy={busy} review={review} draft={draft} edit={edit} run={run} saved={saved} />
       {!shared && access.discover && (
         <Button disabled={busy || !!review} onClick={() => void run('discover')}>
           Check shared projects
@@ -417,7 +441,7 @@ function Editor({ access }: { access: PersonalAttachmentAccess }) {
           </Button>
         </>
       )}
-      <Notice message={message} dismiss={() => {
+      <Notice message={message} dismiss={guest ? undefined : () => {
         display('');
         personal.current?.querySelector<HTMLElement>('textarea, button')?.focus();
       }} />

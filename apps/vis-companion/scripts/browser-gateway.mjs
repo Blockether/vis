@@ -53,7 +53,7 @@ window.activate = async function([id, epoch, key]) {
   });
 };
 let activeLogin;
-window.login = async function({ id, epoch, doc, key, owner }) {
+window.login = async function({ id, epoch, doc, key, owner, guest }) {
   activeLogin?.abort();
   const lease = new AbortController();
   activeLogin = lease;
@@ -134,7 +134,7 @@ window.login = async function({ id, epoch, doc, key, owner }) {
           [project, { save: { text: 'extra', format: 'markdown' } }],
         ]);
       }
-      if (!owner && body.discover && value.shared && !probesDone) {
+      if (!owner && !guest && body.discover && value.shared && !probesDone) {
         probesDone = true;
         await probeAccess(value.shared);
       }
@@ -165,7 +165,7 @@ window.login = async function({ id, epoch, doc, key, owner }) {
         if (reply?.denied !== true || Object.keys(reply).length !== 1) throw new Error('Unexpected file response');
       }
     }
-    return personalWorkspace(data, { owner: owner === true, signal: lease.signal, exchange });
+    return personalWorkspace(data, { role: guest === true ? 'Guest' : owner === true ? 'Owner' : 'Member', signal: lease.signal, exchange });
   }
   const workspace = access(project);
   const onChange = page => { window.sessionIds = page?.sessions ?? []; };
@@ -346,7 +346,7 @@ async function run(engine) {
     await load(alice);
     await alice.evaluate(data => window.activate(data), activation);
     assert.equal(ownerCalls, 2);
-    for (const expected of ['disconnect', 'bad-proof', 'bad-profile', 'bad-receipt', 'lost-reply', 'decline', 'approve', 'new-pair', 'old-approval']) {
+    for (const expected of ['disconnect', 'bad-proof', 'bad-profile', 'bad-receipt', 'lost-reply', 'decline', 'approve', 'new-pair', 'old-approval', 'guest']) {
       let reviewedHuman;
       const interactive = expected === 'approve' || expected === 'decline';
       if (interactive) {
@@ -361,7 +361,7 @@ async function run(engine) {
       assert.equal(name, expected);
       calls = 0;
       await page.goto(origin);
-      if (name === 'new-pair') {
+      if (name === 'new-pair' || name === 'guest') {
         await page.evaluate(() => new Promise((resolve, reject) => {
           const request = indexedDB.deleteDatabase('vis-browser-identity');
           request.onsuccess = () => resolve();
@@ -391,7 +391,7 @@ async function run(engine) {
       await press(page.getByRole('checkbox'));
       await press(join);
       const qr = page.getByRole('img', { name: 'Approval QR code' });
-      if (['approve', 'decline', 'new-pair', 'old-approval'].includes(name)) {
+      if (['approve', 'decline', 'new-pair', 'old-approval', 'guest'].includes(name)) {
         await qr.waitFor();
         assert.match(await page.getByRole('status').innerText(), /Waiting for approval/);
         const result = await qr.evaluate(svg => {
@@ -439,6 +439,31 @@ async function run(engine) {
       assert.equal(denied, name === 'approve' ? 2 : 0);
       assert.equal(dropped, ['disconnect', 'lost-reply'].includes(name) ? 1 : 0, engine.name() + ':' + name);
       assert.equal(await page.getByText('Personal', { exact: true }).count(), 0);
+      if (name === 'guest') {
+        const [doc, key] = await receive();
+        await page.goto(origin);
+        await load();
+        assert.equal(await page.evaluate(data => window.login(data), { id, epoch, doc, key, guest: true }), null);
+        const area = page.getByRole('region', { name: 'Shared attachments' });
+        const discover = area.getByRole('button', { name: 'Check shared projects' });
+        await press(discover);
+        await area.getByText('No shared projects').waitFor();
+        assert.equal(await page.getByRole('button').count(), 1);
+        assert.equal(await page.getByText(/Personal|Analytics|Alice|report.txt/).count(), 0);
+        await press(discover);
+        await area.getByText('Owner · Alice · Read only').waitFor();
+        const report = area.getByRole('button', { name: 'Analytics / report.txt' });
+        await press(report);
+        await press(area.getByRole('button', { name: 'Open report.txt' }));
+        await page.getByText('42', { exact: true }).waitFor();
+        await press(page.getByRole('button', { name: 'Close report.txt' }));
+        await press(report);
+        await area.getByText('Shared project access lost').waitFor();
+        assert.equal(await page.getByText(/Personal|Analytics|Alice|report.txt/).count(), 0);
+        assert.equal(await page.getByRole('button').count(), 1);
+        await press(discover);
+        await area.getByText('No shared projects').waitFor();
+      }
       if (name === 'approve') {
         let personal, session, ownerProject, ownerSession;
         const loginOwner = async () => {

@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import * as artifacts from '../lib/artifact-share';
 import { afterEach, expect, it, vi } from 'vitest';
-import { PersonalAttachments, type PersonalAttachmentAccess } from './PersonalAttachments';
+import { PersonalAttachments, type GuestAttachmentAccess, type PersonalAttachmentAccess } from './PersonalAttachments';
 
 afterEach(cleanup);
 
@@ -604,6 +604,49 @@ function pendingDownload() {
 }
 
 afterEach(() => { vi.restoreAllMocks(); });
+
+it('shows guests only discovered files and clears withdrawn access without a Personal destination', async () => {
+  const guest: GuestAttachmentAccess = {
+    personal: null,
+    discover: vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce(access().shared),
+    preview: vi.fn().mockResolvedValueOnce(payload('Shared report', 'review.txt'))
+      .mockRejectedValueOnce(Object.assign(new Error('/private/path'), { status: 403 })),
+  };
+  const view = render(<PersonalAttachments access={access()} />);
+  createMarkdown();
+  fireEvent.change(editor(), { target: { value: 'private draft' } });
+  view.rerender(<PersonalAttachments access={guest} />);
+  expect(screen.queryByRole('region', { name: /Personal/ })).toBeNull();
+  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(screen.getAllByRole('button')).toHaveLength(1);
+  click('Check shared projects');
+  await screen.findByText('No shared projects');
+  expect(screen.queryByText(/Analytics|Alice/)).toBeNull();
+  click('Check shared projects');
+  await screen.findByText('Owner · Alice · Read only');
+  expect(screen.queryByRole('button', { name: /^Download / })).toBeNull();
+  click('Analytics / report');
+  await screen.findByRole('button', { name: 'Open review.txt' });
+  expect(guest.preview).toHaveBeenCalledExactlyOnceWith('shared', 'report', 'first-listing');
+  click('Analytics / report');
+  await screen.findByText('Shared project access lost');
+  expect(screen.queryByText(/Personal|Analytics|Alice|review.txt|private\/path/)).toBeNull();
+  expect(screen.getAllByRole('button')).toHaveLength(1);
+  expect(screen.getByText('Check shared projects')).toBeEnabled();
+});
+
+it('permits guest downloads only through the granted selection without creation controls', async () => {
+  const { host, saveFile, finish } = pendingDownload();
+  const guest: GuestAttachmentAccess = {
+    personal: null, shared: host.shared, preview: host.preview, download: host.download,
+  };
+  render(<PersonalAttachments access={guest} />);
+  expect(screen.queryByRole('button', { name: 'Attach' })).toBeNull();
+  click('Download weekly/notes.txt');
+  expect(host.download).toHaveBeenCalledExactlyOnceWith('shared', 'weekly/notes.txt', 'first-listing');
+  await act(async () => finish());
+  expect(saveFile).toHaveBeenCalledExactlyOnceWith(expect.any(Blob), 'notes.txt');
+});
 
 it('only offers download with explicit access and saves one requested file using its basename', async () => {
   const { host, saveFile, finish } = pendingDownload();

@@ -1,21 +1,21 @@
 import type { ComponentProps } from 'react';
 import type { RemoveMember } from '../components/RemoveMember';
 import { ownerProjects } from './owner-projects';
-import { personalProjects } from './personal-projects';
+import { guestProjects, personalProjects } from './personal-projects';
 
 type Login = {
-  owner: boolean;
+  role: 'Owner' | 'Member' | 'Guest';
   signal: AbortSignal;
   exchange: (body: unknown) => Promise<unknown>;
 };
 
 export type Workspace = {
-  id: string;
+  id: string | null;
   sessions: string[];
   signal: AbortSignal;
   create?: () => Promise<Workspace>;
   removal?: ComponentProps<typeof RemoveMember>['access'];
-  personal?: ReturnType<typeof personalProjects>;
+  personal?: ReturnType<typeof personalProjects | typeof guestProjects>;
   management?: ReturnType<typeof ownerProjects>;
 };
 
@@ -44,10 +44,16 @@ function removalAccess(value: unknown, { signal, exchange }: Login): Workspace['
 }
 
 export function personalWorkspace(input: unknown, login: Login): Workspace {
-  const { owner, signal, exchange } = login;
+  const { role, signal, exchange } = login;
   signal.throwIfAborted();
   requireValid(input && typeof input === 'object' && !Array.isArray(input));
   const data = input as Record<string, unknown>;
+  if (role === 'Guest') {
+    requireValid(Object.keys(data).length === 1 && Object.hasOwn(data, 'guest') && data.guest === true);
+    return { id: null, sessions: [], signal, personal: guestProjects(exchange, signal) };
+  }
+  requireValid(role === 'Member' || role === 'Owner');
+  const owner = role === 'Owner';
   const { id, sessions, count, name } = data;
   requireValid(name === 'Personal' && typeof id === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id));
   requireValid(Array.isArray(sessions) && sessions.length === count && new Set(sessions).size === count &&

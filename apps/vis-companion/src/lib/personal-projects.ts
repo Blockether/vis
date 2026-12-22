@@ -1,4 +1,4 @@
-import type { PersonalAttachmentAccess } from '../components/PersonalAttachments';
+import type { PersonalAttachmentAccess, GuestAttachmentAccess } from '../components/PersonalAttachments';
 import { sharedAttachment, type SharedAttachment } from './shared-attachment';
 import { downloadSharedFile } from './shared-download';
 
@@ -29,7 +29,7 @@ function safePath(path: unknown): path is string {
     path.split('/').every(part => !!part && part !== '.' && part !== '..' && !/^\.vis-note-/i.test(part));
 }
 
-function listing(value: unknown, personal: string): Listing | null {
+function listing(value: unknown, personal: string | null): Listing | null {
   const { shared } = fields(value, 'shared');
   if (shared === null) return null;
   const { project, selection, name, owner, paths } = fields(shared, 'project', 'selection', 'name', 'owner', 'paths');
@@ -63,36 +63,10 @@ export function personalProjects(
   { id, recipient }: { id: string; recipient: string }, exchange: Exchange, signal: AbortSignal,
 ): PersonalAttachmentAccess {
   requireValid(typeof id === 'string' && uuid.test(id) && label(recipient));
-  let current: Listing | null = null;
-
-  async function send(body: unknown) {
-    signal.throwIfAborted();
-    const value = await exchange(body);
-    signal.throwIfAborted();
-    return value;
-  }
-
-  async function request(project: string, action: unknown) {
-    const value = await send({ project, action });
-    if (value && typeof value === 'object' && 'denied' in value && value.denied === true) {
-      if (project !== id) current = null;
-      throw Object.assign(new Error('Denied'), { status: 403 });
-    }
-    return value;
-  }
-
-  function selected(project: string, path: string, selection?: string) {
-    requireValid(current && current.project === project && current.selection === selection && current.paths.includes(path));
-  }
-
+  const { reads, send, request } = projectAccess(id, exchange, signal);
   return {
     personal: id,
-    async discover() {
-      current = null;
-      const result = listing(await send({ discover: true }), id);
-      if (result) current = { ...result, paths: [...result.paths] };
-      return result;
-    },
+    ...reads,
     council: {
       recipient,
       async invite() { requireValid(await send({ invite: true }) === true); },
@@ -125,8 +99,46 @@ export function personalProjects(
       requireValid(typeof saved === 'string' && savedName.test(saved) && saved.endsWith(format === 'markdown' ? '.md' : '.txt'));
       return saved;
     },
+  };
+}
+
+export function guestProjects(exchange: Exchange, signal: AbortSignal): GuestAttachmentAccess {
+  const { reads } = projectAccess(null, exchange, signal);
+  return { personal: null, ...reads };
+}
+
+function projectAccess(id: string | null, exchange: Exchange, signal: AbortSignal) {
+  let current: Listing | null = null;
+
+  async function send(body: unknown) {
+    signal.throwIfAborted();
+    const value = await exchange(body);
+    signal.throwIfAborted();
+    return value;
+  }
+
+  async function request(project: string, action: unknown) {
+    const value = await send({ project, action });
+    if (value && typeof value === 'object' && 'denied' in value && value.denied === true) {
+      if (project !== id) current = null;
+      throw Object.assign(new Error('Denied'), { status: 403 });
+    }
+    return value;
+  }
+
+  function selected(project: string, path: string, selection?: string) {
+    requireValid(current && current.project === project && current.selection === selection && current.paths.includes(path));
+  }
+
+  const reads: Pick<PersonalAttachmentAccess, 'discover' | 'preview' | 'download'> = {
+    async discover() {
+      current = null;
+      const result = listing(await send({ discover: true }), id);
+      if (result) current = { ...result, paths: [...result.paths] };
+      return result;
+    },
     async preview(project, path, selection) {
-      if (project === id) requireValid(selection === undefined && savedName.test(path));
+      if (id !== null && project === id) requireValid(selection === undefined && savedName.test(path));
       else selected(project, path, selection);
       const result = await request(project, { preview: { path, selection } });
       return attachment(fields(result, 'attachment').attachment);
@@ -146,4 +158,5 @@ export function personalProjects(
       }, project, path, selection, signal);
     },
   };
+  return { reads, send, request };
 }
