@@ -9,6 +9,16 @@ use std::sync::{Mutex, MutexGuard};
 use vis_crypto::genesis::history::Record;
 use vis_store_sqlite::credentials::Credentials;
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "host picker approvals stay private until authenticated routing is active"
+    )
+)]
+#[path = "picker.rs"]
+pub(crate) mod picker;
+
 struct State<R> {
     db: Credentials,
     registry: R,

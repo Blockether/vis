@@ -2,6 +2,7 @@
 mod migration;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod personal;
+mod picker;
 mod purpose;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod restart;
