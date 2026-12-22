@@ -173,6 +173,14 @@ async fn owner_removal_cuts_off_all_devices_and_outstanding_proofs_across_restar
             .queued_turn(&owner, a, &alice, &alice_id, &bob_turn, None)
             .is_err()
     );
+    let held = sessions
+        .queued_turn(&first, b, &bob, &bob_id, &bob_turn, None)
+        .unwrap();
+    assert!(
+        sessions
+            .claim_queued_turn(&owner, a, &alice, &held, None)
+            .is_err()
+    );
     let pending = auth.issue(p, &phone, None).unwrap();
     let proof = pair(7)
         .sign(
@@ -193,6 +201,11 @@ async fn owner_removal_cuts_off_all_devices_and_outstanding_proofs_across_restar
     assert!(
         sessions
             .queued_turn(&first, b, &bob, &bob_id, &bob_turn, None)
+            .is_err()
+    );
+    assert!(
+        sessions
+            .claim_queued_turn(&first, b, &bob, &held, None)
             .is_err()
     );
     drop(store);
@@ -235,26 +248,52 @@ async fn owner_removal_cuts_off_all_devices_and_outstanding_proofs_across_restar
             .queued_turn(&second, p, &phone, &bob_id, &bob_turn, None)
             .is_err()
     );
+    assert!(
+        sessions
+            .claim_queued_turn(&first, b, &bob, &held, None)
+            .is_err()
+    );
+    assert!(
+        sessions
+            .claim_queued_turn(&second, p, &phone, &held, None)
+            .is_err()
+    );
     let resumed = auth.resume(a, &alice, owner.ticket()).unwrap();
     assert!(
         sessions
             .queued_turn(&resumed, a, &alice, &bob_id, &bob_turn, None)
             .is_err()
     );
-    assert_eq!(
+    let ready = sessions
+        .queued_turn(
+            &resumed,
+            a,
+            &alice,
+            &alice_id,
+            &format!("queued-{alice_id}"),
+            None,
+        )
+        .unwrap();
+    assert_eq!(ready.payload["input"], alice_id);
+    sessions
+        .claim_queued_turn(&resumed, a, &alice, &ready, None)
+        .unwrap();
+    assert!(
         sessions
-            .queued_turn(
-                &resumed,
-                a,
-                &alice,
-                &alice_id,
-                &format!("queued-{alice_id}"),
-                None
-            )
-            .unwrap()
-            .payload["input"],
-        alice_id
+            .claim_queued_turn(&resumed, a, &alice, &ready, None)
+            .is_err()
     );
+    assert!(
+        store
+            .queued_turn(&alice_id, &ready.turn_id)
+            .unwrap()
+            .is_none()
+    );
+    let parked = store.parked_run(&ready.turn_id).unwrap().unwrap();
+    assert_eq!(parked.session_id, alice_id);
+    assert_eq!(parked.owner.owner_pid, Some(i64::from(std::process::id())));
+    assert_eq!(parked.payload, ready.payload);
+    assert_eq!(store.queued_turn(&bob_id, &bob_turn).unwrap(), Some(held));
     drop(store);
     auth.dispatch(&resumed, a, &alice, || Ok(|| Ok(())))
         .unwrap();

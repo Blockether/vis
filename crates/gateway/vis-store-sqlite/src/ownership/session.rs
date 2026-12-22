@@ -308,6 +308,37 @@ pub struct SessionPin<'a> {
 }
 
 impl SessionPin<'_> {
+    fn require_active(&self, db: &Connection) -> crate::Result<()> {
+        if let Some(personal) = self.personal {
+            self.owner
+                .personal_in(db, personal.project, personal.root, self.id, false)?;
+        } else {
+            self.owner.require_active(db, self.id)?;
+        }
+
+        Ok(())
+    }
+
+    /// The caller holds membership stable until commit. A busy retry checks it again.
+    pub fn claim_queued_turn(
+        &self,
+        store: &SqliteStore,
+        expected: &vis_store::PendingTurn,
+        current: impl Fn() -> bool,
+    ) -> vis_store::Result<vis_store::TurnRun> {
+        if self.id != expected.session_id {
+            return Err(vis_store::Error::Invalid("wrong queue session"));
+        }
+        store.write(|db| {
+            self.require_active(db)?;
+            let claim = crate::queue::claim_private_on(db, expected)?;
+            if !current() {
+                return Err(Error::Invalid("expired session request"));
+            }
+            Ok(claim)
+        })
+    }
+
     /// Read only a queued row under this active session in the same snapshot.
     pub fn queued_turn(
         &self,
@@ -315,12 +346,7 @@ impl SessionPin<'_> {
         turn: &str,
     ) -> vis_store::Result<Option<vis_store::PendingTurn>> {
         store.read(|db| {
-            if let Some(personal) = self.personal {
-                self.owner
-                    .personal_in(db, personal.project, personal.root, self.id, false)?;
-            } else {
-                self.owner.require_active(db, self.id)?;
-            }
+            self.require_active(db)?;
             crate::queue::queued_on(db, self.id, turn)
         })
     }
@@ -511,20 +537,18 @@ mod tests {
                 .total,
             0
         );
-        let queued = |id, root| {
-            SessionPin {
-                owner: Binding {
-                    row: owner.row.clone(),
-                    subject: owner.subject.clone(),
-                },
-                id,
-                personal: Some(PersonalPin {
-                    project: "mine",
-                    root,
-                }),
-            }
-            .queued_turn(&store, "queued")
+        let pinned = |id, root| SessionPin {
+            owner: Binding {
+                row: owner.row.clone(),
+                subject: owner.subject.clone(),
+            },
+            id,
+            personal: Some(PersonalPin {
+                project: "mine",
+                root,
+            }),
         };
+        let queued = |id, root| pinned(id, root).queued_turn(&store, "queued");
         store
             .replace_session_queue(
                 &id,
@@ -543,6 +567,10 @@ mod tests {
         );
         assert!(queued(&id, "/alice").is_err());
         assert!(queued(&archived, "/bob").is_err());
+        let row = queued(&id, "/bob").unwrap().unwrap();
+        let claim = |id, root| pinned(id, root).claim_queued_turn(&store, &row, || true);
+        assert!(claim(&id, "/alice").is_err());
+        assert!(claim(&archived, "/bob").is_err());
         store
             .write(|db| {
                 db.execute("UPDATE project SET archived_at=42 WHERE id='mine'", [])?;
@@ -556,6 +584,7 @@ mod tests {
         );
         assert_eq!(page(None).total, 2);
         assert!(queued(&id, "/bob").is_err());
+        assert!(claim(&id, "/bob").is_err());
         assert!(
             owner
                 .personal_choices(&store, "mine", "/bob")
@@ -563,6 +592,87 @@ mod tests {
                 .is_empty()
         );
         assert!(owner.personal_title(&store, "mine", "/bob", &id).is_err());
+    }
+
+    #[test]
+    fn private_claim_preserves_queue_tail_and_rechecks_snapshot() {
+        use vis_store::{PendingTurnInput, QueueStore, QueueUpdate};
+        let store = SqliteStore::memory().unwrap();
+        let owner = Binding {
+            row: provision(&store, "alice").unwrap(),
+            subject: "alice".into(),
+        };
+        let id = owner
+            .create(
+                &store,
+                &NewSession {
+                    root: "/work".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let pin = SessionPin {
+            owner,
+            id: &id,
+            personal: None,
+        };
+        let set = |text: &str, held: bool| {
+            store
+                .replace_session_queue(
+                    &id,
+                    &QueueUpdate {
+                        turns: [("one", text), ("two", "later")]
+                            .map(|(key, input)| PendingTurnInput {
+                                turn_id: key.into(),
+                                payload: serde_json::json!({"input":input}),
+                            })
+                            .to_vec(),
+                        hold: held.then_some(serde_json::json!(true)),
+                        ..Default::default()
+                    },
+                )
+                .unwrap()
+        };
+        let get = |key| pin.queued_turn(&store, key).unwrap().unwrap();
+        let claim = |row: &vis_store::PendingTurn| pin.claim_queued_turn(&store, row, || true);
+        store
+            .replace_session_queue(
+                &id,
+                &QueueUpdate {
+                    turns: vec![PendingTurnInput {
+                        turn_id: "one".into(),
+                        payload: serde_json::json!({"input":"private","format":1,"turn":{}}),
+                    }],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(claim(&get("one")).is_err());
+        set("first", true);
+        let old = get("one");
+        assert!(claim(&old).is_err());
+        set("edited", false);
+        assert!(claim(&old).is_err());
+        let head = get("one");
+        let tail = get("two");
+        let mut wrong = head.clone();
+        wrong.session_id = "other".into();
+        assert!(claim(&wrong).is_err());
+        wrong = head.clone();
+        wrong.turn_id = tail.turn_id.clone();
+        assert!(claim(&wrong).is_err());
+        assert!(claim(&tail).is_err());
+        assert!(pin.claim_queued_turn(&store, &head, || false).is_err());
+        assert_eq!(get("one"), head);
+        assert!(store.parked_run("one").unwrap().is_none());
+        claim(&head).unwrap();
+        assert_eq!(get("two"), tail);
+        assert_eq!(
+            store.parked_run("one").unwrap().unwrap().payload,
+            head.payload
+        );
+        assert!(claim(&head).is_err());
+        assert!(claim(&tail).is_err());
     }
 
     #[test]

@@ -233,6 +233,86 @@ pub(crate) fn queued_on(db: &Connection, sid: &str, id: &str) -> Result<Option<P
     .map(decode))
 }
 
+fn claim_on(db: &Connection, turn: &NewTurn, at: i64) -> Result<(String, TurnRun)> {
+    crate::turns::require_idle(db, &turn.session_id)?;
+    let id = crate::turns::create_on(db, turn, at)?;
+
+    let claim = one(
+        db,
+        "SELECT s.id,q.position FROM session_turn_state s
+        JOIN session_turn_soul q ON q.id=s.session_turn_soul_id
+        WHERE q.id=?1 AND s.version=0",
+        [&id],
+        |r| {
+            Ok(TurnRun {
+                state_id: r.get(0)?,
+                position: r.get(1)?,
+            })
+        },
+    )?
+    .ok_or(crate::Error::Invalid("Cannot claim turn."))?;
+
+    Ok((id, claim))
+}
+
+#[cfg(feature = "authority")]
+pub(crate) fn claim_private_on(db: &Connection, expected: &PendingTurn) -> Result<TurnRun> {
+    let sid = &expected.session_id;
+    let tid = &expected.turn_id;
+    let invalid = || crate::Error::Invalid("invalid private queue head");
+    // A private checkpoint must not decode as a legacy auto-resume request.
+    let input = expected
+        .payload
+        .get("input")
+        .and_then(Value::as_str)
+        .filter(|text| !text.trim().is_empty())
+        .ok_or_else(invalid)?;
+    if expected
+        .payload
+        .as_object()
+        .is_none_or(|fields| fields.len() != 1)
+        || queued_on(db, sid, tid)?.as_ref() != Some(expected)
+        || db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM gateway_queue_hold WHERE session_id=?1)
+            OR EXISTS(SELECT 1 FROM gateway_pending_turn WHERE session_id=?1 AND
+            (kind='parked' OR (position<=?2 AND turn_id<>?3)))",
+            params![sid, expected.position, tid],
+            |row| row.get::<_, bool>(0),
+        )?
+    {
+        return Err(invalid());
+    }
+    let at = now_ms();
+    // create_on consumes only this exact ID. Never rewrite a stale queue tail.
+    let (_, claim) = claim_on(
+        db,
+        &NewTurn {
+            id: Some(tid.clone()),
+            session_id: sid.clone(),
+            user_request: Some(input.into()),
+            status: Some(TurnStatus::Running),
+            ..Default::default()
+        },
+        at,
+    )?;
+    put(
+        db,
+        sid,
+        &PendingTurnInput {
+            turn_id: tid.clone(),
+            payload: expected.payload.clone(),
+        },
+        PendingKind::Parked,
+        0,
+        PendingOwner {
+            owner_pid: Some(i64::from(std::process::id())),
+            owner_started_at: None,
+        },
+        at,
+    )?;
+    Ok(claim)
+}
+
 impl QueueStore for SqliteStore {
     /// Replace queued rows, the queue hold, and sent receipts in one write.
     fn replace_session_queue(&self, sid: &str, queue: &QueueUpdate) -> vis_store::Result<()> {
@@ -249,19 +329,26 @@ impl QueueStore for SqliteStore {
     ) -> vis_store::Result<TurnRun> {
         self.write(|db| {
             let at = now_ms();
-            crate::turns::require_idle(db, &turn.session_id)?;
-            let id = crate::turns::create_on(db, turn, at)?;
+            let (id, claim) = claim_on(db, turn, at)?;
             replace_on(db, &turn.session_id, queue, at)?;
-            let claim = one(db, "SELECT s.id,q.position FROM session_turn_state s JOIN session_turn_soul q ON q.id=s.session_turn_soul_id WHERE q.id=?1 AND s.version=0", [&id], |r| Ok(TurnRun {state_id:r.get(0)?,position:r.get(1)?}))?
-                .ok_or(crate::Error::Invalid("Cannot claim turn."))?;
             if let Some(receipt) = launch_receipt {
                 let mut receipt = receipt.clone();
                 receipt.scope.session_turn_state_id = Some(claim.state_id.clone());
                 aggregates::put(db, &receipt, false)?;
             }
             if let Some(checkpoint) = checkpoint {
-                if checkpoint.turn_id != id { return Err(crate::Error::Invalid("Wrong checkpoint turn ID.")); }
-                put(db, &turn.session_id, checkpoint, PendingKind::Parked, 0, queue.owner, at)?;
+                if checkpoint.turn_id != id {
+                    return Err(crate::Error::Invalid("Wrong checkpoint turn ID."));
+                }
+                put(
+                    db,
+                    &turn.session_id,
+                    checkpoint,
+                    PendingKind::Parked,
+                    0,
+                    queue.owner,
+                    at,
+                )?;
             }
             Ok(claim)
         })

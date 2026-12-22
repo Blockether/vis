@@ -103,6 +103,27 @@ impl<R: Approved> Sessions<'_, R> {
         })
     }
 
+    /// Claim one private text request. Launch still requires a fresh worker grant.
+    pub fn claim_queued_turn(
+        &self,
+        credential: &Credential,
+        target: Target,
+        parties: &Parties<'_>,
+        expected: &vis_store::PendingTurn,
+        personal: Option<session::PersonalPin<'_>>,
+    ) -> Result<vis_store::TurnRun, Invalid> {
+        self.authority
+            .interactive(credential, target, parties, |proof| {
+                let pin = session::SessionPin {
+                    owner: self.binding(target)?,
+                    id: &expected.session_id,
+                    personal,
+                };
+                pin.claim_queued_turn(self.store, expected, || proof.current())
+                    .map_err(|_| Invalid)
+            })?
+    }
+
     /// Read one page under live membership. A page is not a continuation grant.
     pub fn browse(
         &self,
