@@ -30,6 +30,8 @@ pub(super) struct Restart {
     pub seal: Head,
     pub evidence: [String; 2],
     pub member: Head,
+    pub display_name: Option<String>,
+    pub signature: String,
     pub owner: [String; 2],
 }
 
@@ -208,6 +210,32 @@ fn serve_login(
         assert!(live.rows.is_empty());
     } else {
         let target = restored.unwrap();
+        let (decision, _) = ledger
+            .registration(*target.client.as_bytes())
+            .unwrap()
+            .unwrap();
+        assert_eq!(decision.outcome, Outcome::Member);
+        assert_eq!(decision.human, state.member);
+        assert_eq!(decision.scope, scope);
+        assert_eq!(decision.client, *target.client.as_bytes());
+        assert_eq!(target.surface, Surface::Browser);
+        let name = state.display_name.as_deref();
+        assert!(name.is_none_or(preview::display_allowed));
+        let verify = |id, name| {
+            vis_crypto::genesis::profile::View {
+                id,
+                revision: 1,
+                name,
+            }
+            .verify(&human, &live, state.signature.as_bytes())
+        };
+        assert!(verify(decision.request, Some("Mallory")).is_err());
+        let mut wrong = decision.request;
+        wrong[0] ^= 1;
+        assert!(verify(wrong, name).is_err());
+        verify(decision.request, name).unwrap();
+        let member = personal::Applicant { person, name };
+        let label = member.label();
         let owner = personal::Owner::restore(&state.owner, &gateway, &db, &mut live);
         assert_eq!(*owner.target.human.as_bytes(), scope.owner);
         live.owner = Some(owner.target.human);
@@ -218,7 +246,15 @@ fn serve_login(
         let replay = a.issue(target, &p, None).unwrap();
         assert!(a.finish(replay, target, &p, &read(&mut pipe)).is_err());
         let alice = if phase == 0 {
-            let credential = owner.login(&a, &gateway, &mut pipe, &post, &key, (&tickets[5], true));
+            let (credential, review) = owner.login(
+                &a,
+                &gateway,
+                &mut pipe,
+                &post,
+                &key,
+                (&tickets[5], true, member),
+            );
+            assert!(review.is_none());
             Some(credential)
         } else {
             None
@@ -249,6 +285,7 @@ fn serve_login(
             let ticket = Zeroizing::new(*current.ticket());
             let browser = projects::Browser {
                 authority: a,
+                label,
                 current,
                 target,
                 gateway,
@@ -277,28 +314,34 @@ fn serve_login(
         assert_eq!(ack, [1]);
 
         if phase == 1 {
-            let alice = owner.login(
+            let (alice, review) = owner.login(
                 &a,
                 &gateway,
                 &mut pipe,
                 &post,
                 &tickets[1],
-                (&tickets[2], false),
+                (&tickets[2], false, member),
             );
             let parties = owner.parties(&gateway);
             let request = post.recv_timeout(WAIT).unwrap();
-            assert_eq!(request.proof, br#"{"remove":true}"#);
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Confirm {
+                remove: Head,
+            }
+            let input: Confirm = serde_json::from_slice(&request.proof).unwrap();
+            assert_eq!(input.remove, state.member);
             crate::client_proof::authority::Client {
                 authority: &a,
                 credential: &alice,
                 target: owner.target,
                 parties: &parties,
             }
-            .remove_member(person)
+            .confirm_removal(review.unwrap(), &input.remove)
             .unwrap();
             request
                 .accepted
-                .send(br#"{"value":true}"#.to_vec())
+                .send(serde_json::to_vec(&json!({"next":tickets[4],"value":true})).unwrap())
                 .unwrap();
             let stale = post.recv_timeout(WAIT).unwrap();
             assert!(personal::create(&a, &current, target, &p, &ledger, &stale.proof).is_err());
@@ -313,6 +356,32 @@ fn serve_login(
                 serde_json::from_slice::<serde_json::Value>(&retained).unwrap()["count"],
                 3
             );
+            let create = post.recv_timeout(WAIT).unwrap();
+            let retained: serde_json::Value = serde_json::from_slice(&retained).unwrap();
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&create.proof).unwrap(),
+                json!({"project":retained["id"]})
+            );
+            let policy = owner.policy();
+            let id = personal::create_owned(
+                &a,
+                &alice,
+                owner.target,
+                &parties,
+                &policy,
+                retained["id"].as_str().unwrap(),
+            )
+            .unwrap();
+            let updated: serde_json::Value = serde_json::from_slice(
+                &personal::overview(&a, &alice, owner.target, &parties, policy, None).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(updated["count"], 4);
+            assert!(updated["sessions"].as_array().unwrap().contains(&json!(id)));
+            create
+                .accepted
+                .send(serde_json::to_vec(&json!({"value":updated})).unwrap())
+                .unwrap();
             pipe.read_exact(&mut ack).unwrap();
             assert_eq!(ack, [1]);
             pipe.write_all(current.ticket()).unwrap();

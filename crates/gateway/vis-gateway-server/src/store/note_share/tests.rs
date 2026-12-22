@@ -377,7 +377,7 @@ impl Pair {
         client: Client<'_, impl Approved>,
         project: &str,
         path: &str,
-        show: impl FnOnce(&str, &str, u64),
+        show: impl FnOnce(&str, &Snapshot, u64),
     ) -> Result<()> {
         self.pending = None;
         if project != self.author.project {
@@ -404,8 +404,8 @@ impl Pair {
         let expires = route.expires_at;
         self.pending =
             Some(
-                requests.review_note(client, project, path, route, |ticket, text| {
-                    show(ticket, text, expires)
+                requests.review_note(client, project, path, route, |ticket, snapshot| {
+                    show(ticket, snapshot, expires)
                 })?,
             );
         Ok(())

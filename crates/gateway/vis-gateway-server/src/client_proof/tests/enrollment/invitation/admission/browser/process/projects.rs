@@ -15,7 +15,7 @@ use crate::{
                 invitation::{Action as Invite, Reply as Decision},
                 tests::{PUBLICATION, Pair},
             },
-            picker::{Picker, Query, Reply},
+            picker::{Picker, Query, Reply, TextFormat},
             sharing::Offer as ProjectOffer,
         },
     },
@@ -26,12 +26,20 @@ use std::{
     sync::mpsc::Receiver,
 };
 use vis_crypto::genesis::HumanId;
+use vis_gateway_core::council::artifact::Descriptor;
+
+fn attachment(file: &Descriptor, bytes: &[u8]) -> serde_json::Value {
+    json!({"filename":file.name(), "media_type":file.media_type(),
+        "version":file.revision().get(), "size":file.size(),
+        "base64":vis_codec::base64::base64_encode(bytes)})
+}
 
 const ANALYTICS: &str = "11111111-2222-4333-8444-555555555555";
 
 pub(super) struct Browser {
     pub authority: Authority<Host>,
     pub current: Credential,
+    pub label: String,
     pub target: Target,
     pub gateway: History,
     pub human: History,
@@ -41,7 +49,7 @@ pub(super) struct Browser {
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "lowercase")]
 enum Action {
-    Save(String),
+    Save { text: String, format: TextFormat },
     Preview(String),
     Review(String),
     Cancel(String),
@@ -273,16 +281,13 @@ pub(super) fn exercise(
                     pair.open_note(&mut requests, client(&alice), |bytes,sessions,delivery,open,file| {
                         assert_eq!(sessions.len(),2);
                         assert!(!sessions.contains(&other));
+                        assert_eq!(file.media_type(), "text/markdown");
                         assert_eq!(bytes, b"Account activations: 42 (35 + 7)");
                         request
                             .accepted
                             .send(
                                 serde_json::to_vec(
-                                    &json!({"attachment":{
-                                        "filename":file.name(), "media_type":file.media_type(),
-                                        "version":file.revision().get(), "size":file.size(),
-                                        "base64":vis_codec::base64::base64_encode(&bytes)
-                                    },"sessions":sessions,"delivery":delivery,"openId":open,"expires_at":expires_at,"next":next}),
+                                    &json!({"attachment":attachment(file,&bytes),"sessions":sessions,"delivery":delivery,"openId":open,"expires_at":expires_at,"next":next}),
                                 )
                                 .unwrap(),
                             )
@@ -787,12 +792,12 @@ pub(super) fn exercise(
                                     .is_err()
                             );
                         }
-                        pair.review(&mut requests, caller(), project, path, |ticket, text,expires_at| {
+                        pair.review(&mut requests, caller(), project, path, |ticket, snapshot,expires_at| {
                             request
                                 .accepted
                                 .send(
                                     serde_json::to_vec(
-                                        &json!({"next":next,"value":{"ticket":ticket,"text":text,"check":{"provider":"Activation report","expires_at":expires_at}}}),
+                                        &json!({"next":next,"value":{"ticket":ticket,"attachment":attachment(snapshot.descriptor(),snapshot.bytes()),"check":{"provider":"Activation report","expires_at":expires_at}}}),
                                     )
                                     .unwrap(),
                                 )
@@ -830,7 +835,7 @@ pub(super) fn exercise(
                             .unwrap();
                         return Ok((browser, picker, pair));
                     }
-                    Action::Save(text) => Query::SaveNote(text),
+                    Action::Save { text, format } => Query::SaveAttachment(*format, text),
                     Action::Preview(path) => Query::Preview(path),
                 };
                 let mut answer = Some(request.accepted);
@@ -844,7 +849,7 @@ pub(super) fn exercise(
                                     caller(),
                                     project,
                                     &id,
-                                    Query::SaveNote("forbidden"),
+                                    Query::SaveAttachment(TextFormat::Text,"forbidden"),
                                     |_| panic!("read-only write")
                                 )
                                 .is_err()
@@ -853,7 +858,15 @@ pub(super) fn exercise(
                     picker.request(&mut requests, caller(), project, &id, query, |reply| {
                         let value = match reply {
                             Reply::Saved(name) => json!({"saved":name}),
-                            Reply::Preview(text) => json!({"text":text}),
+                            Reply::Preview(text) => {
+                                let Action::Preview(path) = &input.action else { unreachable!() };
+                                let format = TextFormat::from_path(path).unwrap();
+                                json!({"attachment":{
+                                    "filename": if project == ANALYTICS {"report.txt".to_owned()} else {format!("attachment.{}",format.extension())},
+                                    "media_type":format.media_type(), "size":text.len(), "version":1,
+                                    "base64":vis_codec::base64::base64_encode(text.as_bytes())
+                                }})
+                            },
                             _ => panic!("unexpected project result"),
                         };
                         answer
@@ -988,7 +1001,7 @@ fn invitations(
             .map(|(id, name)| json!({"id":id,"name":name}))
             .collect();
         reply(
-            json!({"ticket":ticket,"from":"Bob","space":"Report","sessions":sessions}),
+            json!({"ticket":ticket,"from":browser.label,"space":"Report","sessions":sessions}),
             start + 2,
         );
         let selected = accept.then_some(ids.as_slice());

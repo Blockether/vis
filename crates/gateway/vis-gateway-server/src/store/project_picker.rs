@@ -26,9 +26,38 @@ struct Download {
     content: FileContent<Vec<u8>>,
 }
 
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum TextFormat {
+    Markdown,
+    Text,
+}
+
+impl TextFormat {
+    pub(crate) fn extension(self) -> &'static str {
+        match self {
+            Self::Markdown => "md",
+            Self::Text => "txt",
+        }
+    }
+    pub(crate) fn media_type(self) -> &'static str {
+        match self {
+            Self::Markdown => "text/markdown",
+            Self::Text => "text/plain",
+        }
+    }
+    pub(crate) fn from_path(path: &str) -> Option<Self> {
+        match path.rsplit_once('.')?.1 {
+            "md" => Some(Self::Markdown),
+            "txt" => Some(Self::Text),
+            _ => None,
+        }
+    }
+}
+
 pub(crate) enum Query<'a> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    SaveNote(&'a str),
+    SaveAttachment(TextFormat, &'a str),
     Search(&'a str),
     Suggest(&'a str),
     Size(&'a str),
@@ -137,9 +166,9 @@ impl Picker {
         };
         let result = match query {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
-            Query::SaveNote(text) => {
+            Query::SaveAttachment(format, text) => {
                 let name = requests
-                    .save_note(caller(), project, pin, text)
+                    .save_attachment(format, caller(), project, pin, text)
                     .map_err(|_| Error::Closed)?;
                 // A write alone cannot publish the generated name.
                 stat(requests, &name)

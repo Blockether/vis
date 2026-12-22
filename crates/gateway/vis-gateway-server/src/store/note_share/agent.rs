@@ -86,7 +86,7 @@ impl Delivery {
         (models, pin): (&Models, &ModelPin),
         deliver: impl FnOnce(String),
     ) -> Result<()> {
-        if self.descriptor.media_type() != "text/plain"
+        if !matches!(self.descriptor.media_type(), "text/plain" | "text/markdown")
             || delivery != self.delivery_id
             || question.trim().is_empty()
             || question.len() > 8000

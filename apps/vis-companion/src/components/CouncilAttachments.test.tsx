@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { CouncilNote } from './CouncilNote';
+import { CouncilAttachments } from './CouncilAttachments';
 
 afterEach(cleanup);
 
@@ -35,18 +35,18 @@ it.each([
   const access = { ...login(), ask: vi.fn() };
   access.open.mockResolvedValue({ openId: 'read-id', delivery: 'delivery-id',
     attachment: { ...file('Report'), ...patch }, sessions: ['second'] });
-  render(<CouncilNote access={access} />);
+  render(<CouncilAttachments access={access} />);
   await join();
-  click('Open shared note');
-  await screen.findByText('Note unavailable');
+  click('Open shared attachment');
+  await screen.findByText('Attachment unavailable');
   expect(screen.queryByRole('button', { name: /^Attach to/ })).toBeNull();
 });
 
 it('opens an inline document and stages it without asking the model', async () => {
   const access = { ...login(), ask: vi.fn() };
-  render(<CouncilNote access={access} />);
+  render(<CouncilAttachments access={access} />);
   await join();
-  click('Open shared note');
+  click('Open shared attachment');
   fireEvent.click(await screen.findByRole('button', { name: 'Open Shared text.txt' }));
   await screen.findByText('Shared text');
   click('Close Shared text.txt');
@@ -69,21 +69,21 @@ async function join() {
   choose();
   click('Join Council');
   fireEvent.click(await screen.findByRole('button', { name: 'Shared Space Report' }));
-  await screen.findByRole('button', { name: 'Open shared note' });
+  await screen.findByRole('button', { name: 'Open shared attachment' });
 }
 
 it('checks the same membership through both links and clears stale content on denial', async () => {
   const access = login();
-  render(<CouncilNote access={access} />);
+  render(<CouncilAttachments access={access} />);
   await join();
   expect(access.visit).toHaveBeenCalledWith('space-id', 'second');
   click('Back to sessions');
   expect(screen.queryByText('First session')).toBeNull();
   click('Spaces');
   click('Open Report from session');
-  await screen.findByText('Open shared note');
+  await screen.findByText('Open shared attachment');
   expect(access.visit).toHaveBeenLastCalledWith('space-id', 'second');
-  click('Open shared note');
+  click('Open shared attachment');
   await screen.findByRole('button', { name: 'Open Shared text.txt' });
   click('Back to sessions');
   expect(screen.queryByRole('button', { name: 'Open Shared text.txt' })).toBeNull();
@@ -99,7 +99,7 @@ it('checks the same membership through both links and clears stale content on de
 
 it('shows who invited this session and waits for both consent and a read request', async () => {
   const access = login();
-  render(<CouncilNote access={access} />);
+  render(<CouncilAttachments access={access} />);
   expect(access.check).not.toHaveBeenCalled();
   await check();
   expect(screen.getByText(/Bob/)).toBeTruthy();
@@ -116,7 +116,7 @@ it('shows who invited this session and waits for both consent and a read request
   await join();
   expect(access.decide).toHaveBeenLastCalledWith(invitation.ticket, ['second']);
   expect(access.open).not.toHaveBeenCalled();
-  click('Open shared note');
+  click('Open shared attachment');
   await screen.findByRole('button', { name: 'Open Shared text.txt' });
   expect(access.open).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole('button', { name: 'Attach to Second session' })).toBeNull();
@@ -129,27 +129,27 @@ function typeQuestion(value: string) {
 async function reopen() {
   click('Back to sessions');
   click('Shared Space Report');
-  await screen.findByText('Open shared note');
+  await screen.findByText('Open shared attachment');
   expect(screen.queryByRole('button', { name: /^(Resume|View reply)/ })).toBeNull();
-  click('Open shared note');
+  click('Open shared attachment');
 }
 
 it('keeps independent drafts and replies only for the same delivery and eligible sessions', async () => {
   const access = { ...login(), ask: vi.fn(async () => 'Answer') };
   const note = { openId: 'read-id', delivery: 'delivery-id', attachment: file('Result'), sessions: ['first', 'second'] };
   access.open.mockResolvedValue(note);
-  render(<CouncilNote access={access} />);
+  render(<CouncilAttachments access={access} />);
   await check();
   choose();
   fireEvent.click(screen.getByRole('checkbox', { name: 'First session' }));
   click('Join Council');
   fireEvent.click(await screen.findByRole('button', { name: 'Shared Space Report' }));
-  await screen.findByText('Open shared note');
-  click('Open shared note');
+  await screen.findByText('Open shared attachment');
+  click('Open shared attachment');
   await screen.findByRole('button', { name: 'Open Result.txt' });
   click('Attach to First session');
   typeQuestion('First draft');
-  click('Back to note');
+  click('Back to attachment');
   click('Attach to Second session');
   typeQuestion('Second draft');
   access.open.mockResolvedValueOnce({ ...note, openId: 'fresh' });
@@ -161,14 +161,14 @@ it('keeps independent drafts and replies only for the same delivery and eligible
   click('Attach to First session');
   expect(screen.queryByDisplayValue('First draft')).toBeNull();
   typeQuestion('Replacement');
-  click('Back to note');
+  click('Back to attachment');
   click('Resume Second session');
   expect(screen.getByDisplayValue('Second draft')).toBeTruthy();
   expect(access.ask).not.toHaveBeenCalled();
   click('Send to agent');
   await screen.findByText('Answer');
   expect(access.ask).toHaveBeenCalledWith('second', 'Second draft', note.delivery, 'fresh');
-  click('Back to note');
+  click('Back to attachment');
   access.open.mockResolvedValueOnce({ ...note, sessions: ['second'] });
   await reopen();
   await screen.findByText('View reply in Second session');
@@ -187,9 +187,9 @@ it('drops pending submissions and late answers when reopening from the session l
   let resolve!: (value: string) => void;
   const ask = vi.fn(() => new Promise<string>(done => { resolve = done; }));
   const access = { ...login(), ask };
-  render(<CouncilNote access={access} />);
+  render(<CouncilAttachments access={access} />);
   await join();
-  click('Open shared note');
+  click('Open shared attachment');
   await screen.findByRole('button', { name: 'Open Shared text.txt' });
   click('Attach to Second session');
   typeQuestion('Submitted');
@@ -206,15 +206,15 @@ it('drops pending submissions and late answers when reopening from the session l
 
 it('forgets drafts after a denied read', async () => {
   const access = { ...login(), ask: vi.fn(async () => 'Unused') };
-  render(<CouncilNote access={access} />);
+  render(<CouncilAttachments access={access} />);
   await join();
-  click('Open shared note');
+  click('Open shared attachment');
   await screen.findByRole('button', { name: 'Open Shared text.txt' });
   click('Attach to Second session');
   typeQuestion('Private draft');
   access.open.mockRejectedValueOnce(new Error());
   await reopen();
-  await screen.findByText('Note unavailable');
+  await screen.findByText('Attachment unavailable');
   await reopen();
   await screen.findByText('Attach to Second session');
   click('Attach to Second session');
@@ -224,7 +224,7 @@ it('forgets drafts after a denied read', async () => {
 it('links both sessions but sends only to the explicitly chosen destination', async () => {
   const access = { ...login(), ask: vi.fn(async () => 'Answer') };
   access.open.mockResolvedValue({ openId: 'read-id', delivery: 'delivery-id', attachment: file('Result'), sessions: ['first', 'second'] });
-  render(<CouncilNote access={access} />);
+  render(<CouncilAttachments access={access} />);
   await check();
   choose();
   fireEvent.click(screen.getByRole('checkbox', { name: 'First session' }));
@@ -234,13 +234,13 @@ it('links both sessions but sends only to the explicitly chosen destination', as
   const shortcut = (name: string) => within(screen.getByRole('group', { name }))
     .getByRole('button', { name: 'Open Report from session' });
   fireEvent.click(shortcut('First session'));
-  await screen.findByText('Open shared note');
+  await screen.findByText('Open shared attachment');
   expect(access.visit).toHaveBeenLastCalledWith('space-id', 'first');
   click('Back to sessions');
   fireEvent.click(shortcut('Second session'));
-  await screen.findByText('Open shared note');
+  await screen.findByText('Open shared attachment');
   expect(access.visit).toHaveBeenLastCalledWith('space-id', 'second');
-  click('Open shared note');
+  click('Open shared attachment');
   await screen.findByRole('button', { name: 'Open Result.txt' });
   expect(screen.queryByRole('textbox')).toBeNull();
   click('Attach to Second session');
@@ -257,16 +257,16 @@ it('links both sessions but sends only to the explicitly chosen destination', as
 });
 
 it.each([
-  { sessions: ['first'], expected: 'Note unavailable' },
-  { sessions: ['second', 'unknown'], expected: 'Note unavailable' },
-  { sessions: ['second', 'second'], expected: 'Note unavailable' },
+  { sessions: ['first'], expected: 'Attachment unavailable' },
+  { sessions: ['second', 'unknown'], expected: 'Attachment unavailable' },
+  { sessions: ['second', 'second'], expected: 'Attachment unavailable' },
   { sessions: [], expected: 'Read only' },
 ])('never attaches to an unlinked, stale or absent target %#', async ({ sessions, expected }) => {
   const access = { ...login(), ask: vi.fn(async () => 'Unused') };
   access.open.mockResolvedValue({ openId: 'read-id', delivery: 'delivery-id', attachment: file('Read only'), sessions });
-  render(<CouncilNote access={access} />);
+  render(<CouncilAttachments access={access} />);
   await join();
-  click('Open shared note');
+  click('Open shared attachment');
   if (expected === 'Read only') await screen.findByRole('button', { name: 'Open Read only.txt' });
   else await screen.findByText(expected);
   expect(screen.queryByRole('button', { name: /^Attach to/ })).toBeNull();
@@ -275,9 +275,9 @@ it.each([
 
 it('discards local drafts on attachment removal and login changes without inference', async () => {
   const ask = vi.fn(async () => 'Unused');
-  const view = render(<CouncilNote access={{ ...login(), ask }} />);
+  const view = render(<CouncilAttachments access={{ ...login(), ask }} />);
   await join();
-  click('Open shared note');
+  click('Open shared attachment');
   await screen.findByRole('button', { name: 'Open Shared text.txt' });
   click('Attach to Second session');
   typeQuestion('Private draft');
@@ -287,17 +287,17 @@ it('discards local drafts on attachment removal and login changes without infere
   click('Attach to Second session');
   expect(screen.queryByDisplayValue('Private draft')).toBeNull();
   typeQuestion('New draft');
-  view.rerender(<CouncilNote access={{ ...login(), ask }} />);
+  view.rerender(<CouncilAttachments access={{ ...login(), ask }} />);
   expect(screen.queryByRole('textbox')).toBeNull();
   expect(ask).not.toHaveBeenCalled();
 });
 
 it('sends the opened note only on request and shows the reply as text', async () => {
   const ask = vi.fn(async () => '<b>Agent reply</b>');
-  render(<CouncilNote access={{ ...login(), ask }} />);
+  render(<CouncilAttachments access={{ ...login(), ask }} />);
   await join();
   expect(screen.queryByRole('button', { name: 'Attach to Second session' })).toBeNull();
-  click('Open shared note');
+  click('Open shared attachment');
   await screen.findByRole('button', { name: 'Open Shared text.txt' });
   click('Attach to Second session');
   const send = screen.getByRole('button', { name: 'Send to agent' });
@@ -319,16 +319,16 @@ it('sends the opened note only on request and shows the reply as text', async ()
 it('blocks repeat requests and drops late agent replies on session replacement', async () => {
   let resolve!: (value: string) => void;
   const ask = vi.fn(() => new Promise<string>(done => { resolve = done; }));
-  const view = render(<CouncilNote access={{ ...login(), ask }} />);
+  const view = render(<CouncilAttachments access={{ ...login(), ask }} />);
   await join();
-  click('Open shared note');
+  click('Open shared attachment');
   await screen.findByRole('button', { name: 'Open Shared text.txt' });
   click('Attach to Second session');
   typeQuestion('Check this result');
   click('Send to agent');
   click('Send to agent');
   expect(ask).toHaveBeenCalledTimes(1);
-  view.rerender(<CouncilNote access={login()} />);
+  view.rerender(<CouncilAttachments access={login()} />);
   await act(async () => resolve('Private reply'));
   expect(screen.queryByText('Private reply')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Open Shared text.txt' })).toBeNull();
@@ -339,15 +339,15 @@ it('never offers an unavailable note and keeps agent errors private', async () =
   const ask = vi.fn<() => Promise<string>>().mockRejectedValue(error);
   const denied = login();
   denied.open.mockRejectedValueOnce(error);
-  const view = render(<CouncilNote access={{ ...denied, ask }} />);
+  const view = render(<CouncilAttachments access={{ ...denied, ask }} />);
   await join();
-  click('Open shared note');
-  await screen.findByText('Note unavailable');
+  click('Open shared attachment');
+  await screen.findByText('Attachment unavailable');
   expect(screen.queryByRole('button', { name: 'Attach to Second session' })).toBeNull();
   expect(ask).not.toHaveBeenCalled();
-  view.rerender(<CouncilNote access={{ ...login(), ask }} />);
+  view.rerender(<CouncilAttachments access={{ ...login(), ask }} />);
   await join();
-  click('Open shared note');
+  click('Open shared attachment');
   await screen.findByRole('button', { name: 'Open Shared text.txt' });
   click('Attach to Second session');
   typeQuestion('Check this result');
@@ -362,20 +362,20 @@ it('resets consent and ignores late replies after login changes', async () => {
   let resolve!: (note: { openId: string; delivery: string; attachment: ReturnType<typeof file>; sessions: string[] }) => void;
   const first = login();
   first.open.mockImplementation(() => new Promise<{ openId: string; delivery: string; attachment: ReturnType<typeof file>; sessions: string[] }>(done => { resolve = done; }));
-  const view = render(<CouncilNote access={first} />);
+  const view = render(<CouncilAttachments access={first} />);
   await join();
-  click('Open shared note');
-  click('Open shared note');
+  click('Open shared attachment');
+  click('Open shared attachment');
   expect(first.open).toHaveBeenCalledTimes(1);
   const next = login();
-  view.rerender(<CouncilNote access={next} />);
+  view.rerender(<CouncilAttachments access={next} />);
   await act(async () => resolve({ openId: 'read-id', delivery: 'delivery-id', attachment: file('Old note'), sessions: ['second'] }));
   expect(screen.queryByRole('button', { name: 'Open Old note.txt' })).toBeNull();
-  expect(screen.queryByText('Open shared note')).toBeNull();
+  expect(screen.queryByText('Open shared attachment')).toBeNull();
   await join();
-  click('Open shared note');
+  click('Open shared attachment');
   await screen.findByRole('button', { name: 'Open Shared text.txt' });
-  view.rerender(<CouncilNote access={login()} />);
+  view.rerender(<CouncilAttachments access={login()} />);
   expect(screen.queryByRole('button', { name: 'Open Shared text.txt' })).toBeNull();
 });
 
@@ -383,15 +383,15 @@ it('blocks duplicate decisions and ignores a late acceptance after login changes
   const access = login();
   let resolve!: () => void;
   access.decide.mockImplementation(() => new Promise<string>(done => { resolve = () => done('space-id'); }));
-  const view = render(<CouncilNote access={access} />);
+  const view = render(<CouncilAttachments access={access} />);
   await check();
   choose();
   click('Join Council');
   click('Decline');
   expect(access.decide).toHaveBeenCalledTimes(1);
-  view.rerender(<CouncilNote access={login()} />);
+  view.rerender(<CouncilAttachments access={login()} />);
   await act(async () => resolve());
-  expect(screen.queryByText('Open shared note')).toBeNull();
+  expect(screen.queryByText('Open shared attachment')).toBeNull();
   expect(screen.queryByText(/Bob/)).toBeNull();
   expect(access.open).not.toHaveBeenCalled();
 });
@@ -402,7 +402,7 @@ it('allows rechecking after empty or failed checks and never exposes error detai
   access.check.mockResolvedValueOnce(null).mockRejectedValueOnce(error);
   access.decide.mockRejectedValueOnce(error);
   access.open.mockRejectedValueOnce(error);
-  render(<CouncilNote access={access} />);
+  render(<CouncilAttachments access={access} />);
   click('Check invitations');
   await screen.findByText('No pending invitations');
   click('Check invitations');
@@ -412,10 +412,10 @@ it('allows rechecking after empty or failed checks and never exposes error detai
   click('Join Council');
   await screen.findByText('Could not confirm your choice');
   expect(access.open).not.toHaveBeenCalled();
-  expect(screen.queryByText('Open shared note')).toBeNull();
+  expect(screen.queryByText('Open shared attachment')).toBeNull();
   await join();
-  click('Open shared note');
-  await screen.findByText('Note unavailable');
+  click('Open shared attachment');
+  await screen.findByText('Attachment unavailable');
   expect(screen.queryByText('/private/path')).toBeNull();
 });
 
@@ -423,11 +423,11 @@ it('drops invitations fetched under an earlier login', async () => {
   const access = login();
   let resolve!: (value: typeof invitation) => void;
   access.check.mockImplementation(() => new Promise<typeof invitation>(done => { resolve = done; }));
-  const view = render(<CouncilNote access={access} />);
+  const view = render(<CouncilAttachments access={access} />);
   click('Check invitations');
   click('Check invitations');
   expect(access.check).toHaveBeenCalledTimes(1);
-  view.rerender(<CouncilNote access={login()} />);
+  view.rerender(<CouncilAttachments access={login()} />);
   await act(async () => resolve(invitation));
   expect(screen.queryByText(/Bob/)).toBeNull();
   expect(screen.queryByText('Join Council')).toBeNull();
@@ -435,12 +435,12 @@ it('drops invitations fetched under an earlier login', async () => {
 });
 
 it('requires a new choice after switching logins even for a single session', async () => {
-  const view = render(<CouncilNote access={login()} />);
+  const view = render(<CouncilAttachments access={login()} />);
   await check();
   choose();
   const next = login();
   next.check.mockResolvedValueOnce({ ...invitation, sessions: invitation.sessions.slice(1) });
-  view.rerender(<CouncilNote access={next} />);
+  view.rerender(<CouncilAttachments access={next} />);
   await check();
   expect(screen.getByRole('checkbox', { checked: false })).toBeTruthy();
   click('Join Council');
@@ -448,14 +448,14 @@ it('requires a new choice after switching logins even for a single session', asy
   choose();
   click('Join Council');
   fireEvent.click(await screen.findByRole('button', { name: 'Shared Space Report' }));
-  await screen.findByRole('button', { name: 'Open shared note' });
+  await screen.findByRole('button', { name: 'Open shared attachment' });
   expect(next.decide).toHaveBeenCalledWith(invitation.ticket, ['second']);
 });
 
 it('allows declining without a session', async () => {
   const access = login();
   access.check.mockResolvedValueOnce({ ...invitation, sessions: [] });
-  render(<CouncilNote access={access} />);
+  render(<CouncilAttachments access={access} />);
   await check();
   expect(screen.getByText('No eligible sessions available.')).toBeVisible();
   expect(screen.queryByRole('checkbox')).toBeNull();
@@ -469,14 +469,14 @@ it('allows declining without a session', async () => {
 it('distinguishes sessions with the same title', async () => {
   const access = { ...login(), ask: vi.fn(async () => 'Answer') };
   access.check.mockResolvedValueOnce({ ...invitation, sessions: invitation.sessions.map(s => ({ ...s, name: 'Report' })) });
-  render(<CouncilNote access={access} />);
+  render(<CouncilAttachments access={access} />);
   await check();
   fireEvent.click(screen.getByRole('checkbox', { name: 'Report (second)' }));
   click('Join Council');
   fireEvent.click(await screen.findByRole('button', { name: 'Shared Space Report' }));
-  await screen.findByRole('button', { name: 'Open shared note' });
+  await screen.findByRole('button', { name: 'Open shared attachment' });
   expect(access.decide).toHaveBeenCalledWith(invitation.ticket, ['second']);
-  click('Open shared note');
+  click('Open shared attachment');
   await screen.findByRole('button', { name: 'Open Shared text.txt' });
   click('Attach to Report (second)');
   typeQuestion('Why?');
@@ -493,7 +493,7 @@ it.each([
 ])('blocks joining with an invalid session list %#', async ({ sessions }) => {
   const access = login();
   access.check.mockResolvedValueOnce({ ...invitation, sessions });
-  render(<CouncilNote access={access} />);
+  render(<CouncilAttachments access={access} />);
   click('Check invitations');
   await screen.findByText('Could not check invitations');
   expect(screen.queryByText('Join Council')).toBeNull();
@@ -524,9 +524,9 @@ async function saveSessions() {
 
 it('keeps unchanged drafts, checks note eligibility and forgets detached drafts even after relinking', async () => {
   const access = managedLogin();
-  render(<CouncilNote access={access} />);
+  render(<CouncilAttachments access={access} />);
   await join();
-  click('Open shared note');
+  click('Open shared attachment');
   await screen.findByRole('button', { name: 'Open Shared text.txt' });
   click('Attach to Second session');
   typeQuestion('Kept');
@@ -538,9 +538,9 @@ it('keeps unchanged drafts, checks note eligibility and forgets detached drafts 
   await saveSessions();
   expect(access.replace).toHaveBeenCalledWith('manage-ticket', ['second', 'first']);
   click('Shared Space Report');
-  await screen.findByText('Open shared note');
+  await screen.findByText('Open shared attachment');
   expect(screen.queryByRole('button', { name: 'Open Shared text.txt' })).toBeNull();
-  click('Open shared note');
+  click('Open shared attachment');
   await screen.findByText('Resume Second session');
   expect(screen.queryByText('Attach to First session')).toBeNull();
   click('Resume Second session');
@@ -560,15 +560,15 @@ it('keeps unchanged drafts, checks note eligibility and forgets detached drafts 
   await saveSessions();
   expect(access.replace).toHaveBeenLastCalledWith('restore', ['second']);
   click('Open Report from session');
-  await screen.findByText('Open shared note');
-  click('Open shared note');
+  await screen.findByText('Open shared attachment');
+  click('Open shared attachment');
   await screen.findByText('Attach to Second session');
   expect(access.ask).not.toHaveBeenCalled();
 });
 
 it('allows a fresh check of linked sessions after a stale shortcut is denied', async () => {
   const access = managedLogin();
-  render(<CouncilNote access={access} />);
+  render(<CouncilAttachments access={access} />);
   await join();
   click('Back to sessions');
   access.visit.mockResolvedValueOnce(false);
@@ -585,7 +585,7 @@ it('allows a fresh check of linked sessions after a stale shortcut is denied', a
 it('cancels unsaved choices and refreshes the actual links', async () => {
   const access = managedLogin();
   access.manage.mockResolvedValueOnce({ ticket: 'current', sessions: invitation.sessions, linked: ['first'] });
-  render(<CouncilNote access={access} />);
+  render(<CouncilAttachments access={access} />);
   await join();
   click('Back to sessions');
   await manage();
@@ -604,7 +604,7 @@ it.each([
 ])('closes stale links on invalid management response %#', async invalid => {
   const access = managedLogin();
   access.manage.mockResolvedValueOnce({ ticket: 'ticket', sessions: invitation.sessions, linked: ['second'], ...invalid });
-  render(<CouncilNote access={access} />);
+  render(<CouncilAttachments access={access} />);
   await join();
   click('Back to sessions');
   click('Manage sessions');
@@ -618,7 +618,7 @@ it('blocks repeat updates and requires a fresh list after failed management or s
   const access = managedLogin();
   access.manage.mockRejectedValueOnce(new Error('secret'));
   access.replace.mockResolvedValueOnce(false);
-  render(<CouncilNote access={access} />);
+  render(<CouncilAttachments access={access} />);
   await join();
   click('Back to sessions');
   click('Manage sessions');
@@ -637,9 +637,9 @@ it('blocks repeat updates and requires a fresh list after failed management or s
 
 it('does not reattach a draft to another version of the same delivery', async () => {
   const access = { ...login(), ask: vi.fn() };
-  render(<CouncilNote access={access} />);
+  render(<CouncilAttachments access={access} />);
   await join();
-  click('Open shared note');
+  click('Open shared attachment');
   await screen.findByText('Attach to Second session');
   click('Attach to Second session');
   typeQuestion('For version one');
@@ -667,14 +667,14 @@ it.each([
     openId: 'read-id', delivery: 'delivery-id', sessions: ['second'],
     attachment: { filename, media_type, version: 1, size: content.length, base64: btoa(content) },
   });
-  const { container } = render(<CouncilNote access={access} />);
+  const { container } = render(<CouncilAttachments access={access} />);
   await join();
-  click('Open shared note');
+  click('Open shared attachment');
   await screen.findByText('Version 1');
   expect(container.querySelector(selector)).toBeInTheDocument();
   access.open.mockRejectedValueOnce(new Error('Denied'));
   await reopen();
-  await screen.findByText('Note unavailable');
+  await screen.findByText('Attachment unavailable');
   expect(container.querySelector(selector)).toBeNull();
   expect(screen.queryByText('Attach to Second session')).toBeNull();
   expect(access.ask).not.toHaveBeenCalled();
@@ -691,10 +691,10 @@ function grant() {
 async function opened(check?: ReturnType<typeof grant> & { revoke?: () => Promise<boolean> }) {
   const account = login();
   const access = { ...account, ask: vi.fn(), open: async () => ({ ...await account.open(), check }) };
-  const view = render(<CouncilNote access={access} />);
+  const view = render(<CouncilAttachments access={access} />);
   await join();
   expect(screen.queryByText('Report tools')).toBeNull();
-  click('Open shared note');
+  click('Open shared attachment');
   await screen.findByText('Version 1');
   return { ...view, access };
 }
@@ -767,7 +767,7 @@ it('drops late results after switching accounts', async () => {
   check.run.mockImplementation(() => new Promise(done => { resolve = done; }));
   const view = await opened(check);
   click('Check result');
-  view.rerender(<CouncilNote access={login()} />);
+  view.rerender(<CouncilAttachments access={login()} />);
   await act(async () => resolve({ activations: 42, model_calls: 0 }));
   expect(screen.queryByText('Activity')).toBeNull();
   expect(screen.queryByText('Report tools')).toBeNull();
@@ -794,12 +794,12 @@ it('hides the check on expiry even when the response arrives later', async () =>
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
   try {
     const access = login();
-    render(<CouncilNote access={{ ...access, open: async () => ({ ...await access.open(), check }) }} />);
+    render(<CouncilAttachments access={{ ...access, open: async () => ({ ...await access.open(), check }) }} />);
     await act(async () => click('Check invitations'));
     choose();
     await act(async () => click('Join Council'));
     await act(async () => click('Shared Space Report'));
-    await act(async () => click('Open shared note'));
+    await act(async () => click('Open shared attachment'));
     click('Check result');
     expect(screen.getByText('Checking result…')).toBeVisible();
     act(() => vi.advanceTimersByTime(31000));

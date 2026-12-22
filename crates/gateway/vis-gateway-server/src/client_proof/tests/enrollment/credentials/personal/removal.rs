@@ -107,14 +107,20 @@ async fn member_removal_blocks_pending_reads_and_new_writes_without_withdrawing_
                 target: owner,
                 parties: &a,
             };
-            let note = requests.save_note(reader(), &project, &grant, "private")?;
+            let note = requests.save_attachment(
+                TextFormat::Text,
+                reader(),
+                &project,
+                &grant,
+                "private",
+            )?;
             let preview = requests
                 .file_size(reader(), &project, &grant, &note)?
                 .preview(&mut requests, reader())?;
             let download = requests
                 .file_size(reader(), &project, &grant, &note)?
                 .download(&mut requests, reader())?;
-            let mine = requests.save_note(admin(), &own, &pin, "owner")?;
+            let mine = requests.save_attachment(TextFormat::Text, admin(), &own, &pin, "owner")?;
             let active = requests
                 .file_size(admin(), &own, &pin, &mine)?
                 .download(&mut requests, admin())?;
@@ -136,7 +142,7 @@ async fn member_removal_blocks_pending_reads_and_new_writes_without_withdrawing_
             );
             assert!(
                 requests
-                    .save_note(reader(), &project, &grant, "denied")
+                    .save_attachment(TextFormat::Text, reader(), &project, &grant, "denied")
                     .is_err()
             );
             assert!(
@@ -147,7 +153,7 @@ async fn member_removal_blocks_pending_reads_and_new_writes_without_withdrawing_
             let mut bytes = None;
             active.publish(&mut requests, admin(), |body| bytes = Some(body))?;
             assert_eq!(bytes.as_deref(), Some(b"owner".as_slice()));
-            requests.save_note(admin(), &own, &pin, "still active")?;
+            requests.save_attachment(TextFormat::Text, admin(), &own, &pin, "still active")?;
             Ok(())
         })
         .await

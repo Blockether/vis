@@ -1,4 +1,5 @@
 use super::*;
+use crate::store::project_admin::picker::TextFormat;
 use crate::{
     client_proof::{authority::Authority, session},
     identity_files::bootstrap::personal::{Membership, Personal, Policy},
@@ -317,7 +318,7 @@ async fn changed_personal_note_cannot_publish_after_review() {
             council::with_clients(|clients| {
                 let owner = || clients.client(1);
                 let name = requests
-                    .save_note(owner(), &project, &pin, "before")
+                    .save_attachment(TextFormat::Text, owner(), &project, &pin, "before")
                     .unwrap();
                 let preview = |requests: &mut crate::store::project_admin::Requests<'_>| {
                     requests
@@ -479,30 +480,40 @@ async fn withdrawing_analytics_keeps_personal_notes_private_and_writable() {
             council::with_clients(|clients| {
                 let bob = || clients.client(1);
                 let alice = || clients.client(0);
-                assert!(requests.save_note(bob(), &project, &pin, "a\0b").is_err());
                 assert!(
                     requests
-                        .save_note(bob(), &project, &pin, &"x".repeat(2 * 1024 * 1024 + 1))
+                        .save_attachment(TextFormat::Text, bob(), &project, &pin, "a\0b")
+                        .is_err()
+                );
+                assert!(
+                    requests
+                        .save_attachment(
+                            TextFormat::Text,
+                            bob(),
+                            &project,
+                            &pin,
+                            &"x".repeat(2 * 1024 * 1024 + 1)
+                        )
                         .is_err()
                 );
                 let note = requests
-                    .save_note(bob(), &project, &pin, "private")
+                    .save_attachment(TextFormat::Text, bob(), &project, &pin, "private")
                     .unwrap();
                 assert!(requests.file_size(alice(), &project, &pin, &note).is_err());
                 assert!(requests.file_names(alice(), &project, &pin, "").is_err());
                 assert!(
                     requests
-                        .save_note(alice(), &project, &pin, "foreign")
+                        .save_attachment(TextFormat::Text, alice(), &project, &pin, "foreign")
                         .is_err()
                 );
                 assert!(
                     requests
-                        .save_note(bob(), analytics, &pin, "wrong project")
+                        .save_attachment(TextFormat::Text, bob(), analytics, &pin, "wrong project")
                         .is_err()
                 );
                 assert!(
                     requests
-                        .save_note(bob(), analytics, &read, "read only")
+                        .save_attachment(TextFormat::Text, bob(), analytics, &read, "read only")
                         .is_err()
                 );
                 assert!(requests.execution(&bob(), analytics, &read).is_err());
@@ -548,7 +559,9 @@ async fn withdrawing_analytics_keeps_personal_notes_private_and_writable() {
                         .file_size(bob(), analytics, &stale, "report")
                         .is_err()
                 );
-                let next = requests.save_note(bob(), &project, &pin, "result").unwrap();
+                let next = requests
+                    .save_attachment(TextFormat::Text, bob(), &project, &pin, "result")
+                    .unwrap();
                 assert_ne!(next, note);
                 let mut value = None;
                 requests
@@ -562,7 +575,7 @@ async fn withdrawing_analytics_keeps_personal_notes_private_and_writable() {
                 clients.logout(1);
                 assert!(
                     requests
-                        .save_note(bob(), &project, &pin, "logged out")
+                        .save_attachment(TextFormat::Text, bob(), &project, &pin, "logged out")
                         .is_err()
                 );
             });
@@ -580,9 +593,13 @@ async fn withdrawing_analytics_keeps_personal_notes_private_and_writable() {
         .call(move |mut requests| {
             council::with_clients(|clients| {
                 let bob = || clients.client(1);
-                assert!(requests.save_note(bob(), &project, &own, "stale").is_err());
+                assert!(
+                    requests
+                        .save_attachment(TextFormat::Text, bob(), &project, &own, "stale")
+                        .is_err()
+                );
                 let name = requests
-                    .save_note(bob(), &project, &current, "write only")
+                    .save_attachment(TextFormat::Text, bob(), &project, &current, "write only")
                     .unwrap();
                 assert!(
                     requests
@@ -612,7 +629,13 @@ async fn withdrawing_analytics_keeps_personal_notes_private_and_writable() {
             council::with_clients(|clients| {
                 assert!(
                     requests
-                        .save_note(clients.client(1), &personal, &renewed, "detached")
+                        .save_attachment(
+                            TextFormat::Text,
+                            clients.client(1),
+                            &personal,
+                            &renewed,
+                            "detached"
+                        )
                         .is_err()
                 );
             });
@@ -756,7 +779,7 @@ async fn check_project_picker(
                             file(),
                             analytics,
                             &id,
-                            SaveNote("forbidden"),
+                            SaveAttachment(TextFormat::Text, "forbidden"),
                             denied
                         )
                         .is_err()
@@ -769,7 +792,7 @@ async fn check_project_picker(
                             file(),
                             &personal_id,
                             &id,
-                            SaveNote("stale"),
+                            SaveAttachment(TextFormat::Text, "stale"),
                             denied
                         )
                         .is_err()
@@ -781,7 +804,7 @@ async fn check_project_picker(
                         same(),
                         &personal_id,
                         &own,
-                        SaveNote("result"),
+                        SaveAttachment(TextFormat::Text, "result"),
                         |reply| {
                             if let Reply::Saved(name) = reply {
                                 saved = Some(name)

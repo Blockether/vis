@@ -6,7 +6,10 @@ import { RemoveMember } from './RemoveMember';
 afterEach(cleanup);
 
 function access() {
-  return { person: 'Bob', remove: vi.fn<() => Promise<void>>().mockResolvedValue(undefined) };
+  return {
+    person: 'Bob', human: 'ab'.repeat(32), role: 'Member' as const, surface: 'Browser' as const,
+    remove: vi.fn<(human: string) => Promise<boolean>>().mockResolvedValue(true),
+  };
 }
 
 const button = (name: string) => screen.getByRole('button', { name });
@@ -17,16 +20,20 @@ it('explains removal before confirmation and lets the owner cancel', async () =>
   render(<RemoveMember access={host} />);
   expect(screen.getByRole('region', { name: 'Gateway members' })).toBeTruthy();
   expect(screen.queryByText('Confirm removal')).toBeNull();
-  click('Remove Bob');
-  expect(screen.getByText(/Bob will lose access to this gateway on all devices/).textContent)
-    .toContain('No data will be deleted.');
+  click('Remove access');
+  expect(screen.getByRole('list', { name: 'Gateway members' })).toContainElement(screen.getByRole('listitem'));
+  expect(screen.getByRole('listitem')).toHaveTextContent('Member · Browser');
+  expect(screen.getByText('Technical details')).toBeVisible();
+  expect(screen.getByText(host.human)).toBeVisible();
+  expect(screen.getByText(/immediately on all devices/)).toHaveTextContent('Projects and files will be kept.');
   click('Cancel');
   expect(host.remove).not.toHaveBeenCalled();
   expect(screen.queryByText('Confirm removal')).toBeNull();
-  click('Remove Bob');
+  click('Remove access');
   click('Confirm removal');
   await screen.findByText('Bob removed');
-  expect(host.remove).toHaveBeenCalledTimes(1);
+  expect(host.remove).toHaveBeenCalledExactlyOnceWith(host.human);
+  expect(screen.queryByRole('listitem')).toBeNull();
   expect(screen.queryByRole('button')).toBeNull();
 });
 
@@ -34,12 +41,12 @@ it('hides private errors and requires confirmation for a retry', async () => {
   const host = access();
   host.remove.mockRejectedValueOnce(new Error('/private/path'));
   render(<RemoveMember access={host} />);
-  click('Remove Bob');
+  click('Remove access');
   click('Confirm removal');
   await screen.findByText('Could not remove Bob');
   expect(screen.queryByText(/private/)).toBeNull();
   expect(screen.queryByText('Bob removed')).toBeNull();
-  click('Remove Bob');
+  click('Remove access');
   expect(screen.queryByText('Could not remove Bob')).toBeNull();
   expect(host.remove).toHaveBeenCalledTimes(1);
   click('Confirm removal');
@@ -50,21 +57,65 @@ it('hides private errors and requires confirmation for a retry', async () => {
 it('resets consent on login changes and ignores duplicate clicks and late results', async () => {
   const first = access();
   const second = access();
-  let finish!: () => void;
-  second.remove.mockImplementation(() => new Promise<void>(resolve => { finish = resolve; }));
+  let finish!: (value: boolean) => void;
+  second.remove.mockImplementation(() => new Promise<boolean>(resolve => { finish = resolve; }));
   const view = render(<RemoveMember access={first} />);
-  click('Remove Bob');
+  click('Remove access');
   view.rerender(<RemoveMember access={second} />);
   expect(screen.queryByText('Confirm removal')).toBeNull();
   expect(first.remove).not.toHaveBeenCalled();
-  click('Remove Bob');
+  click('Remove access');
   click('Confirm removal');
   click('Confirm removal');
   expect(button('Cancel').hasAttribute('disabled')).toBe(true);
   expect(second.remove).toHaveBeenCalledTimes(1);
   expect(screen.queryByText('Bob removed')).toBeNull();
   view.rerender(<RemoveMember access={access()} />);
-  await act(async () => finish());
+  await act(async () => finish(true));
   expect(screen.queryByText('Bob removed')).toBeNull();
-  expect(button('Remove Bob')).toBeTruthy();
+  expect(button('Remove access')).toBeTruthy();
+});
+
+it('uses the person ID when there is no display name', async () => {
+  const host = { ...access(), person: null };
+  render(<RemoveMember access={host} />);
+  expect(screen.getByText(host.human)).toBeVisible();
+  click('Remove access');
+  click('Confirm removal');
+  await screen.findByText('Member removed');
+  expect(host.remove).toHaveBeenCalledExactlyOnceWith(host.human);
+});
+
+it.each([
+  { human: 'ff' }, { human: 'AB'.repeat(32) }, { human: 'a'.repeat(64) + '\n' },
+  { role: 'Owner' }, { surface: 'Terminal' }, { person: '  ' }, { person: 'Bob\u202e' },
+])('offers no removal for invalid access %#', patch => {
+  const host = Object.assign(access(), patch);
+  render(<RemoveMember access={host} />);
+  expect(screen.queryByRole('button')).toBeNull();
+  expect(screen.queryByRole('listitem')).toBeNull();
+});
+
+it('does not trust an updated ID with the same name or an unconfirmed response', async () => {
+  const host = access();
+  host.remove.mockResolvedValue(false);
+  const view = render(<RemoveMember access={host} />);
+  click('Remove access');
+  host.human = '23'.repeat(32);
+  view.rerender(<RemoveMember access={host} />);
+  expect(screen.queryByText('Confirm removal')).toBeNull();
+  click('Remove access');
+  click('Confirm removal');
+  await screen.findByText('Could not remove Bob');
+  expect(host.remove).toHaveBeenCalledExactlyOnceWith(host.human);
+  expect(screen.queryByText('Bob removed')).toBeNull();
+});
+
+it('rechecks the identity before dispatch even without a render', () => {
+  const host = access();
+  render(<RemoveMember access={host} />);
+  click('Remove access');
+  host.human = '00'.repeat(32);
+  click('Confirm removal');
+  expect(host.remove).not.toHaveBeenCalled();
 });

@@ -759,11 +759,12 @@ fn reserved(name: &str) -> bool {
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 impl Requests<'_> {
-    /// Save a new text note in a private, host-managed files directory.
+    /// Save a new text attachment in a private, host-managed files directory.
     /// No client path, replacement or implied read access. Only the single
     /// store worker writes this directory, which is never mounted in a guest.
-    pub(crate) fn save_note(
+    pub(crate) fn save_attachment(
         &mut self,
+        format: super::picker::TextFormat,
         client: Client<'_, impl Approved>,
         project: &str,
         pin: &Pin,
@@ -791,7 +792,7 @@ impl Requests<'_> {
         let mut bytes = [0; 16];
         getrandom::fill(&mut bytes).map_err(|_| Error::Closed)?;
         let id = u128::from_be_bytes(bytes);
-        let name = format!("note-{id:032x}.txt");
+        let name = format!("note-{id:032x}.{}", format.extension());
         let target = CString::new(name.as_str()).map_err(|_| Error::Closed)?;
         let temp = CString::new(format!(".vis-note-{id:032x}")).map_err(|_| Error::Closed)?;
         // SAFETY: pinned directory and one NUL-terminated generated component.

@@ -20,14 +20,14 @@ const decoder = readFileSync(new URL('../node_modules/jsqr/dist/jsQR.js', import
 const privateLabel = 'local-only-machine-label';
 const entry = `
 import { createElement } from 'react';
-import { PersonalNotes } from './src/components/PersonalNotes';
+import { PersonalAttachments } from './src/components/PersonalAttachments';
 import { createRoot } from 'react-dom/client';
 import { InvitePerson } from './src/components/InvitePerson';
 import { AddMachine } from './src/components/Machines';
 import { connectBrowser } from './src/lib/browser-channel';
 import { RemoveMember } from './src/components/RemoveMember';
 import { ProjectSharing } from './src/components/ProjectSharing';
-import { CouncilNote } from './src/components/CouncilNote';
+import { CouncilAttachments } from './src/components/CouncilAttachments';
 import { enrollOwner, browserLogin } from './src/lib/browser-join';
 import { getActiveUrl, getPrimaryUrl, loadConnections, saveConnections, setActiveUrl, setPrimaryUrl } from './src/lib/storage';
 import { HeaderTally, HeaderTitle, NewSessionButton, SectionHeader } from './src/components/SessionNavigator';
@@ -118,7 +118,14 @@ window.login = async function({ id, epoch, doc, key, owner }) {
       ready = result.then(() => undefined, () => undefined);
       return result;
     };
-    if (owner && data.member) return { removal: { person: data.member, remove: () => exchange({ remove: true }) } };
+    if (owner && data.member) {
+      const { person, human, role, surface } = data.member;
+      return { create: async () => show(await exchange({ project: data.id })), removal: {
+        person, role, surface,
+        human: human.map(byte => byte.toString(16).padStart(2, '0')).join(''),
+        remove: id => exchange({ remove: id.match(/../g).map(pair => parseInt(pair, 16)) }),
+      } };
+    }
     if (owner) return {
       sharing: {
         project: data.management.project,
@@ -133,13 +140,13 @@ window.login = async function({ id, epoch, doc, key, owner }) {
       replace: (replace, sessions) => exchange({ replace, sessions }),
       visit: (visit, session) => exchange({ visit, session }),
       open: async () => {
-        const { expires_at, ...note } = await exchange({ open: true });
+        const { expires_at, ...opened } = await exchange({ open: true });
         return {
-          ...note,
+          ...opened,
           check: expires_at === null ? undefined : {
             provider: 'Activation report',
             expires_at,
-            run: () => exchange({ delivery: note.delivery, openId: note.openId }),
+            run: () => exchange({ delivery: opened.delivery, openId: opened.openId }),
           },
         };
       },
@@ -162,8 +169,8 @@ window.login = async function({ id, epoch, doc, key, owner }) {
           if ((await request(data.id, { send: { ticket, allowCheck } })).sent !== true) throw new Error('Rejected');
         },
       },
-      save: async text => (await request(data.id, { save: text })).saved,
-      preview: async (project, path) => (await request(project, { preview: path })).text,
+      save: async (text, format) => (await request(data.id, { save: { text, format } })).saved,
+      preview: async (project, path) => (await request(project, { preview: path })).attachment,
     };
   }
   function show(data) {
@@ -194,10 +201,11 @@ window.login = async function({ id, epoch, doc, key, owner }) {
     root.render(createElement('div', null, createElement(SectionHeader, { key: data.id },
       createElement(HeaderTitle, { name: data.name }),
       createElement(HeaderTally, { count: data.count, unit: 'session' }),
+      actions?.create && createElement(NewSessionButton, { machine: data.name, onPress: actions.create }),
       data.next && !owner && !actions && createElement(NewSessionButton, { machine: data.name, onPress: create })),
       actions?.removal && createElement(RemoveMember, { access: actions.removal }),
       actions?.sharing && createElement(ProjectSharing, { access: actions.sharing }),
-      actions && !actions.removal && createElement(owner ? CouncilNote : PersonalNotes, { access: actions })));
+      actions && !actions.removal && createElement(owner ? CouncilAttachments : PersonalAttachments, { access: actions })));
   }
   show(project);
   return project.id;
@@ -376,6 +384,7 @@ async function run(engine) {
     await alice.evaluate(data => window.activate(data), activation);
     assert.equal(ownerCalls, 2);
     for (const expected of ['disconnect', 'bad-proof', 'bad-profile', 'bad-receipt', 'lost-reply', 'decline', 'approve', 'new-pair', 'old-approval']) {
+      let reviewedHuman;
       const interactive = expected === 'approve' || expected === 'decline';
       if (interactive) {
         const ownerTicket = await receive();
@@ -442,6 +451,9 @@ async function run(engine) {
           assert.equal(await alice.evaluate(() => window.camera.active), false);
           await checkSaved();
           assert.equal(await page.getByText('Personal', { exact: true }).count(), 0);
+          await alice.getByText('Technical details', { exact: true }).click();
+          reviewedHuman = await alice.locator('details dd').first().innerText();
+          assert.match(reviewedHuman, /^[a-f0-9]{64}$/);
           const approve = name === 'approve';
           await press(alice.getByRole('button', { name: approve ? 'Approve' : 'Decline' }));
           await alice.getByText(approve ? 'Member added' : 'Request declined').waitFor();
@@ -485,16 +497,30 @@ async function run(engine) {
           if (session) {
             const members = alice.getByRole('region', { name: 'Gateway members' });
             const choose = name => members.getByRole('button', { name, exact: true }).click();
-            await choose('Remove Bob');
+            const row = members.getByRole('listitem');
+            await row.getByText('Bob', { exact: true }).waitFor();
+            await row.getByText('Member · Browser', { exact: true }).waitFor();
+            await choose('Remove access');
+            await row.getByText(reviewedHuman, { exact: true }).waitFor();
+            await row.getByText(/immediately on all devices.*Projects and files will be kept/).waitFor();
             await choose('Cancel');
-            await choose('Remove Bob');
+            assert.equal(await row.getByRole('button', { name: 'Confirm removal' }).count(), 0);
+            await choose('Remove access');
+            await row.getByText(reviewedHuman, { exact: true }).waitFor();
             await choose('Confirm removal');
             await members.getByText('Bob removed', { exact: true }).waitFor();
+            assert.equal(await members.getByRole('listitem').count(), 0);
             await press(page.getByRole('button', { name: 'New session on Personal' }));
             await page.getByText('Session unavailable', { exact: true }).waitFor();
             assert.deepEqual(await page.evaluate(() => window.sessionIds), []);
             assert.equal(await page.getByText('Personal', { exact: true }).count(), 0);
             await alice.getByText(/^3 sessions$/i).waitFor();
+            await alice.getByRole('button', { name: 'New session on Personal' }).click();
+            await alice.getByText(/^4 sessions$/i).waitFor();
+            const updated = new Set(await alice.evaluate(() => window.sessionIds));
+            assert.equal(updated.size, 4);
+            assert.ok(ownerSession.every(id => updated.has(id)));
+            assert.ok(!updated.has(session));
           }
           send(true);
         };
@@ -516,11 +542,25 @@ async function run(engine) {
             }
             await page.getByText(/^1 session$/i).waitFor();
             if (i === 2) {
-              const notes = page.getByRole('region', { name: 'Personal notes' });
+              const notes = page.getByRole('region', { name: 'Personal attachments' });
+              const inspect = async (name, value) => {
+                await press(notes.getByRole('button', { name: 'Open ' + name, exact: true }));
+                await page.getByText(value, { exact: true }).waitFor();
+                await press(page.getByRole('button', { name: 'Close ' + name, exact: true }));
+              };
+              const activations = 'Account activations: 42 (35 + 7)';
+              const inspectReview = async () => {
+                const chip = notes.getByRole('button', { name: /^Open result-.*\.md$/ });
+                const name = (await chip.getAttribute('aria-label')).slice(5);
+                await inspect(name, activations);
+                return name;
+              };
               const save = async text => {
+                await press(notes.getByRole('button', { name: 'Attach', exact: true }));
+                await press(notes.getByRole('button', { name: 'Markdown', exact: true }));
                 await notes.getByRole('textbox').fill(text);
-                await press(notes.getByRole('button', { name: 'Save note' }));
-                await notes.getByText('Note saved', { exact: true }).waitFor();
+                await press(notes.getByRole('button', { name: 'Save Markdown attachment' }));
+                await notes.getByText('Attachment saved', { exact: true }).waitFor();
               };
               const report = notes.getByRole('button', { name: 'Analytics / report.txt' });
               await save('Private draft');
@@ -535,12 +575,12 @@ async function run(engine) {
               await sharing.getByText('Shared read-only with Bob', { exact: true }).waitFor();
               await press(discover);
               await press(report);
-              await notes.getByText('42', { exact: true }).waitFor();
+              await inspect('report.txt', '42');
               await save('Account activations: 42 (35 + 7)');
               const council = alice.getByRole('region', { name: 'Council' });
-              const openNote = council.getByRole('button', { name: 'Open shared note' });
+              const openAttachment = council.getByRole('button', { name: 'Open shared attachment' });
               for (const accept of [false, true]) {
-                assert.equal(await openNote.count(), 0);
+                assert.equal(await openAttachment.count(), 0);
                 assert.equal(await notes.getByRole('button', { name: 'Review for Alice' }).count(), 0);
                 await press(notes.getByRole('button', { name: 'Invite Alice to Council' }));
                 await notes.getByText('Invitation sent', { exact: true }).waitFor();
@@ -576,13 +616,13 @@ async function run(engine) {
                 } else await council.getByRole('group', { name: 'User activation analysis' }).waitFor();
               }
               await press(notes.getByRole('button', { name: 'Review for Alice' }));
-              await notes.getByText('Account activations: 42 (35 + 7)', { exact: true }).waitFor();
+              await inspectReview();
               const allow = notes.getByRole('checkbox', { name: 'Allow one report check' });
               assert.equal(await allow.isChecked(), false);
               await press(allow);
               await press(notes.getByRole('button', { name: 'Cancel' }));
               await press(notes.getByRole('button', { name: 'Review for Alice' }));
-              await notes.getByText('Account activations: 42 (35 + 7)', { exact: true }).waitFor();
+              const reviewed = await inspectReview();
               assert.equal(await allow.isChecked(), false);
               await press(allow);
               await press(notes.getByRole('button', { name: 'Send to Alice' }));
@@ -593,13 +633,13 @@ async function run(engine) {
               assert.equal(await council.getByRole('button',{name:'Open Report from session'}).count(),2);
               assert.equal(await council.getByText('Private plans').count(),0);
               await recent.click();
-              await openNote.waitFor();
+              await openAttachment.waitFor();
               await council.getByRole('button', { name: 'Back to sessions' }).click();
               await shortcut.click();
-              await openNote.click();
-              await council.getByRole('button', { name: /^Open result-.*\.txt$/ }).click();
+              await openAttachment.click();
+              await council.getByRole('button', { name: 'Open ' + reviewed }).click();
               await alice.getByText('Account activations: 42 (35 + 7)', { exact: true }).waitFor();
-              await alice.getByRole('button', { name: /^Close result-.*\.txt$/ }).click();
+              await alice.getByRole('button', { name: /^Close result-.*\.md$/ }).click();
               const direct = council.getByRole('region', { name: 'Direct check' });
               assert.equal(await page.getByRole('button', { name: 'Check result' }).count(), 0);
               await press(notes.getByRole('button', { name: 'Revoke report check' }));
@@ -608,13 +648,15 @@ async function run(engine) {
               await council.getByText('Check unavailable').waitFor();
               await council.getByRole('button', { name: 'Attach to Report review', exact: true }).waitFor();
               await press(notes.getByRole('button', { name: 'Review for Alice' }));
+              const renewed = await inspectReview();
               assert.equal(await allow.isChecked(), false);
               await press(allow);
               await press(notes.getByRole('button', { name: 'Send to Alice' }));
               await notes.getByText('Sent to Alice', { exact: true }).waitFor();
               await council.getByRole('button', { name: 'Back to sessions' }).click();
               await shortcut.click();
-              await openNote.click();
+              await openAttachment.click();
+              await council.getByRole('button', { name: 'Open ' + renewed }).waitFor();
               await direct.getByRole('button', { name: 'Check result' }).click();
               await direct.getByText('Check complete').waitFor();
               await direct.getByRole('button', { name: 'Activity' }).click();
@@ -626,7 +668,7 @@ async function run(engine) {
               assert.equal(await ask.isEnabled(), false);
               const editor = council.getByRole('textbox', { name: 'Message to agent' });
               await editor.fill('Summarize the activation count.');
-              const back = council.getByRole('button', { name: 'Back to note' });
+              const back = council.getByRole('button', { name: 'Back to attachment' });
               await back.click();
               assert.equal(await council.getByRole('button',{ name: 'Attach to Private plans' }).count(),0);
               await council.getByRole('button',{ name: 'Attach to User activation analysis' }).click();
@@ -659,8 +701,8 @@ async function run(engine) {
               await press(discover);
               await notes.getByText('No shared projects', { exact: true }).waitFor();
               assert.equal(await page.getByText(/Analytics|report.txt/).count(), 0);
-              await press(notes.getByRole('button', { name: 'Open saved note' }));
-              await notes.getByText('Account activations: 42 (35 + 7)', { exact: true }).waitFor();
+              await press(notes.getByRole('button', { name: 'Open saved attachment' }));
+              await inspect('attachment.md', activations);
               await save('Still private');
               assert.notEqual(personal, ownerProject);
               assert.equal(await council.getByText('Account activations: 42 (35 + 7)', { exact: true }).count(), 0);
@@ -676,7 +718,7 @@ async function run(engine) {
         }
         await loginOwner();
         assert.ok(!new Set(ownerSession).has(session));
-        assert.equal(ownerCalls, 32);
+        assert.equal(ownerCalls, 33);
         assert.equal(calls, 30);
       }
       await checkSaved();

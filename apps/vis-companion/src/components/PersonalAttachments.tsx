@@ -1,22 +1,27 @@
 import { useEffect, useRef, useState } from 'react';
+import type { PendingAttachment } from '../lib/attachments';
+import { sharedAttachment, type SharedAttachment } from '../lib/shared-attachment';
+import { ConversationAttachment } from './ChatContent';
 import { Button } from './ui/button';
 import { Checkbox } from './ui/checkbox';
 import { Textarea } from './ui/textarea';
 
+type Draft = { text: string; format: 'markdown' | 'text' };
 type SharedFile = { project: string; name: string; path: string };
 
 type Check = { provider: string; expires_at: number };
-type Review = { ticket: string; text: string; check?: Check };
+type Review = { ticket: string; attachment: SharedAttachment; check?: Check };
+type Ready = Omit<Review, 'attachment'> & { attachment: PendingAttachment };
 type Grant = { ticket: string; check: Check };
 type Invitation = 'pending' | 'joined' | 'declined';
 
-function councilAction(recipient: string, invitation?: Invitation, review?: Review) {
+function councilAction(recipient: string, invitation?: Invitation, review?: Ready) {
   if (invitation === 'pending') return 'Check invitation';
   if (invitation !== 'joined') return `Invite ${recipient} to Council`;
   return review ? `Send to ${recipient}` : `Review for ${recipient}`;
 }
 
-export interface NoteAccess {
+export interface PersonalAttachmentAccess {
   council?: {
     recipient: string;
     invite: () => Promise<void>;
@@ -27,10 +32,21 @@ export interface NoteAccess {
     revokeCheck?: (ticket: string) => Promise<boolean>;
   };
   personal: string;
-  save: (text: string) => Promise<string>;
+  save: (text: string, format: Draft['format']) => Promise<string>;
   shared?: SharedFile;
   discover?: () => Promise<SharedFile | null>;
-  preview: (project: string, path: string) => Promise<string>;
+  preview: (project: string, path: string) => Promise<SharedAttachment>;
+}
+
+function validated(raw: SharedAttachment) {
+  const attachment = sharedAttachment(raw);
+  if (!attachment) throw new Error('Invalid attachment');
+  return attachment;
+}
+
+function prepare({ ticket, attachment, check }: Review): Ready {
+  if (typeof ticket !== 'string' || !ticket.trim()) throw new Error('Missing ticket');
+  return { ticket, attachment: validated(attachment), check };
 }
 
 function available(check: Check) {
@@ -39,7 +55,7 @@ function available(check: Check) {
     Number.isSafeInteger(check.expires_at) && check.expires_at <= 8640000000000000 && check.expires_at > Date.now();
 }
 
-async function sendReview(council: NonNullable<NoteAccess['council']>, { ticket, check }: Review, allow: boolean) {
+async function sendReview(council: NonNullable<PersonalAttachmentAccess['council']>, { ticket, check }: Ready, allow: boolean) {
   if (allow && (!check || !available(check))) throw new Error('Expired');
   if (check === undefined) await council.send(ticket);
   else await council.send(ticket, allow);
@@ -73,7 +89,7 @@ function useExpiry(check?: Check) {
 }
 
 function Permission({ review, recipient, busy, allow, choose }: {
-  review: Review; recipient: string; busy: boolean; allow: boolean; choose: (value: boolean) => void;
+  review: Ready; recipient: string; busy: boolean; allow: boolean; choose: (value: boolean) => void;
 }) {
   const expired = useExpiry(review.check);
   if (!review.check) return null;
@@ -111,7 +127,7 @@ function Revoke({ grant, recipient, revoke }: {
   </>;
 }
 
-function Grants({ grants, council }: { grants: Grant[]; council?: NoteAccess['council'] }) {
+function Grants({ grants, council }: { grants: Grant[]; council?: PersonalAttachmentAccess['council'] }) {
   const revoke = council?.revokeCheck;
   if (!council || !revoke) return null;
   return grants.map(grant => (
@@ -119,8 +135,75 @@ function Grants({ grants, council }: { grants: Grant[]; council?: NoteAccess['co
   ));
 }
 
+const maxBytes = 2 * 1024 * 1024;
+
+function validText(text: string) {
+  return !!text && !text.includes('\0') && new TextEncoder().encode(text).length <= maxBytes;
+}
+
+async function readFile(file: File) {
+  if (!/\.txt$/i.test(file.name) || !file.size || file.size > maxBytes) return null;
+  const bytes = await new Promise<ArrayBuffer>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as ArrayBuffer);
+    reader.onerror = reader.onabort = () => reject(new Error('Read failed'));
+    reader.readAsArrayBuffer(file);
+  });
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  return validText(text) ? text : null;
+}
+
+function Picker({ busy, create, pending }: { busy: boolean; create: (draft: Draft) => void; pending: (busy: boolean) => void }) {
+  const [open, toggle] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const [failed, setFailed] = useState(false);
+
+  async function load(file: File) {
+    if (busy) return;
+    pending(true);
+    const value = await readFile(file).catch(() => null);
+    pending(false);
+    if (value === null) setFailed(true);
+    else create({ text: value, format: 'text' });
+  }
+
+  return <>
+    <Button nativeClick aria-expanded={open} disabled={busy} onClick={() => toggle(!open)}>Attach</Button>
+    {open && <div role="group" aria-label="Attachment type" className="flex flex-wrap gap-(--layout-gap)">
+      <Button nativeClick disabled={busy} onClick={() => create({ text: '', format: 'markdown' })}>Markdown</Button>
+      <Button nativeClick disabled={busy} onClick={() => {
+        setFailed(false);
+        input.current?.click();
+      }}>Text file</Button>
+      <input type="file" accept=".txt" aria-label="Choose text file" ref={input} hidden onChange={event => {
+        const file = event.currentTarget.files?.[0];
+        event.currentTarget.value = '';
+        if (file) void load(file);
+      }} />
+      {failed && <p role="alert">Choose a nonempty UTF-8 .txt file up to 2 MiB without null characters.</p>}
+    </div>}
+  </>;
+}
+
+function Create({ busy, draft, edit, save, pending }: {
+  busy: boolean; pending: (busy: boolean) => void; draft?: Draft; edit: (draft?: Draft) => void; save: () => void;
+}) {
+  if (!draft) return <Picker busy={busy} pending={pending} create={edit} />;
+  const { text, format } = draft;
+  const valid = validText(text);
+  const markdown = format === 'markdown';
+  return <>
+    <Textarea aria-label={markdown ? 'Markdown' : 'Text'} value={text} disabled={busy} onChange={event => edit({ format, text: event.target.value })} />
+    {text && !valid && <p role="alert">Use up to 2 MiB of text without null characters.</p>}
+    <Button nativeClick disabled={busy || !valid} onClick={save}>
+      {markdown ? 'Save Markdown attachment' : 'Save text attachment'}
+    </Button>
+    <Button nativeClick variant="outline" disabled={busy} onClick={() => edit()}>Cancel</Button>
+  </>;
+}
+
 // Replace the access object on login, project switch or policy change.
-export function PersonalNotes({ access }: { access: NoteAccess }) {
+export function PersonalAttachments({ access }: { access: PersonalAttachmentAccess }) {
   const [scope, setScope] = useState({ access, key: 0 });
   if (scope.access !== access) {
     setScope({ access, key: scope.key + 1 });
@@ -129,17 +212,18 @@ export function PersonalNotes({ access }: { access: NoteAccess }) {
   return <Editor key={scope.key} access={access} />;
 }
 
-function Editor({ access }: { access: NoteAccess }) {
-  const [text, edit] = useState('');
+function Editor({ access }: { access: PersonalAttachmentAccess }) {
+  const [draft, edit] = useState<Draft>();
   const [saved, remember] = useState('');
   const [shared, share] = useState(access.shared);
+  const [preview, present] = useState<PendingAttachment>();
   const [message, display] = useState('');
   const [busy, pending] = useState(false);
   const flight = useRef(false);
 
   const [allow, choose] = useState(false);
   const [grants, setGrants] = useState<Grant[]>([]);
-  const [review, show] = useState<Review>();
+  const [review, show] = useState<Ready>();
   const [invitation, setInvitation] = useState<Invitation>();
   const { council } = access;
 
@@ -148,6 +232,7 @@ function Editor({ access }: { access: NoteAccess }) {
     flight.current = true;
     pending(true);
     display('');
+    present(undefined);
     show(undefined);
     choose(false);
     const cancelling = cancel && review;
@@ -168,7 +253,7 @@ function Editor({ access }: { access: NoteAccess }) {
         if (grant) setGrants(previous => [...previous, grant]);
         display(`Sent to ${council.recipient}`);
       } else {
-        show(await council.review(saved));
+        show(prepare(await council.review(saved)));
       }
     } catch {
       display('Sharing unavailable');
@@ -186,20 +271,21 @@ function Editor({ access }: { access: NoteAccess }) {
   async function run(read?: 'discover' | { project: string; path: string }) {
     if (flight.current) return;
     if (read === 'discover' && !access.discover) return;
+    if (!read && (!draft || !validText(draft.text))) return;
     flight.current = true;
     pending(true);
     display('');
+    present(undefined);
     show(undefined);
     try {
       if (read === 'discover') {
         await discover();
       } else if (read) {
-        display(await access.preview(read.project, read.path));
-      } else {
-        const note = await access.save(text);
-        remember(note);
-        edit('');
-        display('Note saved');
+        present(validated(await access.preview(read.project, read.path)));
+      } else if (draft) {
+        remember(await access.save(draft.text, draft.format));
+        edit(undefined);
+        display('Attachment saved');
       }
     } catch {
       if (read && read !== 'discover' && read.project === access.personal) remember('');
@@ -211,12 +297,11 @@ function Editor({ access }: { access: NoteAccess }) {
   }
 
   return (
-    <section aria-label="Personal notes" className="flex flex-col gap-(--layout-gap)">
-      <Textarea aria-label="Note" value={text} disabled={busy || !!review} onChange={event => edit(event.target.value)} />
-      <Button disabled={busy || !text} onClick={() => void run()}>Save note</Button>
+    <section aria-label="Personal attachments" className="flex flex-col gap-(--layout-gap)">
+      <Create key={review ? 'review' : 'create'} pending={pending} busy={busy || !!review} draft={draft} edit={edit} save={() => void run()} />
       {saved && (
         <Button disabled={busy || !!review} onClick={() => void run({ project: access.personal, path: saved })}>
-          Open saved note
+          Open saved attachment
         </Button>
       )}
       {!shared && access.discover && (
@@ -229,11 +314,12 @@ function Editor({ access }: { access: NoteAccess }) {
           {shared.name} / {shared.path}
         </Button>
       )}
-      {saved && council && !text && (
+      {preview && <ConversationAttachment attachment={preview} />}
+      {saved && council && !draft && (
         <>
           {review && (
             <>
-              <pre className="whitespace-pre-wrap break-all">{review.text}</pre>
+              <ConversationAttachment attachment={review.attachment} />
               <Permission review={review} recipient={council.recipient} busy={busy} allow={allow} choose={choose} />
               <Button nativeClick disabled={busy} onClick={() => void publish(true)}>Cancel</Button>
             </>

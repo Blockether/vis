@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
-import { pendingFromGateway, type PendingAttachment } from '../lib/attachments';
+import type { PendingAttachment } from '../lib/attachments';
+import { sharedAttachment, type SharedAttachment } from '../lib/shared-attachment';
 import { CheckResult, type ResultGrant } from './CheckResult';
 import { ConversationAttachment } from './ChatContent';
 import { ComposerPayloadShelf } from './ComposerPayloadShelf';
@@ -11,7 +12,6 @@ import { Textarea } from './ui/textarea';
 type Options = { ticket: string; sessions: { id: string; name: string }[] };
 type Invitation = Options & { space: string; from: string };
 type Management = Options & { linked: string[] };
-type SharedAttachment = { filename: string; media_type: string; size: number; version: number; base64: string };
 type Access = {
   check: () => Promise<Invitation | null>;
   decide: (ticket: string, sessions: string[] | null) => Promise<string | null>;
@@ -38,7 +38,7 @@ function choices({ sessions }: Options) {
 type Session = { value: string; label: string };
 const maxQuestion = 2000;
 
-export function CouncilNote({ access }: { access: Access }) {
+export function CouncilAttachments({ access }: { access: Access }) {
   const [scope, replace] = useState({ access, key: 0 });
   if (scope.access !== access) {
     replace({ access, key: scope.key + 1 });
@@ -240,7 +240,7 @@ function SpaceView({ sessions: initial, space, access }: { sessions: Session[]; 
       ))}
     </div>
     {view === 'thread' && (
-      <SharedNote sessions={sessions} space={space} access={access} saved={saved} clear={() => save(undefined)} back={entries => {
+      <SharedFile sessions={sessions} space={space} access={access} saved={saved} clear={() => save(undefined)} back={entries => {
         save(entries);
         show('list');
       }} />
@@ -250,35 +250,22 @@ function SpaceView({ sessions: initial, space, access }: { sessions: Session[]; 
 
 type Entry = { draft: string } | { reply: string };
 type Saved = { delivery: string; version: number; entries: Map<string, Entry> };
-type Note = { attachment: PendingAttachment; version: number; targets: Session[]; delivery: string; openId: string; check?: ResultGrant };
+type OpenedAttachment = { attachment: PendingAttachment; version: number; targets: Session[]; delivery: string; openId: string; check?: ResultGrant };
 
-function validAttachment({ filename, media_type, size, version, base64 }: SharedAttachment) {
-  if (typeof filename !== 'string' || filename.length > 128 || new TextEncoder().encode(filename).length > 128 ||
-      !/^[\p{Alphabetic}0-9 _.-]+$/u.test(filename) || /^[ .]|[ .]$/.test(filename) ||
-      /^(con|prn|aux|nul|com\d|lpt\d)$/i.test(filename.split('.')[0].trimEnd())) return false;
-  if (typeof media_type !== 'string' || media_type.length > 127 ||
-      !/^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/.test(media_type)) return false;
-  if (!Number.isSafeInteger(version) || version < 1 || !Number.isSafeInteger(size) ||
-      size < 1 || size > 32 * 1024 * 1024 || typeof base64 !== 'string' ||
-      base64.length !== 4 * Math.ceil(size / 3)) return false;
-  const bytes = atob(base64);
-  return bytes.length === size && btoa(bytes) === base64;
-}
-
-function preview(sessions: Session[], { attachment, sessions: eligible, delivery, openId, check }: Awaited<ReturnType<Access['open']>>): Note | null {
-  if (!validAttachment(attachment) || !Array.isArray(eligible) || typeof delivery !== 'string' || !delivery.trim() ||
+function preview(sessions: Session[], { attachment, sessions: eligible, delivery, openId, check }: Awaited<ReturnType<Access['open']>>): OpenedAttachment | null {
+  const pending = sharedAttachment(attachment);
+  if (!pending || !Array.isArray(eligible) || typeof delivery !== 'string' || !delivery.trim() ||
       typeof openId !== 'string' || !openId.trim()) return null;
   const ids = new Set(eligible);
   const targets = sessions.filter(session => ids.has(session.value));
   if (targets.length !== eligible.length || ids.size !== eligible.length) return null;
-  const { filename, media_type, size, base64, version } = attachment;
-  return { attachment: pendingFromGateway({ filename, media_type, size, base64 }), version, targets, delivery, openId, check };
+  return { attachment: pending, version: attachment.version, targets, delivery, openId, check };
 }
 
-function SharedNote({ sessions, space, access, saved, clear, back }: {
+function SharedFile({ sessions, space, access, saved, clear, back }: {
   sessions: Session[]; space: SpaceEntry; access: Access; saved?: Saved; clear: () => void; back: (saved?: Saved) => void;
 }) {
-  const [note, setNote] = useState<Note | null>();
+  const [opened, setOpened] = useState<OpenedAttachment | null>();
   const [destination, select] = useState<Session>();
   const [entries, setEntries] = useState(new Map<string, Entry>());
   const [busy, setBusy] = useState(false);
@@ -289,7 +276,7 @@ function SharedNote({ sessions, space, access, saved, clear, back }: {
     started.current = true;
     setBusy(true);
     clear();
-    let result: Note | null;
+    let result: OpenedAttachment | null;
     try {
       result = preview(sessions, await access.open());
     } catch {
@@ -299,7 +286,7 @@ function SharedNote({ sessions, space, access, saved, clear, back }: {
       const targets = new Set(result.targets.map(target => target.value));
       setEntries(new Map([...saved.entries].filter(([id]) => targets.has(id))));
     }
-    setNote(result);
+    setOpened(result);
     setBusy(false);
   }
 
@@ -313,21 +300,21 @@ function SharedNote({ sessions, space, access, saved, clear, back }: {
   }
 
   function leave() {
-    if (note) back({ delivery: note.delivery, version: note.version, entries });
-    else back(note === undefined && !busy ? saved : undefined);
+    if (opened) back({ delivery: opened.delivery, version: opened.version, entries });
+    else back(opened === undefined && !busy ? saved : undefined);
   }
 
   return <>
     <Button variant="link" onClick={leave}>Back to sessions</Button>
     <bdi>{space.name}</bdi>
-    {note === null && <output>Note unavailable</output>}
-    {note === undefined && <Button disabled={busy} onClick={() => void open()}>Open shared note</Button>}
-    {note && <>
-      <span>Version {note.version}</span>
-      <ConversationAttachment attachment={note.attachment} />
-      {note.check && <CheckResult grant={note.check} filename={note.attachment.filename} />}
+    {opened === null && <output>Attachment unavailable</output>}
+    {opened === undefined && <Button disabled={busy} onClick={() => void open()}>Open shared attachment</Button>}
+    {opened && <>
+      <span>Version {opened.version}</span>
+      <ConversationAttachment attachment={opened.attachment} />
+      {opened.check && <CheckResult grant={opened.check} filename={opened.attachment.filename} />}
     </>}
-    {note && access.ask && !destination && note.targets.map(session => {
+    {opened && access.ask && !destination && opened.targets.map(session => {
       const entry = entries.get(session.value);
       const action = !entry ? 'Attach to' : 'reply' in entry ? 'View reply in' : 'Resume';
       return <Button key={session.value} onClick={() => {
@@ -335,15 +322,15 @@ function SharedNote({ sessions, space, access, saved, clear, back }: {
         select(session);
       }}>{action} {session.label}</Button>;
     })}
-    {note && access.ask && destination && (
-      <Attachment session={destination} note={note} ask={access.ask} entry={entries.get(destination.value)}
+    {opened && access.ask && destination && (
+      <Attachment session={destination} opened={opened} ask={access.ask} entry={entries.get(destination.value)}
         update={entry => update(destination.value, entry)} back={() => select(undefined)} />
     )}
   </>;
 }
 
-function Attachment({ session, note, ask, entry, update, back }: {
-  session: Session; note: Note; ask: NonNullable<Access['ask']>; entry: Entry | undefined;
+function Attachment({ session, opened, ask, entry, update, back }: {
+  session: Session; opened: OpenedAttachment; ask: NonNullable<Access['ask']>; entry: Entry | undefined;
   update: (entry?: Entry) => void; back: () => void;
 }) {
   const draft = entry && 'draft' in entry ? entry.draft : '';
@@ -358,7 +345,7 @@ function Attachment({ session, note, ask, entry, update, back }: {
     update();
     let answer = '';
     try {
-      answer = await ask(session.value, draft, note.delivery, note.openId);
+      answer = await ask(session.value, draft, opened.delivery, opened.openId);
     } catch {
       answer = '';
     }
@@ -367,13 +354,13 @@ function Attachment({ session, note, ask, entry, update, back }: {
   }
 
   return <>
-    <Button variant="link" disabled={busy} onClick={back}>Back to note</Button>
+    <Button variant="link" disabled={busy} onClick={back}>Back to attachment</Button>
     {!entry && !busy && <output>Agent unavailable</output>}
     {entry && 'reply' in entry && <output aria-label="Agent reply" className="whitespace-pre-wrap break-all">{entry.reply}</output>}
     {(busy || (entry && 'draft' in entry)) && <>
-      <p>Sending shares this note and your message with the model in <bdi>{session.label}</bdi>.</p>
+      <p>Sending shares this attachment and your message with the model in <bdi>{session.label}</bdi>.</p>
       <div inert={busy}>
-        <ComposerPayloadShelf attachments={[note.attachment]} commands={{ removeAttachment: () => { update(); back(); } }} />
+        <ComposerPayloadShelf attachments={[opened.attachment]} commands={{ removeAttachment: () => { update(); back(); } }} />
       </div>
       <Textarea aria-label="Message to agent" disabled={busy} maxLength={maxQuestion}
         value={draft} onChange={event => update({ draft: event.target.value })} />

@@ -1,4 +1,4 @@
-//! An explicit one-use copy of a Personal note. No source path, project
+//! An explicit one-use copy of a Personal text attachment. No source path, project
 //! grant or session history is part of the published snapshot.
 use super::{Pin, Requests, project_files::FileContent};
 use crate::{
@@ -49,6 +49,7 @@ pub(crate) struct Pending {
     read_until: u64,
     ticket: String,
     started: Instant,
+    snapshot: Snapshot,
     content: FileContent<String>,
 }
 
@@ -90,11 +91,12 @@ impl Requests<'_> {
         project: &str,
         path: &str,
         route: Conversation,
-        show: impl FnOnce(&str, &str),
+        show: impl FnOnce(&str, &Snapshot),
     ) -> Result<Pending> {
+        let format = super::picker::TextFormat::from_path(path).ok_or(Error::Closed)?;
         let id = path
             .strip_prefix("note-")
-            .and_then(|s| s.strip_suffix(".txt"))
+            .and_then(|s| s.rsplit_once('.').map(|(id, _)| id))
             .ok_or(Error::Closed)?;
         if id.len() != 32
             || !id
@@ -139,8 +141,23 @@ impl Requests<'_> {
                 .preview(requests, caller())
         };
         let content = read(self)?;
-        content.review(self, caller(), |text| show(&ticket, text))?;
+        let gateway = identity(target.gateway);
+        let author = identity(target.human);
+        let actor = Actor::User {
+            audience: &gateway,
+            subject: &author,
+        };
+        let name = format!("result-{}.{}", nonce()?, format.extension());
+        let mut snapshot = None;
+        content.review(self, caller(), |text| {
+            snapshot =
+                Snapshot::first(&gateway, actor, &name, format.media_type(), text.as_bytes());
+            if let Some(copy) = snapshot.as_ref() {
+                show(&ticket, copy);
+            }
+        })?;
         Ok(Pending {
+            snapshot: snapshot.ok_or(Error::Closed)?,
             route,
             source: project.into(),
             read_until,
@@ -189,8 +206,11 @@ impl Pending {
             audience: &gateway,
             subject: &author,
         };
-        let name = format!("result-{}.txt", nonce()?);
-        let mut copy = None;
+        let copy = self.snapshot;
+        if copy.descriptor().publisher() != (gateway.as_str(), author.as_str()) {
+            return Err(Error::Closed);
+        }
+        let mut matches = false;
         let Client {
             authority,
             credential,
@@ -206,10 +226,12 @@ impl Pending {
                 parties,
             },
             |text| {
-                copy = Snapshot::first(&gateway, actor, &name, "text/plain", text.as_bytes());
+                matches = text.as_bytes() == copy.bytes();
             },
         )?;
-        let copy = copy.ok_or(Error::Closed)?;
+        if !matches {
+            return Err(Error::Closed);
+        }
         let roster = Roster::load(host, spaces)?;
         let rows = roster.resolve(host, spaces, &assigned)?;
         let find = |id: &str| {
@@ -366,7 +388,7 @@ impl Delivery {
     ) -> Result<()> {
         if self.check_expiry().is_none()
             || self.delivery_id != delivery
-            || self.descriptor.media_type() != "text/plain"
+            || !matches!(self.descriptor.media_type(), "text/plain" | "text/markdown")
             || self.route.reader.id() != client.target.human
             || !self
                 .opened

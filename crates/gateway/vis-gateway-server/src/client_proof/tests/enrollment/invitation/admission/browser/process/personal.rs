@@ -110,6 +110,7 @@ pub(super) fn overview(
         .collect();
     assert_eq!(page.total, ids.len() as u64);
     drop(store);
+    let mut titles = std::collections::BTreeSet::new();
     for id in &ids {
         let client = Client {
             authority: a,
@@ -119,15 +120,22 @@ pub(super) fn overview(
         };
         let title = Personal::session_title(client, &policy.base, &policy, &personal.id, id)?;
         if policy.role == Role::Owner {
-            assert!(matches!(
-                title.as_deref(),
-                Some("Report review" | "Private plans" | "Budget")
-            ));
+            if let Some(title) = title {
+                assert!(titles.insert(title));
+            }
         } else {
             assert!(title.is_none());
         }
     }
 
+    if policy.role == Role::Owner {
+        assert_eq!(
+            titles,
+            ["Report review", "Private plans", "Budget"]
+                .map(String::from)
+                .into()
+        );
+    }
     Ok(
         serde_json::to_vec(&json!({"id":personal.id,"name":project.name,"count":page.total,"sessions":ids,"next":next}))
             .unwrap(),
@@ -149,6 +157,17 @@ pub(super) fn create(
     }
     let request: Create = serde_json::from_slice(body).map_err(|_| Invalid)?;
     let policy = member_policy(t, ledger, *t.human.as_bytes())?;
+    create_owned(a, c, t, p, &policy, &request.project)
+}
+
+pub(super) fn create_owned(
+    a: &Authority<Host>,
+    c: &Credential,
+    t: Target,
+    p: &Parties<'_>,
+    policy: &Member,
+    project: &str,
+) -> Result<String, Invalid> {
     Personal::create_session(
         Client {
             authority: a,
@@ -157,8 +176,8 @@ pub(super) fn create(
             parties: p,
         },
         &policy.base,
-        &policy,
-        &request.project,
+        policy,
+        project,
     )
 }
 
@@ -270,6 +289,28 @@ impl Owner {
             row: None,
         }
     }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Applicant<'a> {
+    pub person: vis_crypto::genesis::HumanId,
+    pub name: Option<&'a str>,
+}
+
+impl Applicant<'_> {
+    pub fn label(self) -> String {
+        self.name.map(str::to_owned).unwrap_or_else(|| {
+            use std::fmt::Write as _;
+            let mut hex = String::with_capacity(64);
+            for byte in self.person.id().as_bytes() {
+                write!(hex, "{byte:02x}").unwrap();
+            }
+            hex
+        })
+    }
+}
+
+impl Owner {
     pub fn login(
         &self,
         a: &Authority<Host>,
@@ -277,8 +318,8 @@ impl Owner {
         pipe: &mut UnixStream,
         post: &std::sync::mpsc::Receiver<crate::server::test_login::Post>,
         key: &str,
-        (next, seed): (&str, bool),
-    ) -> Credential {
+        (next, seed, member): (&str, bool, Applicant<'_>),
+    ) -> (Credential, Option<crate::client_proof::authority::Removal>) {
         let p = self.parties(gateway);
         let login = a.issue(self.target, &p, None).unwrap();
         send(pipe, login.document().unwrap());
@@ -312,10 +353,17 @@ impl Owner {
         let mut page: serde_json::Value =
             serde_json::from_slice(&overview(a, &c, self.target, &p, policy, Some(next)).unwrap())
                 .unwrap();
+        let admin = Client {
+            authority: a,
+            credential: &c,
+            target: self.target,
+            parties: &p,
+        };
+        let review = admin.review_removal(member.person).unwrap();
         if seed {
-            page["management"] = json!({"project":"Analytics","person":"Bob"});
+            page["management"] = json!({"project":"Analytics","person":member.label()});
         } else {
-            page["member"] = json!("Bob");
+            page["member"] = json!({"person":member.name,"human":member.person.id().as_bytes(),"role":"Member","surface":"Browser"});
         }
         request
             .accepted
@@ -326,7 +374,7 @@ impl Owner {
             pipe.read_exact(&mut ack).unwrap();
             assert_eq!(ack, [1]);
         }
-        c
+        (c, (!seed).then_some(review))
     }
     pub fn reader(
         &self,

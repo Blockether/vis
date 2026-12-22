@@ -49,21 +49,53 @@ pub(crate) trait Membership: Approved {
     ) -> Result<vis_gateway_core::membership::Role, Invalid>;
 }
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "removal reviews stay private until authenticated routing is active"
+    )
+)]
+/// A short-lived, single-use decision for one authenticated login. The UI
+/// returns the subject it displayed. Names are never removal selectors.
+pub(crate) struct Removal {
+    person: vis_crypto::genesis::HumanId,
+    operator: Target,
+    login: super::credentials::Login,
+    role: vis_gateway_core::membership::Role,
+    started: std::time::Instant,
+}
+
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "only the private owner flow may remove members before cutover"
+    )
+)]
 impl<R: Membership> Client<'_, R> {
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "only the private owner flow may remove members before cutover"
-        )
-    )]
-    pub(crate) fn remove_member(
+    pub(crate) fn review_removal(
         &self,
         person: vis_crypto::genesis::HumanId,
-    ) -> Result<(), Invalid> {
+    ) -> Result<Removal, Invalid> {
+        let state = self.authority.lock()?;
+        let role = self.removal_role(&state, person)?;
+        Ok(Removal {
+            person,
+            operator: self.target,
+            login: self.credential.login(),
+            role,
+            started: std::time::Instant::now(),
+        })
+    }
+
+    fn removal_role(
+        &self,
+        state: &State<R>,
+        person: vis_crypto::genesis::HumanId,
+    ) -> Result<vis_gateway_core::membership::Role, Invalid> {
         use vis_codec::etag::sha256_hex;
         use vis_gateway_core::membership::{Action, Actor, allows};
-        let mut state = self.authority.lock()?;
         let target = self.target;
         if target.client_purpose != super::enrollment::ClientPurpose::Interactive
             || target.human == person.id()
@@ -75,9 +107,10 @@ impl<R: Membership> Client<'_, R> {
         let gateway = sha256_hex(target.gateway.as_bytes());
         let actor = sha256_hex(target.human.as_bytes());
         let subject = sha256_hex(person.id().as_bytes());
+        let role = state.registry.role(person.id())?;
         let roles = std::collections::BTreeMap::from([
             (actor.as_str(), state.registry.role(target.human)?),
-            (subject.as_str(), state.registry.role(person.id())?),
+            (subject.as_str(), role),
         ]);
         if !allows(
             &gateway,
@@ -90,6 +123,20 @@ impl<R: Membership> Client<'_, R> {
         ) {
             return Err(Invalid);
         }
+        Ok(role)
+    }
+
+    pub(crate) fn confirm_removal(&self, review: Removal, shown: &[u8; 32]) -> Result<(), Invalid> {
+        let target = self.target;
+        let person = review.person;
+        let mut state = self.authority.lock()?;
+        if target != review.operator
+            || !review.login.matches(self.credential)
+            || person.id().as_bytes() != shown
+            || self.removal_role(&state, person)? != review.role
+        {
+            return Err(Invalid);
+        }
         let proof = Interactive {
             target,
             credential: self.credential,
@@ -97,7 +144,7 @@ impl<R: Membership> Client<'_, R> {
         state
             .db
             .remove_member(*target.gateway.as_bytes(), *person.id().as_bytes(), || {
-                proof.current()
+                proof.current() && review.started.elapsed() < std::time::Duration::from_secs(60)
             })
             .map_err(|_| Invalid)?;
         state.registry.forget(person.id());

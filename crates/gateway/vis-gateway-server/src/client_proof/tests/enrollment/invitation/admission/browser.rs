@@ -184,12 +184,12 @@ fn companion_private_gateway() {
                                 db,
                                 signature.as_bytes(),
                             )?;
-                            Ok((pair, applicant, receipt, name))
+                            Ok((pair, applicant, receipt, name, signature))
                         });
                     let reply = match &result {
                         Err(_) => Some(json!(null)),
                         Ok(_) if case == "lost-reply" => None,
-                        Ok((_, _, receipt, _)) => {
+                        Ok((_, _, receipt, _, _)) => {
                             let mut sent = *receipt;
                             if case == "bad-receipt" {
                                 sent[0] ^= 1;
@@ -204,7 +204,7 @@ fn companion_private_gateway() {
                     assert_eq!(receive(), "null");
                     continue;
                 }
-                let (pair, applicant, receipt, display_name) = result.unwrap();
+                let (pair, applicant, receipt, display_name, signature) = result.unwrap();
                 assert_eq!(
                     display_name.as_deref(),
                     (case == "approve").then_some("Bob")
@@ -303,6 +303,8 @@ fn companion_private_gateway() {
                             seal,
                             evidence,
                             member: saved.human,
+                            display_name,
+                            signature,
                             owner: alice.evidence.clone(),
                         },
                         (&transport, &alice.registration),

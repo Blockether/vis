@@ -24,6 +24,18 @@ describe.each(['user', 'tool'])('inline %s file', source => {
     expect(screen.getByAltText('plot.png').getAttribute('src')).toBe('data:image/png;base64,aW1hZ2U=');
   });
 
+  it('formats shared Markdown without contacting image hosts or opening local links', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch');
+    const text = '**Report**\n\n![private](https://example.test/seen)\n\n[local](file:///private/file)';
+    show('report.md', 'text/markdown', text);
+    fireEvent.click(screen.getByRole('button', { name: 'Open report.md' }));
+    expect((await screen.findByText('Report')).tagName).toBe('STRONG');
+    expect(document.querySelector('img[src*="example.test"]')).toBeNull();
+    expect(screen.getByText('private')).toBeTruthy();
+    expect(screen.getByText('local').closest('a,button')).toBeNull();
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([`data:text/markdown;base64,${btoa(text)}`]);
+  });
+
   it('opens text in the document viewer using only inline data', async () => {
     const fetch = vi.spyOn(globalThis, 'fetch');
     show('report.txt', 'text/plain', 'Local document');

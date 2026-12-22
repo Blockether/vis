@@ -12,6 +12,7 @@ import {
   isValidElement,
   memo,
   useCallback,
+  createContext,
   useContext,
   useEffect,
   useId,
@@ -681,6 +682,9 @@ function imageFence(body: string): { name: string; path: string; meta: string } 
   return { name, path, meta: meta.join(' · ') };
 }
 
+// Shared files cannot resolve links against the reader's session or fetch remote images.
+const InlinePreview = createContext(false);
+
 /** How a markdown text renders. All pieces of one text render with the same options. */
 type MarkdownOptions = {
   streaming?: boolean;
@@ -710,6 +714,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
   // Only transcript messages use the full-size reading column.
   const artifactLinks = useContext(ArtifactLinkContext);
   const openPath = useOpenPath();
+  const inlinePreview = useContext(InlinePreview);
   const runningText = nested ? 'type-trace-caption text-left' : PROSE;
   // A heading inside a tool result card is a STRUCTURAL divider — one file in a
   // multi-file `cat`, one occurrence in an index, one step in a batch — not a
@@ -741,6 +746,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
   };
   return (hardBreaks ? HARD_BREAK_MARKDOWN : MESSAGE_MARKDOWN)(children, {
     a: ({ children, href, title, node }) => {
+      if (inlinePreview) return <span>{children}</span>;
       // A link to a file shows `name · L12`, as the TUI does (contract file-links.json).
       const text = hastText(node);
       const sid = href && linkedSessionId(href);
@@ -771,6 +777,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
     // Send no Referer: image hosts with hotlink protection (Fandom and others) answer 404
     // to a foreign app origin, but serve the same URL without one.
     img: ({ src, alt, title, node }) => {
+      if (inlinePreview) return <span>{alt || 'image'}</span>;
       const source = typeof src === 'string' ? src : '';
       if (/^https?:/i.test(source))
         return (
@@ -6971,7 +6978,13 @@ function RichUserMessage({
 /** The caller supplies authorized inline bytes. This view has no session to read from. */
 export function ConversationAttachment({ attachment }: { attachment: TranscriptAttachment }) {
   if (!hasAttachmentBytes(attachment)) return null;
-  return <RichMessageBody parts={[]} attachments={[attachment]} />;
+  return (
+    <InlinePreview.Provider value>
+      <ArtifactLinkContext.Provider value={null}>
+        <RichMessageBody parts={[]} attachments={[attachment]} />
+      </ArtifactLinkContext.Provider>
+    </InlinePreview.Provider>
+  );
 }
 
 function RichMessageBody({

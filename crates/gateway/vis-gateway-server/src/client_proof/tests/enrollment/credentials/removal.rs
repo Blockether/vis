@@ -37,6 +37,12 @@ impl Membership for Host {
     }
 }
 
+impl Client<'_, Host> {
+    pub(super) fn remove_member(&self, person: HumanId) -> Result<(), Invalid> {
+        self.confirm_removal(self.review_removal(person)?, person.id().as_bytes())
+    }
+}
+
 fn person(seed: u8) -> HumanId {
     verified_genesis(Kind::Human, pair(seed), pair(seed + 1))
         .human_id()
@@ -90,6 +96,15 @@ async fn owner_removal_cuts_off_all_devices_and_outstanding_proofs_across_restar
     let second = restart::login(&auth, &phone, 7, 0, None);
     let owner = restart::login(&auth, &alice, 11, 0, None);
     let member = person(3);
+    let previous = Client {
+        authority: &auth,
+        credential: &owner,
+        target: a,
+        parties: &alice,
+    }
+    .review_removal(member)
+    .unwrap();
+    let owner = restart::login(&auth, &alice, 11, 0, None);
     let operator = person(9);
     let admin = || Client {
         authority: &auth,
@@ -97,12 +112,29 @@ async fn owner_removal_cuts_off_all_devices_and_outstanding_proofs_across_restar
         target: a,
         parties: &alice,
     };
+    assert!(
+        admin()
+            .confirm_removal(previous, member.id().as_bytes())
+            .is_err()
+    );
     let user = || Client {
         authority: &auth,
         credential: &first,
         target: b,
         parties: &bob,
     };
+    let review = admin().review_removal(member).unwrap();
+    assert!(
+        admin()
+            .confirm_removal(review, operator.id().as_bytes())
+            .is_err()
+    );
+    let review = admin().review_removal(member).unwrap();
+    assert!(
+        user()
+            .confirm_removal(review, member.id().as_bytes())
+            .is_err()
+    );
     assert!(admin().remove_member(operator).is_err());
     assert!(admin().remove_member(person(13)).is_err());
     assert!(user().remove_member(operator).is_err());
@@ -181,6 +213,7 @@ async fn owner_removal_cuts_off_all_devices_and_outstanding_proofs_across_restar
             .claim_queued_turn(&owner, a, &alice, &held, None)
             .is_err()
     );
+    let stale = admin().review_removal(member).unwrap();
     let pending = auth.issue(p, &phone, None).unwrap();
     let proof = pair(7)
         .sign(
@@ -198,6 +231,11 @@ async fn owner_removal_cuts_off_all_devices_and_outstanding_proofs_across_restar
         admin().remove_member(member).unwrap()
     })
     .await;
+    assert!(
+        admin()
+            .confirm_removal(stale, member.id().as_bytes())
+            .is_err()
+    );
     assert!(
         sessions
             .queued_turn(&first, b, &bob, &bob_id, &bob_turn, None)
