@@ -878,7 +878,7 @@ export function HistoryButtons({
       <Button
         type="button"
         size="icon"
-        variant="ghost"
+        variant="outline"
         aria-label="Undo"
         title="Undo (⌘Z / Ctrl+Z)"
         aria-keyshortcuts="Meta+Z Control+Z"
@@ -890,7 +890,7 @@ export function HistoryButtons({
       <Button
         type="button"
         size="icon"
-        variant="ghost"
+        variant="outline"
         aria-label="Redo"
         title="Redo (⇧⌘Z / Ctrl+Shift+Z / Ctrl+Y)"
         aria-keyshortcuts="Meta+Shift+Z Control+Shift+Z Control+Y"

@@ -222,6 +222,10 @@ describe('ImageViewer', () => {
   it('uses square corners and bare icons, including active tools and crop actions', () => {
     const check = () => {
       const dialog = document.querySelector('dialog[open]')!;
+      const bar = dialog.querySelector('[data-slot="viewer-bar"]');
+      expect(bar).toHaveClass('h-(--layout-header)');
+      expect(bar?.querySelector('button')).toHaveClass('text-white');
+      expect(bar?.closest('[class*="mix-blend-difference"]')).toBeNull();
       for (const element of dialog.querySelectorAll('[class]')) {
         expect(element.getAttribute('class')).not.toMatch(/(?:^|[ :])rounded(?!-none)(?:-| |$)/);
       }

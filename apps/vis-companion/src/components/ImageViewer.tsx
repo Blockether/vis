@@ -361,12 +361,10 @@ export function ImageViewer({
       aria-modal="true"
       aria-label={`${shown.name} image viewer`}
     >
-      {/* Blend icon ink with the picture for contrast. Swatches keep their actual colour. */}
-      <div className="absolute inset-0 overflow-hidden bg-panel [&_.icon-control:has(svg)]:mix-blend-difference">
+      <div className="absolute inset-0 overflow-hidden bg-panel">
         <ImageFeedback {...{ status, gallery, step, error }} />
 
-        {/* Keep the image and ink on one transform. Only crop handles need
-            clearance from the floating buttons. */}
+        {/* Keep the image below the header in both modes. */}
         <ImageViewport {...{
           editor, editable, handlers, sampleColour, viewportRef, transformedRef, scale, shown, fitAnnotations,
           drawing, setTrimmed, untrimmed, reset, setStatus, setError,
@@ -375,8 +373,8 @@ export function ImageViewer({
         <SelectionOverlay {...{ editor, colours, widthSlider }} />
 
         {crop ? (
-          <div className="absolute inset-x-5 top-[calc(1.25rem+env(safe-area-inset-top))] flex justify-between">
-            <Button size="icon" variant="ghost" aria-label="Cancel crop" title="Cancel crop" disabled={busy !== null} onClick={() => setCrop(null)}>
+          <div data-slot="viewer-bar" className={cn(viewerBar, 'justify-between')}>
+            <Button size="icon" variant="outline" aria-label="Cancel crop" title="Cancel crop" disabled={busy !== null} onClick={() => setCrop(null)}>
               <CloseIcon className="size-4" />
             </Button>
             <Button size="icon" aria-label="Apply crop" title="Apply crop" disabled={busy !== null} onClick={() => void applyCrop()}>
@@ -424,6 +422,7 @@ function imageColourAt(image: HTMLImageElement, x: number, y: number) {
   }
 }
 
+const viewerBar = 'absolute inset-x-4 top-[env(safe-area-inset-top)] flex h-(--layout-header) items-center icon-row';
 const settingsClass = cn(PANEL_SIZES.menu.className, 'max-w-[calc(100cqw-1rem)] space-y-(--layout-sm) overflow-clip');
 
 function placeMenu(list: HTMLElement, frame: DOMRect, left: number, top: number) {
@@ -600,7 +599,7 @@ function ImageViewport({
         'absolute inset-0 grid cursor-grab place-items-center active:cursor-grabbing',
         editable && 'bg-edge-strong/80',
         (panel === 'sample' || redrawing) && 'cursor-crosshair [&_*]:cursor-crosshair',
-        crop && 'top-[calc(3.5rem+env(safe-area-inset-top))] bottom-[env(safe-area-inset-bottom)]',
+        'top-[calc(var(--layout-header)+env(safe-area-inset-top))] bottom-[env(safe-area-inset-bottom)]',
         ZOOM_FRAME_CLASS,
       )}
       {...(crop || panel === 'sample' ? {} : handlers)}
@@ -633,10 +632,7 @@ function ImageViewport({
           alt={shown.name}
           draggable={false}
           onLoad={fitAnnotations}
-          className={cn(
-            'block max-h-[100cqh] max-w-[100cqw] select-none object-contain',
-            crop && 'max-h-[calc(100cqh-3.5rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))]',
-          )}
+          className="block max-h-[calc(100cqh-var(--layout-header)-env(safe-area-inset-top)-env(safe-area-inset-bottom))] max-w-[100cqw] select-none object-contain"
         />
         {editable ? (
           <AnnotationLayer
@@ -697,9 +693,9 @@ function ImageActions({
   return (
     <div
       data-slot="viewer-bar"
-      className="pointer-events-none absolute inset-x-5 top-[calc(1.25rem+env(safe-area-inset-top))] flex items-center icon-row [&>*]:pointer-events-auto"
+      className={viewerBar}
     >
-      <Button size="icon" variant="ghost"
+      <Button size="icon" variant="outline"
         aria-label={redrawing ? 'Cancel redraw' : `Close ${shown.name}`}
         title={redrawing ? 'Cancel redraw' : 'Close'}
         onClick={redrawing ? () => setPanel(null) : onClose}>
@@ -717,16 +713,16 @@ function ImageActions({
       <div className="ml-auto" />
       {gallery && (
         <div className="flex items-center icon-row type-picture-count figures-table" role="group" aria-label="Pictures">
-          <Button size="icon" variant="ghost" aria-label="Previous picture" title="Previous picture" onClick={() => stepTo(step - 1)} disabled={hasEdits || step === 0}>
+          <Button size="icon" variant="outline" aria-label="Previous picture" title="Previous picture" onClick={() => stepTo(step - 1)} disabled={hasEdits || step === 0}>
             <ChevronIcon back />
           </Button>
           <span className="whitespace-nowrap @max-md:sr-only">{step + 1} of {gallery.length}</span>
-          <Button size="icon" variant="ghost" aria-label="Next picture" title="Next picture" onClick={() => stepTo(step + 1)} disabled={hasEdits || step === gallery.length - 1}>
+          <Button size="icon" variant="outline" aria-label="Next picture" title="Next picture" onClick={() => stepTo(step + 1)} disabled={hasEdits || step === gallery.length - 1}>
             <ChevronIcon />
           </Button>
         </div>
       )}
-      <Button size="icon" variant="ghost" aria-label="More actions" title="More actions" aria-expanded={panel === 'files'} onClick={() => togglePanel('files')}>
+      <Button size="icon" variant="outline" aria-label="More actions" title="More actions" aria-expanded={panel === 'files'} onClick={() => togglePanel('files')}>
         <MoreIcon className={iconSize.lg} />
       </Button>
       {editable && (
@@ -735,7 +731,7 @@ function ImageActions({
         </Button>
       )}
       <div hidden={panel !== 'files'} className="absolute top-full right-0 mt-(--layout-xxl)">
-        <div data-slot="viewer-file-actions" className="flex items-center icon-row">
+        <div data-slot="viewer-file-actions" className="flex items-center icon-row [&_.icon-control:has(svg)]:mix-blend-difference">
           <Button size="icon" variant="ghost" aria-label="Copy image" title="Copy image"
             onClick={() => run('copy', 'Could not copy image', (blob) => copyImage(blob, shown.name))}
             disabled={busy !== null}>
@@ -781,7 +777,7 @@ function ImageTools({ editor, widthSlider, zoomShare, zoomTo, scale, reset, labe
           </DropdownMenuContent>
         )}
       </div>
-      <div data-slot="viewer-island" className="flex items-center icon-row">
+      <div data-slot="viewer-island" className="flex items-center icon-row [&_.icon-control:has(svg)]:mix-blend-difference">
         {editable && (
           <>
             <ToolPicker
