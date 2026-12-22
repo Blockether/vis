@@ -365,7 +365,7 @@ async fn direct_project_grants_do_not_share_same_root_histories() {
         .await
         .unwrap();
     let queued = write.clone();
-    let (pending, pending_names) = store
+    let (pending, pending_names, pending_download) = store
         .call(move |mut requests| {
             let mut pending = None;
             with_clients(|clients| {
@@ -592,6 +592,21 @@ ame",
                 let nested_names = requests
                     .file_names(clients.client(0), id, &read, "note")
                     .unwrap();
+                let preview = requests
+                    .file_size(clients.client(0), id, &read, "nested/note")
+                    .unwrap()
+                    .preview(&mut requests, clients.client(0))
+                    .unwrap();
+                preview
+                    .publish(&mut requests, clients.client(0), |text| {
+                        assert_eq!(text, "ok")
+                    })
+                    .unwrap();
+                let nested_download = requests
+                    .file_size(clients.client(0), id, &read, "nested/note")
+                    .unwrap()
+                    .download(&mut requests, clients.client(0))
+                    .unwrap();
                 let nested_size = requests
                     .file_size(clients.client(0), id, &read, "nested/note")
                     .unwrap();
@@ -615,6 +630,11 @@ ame",
                         .is_err()
                 );
                 assert!(
+                    nested_download
+                        .publish(&mut requests, clients.client(0), |_| panic!())
+                        .is_err()
+                );
+                assert!(
                     nested_size
                         .publish(&mut requests, clients.client(0), |_| panic!())
                         .is_err()
@@ -633,13 +653,90 @@ ame",
                 let stale = requests
                     .file_size(clients.client(0), id, &read, "note")
                     .unwrap();
+                let select = |requests: &mut crate::store::project_admin::Requests<'_>| {
+                    requests
+                        .file_size(clients.client(0), id, &read, "note")
+                        .unwrap()
+                };
+                assert!(
+                    select(&mut requests)
+                        .download(&mut requests, clients.client(1))
+                        .is_err()
+                );
+                let preview = select(&mut requests)
+                    .preview(&mut requests, clients.client(0))
+                    .unwrap();
+                assert!(
+                    preview
+                        .publish(&mut requests, clients.client(1), |_| panic!())
+                        .is_err()
+                );
+                let preview = select(&mut requests)
+                    .preview(&mut requests, clients.client(0))
+                    .unwrap();
                 let replacement = root.join("replacement");
                 std::fs::write(&replacement, b"equal!").unwrap();
                 std::fs::rename(replacement, &file).unwrap();
                 assert!(
+                    preview
+                        .publish(&mut requests, clients.client(0), |_| panic!())
+                        .is_err()
+                );
+                assert!(
                     stale
                         .publish(&mut requests, clients.client(0), |_| panic!(
                             "replaced file"
+                        ))
+                        .is_err()
+                );
+                let stale = requests
+                    .file_size(clients.client(0), id, &read, "note")
+                    .unwrap();
+                {
+                    use std::os::fd::AsRawFd;
+                    let writer = std::fs::File::options()
+                        .read(true)
+                        .write(true)
+                        .open(&file)
+                        .unwrap();
+                    // SAFETY: map one byte of our six-byte fixture. Keep it mapped
+                    // until after publication; no Rust references alias this mapping.
+                    let mapped = unsafe {
+                        libc::mmap(
+                            std::ptr::null_mut(),
+                            1,
+                            libc::PROT_READ | libc::PROT_WRITE,
+                            libc::MAP_SHARED,
+                            writer.as_raw_fd(),
+                            0,
+                        )
+                    };
+                    assert_ne!(mapped, libc::MAP_FAILED);
+                    // SAFETY: the mapping is writable and at least one byte long.
+                    unsafe { mapped.cast::<u8>().write_volatile(b'x') };
+                    let buffered = select(&mut requests)
+                        .download(&mut requests, clients.client(0))
+                        .unwrap();
+                    // SAFETY: still mapped. A second store need not change timestamps.
+                    unsafe { mapped.cast::<u8>().write_volatile(b'y') };
+                    let result = buffered.publish(&mut requests, clients.client(0), |_| ());
+                    // SAFETY: release our mapping exactly once.
+                    assert_eq!(unsafe { libc::munmap(mapped, 1) }, 0);
+                    assert!(result.is_err(), "published stale mapped bytes");
+                }
+                let download = select(&mut requests)
+                    .download(&mut requests, clients.client(0))
+                    .unwrap();
+                std::fs::write(&file, b"edited").unwrap();
+                assert!(
+                    download
+                        .publish(&mut requests, clients.client(0), |_| panic!())
+                        .is_err()
+                );
+                assert!(
+                    stale
+                        .publish(&mut requests, clients.client(0), |_| panic!(
+                            "same-size edit"
                         ))
                         .is_err()
                 );
@@ -652,6 +749,34 @@ ame",
                         .publish(&mut requests, clients.client(0), |_| panic!("stale size"))
                         .is_err()
                 );
+                for binary in [b"a\0b".as_slice(), &[255]] {
+                    std::fs::write(&file, binary).unwrap();
+                    assert!(
+                        select(&mut requests)
+                            .preview(&mut requests, clients.client(0))
+                            .is_err()
+                    );
+                    select(&mut requests)
+                        .download(&mut requests, clients.client(0))
+                        .unwrap()
+                        .publish(&mut requests, clients.client(0), |data| {
+                            assert_eq!(data, binary)
+                        })
+                        .unwrap();
+                }
+                let large = std::fs::File::create(&file).unwrap();
+                large.set_len(2 * 1024 * 1024 + 1).unwrap();
+                assert!(
+                    select(&mut requests)
+                        .preview(&mut requests, clients.client(0))
+                        .is_err()
+                );
+                large.set_len(16 * 1024 * 1024 + 1).unwrap();
+                assert!(
+                    select(&mut requests)
+                        .download(&mut requests, clients.client(0))
+                        .is_err()
+                );
                 std::fs::write(&file, b"shared").unwrap();
                 pending = Some((
                     requests
@@ -659,6 +784,9 @@ ame",
                         .unwrap(),
                     requests
                         .file_names(clients.client(0), id, &read, "")
+                        .unwrap(),
+                    select(&mut requests)
+                        .download(&mut requests, clients.client(0))
                         .unwrap(),
                 ));
                 for (i, pin, denied) in [(0, &read, Action::Write), (1, &write, Action::Read)] {
@@ -763,6 +891,11 @@ ame",
     store
         .call(move |mut requests| {
             with_clients(|clients| {
+                assert!(
+                    pending_download
+                        .publish(&mut requests, clients.client(0), |_| panic!())
+                        .is_err()
+                );
                 assert!(
                     pending_names
                         .publish(&mut requests, clients.client(0), |_| panic!())

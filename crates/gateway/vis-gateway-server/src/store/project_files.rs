@@ -1,4 +1,4 @@
-//! Read metadata relative to a host-pinned project directory. No host paths in errors.
+//! Read files relative to a host-pinned project directory. No host paths in errors.
 use super::{Action, Pin, ProjectAdmin, Requests, StoreError, StoreResult};
 use crate::client_proof::{authority::Client, credentials::Approved, enrollment::Target};
 use std::{collections::hash_map::Entry, fs::File, os::unix::fs::MetadataExt};
@@ -9,6 +9,8 @@ struct Snapshot {
     device: u64,
     inode: u64,
     bytes: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
 }
 
 // Resolve the entire relative path in one kernel lookup. Never fall back to following links.
@@ -59,8 +61,37 @@ fn open_metadata(_: &File, _: &str) -> Result<File> {
     Err(Error::Closed)
 }
 
+// Only reopen the pinned object for reading, never a mutable project path.
+// A missing system namespace is a denial, not a reason to retry by name.
+#[cfg(target_os = "macos")]
+fn readable_pin(pin: &File) -> Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let meta = pin.metadata().map_err(|_| Error::Closed)?;
+    File::options()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW_ANY | libc::O_NONBLOCK | libc::O_NOCTTY)
+        .open(format!("/.vol/{}/{}", meta.dev(), meta.ino()))
+        .map_err(|_| Error::Closed)
+}
+
+#[cfg(target_os = "linux")]
+fn readable_pin(pin: &File) -> Result<File> {
+    use std::os::fd::AsRawFd;
+    File::open(format!("/proc/self/fd/{}", pin.as_raw_fd())).map_err(|_| Error::Closed)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn readable_pin(_: &File) -> Result<File> {
+    Err(Error::Closed)
+}
+
 fn snapshot(root: &File, relative: &str) -> Result<(File, Snapshot)> {
     let file = open_metadata(root, relative)?;
+    let observed = inspect_file(root, &file)?;
+    Ok((file, observed))
+}
+
+fn inspect_file(root: &File, file: &File) -> Result<Snapshot> {
     let metadata = file.metadata().map_err(|_| Error::Closed)?;
     if !metadata.is_file()
         || metadata.nlink() != 1
@@ -68,14 +99,13 @@ fn snapshot(root: &File, relative: &str) -> Result<(File, Snapshot)> {
     {
         return Err(Error::Closed);
     }
-    Ok((
-        file,
-        Snapshot {
-            device: metadata.dev(),
-            inode: metadata.ino(),
-            bytes: metadata.len(),
-        },
-    ))
+    Ok(Snapshot {
+        device: metadata.dev(),
+        inode: metadata.ino(),
+        bytes: metadata.len(),
+        modified: (metadata.mtime(), metadata.mtime_nsec()),
+        changed: (metadata.ctime(), metadata.ctime_nsec()),
+    })
 }
 
 pub(crate) struct FileSize {
@@ -84,7 +114,7 @@ pub(crate) struct FileSize {
     pin: Pin,
     relative: String,
     // Keep the original inode alive until publication to prevent ID reuse.
-    _file: File,
+    file: File,
     observed: Snapshot,
 }
 
@@ -157,7 +187,7 @@ impl Requests<'_> {
             project: project.to_owned(),
             pin: pin.clone(),
             relative: relative.to_owned(),
-            _file: file,
+            file,
             observed,
         })
     }
@@ -455,7 +485,100 @@ impl FileNames {
     }
 }
 
+// Do not expose even a prefix until the selection and grant are checked again.
+pub(crate) struct FileContent<T> {
+    selection: FileSize,
+    data: T,
+}
+
+impl<T: AsRef<[u8]>> FileContent<T> {
+    pub(crate) fn publish(
+        self,
+        requests: &mut Requests<'_>,
+        client: Client<'_, impl Approved>,
+        send: impl FnOnce(T),
+    ) -> Result<()> {
+        // Shared mappings can change bytes without changing either timestamp.
+        let expected = self.data.as_ref();
+        if self
+            .selection
+            .read(requests, &client, expected.len() as u64)?
+            != expected
+        {
+            return Err(Error::Closed);
+        }
+        self.selection
+            .publish(requests, client, |_| send(self.data))
+    }
+}
+
 impl FileSize {
+    pub(crate) fn preview(
+        self,
+        requests: &mut Requests<'_>,
+        client: Client<'_, impl Approved>,
+    ) -> Result<FileContent<String>> {
+        let bytes = self.read(requests, &client, 2 * 1024 * 1024)?;
+        if bytes.contains(&0) {
+            return Err(Error::Closed);
+        }
+        let data = String::from_utf8(bytes).map_err(|_| Error::Closed)?;
+        Ok(FileContent {
+            selection: self,
+            data,
+        })
+    }
+
+    pub(crate) fn download(
+        self,
+        requests: &mut Requests<'_>,
+        client: Client<'_, impl Approved>,
+    ) -> Result<FileContent<Vec<u8>>> {
+        let data = self.read(requests, &client, 16 * 1024 * 1024)?;
+        Ok(FileContent {
+            selection: self,
+            data,
+        })
+    }
+
+    fn read(
+        &self,
+        requests: &mut Requests<'_>,
+        client: &Client<'_, impl Approved>,
+        limit: u64,
+    ) -> Result<Vec<u8>> {
+        use std::io::Read;
+        if self.target != client.target || self.observed.bytes > limit {
+            return Err(Error::Closed);
+        }
+        requests
+            .perform(client, &self.project, &self.pin, Action::Read, || Ok(()))
+            .map_err(|_| Error::Closed)?;
+        let root = requests.root(&self.project)?;
+        if snapshot(root, &self.relative)?.1 != self.observed {
+            return Err(Error::Closed);
+        }
+        let file = readable_pin(&self.file)?;
+        if inspect_file(root, &file)? != self.observed {
+            return Err(Error::Closed);
+        }
+        let mut bytes = Vec::new();
+        (&file)
+            .take(self.observed.bytes + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| Error::Closed)?;
+        if bytes.len() as u64 != self.observed.bytes
+            || inspect_file(root, &file)? != self.observed
+            || snapshot(root, &self.relative)?.1 != self.observed
+        {
+            return Err(Error::Closed);
+        }
+        requests
+            .perform(client, &self.project, &self.pin, Action::Read, || Ok(()))
+            .map_err(|_| Error::Closed)?;
+        Ok(bytes)
+    }
+
     /// Recheck before local publication. Never hold the credential lock during I/O.
     pub(crate) fn publish(
         self,
