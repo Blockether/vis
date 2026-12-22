@@ -45,7 +45,7 @@ export const dropdownMenuItemVariants = cva([
   variants: {
     variant: {
       default: '[&:not(:disabled,[aria-checked=true],[aria-current=true])]:hover:text-accent-ink',
-      destructive: 'text-err-ink enabled:hover:bg-err-surface',
+      destructive: 'text-err-ink',
       back: 'text-dialog-hint enabled:hover:text-accent-ink',
     },
     hasAction: { true: 'min-w-0 flex-1 pr-(--layout-hairline)', false: 'w-full' },
