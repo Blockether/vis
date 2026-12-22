@@ -109,6 +109,160 @@ impl Host {
     }
 }
 
+#[test]
+fn solo_owner_rechecks_both_slots_without_unlocking_or_enrolling() {
+    use crate::client_proof::authority::picker::Membership;
+    use vis_gateway_core::membership::Role;
+    let host = Host::new("solo-owner");
+    host.grant(true, true);
+    let bind = || solo::SoloOwner::bind(&host.root, &host.home, |_| Ok(&host.vault));
+    assert!(solo::open(&host.home).is_err());
+    assert!(bind().is_err());
+    assert!(!host.root.join("installation.pins").exists());
+    host.provision();
+    let pair = with_host(
+        &host.root,
+        &host.home,
+        |_| Ok(&host.vault),
+        |s| s.open(&host.home, KeyStore::Auto),
+    )
+    .unwrap();
+    let owner = pair.owner.unwrap();
+    let source = bind().unwrap();
+    let check = || source.current(pair.gateway, owner, |role, _| Ok(role));
+    assert_eq!(check().unwrap(), Role::Owner);
+    assert!(source.current::<()>(owner, owner, |_, _| panic!()).is_err());
+    assert!(
+        source
+            .current::<()>(pair.gateway, pair.gateway, |_, _| panic!())
+            .is_err()
+    );
+    for path in [&host.root, &host.owner] {
+        let lock = File::open(path).unwrap();
+        lock.try_lock().unwrap();
+        assert!(check().is_err());
+        drop(lock);
+        source
+            .current(pair.gateway, owner, |_, _| {
+                assert!(File::open(path).unwrap().try_lock().is_err());
+                Ok(())
+            })
+            .unwrap();
+    }
+    let slots: Vec<_> = host.vault.0.borrow().keys().copied().collect();
+    assert_eq!(slots.len(), 2);
+    for id in slots {
+        let saved = host.vault.0.borrow_mut().remove(&id).unwrap();
+        assert!(check().is_err());
+        let mut changed = saved.clone();
+        *changed.last_mut().unwrap() ^= 1;
+        host.vault.0.borrow_mut().insert(id, changed);
+        assert!(check().is_err());
+        host.vault.0.borrow_mut().insert(id, saved);
+    }
+    assert_eq!(check().unwrap(), Role::Owner);
+    for path in [
+        host.root.join("installation.pins"),
+        host.owner.join("installation.intent"),
+        host.root.join("identity.sealed"),
+        host.owner.join("identity.sealed"),
+    ] {
+        let bytes = fs::read(&path).unwrap();
+        let mut modified = bytes.clone();
+        modified[0] ^= 1;
+        fs::write(&path, modified).unwrap();
+        assert!(check().is_err());
+        fs::write(&path, bytes).unwrap();
+    }
+    fs::remove_file(host.root.join("installation.pins")).unwrap();
+    assert!(check().is_err());
+    assert!(!host.root.join("installation.pins").exists());
+}
+
+#[test]
+fn solo_owner_rejects_retargeted_host_even_with_matching_intents() {
+    use crate::client_proof::authority::picker::Membership;
+    let host = Host::new("solo-retarget");
+    host.grant(true, true);
+    host.provision();
+    let pair = with_host(
+        &host.root,
+        &host.home,
+        |_| Ok(&host.vault),
+        |s| s.open(&host.home, KeyStore::Auto),
+    )
+    .unwrap();
+    let source = solo::SoloOwner::bind(&host.root, &host.home, |_| Ok(&host.vault)).unwrap();
+    let path = host.root.join("host.json");
+    let mut config: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    config["installation"] = "different".into();
+    fs::write(path, serde_json::to_vec(&config).unwrap()).unwrap();
+    with_host(
+        &host.root,
+        &host.home,
+        |_| Ok(&host.vault),
+        |s| {
+            for (root, slot) in [
+                (&host.root, &s.gateway),
+                (&host.owner, s.local.as_ref().unwrap()),
+            ] {
+                fs::write(
+                    root.join("installation.intent"),
+                    slot.secrets.pin(KeyStore::Auto)?,
+                )
+                .unwrap();
+            }
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert!(
+        source
+            .current(pair.gateway, pair.owner.unwrap(), |_, _| Ok(()))
+            .is_err()
+    );
+}
+
+#[test]
+fn solo_owner_never_treats_an_unclaimed_remote_as_owned() {
+    let host = Host::new("solo-remote");
+    host.grant(false, true);
+    host.provision();
+    let bind = || solo::SoloOwner::bind(&host.root, &host.home, |_| Ok(&host.vault));
+    assert!(bind().is_err());
+    let invitation = with_host(
+        &host.root,
+        &host.home,
+        |_| Ok(&host.vault),
+        |s| s.invite_owner(&host.home),
+    )
+    .unwrap();
+    assert!(bind().is_err());
+    use crate::client_proof::authority::picker::Membership;
+    let (gateway, human) = with_host(
+        &host.root,
+        &host.home,
+        |_| Ok(&host.vault),
+        |s| {
+            let gateway = s.open(&host.home, KeyStore::Auto)?.gateway;
+            let human =
+                crate::client_proof::tests::claim_test_owner(&s, gateway, invitation.expose());
+            Ok((gateway, human))
+        },
+    )
+    .unwrap();
+    let source = bind().unwrap();
+    let check = || source.current(gateway, human, |role, _| Ok(role));
+    assert_eq!(check().unwrap(), vis_gateway_core::membership::Role::Owner);
+    fs::rename(
+        host.root.join("installation.owner"),
+        host.root.join("installation.owner.next"),
+    )
+    .unwrap();
+    assert!(check().is_err());
+    assert!(bind().is_err());
+}
+
 #[tokio::test]
 async fn project_admin_reopens_only_an_existing_host() {
     use crate::store::{backend::Backend, project_admin::ProjectAdmin};

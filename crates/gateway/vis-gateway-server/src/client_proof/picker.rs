@@ -43,14 +43,14 @@ struct Grant {
 }
 
 /// Startup owns this handle exclusively. Restart always starts empty.
-pub(crate) struct Operator<'a, R, M> {
+pub(crate) struct Operator<R, M> {
     authority: Authority<R>,
-    membership: &'a M,
+    membership: M,
     grants: Vec<Grant>,
 }
 
 /// Request handlers borrow only this view, never the operator.
-pub(crate) struct Picker<'a, R, M>(&'a Operator<'a, R, M>);
+pub(crate) struct Picker<'a, R, M>(&'a Operator<R, M>);
 
 /// Not a permit. A new approval never validates work from an old one.
 pub(crate) struct Pending {
@@ -58,8 +58,18 @@ pub(crate) struct Pending {
     generation: u64,
 }
 
-impl<'a, R: Approved, M: Membership> Operator<'a, R, M> {
-    pub(crate) fn new(db: Credentials, registry: R, membership: &'a M) -> Self {
+/// Trusted single-owner startup only. Never use as a fallback for a roster.
+pub(crate) fn single_owner<R: Approved>(
+    db: Credentials,
+    registry: R,
+    home: &std::path::Path,
+) -> Result<Operator<R, impl Membership>, Invalid> {
+    let source = crate::identity_files::protection::host::solo::open(home).map_err(|_| Invalid)?;
+    Ok(Operator::new(db, registry, source))
+}
+
+impl<R: Approved, M: Membership> Operator<R, M> {
+    pub(crate) fn new(db: Credentials, registry: R, membership: M) -> Self {
         Self {
             authority: Authority::new(db, registry),
             membership,

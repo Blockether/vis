@@ -28,6 +28,29 @@ fn pair(seed: u8) -> SigningPair {
     }
 }
 
+pub(crate) fn claim_test_owner(
+    host: &crate::identity_files::bootstrap::Startup<'_>,
+    gateway: IdentityId,
+    invitation: &[u8; 32],
+) -> IdentityId {
+    let (human, seal) = identity(Kind::Human, 34);
+    let challenge =
+        crate::identity_files::bootstrap::Startup::owner_challenge(gateway, invitation).unwrap();
+    let proof = pair(34)
+        .sign(
+            Context {
+                signer: human.id(),
+                epoch: 0,
+                purpose: Purpose::InstallationOwner,
+            },
+            &challenge,
+        )
+        .unwrap();
+    host.claim_owner(host.home, invitation, &human, &seal, &proof)
+        .unwrap();
+    human.id()
+}
+
 fn identity(kind: Kind, seed: u8) -> (History, Seal) {
     with_keys(kind, pair(seed), pair(99))
 }

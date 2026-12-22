@@ -27,6 +27,7 @@ pub use change::{Permission, ProtectionChange, ProtectionGrant, ProtectionHost};
 pub use client_log::ClientLog;
 pub use migration::Migration;
 pub use owner::Invitation;
+pub(crate) use owner::OwnerPins;
 pub use session_pins::SessionPins;
 
 const INTENT: &CStr = c"installation.intent";

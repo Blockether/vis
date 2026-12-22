@@ -31,6 +31,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub(crate) mod solo;
 #[cfg(test)]
 mod tests;
 

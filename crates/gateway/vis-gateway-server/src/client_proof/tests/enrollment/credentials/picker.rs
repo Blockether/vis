@@ -8,7 +8,7 @@ use vis_gateway_core::membership::Role;
 
 struct Roles(Mutex<Option<(Role, u64)>>);
 
-impl Membership for Roles {
+impl Membership for &Roles {
     fn current<T>(
         &self,
         _: IdentityId,
@@ -33,6 +33,15 @@ fn picker_requires_operator_and_continuous_owner_for_each_device() {
         human: &human,
         client,
     });
+    // A runtime home and valid client registry cannot select an identity root.
+    assert!(
+        crate::client_proof::authority::picker::single_owner(
+            ledger(&dir).unwrap(),
+            host(&gateway),
+            &dir
+        )
+        .is_err()
+    );
     let mut registry = host(&gateway);
     let mut db = ledger(&dir).unwrap();
     let first = enroll(&mut db, &mut registry, &parties[0], 5);

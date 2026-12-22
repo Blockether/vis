@@ -103,7 +103,128 @@ impl Invitation {
     }
 }
 
+/// Only single-owner installations. A transferable role must use a live roster
+/// instead. Never treat a missing membership row as permission to use these pins.
+pub(crate) struct OwnerPins {
+    gateway: IdentityId,
+    human: [u8; 32],
+    protection: super::ProtectionPins,
+    records: Records,
+}
+
+#[derive(PartialEq)]
+struct Records {
+    pins: Vec<u8>,
+    gateway: SlotRecord,
+    local: Option<SlotRecord>,
+    remote: Option<[u8; 32]>,
+}
+
+#[derive(PartialEq)]
+struct SlotRecord {
+    sealed: [u8; 32],
+    generation: [u8; 32],
+}
+
 impl Startup<'_> {
+    fn owner_records(
+        &self,
+        dir: &File,
+        gateway: IdentityId,
+        initial: bool,
+    ) -> Result<Records, StoreError> {
+        use vis_gateway_core::ports::identity::{IdentityFiles, IdentitySecrets};
+        let check = |slot: &super::Slot<'_>| {
+            let pin = slot.secrets.pin(KeyStore::Auto)?;
+            slot.reserve(&pin, true)?;
+            let sealed = slot.files.load()?.ok_or(Corrupt)?;
+            let handle = slot.secrets.lookup()?.ok_or(StoreError::Locked)?;
+            let generation = handle.commitment(&pin);
+            // Authenticate this exact generation against the envelope at bind.
+            // A provider can change independently of the installation locks.
+            if initial
+                && !handle
+                    .unlock(&sealed)?
+                    .expose()
+                    .starts_with(generation.as_ref())
+            {
+                return Err(Conflict);
+            }
+            Ok::<_, StoreError>(SlotRecord {
+                sealed: vis_codec::etag::sha256(sealed.ciphertext()),
+                generation: generation.as_ref().try_into().map_err(|_| Corrupt)?,
+            })
+        };
+        if read_record(dir, super::activation::PENDING)?.is_some() {
+            return Err(Conflict);
+        }
+        let pins = read_record(dir, super::PINS)?.ok_or(Corrupt)?;
+        let remote = if self.local.is_some() {
+            if !vacant(dir)? {
+                return Err(Conflict);
+            }
+            None
+        } else {
+            if pins.first() != Some(&super::REMOTE) {
+                return Err(Conflict);
+            }
+            let (OWNED, human) = read(dir, gateway)? else {
+                return Err(Conflict);
+            };
+            Some(human)
+        };
+        Ok(Records {
+            pins,
+            gateway: check(&self.gateway)?,
+            local: self.local.as_ref().map(check).transpose()?,
+            remote,
+        })
+    }
+
+    pub(crate) fn pin_owner(&self) -> Result<OwnerPins, StoreError> {
+        let (dir, _local) = self.lock_slots()?;
+        let installation = self.open_locked(&dir, KeyStore::Auto, false)?;
+        let records = self.owner_records(&dir, installation.gateway, true)?;
+        let human = installation
+            .owner
+            .map(|id| *id.as_bytes())
+            .or(records.remote)
+            .ok_or(Conflict)?;
+        Ok(OwnerPins {
+            gateway: installation.gateway,
+            human,
+            protection: installation.protection,
+            records,
+        })
+    }
+
+    /// Check the exact records verified at startup. Never decrypt identities on the
+    /// request path or wait on an installation lock under the credential gate.
+    pub(crate) fn with_pinned_owner<T>(
+        &self,
+        pins: &OwnerPins,
+        gateway: IdentityId,
+        human: IdentityId,
+        commit: impl FnOnce() -> T,
+    ) -> Result<T, StoreError> {
+        if gateway != pins.gateway || human.as_bytes() != &pins.human {
+            return Err(Conflict);
+        }
+        let (dir, _local) = self.lock_with(|slot| {
+            let dir = super::lock_dir(slot)?;
+            dir.try_lock().map_err(|_| Conflict)?;
+            Ok(dir)
+        })?;
+        let protection =
+            super::ProtectionPins::select(&self.gateway, self.local.as_ref(), KeyStore::Auto)?;
+        if protection != pins.protection
+            || self.owner_records(&dir, gateway, false)? != pins.records
+        {
+            return Err(Conflict);
+        }
+        Ok(commit())
+    }
+
     /// A binding, not a login. Callers must still authenticate the current human.
     pub fn installation_owner(&self, home: &Path) -> Result<Option<[u8; 32]>, StoreError> {
         if home != self.home || !home.is_absolute() {
