@@ -58,6 +58,7 @@ pub struct Reducer {
     repeat: u8,
     retries: usize,
     replay_evidence: bool,
+    preview_sent: bool,
     sticky: Vec<Value>,
     answer_id: Option<String>,
     streams: [TextStream; 3],
@@ -80,6 +81,7 @@ impl Reducer {
             repeat: 0,
             retries: 0,
             replay_evidence: false,
+            preview_sent: false,
             sticky: Vec::new(),
             answer_id: None,
             streams: Default::default(),
@@ -108,6 +110,7 @@ impl Reducer {
         self.iteration += 1;
         self.retries = 0;
         self.replay_evidence = false;
+        self.preview_sent = false;
         self.streams = Default::default();
         let reason = if self.iteration == 1 {
             "user-submit"
@@ -150,6 +153,13 @@ impl Reducer {
                 )]
             }
             StreamEvent::ThinkingDelta { text, .. } => self.add_text(1, text),
+            // Provider indices include prose and thinking. Preview only the first
+            // form, without exposing partial arguments or claiming execution.
+            StreamEvent::ToolCallStart { .. } if !self.preview_sent && expose_reply_prose => {
+                self.replay_evidence = true;
+                self.preview_sent = true;
+                vec![self.event("block.preview", json!({"form_index": 0}))]
+            }
             StreamEvent::ToolCallStart { .. } | StreamEvent::ToolCallEnd { .. } => {
                 self.replay_evidence = true;
                 Vec::new()
@@ -248,6 +258,7 @@ impl Reducer {
 
     pub fn clear_partial(&mut self) {
         self.replay_evidence = false;
+        self.preview_sent = false;
         for stream in &mut self.streams {
             stream.text.clear();
         }
@@ -493,6 +504,27 @@ pub(crate) fn bounded(s: &str) -> String {
 #[cfg(test)]
 mod title_tests {
     use super::*;
+
+    #[test]
+    fn preview_the_first_tool_before_its_arguments() {
+        let mut state = Reducer::new("turn".into(), 0);
+        state.begin(false, "model").unwrap();
+        let start = |index| StreamEvent::ToolCallStart {
+            index,
+            id: format!("call-{index}"),
+            name: "py3".into(),
+        };
+        let events = state.stream(start(3), true);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].kind, "block.preview");
+        assert_eq!(
+            events[0].payload,
+            json!({"turn_id":"turn","iteration":1,"form_index":0})
+        );
+        assert!(state.stream(start(4), true).is_empty());
+        state.clear_partial();
+        assert_eq!(state.stream(start(3), true).len(), 1);
+    }
 
     #[test]
     fn native_titles_only_replace_the_initial_wait() {

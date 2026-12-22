@@ -190,6 +190,12 @@ function streamedProseInStep(turn: RunningTurn): RunningTurn {
 /** The transcript shape of a running-turn bubble, for the message that paints it. */
 export function runningTurnAsTranscriptTurn(running: RunningTurn): TranscriptTurn {
   const turn = streamedProseInStep(running);
+  // A preview never enters the stored trace or counts as an executed form.
+  const iterations = turn.status === 'running' && turn.previewStep !== undefined
+    ? turn.iterations.map((step) => step.position === turn.previewStep && !step.forms?.length
+      ? { ...step, forms: [{ step_title: 'Preparing tool call' }] }
+      : step)
+    : turn.iterations;
   return {
     turn_id: turn.id ?? 'live',
     position: turn.position,
@@ -198,7 +204,7 @@ export function runningTurnAsTranscriptTurn(running: RunningTurn): TranscriptTur
     request_kind: turn.requestKind,
     council: turn.council,
     status: turn.status,
-    iterations: turn.iterations,
+    iterations,
     iterations_offset: turn.iterationsOffset,
     content: paintedTurnContent(turn),
   };

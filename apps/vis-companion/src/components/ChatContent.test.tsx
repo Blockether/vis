@@ -118,7 +118,7 @@ it('puts copy in the request header and copy and fork icons under the answer', a
     expect(request).not.toHaveClass('border');
     expect(request.querySelector('[data-search-text]')!.className).not.toMatch(/ml-auto|rounded-2xl|max-w-\[85%/);
     expect(answer.firstElementChild).toHaveClass('justify-start');
-    expect(answer.firstElementChild!.querySelector('.ml-auto')).toBeNull();
+    expect(answer.firstElementChild!.querySelector('.ml-auto')).toHaveTextContent('T28');
     const requestActions = requestHeader.querySelector('[data-message-actions]') as HTMLElement;
     expect(requestHeader).toHaveClass('justify-start');
     expect(requestActions.previousElementSibling).toHaveTextContent('You');

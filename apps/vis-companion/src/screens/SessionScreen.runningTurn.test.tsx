@@ -615,6 +615,29 @@ describe('the streamed note of a running step', () => {
     return text.includes(note) && text.indexOf(note) < text.lastIndexOf(heading);
   };
 
+  it('keeps a short conversation at the top as the first reply grows', async () => {
+    const emit = await liveScreen();
+    act(() => emit({ type: 'turn.started', request: 'find the footer', seq: 1 }));
+    await screen.findByText('find the footer');
+    expect(screen.getByRole('feed')).not.toHaveClass('justify-end');
+  });
+
+  it('shows a digest before tool arguments finish and reuses it on start', async () => {
+    const emit = await liveScreen();
+    const step = { iteration: 1, form_index: 0, run: { head: 1, kind: 'steps' } };
+    act(() => {
+      emit({ type: 'turn.started', request: 'find the footer', seq: 1 });
+      emit({ type: 'block.preview', ...step, seq: 2 });
+    });
+    await screen.findByText('Preparing tool call');
+    const digest = document.querySelector('[data-step-digest]');
+    expect(digest).toBeTruthy();
+    act(() => emit({ type: 'block.started', ...step, code: 'ls()', step_title: 'Inspect files', seq: 3 }));
+    await screen.findByText('Inspect files');
+    expect(document.querySelectorAll('[data-step-digest]')).toHaveLength(1);
+    expect(document.querySelector('[data-step-digest]')).toBe(digest);
+  });
+
   it('paints the note above the digest while it streams and after the step', async () => {
     const emit = await liveScreen();
     const run = { head: 1, kind: 'steps' };

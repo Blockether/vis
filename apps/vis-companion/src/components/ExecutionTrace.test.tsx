@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IterationTrace } from './ChatContent';
 import runtimeBlock from '../../../../contract/fixtures/runtime-block.json';
@@ -339,6 +339,31 @@ describe('execution grouping', () => {
     expect(view.getByRole('button', { name: /Collapse steps:.*3 observations/ })).toBeVisible();
   });
 
+  it('labels each retry inside the digest while live and after completion', () => {
+    const rows: TranscriptIteration[] = ['Checking files.', 'Trying again.', 'Checking the worker.'].map(
+      (assistant_prose, index) => ({
+        position: index + 1, assistant_prose, run: { head: index + 1, kind: 'steps' },
+        forms: [{ source: 'ls()', step_title: index === 0 ? 'Check files' : undefined }],
+      }),
+    );
+    const view = render(<IterationTrace whole live iterations={rows} />);
+    const check = () => {
+      expect(view.getByText('Checking files.')).toBeVisible();
+      expect(view.queryByText('Trying again.')).toBeNull();
+      fireEvent.click(view.getByRole('button', { name: /Expand steps/ }));
+      const output = view.container.querySelectorAll('[data-execution-result]');
+      expect(output).toHaveLength(3);
+      expect(output[0]).toHaveTextContent('Check files');
+      expect(output[1]).toHaveTextContent('Trying again.');
+      expect(output[2]).toHaveTextContent('Checking the worker.');
+      expect(view.queryByText('Code execution')).toBeNull();
+      fireEvent.click(view.getByRole('button', { name: /Collapse steps/ }));
+    };
+    check();
+    view.rerender(<IterationTrace whole iterations={rows} />);
+    check();
+  });
+
   it('keeps retries and batches under one public title until the goal changes', () => {
     const rows: TranscriptIteration[] = Array.from({ length: 51 }, (_, index) => ({
       id: String(index + 1), position: index + 1,
@@ -357,7 +382,8 @@ describe('execution grouping', () => {
     expect(headers[0]).toHaveTextContent('Search logs');
     expect(headers[0].parentElement).toHaveTextContent('500ms');
     expect(headers[1]).toHaveTextContent('Verify totals');
-    expect(view.getByText('Retrying the search.')).toBeVisible();
+    fireEvent.click(view.getAllByRole('tab', { name: 'Output' })[0]);
+    expect(view.getByText('Retrying the search.').closest('[data-execution-result]')).toBeVisible();
   });
 
   it('does not label a partially timed group as a measured total', () => {

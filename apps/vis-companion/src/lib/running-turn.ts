@@ -101,6 +101,8 @@ export interface RunningTurn {
   answer: string;
   /** The step whose model call streams `answer`. */
   answerStep?: number;
+  /** A tool call is streaming, before its first display fields arrive. */
+  previewStep?: number;
   iterations: TranscriptIteration[];
   /** Earlier persisted steps remain available through the turn trace. */
   iterationsOffset?: number;
@@ -459,7 +461,7 @@ function reduceStepEvent(
       return next.text;
     };
     const withBase = (next: RunningTurn): RunningTurn =>
-      base === previousBase ? next : { ...next, streamBases: { ...turn.streamBases, [blockId]: base } };
+      base === previousBase ? next : { ...next, streamBases: { ...next.streamBases, [blockId]: base } };
     if (field === 'text') {
       const next = updateRunningIteration(turn, position, (iteration) => ({
         ...iteration,
@@ -483,6 +485,12 @@ function reduceStepEvent(
       });
     }
     return turn;
+  }
+
+  if (turn.previewStep !== undefined && turn.previewStep === eventIterationPosition(event) &&
+      (type === 'iteration.completed' || type === 'iteration.error' || type === 'provider.retry' ||
+       type === 'block.started' || type === 'block.output')) {
+    turn = { ...turn, previewStep: undefined };
   }
 
   if (type === 'iteration.completed') {
@@ -526,6 +534,11 @@ function reduceStepEvent(
   }
 
   if (type === 'block.preview') {
+    if (event.form_index === 0 && !event.code && !event.display_code && !event.step_title && !event.op) {
+      const position = eventIterationPosition(event);
+      const next = updateRunningIteration(turn, position, (iteration) => iteration);
+      return { ...next, previewStep: position, progress: undefined };
+    }
     const form = formFromEvent(event);
     if (!form.block_id) return turn;
     const position = eventIterationPosition(event);

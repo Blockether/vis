@@ -1817,7 +1817,7 @@ function FormCode({ value, language, interrupted, title, action, icon }: {
             onClick={() => setExpanded((open) => !open)}
           >
             <AppIcon name={icon} />
-            <span className="truncate">{title}</span>
+            <span className="min-w-0 whitespace-normal text-left [overflow-wrap:anywhere]">{title}</span>
             {stop}
           </CollapsibleTrigger>
         ) : <span className="min-w-0 flex-1 truncate type-trace-detail">{title}</span>}
@@ -1832,7 +1832,9 @@ function FormCode({ value, language, interrupted, title, action, icon }: {
   );
 }
 
-const ExecutionResult = memo(function ExecutionResult({ form }: { form: TranscriptForm }) {
+type ExecutionForm = TranscriptForm & { attemptNote?: string };
+
+const ExecutionResult = memo(function ExecutionResult({ form }: { form: ExecutionForm }) {
   const code = formCode(form);
   const stdout = form.stdout?.trimEnd() ?? '';
   const preview = outputPreview(stdout);
@@ -1858,7 +1860,7 @@ const ExecutionResult = memo(function ExecutionResult({ form }: { form: Transcri
     return stop;
   }, [clipped, preview]);
 
-  const title = useMemo(() => digestCaption('', form.activity?.rows ?? [], [form], []).title, [form]);
+  const title = useMemo(() => form.attemptNote || digestCaption('', form.activity?.rows ?? [], [form], []).title, [form]);
   if (!code && !stdout) return null;
   const toggle = expandable && (
     <Button variant="plain" nativeClick
@@ -2119,7 +2121,7 @@ const FormTrace = memo(function FormTrace({
   sid,
   panel,
 }: {
-  forms: TranscriptForm[];
+  forms: ExecutionForm[];
   formKeys: string[];
   live?: boolean;
   panel: DigestPanel;
@@ -3089,7 +3091,7 @@ type Chunk =
       kind: 'code';
       key: string;
       step: number;
-      forms: TranscriptForm[];
+      forms: ExecutionForm[];
       formKeys: string[];
       isRuntimeCode: boolean;
     }
@@ -3661,8 +3663,12 @@ function useTraceDigest(
     const built: Chunk[] = [];
     segment.items.forEach((entry) => {
       const step = stepOf(entry.iteration, entry.index);
-      entry.forms.forEach((form, formIndex) => {
-        if (hiddenForm(form)) return;
+      // The first note introduces the group. Each retry names its own first visible call.
+      let note = entry === segment.head ? '' : entry.prose;
+      entry.forms.forEach((source, formIndex) => {
+        if (hiddenForm(source)) return;
+        const form: ExecutionForm = note ? { ...source, attemptNote: note } : source;
+        note = '';
         const key = `${traceEntryKey(entry)}-${formIndex}-${form.scope ?? 'form'}`;
         const isRuntimeCode = isRuntimeCodeBlock(form);
         // A failed call can have stdout and a diagnostic even without source.
@@ -3819,16 +3825,6 @@ function traceSectionClass(segment: TraceSegmentData, digest: boolean, enters: b
   return `relative flow-root min-w-0 ${digest && !segment.head.prose && !segment.head.userInput.length ? 'not-first:-mt-(--layout-md)' : ''} ${enters ? transcriptEnterClass : ''}`;
 }
 
-function GoalUpdates({ segment, live, open }: { segment: TraceSegmentData; live: boolean; open: boolean }) {
-  if (segment.items.length < 2 || (!open && !live)) return null;
-  const notes = segment.items.slice(1).filter(entry => entry.prose);
-  return (open ? notes : notes.slice(-1)).map(entry => (
-    <div key={traceEntryKey(entry)} className="py-(--layout-xs) type-progress text-vis-message">
-      <Markdown searchText>{entry.prose ?? ''}</Markdown>
-    </div>
-  ));
-}
-
 const TraceSegment = memo(function TraceSegment({
   segment,
   live,
@@ -3864,7 +3860,6 @@ const TraceSegment = memo(function TraceSegment({
       data-search-parts={segment.items.map((entry) => entry.iteration.id).filter(Boolean).join(' ') || undefined}
     >
       <TraceIntroduction segment={segment} client={client} sid={sid} />
-      <GoalUpdates segment={segment} live={live} open={ready} />
       {digest && (
         <StepDigest
           thinking={thinking}
@@ -5783,7 +5778,9 @@ function AssistantHeading({ turn, startedAt, agentName = 'Vis', client, cancelle
           <CouncilReply turn={turn} client={client} compact={compact} />
         </span>
       )}
-      <TurnStamp compact={compact} position={turn.position} createdAt={turn.created_at ?? startedAt} />
+      <div className="ml-auto">
+        <TurnStamp compact={compact} position={turn.position} createdAt={turn.created_at ?? startedAt} />
+      </div>
     </div>
   );
 }
@@ -5809,14 +5806,13 @@ function AnswerBlocks({ answer, inFlight, onOpenAttachment }: {
   );
 }
 
-function AssistantPhase({ message, answer, meta }: {
+function AssistantPhase({ message, answer }: {
   message: AssistantMessageProps;
   answer: AnswerContent;
-  meta: AnswerMetadata['meta'];
 }) {
   const {
     turn, streaming, phaseInFooter, progressLabel, agentName = 'Vis', startedAt,
-    providerWait, blockBusy, pending, settled = false, awaitingFooter,
+    providerWait, blockBusy, pending, settled = false,
   } = message;
   const { cancelled, settleNotice } = answer;
   if (streaming) return phaseInFooter ? null : (
@@ -5844,17 +5840,15 @@ function AssistantPhase({ message, answer, meta }: {
       still={settled}
     />
   );
-  return awaitingFooter && !meta ? (
-    <div className="mt-(--layout-xl) h-(--text-ui--line-height)" aria-hidden="true" />
-  ) : null;
+  return null;
 }
 
-function AssistantFooter({ metadata, copyText, onFork, isForking = false }:
-  Pick<AssistantMessageProps, 'onFork' | 'isForking'> & { metadata: AnswerMetadata; copyText: string }) {
+function AssistantFooter({ metadata, copyText, onFork, isForking = false, awaitingFooter }:
+  Pick<AssistantMessageProps, 'onFork' | 'isForking' | 'awaitingFooter'> & { metadata: AnswerMetadata; copyText: string }) {
   const { inFlight, meta, fallbackNote } = metadata;
-  if (!meta && (inFlight || (!copyText && !onFork))) return null;
+  if (!meta && (inFlight || (!copyText && !onFork && !awaitingFooter))) return null;
   return (
-    <div className="mt-(--layout-sm) flex min-w-0 items-center gap-(--layout-md)">
+    <div className="mt-(--layout-sm) flex min-h-5 min-w-0 items-center gap-(--layout-md)">
       {!inFlight && <MessageActions text={copyText} onFork={onFork} isForking={isForking} />}
       {meta && (
         <footer className="ml-auto min-w-0 flex-1 text-right face-app type-turn-meta text-footer-muted">
@@ -5909,8 +5903,8 @@ export const AssistantMessage = memo(function AssistantMessage(props: AssistantM
         />
         {team}
         <AnswerBlocks answer={answer} inFlight={metadata.inFlight} onOpenAttachment={onOpenAttachment} />
-        <AssistantPhase message={props} answer={answer} meta={metadata.meta} />
-        <AssistantFooter metadata={metadata} copyText={copyText} onFork={onFork} isForking={isForking} />
+        <AssistantPhase message={props} answer={answer} />
+        <AssistantFooter awaitingFooter={props.awaitingFooter} metadata={metadata} copyText={copyText} onFork={onFork} isForking={isForking} />
       </div>
     </article>
   );
