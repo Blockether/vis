@@ -94,6 +94,64 @@ describe('one field takes whatever the terminal printed', () => {
   });
 });
 
+const invite = 'vis://invite/person/' + 'a'.repeat(64) + '#' + 'b'.repeat(64);
+
+it('checks a person invitation without probing, saving or pairing a gateway', async () => {
+  const onAdd = vi.fn();
+  const join = vi.fn();
+  const onInvite = vi.fn(async () => ({
+    mode: 'person' as const, inviter: 'Alice', machine: 'Studio', expiresAt: Date.now() + 30000,
+    dismiss: vi.fn(), pendingQr: () => null, join,
+  }));
+  render(<AddMachine onAdd={onAdd} onInvite={onInvite} />);
+  type(invite);
+  expect(tokenField()).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Review invitation' }));
+  await screen.findByText('Alice');
+  expect(onInvite).toHaveBeenCalledWith(invite, expect.any(AbortSignal));
+  expect(screen.getByRole('button', { name: 'Join' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
+  expect(field()).toHaveValue('');
+  expect(join).not.toHaveBeenCalled();
+  expect(onAdd).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it('drops a late verification when the connection form closes', async () => {
+  const onAdd = vi.fn();
+  const dismiss = vi.fn();
+  let finish!: () => void;
+  const wait = new Promise<void>(resolve => { finish = resolve; });
+  const onInvite = vi.fn(async (_scan: string, _signal: AbortSignal) => {
+    await wait;
+    return {
+      mode: 'person' as const, inviter: 'Alice', machine: 'Studio', expiresAt: Date.now() + 30000,
+      dismiss, pendingQr: () => null, join: vi.fn(),
+    };
+  });
+  const view = render(<AddMachine onAdd={onAdd} onInvite={onInvite} />);
+  type(invite);
+  fireEvent.keyDown(field(), { key: 'Enter' });
+  view.unmount();
+  expect(onInvite.mock.calls[0][1].aborted).toBe(true);
+  await act(async () => finish());
+  expect(dismiss).toHaveBeenCalledOnce();
+  expect(onAdd).not.toHaveBeenCalled();
+});
+
+it('never treats an unverified invitation as a machine address', async () => {
+  const onAdd = vi.fn();
+  const onInvite = vi.fn(async () => null);
+  render(<AddMachine onAdd={onAdd} onInvite={onInvite} />);
+  type(invite);
+  fireEvent.keyDown(field(), { key: 'Enter' });
+  await screen.findByText(/Could not verify/);
+  expect(onInvite).toHaveBeenCalledOnce();
+  expect(onAdd).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalled();
+  expect(document.body.textContent).not.toContain(invite);
+});
+
 it('keeps pairing available while the terminal instructions are folded', () => {
   render(<AddMachine onAdd={vi.fn()} />);
   expect(field()).toBeVisible();

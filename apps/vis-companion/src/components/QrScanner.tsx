@@ -300,7 +300,7 @@ export function QrScannerView({
             </span>{' '}
             {noHitYet
               ? 'Nothing yet — fill the frame with the code, or take a photo instead'
-              : 'Point at the QR in your terminal — it reads itself'}
+              : 'Point the camera at the Vis QR code'}
           </p>
         )}
       </div>

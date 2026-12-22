@@ -22,7 +22,7 @@ function decode(image: ImageData): string | null {
     // A terminal QR is white-on-dark: inverted. Never drop this.
     inversionAttempts: 'attemptBoth',
   });
-  const text = found?.data?.trim();
+  const text = found?.data;
   return text ? text : null;
 }
 
@@ -142,7 +142,7 @@ export async function scanWithNativeScanner(): Promise<string | null> {
     hint: NATIVE_HINT_QR_CODE,
     cameraDirection: NATIVE_CAMERA_BACK,
     scanOrientation: NATIVE_ORIENTATION_ADAPTIVE,
-    scanInstructions: 'Point at the pairing QR in your terminal',
+    scanInstructions: 'Point the camera at the Vis QR code',
     scanButton: false,
     scanText: ' ',
     cancelButtonAccessibilityLabel: 'Cancel QR scan',

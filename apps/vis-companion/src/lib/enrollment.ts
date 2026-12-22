@@ -56,6 +56,13 @@ export interface EnrollmentPrompt {
   join(consent: { enroll: boolean; storeLocally: boolean }): Promise<boolean>;
 }
 
+const invitationPattern = /^vis:\/\/invite\/(person|device)\/([0-9a-f]{64})#[0-9a-f]{64}$/;
+
+// Classification only. The channel still has to verify this exact scan.
+export function isPersonInvitation(scan: string) {
+  return invitationPattern.exec(scan)?.[1] === 'person';
+}
+
 // Match Invitation::issue byte for byte. Do not normalize whitespace, escapes,
 // fragments, or case. A different mode requires a different user action.
 export async function prepareEnrollment(
@@ -63,7 +70,7 @@ export async function prepareEnrollment(
   action: Mode,
   offer: VerifiedOffer,
 ): Promise<EnrollmentPrompt | null> {
-  const match = /^vis:\/\/invite\/(person|device)\/([0-9a-f]{64})#[0-9a-f]{64}$/.exec(scan);
+  const match = invitationPattern.exec(scan);
   if (!match || offer.scan !== scan || match[1] !== action || offer.mode !== action || offer.gatewayId.length !== 32) return null;
   const { inviter, machine, expiresAt } = offer;
   const begin = offer.begin.bind(offer);

@@ -7,6 +7,8 @@ import { Fragment, Suspense, lazy, useMemo, useEffect, useId, useRef, useState, 
 import type { GatewayConn } from '../lib/types';
 import { useClock } from '../lib/clock';
 import { GatewayClient, GatewayError } from '../lib/gateway';
+import { Enrollment } from './Enrollment';
+import { isPersonInvitation, type EnrollmentPrompt } from '../lib/enrollment';
 import { parsePairing, parsePairingUrl } from '../lib/pairing';
 import {
   REACH_HINT,
@@ -799,27 +801,50 @@ function PairCommand({ value }: { value: string }) {
   );
 }
 
-/**
- * THE ONE WAY IN, explained in the order it happens: the pairing link (or its QR)
- * printed by `vis-agent gateway pair`, scanned or pasted, or an address typed by hand.
- * All of it ends in the same handshake, so all of it reports the same reason when a
- * machine cannot be reached.
- *
- * It used to be two cards, "Pairing link" and "URL + token", each with its own verb:
- * two forms for one handshake, stretched across a desktop with the reader left to
- * work out which was theirs — and neither said what to run on the other machine.
- */
-export function AddMachine({
-  onAdd,
-  initialAddress = '',
-}: {
+export type ReviewInvitation = (scan: string, signal: AbortSignal) => Promise<EnrollmentPrompt | null>;
+
+type ConnectionFormProps = {
+  onInvite?: ReviewInvitation;
   initialAddress?: string;
   onAdd: (conn: GatewayConn, makeActive?: boolean) => Promise<void>;
+};
+
+async function verifyInvitation(scan: string, signal: AbortSignal, review?: ReviewInvitation) {
+  try {
+    const prompt = await review?.(scan, signal);
+    if (!signal.aborted && prompt?.mode === 'person') return prompt;
+    prompt?.dismiss();
+  } catch {
+    // A failed invitation never falls back to pairing.
+  }
+  return null;
+}
+
+export function AddMachine(props: ConnectionFormProps) {
+  const [invitation, setInvitation] = useState<EnrollmentPrompt | null>(null);
+  const channel = useRef<AbortController | null>(null);
+  useEffect(() => () => channel.current?.abort(), []);
+
+  async function review(scan: string) {
+    channel.current?.abort();
+    const ctrl = new AbortController();
+    channel.current = ctrl;
+    const prompt = await verifyInvitation(scan, ctrl.signal, props.onInvite);
+    if (prompt) setInvitation(prompt);
+    else ctrl.abort();
+    return Boolean(prompt);
+  }
+
+  if (!invitation) return <ConnectionForm {...props} review={review} />;
+  return <Enrollment prompt={invitation} onClose={() => {
+    channel.current?.abort();
+    setInvitation(null);
+  }} />;
+}
+
+function ConnectionForm({ onAdd, initialAddress = '', onInvite, review }: ConnectionFormProps & {
+  review: (scan: string) => Promise<boolean>;
 }) {
-  // ONE FIELD TAKES WHATEVER THE TERMINAL PRINTED: the `vis://` link, its JSON, or
-  // a bare address. Two forms for one handshake made the reader choose between
-  // them before knowing what the difference was; the difference is a token, and
-  // only a bare address is missing one, so that is the only time it is asked for.
   const [payload, setPayload] = useState(initialAddress);
   const [token, setToken] = useState('');
   const [msg, setMsg] = useState<{ kind: 'ok' | 'warn' | 'err'; text: string } | null>(null);
@@ -940,11 +965,27 @@ export function AddMachine({
 
   // A pairing link carries its own token; a typed address may skip the scheme,
   // so it is supplied instead of refused, and the token field stands beside it.
+  const person = isPersonInvitation(payload);
   const link = parsePairingUrl(payload);
   const address = link ? null : normalizeGatewayUrl(payload);
   const asksToken = Boolean(address);
 
+  function checkInvitation(scan: string) {
+    setPayload('');
+    setToken('');
+    setMsg(null);
+    setBusy(true);
+    const unavailable = () => setMsg({ kind: 'err', text: onInvite
+      ? 'Could not verify the invitation. Ask for a new one.'
+      : 'This Companion cannot accept person invitations yet.' });
+    return review(scan).then(verified => {
+      if (!verified) unavailable();
+    }, unavailable).finally(() => setBusy(false));
+  }
+
   async function add() {
+    if (busy) return;
+    if (person) return checkInvitation(payload);
     if (link) {
       await tryConn(link);
       return;
@@ -959,6 +1000,7 @@ export function AddMachine({
     await tryConn({ url: address, token: token.trim() || undefined, label: hostOf(address) });
   }
 
+  const action = person ? 'Review invitation' : 'Pair';
   const secondsLeft = run
     ? Math.max(
         0,
@@ -973,6 +1015,10 @@ export function AddMachine({
           <QrScanner
             onResult={(raw) => {
               setScanning(false);
+              if (isPersonInvitation(raw)) {
+                void checkInvitation(raw);
+                return;
+              }
               const conn = parsePairing(raw);
               if (!conn) {
                 setMsg({ kind: 'err', text: 'QR is not a Vis pairing code' });
@@ -1003,7 +1049,8 @@ export function AddMachine({
         <Input
           inputClassName="bg-transparent px-0"
           aria-label="Pairing link or machine address"
-          placeholder="Link or address"
+          placeholder={onInvite ? 'Invitation, pairing link or address' : 'Link or address'}
+          disabled={busy}
           value={payload}
           onChange={(event) => {
             setPayload(event.target.value);
@@ -1029,8 +1076,8 @@ export function AddMachine({
           </Button>
           <Button
             size="icon"
-            aria-label={busy ? 'Pairing…' : 'Pair'}
-            title="Pair"
+            aria-label={busy ? 'Connecting…' : action}
+            title={action}
             onClick={add}
             disabled={busy || !payload.trim()}
           >
@@ -1044,6 +1091,7 @@ export function AddMachine({
           type="password"
           autoComplete="off"
           aria-label="Bearer token"
+          disabled={busy}
           placeholder={initialAddress ? 'Bearer token' : 'Bearer token (optional on loopback)'}
           value={token}
           onChange={(event) => setToken(event.target.value)}

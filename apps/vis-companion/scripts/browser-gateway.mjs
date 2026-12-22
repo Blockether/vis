@@ -22,16 +22,21 @@ const entry = `
 import { createElement } from 'react';
 import { PersonalNotes } from './src/components/PersonalNotes';
 import { createRoot } from 'react-dom/client';
-import { Enrollment } from './src/components/Enrollment';
+import { AddMachine } from './src/components/Machines';
 import { connectBrowser } from './src/lib/browser-channel';
 import { RemoveMember } from './src/components/RemoveMember';
 import { ProjectSharing } from './src/components/ProjectSharing';
 import { CouncilNote } from './src/components/CouncilNote';
 import { enrollOwner, browserLogin } from './src/lib/browser-join';
-import { loadConnections, saveConnections } from './src/lib/storage';
+import { getActiveUrl, getPrimaryUrl, loadConnections, saveConnections, setActiveUrl, setPrimaryUrl } from './src/lib/storage';
 import { HeaderTally, HeaderTitle, NewSessionButton, SectionHeader } from './src/components/SessionNavigator';
 window.saved = loadConnections;
-window.remember = label => saveConnections([{ url: location.origin, label }]);
+window.remember = async connections => {
+  await saveConnections(connections);
+  await setPrimaryUrl(connections[0].url);
+  await setActiveUrl(connections[1].url);
+};
+window.selection = async () => [await getPrimaryUrl(), await getActiveUrl()];
 window.activate = async function([id, epoch, key]) {
   const module = await WebAssembly.compile(await (await fetch('/join.wasm')).arrayBuffer());
   const lease = new AbortController();
@@ -185,7 +190,7 @@ window.login = async function({ id, epoch, doc, key, owner }) {
   show(project);
   return project.id;
 };
-window.mount = async function({ scan, link, id, epoch, expiry, scenario, ticket }) {
+window.mount = async function({ link, id, epoch, expiry, scenario, ticket }) {
   const module = await WebAssembly.compile(await (await fetch('/join.wasm')).arrayBuffer());
   const lease = new AbortController();
   const post = (key, args) => fetch('/exchange', {
@@ -210,23 +215,27 @@ window.mount = async function({ scan, link, id, epoch, expiry, scenario, ticket 
     return response.status === 403;
   }
   let next;
-  const prompt = await connectBrowser(scan, {
-    scan: link, mode: 'person', gatewayId: new Uint8Array(id), gatewayEpoch: epoch,
-    expiresAt: expiry, inviter: 'Alice', machine: 'Test', closed: lease.signal,
-    active: () => Date.now() < expiry,
-    async begin(...args) {
-      if (scenario === 'approve' && !await rejected('invalid')) throw new Error('Accepted invalid ticket');
-      const [doc, key] = await exchange(ticket, args);
-      next = key;
-      return doc;
-    },
-    async apply(...args) {
-      if (scenario === 'approve' && !await rejected(ticket)) throw new Error('Accepted spent ticket');
-      return exchange(next, scenario === 'bad-proof' ? args.reverse() : args);
-    },
-  }, module);
-  if (!prompt) throw new Error('Invalid prompt');
-  createRoot(document.querySelector('main')).render(createElement(Enrollment, { prompt, onClose() {} }));
+  const onInvite = (scan, signal) => {
+    signal.addEventListener('abort', () => lease.abort(), { once: true });
+    return connectBrowser(scan, {
+      scan: link, mode: 'person', gatewayId: new Uint8Array(id), gatewayEpoch: epoch,
+      expiresAt: expiry, inviter: 'Alice', machine: 'Test', closed: lease.signal,
+      active: () => Date.now() < expiry,
+      async begin(...args) {
+        if (scenario === 'approve' && !await rejected('invalid')) throw new Error('Accepted invalid ticket');
+        const [doc, key] = await exchange(ticket, args);
+        next = key;
+        return doc;
+      },
+      async apply(...args) {
+        if (scenario === 'approve' && !await rejected(ticket)) throw new Error('Accepted spent ticket');
+        return exchange(next, scenario === 'bad-proof' ? args.reverse() : args);
+      },
+    }, module);
+  };
+  createRoot(document.querySelector('main')).render(createElement(AddMachine, {
+    onInvite, onAdd: () => { throw new Error('Unexpected owner pairing'); },
+  }));
 };`;
 const input = root + 'private-entry.jsx';
 const info = companionBuildInfo();
@@ -247,21 +256,27 @@ assert.ok(script);
 async function run(engine) {
   const browser = await engine.launch();
   try {
-    const touch = engine === webkit;
     const context = await browser.newContext({
-      serviceWorkers: 'block', isMobile: touch, hasTouch: touch,
-      viewport: touch ? { width: 375, height: 812 } : { width: 1280, height: 800 },
+      serviceWorkers: 'block', isMobile: true, hasTouch: true,
+      viewport: engine === webkit ? { width: 375, height: 812 } : { width: 1280, height: 800 },
     });
     const page = await context.newPage();
     const separate = await browser.newContext({ serviceWorkers: 'block' });
     const alice = await separate.newPage();
-    const savedConnection = [{ url: new URL(origin).origin, label: privateLabel }];
-    const checkSaved = async () => assert.deepEqual(await page.evaluate(() => window.saved()), savedConnection);
+    const existing = [
+      { url: 'https://primary.invalid', label: privateLabel, token: privateLabel + '-one' },
+      { url: 'https://current.invalid', label: privateLabel + '-two', token: privateLabel + '-two' },
+    ];
+    const saved = engine === webkit ? existing : [];
+    const checkSaved = async () => {
+      assert.deepEqual(await page.evaluate(() => window.saved()), saved);
+      assert.deepEqual(await page.evaluate(() => window.selection()), saved.length ? saved.map(c => c.url) : [null, null]);
+    };
     const load = async (target = page) => {
       await target.addScriptTag({ content: script, type: 'module' });
       await target.waitForFunction(() => typeof window.saved === 'function');
     };
-    const press = locator => touch ? locator.tap() : locator.click();
+    const press = locator => locator.tap();
     let denied, dropped;
     page.on('requestfailed', request => { if (request.url() === origin + 'exchange') dropped++; });
     page.on('response', response => { if (response.status() === 403) denied++; });
@@ -305,13 +320,40 @@ async function run(engine) {
       }
       await page.addScriptTag({ content: decoder });
       await load();
-      if (name === 'disconnect') {
-        assert.deepEqual(await page.evaluate(() => window.saved()), []);
-      } else {
-        await checkSaved();
-      }
+      if (name === 'disconnect' && saved.length) await page.evaluate(data => window.remember(data), saved);
+      await checkSaved();
       const scan = await decode(page, modules);
-      await page.evaluate(data => window.mount(data), { scan, link, id, epoch, expiry, ticket, scenario: name });
+      await page.evaluate(data => window.mount(data), { link, id, epoch, expiry, ticket, scenario: name });
+      if (name === 'approve' || name === 'decline') {
+        await page.evaluate(bits => {
+          const width = Math.sqrt(bits.length);
+          const canvas = document.createElement('canvas');
+          canvas.width = canvas.height = (width + 8) * 5;
+          const ctx = canvas.getContext('2d');
+          const paint = () => {
+            ctx.fillStyle = 'white';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.fillStyle = 'black';
+            bits.forEach((dark, i) => {
+              if (dark) ctx.fillRect((4 + i % width) * 5, (4 + Math.floor(i / width)) * 5, 5, 5);
+            });
+          };
+          Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia: async () => {
+            const stream = canvas.captureStream(10);
+            window.camera = stream;
+            const timer = setInterval(() => stream.active ? paint() : clearInterval(timer), 100);
+            paint();
+            return stream;
+          } } });
+        }, modules);
+        await press(page.getByRole('button', { name: 'Scan QR' }));
+        await page.getByText('Alice', { exact: true }).waitFor();
+        assert.equal(await page.evaluate(() => window.camera.active), false);
+      } else {
+        await page.getByLabel('Pairing link or machine address').fill(scan);
+        await press(page.getByRole('button', { name: 'Review invitation' }));
+      }
+      await checkSaved();
       const join = page.getByRole('button', { name: 'Join' });
       assert.ok(await join.isDisabled());
       assert.equal(calls, 0);
@@ -533,8 +575,6 @@ async function run(engine) {
         assert.equal(ownerCalls, 22);
         assert.equal(calls, 27);
       }
-      // Keep the first attempt fresh. Model an existing private label on retry.
-      if (name === 'disconnect') await page.evaluate(label => window.remember(label), privateLabel);
       await checkSaved();
       assert.equal(unexpected, false);
     }

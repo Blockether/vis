@@ -41,7 +41,7 @@ import { AppearanceRows, GeneralRow } from './settings/AppearanceRows';
 import { appearanceMatches } from '../lib/appearance';
 import { Switch } from '@/components/ui/switch';
 import { Text } from '@/components/ui/text';
-import { AddMachine, MachineIdentity, MachineRows } from '../components/Machines';
+import { AddMachine, MachineIdentity, MachineRows, type ReviewInvitation } from '../components/Machines';
 import { useFleetHealth } from '../components/fleet-health';
 import { ThisComputer } from '../components/ThisComputer';
 import {
@@ -90,6 +90,8 @@ type SettingsDialogProps = {
   providerId?: string;
   /** Open this machine immediately, for example from a locked inherited setting (#373). */
   machineUrl?: string;
+  /** Only a host with a verified invitation channel can accept new members. */
+  onInvite?: ReviewInvitation;
   /** Pairing is setup, and setup happens HERE — never by leaving this dialog. */
   onAddMachine: (conn: GatewayConn, makeActive?: boolean) => Promise<void>;
   onRename?: (conn: GatewayConn, label: string | undefined) => void | Promise<void>;
@@ -263,6 +265,7 @@ function useSettingsDialog({
   notice,
   onDismissNotice,
   onAddMachine,
+  onInvite,
   onRename,
   onSelectAddress,
   onClose,
@@ -433,7 +436,7 @@ function useSettingsDialog({
 
   return {
     gateways, providerMachineUrl, providerId, startOnMachines, notice, onDismissNotice,
-    onAddMachine, onRename, onSelectAddress, onClose, contextSession,
+    onAddMachine, onInvite, onRename, onSelectAddress, onClose, contextSession,
     local, appearance, setAppearance, pref, speechPrefs, themeSave, fontSave,
     err, setErr, isAdding, setIsAdding, addRef, search, setSearch, searchInput, needle,
     clearSearch, clearSearchText, chooseTheme, changeSpeech, selected, expandedId, setExpandedId,
@@ -542,6 +545,7 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
       {isAdding && (
         <div ref={addRef} className="settings-expanded px-(--layout-gutter) pb-(--layout-sm)">
           <AddMachine
+            onInvite={model.onInvite}
             onAdd={async (conn, makeActive) => {
               await onAddMachine(conn, makeActive);
               setIsAdding(false);

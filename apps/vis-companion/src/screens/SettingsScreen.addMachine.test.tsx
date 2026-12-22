@@ -43,6 +43,25 @@ const open = (onClose: () => void = () => {}) =>
 const field = () => screen.queryByRole('textbox', { name: 'Pairing link or machine address' });
 
 describe('adding a machine from the settings dialog', () => {
+  it.each([[], [MACHINE]].map(gateways => ({ gateways })))('reviews an invitation with or without saved machines %#', async ({ gateways }) => {
+    const onAddMachine = vi.fn();
+    const onInvite = vi.fn(async () => ({
+      mode: 'person' as const, inviter: 'Alice', machine: 'Studio', expiresAt: Date.now() + 30000,
+      dismiss: vi.fn(), pendingQr: () => null, join: vi.fn(),
+    }));
+    renderOpenBands(<SettingsDialog gateways={gateways} startOnMachines onAddMachine={onAddMachine} onInvite={onInvite} />);
+    if (gateways.length) await userEvent.click(screen.getByRole('button', { name: 'Add machine' }));
+    const user = userEvent.setup();
+    await user.click(field()!);
+    await user.paste('vis://invite/person/' + 'a'.repeat(64) + '#' + 'b'.repeat(64));
+    await user.click(screen.getByRole('button', { name: 'Review invitation' }));
+    expect(await screen.findByText('Alice')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Not now' }));
+    expect(field()).toHaveValue('');
+    expect(onAddMachine).not.toHaveBeenCalled();
+    expect(onInvite).toHaveBeenCalledOnce();
+  });
+
   it('accepts a replacement token or pairing link at the rejected machine', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => String(input).includes('/v1/settings')
       ? Response.json({ error: { type: 'unauthorized', message: 'Token refused' } }, { status: 401 })
