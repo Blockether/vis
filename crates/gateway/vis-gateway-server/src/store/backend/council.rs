@@ -10,6 +10,7 @@ use vis_crypto::{
     genesis::{Genesis, HostedSession, HumanId, Kind, Participant},
 };
 use vis_store::{Error, Result};
+use vis_store_sqlite::ownership::session::{PersonalPin, SessionPin, SessionStorePins};
 use vis_store_sqlite::spaces::{Spaces, membership::Address};
 
 /// Local host assignments only. Resolve by hosted session, never by a message
@@ -18,6 +19,7 @@ pub(in crate::store) struct Assigned<'a> {
     pub owner: HumanId,
     pub members: &'a dyn Members,
     pub store: &'a vis_store_sqlite::SqliteStore,
+    pub personal: Option<PersonalPin<'a>>,
     pub expires_at: u64,
 }
 
@@ -51,6 +53,7 @@ impl Roster {
                     session,
                     owner: assigned.owner,
                     store: assigned.store,
+                    personal: assigned.personal,
                     members: assigned.members,
                     expires_at: assigned.expires_at,
                     membership: generation(Address::person(assigned.owner))?,
@@ -72,6 +75,7 @@ pub(in crate::store) struct Ownership<'a> {
     pub owner: HumanId,
     pub members: &'a dyn Members,
     pub store: &'a vis_store_sqlite::SqliteStore,
+    pub personal: Option<PersonalPin<'a>>,
     pub session: HostedSession<'a>,
     pub membership: NonZeroU64,
     pub incarnation: NonZeroU64,
@@ -136,7 +140,10 @@ pub(in crate::store) fn with_roster<T>(
     }
     let mut session_owners = std::collections::BTreeMap::new();
     let mut selected = Vec::new();
-    let mut pins = Vec::with_capacity(owners.len());
+    let mut pins: Vec<SessionStorePins<'_>> = Vec::new();
+    let mut stores = std::collections::BTreeMap::new();
+    let mut isolated = std::collections::BTreeMap::new();
+    let mut people = std::collections::BTreeMap::new();
 
     for row in owners {
         let id = row.session.local_id(host).map_err(|_| denied())?;
@@ -148,18 +155,42 @@ pub(in crate::store) fn with_roster<T>(
             row: pin,
             subject: label(host.id(), row.owner.id()),
         };
-        // One gateway uses one session store. Never validate a row in another database.
-        if !std::ptr::eq(row.store, owners[0].store) {
+        let index = *stores
+            .entry(std::ptr::from_ref(row.store))
+            .or_insert_with(|| {
+                pins.push(SessionStorePins {
+                    store: row.store,
+                    sessions: Vec::new(),
+                });
+                pins.len() - 1
+            });
+        // A Personal store cannot also serve another owner or unscoped sessions.
+        let dedicated = row.personal.map(|_| row.owner);
+        if isolated
+            .insert(index, dedicated)
+            .is_some_and(|prior| prior != dedicated)
+        {
             return Err(denied());
         }
-        pins.push((binding, id));
-        // Membership is space-specific, but ownership belongs to the hosted session.
+        // Neither another space nor a second copy of a store can rebind a leader.
+        let identity = (index, binding.row.clone(), row.personal);
+        if people
+            .insert(*row.owner.id().as_bytes(), identity.clone())
+            .is_some_and(|prior| prior != identity)
+        {
+            return Err(denied());
+        }
         if session_owners
             .insert(id, row.owner)
             .is_some_and(|owner| owner != row.owner)
         {
             return Err(denied());
         }
+        pins[index].sessions.push(SessionPin {
+            owner: binding,
+            id,
+            personal: row.personal,
+        });
         let session = Address::verified(Participant::Session(row.session), host)?;
         for (address, generation) in [
             (Address::person(row.owner), row.membership),
@@ -174,11 +205,6 @@ pub(in crate::store) fn with_roster<T>(
     }
     spaces.with_session_roster(&gateway, host, &selected, || {
         let run = || operation(Locked(host, owners));
-        match owners.first() {
-            Some(first) => {
-                vis_store_sqlite::ownership::session::with_pinned(first.store, &pins, run)
-            }
-            None => run(),
-        }
+        vis_store_sqlite::ownership::session::with_pinned(&pins, run)
     })?
 }

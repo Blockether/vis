@@ -20,7 +20,7 @@ pub(in crate::store) struct Caller<'a> {
 /// No raw archive, grant, or general fetch may escape the roster check.
 pub(in crate::store) struct Attachments<'a> {
     archive: &'a mut Archive,
-    sessions: &'a vis_store_sqlite::SqliteStore,
+    sessions: &'a [Ownership<'a>],
     policy: &'a Policy,
     proof: &'a Interactive<'a>,
     caller: Caller<'a>,
@@ -60,7 +60,9 @@ impl Attachments<'_> {
         project_id: &str,
     ) -> Result<i64> {
         use vis_store::CouncilStore;
-        separate_store(self.sessions, council)?;
+        for row in self.sessions {
+            separate_store(row.store, council)?;
+        }
         let current = || self.proof.current();
         let (mut author, sender) = Self::admit(
             self.archive,
@@ -103,7 +105,9 @@ impl Attachments<'_> {
         entry: i64,
         deliver: impl FnOnce(Vec<u8>),
     ) -> Result<()> {
-        separate_store(self.sessions, council)?;
+        for row in self.sessions {
+            separate_store(row.store, council)?;
+        }
         let current = || self.proof.current();
         let (reader, incarnation) = Self::admit(
             self.archive,
@@ -241,7 +245,7 @@ impl Archive {
                 self.with_sessions(host, spaces, &owners, check, |archive, (policy, caller)| {
                     operation(Attachments {
                         archive,
-                        sessions: owners.first().ok_or_else(denied)?.store,
+                        sessions: &owners,
                         policy,
                         proof,
                         caller,

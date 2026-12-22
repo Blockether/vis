@@ -1293,7 +1293,15 @@ fn renewed_fetch_approval_selects_only_one_attachment_revision_after_restart() {
     });
 }
 
+#[test]
+fn separate_personal_stores_can_exchange_only_the_reviewed_attachment() {
+    crate::client_proof::tests::enrollment::credentials::council::with_clients(|clients| {
+        check_clients(clients, Scenario::Personal)
+    });
+}
+
 enum Scenario {
+    Personal,
     Revisions,
     SeparateShares,
     Logout,
@@ -1325,8 +1333,35 @@ fn check_clients<const N: usize>(
         let active = std::cell::Cell::new(true);
         let pins =
             SessionPins::open(dir, host.id(), |id| id == owner.id() || active.get()).unwrap();
-        let from = create(&pins, &store, host.id(), owner.id());
-        let to = create(&pins, &store, host.id(), reader.id());
+        use vis_store::{NavigationStore, NewProject};
+        use vis_store_sqlite::ownership::session::{Binding, PersonalPin};
+        let second = SqliteStore::memory().unwrap();
+        let personal = matches!(scenario, Scenario::Personal);
+        let recipient_store = if personal { &second } else { &store };
+        let setup = |sessions: &SqliteStore, human: IdentityId, root: &str| {
+            if !personal {
+                return (create(&pins, sessions, host.id(), human), None);
+            }
+            pins.provision(sessions, human).unwrap();
+            let binding = Binding {
+                row: pins.owner(host.id(), human).unwrap(),
+                subject: session::label(host.id(), human),
+            };
+            let project = sessions
+                .project_create(&NewProject {
+                    owner_id: Some(binding.row.clone()),
+                    name: "Personal".into(),
+                    root: Some(root.into()),
+                    ..Default::default()
+                })
+                .unwrap();
+            let id = binding
+                .create_personal(sessions, &project.id, root, || true)
+                .unwrap();
+            (id, Some(project.id))
+        };
+        let (from, source) = setup(&store, owner.id(), "/author/files");
+        let (to, destination) = setup(recipient_store, reader.id(), "/reader/files");
         let sending = host.session(&from).unwrap();
         let receiving = host.session(&to).unwrap();
         let address = |session| Address::verified(Participant::Session(session), &host).unwrap();
@@ -1354,7 +1389,18 @@ fn check_clients<const N: usize>(
                     return None;
                 },
                 members: &pins,
-                store: &store,
+                personal: if id == from {
+                    source.as_deref().map(|project| PersonalPin {
+                        project,
+                        root: "/author/files",
+                    })
+                } else {
+                    destination.as_deref().map(|project| PersonalPin {
+                        project,
+                        root: "/reader/files",
+                    })
+                },
+                store: if id == to { recipient_store } else { &store },
                 expires_at: u64::MAX,
             })
         };
@@ -1377,7 +1423,18 @@ fn check_clients<const N: usize>(
         let snapshot =
             Snapshot::first(&gateway, publish.actor, "notes", "text/plain", b"shared").unwrap();
         let d = snapshot.descriptor();
+        // The approved copy belongs to a separate publishing project.
+        // Personal sessions never receive Share on their private directories.
         let project_id = "12345678-1234-1234-1234-123456789abc";
+        if let Some(personal_id) = source.as_deref() {
+            assert_ne!(personal_id, project_id);
+            db.replace_project(
+                owner,
+                personal_id,
+                &[(Right::Read, u64::MAX), (Right::Write, u64::MAX)],
+            )
+            .unwrap();
+        }
         let rights = [(Right::Read, u64::MAX), (Right::Share, u64::MAX)];
         let pin = db.replace_project(owner, project_id, &rights).unwrap();
         let review = |author, reader| Review {
@@ -1392,6 +1449,31 @@ fn check_clients<const N: usize>(
         let mut policy = Policy::default();
         policy.replace(&host, [review(&rows[0], &rows[1])]).unwrap();
         let grants = |_: crate::store::backend::council::Locked<'_>| Ok(());
+        if personal {
+            let mut swapped = [rows[0], rows[1]];
+            swapped[1].store = &store;
+            assert!(
+                db.with_sessions(&host, &mut spaces, &swapped, grants, |_, _| -> Result<()> {
+                    panic!("wrong store")
+                })
+                .is_err()
+            );
+            swapped[1] = rows[1];
+            swapped[1].personal = rows[0].personal;
+            assert!(
+                db.with_sessions(&host, &mut spaces, &swapped, grants, |_, _| -> Result<()> {
+                    panic!("wrong project")
+                })
+                .is_err()
+            );
+            swapped[1].personal = None;
+            assert!(
+                db.with_sessions(&host, &mut spaces, &swapped, grants, |_, _| -> Result<()> {
+                    panic!("missing project")
+                })
+                .is_err()
+            );
+        }
         let receiver = |db: &Archive| Session {
             current: &|| true,
             id: to.as_str(),
@@ -1596,6 +1678,50 @@ fn check_clients<const N: usize>(
         }
         assert!(send(&mut db, &mut spaces, &policy, 1).is_err());
         assert!(!db.db.contains(revision(scope, d)).unwrap());
+        if personal {
+            // Neither participant's private writer may double as the message store.
+            for alias in [&store, recipient_store] {
+                assert!(
+                    db.dispatch(
+                        (
+                            clients.client(0),
+                            Caller {
+                                session: &from,
+                                incarnation: n(3),
+                                access: access(&author, 1, Publish)
+                            }
+                        ),
+                        &host,
+                        &mut spaces,
+                        assigned,
+                        || Ok(&policy),
+                        |attachments| attachments.attach(
+                            alias,
+                            (&to, access(&recipient, 2, Fetch)),
+                            message("alias"),
+                            &snapshot,
+                            project_id
+                        )
+                    )
+                    .is_err()
+                );
+                assert!(!db.db.contains(revision(scope, d)).unwrap());
+            }
+            let private = Snapshot::first(
+                &gateway,
+                publish.actor,
+                "notes",
+                "text/plain",
+                b"private draft",
+            )
+            .unwrap();
+            assert!(publish_copy(&mut db, &mut spaces, &policy, 0, "private", &private).is_err());
+            assert!(
+                !db.db
+                    .contains(revision(scope, private.descriptor()))
+                    .unwrap()
+            );
+        }
         let id = send(&mut db, &mut spaces, &policy, 0).unwrap();
         assert_eq!(send(&mut db, &mut spaces, &policy, 0).unwrap(), id);
         assert!(
@@ -1707,6 +1833,7 @@ fn check_clients<const N: usize>(
                     Some(Assigned {
                         owner: outsider,
                         members: &pins,
+                        personal: None,
                         store: &store,
                         expires_at: u64::MAX,
                     })
@@ -2043,6 +2170,7 @@ fn one_hosted_session_has_one_owner_across_spaces() {
             space,
             owner,
             members: &pins,
+            personal: None,
             store: &store,
             session,
             membership: NonZeroU64::new(generation).unwrap(),
@@ -2067,6 +2195,7 @@ fn one_hosted_session_has_one_owner_across_spaces() {
                 (id == shared).then_some(Assigned {
                     owner: alice,
                     members: &pins,
+                    personal: None,
                     store: &store,
                     expires_at: u64::MAX,
                 })

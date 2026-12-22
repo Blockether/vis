@@ -244,6 +244,38 @@ impl SqliteStore {
         Ok(std::ptr::eq(a, b) || (a.identity.is_some() && a.identity == b.identity))
     }
 
+    /// Reserve each session writer without waiting. These read-only checks
+    /// roll back on drop. Never retry a callback that may have delivered bytes.
+    #[cfg(feature = "authority")]
+    pub(crate) fn hold_sessions<T>(
+        stores: &[&Self],
+        check: impl Fn(usize, &Connection) -> Result<()>,
+        operation: impl FnOnce() -> vis_store::Result<T>,
+    ) -> vis_store::Result<T> {
+        let mut guards = Vec::with_capacity(stores.len());
+        for store in stores {
+            let pool = store.pool()?;
+            guards.push(
+                pool.writer
+                    .try_lock()
+                    .map_err(|_| Error::Invalid("session writer unavailable"))?,
+            );
+        }
+        let mut locks = Vec::with_capacity(guards.len());
+        for conn in &mut guards {
+            conn.busy_timeout(Duration::ZERO).map_err(Error::from)?;
+            let held = rusqlite::Transaction::new_unchecked(conn, TransactionBehavior::Immediate);
+            conn.busy_timeout(WRITE_BUSY_TIMEOUT).map_err(Error::from)?;
+            let tx = held.map_err(Error::from)?;
+            locks.push(tx);
+        }
+        // Validate only once every database is reserved.
+        for (index, tx) in locks.iter().enumerate() {
+            check(index, tx)?;
+        }
+        operation()
+    }
+
     pub fn store_version(&self) -> Result<Option<StoreVersion>> {
         let pool = self.pool()?;
         let Some(reader) = pool.readers.first() else {

@@ -199,9 +199,18 @@ impl Binding {
         root: &str,
         id: &str,
     ) -> vis_store::Result<Option<String>> {
-        store.read(|db|{
-            self.check(db)?;
-            db.query_row(
+        store.read(|db| self.personal_in(db, project, root, id))
+    }
+
+    fn personal_in(
+        &self,
+        db: &Connection,
+        project: &str,
+        root: &str,
+        id: &str,
+    ) -> crate::Result<Option<String>> {
+        self.check(db)?;
+        db.query_row(
                 "SELECT st.title FROM session_soul s
                  JOIN project p ON p.id=s.project_id AND p.owner_id=s.owner_id
                  JOIN session_state st ON st.id=(SELECT id FROM session_state
@@ -214,7 +223,6 @@ impl Binding {
                    AND s.imported_from IS NULL AND s.external_id IS NULL AND s.claimed_at IS NOT NULL",
                 params![id,self.row,project,root],|row|row.get(0)
             ).map_err(Into::into)
-        })
     }
 
     /// Check the owner and load the session in the same read transaction.
@@ -238,23 +246,61 @@ impl Binding {
     }
 }
 
-/// Hold the session writer through one synchronous operation on separate stores.
-/// Never retry the callback: it may already have delivered content.
+/// The host supplies the exact project and root for a Personal leader.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct PersonalPin<'a> {
+    pub project: &'a str,
+    pub root: &'a str,
+}
+
+pub struct SessionPin<'a> {
+    pub owner: Binding,
+    pub id: &'a str,
+    pub personal: Option<PersonalPin<'a>>,
+}
+
+pub struct SessionStorePins<'a> {
+    pub store: &'a SqliteStore,
+    pub sessions: Vec<SessionPin<'a>>,
+}
+
+impl std::fmt::Debug for PersonalPin<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PersonalPin(..)")
+    }
+}
+impl std::fmt::Debug for SessionPin<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SessionPin(..)")
+    }
+}
+impl std::fmt::Debug for SessionStorePins<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SessionStorePins(..)")
+    }
+}
+
+/// Hold every session writer through one operation on separate stores.
 pub fn with_pinned<T>(
-    store: &SqliteStore,
-    pins: &[(Binding, &str)],
+    groups: &[SessionStorePins<'_>],
     operation: impl FnOnce() -> vis_store::Result<T>,
 ) -> vis_store::Result<T> {
-    store
-        .try_write_maintenance(|db| {
-            for (binding, id) in pins {
-                if binding.resume_in(db, id)?.is_none() {
-                    return Err(Error::Invalid("unbound session owner"));
+    let stores: Vec<_> = groups.iter().map(|group| group.store).collect();
+    SqliteStore::hold_sessions(
+        &stores,
+        |index, db| {
+            for pin in &groups[index].sessions {
+                if let Some(personal) = pin.personal {
+                    pin.owner
+                        .personal_in(db, personal.project, personal.root, pin.id)?;
+                } else {
+                    pin.owner.require_active(db, pin.id)?;
                 }
             }
-            Ok(operation())
-        })?
-        .ok_or(vis_store::Error::Invalid("session writer unavailable"))?
+            Ok(())
+        },
+        operation,
+    )
 }
 
 #[cfg(test)]
@@ -399,6 +445,82 @@ mod tests {
     }
 
     #[test]
+    fn busy_recipient_releases_all_writers_without_delivery_or_retry() {
+        let first = crate::private::tests::Directory::new();
+        let second = crate::private::tests::Directory::new();
+        let sender = SqliteStore::open(&first.0).unwrap();
+        let reader = SqliteStore::open(&second.0).unwrap();
+        let setup = |store: &SqliteStore, name: &str| {
+            let owner = Binding {
+                row: provision(store, name).unwrap(),
+                subject: name.to_owned(),
+            };
+            let id = owner
+                .create(
+                    store,
+                    &NewSession {
+                        root: "/private".into(),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            (owner, id)
+        };
+        let (alice, from) = setup(&sender, "alice");
+        let (bob, to) = setup(&reader, "bob");
+        let groups = [
+            SessionStorePins {
+                store: &sender,
+                sessions: vec![SessionPin {
+                    owner: alice,
+                    id: &from,
+                    personal: None,
+                }],
+            },
+            SessionStorePins {
+                store: &reader,
+                sessions: vec![SessionPin {
+                    owner: bob,
+                    id: &to,
+                    personal: None,
+                }],
+            },
+        ];
+        let connections = [&sender, &reader].map(|store| {
+            let db = Connection::open(store.path().unwrap()).unwrap();
+            db.busy_timeout(std::time::Duration::ZERO).unwrap();
+            db
+        });
+        let reserve = |i: usize| connections[i].execute_batch("BEGIN IMMEDIATE");
+        let release = |i: usize| connections[i].execute_batch("ROLLBACK").unwrap();
+        let deliveries = std::cell::Cell::new(0);
+        let deliver = || {
+            with_pinned(&groups, || {
+                deliveries.set(deliveries.get() + 1);
+                for i in 0..2 {
+                    assert_eq!(
+                        reserve(i).unwrap_err().sqlite_error_code(),
+                        Some(rusqlite::ErrorCode::DatabaseBusy)
+                    );
+                }
+                Ok(())
+            })
+        };
+        reserve(1).unwrap();
+        assert!(deliver().is_err());
+        assert_eq!(deliveries.get(), 0);
+        reserve(0).unwrap();
+        release(0);
+        release(1);
+        deliver().unwrap();
+        assert_eq!(deliveries.get(), 1);
+        for i in 0..2 {
+            reserve(i).unwrap();
+            release(i);
+        }
+    }
+
+    #[test]
     fn pinned_session_cannot_be_deleted_by_another_connection() {
         let dir = crate::private::tests::Directory::new();
         let store = SqliteStore::open(&dir.0).unwrap();
@@ -418,8 +540,15 @@ mod tests {
         let other = Connection::open(store.path().unwrap()).unwrap();
         other.busy_timeout(std::time::Duration::ZERO).unwrap();
         let delete = || other.execute("DELETE FROM session_soul WHERE id=?1", [&id]);
-        let pins = [(binding, id.as_str())];
-        with_pinned(&store, &pins, || {
+        let pins = [SessionStorePins {
+            store: &store,
+            sessions: vec![SessionPin {
+                owner: binding,
+                id: &id,
+                personal: None,
+            }],
+        }];
+        with_pinned(&pins, || {
             assert_eq!(
                 delete().unwrap_err().sqlite_error_code(),
                 Some(rusqlite::ErrorCode::DatabaseBusy)
@@ -429,7 +558,7 @@ mod tests {
         .unwrap();
         assert_eq!(delete().unwrap(), 1);
         assert!(
-            with_pinned(&store, &pins, || -> vis_store::Result<()> {
+            with_pinned(&pins, || -> vis_store::Result<()> {
                 panic!("deleted session")
             })
             .is_err()
