@@ -723,6 +723,14 @@ iframe[data-scaled-preview] {
   background-size: 100% 14px;
   background-repeat: no-repeat;
 }
+/* Keep the count and clock centered without inline baseline rounding. */
+[data-digest-row] .type-tally {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+}
+
 /* Count from the right because empty results disappear. Share digit widths
    across the Activity heading, test groups and language rows. */
 [data-count-digits] {
