@@ -203,6 +203,8 @@ fn serve_login(
     } else {
         let target = restored.unwrap();
         let owner = personal::Owner::restore(&state.owner, &gateway, &db, &mut live);
+        assert_eq!(*owner.target.human.as_bytes(), scope.owner);
+        live.owner = Some(owner.target.human);
         let a = Authority::new(db, live);
         let mut prior = Zeroizing::new([0; 64]);
         pipe.read_exact(&mut *prior).unwrap();
@@ -210,7 +212,7 @@ fn serve_login(
         let replay = a.issue(target, &p, None).unwrap();
         assert!(a.finish(replay, target, &p, &read(&mut pipe)).is_err());
         let alice = if phase == 0 {
-            let credential = owner.login(&a, &gateway, &mut pipe, &post, &key, Some(&tickets[5]));
+            let credential = owner.login(&a, &gateway, &mut pipe, &post, &key, (&tickets[5], true));
             Some(credential)
         } else {
             None
@@ -227,7 +229,7 @@ fn serve_login(
         assert!(personal::page(&a, &current, target, &p, &ledger, scope.owner, None).is_err());
         login_post
             .accepted
-            .send(page((phase == 0).then_some(tickets[2].as_str())).unwrap())
+            .send(page(Some(if phase == 0 { &tickets[2] } else { &tickets[3] })).unwrap())
             .unwrap();
         if phase == 0 {
             let create = post.recv_timeout(WAIT).unwrap();
@@ -269,10 +271,44 @@ fn serve_login(
         assert_eq!(ack, [1]);
 
         if phase == 1 {
-            a.revoke(target).unwrap();
+            let alice = owner.login(
+                &a,
+                &gateway,
+                &mut pipe,
+                &post,
+                &tickets[1],
+                (&tickets[2], false),
+            );
+            let parties = owner.parties(&gateway);
+            let request = post.recv_timeout(WAIT).unwrap();
+            assert_eq!(request.proof, br#"{"remove":true}"#);
+            crate::client_proof::authority::Client {
+                authority: &a,
+                credential: &alice,
+                target: owner.target,
+                parties: &parties,
+            }
+            .remove_member(person)
+            .unwrap();
+            request
+                .accepted
+                .send(br#"{"value":true}"#.to_vec())
+                .unwrap();
+            let stale = post.recv_timeout(WAIT).unwrap();
+            assert!(personal::create(&a, &current, target, &p, &ledger, &stale.proof).is_err());
+            stale.accepted.send(b"null".to_vec()).unwrap();
             assert!(page(None).is_err());
             assert!(a.resume(target, &p, current.ticket()).is_err());
-            owner.login(&a, &gateway, &mut pipe, &post, &tickets[1], None);
+            assert!(a.issue(target, &p, None).is_err());
+            let retained =
+                personal::overview(&a, &alice, owner.target, &parties, owner.policy(), None)
+                    .unwrap();
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&retained).unwrap()["count"],
+                2
+            );
+            pipe.read_exact(&mut ack).unwrap();
+            assert_eq!(ack, [1]);
             pipe.write_all(current.ticket()).unwrap();
             send(&mut pipe, &login_post.proof);
         }

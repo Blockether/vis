@@ -57,6 +57,62 @@ impl Feed for Replay {
     }
 }
 
+pub(super) async fn remove_while_idle(
+    auth: &Authority<Host>,
+    (member, bob): (&Parties<'_>, &Credential),
+    (owner, alice): (&Parties<'_>, &Credential),
+    remove: impl FnOnce(),
+) {
+    let (writer, mut reader) = UnixStream::pair().unwrap();
+    let (other, mut retained) = UnixStream::pair().unwrap();
+    let feed = Replay::default();
+    feed.publish("initial");
+    let mut first = Box::pin(auth.serve_sse(
+        target(member, Surface::Native),
+        member,
+        bob.ticket(),
+        &feed,
+        writer,
+    ));
+    let mut second = Box::pin(auth.serve_sse(
+        target(owner, Surface::Native),
+        owner,
+        alice.ticket(),
+        &feed,
+        other,
+    ));
+    let mut buf = [0; 4096];
+    for (stream, peer) in [(&mut first, &mut reader), (&mut second, &mut retained)] {
+        let mut received = Vec::new();
+        while !String::from_utf8_lossy(&received).contains("initial") {
+            tokio::select! {
+                _ = &mut *stream => panic!("early close"),
+                result = peer.read(&mut buf) => received.extend_from_slice(&buf[..result.unwrap()]),
+                _ = tokio::time::sleep(Duration::from_secs(2)) => panic!("missing replay"),
+            }
+        }
+        assert!(
+            poll_fn(|cx| Poll::Ready(stream.as_mut().poll(cx)))
+                .await
+                .is_pending()
+        );
+    }
+    remove();
+    assert!(
+        timeout(Duration::from_secs(2), &mut first)
+            .await
+            .expect("idle stream still open")
+            .is_err()
+    );
+    assert_eq!(reader.read(&mut buf).await.unwrap(), 0);
+    feed.publish("retained-owner");
+    tokio::select! {
+        _ = &mut second => panic!("owner disconnected"),
+        result = retained.read(&mut buf) => assert!(std::str::from_utf8(&buf[..result.unwrap()]).unwrap().contains("retained-owner")),
+        _ = tokio::time::sleep(Duration::from_secs(2)) => panic!("owner stalled"),
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Stop {
     Logout,

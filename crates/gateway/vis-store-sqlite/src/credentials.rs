@@ -42,6 +42,11 @@ const SCHEMA: &str = "CREATE TABLE credential (
         ) STRICT;
         CREATE INDEX credential_reservation ON credential_key(gateway,fingerprint);";
 
+const REMOVALS: &str = "CREATE TABLE removed_member (
+            gateway BLOB NOT NULL, human BLOB NOT NULL,
+            PRIMARY KEY(gateway,human)
+        ) STRICT;";
+
 // Compare all objects, including implicit indexes, with a pristine database
 // built by the same SQLite library. Never learn the schema from the ledger.
 type Object = (String, String, String, Option<String>);
@@ -58,6 +63,7 @@ fn check_schema(db: &Connection) -> Result<()> {
     if EXPECTED.get().is_none() {
         let reference = Connection::open_in_memory()?;
         reference.execute_batch(SCHEMA)?;
+        reference.execute_batch(REMOVALS)?;
         let _ = EXPECTED.set(schema(&reference)?);
     }
     if EXPECTED.get() != Some(&schema(db)?) {
@@ -128,6 +134,15 @@ fn seal(db: &Connection) -> Result<[u8; 32]> {
         hash.update(row.get::<_, u64>(2)?.to_be_bytes());
         hash.update(Sha256::digest(row.get::<_, Vec<u8>>(4)?));
     }
+    // An empty removal list leaves all pre-migration anchors unchanged.
+    let mut query =
+        db.prepare("SELECT gateway,human FROM removed_member ORDER BY gateway,human")?;
+    let mut rows = query.query([])?;
+    while let Some(row) = rows.next()? {
+        hash.update([4]);
+        hash.update(row.get::<_, [u8; 32]>(0)?);
+        hash.update(row.get::<_, [u8; 32]>(1)?);
+    }
     Ok(hash.finalize().into())
 }
 
@@ -179,8 +194,20 @@ impl Credentials {
     pub fn open(dir: &Path, anchor: impl Anchor + 'static) -> Result<Self> {
         let mut db = crate::private::open(dir, "client-credentials.sqlite")?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if schema(&tx)?.is_empty() {
+        let objects = schema(&tx)?;
+        if objects.is_empty() {
             tx.execute_batch(SCHEMA)?;
+            tx.execute_batch(REMOVALS)?;
+        } else if !objects
+            .iter()
+            .any(|(_, name, _, _)| name == "removed_member")
+        {
+            let previous = Connection::open_in_memory()?;
+            previous.execute_batch(SCHEMA)?;
+            if objects != schema(&previous)? {
+                return Err(denied());
+            }
+            tx.execute_batch(REMOVALS)?;
         }
         verify(&tx, &anchor)?;
         tx.commit()?;
@@ -206,8 +233,7 @@ impl Credentials {
             return Err(denied());
         }
         tx.commit()?;
-        // Both stores may have advanced, but never return a late credential.
-        fresh().then_some(()).ok_or_else(denied)
+        Ok(())
     }
 
     /// Only after new enrollment. Revocation never releases a reservation.
@@ -225,6 +251,8 @@ impl Credentials {
                     if tx.execute("INSERT INTO credential_key(gateway,client,fingerprint,owner)
                         SELECT ?1,?2,?3,?4 WHERE NOT EXISTS (
                             SELECT 1 FROM credential_key WHERE gateway=?1 AND fingerprint=?3 AND owner<>?4
+                        ) AND NOT EXISTS (
+                            SELECT 1 FROM removed_member WHERE gateway=?1 AND human=?4
                         )", params![c.gateway, c.client, key, owner])? != 1 {
                         return Ok(0);
                     }
@@ -359,6 +387,40 @@ impl Credentials {
                     params![digest, c.gateway, c.client, c.approval, expected],
                 )
             },
+            &fresh,
+        )?;
+        // Never return a late credential. A committed removal, in contrast,
+        // must always notify the host to close active connections.
+        fresh().then_some(()).ok_or_else(denied)
+    }
+
+    /// Withdraw every device and keep the human barred from new enrollments.
+    /// Original approval keys name the gateway, the human and the device.
+    pub fn remove_member(
+        &mut self,
+        gateway: [u8; 32],
+        human: [u8; 32],
+        fresh: impl Fn() -> bool,
+    ) -> Result<()> {
+        self.write(
+            |tx| {
+                let count = tx.execute(
+                    "UPDATE credential SET revoked=1,digest=NULL
+                     WHERE gateway=?1 AND client IN (
+                        SELECT client FROM credential_key
+                        WHERE gateway=?1 AND owner=?2 AND rotated=0
+                        AND owner<>gateway AND owner<>client
+                     )",
+                    params![gateway, human],
+                )?;
+                if count == 0 {
+                    return Ok(0);
+                }
+                tx.execute(
+                    "INSERT INTO removed_member(gateway,human) VALUES(?,?)",
+                    params![gateway, human],
+                )
+            },
             fresh,
         )
     }
@@ -403,6 +465,77 @@ mod tests {
             epochs: [1, 2, 3],
             components: BTreeMap::from([([5; 32], [2; 32])]),
         }
+    }
+
+    fn member(gateway: u8, human: u8, device: u8) -> (Client, Approval) {
+        let client = Client {
+            gateway: [gateway; 32],
+            client: [device; 32],
+            approval: [human; 32],
+        };
+        let mut record = approval();
+        record.components = [gateway, human, device]
+            .into_iter()
+            .map(|id| ([id; 32], [id; 32]))
+            .collect();
+        (client, record)
+    }
+
+    #[test]
+    fn member_removal_blocks_every_device_and_pending_enrollment_after_restart() {
+        let dir = Directory::new();
+        let slot = Arc::new(Mutex::new(empty_seal()));
+        let open = || Credentials::open(&dir.0, TestSlot(slot.clone(), true));
+        let mut db = open().unwrap();
+        let (first, record) = member(1, 2, 3);
+        db.provision(first, &record).unwrap();
+        db.replace(first, 1, Some([9; 32]), || true).unwrap();
+        for (c, a) in [member(1, 2, 4), member(1, 5, 6), member(7, 2, 3)] {
+            db.provision(c, &a).unwrap();
+        }
+        let (pending, pins) = member(1, 2, 8);
+        let before = *slot.lock().unwrap();
+        for id in [1, 3, 99] {
+            assert!(db.remove_member(first.gateway, [id; 32], || true).is_err());
+        }
+        assert!(db.remove_member(first.gateway, [2; 32], || false).is_err());
+        assert_eq!(*slot.lock().unwrap(), before);
+        assert_eq!(db.generation(first, Some([9; 32])).unwrap(), 2);
+        db.remove_member(first.gateway, [2; 32], || true).unwrap();
+        assert!(db.generation(first, Some([9; 32])).is_err());
+        drop(db);
+        let mut db = open().unwrap();
+        assert!(db.replace(first, 2, None, || true).is_err());
+        assert!(db.generation(member(1, 2, 4).0, None).is_err());
+        assert_eq!(db.generation(member(1, 5, 6).0, None).unwrap(), 1);
+        assert_eq!(db.generation(member(7, 2, 3).0, None).unwrap(), 1);
+        assert!(db.provision(pending, &pins).is_err());
+        assert!(db.approval(pending).is_err());
+        assert_eq!(db.approval(first).unwrap(), record);
+        db.0.execute_batch("DROP TABLE removed_member").unwrap();
+        drop(db);
+        assert!(open().is_err());
+    }
+
+    #[test]
+    fn only_open_upgrades_the_exact_previous_schema_and_keeps_its_anchor() {
+        let dir = Directory::new();
+        let slot = Arc::new(Mutex::new(empty_seal()));
+        let open = || Credentials::open(&dir.0, TestSlot(slot.clone(), true));
+        let mut db = open().unwrap();
+        let (client, record) = member(1, 2, 3);
+        db.provision(client, &record).unwrap();
+        let before = *slot.lock().unwrap();
+        db.0.execute_batch("DROP TABLE removed_member").unwrap();
+        assert!(db.generation(client, None).is_err());
+        drop(db);
+        let db = open().unwrap();
+        assert_eq!(db.generation(client, None).unwrap(), 1);
+        assert_eq!(*slot.lock().unwrap(), before);
+        db.0.execute_batch("DROP TABLE removed_member; DROP INDEX credential_reservation")
+            .unwrap();
+        drop(db);
+        assert!(open().is_err());
     }
 
     #[test]
@@ -461,6 +594,23 @@ mod tests {
         assert!(db.approval(first).is_err());
         drop(db);
         assert!(open().is_err());
+    }
+
+    #[test]
+    fn committed_removal_still_reports_success_when_the_login_expires() {
+        let dir = Directory::new();
+        let slot = Arc::new(Mutex::new(empty_seal()));
+        let mut db = Credentials::open(&dir.0, TestSlot(slot, true)).unwrap();
+        let (device, record) = member(1, 2, 3);
+        db.provision(device, &record).unwrap();
+        let checks = std::cell::Cell::new(0);
+        db.remove_member(device.gateway, [2; 32], || {
+            checks.set(checks.get() + 1);
+            checks.get() <= 2
+        })
+        .unwrap();
+        assert_eq!(checks.get(), 2);
+        assert!(db.generation(device, None).is_err());
     }
 
     #[test]

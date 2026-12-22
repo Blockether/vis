@@ -16,7 +16,7 @@ use vis_store_sqlite::{
     ownership::session::browse::{Query, View},
 };
 
-struct Member {
+pub(super) struct Member {
     role: Role,
     target: Target,
     admission: Head,
@@ -68,7 +68,7 @@ pub(super) fn page(
     let policy = member_policy(t, ledger, member)?;
     overview(a, c, t, p, policy, next)
 }
-fn overview(
+pub(super) fn overview(
     a: &Authority<Host>,
     c: &Credential,
     t: Target,
@@ -254,7 +254,7 @@ impl Owner {
             client: &self.client,
         }
     }
-    fn policy(&self) -> Member {
+    pub(super) fn policy(&self) -> Member {
         let base = env::current_dir().unwrap().join("projects");
         if !base.exists() {
             std::fs::DirBuilder::new()
@@ -277,7 +277,7 @@ impl Owner {
         pipe: &mut UnixStream,
         post: &std::sync::mpsc::Receiver<crate::server::test_login::Post>,
         key: &str,
-        next: Option<&str>,
+        (next, seed): (&str, bool),
     ) -> Credential {
         let p = self.parties(gateway);
         let login = a.issue(self.target, &p, None).unwrap();
@@ -286,7 +286,7 @@ impl Owner {
         let request = post.recv_timeout(WAIT).unwrap();
         let c = a.finish(login, self.target, &p, &request.proof).unwrap();
         let policy = self.policy();
-        if next.is_some() {
+        if seed {
             let home = Personal::enter(a, &c, self.target, &p, &policy.base, &policy).unwrap();
             use vis_store::SessionStore;
             let root = policy
@@ -310,18 +310,22 @@ impl Owner {
             }
         }
         let mut page: serde_json::Value =
-            serde_json::from_slice(&overview(a, &c, self.target, &p, policy, next).unwrap())
+            serde_json::from_slice(&overview(a, &c, self.target, &p, policy, Some(next)).unwrap())
                 .unwrap();
-        if next.is_some() {
+        if seed {
             page["management"] = json!({"project":"Analytics","person":"Bob"});
+        } else {
+            page["member"] = json!("Bob");
         }
         request
             .accepted
             .send(serde_json::to_vec(&page).unwrap())
             .unwrap();
-        let mut ack = [0];
-        pipe.read_exact(&mut ack).unwrap();
-        assert_eq!(ack, [1]);
+        if seed {
+            let mut ack = [0];
+            pipe.read_exact(&mut ack).unwrap();
+            assert_eq!(ack, [1]);
+        }
         c
     }
     pub fn reader(

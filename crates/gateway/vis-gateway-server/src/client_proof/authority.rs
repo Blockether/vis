@@ -23,6 +23,7 @@ struct State<R> {
     db: Credentials,
     registry: R,
     clocks: super::credentials::Clocks,
+    streams: std::collections::HashMap<vis_crypto::IdentityId, tokio::sync::watch::Sender<()>>,
 }
 
 pub(crate) struct Client<'a, R> {
@@ -30,6 +31,81 @@ pub(crate) struct Client<'a, R> {
     pub credential: &'a Credential,
     pub target: Target,
     pub parties: &'a Parties<'a>,
+}
+
+/// Read current roles from the host under the same lock as credential changes.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "membership management stays private until authenticated routing is active"
+    )
+)]
+pub(crate) trait Membership: Approved {
+    fn forget(&mut self, person: vis_crypto::IdentityId);
+    fn role(
+        &self,
+        person: vis_crypto::IdentityId,
+    ) -> Result<vis_gateway_core::membership::Role, Invalid>;
+}
+
+impl<R: Membership> Client<'_, R> {
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "only the private owner flow may remove members before cutover"
+        )
+    )]
+    pub(crate) fn remove_member(
+        &self,
+        person: vis_crypto::genesis::HumanId,
+    ) -> Result<(), Invalid> {
+        use vis_codec::etag::sha256_hex;
+        use vis_gateway_core::membership::{Action, Actor, allows};
+        let mut state = self.authority.lock()?;
+        let target = self.target;
+        if target.client_purpose != super::enrollment::ClientPurpose::Interactive
+            || target.human == person.id()
+        {
+            return Err(Invalid);
+        }
+        self.credential
+            .validate(&state.db, target, self.parties, &state.registry)?;
+        let gateway = sha256_hex(target.gateway.as_bytes());
+        let actor = sha256_hex(target.human.as_bytes());
+        let subject = sha256_hex(person.id().as_bytes());
+        let roles = std::collections::BTreeMap::from([
+            (actor.as_str(), state.registry.role(target.human)?),
+            (subject.as_str(), state.registry.role(person.id())?),
+        ]);
+        if !allows(
+            &gateway,
+            &roles,
+            Actor::User {
+                audience: &gateway,
+                subject: &actor,
+            },
+            Action::Remove { subject: &subject },
+        ) {
+            return Err(Invalid);
+        }
+        let proof = Interactive {
+            target,
+            credential: self.credential,
+        };
+        state
+            .db
+            .remove_member(*target.gateway.as_bytes(), *person.id().as_bytes(), || {
+                proof.current()
+            })
+            .map_err(|_| Invalid)?;
+        state.registry.forget(person.id());
+        let streams = state.streams.remove(&person.id());
+        drop(state);
+        drop(streams);
+        Ok(())
+    }
 }
 
 /// Borrowed only for one synchronous operation under the authority lock.
@@ -66,12 +142,30 @@ impl<R: Approved> Authority<R> {
             db,
             registry,
             clocks: Default::default(),
+            streams: Default::default(),
         }))
     }
 
     // Contention, re-entry and poison deny rather than bypass serialization.
     fn lock(&self) -> Result<MutexGuard<'_, State<R>>, Invalid> {
         self.0.try_lock().map_err(|_| Invalid)
+    }
+
+    // Subscribe before dispatch so a concurrent removal either fails validation
+    // or closes this receiver. One sender per connected human.
+    pub(super) fn watch_member(
+        &self,
+        person: vis_crypto::IdentityId,
+    ) -> Result<tokio::sync::watch::Receiver<()>, Invalid> {
+        let mut state = self.lock()?;
+        state
+            .streams
+            .retain(|_, sender| sender.receiver_count() > 0);
+        Ok(state
+            .streams
+            .entry(person)
+            .or_insert_with(|| tokio::sync::watch::channel(()).0)
+            .subscribe())
     }
 
     /// Recheck the live pins and anchored ticket under the dispatch lock.
@@ -86,6 +180,7 @@ impl<R: Approved> Authority<R> {
             db,
             registry,
             clocks,
+            ..
         } = &mut *state;
         Credential::resume(db, target, parties, registry, ticket, clocks)
     }
@@ -111,6 +206,7 @@ impl<R: Approved> Authority<R> {
             db,
             registry,
             clocks,
+            ..
         } = &mut *self.lock()?;
         let credential = exchange.finish(db, target, parties, registry, proof)?;
         clocks.issued(&credential);

@@ -1,0 +1,145 @@
+use super::*;
+use crate::client_proof::{
+    authority::{Authority, Client, Membership},
+    tests::verified_genesis,
+};
+use vis_crypto::genesis::HumanId;
+use vis_gateway_core::membership::Role;
+
+impl Membership for Host {
+    fn forget(&mut self, person: IdentityId) {
+        assert_eq!(self.member.take(), Some(person));
+    }
+    fn role(&self, person: IdentityId) -> Result<Role, Invalid> {
+        if self.offline {
+            return Err(Invalid);
+        }
+        match (self.owner == Some(person), self.member == Some(person)) {
+            (true, false) => Ok(Role::Owner),
+            (false, true) => Ok(Role::Member),
+            _ => Err(Invalid),
+        }
+    }
+}
+
+fn person(seed: u8) -> HumanId {
+    verified_genesis(Kind::Human, pair(seed), pair(seed + 1))
+        .human_id()
+        .unwrap()
+}
+
+fn enroll_owner(db: &mut Credentials, registry: &mut Host, alice: &Parties<'_>) -> Target {
+    let owner = target(alice, Surface::Native);
+    let challenge = Enrollment::issue(owner, [11; 32], alice, registry).unwrap();
+    let consent = sign(&challenge, owner.human, 9, Purpose::ClientEnrollment);
+    let proof = sign(&challenge, owner.client, 11, Purpose::ClientProof);
+    challenge
+        .finish(owner, alice, registry, &consent, &proof)
+        .unwrap();
+    provision(db, registry.rows.last().unwrap()).unwrap();
+    owner
+}
+
+#[tokio::test]
+async fn owner_removal_cuts_off_all_devices_and_outstanding_proofs_across_restart() {
+    let (_, dir) = crate::host::runtime::scratch::create("vis-removal-").unwrap();
+    std::fs::write(dir.join("host-slot"), empty_seal()).unwrap();
+    let gateway = history(Kind::Gateway, 1, 2);
+    let bob = Parties {
+        gateway: &gateway,
+        human: &history(Kind::Human, 3, 4),
+        client: &history(Kind::Client, 5, 6),
+    };
+    let phone = Parties {
+        client: &history(Kind::Client, 7, 8),
+        ..bob
+    };
+    let alice = Parties {
+        gateway: &gateway,
+        human: &history(Kind::Human, 9, 10),
+        client: &history(Kind::Client, 11, 12),
+    };
+    let roles = || {
+        let mut registry = host(&gateway);
+        registry.owner = Some(alice.human.id());
+        registry.member = Some(bob.human.id());
+        registry
+    };
+    let mut registry = roles();
+    let mut db = ledger(&dir).unwrap();
+    let b = enroll(&mut db, &mut registry, &bob, 5);
+    let p = enroll(&mut db, &mut registry, &phone, 7);
+    let a = enroll_owner(&mut db, &mut registry, &alice);
+    let auth = Authority::new(db, registry);
+    let first = restart::login(&auth, &bob, 5, 0, None);
+    let second = restart::login(&auth, &phone, 7, 0, None);
+    let owner = restart::login(&auth, &alice, 11, 0, None);
+    let member = person(3);
+    let operator = person(9);
+    let admin = || Client {
+        authority: &auth,
+        credential: &owner,
+        target: a,
+        parties: &alice,
+    };
+    let user = || Client {
+        authority: &auth,
+        credential: &first,
+        target: b,
+        parties: &bob,
+    };
+    assert!(admin().remove_member(operator).is_err());
+    assert!(admin().remove_member(person(13)).is_err());
+    assert!(user().remove_member(operator).is_err());
+    assert!(user().remove_member(member).is_err());
+    let wrong = Client {
+        credential: &first,
+        ..admin()
+    };
+    assert!(wrong.remove_member(member).is_err());
+
+    let pending = auth.issue(p, &phone, None).unwrap();
+    let proof = pair(7)
+        .sign(
+            Context {
+                signer: p.client,
+                epoch: 0,
+                purpose: Purpose::ClientProof,
+            },
+            pending.document().unwrap(),
+        )
+        .unwrap();
+    auth.dispatch(&first, b, &bob, || Ok(|| Ok(()))).unwrap();
+    auth.dispatch(&second, p, &phone, || Ok(|| Ok(()))).unwrap();
+    super::sse::remove_while_idle(&auth, (&bob, &first), (&alice, &owner), || {
+        admin().remove_member(member).unwrap()
+    })
+    .await;
+    assert!(auth.finish(pending, p, &phone, &proof).is_err());
+    for (t, party, credential) in [(b, &bob, &first), (p, &phone, &second)] {
+        assert!(
+            auth.dispatch(credential, t, party, || Ok(|| Ok(())))
+                .is_err()
+        );
+        assert!(auth.issue(t, party, None).is_err());
+    }
+    auth.dispatch(&owner, a, &alice, || Ok(|| Ok(()))).unwrap();
+    drop(auth);
+
+    let db = ledger(&dir).unwrap();
+    let mut registry = roles();
+    for (t, party) in [(b, &bob), (p, &phone), (a, &alice)] {
+        let row = restore_approval(&db, t, party, &registry).unwrap();
+        registry.insert(&row).unwrap();
+    }
+    let auth = Authority::new(db, registry);
+    for (t, party, credential) in [(b, &bob, &first), (p, &phone, &second)] {
+        assert!(auth.resume(t, party, credential.ticket()).is_err());
+        assert!(auth.issue(t, party, None).is_err());
+    }
+    let resumed = auth.resume(a, &alice, owner.ticket()).unwrap();
+    auth.dispatch(&resumed, a, &alice, || Ok(|| Ok(())))
+        .unwrap();
+    drop(auth);
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -50,50 +50,58 @@ impl<R: Approved> Authority<R> {
             return Err(Invalid);
         }
         let credential = self.resume(target, parties, ticket)?;
-        let prepare = || feeds.iter().try_for_each(|feed| feed.authorize(target));
-        let mut sources = self.dispatch(&credential, target, parties, || {
-            prepare()?;
-            Ok(|| {
-                feeds
-                    .iter()
-                    .map(|feed| feed.subscribe(target))
-                    .collect::<Result<Vec<_>, _>>()
-            })
-        })?;
-        let mut next = 0;
-        while let Some(frame) = poll_fn(|cx| {
-            for _ in 0..sources.len() {
-                let index = next;
-                next = (next + 1) % sources.len();
-                if let Poll::Ready(frame) = sources[index].as_mut().poll_next(cx) {
-                    return Poll::Ready(frame);
+        let mut membership = self.watch_member(target.human)?;
+        let serve = async {
+            let prepare = || feeds.iter().try_for_each(|feed| feed.authorize(target));
+            let mut sources = self.dispatch(&credential, target, parties, || {
+                prepare()?;
+                Ok(|| {
+                    feeds
+                        .iter()
+                        .map(|feed| feed.subscribe(target))
+                        .collect::<Result<Vec<_>, _>>()
+                })
+            })?;
+            let mut next = 0;
+            while let Some(frame) = poll_fn(|cx| {
+                for _ in 0..sources.len() {
+                    let index = next;
+                    next = (next + 1) % sources.len();
+                    if let Poll::Ready(frame) = sources[index].as_mut().poll_next(cx) {
+                        return Poll::Ready(frame);
+                    }
                 }
+                Poll::Pending
+            })
+            .await
+            {
+                let mut remaining = frame.as_slice();
+                while !remaining.is_empty() {
+                    tokio::time::timeout(Duration::from_secs(30), peer.writable())
+                        .await
+                        .map_err(|_| Invalid)?
+                        .map_err(|_| Invalid)?;
+                    // Recheck even a partially sent frame after backpressure.
+                    let written = self.dispatch(&credential, target, parties, || {
+                        prepare()?;
+                        Ok(|| match peer.try_write(remaining) {
+                            Ok(0) => Err(Invalid),
+                            Ok(n) => Ok(n),
+                            Err(e) if e.kind() == ErrorKind::WouldBlock => Ok(0),
+                            Err(_) => Err(Invalid),
+                        })
+                    })?;
+                    remaining = remaining.get(written..).ok_or(Invalid)?;
+                }
+                // A hot replay must not starve revocation on a local executor.
+                tokio::task::yield_now().await;
             }
-            Poll::Pending
-        })
-        .await
-        {
-            let mut remaining = frame.as_slice();
-            while !remaining.is_empty() {
-                tokio::time::timeout(Duration::from_secs(30), peer.writable())
-                    .await
-                    .map_err(|_| Invalid)?
-                    .map_err(|_| Invalid)?;
-                // Recheck even a partially sent frame after backpressure.
-                let written = self.dispatch(&credential, target, parties, || {
-                    prepare()?;
-                    Ok(|| match peer.try_write(remaining) {
-                        Ok(0) => Err(Invalid),
-                        Ok(n) => Ok(n),
-                        Err(e) if e.kind() == ErrorKind::WouldBlock => Ok(0),
-                        Err(_) => Err(Invalid),
-                    })
-                })?;
-                remaining = remaining.get(written..).ok_or(Invalid)?;
-            }
-            // A hot replay must not starve revocation on a local executor.
-            tokio::task::yield_now().await;
+            Ok(())
+        };
+        tokio::select! {
+            biased;
+            _ = membership.changed() => Err(Invalid),
+            result = serve => result,
         }
-        Ok(())
     }
 }

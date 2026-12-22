@@ -14,6 +14,7 @@ struct Host {
     rotated: Option<(IdentityId, Head)>,
     offline: bool,
     fail_commit: bool,
+    owner: Option<IdentityId>,
     member: Option<IdentityId>,
 }
 
@@ -93,6 +94,7 @@ fn host(gateway: &History) -> Host {
         rotated: None,
         offline: false,
         fail_commit: false,
+        owner: None,
         member: None,
     }
 }

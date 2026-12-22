@@ -23,6 +23,7 @@ import { PersonalNotes } from './src/components/PersonalNotes';
 import { createRoot } from 'react-dom/client';
 import { Enrollment } from './src/components/Enrollment';
 import { connectBrowser } from './src/lib/browser-channel';
+import { RemoveMember } from './src/components/RemoveMember';
 import { ProjectSharing } from './src/components/ProjectSharing';
 import { CouncilNote } from './src/components/CouncilNote';
 import { enrollOwner, browserLogin } from './src/lib/browser-join';
@@ -101,6 +102,7 @@ window.login = async function({ id, epoch, doc, key, owner }) {
       if (!value) throw new Error('Unavailable');
       return value;
     };
+    if (owner && data.member) return { removal: { person: data.member, remove: () => exchange({ remove: true }) } };
     if (owner) return {
       sharing: {
         project: data.management.project,
@@ -134,7 +136,7 @@ window.login = async function({ id, epoch, doc, key, owner }) {
     };
   }
   function show(data) {
-    if (!['count,id,name,next,sessions', 'count,id,name,next,recipient,sessions', 'count,id,management,name,next,sessions'].includes(Object.keys(data).sort().join()) || data.name !== 'Personal' ||
+    if (!['count,id,name,next,sessions', 'count,id,name,next,recipient,sessions', 'count,id,management,name,next,sessions', 'count,id,member,name,next,sessions'].includes(Object.keys(data).sort().join()) || data.name !== 'Personal' ||
         typeof data.id !== 'string' || !data.id || data.id !== project.id ||
         !Array.isArray(data.sessions) || data.sessions.length !== data.count ||
         data.sessions.some(id => typeof id !== 'string' || !id)) throw new Error('Invalid project');
@@ -148,17 +150,23 @@ window.login = async function({ id, epoch, doc, key, owner }) {
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
         body: JSON.stringify({ project: data.id }),
       });
-      if (!result.ok) throw new Error('Session creation failed');
-      show(await result.json());
+      const updated = result.ok && await result.json();
+      if (!updated) {
+        window.sessionIds = [];
+        root.render(createElement('output', null, 'Session unavailable'));
+        return;
+      }
+      show(updated);
     };
     window.sessionIds = data.sessions;
-    const actions = data.next && data.count === (owner ? 2 : 1) ? access(data) : null;
+    const actions = data.next && data.count === (owner ? 2 : 1) && (owner || data.recipient) ? access(data) : null;
     root.render(createElement('div', null, createElement(SectionHeader, { key: data.id },
       createElement(HeaderTitle, { name: data.name }),
       createElement(HeaderTally, { count: data.count, unit: 'session' }),
-      data.next && !data.count && createElement(NewSessionButton, { machine: data.name, onPress: create })),
-      owner && actions && createElement(ProjectSharing, { access: actions.sharing }),
-      actions && createElement(owner ? CouncilNote : PersonalNotes, { access: actions })));
+      data.next && !owner && !actions && createElement(NewSessionButton, { machine: data.name, onPress: create })),
+      actions?.removal && createElement(RemoveMember, { access: actions.removal }),
+      actions?.sharing && createElement(ProjectSharing, { access: actions.sharing }),
+      actions && !actions.removal && createElement(owner ? CouncilNote : PersonalNotes, { access: actions })));
   }
   show(project);
   return project.id;
@@ -333,6 +341,20 @@ async function run(engine) {
           }
           assert.equal(project, ownerProject);
           assert.deepEqual(sid, ownerSession);
+          if (session) {
+            const members = alice.getByRole('region', { name: 'Gateway members' });
+            const choose = name => members.getByRole('button', { name, exact: true }).click();
+            await choose('Remove Bob');
+            await choose('Cancel');
+            await choose('Remove Bob');
+            await choose('Confirm removal');
+            await members.getByText('Bob removed', { exact: true }).waitFor();
+            await press(page.getByRole('button', { name: 'New session on Personal' }));
+            await page.getByText('Session unavailable', { exact: true }).waitFor();
+            assert.deepEqual(await page.evaluate(() => window.sessionIds), []);
+            assert.equal(await page.getByText('Personal', { exact: true }).count(), 0);
+            await alice.getByText(/^2 sessions$/i).waitFor();
+          }
           send(true);
         };
         for (let i = 0; i < 4; i++) {
@@ -436,8 +458,8 @@ async function run(engine) {
         }
         await loginOwner();
         assert.ok(!ownerSession.includes(session));
-        assert.equal(ownerCalls, 12);
-        assert.equal(calls, 26);
+        assert.equal(ownerCalls, 13);
+        assert.equal(calls, 27);
       }
       // Keep the first attempt fresh. Model an existing private label on retry.
       if (name === 'disconnect') await page.evaluate(label => window.remember(label), privateLabel);
