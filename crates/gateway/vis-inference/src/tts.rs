@@ -24,7 +24,7 @@ fn sentences(text: &str) -> Vec<&str> {
 impl crate::speech::Worker {
     pub(crate) fn live_tts(&self) -> Result<String, String> {
         if crate::vox::selected() {
-            return Ok(crate::vox::DARKMAN.into());
+            return Ok(crate::vox::BARITONE.into());
         }
         self.with_zonos(|_| Ok(()))?;
         self.default_zonos_voice()

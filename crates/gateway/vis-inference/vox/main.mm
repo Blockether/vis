@@ -245,18 +245,16 @@ struct Model {
   const string &loadVoice(const Bpe &tok) {
     if (!speaker.features.empty())
       return speaker.transcript;
-    const string name = "darkman";
     auto &ref = speaker.ref;
-    ref.resize(39 * 256);
-    ifstream input(name + ".f", ios::binary);
+    ref.resize(17 * 256);
+    ifstream input("baritone.f", ios::binary);
     check(bool(input.read((char *)ref.data(), ref.size() * 4)));
     check(input.peek() == EOF && all_of(ref.begin(), ref.end(),
                                        [](float v) { return isfinite(v); }));
     auto &transcript = speaker.transcript;
-    ifstream prompt(name + ".pl.txt");
-    if (prompt)
-      getline(prompt, transcript);
-    check(transcript.size() <= 1024);
+    ifstream prompt("baritone.pl.txt");
+    check(bool(getline(prompt, transcript)) && !transcript.empty() &&
+          transcript.size() <= 1024);
     speaker.prefix = tok.encode(transcript);
     speaker.prefix.resize(min<size_t>(64, speaker.prefix.size()));
     speaker.features = feat(ref);
@@ -281,6 +279,7 @@ struct Model {
     positions.clear();
     vae.hist.clear();
     rng.seed(seed);
+    const int patches = int(speaker.ref.size() / 256);
     const auto &f = speaker.features;
     const auto &ref = speaker.ref;
     auto &promptHistory = speaker.promptHistory;
@@ -291,7 +290,7 @@ struct Model {
     if (matches && !speaker.prefixKV.empty()) {
       size_t count = prefix.size();
       // Keep the original single-row tail on the same reduction path.
-      if ((ids.size() + 1 + 39) % 24 == 1)
+      if ((ids.size() + 1 + patches) % 24 == 1)
         count -= count % 24;
       for (const auto &[key, data] : speaker.prefixKV)
         memcpy(buffers.at(key).contents, data.data(), count * 256 * sizeof(float));
@@ -302,12 +301,12 @@ struct Model {
     // Continuation places speech after the text, so only text KV can be reused.
     if (continuation) {
       ready = false;
-      ids.insert(ids.end(), 39, 0);
+      ids.insert(ids.end(), patches, 0);
     } else if (ready) {
-      positions["base_lm"] = positions["residual_lm"] = 41;
+      positions["base_lm"] = positions["residual_lm"] = patches + 2;
     } else {
       ids.insert(ids.begin(), 104);
-      ids.insert(ids.begin(), 39, 0);
+      ids.insert(ids.begin(), patches, 0);
       ids.insert(ids.begin(), 103);
     }
     int n = ids.size();
@@ -316,13 +315,13 @@ struct Model {
       check(ids[i] >= 0 && ids[i] < 73448);
       unpack("base_lm.embed_tokens", x.data() + i * 2048, ids[i], 1);
     }
-    int audioStart = continuation ? n - 39 : 1;
+    int audioStart = continuation ? n - patches : 1;
     if (!ready)
       copy(f.begin(), f.end(), x.begin() + audioStart * 2048);
     auto h = tf(x, "base_lm", 28, 2048, n, true), g = ready ? F{} : fsq(h);
     F z(n * 4096);
     for (int i = 0; i < n; i++) {
-      bool audio = !ready && i >= audioStart && i < audioStart + 39;
+      bool audio = !ready && i >= audioStart && i < audioStart + patches;
       auto &a = audio ? g : h;
       copy_n(a.data() + 2048 * i, 2048, z.data() + 4096 * i);
       if (audio)
@@ -431,9 +430,9 @@ int main() {
         string text(request[2], ' ');
         check(bool(cin.read(text.data(), text.size())));
         check(request[3] == 2 || request[3] == 3);
-        const auto &transcript = model.loadVoice(tok);
         bool polishVoice = request[3] & 1;
-        bool usePrompt = polishVoice && !transcript.empty();
+        const auto &transcript = model.loadVoice(tok);
+        bool usePrompt = !transcript.empty();
         auto spoken = polishVoice ? speakPolish(text) : text;
         if (spoken.size() > 8192) spoken = text;
         auto ids = tok.encode(usePrompt ? transcript + " " + spoken : spoken);

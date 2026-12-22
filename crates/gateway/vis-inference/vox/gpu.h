@@ -110,9 +110,10 @@ F tf(F input, string p, int depth, int d, int len, bool causal,
         triple(4 + 3 * j, a);
       }
       dims(13, k, sizes[0], sizes[1], sizes[2]);
-      // Preserve dotRow rounding for prefixes ending in a single row.
-      const int originalRows = continuation ? n + off : n;
-      const int rows = originalRows % 24 == 1 ? 24 : 32;
+      // Only continuation keeps a 24-row tail. The audio prefix can be
+      // present or cached, so both paths must use the same matrix reduction.
+      const int originalRows = n + off;
+      const int rows = continuation && originalRows % 24 == 1 ? 24 : 32;
       if (n > 1)
         dims(14, n, rows);
       int total = sizes[0] + sizes[1] + sizes[2];

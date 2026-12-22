@@ -254,7 +254,7 @@ impl Worker {
     pub(crate) fn voices(&self, engine: &str) -> Vec<Value> {
         match engine {
             crate::vox::ENGINE if crate::vox::executable().is_some() => {
-                vec![json!({"id":crate::vox::DARKMAN,"name":"Darkman"})]
+                vec![json!({"id":crate::vox::BARITONE,"name":"Baritone"})]
             }
             crate::zonos::ENGINE => self.zonos_voices(),
             _ => Vec::new(),

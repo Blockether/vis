@@ -20,17 +20,17 @@ Keep the following trusted local assets beside the executable.
 - `VOX2.tstt` and `VOX2.header` hold the supported Q4 model and its exact
   tensor directory. The kernel layout is fixed and checked before use.
 - `bpe.bin` holds the exported tokenizer.
-- `darkman.f` holds 39 voice patches of 4 by 64
-  little-endian floats. Use only voices cleared for the intended use.
-- Optional `darkman.pl.txt` holds the matching single-line
+- `baritone.f` holds 17 synthetic voice patches shared by all languages.
+  Each patch has 4 by 64 little-endian floats.
+- `baritone.pl.txt` holds the matching single-line
   UTF-8 transcript for Polish speech.
 
-Deploy the gateway and runner together. Omit `voice` or set it to `darkman`.
+Deploy the gateway and runner together. Omit `voice` or set it to `baritone`.
 Restart the worker after replacing files on disk.
 
-Darkman defaults to Polish. An explicit batch language takes precedence.
-Polish mode uses the transcript and audio to condition synthesis.
-If the transcript is absent or leaves too few tokens for the text,
+Baritone defaults to Polish. An explicit batch language takes precedence.
+All languages use the same Polish transcript and audio as a prefix.
+If the transcript leaves too few tokens for the text,
 the model uses the voice alone.
 
 ## Polish speech
