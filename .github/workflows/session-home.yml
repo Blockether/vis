@@ -9,7 +9,7 @@ on:
       - contract/engine/runtimes.lock
       - crates/gateway/vis-python-runtime/**
       - crates/gateway/vis-guest/src/native/package.rs
-      - crates/gateway/vis-gateway-server/src/host/runtime/session_peer/**
+      - crates/gateway/vis-gateway-server/src/host/runtime/**
 
 permissions:
   contents: read
