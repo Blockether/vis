@@ -1,9 +1,9 @@
 import { memo, useEffect, useRef, useState, type ReactNode } from 'react';
 import { render as renderDiagram } from 'pele';
 import { canvasPngBlob } from '../lib/image-file';
-import { FullScreenIcon } from './icons';
+import { AppIcon, ImageIcon, FullScreenIcon } from './icons';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent } from '@/components/ui/dialog';
+import { ImageViewer } from './ImageViewer';
 import { CopyButton } from '@/components/ui/copy-button';
 
 // A `mermaid` fence is a PICTURE, and both surfaces paint it as one: the TUI
@@ -81,16 +81,22 @@ function bakeColors(svg: string, block: Element): string {
   );
 }
 
-/** The drawn diagram as a PNG on the block's paper, from the SVG's own size. */
-async function diagramPng(svg: string, block: Element): Promise<Blob> {
+function diagramImage(svg: string, block: Element) {
   const root = new DOMParser().parseFromString(bakeColors(svg, block), 'image/svg+xml').documentElement;
   const box = (root.getAttribute('viewBox') ?? '').split(/[\s,]+/u).map(Number);
   const width = box[2] > 0 ? box[2] : Number.parseFloat(root.getAttribute('width') ?? '') || 800;
   const height = box[3] > 0 ? box[3] : Number.parseFloat(root.getAttribute('height') ?? '') || 600;
   root.setAttribute('width', String(width));
   root.setAttribute('height', String(height));
+  root.style.backgroundColor = getComputedStyle(block).getPropertyValue('--pele-bg').trim();
+  const src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(root))}`;
+  return { src, width, height };
+}
+
+async function diagramPng(svg: string, block: Element): Promise<Blob> {
+  const { src, width, height } = diagramImage(svg, block);
   const image = new Image();
-  image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(root))}`;
+  image.src = src;
   await image.decode();
   const scale = Math.min(PICTURE_SCALE, Math.sqrt(PICTURE_MAX_PIXELS / (width * height)));
   const canvas = document.createElement('canvas');
@@ -120,7 +126,7 @@ export const MermaidBlock = memo(function MermaidBlock({
   /** What to paint when Pele cannot draw this fence — the source itself. */
   fallback: ReactNode;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState<string | null>(null);
   const block = useRef<HTMLDivElement>(null);
   const [fontsReady, setFontsReady] = useState(() => document.fonts?.status !== 'loading');
   useEffect(() => {
@@ -135,7 +141,8 @@ export const MermaidBlock = memo(function MermaidBlock({
   const copies = (
     <>
       <CopyButton
-        keepIcon
+        fixedIcon={<ImageIcon className="size-4" />}
+        title="Copy diagram as PNG"
         type="image/png"
         value={async () => {
           if (!block.current) throw new Error('The diagram is gone.');
@@ -143,7 +150,7 @@ export const MermaidBlock = memo(function MermaidBlock({
         }}
         label="Copy diagram as image"
       />
-      <CopyButton keepIcon value={source} label="Copy diagram source" />
+      <CopyButton fixedIcon={<AppIcon name="code" className="size-4" />} value={source} label="Copy diagram source" />
     </>
   );
 
@@ -165,7 +172,9 @@ export const MermaidBlock = memo(function MermaidBlock({
             title="Open diagram full screen"
             aria-label="Open diagram full screen"
             aria-haspopup="dialog"
-            onClick={() => setExpanded(true)}
+            onClick={() => {
+              if (block.current) setExpanded(diagramImage(drawing.svg, block.current).src);
+            }}
           >
             <FullScreenIcon className="size-3" />
           </Button>
@@ -182,21 +191,9 @@ export const MermaidBlock = memo(function MermaidBlock({
         // images are off, and the markup is the SVG it just drew from this fence.
         dangerouslySetInnerHTML={{ __html: drawing.svg }}
       />
-      <Dialog open={expanded} variant="screen" onOpenChange={setExpanded}>
-        <DialogContent
-          title="Diagram"
-          manageFocus
-          onClose={() => setExpanded(false)}
-          band={<div className="flex items-center gap-(--layout-lg)">{copies}</div>}
-        >
-          <div
-            role="img"
-            aria-label="Diagram"
-            className={`${diagramTheme} min-h-0 flex-1 p-(--layout-md) [&>svg]:size-full!`}
-            dangerouslySetInnerHTML={{ __html: drawing.svg }}
-          />
-        </DialogContent>
-      </Dialog>
+      {expanded && (
+        <ImageViewer src={expanded} name="Diagram" within="app" onClose={() => setExpanded(null)} />
+      )}
     </div>
   );
 });

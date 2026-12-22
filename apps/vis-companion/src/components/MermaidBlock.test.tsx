@@ -28,15 +28,15 @@ describe('a mermaid fence', () => {
     expect(block).toHaveClass('[--pele-surface:var(--color-code-ok)]', '[--pele-surface-alt:var(--color-accent-surface)]');
   });
 
-  it('opens the diagram in a screen dialog and closes it with Escape', async () => {
+  it('opens the diagram in the zoomable image viewer and closes it with Escape', async () => {
     render(<MermaidBlock source={SOURCE} compact={false} fallback={fallback} />);
     const open = screen.getByRole('button', { name: 'Open diagram full screen' });
     expect(open).toHaveClass('ml-auto');
     open.focus();
     fireEvent.click(open);
-    const dialog = await screen.findByRole('dialog', { name: 'Diagram' });
-    expect(dialog.closest('[data-screen]')).toBeTruthy();
-    expect(dialog.querySelector('svg.pele')).toBeTruthy();
+    const dialog = await screen.findByRole('dialog', { name: 'Diagram image viewer' });
+    expect(dialog.querySelector('img')?.src.startsWith('data:image/svg+xml')).toBe(true);
+    expect(screen.getByLabelText('Zoom')).toBeInTheDocument();
     fireEvent.keyDown(dialog, { key: 'Escape' });
     await waitFor(() => expect(dialog).not.toBeInTheDocument());
   });
