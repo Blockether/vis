@@ -34,6 +34,7 @@ import {
 } from './icons';
 import { Button } from '@/components/ui/button';
 
+const titleTypography = 'type-navigation-copy emphasis-heading';
 const GOAL_STATUS = Object.fromEntries(GOAL_STATUSES.map(({ status, title }) => [status, title]));
 
 
@@ -74,17 +75,17 @@ function GoalMark({ goal, commands }: { goal: SessionGoal; commands: SessionHead
   const ink = goal.status === 'active' ? 'text-ok'
     : goal.status === 'blocked' || goal.status === 'cancelled' ? 'text-err-ink' : 'text-warn';
   return (
-    <div className="flex shrink-0 items-center border-l border-edge-strong pl-(--layout-sm)">
+    <div className="flex shrink-0 items-center border-x border-edge-strong px-(--layout-sm)">
       <Button ref={trigger} variant="plain" title={label} aria-label={label}
         aria-haspopup="dialog" aria-expanded={!!at}
-        className={`flex items-center gap-(--layout-xs) hover:text-accent-ink ${ink}`}
+        className={`flex items-center gap-(--layout-xs) ${titleTypography} hover:text-accent-ink ${ink}`}
         onClick={(event) => {
           const box = event.currentTarget.getBoundingClientRect();
           const bottom = event.currentTarget.closest('header')?.getBoundingClientRect().bottom || box.bottom;
           setAt(menuPosition({ top: box.top, bottom, right: box.right }, MENU_WIDTH));
         }}>
         <Icon aria-hidden="true" strokeWidth={1.8} className="size-3.5" />
-        <TimeLabel>{duration}</TimeLabel>
+        <TimeLabel inheritTypography>{duration}</TimeLabel>
       </Button>
       <Popover open={!!at} onOpenChange={() => setAt(null)}>
         <PopoverContent ref={details} tabIndex={-1} label="Goal" size="menu" at={at}
@@ -137,7 +138,7 @@ function SessionTitle({ model, rename, stopRename, openMenu, expanded }: {
   expanded: boolean;
 }) {
   return (
-    <h1 className="flex min-w-0 items-center type-navigation-copy emphasis-heading text-white">
+    <h1 className={`flex min-w-0 items-center ${titleTypography} text-white`}>
       {rename ? (
         <Input
           autoFocus

@@ -3,12 +3,15 @@ import { Clock } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { IconText } from './icon-text';
 
-export function TimeLabel({ clock, divided, transcript, children, className, ...props }: ComponentProps<'span'> & {
+export function TimeLabel({ clock, divided, transcript, inheritTypography, children, className, ...props }: ComponentProps<'span'> & {
   transcript?: boolean;
+  inheritTypography?: boolean;
   clock?: boolean;
   divided?: boolean;
 }) {
-  const style = cn('face-app emphasis-regular figures-table whitespace-nowrap', transcript ? 'type-turn-meta' : 'type-trace-detail', className);
+  const style = cn('figures-table whitespace-nowrap',
+    !inheritTypography && ['face-app emphasis-regular', transcript ? 'type-turn-meta' : 'type-trace-detail'],
+    className);
   if (!clock) return <span {...props} className={style}>{children}</span>;
   return (
     <IconText as="time" {...props} className={cn(style, 'text-code-duration',

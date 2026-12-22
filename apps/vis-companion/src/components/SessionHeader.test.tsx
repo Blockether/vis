@@ -203,6 +203,9 @@ describe('SessionHeader', () => {
     const goalText = screen.getByRole('button', { name: /^Goal: Blocked/ });
     expect(screen.queryByText(/^Goal:/)).toBeNull();
     expect(goalText).toHaveAttribute('title', 'Goal: Blocked - 32s');
+    expect(goalText.parentElement).toHaveClass('border-x');
+    expect(goalText).toHaveClass('type-navigation-copy', 'emphasis-heading');
+    expect(goalText.querySelector('span')).not.toHaveClass('type-trace-detail');
     expect(goalText.closest('[data-session-title]')).toBeNull();
     expect(goalText).toHaveTextContent('32s');
     fireEvent.click(goalText);
