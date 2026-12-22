@@ -220,12 +220,15 @@ describe('ImageViewer', () => {
     const footer = control('Undo').closest('[data-slot="viewer-footer"]');
     setZoom(1.35);
     act(() => tools.click());
-    expect(control('Cancel crop')).toBe(close);
-    expect(control('Apply crop')).toBe(save);
+    const actions = stage.querySelectorAll('[aria-label="Crop options"] button');
+    expect(actions[0]).toBe(control('Cancel crop'));
+    expect(actions[actions.length - 1]).toBe(control('Apply crop'));
+    expect(close).toBeDisabled();
+    expect(save).toBeDisabled();
     expect(stage.className).toBe(layout);
     expect(footer).toHaveAttribute('inert');
     expect(tools).toHaveAttribute('aria-pressed', 'true');
-    act(() => close.click());
+    act(() => control('Cancel crop').click());
     expect(footer).not.toHaveAttribute('inert');
     expect(control('Reset zoom')).toHaveTextContent('135%');
   });

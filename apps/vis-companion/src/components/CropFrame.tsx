@@ -1,6 +1,7 @@
 import { useRef } from 'react';
 import { Button } from './ui/button';
-import { FlipVerticalIcon, FlipIcon, RotateLeftIcon } from './icons';
+import { Spinner } from './ui/spinner';
+import { CheckIcon, CloseIcon, FlipVerticalIcon, FlipIcon, RotateLeftIcon } from './icons';
 import type { Rect } from '../lib/zoom-pan';
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
@@ -13,7 +14,10 @@ export function cropTransform({ turns, horizontal, vertical }: Options) {
   return { turns: (turns + (vertical ? 2 : 0)) % 4, flipped: horizontal !== vertical };
 }
 
-export function CropTools({ options, change, area, onChange, imageRef }: {
+export function CropTools({ options, change, area, onChange, imageRef, cancel, apply, busy }: {
+  cancel: () => void;
+  apply: () => Promise<void>;
+  busy: boolean;
   options: Options;
   change: (next: Options) => void;
   area: Rect;
@@ -36,15 +40,18 @@ export function CropTools({ options, change, area, onChange, imageRef }: {
   }
   return (
     <div role="group" aria-label="Crop options"
-      className="absolute bottom-1 left-1/2 flex h-10 -translate-x-1/2 cursor-default items-center gap-6 bg-panel px-3 text-xs">
-      <div className="flex items-center gap-3 @min-[360px]:gap-4">
+      className="absolute bottom-1 left-1/2 flex h-10 -translate-x-1/2 cursor-default items-center gap-4 bg-panel px-2 text-xs @min-[360px]:px-3 @min-[360px]:gap-5 @min-[400px]:gap-6">
+      <Button size="icon" variant="outline" aria-label="Cancel crop" title="Cancel crop" disabled={busy} onClick={cancel}>
+        <CloseIcon className="size-4" />
+      </Button>
+      <div className="flex items-center gap-1 @min-[360px]:gap-2 @min-[400px]:gap-4">
         {([['Free', 0], ['1:1', 1], ['4:3', 4 / 3], ['16:9', 16 / 9]] as const).map(([label, value]) => (
           <Button key={label} variant="plain" aria-label={label} aria-pressed={ratio === value}
             className="min-w-8 aria-pressed:text-accent-ink aria-pressed:underline underline-offset-4"
             onClick={() => fit({ ...options, ratio: value })}>{label}</Button>
         ))}
       </div>
-      <div className="flex items-center icon-row [--layout-icon-gap:1.25rem] @min-[360px]:[--layout-icon-gap:1.5rem]">
+      <div className="flex items-center icon-row [--layout-icon-gap:1rem] @min-[360px]:[--layout-icon-gap:1.25rem] @min-[400px]:[--layout-icon-gap:1.5rem]">
         <Button size="icon" variant="outline" aria-label="Flip horizontally" title="Flip horizontally"
           aria-pressed={horizontal} className="aria-pressed:text-accent-ink"
           onClick={() => change({ ...options, horizontal: !horizontal })}><FlipIcon /></Button>
@@ -54,6 +61,9 @@ export function CropTools({ options, change, area, onChange, imageRef }: {
         <Button size="icon" variant="outline" aria-label="Rotate left" title="Rotate left"
           onClick={() => fit({ ...options, turns: (turns + 1) % 4, horizontal: vertical, vertical: horizontal })}><RotateLeftIcon /></Button>
       </div>
+      <Button size="icon" aria-label="Apply crop" title="Apply crop" disabled={busy} onClick={() => void apply()}>
+        {busy ? <Spinner /> : <CheckIcon className="size-4" />}
+      </Button>
     </div>
   );
 }

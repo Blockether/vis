@@ -28,7 +28,6 @@ import {
   type MarkStyle,
 } from './AnnotationLayer';
 import {
-  CheckIcon,
   ChevronIcon,
   CloseIcon,
   CopyIcon,
@@ -390,12 +389,16 @@ export function ImageViewer({
         <ImageViewport {...{
           editor, editable, handlers, sampleColour, viewportRef, transformedRef, scale, shown, fitAnnotations,
           drawing, setTrimmed, untrimmed, reset, setStatus, setError,
-        }} />
+        }}>
+          {crop && <CropTools options={editor.options} change={editor.setOptions}
+            imageRef={imageRef} area={crop} onChange={setCrop}
+            cancel={cancelCrop} apply={applyCrop} busy={busy !== null} />}
+        </ImageViewport>
 
         <SelectionOverlay {...{ editor, colours }} />
 
         <ImageActions {...{
-          editor, shown, onClose, editable, gallery, stepTo, step, hasEdits, applyName, applyEdit, applyCrop, cancelCrop, busy, run,
+          editor, shown, onClose, editable, gallery, stepTo, step, hasEdits, applyName, applyEdit, busy, run,
           file,
         }} sliders={(
           <>
@@ -585,11 +588,13 @@ function SelectionTools({ open, onToggle, isText, onEdit, onDelete, colours }: {
 }
 
 function ImageViewport({
+  children,
   editor, editable, handlers, sampleColour, viewportRef, transformedRef, scale, shown, fitAnnotations,
   drawing, setTrimmed, untrimmed, reset, setStatus, setError,
 }: {
   editor: ReturnType<typeof useImageEditor>;
   editable: boolean;
+  children: ReactNode;
   handlers: ReturnType<typeof useZoomPan>['handlers'];
   sampleColour: (clientX: number, clientY: number) => void;
   viewportRef: React.RefObject<HTMLDivElement | null>;
@@ -696,15 +701,14 @@ function ImageViewport({
         ) : null}
         {crop && <CropFrame area={crop} onChange={setCrop} options={editor.options} />}
       </div>
-      {crop && <CropTools options={editor.options} change={editor.setOptions}
-        imageRef={imageRef} area={crop} onChange={setCrop} />}
+      {children}
     </div>
   );
 }
 
 function ImageActions({
   children, sliders,
-  editor, shown, onClose, editable, gallery, stepTo, step, hasEdits, applyName, applyEdit, applyCrop, cancelCrop, busy, run,
+  editor, shown, onClose, editable, gallery, stepTo, step, hasEdits, applyName, applyEdit, busy, run,
   file,
 }: {
   editor: ReturnType<typeof useImageEditor>;
@@ -719,8 +723,6 @@ function ImageActions({
   hasEdits: boolean;
   applyName: string;
   applyEdit: () => Promise<void>;
-  applyCrop: () => Promise<void>;
-  cancelCrop: () => void;
   busy: "copy" | "trim" | "apply" | null;
   run: (kind: "copy" | "apply", fallback: string, work: (blob: Blob) => Promise<string>) => Promise<void>;
   file: { cells: ReactNode; notice: ReactNode; };
@@ -746,16 +748,17 @@ function ImageActions({
         )}
         {editable && (
           <Button size="icon" nativeClick
-            aria-label={cropping ? 'Apply crop' : applyName} title={cropping ? 'Apply crop' : applyName}
-            onClick={() => void (cropping ? applyCrop() : applyEdit())} disabled={busy !== null}>
-            {busy === 'apply' || busy === 'trim' ? <Spinner /> : cropping ? <CheckIcon className="size-4" /> : <SaveIcon className="size-4" />}
+            className={cropping ? 'invisible' : undefined}
+            aria-label={applyName} title={applyName}
+            onClick={() => void applyEdit()} disabled={cropping || busy !== null}>
+            {busy === 'apply' ? <Spinner /> : <SaveIcon className="size-4" />}
           </Button>
         )}
         <Button size="icon" variant="outline"
-          disabled={busy === 'trim'}
-          aria-label={cropping ? 'Cancel crop' : redrawing ? 'Cancel redraw' : `Close ${shown.name}`}
-          title={cropping ? 'Cancel crop' : redrawing ? 'Cancel redraw' : 'Close'}
-          onClick={cropping ? cancelCrop : redrawing ? () => setPanel(null) : onClose}>
+          className={cropping ? 'invisible' : undefined} disabled={cropping}
+          aria-label={redrawing ? 'Cancel redraw' : `Close ${shown.name}`}
+          title={redrawing ? 'Cancel redraw' : 'Close'}
+          onClick={redrawing ? () => setPanel(null) : onClose}>
           <CloseIcon className="size-4" />
         </Button>
       </div>
