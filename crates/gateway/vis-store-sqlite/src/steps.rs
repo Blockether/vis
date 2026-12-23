@@ -2,7 +2,7 @@
 //! per turn state and position, replaced while the step is open.
 
 use crate::types::*;
-use crate::{Result, SqliteStore, json_col, now_ms, packed_json, rows, turns::latest_turn};
+use crate::{Result, SqliteStore, now_ms, packed_json, rows, turns::latest_turn};
 use rusqlite::{Connection, params};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -91,7 +91,7 @@ fn open_steps(db: &Connection) -> Result<Vec<(String, Value)>> {
         |r| {
             Ok((
                 r.get::<_, String>(0)?,
-                json_col(r, "view")?.unwrap_or_default(),
+                packed_json::json(r, "view")?.unwrap_or_default(),
             ))
         },
     )
@@ -129,7 +129,7 @@ pub(crate) fn state_steps(db: &Connection, state: &str) -> Result<Vec<StoredStep
             Ok(StoredStep {
                 position: r.get(0)?,
                 iteration_id: r.get(1)?,
-                step: json_col(r, "view")?.unwrap_or_default(),
+                step: packed_json::json(r, "view")?.unwrap_or_default(),
             })
         },
     )
@@ -181,7 +181,7 @@ pub(crate) fn turns_steps_on(
                     StoredStep {
                         position: r.get(1)?,
                         iteration_id: r.get(2)?,
-                        step: json_col(r, "view")?.unwrap_or_default(),
+                        step: packed_json::json(r, "view")?.unwrap_or_default(),
                     },
                 ))
             },
@@ -221,7 +221,7 @@ pub(crate) fn unfinished_on(
             |r| {
                 Ok((
                     r.get::<_, String>(0)?,
-                    unfinished(r.get(1)?, json_col(r, "view")?.unwrap_or_default()),
+                    unfinished(r.get(1)?, packed_json::json(r, "view")?.unwrap_or_default()),
                 ))
             },
         )? {

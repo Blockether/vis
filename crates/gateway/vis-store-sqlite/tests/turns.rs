@@ -693,6 +693,24 @@ fn a_step_is_replaced_only_by_a_higher_revision() {
     assert_eq!(stored_steps(&db, &id), [read]);
 }
 
+// User report: "Turn ... stopped: Store("Failed")". A large step is stored packed.
+#[test]
+fn a_large_step_is_read_back_and_closed() {
+    let db = SqliteStore::memory().unwrap();
+    let sid = session(&db);
+    let id = turn(&db, &sid, "large");
+    let mut step = running_step(&id, 1, 1);
+    step["assistant_prose"] = "A long reply. ".repeat(4096).into();
+    assert!(db.step_put(&id, None, &step).unwrap());
+    assert_eq!(stored_steps(&db, &id).len(), 1);
+    let ids = [id.clone()];
+    assert_eq!(db.unfinished_steps(&ids).unwrap()[&id].len(), 1);
+    assert_eq!(db.interrupt_open_steps(&[]).unwrap(), 1);
+    let stored = stored_steps(&db, &id);
+    assert_eq!(stored[0]["status"], "interrupted");
+    assert_eq!(stored[0]["assistant_prose"], step["assistant_prose"]);
+}
+
 #[test]
 fn a_stopped_gateway_leaves_no_open_step_and_a_cancel_closes_it() {
     let db = SqliteStore::memory().unwrap();
