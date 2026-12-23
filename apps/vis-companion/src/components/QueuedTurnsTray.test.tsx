@@ -42,11 +42,33 @@ describe('queued turns tray', () => {
   it('folds the queue under a counted header and keeps its rows in order', () => {
     render(<QueuedTurnsTray client={gateway()} sid="s" queued={[queued[0], second]}
       running paused={null} onMove={vi.fn()} onEdit={noEdit} onError={vi.fn()} />);
+    expect(screen.getByRole('region', { name: 'Queued messages' })).toHaveClass('select-none');
     const toggle = screen.getByRole('button', { name: 'Queued 2', expanded: true });
     fireEvent.click(toggle);
     expect(screen.queryByRole('region', { name: 'Queued messages' })).toBeNull();
     fireEvent.click(toggle);
     expect(screen.getAllByRole('button', { name: /Edit queued message/ }).map(row => row.textContent)).toEqual([queued[0].preview, second.preview]);
+  });
+
+  it.each(['mouse', 'touch'])('commits a %s drag only on release', pointerType => {
+    const onMove = vi.fn();
+    render(<QueuedTurnsTray client={gateway()} sid="s" queued={[queued[0], second]}
+      running paused={null} onMove={onMove} onEdit={noEdit} onError={vi.fn()} />);
+    expect(screen.getByRole('button', { name: 'Queued 2' }).querySelector('svg')).toHaveClass('lucide-hourglass');
+    screen.getAllByRole('listitem').forEach((row, i) => {
+      vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, i * 36, 320, 36));
+    });
+    const grip = screen.getByRole('button', { name: 'Reorder queued message 1' });
+    const pointer = { pointerType, pointerId: 7, button: 0, clientY: 16 };
+    fireEvent.pointerDown(grip, pointer);
+    fireEvent.pointerMove(grip, { ...pointer, clientY: 56 });
+    fireEvent.pointerCancel(grip, pointer);
+    expect(onMove).not.toHaveBeenCalled();
+    fireEvent.pointerDown(grip, pointer);
+    fireEvent.pointerMove(grip, { ...pointer, clientY: 56 });
+    expect(onMove).not.toHaveBeenCalled();
+    fireEvent.pointerUp(grip, { ...pointer, clientY: 56 });
+    expect(onMove).toHaveBeenCalledExactlyOnceWith(queued[0], 2);
   });
 
   // User report: a paste opened from the queue was as narrow as its chip, a word per line.
@@ -224,10 +246,7 @@ describe('steer now', () => {
     expect(send).not.toHaveAttribute('aria-pressed');
     expect(send).toHaveTextContent('Steer now');
     expect(send).toHaveClass('bg-accent', 'type-control-caption');
-    for (const direction of ['up', 'down']) {
-      const move = screen.getByRole('button', { name: `Move ${direction} queued message 2` });
-      expect(move.querySelector('svg')).toHaveClass('lucide-chevron-right');
-    }
+    expect(screen.getByRole('button', { name: 'Reorder queued message 2' })).toBeEnabled();
     fireEvent.click(send);
     expect(client.markQueuedTurn).toHaveBeenCalledTimes(1);
     expect(client.markQueuedTurn).toHaveBeenCalledWith('session-1', 'turn-3', 'next_iteration');

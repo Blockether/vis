@@ -379,6 +379,8 @@ const last = { ...waiting, turnId: 'last', request: 'Last request', preview: 'La
 const queuedRow = (position: number) => screen.getAllByRole('listitem')[position - 1];
 
 describe('queue order', () => {
+  const grip = (position: number) => within(queuedRow(position)).getByRole('button', { name: /Reorder queued message/ });
+
   it('moves a row up and down and rolls back a refused move', async () => {
     const firstMove = deferred<void>();
     const moveQueuedTurn = vi.fn()
@@ -389,16 +391,17 @@ describe('queue order', () => {
         client: { cachedQueuedTurns: () => [waiting, other], moveQueuedTurn },
       });
     });
-    expect(within(queuedRow(1)).getByRole('button', { name: /Move up/ })).toBeDisabled();
-    expect(within(queuedRow(2)).getByRole('button', { name: /Move down/ })).toBeDisabled();
+    fireEvent.keyDown(grip(1), { key: 'ArrowUp' });
+    fireEvent.keyDown(grip(2), { key: 'ArrowDown' });
+    expect(moveQueuedTurn).not.toHaveBeenCalled();
 
-    fireEvent.click(within(queuedRow(2)).getByRole('button', { name: /Move up/ }));
+    fireEvent.keyDown(grip(2), { key: 'ArrowUp' });
     expect(moveQueuedTurn).toHaveBeenLastCalledWith('s1', 'other', 1);
     expect(queuedRow(1)).toHaveTextContent('Other request');
     await act(async () => firstMove.resolve());
     expect(queuedRow(1)).toHaveTextContent('Other request');
 
-    fireEvent.click(within(queuedRow(1)).getByRole('button', { name: /Move down/ }));
+    fireEvent.keyDown(grip(1), { key: 'ArrowDown' });
     expect(moveQueuedTurn).toHaveBeenLastCalledWith('s1', 'other', 2);
     expect(queuedRow(2)).toHaveTextContent('Other request');
     expect(await screen.findByText('The turn is no longer queued.')).toBeVisible();
@@ -539,11 +542,11 @@ describe('queue order', () => {
         subscriptions: events,
       });
     });
-    fireEvent.click(within(queuedRow(3)).getByRole('button', { name: /Move up/ }));
+    fireEvent.keyDown(grip(3), { key: 'ArrowUp' });
     expect(moveQueuedTurn).toHaveBeenCalledWith('s1', 'last', 2);
     expect(queuedRow(2)).toHaveTextContent('Last request');
     // A second tap waits for the first reply.
-    fireEvent.click(within(queuedRow(2)).getByRole('button', { name: /Move up/ }));
+    fireEvent.keyDown(grip(2), { key: 'ArrowUp' });
     expect(moveQueuedTurn).toHaveBeenCalledTimes(1);
 
     act(() => events.emit({ type: 'turn.queued.moved', seq: 1, turn_id: 'other', queue: ['other', 'waiting', 'last'] }));
@@ -556,7 +559,7 @@ describe('queue order', () => {
     act(() => events.emit({ type: 'turn.queued.moved', seq: 2, turn_id: 'last', queue: ['other', 'last', 'waiting'] }));
     await waitFor(() => expect(queuedRow(2)).toHaveTextContent('Last request'));
     expect(queuedRow(3)).toHaveTextContent('Next request');
-    expect(within(queuedRow(2)).getByRole('button', { name: /Move up/ })).toBeEnabled();
+    expect(grip(2)).toBeEnabled();
   });
 
   it('takes a later gateway order over the reply of its own move', async () => {
@@ -568,7 +571,7 @@ describe('queue order', () => {
         subscriptions: events,
       });
     });
-    await act(async () => fireEvent.click(within(queuedRow(3)).getByRole('button', { name: /Move up/ })));
+    await act(async () => fireEvent.keyDown(grip(3), { key: 'ArrowUp' }));
     expect(queuedRow(2)).toHaveTextContent('Last request');
     act(() => events.emit({ type: 'turn.queued.moved', seq: 1, turn_id: 'waiting', queue: ['last', 'other', 'waiting'] }));
     await waitFor(() => expect(queuedRow(1)).toHaveTextContent('Last request'));
@@ -584,7 +587,7 @@ describe('queue order', () => {
         subscriptions: events,
       });
     });
-    fireEvent.click(within(queuedRow(3)).getByRole('button', { name: /Move up/ }));
+    fireEvent.keyDown(grip(3), { key: 'ArrowUp' });
     act(() =>
       events.emit({ type: 'turn.started', seq: 1, turn_id: 'waiting', request: 'Next request', is_queued: true } as unknown as SseEvent),
     );

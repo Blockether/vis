@@ -33,7 +33,7 @@ function shiftOf(node: HTMLElement): number {
  * fades in. Other commits only record where the entries stand, so opening a band or a
  * poll never animates. Reduced motion turns the effect off.
  */
-export function useListMotion(containerRef: RefObject<HTMLElement | null>, keys: readonly string[]): void {
+export function useListMotion(containerRef: RefObject<HTMLElement | null>, keys: readonly string[]) {
   const signature = keys.join('\n');
   const last = useRef<{ signature: string; tops: Tops } | null>(null);
   const moving = useRef(new Map<HTMLElement, Animation>());
@@ -91,4 +91,6 @@ export function useListMotion(containerRef: RefObject<HTMLElement | null>, keys:
       animation.oncancel = settle;
     }
   });
+  // A drag already moved the rows. Skip the slide from their original places.
+  return () => { last.current = null; };
 }

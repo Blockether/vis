@@ -5,9 +5,11 @@ import { GatewayError, isCommandRequest } from '../lib/gateway';
 import { hasPasteFence } from '../lib/paste';
 import { useCommands } from '../lib/command-registry';
 import type { QueuedTurn, QueuePausedInfo } from '../lib/types';
-import { MOTION_KEY, useListMotion } from '../lib/list-motion';
+import { GripVertical, Hourglass } from 'lucide-react';
+import { useListReorder } from '../lib/use-list-reorder';
+import { MOTION_KEY } from '../lib/list-motion';
 import { CollapsibleTrigger } from './ui/collapsible';
-import { CircleDashedIcon, ChevronIcon, CloseIcon } from './icons';
+import { ChevronIcon, CloseIcon } from './icons';
 import { QueuedPreview } from './ChatContent';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -60,9 +62,8 @@ export function QueuedTurnsTray({
   const markable = running ? queued.filter((item) => !item.sending && canSendNow(item)) : [];
   const unmarked = markable.filter((item) => item.deliver !== 'next_iteration');
   const list = useRef<HTMLDivElement>(null);
-  // A moved row slides to its new place, so the eye can follow it. The rows have no
-  // entry style: a move inserts the row node again, and that style faded it out and back.
-  useListMotion(list, queued.map((item) => item.turnId));
+  const handle = useListReorder(list, queued.map(item => item.turnId),
+    (from, to) => onMove(queued[from], to + 1), !open || moving || busyIds.size > 0 || queued.some(item => !!item.sending));
   const sendAllNow = () => {
     setSendingAll(true);
     void client
@@ -98,7 +99,7 @@ export function QueuedTurnsTray({
             <CollapsibleTrigger variant="chronology" size="lg" inlineChevron open={open} onOpenChange={setOpen}
               aria-label={`Queued ${queued.length}`} aria-controls={listId} data-step-digest className="w-auto min-h-6 rhythm-trace after:absolute after:inset-0"
               tally={<span className="figures-table type-control-detail text-dialog-hint">{queued.length}</span>}>
-              <CircleDashedIcon className="size-3.5 text-white" />
+              <Hourglass className="size-3.5 text-white" />
               <span className="text-code-duration">Queued</span>
             </CollapsibleTrigger>
             {paused && (
@@ -138,7 +139,7 @@ export function QueuedTurnsTray({
             role="region"
             aria-label="Queued messages"
             tabIndex={0}
-            className="touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-[-2px] max-h-[calc(4*2.25rem+2*var(--layout-sm))] mouse:max-h-[calc(4*1.75rem+2*var(--layout-sm))]"
+            className="select-none touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-[-2px] max-h-[calc(4*2.25rem+2*var(--layout-sm))] mouse:max-h-[calc(4*1.75rem+2*var(--layout-sm))]"
           >
             <ul role="list" className="m-0 list-none py-(--layout-sm)">
               {queued.map((item, index) => {
@@ -153,33 +154,18 @@ export function QueuedTurnsTray({
                   <li
                     key={item.turnId}
                     {...{ [MOTION_KEY]: item.turnId }}
-                    className={`flex min-h-9 items-center gap-(--layout-md) py-(--layout-compact) pr-(--layout-gutter) hover:bg-hover/60 mouse:min-h-7 mouse:py-(--layout-hairline) transition-[opacity,background-color] duration-150 motion-reduce:transition-none ${canMove ? 'pl-(--layout-action-gutter)' : 'pl-(--layout-gutter)'}${isBusy ? ' opacity-50' : ''}`}
+                    className={`relative flex min-h-9 items-center data-dragging:z-10 data-dragging:bg-hover gap-(--layout-md) pr-(--layout-gutter) hover:bg-hover/60 mouse:min-h-7 transition-[opacity,background-color] duration-150 motion-reduce:transition-none ${canMove ? 'pl-(--layout-action-gutter)' : 'pl-(--layout-gutter)'}${isBusy ? ' opacity-50' : ''}`}
                   >
                     {canMove && (
-                      <div className="flex shrink-0 items-center">
-                        <Button
-                          size="icon"
-                          aria-label={`Move up queued message ${index + 1}`}
-                          title="Move up"
-                          variant="ghost"
-                          className="size-6! mouse:size-5! after:content-none disabled:opacity-25"
-                          disabled={moving || busyIds.size > 0 || !!item.sending || index === 0}
-                          onClick={() => onMove(item, index)}
-                        >
-                          <ChevronIcon className="size-3.5 -rotate-90" />
-                        </Button>
-                        <Button
-                          size="icon"
-                          aria-label={`Move down queued message ${index + 1}`}
-                          title="Move down"
-                          variant="ghost"
-                          className="size-6! mouse:size-5! after:content-none disabled:opacity-25"
-                          disabled={moving || busyIds.size > 0 || !!item.sending || index === queued.length - 1}
-                          onClick={() => onMove(item, index + 2)}
-                        >
-                          <ChevronIcon open className="size-3.5" />
-                        </Button>
-                      </div>
+                      <Button
+                        {...handle(index)}
+                        nativeClick variant="ghost" size="icon"
+                        aria-label={`Reorder queued message ${index + 1}`}
+                        title="Drag to reorder or use the up and down arrow keys"
+                        className="w-8! mouse:w-6! self-stretch! touch-none cursor-grab active:cursor-grabbing after:content-none text-dialog-hint hover:text-white disabled:opacity-50"
+                      >
+                        <GripVertical className="size-3.5" />
+                      </Button>
                     )}
                     <div className="min-w-0 flex-1 face-app type-trace-detail has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent">
                       <Button
@@ -207,7 +193,7 @@ export function QueuedTurnsTray({
                       </Button>
                       {/* Preview chips keep their own buttons outside the edit button. */}
                       {rich && (
-                        <label htmlFor={editId} className="block cursor-pointer truncate text-white">
+                        <label htmlFor={editId} className="block cursor-pointer truncate text-white [&_*]:select-none">
                           <QueuedPreview item={item} client={client} sid={sid} />
                         </label>
                       )}
