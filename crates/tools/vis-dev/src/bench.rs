@@ -8,7 +8,7 @@
 //!                                   [--baseline <older bin>]
 //!   cargo run --bin vis-bench -- load --vis <bin> --runtimes <dir> --resources <dir>
 //!                                    [--json <file>] [--long | --busy] [--repeats N] [--seed N]
-//!                                    [--commit <text>] [--baseline <older bin>]
+//!                                    [--commit <text>] [--baseline <older bin>] [--only a,b]
 //!   cargo run --bin vis-bench -- load-compare <old.json> <new.json>
 //!
 //! `--runtimes` is a runtime package store and `--resources` the jail resources,

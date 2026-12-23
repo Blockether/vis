@@ -22,9 +22,11 @@ target/debug/vis-bench load-compare old.json new.json
 | `--busy` | Only the mixed scene, alone and beside 2 busy processes for each core |
 | `--baseline <bin>` | Measure an older binary in turns with `--vis`, then compare |
 | `--repeats N`, `--seed N` | Other repeats or another order |
+| `--only a,b` | Only these cells, for example `mixed.20`. Use it to profile one of them |
 
 `--baseline` is the best comparison: a slow minute of the computer slows both binaries.
-Compare files only from the same computer and build profile.
+Compare files only from the same computer and build profile. `tools/bench/load/` keeps the
+runs of `36ca3dd8f`, from the time when one thread ran all sessions.
 
 ## Workload
 
@@ -35,7 +37,7 @@ Each session starts its next turn when the last one ends.
 | --- | --- |
 | `stream` | One answer of 50 pieces, 12 ms apart, first piece after 100 ms |
 | `tools` | Three steps with a tool call that prints 8 KB |
-| `open` | No turns. A client opens long sessions |
+| `open` | No turns. 3 clients open 20 long sessions each second |
 | `heavy` | One session streams a piece each ms and prints 60 KB. The numbers show only the others |
 | `mixed` | Half `stream`, three of eight `tools`, one of eight heavy, and 2 opens each second |
 | `busy`, `busy-nice` | `mixed` beside busy processes with nice 0 or 10, the priority of agent commands |
@@ -54,14 +56,17 @@ Each session starts its next turn when the last one ends.
 
 `probe`, `list` and `open` are open loop: a request that is due while the last one waits
 counts from its planned time. So one stall of 500 ms gives 100 slow probes, not one.
+They ask for gzip, as Companion does.
 
 `VIS_STORE_METRICS=1` makes the gateway log the store times. The bench sets it.
 
 ## Trust
 
 - The first 400 ms of each cell do not count. Cells run in a mixed order in each repeat.
-- A cell waits up to 5 s for a quiet computer. A repeat is invalid when other programs used
-  more than a quarter of the cores. It runs once more, and the invalid one stays in the JSON.
+- A cell waits up to 10 s for a quiet computer. A repeat is invalid when other programs used
+  more than a quarter of the cores: below that the numbers do not move. Cells with too few valid
+  repeats run again, about 12 runs at most. The invalid ones stay in the JSON. Do not build or test
+  while it runs.
 - `load-compare` prints median, lowest and highest. It says `lower` or `higher` only when no
   repeat of one side lies in the range of the other. Else it says `no clear change`. It needs
   4 valid repeats on each side.
@@ -72,5 +77,5 @@ counts from its planned time. So one stall of 500 ms gives 100 slow probes, not 
 
 - Real providers, TLS, compaction, MCP servers, language tools or a slow network.
 - A large store. Use `vis-bench store` and `run` for that.
-- The priority class of a service. A gateway that `launchd` starts can get less CPU than one
-  that a terminal starts.
+- The priority class of a service. The bench measures a gateway with the class of the terminal.
+  On macOS a `launchd` job without `ProcessType` `Interactive` wakes later and runs slower.

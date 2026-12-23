@@ -32,7 +32,11 @@ const SPREAD_US: usize = 300_000;
 /// A repeat is invalid when other programs use more than this share of the cores.
 const FOREIGN_SHARE: f64 = 0.25;
 /// Wait this long for other programs to end their work before a cell.
-const QUIET_WAIT: Duration = Duration::from_secs(5);
+const QUIET_WAIT: Duration = Duration::from_secs(10);
+/// Try a cell this often in a repeat until other work does not disturb it.
+const TRIES: usize = 2;
+/// Give a cell up after this many runs.
+const MOST_RUNS: usize = 12;
 const PROBE_GAP: Duration = Duration::from_millis(5);
 const LIST_GAP: Duration = Duration::from_millis(100);
 const SESSIONS: usize = 40;
@@ -83,7 +87,7 @@ impl Scale {
 enum Scene {
     Stream,
     Tools,
-    /// No turns. A client opens long sessions.
+    /// No turns. Three clients open long sessions, this many each second.
     Open,
     /// One heavy session beside sessions that only stream.
     Heavy,
@@ -128,15 +132,16 @@ impl Cell {
         }
     }
 
-    /// The time between two opens of a long session.
-    fn open_gap(self) -> Option<Duration> {
-        let per_second = match self.scene {
-            Scene::Open => (self.sessions / 4).clamp(1, 10),
-            Scene::Mixed | Scene::Busy | Scene::BusyNice => 2,
-            Scene::Stream | Scene::Tools | Scene::Heavy => return None,
-        };
-        let per_second = u32::try_from(per_second).ok()?;
-        Duration::from_secs(1).checked_div(per_second)
+    /// The clients that open long sessions, and the opens of all of them in a second.
+    fn opens(self) -> (u32, u32) {
+        match self.scene {
+            Scene::Open => {
+                let opens = u32::try_from(self.sessions).unwrap_or(1);
+                (opens.min(3), opens)
+            }
+            Scene::Mixed | Scene::Busy | Scene::BusyNice => (1, 2),
+            Scene::Stream | Scene::Tools | Scene::Heavy => (0, 1),
+        }
     }
 }
 
@@ -316,7 +321,7 @@ fn open_loop(
 }
 
 fn get(client: &mut Client, path: &str) -> io::Result<()> {
-    client.call("GET", path, None)?.ok(path).map(drop)
+    client.page(path)?.ok(path).map(drop)
 }
 
 /// What Companion reads when a person opens a session.
@@ -417,6 +422,7 @@ impl Bench<'_> {
         })
     }
 
+    /// Open the sessions `ids` in turn, each `gap`.
     fn opens(&self, window: Window, gap: Duration, ids: &[String]) -> io::Result<Vec<f64>> {
         let mut client = self.gateway.client();
         let mut ids = ids.iter().cycle();
@@ -442,7 +448,8 @@ impl Bench<'_> {
         &self,
         tasks: Vec<Task<'_>>,
         window: Window,
-        opens: Option<(Duration, &[String])>,
+        (clients, opens): (u32, u32),
+        ids: &[String],
     ) -> io::Result<(Samples, machine::Use, String)> {
         thread::scope(|scope| {
             let turns: Vec<_> = tasks
@@ -451,14 +458,28 @@ impl Bench<'_> {
                 .collect();
             let probe = scope.spawn(|| self.probe(window));
             let list = scope.spawn(|| self.list(window));
-            let opens = opens.map(|(gap, ids)| scope.spawn(move || self.opens(window, gap, ids)));
+            let step = Duration::from_secs(1)
+                .checked_div(opens)
+                .unwrap_or_default();
+            let readers: Vec<_> = (0..clients)
+                .map(|index| {
+                    let window = Window {
+                        start: later(window.start, step.saturating_mul(index)),
+                        ..window
+                    };
+                    let gap = step.saturating_mul(clients);
+                    scope.spawn(move || self.opens(window, gap, ids))
+                })
+                .collect();
             let (used, log) = self.watch(window);
             let mut samples = Samples {
                 probe: join(probe)?,
                 list: join(list)?,
-                open: opens.map_or(Ok(Vec::new()), join)?,
                 ..Samples::default()
             };
+            for reader in readers {
+                samples.open.extend(join(reader)?);
+            }
             for turns in turns {
                 let found = join(turns)?;
                 samples.text.extend(found.text);
@@ -498,8 +519,7 @@ impl Bench<'_> {
                 counts: !(is_heavy && cell.scene == Scene::Heavy),
             });
         }
-        let opens = cell.open_gap().map(|gap| (gap, ids.as_slice()));
-        let (samples, used, log) = self.run(tasks, window, opens)?;
+        let (samples, used, log) = self.run(tasks, window, cell.opens(), &ids)?;
         Ok((metrics(samples, &used, &log), used.foreign))
     }
 }
@@ -605,7 +625,13 @@ fn seed(setup: &Setup, model: &Model, home: &Path) -> io::Result<Vec<String>> {
 }
 
 /// One repeat: a new gateway on a copy of the seeded home, and each cell once.
-fn repeat(side: &mut Side, model: &Model, scale: Scale, random: &mut Random) -> io::Result<()> {
+fn repeat(
+    side: &mut Side,
+    model: &Model,
+    cells: &[Cell],
+    length: Duration,
+    random: &mut Random,
+) -> io::Result<()> {
     let home = temp_home("load")?;
     fs::remove_dir_all(&home)?;
     gateway::clone_tree(&side.home, &home)?;
@@ -631,13 +657,11 @@ fn repeat(side: &mut Side, model: &Model, scale: Scale, random: &mut Random) -> 
             .collect();
         runs.into_iter().try_for_each(join)
     })?;
-    let mut cells = cells(scale);
+    let mut cells = cells.to_vec();
     random.shuffle(&mut cells);
-    let length = scale.window();
     let limit = FOREIGN_SHARE * count(cores());
     for cell in cells {
-        // One more try when other work disturbed the first.
-        for _ in 0..2 {
+        for _ in 0..TRIES {
             machine::wait_for_quiet(limit, QUIET_WAIT);
             let (metrics, foreign) = bench.cell(cell, &mut sessions, length, random)?;
             let valid = foreign <= limit;
@@ -709,6 +733,15 @@ impl Side {
         })
     }
 
+    /// Whether a cell has too few valid repeats and can still get more.
+    fn needs(&self, cell: Cell, repeats: usize) -> bool {
+        let Some(runs) = self.found.get(&cell.name()) else {
+            return true;
+        };
+        let valid = runs.iter().filter(|run| at(run, "valid") == true).count();
+        valid < repeats && runs.len() < MOST_RUNS
+    }
+
     fn json(&self, options: &Options) -> Value {
         let cells: BTreeMap<_, _> = self
             .found
@@ -738,6 +771,8 @@ impl Side {
 
 /// Measure `binaries` in turns, so that a slow minute of the computer slows all of them.
 fn measure(options: &Options, binaries: &[PathBuf]) -> io::Result<Vec<Value>> {
+    let mut cells = cells(options.load);
+    cells.retain(|cell| options.only.is_empty() || options.only.contains(&cell.name()));
     let model = Model::start()?;
     let mut random = Random(options.seed.max(1));
     let mut sides = Vec::new();
@@ -745,7 +780,15 @@ fn measure(options: &Options, binaries: &[PathBuf]) -> io::Result<Vec<Value>> {
         sides.push(Side::new(options, binary, &model, index)?);
     }
     let mut order: Vec<usize> = (0..sides.len()).collect();
-    for number in 0..options.repeats.unwrap_or(REPEATS) {
+    let repeats = options.repeats.unwrap_or(REPEATS);
+    // After the repeats, run the cells that still have too few valid ones again.
+    for number in 0..repeats.max(MOST_RUNS) {
+        if number >= repeats {
+            cells.retain(|cell| sides.iter().any(|side| side.needs(*cell, repeats)));
+        }
+        if cells.is_empty() {
+            break;
+        }
         random.shuffle(&mut order);
         for index in &order {
             let Some(side) = sides.get_mut(*index) else {
@@ -756,7 +799,7 @@ fn measure(options: &Options, binaries: &[PathBuf]) -> io::Result<Vec<Value>> {
                 side.setup.binary.display()
             ));
             side.loads.push(machine::load());
-            repeat(side, &model, options.load, &mut random)?;
+            repeat(side, &model, &cells, options.load.window(), &mut random)?;
         }
     }
     for side in &sides {

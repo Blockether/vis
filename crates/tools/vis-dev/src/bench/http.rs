@@ -101,6 +101,12 @@ impl Client {
         }
     }
 
+    /// Read a page as a browser does: the answer can be gzip. The body stays as it came.
+    pub(crate) fn page(&mut self, path: &str) -> io::Result<Reply> {
+        let request = self.head("GET", path, &[], "Accept-Encoding: gzip\r\n");
+        self.exchange(&request)
+    }
+
     fn exchange(&mut self, request: &[u8]) -> io::Result<Reply> {
         let mut conn = match self.conn.take() {
             Some(conn) => conn,
