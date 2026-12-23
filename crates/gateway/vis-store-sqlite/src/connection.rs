@@ -224,6 +224,9 @@ impl SqliteStore {
         let mut writer = configure(Connection::open(&file)?)?;
         install(&mut writer)?;
         writer.pragma_update(None, "journal_mode", "WAL")?;
+        // A savepoint over 64 KiB of pages otherwise opens a temporary file inside the write.
+        // An upgrade can need more than that, so it runs before this.
+        writer.pragma_update(None, "temp_store", "MEMORY")?;
         let mut readers = Vec::new();
         for _ in 0..2 {
             readers.push(Mutex::new(read_connection(&file)?));

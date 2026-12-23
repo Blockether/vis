@@ -255,14 +255,15 @@ fn log_routing(home: &Path, run: &Run, iteration: &str, events: Vec<Value>) {
     }
 }
 
-/// Run slow work of a write beside the store thread, which serves every session.
+/// Prepare and queue a write beside the store thread, which serves every session, and beside
+/// the gateway thread. That thread then waits once, not once for each part, and a caller that
+/// goes away does not stop the write between two parts.
 async fn beside<T: Send + 'static>(
-    work: impl FnOnce() -> db::Result<T> + Send + 'static,
+    work: impl FnOnce() -> StoreResult<T> + Send + 'static,
 ) -> StoreResult<T> {
     crate::host::spawn_blocking(work)
         .await
         .map_err(|_| StoreError::Failed)?
-        .map_err(store_error)
 }
 
 /// A saved step, ready to write.
@@ -1032,30 +1033,43 @@ impl NativeStore {
         user_input: Option<Value>,
     ) -> StoreFuture<'_, (bool, Option<db::FinishTurn>, Vec<Value>)> {
         match record {
-            Record::View(step) => Box::pin(async move {
-                let step = beside(move || db::PackedStep::new(&step)).await?;
-                self.call(move |w| {
-                    let saved = w.db.step_put(&run.turn_id, Some(&run.run_id), &step)?;
+            Record::View(step) => {
+                let put = move |w: &mut Worker, step: &db::PackedStep| {
+                    let saved = w.db.step_put(&run.turn_id, Some(&run.run_id), step)?;
                     Ok((saved, None, vec![]))
-                })
-                .await
-            }),
-            Record::Step(step) => Box::pin(async move {
-                let home = self.home.clone();
-                let owner = run.clone();
-                let step = beside(move || {
-                    StepWrite::new(&home, &owner, *step, cost_usd, request_health, user_input)
-                })
-                .await?;
-                self.save_step(run, step).await
-            }),
+                };
+                // The first text of a reply waits for this write. An open step is not packed.
+                if step["status"] == "running" {
+                    return self.call(move |w| put(w, &db::PackedStep::new(&step)?));
+                }
+                let store = self.clone();
+                Box::pin(beside(move || {
+                    let step = db::PackedStep::new(&step).map_err(store_error)?;
+                    store.call_blocking(move |w| put(w, &step))
+                }))
+            }
+            Record::Step(step) => {
+                let store = self.clone();
+                Box::pin(beside(move || {
+                    let step = StepWrite::new(
+                        &store.home,
+                        &run,
+                        *step,
+                        cost_usd,
+                        request_health,
+                        user_input,
+                    )
+                    .map_err(store_error)?;
+                    store.save_step(run, step)
+                }))
+            }
             record => self.settle(run, record, cost_usd, selected),
         }
     }
 
     /// Commit a step that is ready to write, with the files and the publications that the
     /// store thread holds for it.
-    async fn save_step(
+    fn save_step(
         &self,
         run: Run,
         step: StepWrite,
@@ -1068,44 +1082,36 @@ impl NativeStore {
             routing,
         } = step;
         let owner = run.clone();
-        let (saved, visible) = self
-            .call(move |w| {
-                input.council_publications = w
-                    .council_publications
-                    .remove(&(run.run_id.clone(), position))
-                    .map(Value::Array);
-                #[cfg(any(
-                    all(
-                        any(target_os = "macos", target_os = "linux"),
-                        any(target_arch = "aarch64", target_arch = "x86_64")
-                    ),
-                    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-                ))]
-                {
-                    let mut attachments = w.take_attachments(&run, position);
-                    attachments.append(&mut input.attachments);
-                    input.attachments = attachments;
+        let (saved, visible) = self.call_blocking(move |w| {
+            input.council_publications = w
+                .council_publications
+                .remove(&(run.run_id.clone(), position))
+                .map(Value::Array);
+            #[cfg(any(
+                all(
+                    any(target_os = "macos", target_os = "linux"),
+                    any(target_arch = "aarch64", target_arch = "x86_64")
+                ),
+                all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+            ))]
+            {
+                let mut attachments = w.take_attachments(&run, position);
+                attachments.append(&mut input.attachments);
+                input.attachments = attachments;
+            }
+            let saved =
+                w.db.iteration_append_checkpoint(&input, &forms, &run.run_id, &replay)?;
+            let visible = match saved.as_deref() {
+                Some(id) if !input.attachments.is_empty() => {
+                    transcript::descriptors(id, w.db.iteration_attachments_meta(id)?)
                 }
-                let saved =
-                    w.db.iteration_append_checkpoint(&input, &forms, &run.run_id, &replay)?;
-                let visible = match saved.as_deref() {
-                    Some(id) if !input.attachments.is_empty() => {
-                        transcript::descriptors(id, w.db.iteration_attachments_meta(id)?)
-                    }
-                    _ => vec![],
-                };
-                Ok((saved, visible))
-            })
-            .await?;
+                _ => vec![],
+            };
+            Ok((saved, visible))
+        })?;
         let is_saved = saved.is_some();
-        if let Some(iteration) = saved.filter(|_| !routing.is_empty()) {
-            let home = self.home.clone();
-            // The step is saved. A lost trace does not change that.
-            let _ = beside(move || {
-                log_routing(&home, &owner, &iteration, routing);
-                Ok(())
-            })
-            .await;
+        if let Some(iteration) = saved {
+            log_routing(&self.home, &owner, &iteration, routing);
         }
         Ok((is_saved, None, visible))
     }
@@ -1416,6 +1422,69 @@ mod tests {
             status(&store, &tid).await.unwrap(),
             db::TurnStatus::Interrupted
         );
+        drop(store);
+        worker.join().unwrap();
+    }
+
+    /// The packing and the write of a step are one job. A turn that goes away between them
+    /// must not lose the step.
+    #[tokio::test]
+    async fn a_step_is_saved_when_its_caller_goes_away() {
+        let home = super::super::tests::Shadow::new();
+        let (store, opened, worker) =
+            NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
+        assert_eq!(opened.await.unwrap(), Ok(()));
+        let run = store
+            .call(|w| {
+                let sid = w.db.session_create(&db::NewSession {
+                    root: "/tmp".into(),
+                    ..Default::default()
+                })?;
+                let tid = w.db.turn_create(&db::NewTurn {
+                    session_id: sid.clone(),
+                    status: Some(db::TurnStatus::Running),
+                    ..Default::default()
+                })?;
+                let state = w.db.turn_states(&tid)?.remove(0).state_id;
+                Ok(Run {
+                    session_id: sid,
+                    turn_id: tid,
+                    run_id: state,
+                })
+            })
+            .await
+            .unwrap();
+        let view = json!({"id":format!("{}:1", run.turn_id),"position":1,"revision":1,
+            "status":"done","blocks":[{"text":"word ".repeat(4096)}]});
+        let mut write = store.turn_record(
+            run.clone(),
+            Record::View(Box::new(view)),
+            None,
+            None,
+            None,
+            None,
+        );
+        // The first poll starts the job. Then the caller goes away.
+        std::future::poll_fn(|cx| {
+            let _ = write.as_mut().poll(cx);
+            std::task::Poll::Ready(())
+        })
+        .await;
+        drop(write);
+        let mut saved = 0;
+        for _ in 0..200 {
+            let tid = run.turn_id.clone();
+            saved = store
+                .turn_steps(run.session_id.clone(), tid)
+                .await
+                .unwrap()
+                .map_or(0, |steps| steps.len());
+            if saved > 0 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(saved, 1);
         drop(store);
         worker.join().unwrap();
     }

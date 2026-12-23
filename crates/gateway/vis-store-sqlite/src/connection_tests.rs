@@ -160,6 +160,10 @@ fn creates_store_without_changing_old_file() {
             Ok(())
         })
         .unwrap();
+    // The savepoint of a write stays in memory, not in a temporary file.
+    let temporary =
+        store.write(|db| Ok(db.pragma_query_value(None, "temp_store", |r| r.get::<_, i64>(0))?));
+    assert_eq!(temporary.unwrap(), 2);
     let second = SqliteStore::open(&temp.0).unwrap();
     assert_eq!(
         store.store_version().unwrap(),
