@@ -972,8 +972,7 @@ class Shell:
         self,
         command,
         *,
-        wait=_DEFAULT,
-        detach=False,
+        wait=DEFAULT_WAIT,
         tty=False,
         cwd=None,
         env=None,
@@ -982,25 +981,9 @@ class Shell:
         timeout=None,
         args=None,
     ):
-        """Return a shell task, or None after an unmanaged host launch."""
-        if not isinstance(detach, bool):
-            raise TypeError("detach must be a bool")
-        options = {"command": command}
-        if detach:
-            if (
-                wait is not _DEFAULT
-                or timeout is not None
-                or stdin is not None
-                or tty
-                or stdin_open
-            ):
-                raise ValueError(
-                    "detach takes no wait, timeout, stdin, tty or stdin_open"
-                )
-            options["detach"] = True
-        if wait is _DEFAULT:
-            wait = DEFAULT_WAIT
+        """Start a command and return its task after at most wait seconds."""
         _duration(wait)
+        options = {"command": command}
         if stdin is not None:
             stdin = _stdin(stdin)
         if cwd is not None:
@@ -1015,8 +998,6 @@ class Shell:
         if stdin_open:
             options["is_stdin_open"] = True
         started = await _host_async(SHELL, options=options)
-        if detach:
-            return None
         job = ShellTask(_ShellTask(started, None, None))
         if wait != 0:
             await job.wait(wait)

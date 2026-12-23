@@ -45,12 +45,6 @@ static IDS: AtomicU64 = AtomicU64::new(0);
 /// `cwd` and resolve environment sources before launch. The child must own a
 /// private process group. The adapter will reap the child.
 pub trait Launcher {
-    fn detach(&self, _: &Caller, _: &ShellRequest) -> Result<(), Error> {
-        Err(Error::tool(
-            "Detached shells require a Unix host with the jail off.",
-        ))
-    }
-
     fn launch(
         &self,
         caller: &Caller,
@@ -811,10 +805,6 @@ impl NativeProcesses<'_> {
 }
 
 impl Processes for NativeProcesses<'_> {
-    fn detach(&self, caller: &Caller, request: &ShellRequest) -> Result<(), Error> {
-        self.launcher.detach(caller, request)
-    }
-
     fn start(&self, caller: &Caller, request: &ShellRequest) -> Result<Started, Error> {
         let mut active = self.active.lock().map_err(|_| unavailable())?;
         let n = IDS.fetch_add(1, Ordering::Relaxed);

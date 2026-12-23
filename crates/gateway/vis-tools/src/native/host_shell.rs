@@ -98,43 +98,6 @@ impl HostShell {
 }
 
 impl Launcher for HostShell {
-    #[cfg(unix)]
-    fn detach(&self, caller: &Caller, request: &ShellRequest) -> Result<(), Error> {
-        use std::process::Stdio;
-        if self.authority.policy().enabled {
-            return Err(Error::tool("Detached shells require the jail to be off."));
-        }
-        let (cwd, env, passed) = self.prepare(caller, request)?;
-        let mut command = shell::command(request, Path::new(&cwd), env)?;
-        command
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        new_session(&mut command);
-        launch_ops(&mut command, &request.launch_ops);
-        pass_fds(&mut command, passed);
-        // Reserve the reaper before spawning. It owns no session resources.
-        let (send, receive) = std::sync::mpsc::sync_channel(1);
-        std::thread::Builder::new()
-            .name("shell-reaper".into())
-            .spawn(move || match command.spawn() {
-                Ok(mut child) => {
-                    drop(command);
-                    // Reap the child even when the caller has gone away.
-                    drop(send.send(Ok(())));
-                    drop(child.wait());
-                }
-                Err(error) => {
-                    drop(send.send(Err(error)));
-                }
-            })
-            .map_err(|error| shell::launch_error(&error))?;
-        receive
-            .recv()
-            .map_err(|_| Error::tool("Shell launch interrupted."))?
-            .map_err(|error| shell::launch_error(&error))
-    }
-
     fn launch(
         &self,
         caller: &Caller,
@@ -472,10 +435,6 @@ pub struct PolicyShell {
 }
 
 impl Launcher for PolicyShell {
-    fn detach(&self, caller: &Caller, request: &ShellRequest) -> Result<(), Error> {
-        self.host.detach(caller, request)
-    }
-
     fn launch(
         &self,
         caller: &Caller,
@@ -597,49 +556,6 @@ mod tests {
         assert!(!child.child.wait().unwrap().success());
         fs::remove_dir_all(temp).unwrap();
         assert_eq!(session, pid);
-    }
-
-    #[test]
-    fn detached_shell_survives_its_parent() {
-        const ROOT: &str = "VIS_TEST_DETACHED_SHELL_ROOT";
-        if let Some(path) = std::env::var_os(ROOT) {
-            let (mut shell, caller, root) = host(Path::new(&path));
-            let request = ShellRequest {
-                mode: crate::ShellMode::Script,
-                door: ShellDoor::Sandbox,
-                id: String::new(),
-                command: "for i in {1..100}; do if test -f go; then echo output; echo done > result; exit; fi; sleep .05; done".into(),
-                cwd: PathGrant { path: root.to_string_lossy().into_owned(), display: String::new() },
-                environment: crate::ShellEnvironment::Inherit,
-                env: Map::new(), jail_requests: Map::new(), tty: false, session: crate::ShellSession::Default, stdin: None, stdin_open: false,
-                args: Vec::new(), timeout_ms: None, launch_ops: Vec::new(), pass_fds: Vec::new(),
-            };
-            shell.authority = Arc::new(Live(vis_policy::Policy {
-                enabled: true,
-                ..Default::default()
-            }));
-            assert!(shell.detach(&caller, &request).is_err());
-            shell.authority = Arc::new(Live(vis_policy::Policy::default()));
-            shell.detach(&caller, &request).unwrap();
-            return;
-        }
-        let temp = std::env::temp_dir().join(format!("vis-detach-{}", std::process::id()));
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .arg("detached_shell_survives_its_parent")
-            .env(ROOT, &temp)
-            .status()
-            .unwrap();
-        assert!(status.success());
-        let root = temp.join("project");
-        fs::write(root.join("go"), "").unwrap();
-        for _ in 0..100 {
-            if fs::read_to_string(root.join("result")).is_ok_and(|s| s == "done\n") {
-                fs::remove_dir_all(temp).unwrap();
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(30));
-        }
-        panic!("Detached shell did not survive its parent");
     }
 
     #[test]

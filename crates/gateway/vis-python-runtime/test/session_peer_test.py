@@ -1703,29 +1703,6 @@ print(job.returncode,job.stdout)
         result, output = self.terminal(host, 5)
         self.assertEqual(output, "0 ok\n", result)
 
-    def test_detach_returns_no_shell_handle(self):
-        host = self.shell_host()
-        name = "powershell" if os.name == "nt" else "bash"
-        self.evaluate(
-            host,
-            5,
-            f"""for opts in [dict(wait=None), dict(timeout=1), dict(stdin='x'), dict(tty=True), dict(stdin_open=True)]:
-    try:
-        await {name}('long', detach=True, **opts)
-    except ValueError:
-        continue
-    raise AssertionError(opts)
-print(await {name}('long', detach=True))
-""",
-            revision=2,
-        )
-        call = host.read()
-        self.assertEqual(call.get("tool"), "session.shell", call)
-        self.assertEqual(call["args"]["options"], {"command": "long", "detach": True})
-        host.send({"id": call["id"], "value": {"detached": True}})
-        result, output = self.terminal(host, 5)
-        self.assertEqual(output, "None\n", result)
-
     def test_shell_steering_returns_pending_tasks_without_cancelling(self):
         host = self.shell_host()
         name = "powershell" if os.name == "nt" else "bash"

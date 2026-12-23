@@ -301,7 +301,6 @@ pub enum Removal {
 /// process. The process port owns the timeout and tree lifetime even if there
 /// are no pending callbacks. A wait here is an observation, never a kill.
 pub trait Processes {
-    fn detach(&self, caller: &Caller, request: &ShellRequest) -> Result<(), Error>;
     fn start(&self, caller: &Caller, request: &ShellRequest) -> Result<Started, Error>;
     fn snapshot(&self, process: &str) -> Result<ProcessSnapshot, Error>;
     fn publish_task(&self, _process: &str, _id: &str) {}
@@ -705,14 +704,6 @@ fn start(
     caller: &Caller,
     request: &Replay,
 ) -> Result<(Task, Value), Error> {
-    launch(tools, caller, request)?.ok_or_else(|| Error::tool("A managed shell was required."))
-}
-
-fn launch(
-    tools: &crate::Tools<'_>,
-    caller: &Caller,
-    request: &Replay,
-) -> Result<Option<(Task, Value)>, Error> {
     let (clock, adapter) = wall_and_processes(tools)?;
     let invalid = || Error::tool("bash takes one command and keyword options.");
     if request.args.len() > 2
@@ -747,12 +738,6 @@ fn launch(
         0
     };
     let session = request.tool == "session.shell";
-    let detach = session
-        && match opts.remove("detach") {
-            None | Some(Value::Bool(false)) => false,
-            Some(Value::Bool(true)) => true,
-            _ => return Err(Error::tool("detach must be a boolean.")),
-        };
     let mut launch_flag = |key: &str, default| match opts.remove(key) {
         None => Ok(default),
         Some(_) if opts.contains_key("op") => {
@@ -763,15 +748,6 @@ fn launch(
     };
     let inherit_env = launch_flag("inherit_env", true)?;
     let start_new_session = launch_flag("start_new_session", false)?;
-    if detach
-        && opts
-            .keys()
-            .any(|key| !matches!(key.as_str(), "command" | "cwd" | "args" | "env"))
-    {
-        return Err(Error::tool(
-            "detach takes only command, cwd, args, env, inherit_env and start_new_session.",
-        ));
-    }
     let mode = command_mode(session, &mut opts)?;
     let attach = opts.get("op");
     if let Some(op) = attach
@@ -1009,10 +985,6 @@ fn launch(
                 launch_ops,
                 pass_fds,
             };
-            if detach {
-                adapter.detach(caller, &request)?;
-                return Ok(None);
-            }
             let started = adapter.start(caller, &request)?;
             let Some(number) = tools.task_number.map_or_else(
                 || tools.tasks.next_number(&caller.session),
@@ -1082,7 +1054,7 @@ fn launch(
     }
     mark_read(tools, &task, &snapshot);
     report(tools, caller, &task, &snapshot);
-    Ok(Some((task, snapshot)))
+    Ok((task, snapshot))
 }
 
 fn log_option(opts: &Map<String, Value>, name: &str) -> Result<Option<i64>, Error> {
@@ -1748,10 +1720,8 @@ fn session_service_call(
                     Error::tool("Supply shell options. Use the wait service to wait for exit.")
                 })?;
             let call = Replay::new(&request.tool, vec![], options.clone());
-            match launch(tools, caller, &call)? {
-                Some((task, snapshot)) => described(tools, &task, snapshot),
-                None => json!({"detached": true}),
-            }
+            let (task, snapshot) = start(tools, caller, &call)?;
+            described(tools, &task, snapshot)
         }
         "session.shell_operation" => {
             let options = get("options").as_object().cloned().unwrap_or_default();
