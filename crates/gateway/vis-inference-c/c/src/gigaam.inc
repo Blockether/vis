@@ -283,7 +283,7 @@ static void giga_c1_rows(void *a, int t0, int t1) {
                     for (int kf = 0; kf < 3; kf++) {
                         const int fi = f + kf - 1;
                         if (fi < 0 || fi >= 64) continue;
-                        v += j->g->c1w[c * 9 + kt * 3 + kf] * j->mel[(size_t)ti * 64 + fi];
+                        v += j->g->c1w[c * 9 + kt * 3 + kf] * j->mel[(ptrdiff_t)ti * 64 + fi];
                     }
                 }
                 o[c] = giga_swr(v);
@@ -302,7 +302,7 @@ static void giga_i2c_rows(void *a, int t0, int t1) {
                 const int ti = 2 * t + kt - 1;
                 for (int kf = 0; kf < 3; kf++) {
                     const int fi = 2 * f + kf;
-                    const float *src = ti >= j->lo && ti < j->Ti ? j->in + ((size_t)ti * j->Fi + fi) * j->C : NULL;
+                    const float *src = ti >= j->lo && ti < j->Ti ? j->in + ((ptrdiff_t)ti * j->Fi + fi) * j->C : NULL;
                     for (int c = 0; c < j->C; c++) r[c * 9 + kt * 3 + kf] = src ? src[c] : 0.f;
                 }
             }
@@ -322,7 +322,7 @@ static void giga_dw_rows(void *a, int t0, int t1) {
                 for (int kf = 0; kf < 3; kf++) {
                     const int fi = f + kf - 1;
                     if (fi < 0 || fi >= 15) continue;
-                    const float *s = j->in + ((size_t)ti * 15 + fi) * 128;
+                    const float *s = j->in + ((ptrdiff_t)ti * 15 + fi) * 128;
                     for (int c = 0; c < 128; c++) o[c] += j->g->dww[c * 9 + kt * 3 + kf] * s[c];
                 }
             }
