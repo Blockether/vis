@@ -4,6 +4,7 @@ import { act, screen, waitFor } from '@testing-library/react';
 
 import { stepRevisions } from '../dev/story-steps';
 import { renderSessionScreen, sessionFixture, turnRow, turnStep } from './session-screen-harness';
+import { OPENING_RAMP_MAX_MS } from './session/reading';
 import { sessionRow } from '../test-wire';
 
 // Regression, session 617d3b77-8522-4866-b4b4-01cc8253bf1a: an image-heavy traced
@@ -263,6 +264,11 @@ describe('opening on a long turn in view', () => {
   // turn ahead, so no sheet covered the steps that landed above the open one.
   it('covers a cached running turn until its missing steps land', async () => {
     placeEarlierSteps(300);
+    // The sheet lifts after OPENING_RAMP_MAX_MS, also when the read is late. A busy machine
+    // can take longer than that here, so only the read can lift it.
+    const setTimer = window.setTimeout.bind(window);
+    vi.spyOn(window, 'setTimeout').mockImplementation(((run: TimerHandler, ms?: number, ...args: unknown[]) =>
+      ms === OPENING_RAMP_MAX_MS ? 0 : setTimer(run, ms, ...args)) as typeof window.setTimeout);
     const steps = Array.from({ length: 11 }, (_, at) => turnStep('live', at + 1, {
       status: at === 10 ? 'running' : 'done', assistant_prose: `Live step ${at + 1}`,
     }));
@@ -285,7 +291,8 @@ describe('opening on a long turn in view', () => {
     expect(screen.getByLabelText('Loading recent turns')).toBeInTheDocument();
     await act(async () => finish());
     await waitFor(() => expect(screen.queryByLabelText('Loading recent turns')).not.toBeInTheDocument());
-    for (const step of steps) expect(screen.getByText(`Live step ${step.position}`)).toBeInTheDocument();
+    // The trace mounts its oldest steps over the next frames.
+    for (const step of steps) expect(await screen.findByText(`Live step ${step.position}`)).toBeInTheDocument();
   });
 
   it('holds the sheet until the earlier steps land', async () => {
