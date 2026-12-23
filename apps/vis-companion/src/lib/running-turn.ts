@@ -245,7 +245,6 @@ function formFromEvent(event: SseEvent): TranscriptForm {
     block_kind: event.block_kind === 'code' ? event.block_kind : undefined,
     display_code: eventString(event, 'display_code') || undefined,
     display_language: eventString(event, 'display_language') || undefined,
-    comment: eventString(event, 'comment') || undefined,
     op: eventString(event, 'op') || undefined,
     result_kind: eventString(event, 'result_kind') || undefined,
     error: event.error as TranscriptForm['error'],
@@ -533,7 +532,7 @@ function reduceStepEvent(
   }
 
   if (type === 'block.preview') {
-    if (event.form_index === 0 && !event.code && !event.display_code && !event.comment && !event.op) {
+    if (event.form_index === 0 && !event.code && !event.display_code && !event.op) {
       const position = eventIterationPosition(event);
       const next = updateRunningIteration(turn, position, (iteration) => iteration);
       return { ...next, previewStep: position, progress: undefined };

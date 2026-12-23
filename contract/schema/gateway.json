@@ -21173,9 +21173,6 @@
         "display_language": {
           "$ref": "runtime.json#/$defs/display_language"
         },
-        "comment": {
-          "type": "string"
-        },
         "scope": {
           "type": "string"
         },
@@ -21253,9 +21250,6 @@
         "display_language": {
           "$ref": "runtime.json#/$defs/display_language"
         },
-        "comment": {
-          "type": "string"
-        },
         "scope": {
           "type": "string"
         },
@@ -21332,9 +21326,6 @@
         },
         "display_language": {
           "$ref": "runtime.json#/$defs/display_language"
-        },
-        "comment": {
-          "type": "string"
         },
         "scope": {
           "type": "string"

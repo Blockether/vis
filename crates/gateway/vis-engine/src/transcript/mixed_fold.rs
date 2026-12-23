@@ -4,12 +4,9 @@ use crate::fold::OMITTED_GIST;
 use serde_json::Value;
 use std::ops::Range;
 
-// A session tool declares one source parameter. The host can add a comment.
+// A session tool declares one source parameter.
 pub(super) fn source(input: &mut Value) -> Option<&mut String> {
-    let mut fields = input
-        .as_object_mut()?
-        .iter_mut()
-        .filter(|(k, _)| *k != "comment");
+    let mut fields = input.as_object_mut()?.iter_mut();
     let (_, Value::String(code)) = fields.next()? else {
         return None;
     };

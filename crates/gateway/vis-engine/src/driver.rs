@@ -555,11 +555,7 @@ pub async fn run_turn<P: Policy>(
         run_id: plan.run_id.clone(),
     };
     let saved_steps = plan.steps.len() as u64;
-    let repeat = crate::limits::RepeatGuard::new(
-        plan.limits.repeated_failures,
-        &plan.source_key,
-        &plan.steps,
-    );
+    let repeat = crate::limits::RepeatGuard::new(plan.limits.repeated_failures, &plan.steps);
     let mut driver = Driver {
         run,
         ports,
@@ -1268,7 +1264,7 @@ impl<P: Policy> Driver<'_, P> {
             origin: reply.route.clone().or_else(|| request.route.clone()),
             finish: reply.finish.clone(),
         };
-        let mut calls = self.invocations(&assistant);
+        let calls = self.invocations(&assistant);
         assistant.parts.mark_kind(if calls.is_empty() {
             MessageKind::AssistantResponse
         } else {
@@ -1374,28 +1370,6 @@ impl<P: Policy> Driver<'_, P> {
                 &step.assistant,
                 calls.iter().map(|call| call.source.clone()),
             );
-        }
-        // Only consume comments from the execution copy. Replay needs the original arguments.
-        for call in &mut calls {
-            let Some(fields) = call.call.input.as_object_mut() else {
-                continue;
-            };
-            // A tool without source code can own an argument with this name.
-            if !fields.contains_key(&self.plan.source_key) {
-                continue;
-            }
-            let offered = request.request.tools.iter().any(|tool| {
-                tool.name == call.call.name && tool.schema["properties"].get("comment").is_some()
-            });
-            if let Some(value) = fields.remove("comment")
-                && offered
-                && self.ports.policy.expose_reply_prose()
-                && let Some(comment) = value.as_str().and_then(crate::transcript::code_comment)
-                && Some(comment.as_str()) != step.assistant_prose.as_deref().map(str::trim)
-            {
-                let comment = self.ports.policy.mask(&self.run.session_id, &comment).await;
-                fields.insert("comment".into(), Value::String(comment));
-            }
         }
         if let Some(text) = &step.assistant_prose {
             let events = self.state.progress_prose(text);
@@ -1540,7 +1514,6 @@ impl<P: Policy> Driver<'_, P> {
                 started_at = Some(self.ports.clock.wall_ms());
                 if !failed_preflight {
                     let mut payload = form_payload(index, "", &source, language);
-                    crate::transcript::add_step_metadata(&mut payload, &identity);
                     payload["started_at"] = json!(started_at);
                     if let Some(code) = &formatted {
                         payload["display_code"] = json!(code);

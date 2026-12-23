@@ -985,16 +985,16 @@ fn a_running_child_keeps_the_streamed_answer_as_progress() {
 }
 
 #[test]
-fn every_session_can_comment_its_code() {
-    check_code_comments(false);
+fn session_tools_take_only_source_code() {
+    check_tool_fields(false);
 }
 
 #[test]
-fn automated_council_agents_can_comment_their_code() {
-    check_code_comments(true);
+fn automated_council_tools_take_only_source_code() {
+    check_tool_fields(true);
 }
 
-fn check_code_comments(automation: bool) {
+fn check_tool_fields(automation: bool) {
     run(async {
         let home = Home::new();
         let script = Rc::new(Script {
@@ -1051,7 +1051,7 @@ fn check_code_comments(automation: bool) {
             let schema = &request.request.tools[0].schema;
             assert_eq!(schema["required"], json!(["code"]));
             let fields = &schema["properties"];
-            assert!(fields.get("comment").is_some(), "{sid}");
+            assert_eq!(fields.get("comment"), None, "{sid}");
             assert_eq!(fields.get("title"), None, "{sid}");
             assert_eq!(fields.get("progress"), None, "{sid}");
         }

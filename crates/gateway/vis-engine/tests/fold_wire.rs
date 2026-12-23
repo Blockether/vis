@@ -72,7 +72,7 @@ fn mixed_fold_changes_only_the_gist_in_the_replayed_call() {
         let call = ToolCall {
             id: "call_m".into(),
             name: tool.into(),
-            input: json!({(source_key):code,"comment":"Folds"}),
+            input: json!({(source_key):code}),
         };
         let start = code.find("Łódź checked").unwrap();
         let span = start..start + "Łódź checked".len();
@@ -94,7 +94,7 @@ fn mixed_fold_changes_only_the_gist_in_the_replayed_call() {
         };
         assert_eq!(
             sent.input,
-            json!({(source_key):code.replace("Łódź checked", "[gist omitted]"),"comment":"Folds"})
+            json!({(source_key):code.replace("Łódź checked", "[gist omitted]")})
         );
         assert_eq!(steps[1].stored_forms(), before);
         assert_eq!(steps[1].to_wire()["blocks"][0]["code"], code);

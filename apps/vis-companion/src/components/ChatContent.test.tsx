@@ -808,7 +808,6 @@ describe('command turns expose one canonical result', () => {
     );
 
     expect(painted.container.textContent).not.toContain('PYTHON');
-    fireEvent.click(painted.getByRole('button', { name: 'Expand code' }));
     expect(painted.container.textContent).toContain('!ls');
     expect(painted.getByRole('tab', { name: 'Output' })).not.toHaveTextContent(/\d/);
     expect(painted.container.textContent).toContain('exit 0');
@@ -850,7 +849,6 @@ describe('a Python evaluation without detected Activity', () => {
     expect(painted.getByText('failed', { selector: 'pre' })).toBeVisible();
     expect(painted.container.textContent).not.toContain('raise Error()');
     fireEvent.click(output);
-    fireEvent.click(painted.getByRole('button', { name: 'Expand code' }));
     expect(painted.getByRole('tabpanel')).not.toHaveTextContent('29ms');
     expect(painted.container.textContent).toContain('raise Error()');
     expect(painted.queryByText('failed', { selector: 'pre' })).toBeNull();
@@ -873,13 +871,8 @@ describe('a Python evaluation without detected Activity', () => {
 
     expect(painted.container.textContent).toContain('29ms');
     expect(announcedStates(painted.container)).toContain('Interrupted');
-    const code = painted.getByRole('button', { name: 'Expand code' });
-    expect(painted.container.querySelector('[data-code-result]')).toBeNull();
     expect(painted.container.textContent).not.toContain('FutureTask/awaitDone');
-    fireEvent.click(code);
-    expect(painted.getByRole('button', { name: 'Collapse code' })).toHaveTextContent(
-      '(interrupted)',
-    );
+    expect(painted.container.querySelector('[data-execution-code]')).toHaveTextContent('(interrupted)');
     expect(painted.getByText('walk_the_tree()')).toBeVisible();
     expect(painted.container.querySelector('[data-code-result]')).toBeNull();
   });
@@ -1077,7 +1070,6 @@ describe('Activity follows the combined Python source', () => {
         ])}
       />,
     );
-    fireEvent.click(painted.getAllByRole('button', { name: 'Expand code' })[1]);
     expect(painted.container.querySelector('[data-execution-code]')).not.toHaveTextContent('(interrupted)');
     expect(painted.container.textContent).toContain('second_form()');
     expect(painted.container.textContent).toContain('first result');
@@ -1098,7 +1090,6 @@ describe('Activity follows the combined Python source', () => {
         ]}
       />,
     );
-    for (const trigger of painted.getAllByRole('button', { name: 'Expand code' })) fireEvent.click(trigger);
     const pairs = painted.container.querySelectorAll('[data-execution-result]');
     expect(pairs).toHaveLength(2);
     expect(pairs[0]).toHaveTextContent(/first_form\(\).*first result/);
@@ -1122,7 +1113,6 @@ describe('Activity follows the combined Python source', () => {
     fireEvent.click(painted.getByRole('tab', { name: 'Failures' }));
     expect(painted.getByText('actual failure')).toBeVisible();
     fireEvent.click(output);
-    fireEvent.click(painted.getAllByRole('button', { name: 'Expand code' })[0]);
     expect(painted.container.querySelector('[data-execution-code]')).toHaveTextContent('(interrupted)');
     expect(painted.getByText('first_form()')).toBeVisible();
     expect(painted.getByText('second result')).toBeVisible();
@@ -1232,9 +1222,8 @@ describe('Activity follows the combined Python source', () => {
       />,
     );
     expect(painted.queryByText('Operation failed')).toBeNull();
-    expect(painted.container.textContent).not.toContain('fail()');
+    expect(painted.container.textContent).toContain('fail()');
     expect(painted.queryByRole('button', { name: 'Expand result' })).toBeNull();
-    fireEvent.click(painted.getAllByRole('button', { name: 'Expand code' })[1]);
     expect(painted.container.textContent).toContain('print_summary()');
     expect(painted.getByText('Successful output')).toBeVisible();
     expect(painted.queryByText('Operation failed')).toBeNull();
@@ -1273,7 +1262,6 @@ describe('Activity follows the combined Python source', () => {
       fireEvent.click(painted.getByRole('tab', { name: 'Output' }));
       const result = painted.container.querySelector('[data-code-result]');
       expect(result).toHaveClass('my-(--layout-xs)');
-      fireEvent.click(painted.getByRole('button', { name: 'Expand code' }));
       expect(painted.container.querySelector('[data-code-body]')).not.toHaveClass('mb-(--layout-xs)');
       expect(result).toHaveClass('my-(--layout-xs)');
       expect(painted.container.textContent).toContain('result body');
@@ -1285,9 +1273,6 @@ describe('Activity follows the combined Python source', () => {
       }
       expect(painted.container.textContent).toContain('line_6()');
       expect(painted.queryAllByRole('button', { name: 'Copy code' })).toHaveLength(0);
-      fireEvent.click(painted.getByRole('button', { name: 'Collapse code' }));
-      expect(painted.container.textContent).toContain('result body');
-      expect(painted.container.textContent).not.toContain('line_6()');
       expect(painted.getByText('18 matches')).not.toBeVisible();
       fireEvent.click(painted.getByRole('tab', { name: 'Activity' }));
       expect(painted.getByText('18 matches')).toBeVisible();
@@ -1889,14 +1874,9 @@ describe('compact execution groups', () => {
     expect(painted.container.textContent).not.toContain('PYTHON');
     expect(painted.getByRole('tab', { name: 'Output', selected: true })).toBeVisible();
     expect(painted.queryByRole('tab', { name: 'Code' })).toBeNull();
-    expect(painted.container.textContent).not.toContain('first_detail()');
     // The digest row totals the time; CODE prints none.
     expect(painted.container.querySelector('[data-execution-code]')?.textContent).not.toContain('30ms');
-    const triggers = painted.getAllByRole('button', { name: 'Expand code' });
-    fireEvent.click(triggers[0]);
     expect(painted.container.textContent).toContain('first_detail()');
-    expect(painted.container.textContent).not.toContain('second_call()');
-    fireEvent.click(triggers[1]);
     expect(painted.container.textContent).toContain('second_call()');
   });
 });
@@ -1999,7 +1979,6 @@ describe('steps between progress notes', () => {
     const painted = renderOpenSteps(<IterationTrace whole iterations={steps} />);
     expect(painted.getAllByRole('tab', { name: 'Activity' })).toHaveLength(1);
     fireEvent.click(painted.getByRole('tab', { name: 'Output' }));
-    for (const trigger of painted.getAllByRole('button', { name: 'Expand code' })) fireEvent.click(trigger);
     const pairs = painted.container.querySelectorAll('[data-execution-result]');
     expect(pairs[0]).toHaveTextContent(/run_1\(\).*output 1/);
     expect(pairs[1]).toHaveTextContent(/run_2\(\).*output 2/);
@@ -2198,7 +2177,6 @@ describe('steps between progress notes', () => {
     expect(bands(painted.container)).toEqual([['Read the sources first.', 'One more source.']]);
     expect(follows(first, band)).toBe(true);
     fireEvent.click(painted.getByRole('tab', { name: 'Output' }));
-    for (const trigger of painted.getAllByRole('button', { name: 'Expand code' })) fireEvent.click(trigger);
     expect(painted.container.querySelector('[data-code-number]')).toBeNull();
     const code = painted.getByRole('tabpanel').textContent;
     expect(code).toContain('read_first()');

@@ -105,7 +105,7 @@ describe('gateway runs', () => {
     expect(feed).not.toHaveAttribute('data-team-fold');
   });
 
-  it.each([false, true])('keeps the last complete summary heading beside the counts (live: %s)', (live) => {
+  it.each([false, true])('names steps by their tools beside the counts, not by a summary heading (live: %s)', (live) => {
     const trace = (thinking: string) => (
       <IterationTrace whole live={live} iterations={[{
         id: 'step', thinking, forms: [{ source: 'check()', duration_ms: 49, activity: {
@@ -119,14 +119,14 @@ describe('gateway runs', () => {
     const view = render(trace('Plain prose stays folded.'));
     expect(view.getByRole('button', { name: /Checking Git status.*1 command/ })).toBeVisible();
     view.rerender(trace(first + '\n\n**Bumping'));
-    const digest = view.getByRole('button', { name: /Expand steps: Checking the SDK.*1 command/ });
+    const digest = view.getByRole('button', { name: /Expand steps: Checking Git status.*1 command/ });
     expect(digest.closest('[data-digest-row]')).toHaveClass('py-(--layout-fixed-7)', 'mouse:py-(--layout-fixed-5)');
     expect(digest.querySelector('svg.lucide-square-terminal')).toBeTruthy();
     expect(digest.parentElement).toHaveTextContent('49ms');
     expect(digest.nextElementSibling).toHaveClass('border-l');
     expect(digest.nextElementSibling?.querySelector('svg.lucide-clock')).toBeTruthy();
     view.rerender(trace(first + '\n\n**Bumping the SDK version**\n\nCheck the release.'));
-    expect(digest).toHaveTextContent('Bumping the SDK version');
+    expect(digest).toHaveTextContent('Checking Git status');
     expect(view.container).not.toHaveTextContent('Check the release.');
     fireEvent.click(digest);
     expect(view.getByRole('tab', { name: 'Activity', selected: true })).toBeVisible();

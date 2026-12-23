@@ -1730,8 +1730,6 @@ export interface TranscriptForm {
   display_code?: string;
   /** Language label for display and highlighting. */
   display_language?: string;
-  /** What the code does, in one line. */
-  comment?: string;
   result_kind?: string;
   result_detail?: Record<string, JsonValue>;
   render_segments?: JsonValue[];

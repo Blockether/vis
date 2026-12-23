@@ -193,7 +193,7 @@ export function runningTurnAsTranscriptTurn(running: RunningTurn): TranscriptTur
   // A preview never enters the stored trace or counts as an executed form.
   const iterations = turn.status === 'running' && turn.previewStep !== undefined
     ? turn.iterations.map((step) => step.position === turn.previewStep && !step.forms?.length
-      ? { ...step, forms: [{ comment: 'Preparing tool call' }] }
+      ? { ...step, forms: [{}] }
       : step)
     : turn.iterations;
   return {

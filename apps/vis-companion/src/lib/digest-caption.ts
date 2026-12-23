@@ -4,8 +4,7 @@ import type { IterationAttachment, TranscriptForm } from './types';
 
 const testNames = new Intl.ListFormat('en');
 
-// With activity, only a standalone heading can replace its label. Keep the last
-// complete heading while the next paragraph streams in.
+// Keep the last complete heading while the next paragraph streams in.
 function summaryHeading(text: string): string {
   let heading = '';
   for (const paragraph of text.split(/\r?\n[ \t]*\r?\n/)) {
@@ -102,9 +101,8 @@ export function digestCaption(
     return { icon: 'terminal', title: comma > 0 ? label.slice(0, comma).trimEnd() : label };
   }
   const source = blockSource(forms.at(-1));
-  // The newest comment names the work while the steps run.
-  const step = forms.reduce((title, form) => form.comment?.trim() || title, '') || blockTitle(source);
-  const title = step || summaryHeading(thinking);
+  const step = blockTitle(source);
+  const heading = summaryHeading(thinking);
   const file = attachments.filter(attachmentIsArtifact).at(-1);
   const row = rows.find((item) => item.state === 'running') ?? rows.at(-1);
   const operation = row?.operation ?? forms.at(-1)?.op;
@@ -116,11 +114,11 @@ export function digestCaption(
   }
   if (attempt === 'attach') return { icon: 'image', title: step || 'Attaching file' };
   if (file || operation === 'attach') {
-    return { icon: 'image', title: title || (file?.filename ? `Attached ${file.filename}` : 'Attachment') };
+    return { icon: 'image', title: step || heading || (file?.filename ? `Attached ${file.filename}` : 'Attachment') };
   }
   const active = rows.filter((item) => item.state === 'running');
   const current = active.length ? active : rows;
-  if (!title && row && testTitle(row)) {
+  if (!step && row && testTitle(row)) {
     const tests = [...new Set(current.map(testTitle).filter((test): test is string => Boolean(test)))];
     return { icon: 'terminal', title: 'Testing ' + testNames.format(tests) };
   }
@@ -132,11 +130,13 @@ export function digestCaption(
     // A count can arrive before the first receipt. Never use raw source as a title.
     const shell = operation === 'bash' || /^\s*(?:\w+\s*=\s*)?(?:await\s+)?bash\s*\(/m.test(source);
     if (shell) fallback = 'Shell command';
-    else if (counts.running) fallback = 'Running code';
+    // A preview has no source yet.
+    else if (counts.running) fallback = source ? 'Running code' : 'Preparing tool call';
     else fallback = counts.failed ? 'Execution failed' : 'Execution cancelled';
   }
   return {
     icon: edit ? 'edit' : operationIcon(row),
-    title: title || (row && workTitle(row, current)) || activityTitle(row) || fallback,
+    // The tools name the work. A thinking heading only fills in before the first operation.
+    title: step || (row && workTitle(row, current)) || activityTitle(row) || heading || fallback,
   };
 }

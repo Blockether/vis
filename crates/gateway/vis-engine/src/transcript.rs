@@ -126,34 +126,10 @@ pub struct Form {
     pub result: ToolResult,
 }
 
-/// The longest comment on one tool call, in characters.
-const COMMENT_CHARS: usize = 100;
-
-/// One line about the code of a call. A longer comment is cut, not lost.
-pub(crate) fn code_comment(text: &str) -> Option<String> {
-    let text = text.trim();
-    if text.is_empty() || text.chars().any(char::is_control) {
-        return None;
-    }
-    if text.chars().count() <= COMMENT_CHARS {
-        return Some(text.into());
-    }
-    let mut short: String = text.chars().take(COMMENT_CHARS - 1).collect();
-    short.push('…');
-    Some(short)
-}
-
-pub(crate) fn add_step_metadata(row: &mut Value, call: &ToolCall) {
-    if let Some(comment) = call.input.get("comment").and_then(Value::as_str) {
-        row["comment"] = json!(comment);
-    }
-}
-
 impl Form {
     pub fn to_wire(&self, form_index: usize) -> Value {
         let mut row = json!({"position": form_index, "code": self.code, "svar_tool_call_id": self.call.id,
                              "tool_name": self.call.name});
-        add_step_metadata(&mut row, &self.call);
         block_display(&mut row, &self.code, self.display_language.as_deref());
         self.result.display_fields(&mut row);
         if let Some(stdout) = self.result.display_stdout() {
@@ -262,7 +238,6 @@ impl Step {
             .map(|form| {
                 let mut row = json!({"src":form.code,"tag":"observation","block_kind":"code",
                 "tool_call_id":form.call.id,"tool_name":form.call.name});
-                add_step_metadata(&mut row, &form.call);
                 if let Some(scope) = &scope {
                     row["scope"] = json!(scope);
                 }
@@ -1092,15 +1067,6 @@ mod tests {
         step.forms[0].result.error = Some("fault".into());
         let sent = serde_json::to_string(&step.replay(None, None)).unwrap();
         assert!(sent.contains("fault") && sent.contains("fold_session"));
-    }
-
-    #[test]
-    fn a_comment_is_separate_from_source_in_both_histories() {
-        let mut step = tool_step();
-        assert!(step.forms[0].to_wire(0).get("comment").is_none());
-        step.forms[0].call.input["comment"] = json!("Reads the logs");
-        assert_eq!(step.forms[0].to_wire(0)["comment"], "Reads the logs");
-        assert_eq!(step.stored_forms()[0]["comment"], "Reads the logs");
     }
 
     #[test]

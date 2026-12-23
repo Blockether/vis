@@ -70,7 +70,7 @@ import {
   wholeSplit,
   type SplitPiece,
 } from '../lib/markdown-trees';
-import { digestCaption, operationIcon } from '../lib/digest-caption';
+import { digestCaption } from '../lib/digest-caption';
 import {
   AlertIcon,
   CircleCheckIcon,
@@ -1791,43 +1791,17 @@ function outputPreview(text: string) {
 // Rotating each SVG path invalidates layout on every frame when a run opens.
 const traceChevron = '[&>.lucide-chevron-right>path]:transition-none';
 
-function FormCode({ value, language, interrupted, title, action, icon }: {
-  icon: 'code' | ReturnType<typeof operationIcon>;
-  title: string;
-  action?: ReactNode;
+function FormCode({ value, language, interrupted }: {
   value: string;
   language: string;
   interrupted: boolean;
 }) {
-  const [expanded, setExpanded] = useState(false);
-  useHoldChunk(expanded);
-  const stop = interrupted && <Text variant="tally"> (interrupted)</Text>;
   return (
-    <section className="relative isolate min-w-0 [&_pre]:rhythm-trace" data-execution-code>
-      <header className="flex min-w-0 items-center gap-(--layout-gap) px-(--layout-sm)">
-        {value ? (
-          <CollapsibleTrigger
-            open={expanded}
-            variant="execution"
-            inlineChevron
-            className={`${traceChevron} min-h-6 min-w-0 flex-1 gap-(--layout-xs) rhythm-trace after:inset-y-0`}
-            data-search-toggle
-            aria-label={expanded ? 'Collapse code' : 'Expand code'}
-            aria-description={title}
-            onClick={() => setExpanded((open) => !open)}
-          >
-            <AppIcon name={icon} />
-            <span className="min-w-0 whitespace-normal text-left [overflow-wrap:anywhere]">{title}</span>
-            {stop}
-          </CollapsibleTrigger>
-        ) : <span className="min-w-0 flex-1 truncate type-trace-detail">{title}</span>}
-        {action}
-      </header>
-      {expanded && (
-        <div data-code-body className={`border-b border-edge ${transcriptEnterClass}`}>
-          <SyntaxCodeBlock value={value} language={language} compact bare frameless />
-        </div>
-      )}
+    <section className="relative isolate min-w-0 px-(--layout-sm) [&_pre]:rhythm-trace" data-execution-code>
+      <div data-code-body>
+        <SyntaxCodeBlock value={value} language={language} compact bare frameless />
+      </div>
+      {interrupted && <Text variant="tally">(interrupted)</Text>}
     </section>
   );
 }
@@ -1858,11 +1832,10 @@ const ExecutionResult = memo(function ExecutionResult({ form }: { form: Transcri
     return stop;
   }, [clipped, preview]);
 
-  const title = useMemo(() => digestCaption('', form.activity?.rows ?? [], [form], []).title, [form]);
   if (!code && !stdout) return null;
   const toggle = expandable && (
     <Button variant="plain" nativeClick
-      className="min-h-6 shrink-0 whitespace-nowrap type-trace-caption rhythm-tab text-accent-ink hover:underline"
+      className="mx-(--layout-sm) min-h-6 whitespace-nowrap type-trace-caption rhythm-tab text-accent-ink hover:underline"
       aria-expanded={full}
       data-disclosure-toggle
       data-search-toggle
@@ -1873,9 +1846,7 @@ const ExecutionResult = memo(function ExecutionResult({ form }: { form: Transcri
   );
   return (
     <section className="min-w-0 border-l border-edge-strong" data-execution-result>
-      <FormCode value={code} language={formCodeLanguage(form)} interrupted={interruptedPython(form)}
-        title={title} action={toggle}
-        icon={form.activity?.rows.length ? operationIcon(form.activity.rows.at(-1)) : 'code'} />
+      {code && <FormCode value={code} language={formCodeLanguage(form)} interrupted={interruptedPython(form)} />}
       {stdout && (
         <pre
           data-code-result
@@ -1884,6 +1855,7 @@ const ExecutionResult = memo(function ExecutionResult({ form }: { form: Transcri
           <span ref={bodyRef} className="block">{full ? stdout : preview}</span>
         </pre>
       )}
+      {toggle}
     </section>
   );
 });

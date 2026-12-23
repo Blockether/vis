@@ -145,12 +145,13 @@ it('names concurrent checks of several languages once', () => {
   expect(digestCaption('', rows, [], []).title).toBe('Linting Rust and JavaScript');
 });
 
-it('keeps test targets while the tools run and respects explicit step titles', () => {
+it('keeps test targets while the tools run and prefers them to a thinking heading', () => {
   const row = run('r', 'rs.run_tests', 0, 0, 1);
   row.state = 'running';
   row.presentation = { headline: 'Rust · vis-lang', summary: '', content: [] };
   expect(digestCaption('', [row], [], []).title).toBe('Testing Rust · vis-lang');
-  expect(digestCaption('**Verify packages**', [row], [], []).title).toBe('Verify packages');
+  expect(digestCaption('**Verify packages**', [row], [], []).title).toBe('Testing Rust · vis-lang');
+  expect(digestCaption('**Verify packages**', [], [{ source: 'run()' }], []).title).toBe('Verify packages');
 });
 
 it('uses a distinct mark for every built-in language and shows only the count beside it', () => {
