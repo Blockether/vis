@@ -343,6 +343,31 @@ fn driver_for(accounts: &Rc<Accounts>, id: &str) -> ModelDriver {
     .build()
 }
 
+/// The kept provider rows follow each change of the configuration and the live models.
+#[test]
+fn fleet_rows_follow_configuration_and_live_models() {
+    let accounts = Rc::new(Accounts::default());
+    let driver = driver_for(&accounts, "p");
+    let read = || {
+        let models = driver.fleet().remove(0).models.into_iter();
+        models.map(|model| model.name).collect::<Vec<_>>()
+    };
+    let names = || {
+        let first = read();
+        assert_eq!(first, read(), "the kept rows differ from the new ones");
+        first
+    };
+    assert_eq!(names(), ["astra", "opus"]);
+    driver.live_models("p", vec![Model::from_name("live")]);
+    assert_eq!(names(), ["astra", "opus", "live"]);
+    driver.invalidate("p");
+    assert_eq!(names(), ["astra", "opus"]);
+    let mut config = driver.config();
+    config.providers[0].models.truncate(1);
+    driver.configure(config);
+    assert_eq!(names(), ["astra"]);
+}
+
 /// A new account order does not hand the old primary's quota block to the new primary.
 #[test]
 fn health_follows_the_account_when_the_order_changes() {

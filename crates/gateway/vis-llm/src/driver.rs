@@ -292,6 +292,8 @@ struct Driver {
     config: RefCell<Configured>,
     revision: RefCell<Rc<()>>,
     live: RefCell<BTreeMap<String, Vec<Model>>>,
+    /// Provider rows without accounts. Every change of `config` or `live` clears them.
+    rows: RefCell<Option<Vec<router::Provider>>>,
     health: Rc<RefCell<Health>>,
     /// The health of this driver's project providers: one map per project, shared by
     /// every scoped driver of that project (rule 6).
@@ -441,6 +443,7 @@ impl ModelDriver {
             config: config.without_duplicate_ids().into(),
             revision: RefCell::default(),
             live: RefCell::default(),
+            rows: RefCell::default(),
             health: Rc::default(),
             project_health: None,
             projects: Rc::default(),
@@ -527,6 +530,7 @@ impl ModelDriver {
     pub fn configure(&self, config: Configured) {
         self.0.revision.replace(Rc::new(()));
         self.0.config.replace(config.without_duplicate_ids());
+        self.0.rows.replace(None);
     }
     /// The health map of a health key: the project's own for its providers.
     fn health(&self, key: &str) -> &RefCell<Health> {
@@ -634,23 +638,28 @@ impl ModelDriver {
     }
 
     pub fn fleet(&self) -> Vec<router::Provider> {
-        let live = self.0.live.borrow();
-        self.0
-            .config
-            .borrow()
-            .providers
-            .iter()
-            .map(|def| {
-                let mut row = def.row(
-                    &self.0.catalog,
-                    live.get(&def.id).map(Vec::as_slice).unwrap_or_default(),
-                );
-                if !def.project {
-                    row.accounts = self.fallback_accounts(&def.id);
-                }
-                row
+        let config = self.0.config.borrow();
+        let mut fleet = self
+            .0
+            .rows
+            .borrow_mut()
+            .get_or_insert_with(|| {
+                let live = self.0.live.borrow();
+                let models = |id| live.get(id).map(Vec::as_slice).unwrap_or_default();
+                config
+                    .providers
+                    .iter()
+                    .map(|def| def.row(&self.0.catalog, models(&def.id)))
+                    .collect()
             })
-            .collect()
+            .clone();
+        // Accounts can change without a new configuration.
+        for (row, def) in fleet.iter_mut().zip(&config.providers) {
+            if !def.project {
+                row.accounts = self.fallback_accounts(&def.id);
+            }
+        }
+        fleet
     }
     /// Match the selected model and transport before skipping local transcription.
     pub fn accepts_audio(&self, route: &Route, mime: &str) -> bool {
@@ -669,6 +678,7 @@ impl ModelDriver {
 
     pub fn live_models(&self, id: &str, models: Vec<Model>) {
         self.0.live.borrow_mut().insert(id.into(), models);
+        self.0.rows.replace(None);
     }
     pub fn invalidate(&self, id: &str) {
         self.0.revision.replace(Rc::new(()));
@@ -681,6 +691,7 @@ impl ModelDriver {
         drop(health);
         self.0.probes.borrow_mut().forget(id);
         self.0.live.borrow_mut().remove(id);
+        self.0.rows.replace(None);
         self.0.windows.borrow_mut().remove(id);
         #[cfg(any(test, feature = "websocket"))]
         if id == "openai-codex" {

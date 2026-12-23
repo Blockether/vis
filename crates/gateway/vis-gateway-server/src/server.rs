@@ -93,6 +93,26 @@ pub(crate) fn spawn_local(work: LocalBoxFuture<'static, ()>) {
     });
 }
 
+/// How often the gateway checks that its thread still runs tasks.
+const STALL_CHECK: Duration = Duration::from_millis(100);
+/// A longer delay goes to the log: every session waits for this thread.
+const STALL_LIMIT: Duration = Duration::from_millis(250);
+
+/// Log each time the shared gateway thread could not run tasks for too long.
+async fn watch_stalls() {
+    loop {
+        let start = std::time::Instant::now();
+        tokio::time::sleep(STALL_CHECK).await;
+        let late = start.elapsed().saturating_sub(STALL_CHECK);
+        if late >= STALL_LIMIT {
+            glog!(
+                "The gateway thread was blocked for {} ms.",
+                late.as_millis()
+            );
+        }
+    }
+}
+
 /// Stop each detached host task of this thread and wait until it is dropped.
 pub(crate) async fn stop_detached() {
     let mut tasks = DETACHED.take();
@@ -914,6 +934,7 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
     let mut tasks = JoinSet::new();
     let (stop, _) = watch::channel(false);
     let mut event_tasks = JoinSet::new();
+    event_tasks.spawn_local(watch_stalls());
     let (requested, mut shutdown) = watch::channel(false);
     let mut reaper = tokio::time::interval(Duration::from_secs(1));
     reaper.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);

@@ -1363,11 +1363,28 @@ impl LazyWorker {
             };
             lazy.live.replace(None);
             let files = inputs.files();
-            match lazy.start(&files, config, shell_on).await {
+            match lazy.timed_start("prestart", &files, config, shell_on).await {
                 Ok(worker) => *slot = Some((worker, files)),
                 Err(error) => lazy.log_start_failure("prestart", &error),
             }
         }));
+    }
+
+    /// Start the worker and log a slow start. In the `evaluate` phase a block waits for it.
+    async fn timed_start(
+        &self,
+        phase: &str,
+        files: &Value,
+        config: Config,
+        shell_on: bool,
+    ) -> io::Result<retained::Worker> {
+        let begun = std::time::Instant::now();
+        let started = self.start(files, config, shell_on).await;
+        let took = begun.elapsed().as_millis();
+        if took >= 500 {
+            glog!(session = self.facts.session.id; "The worker start took {took} ms: phase={phase}");
+        }
+        started
     }
 
     fn log_start_failure(&self, phase: &str, error: &io::Error) {
@@ -1405,7 +1422,7 @@ impl LazyWorker {
         }) {
             *slot = None;
             self.live.replace(None);
-            match self.start(&files, config, shell_on).await {
+            match self.timed_start("evaluate", &files, config, shell_on).await {
                 Ok(worker) => *slot = Some((worker, files)),
                 Err(error) => {
                     self.log_start_failure("evaluate", &error);
