@@ -2880,7 +2880,7 @@ fn audio_metadata_migrates_and_survives_transcription_and_forks() {
             .unwrap();
         let expected = has_old_spaces.then(|| format!("a:{sid}"));
         assert_eq!(members, Vec::from_iter(expected));
-        store.close();
+        drop(store);
     }
     let store = SqliteStore::open(&temp.0).unwrap();
     let row = &store.turn_attachments(&tid).unwrap()[0].info;
