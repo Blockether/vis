@@ -8,15 +8,15 @@ impl NativeStore {
         turn: String,
         queued: Option<String>,
     ) -> StoreFuture<'_, Vec<db::Attachment>> {
-        self.call(move |w| {
+        self.read(move |r| {
             let opt = db::AttachmentReadOptions {
                 inline_limit: Some(-1),
                 ..Default::default()
             };
             if let Some(id) = queued {
-                w.db.sent_attachments(&sid, &id, &opt)
+                r.db.sent_attachments(&sid, &id, &opt)
             } else {
-                Ok(w.db
+                Ok(r.db
                     .turns_attachments(std::slice::from_ref(&turn), &opt)?
                     .remove(&turn)
                     .unwrap_or_default())
@@ -30,9 +30,9 @@ impl NativeStore {
         sid: String,
         id: String,
     ) -> StoreFuture<'_, Vec<serde_json::Map<String, Value>>> {
-        self.call(move |w| {
+        self.read(move |r| {
             let rows =
-                w.db.sent_attachments(&sid, &id, &db::AttachmentReadOptions::default())?;
+                r.db.sent_attachments(&sid, &id, &db::AttachmentReadOptions::default())?;
             Ok(rows
                 .into_iter()
                 .map(|row| {

@@ -1,6 +1,6 @@
 //! Walk the primary rowid order, not a filter over the full legacy table.
 
-use crate::{Result, SqliteStore, execute_cached, one, packed_json, rows};
+use crate::{Result, SqliteStore, execute_cached, one, rows};
 use rusqlite::{Connection, params, types::Value as Sql};
 use std::time::{Duration, Instant};
 use vis_store::{PARKED_STEP_KIND, PARKED_STEP_OWNER};
@@ -54,7 +54,7 @@ fn repack(db: &Connection, target: &Target, row: i64, guarded: &mut bool) -> Res
     let raw = db
         .prepare_cached(target.load)?
         .query_row([row], |r| r.get::<_, Vec<u8>>(0))?;
-    if let Some(frame) = packed_json::compressed(&raw) {
+    if let Some(frame) = vis_store::PackedJson::frame(&raw) {
         if target.name == FORMS.name && !*guarded {
             execute_cached(
                 db,

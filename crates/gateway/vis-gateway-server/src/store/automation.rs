@@ -202,10 +202,10 @@ impl NativeStore {
     }
 
     pub(super) fn autos(&self, id: Option<String>) -> StoreFuture<'_, Vec<Automation>> {
-        self.call(move |w| {
+        self.read(move |r| {
             let rows = match id {
-                Some(id) => w.db.automation_get(&id)?.into_iter().collect(),
-                None => w.db.automation_list()?,
+                Some(id) => r.db.automation_get(&id)?.into_iter().collect(),
+                None => r.db.automation_list()?,
             };
             Ok(rows.into_iter().map(row).collect())
         })
@@ -227,8 +227,8 @@ impl NativeStore {
         })
     }
     pub(super) fn auto_runs(&self, f: RunFilter) -> StoreFuture<'_, Vec<Run>> {
-        self.call(move |w| {
-            Ok(w.db
+        self.read(move |r| {
+            Ok(r.db
                 .automation_filtered_runs(
                     f.automation_id.as_deref(),
                     f.status.as_deref(),
@@ -241,7 +241,7 @@ impl NativeStore {
         })
     }
     pub(super) fn auto_run(&self, id: String) -> StoreFuture<'_, Option<Run>> {
-        self.call(move |w| Ok(w.db.automation_run(&id)?.map(run)))
+        self.read(move |r| Ok(r.db.automation_run(&id)?.map(run)))
     }
     pub(super) fn auto_claim(&self, value: Run) -> StoreFuture<'_, Option<Run>> {
         self.call(move |w| {

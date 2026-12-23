@@ -63,7 +63,7 @@ pub(super) fn commit(
 ) -> Result<Option<Vec<String>>> {
     let key = &row.identity;
     let converting = row.provenance == CheckpointProvenance::LocalConversion;
-    let current = db.query_row(
+    let current = db.prepare_cached(
         "SELECT EXISTS(SELECT 1 FROM session_soul
           WHERE id=?1 AND owner_id=?2 AND runtime_id=?3
             AND (NOT ?7 OR (imported_from IS NULL AND ?6 IS NULL))
@@ -72,6 +72,7 @@ pub(super) fn commit(
                         JOIN session_state s ON s.id=t.session_state_id
                         WHERE t.id=?5 AND s.session_soul_id=?1))
             AND (SELECT artifact FROM runtime_checkpoint WHERE session_id=?1 ORDER BY sequence DESC LIMIT 1) IS ?6)",
+    )?.query_row(
         params![key.session,key.owner,key.runtime,row.generation,row.turn,artifact,converting],
         |r| r.get::<_,bool>(0),
     )?;
@@ -195,7 +196,8 @@ fn insert(db: &Connection, row: &RuntimeCheckpoint) -> Result<()> {
         CheckpointProvenance::LocalCapture => "local-capture",
         CheckpointProvenance::LocalConversion => "local-conversion",
     };
-    db.execute(
+    crate::execute_cached(
+        db,
         "INSERT INTO runtime_checkpoint(owner_id,session_id,turn_id,generation,runtime_id,
                                         codec_id,codec_version,bytes,sha256,artifact,provenance)
          VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",

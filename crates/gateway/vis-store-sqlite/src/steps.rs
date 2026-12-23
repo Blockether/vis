@@ -2,22 +2,13 @@
 //! per turn state and position, replaced while the step is open.
 
 use crate::types::*;
-use crate::{Result, SqliteStore, now_ms, packed_json, rows, turns::latest_turn};
+use crate::{Result, SqliteStore, now_ms, packed_json, rows, turns::latest_run};
 use rusqlite::{Connection, params};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
 /// Write one step of the turn state `state`.
-fn upsert(db: &Connection, state: &str, step: &Value) -> Result<()> {
-    let number = |key: &str| {
-        step[key]
-            .as_i64()
-            .filter(|n| *n >= 1)
-            .ok_or(Error::Invalid("The step is not valid."))
-    };
-    let status = step["status"]
-        .as_str()
-        .ok_or(Error::Invalid("The step is not valid."))?;
+fn upsert(db: &Connection, state: &str, step: &PackedStep) -> Result<()> {
     crate::execute_cached(
         db,
         "INSERT INTO session_turn_step(session_turn_state_id,position,revision,status,view,updated_at)
@@ -27,10 +18,10 @@ fn upsert(db: &Connection, state: &str, step: &Value) -> Result<()> {
          WHERE excluded.revision>revision",
         params![
             state,
-            number("position")?,
-            number("revision")?,
-            status,
-            packed_json::pack(step)?,
+            step.position,
+            step.revision,
+            step.status,
+            packed_json::column(&step.view),
             now_ms()
         ],
     )?;
@@ -83,29 +74,18 @@ pub(crate) fn closed(step: &mut Value, status: &str) {
     }
 }
 
-fn open_steps(db: &Connection) -> Result<Vec<(String, Value)>> {
-    rows(
+/// Close each running step of the turn state `state` with `status`.
+pub(crate) fn close(db: &Connection, status: &str, state: &str) -> Result<usize> {
+    let open = rows(
         db,
-        "SELECT session_turn_state_id,view FROM session_turn_step WHERE status='running'",
-        [],
-        |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                packed_json::json(r, "view")?.unwrap_or_default(),
-            ))
-        },
-    )
-}
-
-/// Close each running step with `status`, in the states that `wanted` names.
-pub(crate) fn close(db: &Connection, status: &str, wanted: impl Fn(&str) -> bool) -> Result<usize> {
-    let mut count = 0_usize;
-    for (state, mut step) in open_steps(db)? {
-        if wanted(&state) {
-            closed(&mut step, status);
-            upsert(db, &state, &step)?;
-            count = count.saturating_add(1);
-        }
+        "SELECT view FROM session_turn_step WHERE session_turn_state_id=?1 AND status='running'",
+        [state],
+        |r| Ok(packed_json::json(r, "view")?.unwrap_or_default()),
+    )?;
+    let count = open.len();
+    for mut step in open {
+        closed(&mut step, status);
+        upsert(db, state, &PackedStep::new(&step)?)?;
     }
     Ok(count)
 }
@@ -146,7 +126,7 @@ pub(crate) fn put_copy(
         closed(&mut source.step, "cancelled");
     }
     rename(&mut source.step, turn);
-    upsert(db, state, &source.step)?;
+    upsert(db, state, &PackedStep::new(&source.step)?)?;
     link(db, state, source.position, source.iteration_id.as_deref())
 }
 
@@ -297,26 +277,14 @@ impl StepStore for SqliteStore {
         &self,
         turn_id: &str,
         state: Option<&str>,
-        step: &Value,
+        step: &PackedStep,
     ) -> vis_store::Result<bool> {
-        self.write(|db| {
-            let Some(latest) = latest_turn(db, turn_id)? else {
-                return Ok(false);
+        self.write_scoped(|db| {
+            let Some(run) = latest_run(db, turn_id)?.filter(|run| run.accepts(state)) else {
+                return Ok((false, None));
             };
-            if let Some(state) = state
-                && (state != latest
-                    || rows(
-                        db,
-                        "SELECT 1 FROM session_turn_state WHERE id=?1 AND status='running'",
-                        [state],
-                        |r| r.get::<_, i64>(0),
-                    )?
-                    .is_empty())
-            {
-                return Ok(false);
-            }
-            upsert(db, &latest, step)?;
-            Ok(true)
+            upsert(db, &run.state, step)?;
+            Ok((true, Some(run.owner.into())))
         })
     }
 
@@ -344,9 +312,17 @@ impl StepStore for SqliteStore {
 
     fn interrupt_open_steps(&self, keep: &[String]) -> vis_store::Result<usize> {
         self.write(|db| {
-            close(db, "interrupted", |state| {
-                !keep.iter().any(|kept| kept == state)
-            })
+            let open = rows(
+                db,
+                "SELECT DISTINCT session_turn_state_id FROM session_turn_step WHERE status='running'",
+                [],
+                |r| r.get::<_, String>(0),
+            )?;
+            let mut count = 0_usize;
+            for state in open.iter().filter(|state| !keep.contains(state)) {
+                count = count.saturating_add(close(db, "interrupted", state)?);
+            }
+            Ok(count)
         })
     }
 }

@@ -2,7 +2,7 @@ use crate::one;
 use crate::types::*;
 use crate::{
     Result, SqliteStore, blob_text, json_col, new_id, now_ms, packed_json, payload, rows,
-    turns::latest_turn,
+    turns::{latest_run, latest_turn},
 };
 use rusqlite::{Connection, Row, params};
 use serde_json::Value;
@@ -217,28 +217,6 @@ pub(crate) fn latest_for_turn(
     }
 }
 
-fn stored_forms(input: &NewIteration) -> (String, Vec<Value>) {
-    let preflight = !input.forms.is_empty()
-        && input.forms.iter().all(|f| {
-            f.get("src")
-                .and_then(Value::as_str)
-                .is_some_and(|s| s.trim_start().starts_with("(vis/preflight-error"))
-        });
-    let code = if preflight {
-        String::new()
-    } else {
-        input.code.clone()
-    };
-    let mut forms = input.forms.clone();
-    if forms.len() == 1
-        && let Some(form) = forms.first_mut().and_then(Value::as_object_mut)
-        && form.get("src").and_then(Value::as_str) == Some(&code)
-    {
-        form.remove("src");
-    }
-    (code, forms)
-}
-
 fn request_health(db: &Connection, input: &NewIteration) -> Result<Option<String>> {
     let Some(mut health) = input.request_health.clone() else {
         return Ok(None);
@@ -305,37 +283,10 @@ impl SqliteStore {
     fn append_iteration(
         &self,
         input: &NewIteration,
+        packed: &PackedForms,
         expected: Option<&str>,
-        replay: Option<&NewAggregate>,
+        replay: Option<&ReplayStep>,
     ) -> vis_store::Result<Option<String>> {
-        let (code, forms) = stored_forms(input);
-        let (mut calls, mut failures, mut folds) = (0, 0, 0);
-        for f in &forms {
-            if f.get("vis/tool-name")
-                .or_else(|| f.get("tool_name"))
-                .and_then(Value::as_str)
-                .is_some_and(|s| !s.trim().is_empty())
-            {
-                calls += 1;
-                if f.get("error")
-                    .is_some_and(|v| !v.is_null() && v != &Value::Bool(false))
-                    || ["timeout?", "is_timeout"]
-                        .iter()
-                        .any(|key| f.get(key) == Some(&Value::Bool(true)))
-                    || f.get("success?") == Some(&Value::Bool(false))
-                {
-                    failures += 1;
-                }
-            }
-            folds += f
-                .get("vis/fold-count")
-                .and_then(Value::as_i64)
-                .unwrap_or_default()
-                .max(0);
-        }
-        let forms = (!forms.is_empty())
-            .then(|| packed_json::pack(&Value::Array(forms)))
-            .transpose()?;
         let prose = input.assistant_prose.as_deref().unwrap_or_default().trim();
         let thinking = input
             .thinking
@@ -352,15 +303,11 @@ impl SqliteStore {
         } else {
             "done"
         };
-        self.write(|db| {
+        self.write_scoped(|db| {
             let now=now_ms();
             let id=input.id.clone().map_or_else(||new_id(db),Ok)?;
-            let Some(state)=latest_turn(db,&input.turn_id)? else{return Ok(None)};
-            if let Some(expected)=expected
-                && (state != expected || one(db,"SELECT 1 FROM session_turn_state WHERE id=?1 AND status='running'",[&state],|r|r.get::<_,i64>(0))?.is_none())
-            {
-                return Ok(None);
-            }
+            let Some(run)=latest_run(db,&input.turn_id)?.filter(|run|run.accepts(expected)) else{return Ok((None,None))};
+            let state=run.state;
             let health=request_health(db,input)?;
             // The first routed step names the turn's route at once, so a restart keeps its account.
             if let Some(actual)=actual.filter(|r|r.provider.is_some()) {
@@ -376,11 +323,11 @@ impl SqliteStore {
                 tool_call_count,tool_failure_count,fold_count)
                 VALUES(?1,?2,?32,?3,?4,?5,?6,?7,
                 ?8,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31)",
-                params![id,state,status,code,forms,thinking,prose,now,input.duration_ms,input.llm_full_duration_ms.unwrap_or_default(),
+                params![id,state,status,packed.code,packed.forms.as_ref().map(packed_json::column),thinking,prose,now,input.duration_ms,input.llm_full_duration_ms.unwrap_or_default(),
                     tokens.input,tokens.regular(),tokens.cache_created,tokens.cached,tokens.output,tokens.reasoning,input.cost_usd,
                     selected.and_then(|r|r.provider.as_ref()),selected.and_then(|r|r.model.as_ref()),actual.and_then(|r|r.provider.as_ref()),actual.and_then(|r|r.model.as_ref()),
                     routing.is_some_and(|r|r.fallback),input.returned_empty_code,input.user_input.as_ref().map(payload::pack).transpose()?,input.council_publications.as_ref().map(payload::pack).transpose()?,health,
-                    input.prompt_cache_reusable_tokens,input.prompt_cache_continuity,calls,failures,folds,
+                    input.prompt_cache_reusable_tokens,input.prompt_cache_continuity,packed.calls,packed.failures,packed.folds,
                     position])?;
             // A running turn sums its steps as they land, so readers see live totals.
             let warm_cost = cache_warm_cost(input.request_health.as_ref());
@@ -399,8 +346,8 @@ impl SqliteStore {
             if let Some(publications) = &input.council_publications {
                 link_council_source(db, publications, &input.turn_id, &state, &id)?;
             }
-            if let Some(replay) = replay { crate::aggregates::put(db, replay, false)?; }
-            Ok(Some(id))
+            if let Some(replay) = replay { crate::aggregates::put_replay(db, replay)?; }
+            Ok((Some(id), Some(run.owner.into())))
         })
     }
 
@@ -552,7 +499,7 @@ fn in_order(
 
 impl IterationStore for SqliteStore {
     fn iteration_append(&self, input: &NewIteration) -> vis_store::Result<String> {
-        self.append_iteration(input, None, None)?
+        self.append_iteration(input, &PackedForms::new(input)?, None, None)?
             .ok_or(Error::Invalid("turn-not-found"))
     }
 
@@ -561,17 +508,18 @@ impl IterationStore for SqliteStore {
         input: &NewIteration,
         state: &str,
     ) -> vis_store::Result<Option<String>> {
-        self.append_iteration(input, Some(state), None)
+        self.append_iteration(input, &PackedForms::new(input)?, Some(state), None)
     }
 
     /// Commit the model replay data with the client-visible iteration.
     fn iteration_append_checkpoint(
         &self,
         input: &NewIteration,
+        forms: &PackedForms,
         state: &str,
-        replay: &NewAggregate,
+        replay: &ReplayStep,
     ) -> vis_store::Result<Option<String>> {
-        self.append_iteration(input, Some(state), Some(replay))
+        self.append_iteration(input, forms, Some(state), Some(replay))
     }
 
     fn turn_iterations(

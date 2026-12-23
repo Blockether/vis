@@ -3,18 +3,25 @@
 use crate::{Result, column_error};
 use rusqlite::{
     Row,
-    types::{Value as Sql, ValueRef},
+    types::{ToSqlOutput, Value as Sql, ValueRef},
 };
 use serde_json::Value;
-use vis_codec::{attachment, compression};
+use vis_codec::compression;
+use vis_store::PackedJson;
 
-pub(crate) fn compressed(text: &[u8]) -> Option<Vec<u8>> {
-    let packed = attachment::pack(text);
-    (packed.codec == attachment::ZSTD).then(|| packed.bytes.into_owned())
+/// The column value of a packed row.
+pub(crate) fn column(json: &PackedJson) -> ToSqlOutput<'_> {
+    match json {
+        PackedJson::Text(text) => ToSqlOutput::from(text.as_str()),
+        PackedJson::Zstd(frame) => ToSqlOutput::from(frame.as_slice()),
+    }
 }
 
 pub(crate) fn from_text(text: String) -> Sql {
-    compressed(text.as_bytes()).map_or_else(|| Sql::Text(text), Sql::Blob)
+    match PackedJson::from_text(text) {
+        PackedJson::Text(text) => Sql::Text(text),
+        PackedJson::Zstd(frame) => Sql::Blob(frame),
+    }
 }
 
 pub(crate) fn pack(value: &Value) -> Result<Sql> {

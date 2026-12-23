@@ -9,8 +9,6 @@ use vis_engine::{
 };
 use vis_llm_providers::canonical::{ReplayMarks, Route};
 
-use db::{PARKED_STEP_KIND as ITERATION, PARKED_STEP_OWNER as OWNER};
-
 pub(crate) struct Checkpoint {
     pub turn: Turn,
     input: Submission,
@@ -86,7 +84,7 @@ pub(crate) struct Replay {
     pub unfinished: Vec<db::ReplayIteration>,
 }
 
-pub(super) fn replay_step(run: &Run, step: &Step) -> db::Result<db::NewAggregate> {
+fn replay_body(step: &Step) -> db::Result<Value> {
     // The routing trace is a log. It goes to the log files, not into the replay row.
     let mut row = serde_json::to_value(step)?;
     if let Some(fields) = row.as_object_mut() {
@@ -108,17 +106,15 @@ pub(super) fn replay_step(run: &Run, step: &Step) -> db::Result<db::NewAggregate
             .collect();
         fields.insert("replay_marks".into(), serde_json::to_value(marks)?);
     }
-    Ok(db::NewAggregate {
-        extension_id: OWNER.into(),
-        aggregate_key: json!(step.position.to_string()),
-        kind: json!(ITERATION),
-        index_data: None,
-        content: Some(row),
-        scope: db::AggregateScope {
-            session_soul_id: Some(run.session_id.clone()),
-            session_turn_state_id: Some(run.run_id.clone()),
-            ..Default::default()
-        },
+    Ok(row)
+}
+
+pub(super) fn replay_step(run: &Run, step: &Step) -> db::Result<db::ReplayStep> {
+    Ok(db::ReplayStep {
+        session: run.session_id.clone(),
+        state: run.run_id.clone(),
+        position: step.position,
+        content: db::PackedJson::new(&replay_body(step)?)?,
     })
 }
 
@@ -550,9 +546,9 @@ mod tests {
                 w.db.extension_aggregate_delete(&replay_filter(&run.session_id, &state.state_id))?;
                 if corrupt {
                     w.db.extension_aggregate_put(&db::NewAggregate {
-                        extension_id: OWNER.into(),
+                        extension_id: db::PARKED_STEP_OWNER.into(),
                         aggregate_key: json!("1"),
-                        kind: json!(ITERATION),
+                        kind: json!(db::PARKED_STEP_KIND),
                         index_data: None,
                         content: Some(json!("not a step")),
                         scope: db::AggregateScope {
@@ -651,9 +647,9 @@ mod tests {
                 let second = rows.iter_mut().find(|r| r.aggregate_key == "2").unwrap();
                 second.content.as_mut().unwrap()["position"] = json!(3);
                 w.db.extension_aggregate_put(&db::NewAggregate {
-                    extension_id: OWNER.into(),
+                    extension_id: db::PARKED_STEP_OWNER.into(),
                     aggregate_key: json!("2"),
-                    kind: json!(ITERATION),
+                    kind: json!(db::PARKED_STEP_KIND),
                     index_data: None,
                     content: second.content.take(),
                     scope: second.scope.clone(),
@@ -810,12 +806,7 @@ mod tests {
         step.input[0].parts.mark_context(1);
         let normal = normal.with_kind(vis_llm_providers::canonical::MessageKind::UserRequest);
         step.input[1] = normal.clone();
-        let run = Run {
-            session_id: "s".into(),
-            turn_id: "t".into(),
-            run_id: "r".into(),
-        };
-        let mut row = replay_step(&run, &step).unwrap().content.unwrap();
+        let mut row = replay_body(&step).unwrap();
         let step = recover_step(row.clone()).unwrap();
         row["replay_marks"] = json!([]);
         assert!(recover_step(row).is_err());

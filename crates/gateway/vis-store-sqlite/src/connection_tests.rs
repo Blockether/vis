@@ -845,7 +845,11 @@ fn upgrades_generation_49_with_the_turn_steps_and_no_rewrite() {
     // A resumed old turn stores its next step.
     let step =
         json!({"id":format!("{turn}:2"),"position":2,"revision":1,"status":"running","blocks":[]});
-    assert!(store.step_put(&turn, None, &step).unwrap());
+    assert!(
+        store
+            .step_put(&turn, None, &vis_store::PackedStep::new(&step).unwrap())
+            .unwrap()
+    );
     assert_eq!(store.turns_steps(&ids, None).unwrap()[&turn][0].step, step);
 }
 

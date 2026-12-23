@@ -589,7 +589,7 @@ fn pool_id() -> u64 {
 
 fn configure(connection: Connection) -> Result<Connection> {
     // Keep the fixed turn reads and writes in the same bounded cache.
-    connection.set_prepared_statement_cache_capacity(64);
+    connection.set_prepared_statement_cache_capacity(128);
     // A max() or newest-row lookup on a bound key otherwise compiles again
     // after each new binding. The plan does not depend on the bound values.
     connection.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_QPSG, true)?;

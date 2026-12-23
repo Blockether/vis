@@ -4,7 +4,7 @@ use crate::types::*;
 use crate::{Error, Result, SqliteStore, json_col, new_id, now_ms, one, payload, rows};
 use rusqlite::{Connection, Row, params};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use vis_codec::id::is_uuid;
 
 pub(crate) fn latest_state(db: &Connection, sid: &str) -> Result<Option<String>> {
@@ -257,6 +257,20 @@ impl SessionStore for SqliteStore {
 
     fn session_get(&self, id: &str) -> vis_store::Result<Option<Session>> {
         self.read(|db| get_session(db, id))
+    }
+
+    fn sessions_known(&self, ids: &[String]) -> vis_store::Result<BTreeSet<String>> {
+        let ids = serde_json::to_string(ids)?;
+        self.read(|db| {
+            Ok(rows(
+                db,
+                "SELECT id FROM session_soul WHERE id IN (SELECT value FROM json_each(?1))",
+                [&ids],
+                |r| r.get(0),
+            )?
+            .into_iter()
+            .collect())
+        })
     }
 
     fn session_page_facts(

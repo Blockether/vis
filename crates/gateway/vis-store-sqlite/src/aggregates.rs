@@ -90,6 +90,27 @@ pub(crate) fn put(db: &Connection, input: &NewAggregate, upsert: bool) -> Result
     )?)
 }
 
+/// Save what a restart replays of one step. Nothing needs the row back, and to read it would
+/// unpack the whole step.
+pub(crate) fn put_replay(db: &Connection, step: &ReplayStep) -> Result<()> {
+    crate::execute_cached(
+        db,
+        "INSERT INTO extension_aggregate(id,extension_id,aggregate_key,kind,content,session_soul_id,session_turn_state_id,created_at,updated_at)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?8)",
+        params![
+            new_id(db)?,
+            PARKED_STEP_OWNER,
+            encode_aggregate_key(&Value::from(step.position.to_string()))?,
+            encode_aggregate_key(&Value::from(PARKED_STEP_KIND))?,
+            packed_json::column(&step.content),
+            step.session,
+            step.state,
+            now_ms()
+        ],
+    )?;
+    Ok(())
+}
+
 /// The statement and values that delete the aggregates of a filter.
 pub(crate) fn delete_sql(f: &AggregateFilter) -> Result<(String, Vec<Sql>)> {
     let (w, p) = selection(f)?;

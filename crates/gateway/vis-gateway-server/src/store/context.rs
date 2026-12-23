@@ -110,7 +110,7 @@ impl NativeStore {
     }
 
     pub(crate) fn session_utilization(&self, sid: String) -> StoreFuture<'_, Option<Value>> {
-        self.call(move |w| utilization(&*w.db, &sid))
+        self.read(move |r| utilization(r.db, &sid))
     }
 
     /// The estimate belongs only to the rebuilt request at this session revision.

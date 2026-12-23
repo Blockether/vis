@@ -217,6 +217,54 @@ fn turn_and_fact_commits_only_change_the_owning_revision() {
     assert_eq!(revision(&a), warm);
 }
 
+/// Each step of a running turn dropped the cached context of every other session.
+#[test]
+fn a_step_and_the_end_of_a_turn_only_change_the_owning_revision() {
+    let db = SqliteStore::memory().unwrap();
+    let a = session(&db);
+    let b = session(&db);
+    let first = turn(&db, &b, "First");
+    let step = |turn: &str| packed(&running_step(turn, 1, 1));
+    let call = |turn: &str| NewIteration {
+        turn_id: turn.into(),
+        code: "1".into(),
+        ..Default::default()
+    };
+    let revision = |sid: &str| db.context_revision(sid).unwrap().unwrap();
+    let warm = revision(&a);
+    let mut previous = revision(&b);
+    let mut check = || {
+        assert_eq!(revision(&a), warm);
+        let current = revision(&b);
+        assert_ne!(current, previous);
+        previous = current;
+    };
+    assert!(db.step_put(&first, None, &step(&first)).unwrap());
+    check();
+    db.iteration_append(&call(&first)).unwrap();
+    check();
+    assert!(db.turn_finish(&first, &FinishTurn::default()).unwrap());
+    check();
+}
+
+#[test]
+fn the_end_of_a_turn_leaves_the_open_steps_of_other_turns() {
+    let db = SqliteStore::memory().unwrap();
+    let (a, b) = (session(&db), session(&db));
+    let (ends, runs) = (turn(&db, &a, "ends"), turn(&db, &b, "runs"));
+    for id in [&ends, &runs] {
+        assert!(
+            db.step_put(id, None, &packed(&running_step(id, 1, 1)))
+                .unwrap()
+        );
+    }
+    assert!(db.turn_finish(&ends, &FinishTurn::default()).unwrap());
+    let status =
+        |id: &str| db.turns_steps(&[id.to_owned()], None).unwrap()[id][0].step["status"].clone();
+    assert_eq!(status(&ends), "done");
+    assert_eq!(status(&runs), "running");
+}
+
 #[test]
 fn turn_creation_accounts_for_queue_ownership_and_rollback() {
     let db = SqliteStore::memory().unwrap();
@@ -668,6 +716,10 @@ fn never_ran(step: &serde_json::Value, status: &str) {
     assert_eq!(step.get("waiting"), None);
 }
 
+fn packed(step: &serde_json::Value) -> PackedStep {
+    PackedStep::new(step).unwrap()
+}
+
 fn stored_steps(db: &SqliteStore, turn: &str) -> Vec<serde_json::Value> {
     db.turns_steps(&[turn.to_owned()], None).unwrap()[turn]
         .iter()
@@ -683,7 +735,7 @@ fn a_limited_read_keeps_the_revisions_of_earlier_steps() {
     for position in 1..=4 {
         let step = serde_json::json!({"id":format!("{turn}:{position}"),"position":position,
             "revision":position + 1,"status":"done","blocks":[],"thinking":"Long text."});
-        assert!(db.step_put(&turn, None, &step).unwrap());
+        assert!(db.step_put(&turn, None, &packed(&step)).unwrap());
     }
     let ids = [turn.clone()];
     let whole = db.turns_steps(&ids, None).unwrap().remove(&turn).unwrap();
@@ -713,11 +765,11 @@ fn a_step_is_replaced_only_by_a_higher_revision() {
     let sid = session(&db);
     let id = turn(&db, &sid, "steps");
     let new = running_step(&id, 1, 3);
-    assert!(db.step_put(&id, None, &new).unwrap());
+    assert!(db.step_put(&id, None, &packed(&new)).unwrap());
     for revision in [2, 3] {
         let mut old = running_step(&id, 1, revision);
         old["assistant_prose"] = "late".into();
-        db.step_put(&id, None, &old).unwrap();
+        db.step_put(&id, None, &packed(&old)).unwrap();
     }
     // A read gives the calls that wait only when the step is closed.
     let mut read = new;
@@ -733,7 +785,7 @@ fn a_large_step_is_read_back_and_closed() {
     let id = turn(&db, &sid, "large");
     let mut step = running_step(&id, 1, 1);
     step["assistant_prose"] = "A long reply. ".repeat(4096).into();
-    assert!(db.step_put(&id, None, &step).unwrap());
+    assert!(db.step_put(&id, None, &packed(&step)).unwrap());
     assert_eq!(stored_steps(&db, &id).len(), 1);
     let ids = [id.clone()];
     assert_eq!(db.unfinished_steps(&ids).unwrap()[&id].len(), 1);
@@ -748,7 +800,7 @@ fn a_stopped_gateway_leaves_no_open_step_and_a_cancel_closes_it() {
     let db = SqliteStore::memory().unwrap();
     let sid = session(&db);
     let lost = turn(&db, &sid, "lost");
-    db.step_put(&lost, None, &running_step(&lost, 1, 2))
+    db.step_put(&lost, None, &packed(&running_step(&lost, 1, 2)))
         .unwrap();
     assert_eq!(db.interrupt_open_steps(&[]).unwrap(), 1);
     let step = &stored_steps(&db, &lost)[0];
@@ -762,7 +814,7 @@ fn a_stopped_gateway_leaves_no_open_step_and_a_cancel_closes_it() {
     assert_eq!(db.interrupt_open_steps(&[]).unwrap(), 0);
 
     let cancelled = turn(&db, &sid, "cancelled");
-    db.step_put(&cancelled, None, &running_step(&cancelled, 1, 1))
+    db.step_put(&cancelled, None, &packed(&running_step(&cancelled, 1, 1)))
         .unwrap();
     db.turn_finish(
         &cancelled,
@@ -786,7 +838,7 @@ fn a_partial_call_goes_away_when_the_gateway_stops() {
     let id = turn(&db, &sid, "partial");
     let step = serde_json::json!({"id":format!("{id}:1"),"position":1,"revision":2,
         "status":"running","blocks":[{"id":format!("{id}:1:0"),"index":0,"status":"running"}]});
-    db.step_put(&id, None, &step).unwrap();
+    db.step_put(&id, None, &packed(&step)).unwrap();
     db.interrupt_open_steps(&[]).unwrap();
     assert_eq!(stored_steps(&db, &id)[0]["blocks"], json!([]));
 }

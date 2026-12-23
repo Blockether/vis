@@ -5,11 +5,12 @@ use vis_engine::{
     transcript::{Step, ToolResult},
 };
 
-pub(super) struct ReplayHistory {
+struct ReplayHistory {
     cursor: db::HistoryCursor,
     history: std::sync::Arc<folds::History>,
     runtime_tool: Option<String>,
     source_key: String,
+    tokens: u64,
     last_read: Instant,
 }
 
@@ -17,6 +18,41 @@ pub(super) struct ReplayHistory {
 // retention by the estimated payload and the number of message allocations.
 const MAX_REPLAY_TOKENS: u64 = 2_000_000;
 const MAX_REPLAY_MESSAGES: usize = 32_768;
+/// Bounds for all sessions together. Many sessions with a short history fit, and a few with
+/// a long one.
+const MAX_CACHED_TOKENS: u64 = 8_000_000;
+const MAX_CACHED_SESSIONS: usize = 128;
+
+/// The settled history of the sessions that asked a model last. The next turn of a session
+/// then reads only what is new. A cursor says whether an entry still fits the store.
+#[derive(Clone, Default)]
+pub(super) struct ReplayCache(std::sync::Arc<std::sync::Mutex<BTreeMap<String, ReplayHistory>>>);
+
+impl ReplayCache {
+    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, ReplayHistory>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn take(&self, sid: &str) -> Option<ReplayHistory> {
+        self.lock().remove(sid)
+    }
+
+    fn keep(&self, sid: String, entry: ReplayHistory) {
+        let mut entries = self.lock();
+        entries.insert(sid, entry);
+        while entries.len() > MAX_CACHED_SESSIONS
+            || entries.values().map(|entry| entry.tokens).sum::<u64>() > MAX_CACHED_TOKENS
+        {
+            let oldest = entries.iter().min_by_key(|(_, entry)| entry.last_read);
+            let Some(key) = oldest.map(|(key, _)| key.clone()) else {
+                return;
+            };
+            entries.remove(&key);
+        }
+    }
+}
 
 pub(super) const RECEIPT_OWNER: &str = "com.blockether.vis.internal.gateway.state";
 pub(super) const SENT: &str = "sent-turn";
@@ -219,6 +255,87 @@ fn log_routing(home: &Path, run: &Run, iteration: &str, events: Vec<Value>) {
     }
 }
 
+/// Run slow work of a write beside the store thread, which serves every session.
+async fn beside<T: Send + 'static>(
+    work: impl FnOnce() -> db::Result<T> + Send + 'static,
+) -> StoreResult<T> {
+    crate::host::spawn_blocking(work)
+        .await
+        .map_err(|_| StoreError::Failed)?
+        .map_err(store_error)
+}
+
+/// A saved step, ready to write.
+struct StepWrite {
+    position: u64,
+    input: db::NewIteration,
+    forms: db::PackedForms,
+    replay: db::ReplayStep,
+    routing: Vec<Value>,
+}
+
+impl StepWrite {
+    fn new(
+        home: &Path,
+        run: &Run,
+        mut step: Step,
+        cost_usd: Option<f64>,
+        request_health: Option<crate::turns::usage::RequestHealth>,
+        user_input: Option<Value>,
+    ) -> db::Result<Self> {
+        tool_output::save(home, &run.session_id, &run.turn_id, &mut step);
+        let replay = restart::replay_step(run, &step)?;
+        let input = db::NewIteration {
+            turn_id: run.turn_id.clone(),
+            code: step
+                .forms
+                .iter()
+                .map(|f| f.code.as_str())
+                .collect::<Vec<_>>()
+                .join("\n\n"),
+            forms: step.stored_forms(),
+            thinking: step.thinking(),
+            tokens: tokens(&step),
+            llm_routing: routing(&step),
+            attachments: core::mem::take(&mut step.generated_images)
+                .into_iter()
+                .map(|image| db::NewAttachment {
+                    kind: Some("image".into()),
+                    media_type: image.media_type,
+                    audience: Some("user".into()),
+                    base64: Some(image.data),
+                    ..Default::default()
+                })
+                .collect(),
+            answer: step.answer.clone().map(Value::Array),
+            error: step.error.as_ref().map(|m| json!({"message":m})),
+            cost_usd,
+            prompt_cache_reusable_tokens: request_health
+                .as_ref()
+                .and_then(|health| health.cache.map(|(tokens, _)| tokens)),
+            prompt_cache_continuity: request_health
+                .as_ref()
+                .and_then(|health| health.cache.map(|(_, tag)| tag.into())),
+            request_health: request_health.map(|health| health.fields),
+            duration_ms: step.duration_ms.map(integer),
+            llm_full_duration_ms: step.model_duration_ms.map(integer),
+            returned_empty_code: step.forms.is_empty() && step.error.is_none(),
+            llm_account: step.account.clone(),
+            user_input,
+            step_position: Some(integer(step.position)),
+            assistant_prose: step.assistant_prose.take(),
+            ..Default::default()
+        };
+        Ok(Self {
+            position: step.position,
+            forms: db::PackedForms::new(&input)?,
+            input,
+            replay,
+            routing: step.routing_events(),
+        })
+    }
+}
+
 fn accounting(steps: &[db::IterationUsage]) -> (Option<db::Tokens>, Option<db::TurnCost>) {
     if steps.is_empty() {
         return (None, None);
@@ -307,10 +424,10 @@ impl NativeStore {
         sid: String,
         logs: Vec<String>,
     ) -> StoreFuture<'_, Vec<db::CouncilPending>> {
-        self.call(move |w| {
+        self.read(move |r| {
             let mut rows = Vec::new();
             for log in &logs {
-                rows.extend(w.db.council_pending(&sid, log, 20)?);
+                rows.extend(r.db.council_pending(&sid, log, 20)?);
             }
             rows.sort_unstable_by_key(|row| row.entry_id);
             rows.truncate(20);
@@ -335,10 +452,10 @@ impl NativeStore {
         turn: String,
         logs: Vec<String>,
     ) -> StoreFuture<'_, Vec<Value>> {
-        self.call(move |w| {
+        self.read(move |r| {
             let mut rows = Vec::new();
             for log in &logs {
-                rows.extend(w.db.council_guest_replies(&sid, &turn, log)?);
+                rows.extend(r.db.council_guest_replies(&sid, &turn, log)?);
             }
             rows.sort_by_key(|row| row["entry_id"].as_i64());
             Ok(rows)
@@ -350,7 +467,7 @@ impl NativeStore {
         sid: String,
         ids: Vec<i64>,
     ) -> StoreFuture<'_, Vec<i64>> {
-        self.call(move |w| w.db.council_unanswered(&sid, &ids))
+        self.read(move |r| r.db.council_unanswered(&sid, &ids))
     }
 
     pub(crate) fn prompt_cache(
@@ -358,12 +475,12 @@ impl NativeStore {
         sid: String,
         turn: String,
     ) -> StoreFuture<'_, (Option<String>, Option<vis_engine::cache::Checkpoint>)> {
-        self.call(move |w| {
-            let Some(turn) = w.db.session_turn(&sid, &turn)? else {
+        self.read(move |r| {
+            let Some(turn) = r.db.session_turn(&sid, &turn)? else {
                 return Ok((None, None));
             };
             let state = turn.session_state_id;
-            let row = w.db.session_prompt_cache(&state).ok().flatten();
+            let row = r.db.session_prompt_cache(&state).ok().flatten();
             let checkpoint = row
                 .as_ref()
                 .and_then(vis_engine::cache::Checkpoint::from_stored);
@@ -394,13 +511,14 @@ impl NativeStore {
         {
             return self.call(|_| Err(db::Error::Closed));
         }
-        self.call(move |w| {
+        let cache = self.replay_history.clone();
+        self.read(move |r| {
             use vis_engine::transcript::text_message;
             use vis_llm_providers::canonical::{MessageKind, Role};
-            let saved = w.replay_history.remove(&sid).filter(|cached| {
+            let saved = cache.take(&sid).filter(|cached| {
                 cached.runtime_tool == runtime_tool && cached.source_key == source_key
             });
-            let slice = w.db.model_history_slice(
+            let slice = r.db.model_history_slice(
                 &sid,
                 &current,
                 saved.as_ref().map(|saved| &saved.cursor),
@@ -415,7 +533,7 @@ impl NativeStore {
                 .iter()
                 .map(|row| row.session_turn_id.clone())
                 .collect();
-            delivered::complete(&*w.db, &sid, &ids, &mut steps)?;
+            delivered::complete(r.db, &sid, &ids, &mut steps)?;
             for row in slice.rows {
                 // The previous turn can still hold this snapshot.
                 let history = std::sync::Arc::make_mut(&mut history);
@@ -458,7 +576,7 @@ impl NativeStore {
                     {
                         step.assistant_prose = None;
                     }
-                    let input = delivered::messages(&*w.db, &sid, turn, &step)?;
+                    let input = delivered::messages(r.db, &sid, turn, &step)?;
                     // A fold of the step replaces its calls, not the words of the user.
                     let start = history.messages.len() + input.len();
                     history.messages.extend(
@@ -503,29 +621,21 @@ impl NativeStore {
                 history.chat.append_turn(turn, suffix);
                 history.turns.push((turn, start..history.messages.len()));
             }
-            if let Some(cursor) = slice.cursor.filter(|_| {
-                history.messages.len() <= MAX_REPLAY_MESSAGES
-                    && history
-                        .estimate
-                        .estimated_tokens()
-                        .is_some_and(|tokens| tokens <= MAX_REPLAY_TOKENS)
-            }) {
-                if w.replay_history.len() >= 8
-                    && let Some(key) = w
-                        .replay_history
-                        .iter()
-                        .min_by_key(|(_, entry)| entry.last_read)
-                        .map(|(key, _)| key.clone())
-                {
-                    w.replay_history.remove(&key);
-                }
-                w.replay_history.insert(
+            let tokens = history
+                .estimate
+                .estimated_tokens()
+                .filter(|tokens| *tokens <= MAX_REPLAY_TOKENS);
+            if let Some((cursor, tokens)) = slice.cursor.zip(tokens)
+                && history.messages.len() <= MAX_REPLAY_MESSAGES
+            {
+                cache.keep(
                     sid,
                     ReplayHistory {
                         cursor,
                         history: history.clone(),
                         runtime_tool,
                         source_key,
+                        tokens,
                         last_read: Instant::now(),
                     },
                 );
@@ -535,12 +645,12 @@ impl NativeStore {
     }
 
     pub(crate) fn saved_turn(&self, sid: String, id: String) -> StoreFuture<'_, Option<db::Turn>> {
-        self.call(move |w| w.db.session_turn(&sid, &id))
+        self.read(move |r| r.db.session_turn(&sid, &id))
     }
     pub(crate) fn turn_utilization(&self, turn: String) -> StoreFuture<'_, Value> {
-        self.call(move |w| {
+        self.read(move |r| {
             let rows =
-                w.db.turn_iterations(&turn, db::IterationReadOptions::default())?;
+                r.db.turn_iterations(&turn, db::IterationReadOptions::default())?;
             let total = rows
                 .iter()
                 .map(|it| it.input_tokens.max(0) as u64)
@@ -562,22 +672,22 @@ impl NativeStore {
 
     /// Which model the last call of the turn chose and which one ran it.
     pub(crate) fn turn_route(&self, sid: String, turn: String) -> StoreFuture<'_, Value> {
-        self.call(move |w| {
+        self.read(move |r| {
             let calls =
-                w.db.turns_iteration_usage(std::slice::from_ref(&turn))?
+                r.db.turns_iteration_usage(std::slice::from_ref(&turn))?
                     .remove(&turn)
                     .unwrap_or_default();
             let last = calls
                 .last()
                 .map(|call| (call.id.as_str(), call.llm_routing.as_ref()));
-            Ok(steps::route(&crate::runtime_dir::logs(&w.home), &sid, last))
+            Ok(steps::route(&crate::runtime_dir::logs(r.home), &sid, last))
         })
     }
 
     pub(crate) fn model_rate(&self, turn: String) -> StoreFuture<'_, Option<f64>> {
-        self.call(move |w| {
+        self.read(move |r| {
             let steps =
-                w.db.turn_iterations(&turn, db::IterationReadOptions::default())?;
+                r.db.turn_iterations(&turn, db::IterationReadOptions::default())?;
             let (time, output) = steps
                 .into_iter()
                 .filter_map(|s| {
@@ -686,7 +796,7 @@ impl NativeStore {
         key: String,
         by_key: bool,
     ) -> StoreFuture<'_, Option<Value>> {
-        self.call(move |w| {
+        self.read(move |r| {
             let mut filter = db::AggregateFilter {
                 extension_id: Some(RECEIPT_OWNER.into()),
                 scope: db::AggregateScope {
@@ -702,7 +812,7 @@ impl NativeStore {
             }
             for kind in [SENT, LAUNCHED] {
                 filter.kind = Some(json!(kind));
-                let Some(row) = w.db.extension_aggregate_get(&filter)? else {
+                let Some(row) = r.db.extension_aggregate_get(&filter)? else {
                     continue;
                 };
                 let Some(mut turn) = row.content else {
@@ -712,7 +822,7 @@ impl NativeStore {
                     let Some(id) = turn["turn_id"].as_str() else {
                         continue;
                     };
-                    let Some(stored) = w.db.session_turn(&sid, id)? else {
+                    let Some(stored) = r.db.session_turn(&sid, id)? else {
                         continue;
                     };
                     if let (Some(out), Value::Object(saved)) = (
@@ -783,16 +893,16 @@ impl NativeStore {
     /// names this process or a gone one. The caller checks that no run task here
     /// holds the turn.
     pub(crate) fn lost_run(&self, tid: String) -> StoreFuture<'_, Option<String>> {
-        self.call(move |w| {
+        self.read(move |r| {
             let Some(state) =
-                w.db.turn_states(&tid)?
+                r.db.turn_states(&tid)?
                     .pop()
                     .filter(|last| last.status == db::TurnStatus::Running)
             else {
                 return Ok(None);
             };
             let this = i64::from(std::process::id());
-            let receipts = w.db.extension_aggregate_list(&db::AggregateFilter {
+            let receipts = r.db.extension_aggregate_list(&db::AggregateFilter {
                 extension_id: Some(RECEIPT_OWNER.into()),
                 kind: Some(json!(LAUNCHED)),
                 aggregate_key: Some(json!(tid)),
@@ -841,7 +951,7 @@ impl NativeStore {
         self.call(move |w| {
             let step = json!({"id":format!("{tid}:1"),"position":1,"revision":1,
                 "status":"running","blocks":[]});
-            w.db.step_put(&tid, None, &step)?;
+            w.db.step_put(&tid, None, &db::PackedStep::new(&step)?)?;
             if is_ended {
                 w.db.turn_finish(&tid, &db::FinishTurn::default())?;
             }
@@ -850,8 +960,8 @@ impl NativeStore {
     }
 
     pub(crate) fn load_queue(&self, sid: String) -> StoreFuture<'_, (Vec<Turn>, Option<Hold>)> {
-        self.call(move |w| {
-            let rows = w.db.list_pending_turns()?;
+        self.read(move |r| {
+            let rows = r.db.list_pending_turns()?;
             let paused = rows.holds.get(&sid).map(Hold::stored);
             let mut turns = Vec::new();
             for row in rows
@@ -871,8 +981,8 @@ impl NativeStore {
         })
     }
     pub(crate) fn load_goal(&self, sid: String) -> StoreFuture<'_, Option<vis_engine::goal::Goal>> {
-        self.call(move |w| {
-            w.db.session_goal(&sid)?
+        self.read(move |r| {
+            r.db.session_goal(&sid)?
                 .map(serde_json::from_value)
                 .transpose()
                 .map_err(Into::into)
@@ -921,28 +1031,49 @@ impl NativeStore {
         selected: Option<vis_llm_providers::canonical::Route>,
         user_input: Option<Value>,
     ) -> StoreFuture<'_, (bool, Option<db::FinishTurn>, Vec<Value>)> {
-        self.call(move |w| match record {
-            Record::View(step) => Ok((
-                w.db.step_put(&run.turn_id, Some(&run.run_id), &step)?,
-                None,
-                vec![],
-            )),
-            Record::Start(_) => Ok((
-                w.db.turn_run_is_active(&run.turn_id, &run.run_id)?,
-                None,
-                vec![],
-            )),
-            Record::Step(mut step) => {
-                tool_output::save(&w.home, &run.session_id, &run.turn_id, &mut step);
-                let replay = restart::replay_step(&run, &step)?;
-                let council_publications = w
+        match record {
+            Record::View(step) => Box::pin(async move {
+                let step = beside(move || db::PackedStep::new(&step)).await?;
+                self.call(move |w| {
+                    let saved = w.db.step_put(&run.turn_id, Some(&run.run_id), &step)?;
+                    Ok((saved, None, vec![]))
+                })
+                .await
+            }),
+            Record::Step(step) => Box::pin(async move {
+                let home = self.home.clone();
+                let owner = run.clone();
+                let step = beside(move || {
+                    StepWrite::new(&home, &owner, *step, cost_usd, request_health, user_input)
+                })
+                .await?;
+                self.save_step(run, step).await
+            }),
+            record => self.settle(run, record, cost_usd, selected),
+        }
+    }
+
+    /// Commit a step that is ready to write, with the files and the publications that the
+    /// store thread holds for it.
+    async fn save_step(
+        &self,
+        run: Run,
+        step: StepWrite,
+    ) -> StoreResult<(bool, Option<db::FinishTurn>, Vec<Value>)> {
+        let StepWrite {
+            position,
+            mut input,
+            forms,
+            replay,
+            routing,
+        } = step;
+        let owner = run.clone();
+        let (saved, visible) = self
+            .call(move |w| {
+                input.council_publications = w
                     .council_publications
-                    .remove(&(run.run_id.clone(), step.position))
+                    .remove(&(run.run_id.clone(), position))
                     .map(Value::Array);
-                let llm_routing = routing(&step);
-                let routing_events = step.routing_events();
-                let thinking = step.thinking();
-                let tokens = tokens(&step);
                 #[cfg(any(
                     all(
                         any(target_os = "macos", target_os = "linux"),
@@ -950,73 +1081,52 @@ impl NativeStore {
                     ),
                     all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
                 ))]
-                let mut attachments = w.take_attachments(&run, step.position);
-                #[cfg(not(any(
-                    all(
-                        any(target_os = "macos", target_os = "linux"),
-                        any(target_arch = "aarch64", target_arch = "x86_64")
-                    ),
-                    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-                )))]
-                let mut attachments = Vec::new();
-                attachments.extend(core::mem::take(&mut step.generated_images).into_iter().map(
-                    |image| db::NewAttachment {
-                        kind: Some("image".into()),
-                        media_type: image.media_type,
-                        audience: Some("user".into()),
-                        base64: Some(image.data),
-                        ..Default::default()
-                    },
-                ));
-                let has_files = !attachments.is_empty();
-                let saved = w.db.iteration_append_checkpoint(
-                    &db::NewIteration {
-                        turn_id: run.turn_id.clone(),
-                        code: step
-                            .forms
-                            .iter()
-                            .map(|f| f.code.as_str())
-                            .collect::<Vec<_>>()
-                            .join("\n\n"),
-                        forms: step.stored_forms(),
-                        thinking,
-                        assistant_prose: step.assistant_prose,
-                        answer: step.answer.clone().map(Value::Array),
-                        error: step.error.as_ref().map(|m| json!({"message":m})),
-                        tokens,
-                        cost_usd,
-                        prompt_cache_reusable_tokens: request_health
-                            .as_ref()
-                            .and_then(|health| health.cache.map(|(tokens, _)| tokens)),
-                        prompt_cache_continuity: request_health
-                            .as_ref()
-                            .and_then(|health| health.cache.map(|(_, tag)| tag.into())),
-                        request_health: request_health.map(|health| health.fields),
-                        duration_ms: step.duration_ms.map(integer),
-                        llm_full_duration_ms: step.model_duration_ms.map(integer),
-                        returned_empty_code: step.forms.is_empty() && step.error.is_none(),
-                        llm_routing,
-                        llm_account: step.account.clone(),
-                        attachments,
-                        council_publications,
-                        user_input,
-                        step_position: Some(integer(step.position)),
-                        ..Default::default()
-                    },
-                    &run.run_id,
-                    &replay,
-                )?;
-                if let Some(iteration) = &saved {
-                    log_routing(&w.home, &run, iteration, routing_events);
+                {
+                    let mut attachments = w.take_attachments(&run, position);
+                    attachments.append(&mut input.attachments);
+                    input.attachments = attachments;
                 }
+                let saved =
+                    w.db.iteration_append_checkpoint(&input, &forms, &run.run_id, &replay)?;
                 let visible = match saved.as_deref() {
-                    Some(id) if has_files => {
+                    Some(id) if !input.attachments.is_empty() => {
                         transcript::descriptors(id, w.db.iteration_attachments_meta(id)?)
                     }
                     _ => vec![],
                 };
-                Ok((saved.is_some(), None, visible))
+                Ok((saved, visible))
+            })
+            .await?;
+        let is_saved = saved.is_some();
+        if let Some(iteration) = saved.filter(|_| !routing.is_empty()) {
+            let home = self.home.clone();
+            // The step is saved. A lost trace does not change that.
+            let _ = beside(move || {
+                log_routing(&home, &owner, &iteration, routing);
+                Ok(())
+            })
+            .await;
+        }
+        Ok((is_saved, None, visible))
+    }
+
+    /// Check, end or park a run.
+    fn settle(
+        &self,
+        run: Run,
+        record: Record,
+        cost_usd: Option<f64>,
+        selected: Option<vis_llm_providers::canonical::Route>,
+    ) -> StoreFuture<'_, (bool, Option<db::FinishTurn>, Vec<Value>)> {
+        self.call(move |w| match record {
+            Record::View(_) | Record::Step(_) => {
+                Err(db::Error::Invalid("A step is not the end of a run."))
             }
+            Record::Start(_) => Ok((
+                w.db.turn_run_is_active(&run.turn_id, &run.run_id)?,
+                None,
+                vec![],
+            )),
             Record::End {
                 outcome,
                 completed_at,
@@ -1308,6 +1418,44 @@ mod tests {
         );
         drop(store);
         worker.join().unwrap();
+    }
+
+    /// With room for eight sessions, more running sessions than that read their whole history
+    /// for every turn.
+    #[test]
+    fn many_short_histories_stay_and_the_oldest_leaves_first() {
+        let start = Instant::now();
+        let entry = |age: u64, tokens: u64| ReplayHistory {
+            cursor: db::HistoryCursor {
+                ticket: 0,
+                state: String::new(),
+                before: 0,
+                ordinal: 0,
+                version: 0,
+            },
+            history: Default::default(),
+            runtime_tool: None,
+            source_key: String::new(),
+            tokens,
+            last_read: start + std::time::Duration::from_millis(age),
+        };
+        let cache = ReplayCache::default();
+        for index in 0..40 {
+            cache.keep(format!("s{index}"), entry(index, 1_000));
+        }
+        assert_eq!(cache.lock().len(), 40);
+        for index in 0..4 {
+            cache.keep(
+                format!("long{index}"),
+                entry(100 + index, MAX_REPLAY_TOKENS),
+            );
+        }
+        // Four long histories fill the bound, so each short one had to go.
+        assert_eq!(cache.lock().len(), 4);
+        cache.keep("next".into(), entry(200, MAX_REPLAY_TOKENS));
+        assert!(cache.take("long0").is_none());
+        assert!(cache.take("long1").is_some());
+        assert!(cache.take("next").is_some());
     }
 
     #[tokio::test]

@@ -66,6 +66,10 @@ async fn event_session_checks_use_scope_without_loading_transcript_stats() {
         fn close_dead_turns(&self) -> StoreFuture<'_, Vec<i64>> {
             panic!("a new session has no turns");
         }
+        fn sessions_known(&self, ids: Vec<String>) -> StoreFuture<'_, BTreeSet<String>> {
+            let known = ids.into_iter().filter(|id| *id == self.0.session.id);
+            Box::pin(std::future::ready(Ok(known.collect())))
+        }
     }
 
     let (mut native, facts, _home) = setup().await;

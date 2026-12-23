@@ -179,7 +179,7 @@ fn interrupt_run(db: &Connection, sid: &str, tid: &str, state: &str) -> Result<b
     if changed == 0 {
         return Ok(false);
     }
-    crate::steps::close(db, "interrupted", |open| open == state)?;
+    crate::steps::close(db, "interrupted", state)?;
     // Settle even an obsolete run so it no longer blocks require_idle.
     if !is_current_turn(db, sid, tid)? {
         return Ok(true);
@@ -411,7 +411,11 @@ impl QueueStore for SqliteStore {
 
     fn delete_pending_turn(&self, id: &str) -> vis_store::Result<bool> {
         self.write(|db| {
-            Ok(db.execute("DELETE FROM gateway_pending_turn WHERE turn_id=?1", [id])? > 0)
+            Ok(crate::execute_cached(
+                db,
+                "DELETE FROM gateway_pending_turn WHERE turn_id=?1",
+                [id],
+            )? > 0)
         })
     }
 

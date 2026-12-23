@@ -140,7 +140,6 @@ struct Worker {
     db: Box<dyn db::Store>,
     readers: Option<Readers>,
     creates: BTreeMap<String, (Instant, SessionFacts)>,
-    replay_history: BTreeMap<String, turns::ReplayHistory>,
     views: ViewStore,
     home: PathBuf,
     council_publications: BTreeMap<(String, u64), Vec<Value>>,
@@ -223,6 +222,7 @@ pub(crate) struct NativeStore {
     pub(crate) fail_checkpoint_read: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// The `VIS_HOME` that the configuration tier of the store reads.
     home: PathBuf,
+    replay_history: turns::ReplayCache,
 }
 
 impl NativeStore {
@@ -288,7 +288,6 @@ impl NativeStore {
                     db,
                     readers,
                     creates: BTreeMap::new(),
-                    replay_history: BTreeMap::new(),
                     views: ViewStore::new(&home),
                     home,
                     council_publications: BTreeMap::new(),
@@ -326,6 +325,7 @@ impl NativeStore {
             public: Default::default(),
             shells: Default::default(),
             home,
+            replay_history: Default::default(),
             #[cfg(test)]
             fail_history_read: Default::default(),
             #[cfg(test)]
@@ -351,8 +351,15 @@ impl NativeStore {
         self.call(move |w| pending.publish(&*w.db, artifact.as_deref()))
     }
 
+    pub(crate) fn sessions_known(
+        &self,
+        ids: Vec<String>,
+    ) -> StoreFuture<'_, std::collections::BTreeSet<String>> {
+        self.read(move |r| r.db.sessions_known(&ids))
+    }
+
     pub(crate) fn recent_root_sessions(&self, limit: u32) -> StoreFuture<'_, Vec<String>> {
-        self.call(move |w| w.db.recent_root_sessions(limit))
+        self.read(move |r| r.db.recent_root_sessions(limit))
     }
 
     pub(crate) fn set_model_pin(
@@ -819,8 +826,8 @@ impl Store for NativeStore {
         agents::list(self, leader)
     }
     fn team_members(&self, sessions: Vec<String>) -> StoreFuture<'_, Vec<TeamMember>> {
-        self.call(move |w| {
-            let agents = w.db.session_page_facts(&sessions)?.into_values();
+        self.read(move |r| {
+            let agents = r.db.session_page_facts(&sessions)?.into_values();
             Ok(agents
                 .filter_map(|page| page.agent)
                 .map(|agent| TeamMember {
@@ -848,10 +855,10 @@ impl Store for NativeStore {
         agents::resume(self, id, turns, at)
     }
     fn agent_timeline(&self, id: String, since: i64) -> StoreFuture<'_, Vec<Value>> {
-        self.call(move |w| w.db.agent_timeline(&id, since))
+        self.read(move |r| r.db.agent_timeline(&id, since))
     }
     fn agent_answer(&self, id: String, after: i64) -> StoreFuture<'_, Option<Value>> {
-        self.call(move |w| w.db.agent_answer_content(&id, after))
+        self.read(move |r| r.db.agent_answer_content(&id, after))
     }
     fn agent_checkpoint(&self, id: String) -> StoreFuture<'_, Option<Value>> {
         #[cfg(test)]
@@ -928,22 +935,22 @@ impl Store for NativeStore {
     }
 
     fn project_get(&self, id: String) -> StoreFuture<'_, Option<Project>> {
-        self.call(move |w| Ok(w.db.project_get(&id)?.map(project)))
+        self.read(move |r| Ok(r.db.project_get(&id)?.map(project)))
     }
     fn project_by_root(
         &self,
         owner: Option<String>,
         root: String,
     ) -> StoreFuture<'_, Option<Project>> {
-        self.call(move |w| {
-            Ok(w.db
+        self.read(move |r| {
+            Ok(r.db
                 .project_get_by_root(owner.as_deref(), &root)?
                 .map(project))
         })
     }
     fn project_list(&self, owner: Option<String>, a: Archive) -> StoreFuture<'_, Vec<Project>> {
-        self.call(move |w| {
-            Ok(w.db
+        self.read(move |r| {
+            Ok(r.db
                 .project_list(owner.as_deref(), archive(a))?
                 .into_iter()
                 .map(project)
@@ -1014,17 +1021,17 @@ impl Store for NativeStore {
         }))
     }
     fn project_members(&self, id: String) -> StoreFuture<'_, Vec<String>> {
-        self.call(move |w| w.db.project_session_ids(&id))
+        self.read(move |r| r.db.project_session_ids(&id))
     }
     fn project_reorder(&self, id: String, order: Vec<String>) -> StoreFuture<'_, usize> {
         self.call(move |w| w.db.project_reorder_sessions(&id, &order, true))
     }
     fn group_get(&self, id: String) -> StoreFuture<'_, Option<Group>> {
-        self.call(move |w| Ok(w.db.group_get(&id)?.map(group)))
+        self.read(move |r| Ok(r.db.group_get(&id)?.map(group)))
     }
     fn group_list(&self, owner: Option<String>, a: Archive) -> StoreFuture<'_, Vec<Group>> {
-        self.call(move |w| {
-            Ok(w.db
+        self.read(move |r| {
+            Ok(r.db
                 .group_list(owner.as_deref(), archive(a))?
                 .into_iter()
                 .map(group)
@@ -1056,7 +1063,7 @@ impl Store for NativeStore {
         }))
     }
     fn group_members(&self, id: String) -> StoreFuture<'_, Vec<String>> {
-        self.call(move |w| w.db.group_session_ids(&id))
+        self.read(move |r| r.db.group_session_ids(&id))
     }
     fn group_add_session(&self, id: String, session: String) -> StoreFuture<'_, bool> {
         changed(self.call(move |w| w.db.group_add_session(&id, &session)))
@@ -1096,8 +1103,8 @@ impl Store for NativeStore {
         &self,
         sid: String,
     ) -> StoreFuture<'_, Option<(ModelPin, Option<String>)>> {
-        self.call(move |w| {
-            Ok(w.db.session_route(&sid)?.map(|route| {
+        self.read(move |r| {
+            Ok(r.db.session_route(&sid)?.map(|route| {
                 let pin = ModelPin {
                     provider: route.provider,
                     model: route.model,
@@ -1107,7 +1114,7 @@ impl Store for NativeStore {
         })
     }
     fn session_pinned(&self, sid: String) -> StoreFuture<'_, bool> {
-        self.call(move |w| w.db.session_pinned(&sid))
+        self.read(move |r| r.db.session_pinned(&sid))
     }
     fn session_scope(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
         self.call(move |w| {
@@ -1227,7 +1234,7 @@ impl Store for NativeStore {
         })
     }
     fn session_turn(&self, id: String, turn: String) -> StoreFuture<'_, Option<Value>> {
-        self.call(move |w| Ok(w.db.session_turn(&id, &turn)?.map(|t| turn_wire(&id, t))))
+        self.read(move |r| Ok(r.db.session_turn(&id, &turn)?.map(|t| turn_wire(&id, t))))
     }
     fn turn_steps(&self, id: String, turn: String) -> StoreFuture<'_, Option<Vec<Value>>> {
         self.read(move |r| {
@@ -1398,7 +1405,7 @@ impl Store for NativeStore {
         self.call(move |w| w.db.session_mark_read(&reader, &id, seen))
     }
     fn session_read_marks(&self, reader: String) -> StoreFuture<'_, BTreeMap<String, i64>> {
-        self.call(move |w| w.db.session_read_marks(&reader))
+        self.read(move |r| r.db.session_read_marks(&reader))
     }
     fn session_seed_read_marks(
         &self,
@@ -1431,8 +1438,8 @@ impl Store for NativeStore {
         self.read(move |r| transcript::artifacts(r.db, &id))
     }
     fn session_child_ids(&self, id: String) -> StoreFuture<'_, Vec<String>> {
-        self.call(move |w| {
-            Ok(w.db
+        self.read(move |r| {
+            Ok(r.db
                 .agent_list(Some(&id))?
                 .into_iter()
                 .map(|a| a.session_id)
@@ -1502,11 +1509,11 @@ impl Store for NativeStore {
         attachment: Option<String>,
         descriptors: bool,
     ) -> StoreFuture<'_, Option<Vec<Value>>> {
-        self.call(move |w| {
+        self.read(move |r| {
             // A held edit still lives in the queue, not in the transcript. Queued
             // inputs have no attachment ids and expose only user-supplied fields.
             if attachment.is_none()
-                && let Some(row) = w.db.queued_turn(&id, &turn)?
+                && let Some(row) = r.db.queued_turn(&id, &turn)?
                 && let Some(queued) = turns::queued_turn(row.payload)
             {
                 let rows = queued
@@ -1531,7 +1538,7 @@ impl Store for NativeStore {
                     .collect();
                 return Ok(Some(rows));
             }
-            let rows = transcript::turn_attachments(&*w.db, &id, &turn, attachment, descriptors)?;
+            let rows = transcript::turn_attachments(r.db, &id, &turn, attachment, descriptors)?;
             rows.map(|rows| {
                 rows.into_iter()
                     .map(|row| serde_json::to_value(row).map_err(Into::into))
@@ -1541,9 +1548,9 @@ impl Store for NativeStore {
         })
     }
     fn settings_read(&self, owner: SettingOwner) -> StoreFuture<'_, Settings> {
-        self.call(move |w| {
+        self.read(move |r| {
             if let Some(id) = scoped(&owner) {
-                return w.db.session_settings(id).map(editable);
+                return r.db.session_settings(id).map(editable);
             }
             Err(db::Error::Invalid(
                 "Global and project settings use config files.",

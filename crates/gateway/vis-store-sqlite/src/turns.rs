@@ -40,6 +40,40 @@ pub(crate) fn latest_turn(db: &Connection, id: &str) -> Result<Option<String>> {
     one(db, LATEST_TURN, [id], |r| r.get(0))
 }
 
+/// The latest attempt of a turn.
+pub(crate) struct LatestRun {
+    pub state: String,
+    is_running: bool,
+    /// The session of the turn. No other session reads its turns: a fork has a copy.
+    pub owner: String,
+}
+
+impl LatestRun {
+    /// Whether `expected` still runs. Without it, any attempt is good.
+    pub fn accepts(&self, expected: Option<&str>) -> bool {
+        expected.is_none_or(|state| state == self.state && self.is_running)
+    }
+}
+
+pub(crate) fn latest_run(db: &Connection, turn: &str) -> Result<Option<LatestRun>> {
+    one(
+        db,
+        &format!(
+            "SELECT ts.id,ts.status='running',st.session_soul_id
+             FROM session_turn_state ts JOIN session_turn_soul q ON q.id=ts.session_turn_soul_id
+             JOIN session_state st ON st.id=q.session_state_id WHERE ts.id=({LATEST_TURN})"
+        ),
+        [turn],
+        |r| {
+            Ok(LatestRun {
+                state: r.get(0)?,
+                is_running: r.get(1)?,
+                owner: r.get(2)?,
+            })
+        },
+    )
+}
+
 fn meta(r: &Row<'_>) -> rusqlite::Result<TurnMeta> {
     let kind: String = r.get("request_kind")?;
     Ok(TurnMeta {
@@ -241,9 +275,9 @@ impl SqliteStore {
         let error = finish.error.as_ref().map(payload::pack).transpose()?;
         let t = finish.tokens.clone().unwrap_or_default();
         let cost = finish.cost.as_ref();
-        self.write(|db| {
-            let Some(state)=latest_turn(db,id)? else{return Ok(false)};
-            if expected.is_some_and(|expected| expected != state) {return Ok(false);}
+        self.write_scoped(|db| {
+            let Some(LatestRun { state, owner, .. })=latest_run(db,id)? else{return Ok((false,None))};
+            if expected.is_some_and(|expected| expected != state) {return Ok((false,None));}
             let updated=crate::execute_cached(db, "UPDATE session_turn_state SET status=?2,iteration_count=coalesce(?3,iteration_count),duration_ms=coalesce(?4,duration_ms),
                 input_tokens=CASE WHEN ?5 THEN ?6 ELSE input_tokens END,input_regular_tokens=CASE WHEN ?5 THEN ?7 ELSE input_regular_tokens END,
                 input_cache_write_tokens=CASE WHEN ?5 THEN ?8 ELSE input_cache_write_tokens END,input_cache_read_tokens=CASE WHEN ?5 THEN ?9 ELSE input_cache_read_tokens END,
@@ -264,10 +298,10 @@ impl SqliteStore {
                     TurnStatus::Done => "done",
                     _ => "interrupted",
                 };
-                crate::steps::close(db, status, |open| open == state)?;
+                crate::steps::close(db, status, &state)?;
                 after(db)?;
             }
-            Ok(updated)
+            Ok((updated, Some(owner.into())))
         })
     }
 }
@@ -430,12 +464,15 @@ impl TurnStore for SqliteStore {
             db.execute_batch("SAVEPOINT forget")?;
             let removed = db
                 .execute("DELETE FROM gateway_pending_turn WHERE turn_id=?1", [id])
-                .and_then(|_| db.execute(&delete, rusqlite::params_from_iter(&values)));
+                .map_err(Error::from)
+                .and_then(|_| {
+                    crate::execute_cached(db, &delete, rusqlite::params_from_iter(&values))
+                });
             match removed {
                 Ok(_) => db.execute_batch("RELEASE forget")?,
                 Err(error) => {
                     db.execute_batch("ROLLBACK TO forget; RELEASE forget")?;
-                    forgot = Some(vis_store::Error::from(Error::from(error)));
+                    forgot = Some(vis_store::Error::from(error));
                 }
             }
             Ok(())

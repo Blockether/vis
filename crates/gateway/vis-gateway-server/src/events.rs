@@ -4,7 +4,7 @@ use crate::{discovery::pid_alive, store::NativeStore};
 use serde_json::{Value, json};
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
     rc::{Rc, Weak},
     time::Duration,
@@ -101,6 +101,8 @@ pub(crate) trait EventStore: Store {
     fn publisher_parked(&self, sid: String, tid: String) -> StoreFuture<'_, bool>;
     /// Close the running turns, steps and blocks of gateways that are gone.
     fn close_dead_turns(&self) -> StoreFuture<'_, Vec<i64>>;
+    /// The sessions of `ids` that the store has. It reads nothing else of them.
+    fn sessions_known(&self, ids: Vec<String>) -> StoreFuture<'_, BTreeSet<String>>;
 }
 
 impl EventStore for NativeStore {
@@ -109,6 +111,9 @@ impl EventStore for NativeStore {
     }
     fn close_dead_turns(&self) -> StoreFuture<'_, Vec<i64>> {
         self.recover_turns(false)
+    }
+    fn sessions_known(&self, ids: Vec<String>) -> StoreFuture<'_, BTreeSet<String>> {
+        NativeStore::sessions_known(self, ids)
     }
 }
 
@@ -625,10 +630,14 @@ impl NativeEvents {
         let Ok(mut after) = tokio::task::spawn_blocking(move || read_fleet(&home)).await else {
             return;
         };
-        for sid in after.keys().cloned().collect::<Vec<_>>() {
-            if matches!(self.store.session_scope(sid.clone()).await, Ok(None)) {
-                after.remove(&sid);
-            }
+        // Every second, for every session with a status: one read for all of them.
+        if !after.is_empty()
+            && let Ok(known) = self
+                .store
+                .sessions_known(after.keys().cloned().collect())
+                .await
+        {
+            after.retain(|sid, _| known.contains(sid));
         }
         let mut before = self.delivered_fleet.borrow_mut();
         if self.hub.has_fleet_subscriber() {
@@ -879,7 +888,13 @@ impl Events for NativeEvents {
     }
 
     fn session_exists<'a>(&'a self, sid: &'a str) -> ApiFuture<'a, bool> {
-        Box::pin(async move { Ok(self.store.session_scope(sid.to_owned()).await?.is_some()) })
+        Box::pin(async move {
+            Ok(!self
+                .store
+                .sessions_known(vec![sid.into()])
+                .await?
+                .is_empty())
+        })
     }
 
     fn load_attach<'a>(&'a self, sid: &'a str) -> ApiFuture<'a, bool> {
