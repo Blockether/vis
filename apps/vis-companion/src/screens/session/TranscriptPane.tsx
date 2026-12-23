@@ -8,6 +8,7 @@ import { SessionAppSlot } from '../../components/SessionAppSlot';
 import { transcriptColumnClass } from '../../components/transcript-column';
 import { WelcomeProjectPicker } from '../../components/WelcomeProjectPicker';
 import { TraceGrowthContext } from '../../components/trace-growth';
+import { dockTeams } from '../../components/agent-team';
 import { TRANSCRIPT_SCROLLER_CLASS } from '../../components/transcript-layout';
 import { TurnRows } from './TurnRows';
 import type { SessionViewModel } from './model';
@@ -82,7 +83,10 @@ function TranscriptFeed({ model }: { model: SessionViewModel }) {
   const { jumpTarget, revealTarget } = model.readingPlace;
   const { followTraceGrowth, releasePin } = model.transcriptFollow;
   const { handleDisclosureClick, handleScroll } = model.transcriptGestures;
-  const { earlierTotal } = model.visibleTurns;
+  const { earlierTotal, runningTurnId } = model.visibleTurns;
+  // A docked team keeps the phase line in its own, lower row.
+  const isLive = runningTurn?.status === 'running' &&
+    dockTeams(model.sessionTeam.agents, model.route.sid, runningTurnId).length === 0;
   const { earlierMarkRef } = model.earlierTurns;
   const { handleFeedKey } = model.transcriptJump;
 
@@ -119,7 +123,7 @@ function TranscriptFeed({ model }: { model: SessionViewModel }) {
           role="feed"
           aria-label="Session turns"
           aria-busy={loading || loadingEarlier || jumpTarget !== null || revealTarget !== null}
-          className={transcriptColumnClass({ empty: !turns.length && !runningTurn })}
+          className={transcriptColumnClass({ empty: !turns.length && !runningTurn, isLive })}
         >
           {error && <Alert variant="destructive">{error}</Alert>}
 
