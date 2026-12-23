@@ -74,7 +74,7 @@ it('shows legacy Bash activity as one row with its exit code in the summary', ()
   expect(screen.getAllByText(/Command finished/)).toHaveLength(1);
 });
 
-it.each(['grep', 'rg', 'ripgrep', 'find'])('capitalizes the %s preview only', (tool) => {
+it.each(['grep', 'rg', 'ripgrep', 'find'])('shows the %s command as typed', (tool) => {
   const activity = activityProjection();
   const command = `${tool} -i MixedCase src`;
   activity.rows = [{
@@ -85,7 +85,7 @@ it.each(['grep', 'rg', 'ripgrep', 'find'])('capitalizes the %s preview only', (t
     },
   }];
   paintActivity({ activity });
-  const head = screen.getByRole('button', { name: new RegExp(tool[0].toUpperCase() + tool.slice(1) + ' -i MixedCase') });
+  const head = screen.getByRole('button', { name: new RegExp(tool + ' -i MixedCase') });
   fireEvent.click(head);
   expect(screen.getByRole('group', { name: 'Terminal' })).toHaveTextContent(command);
 });
@@ -132,9 +132,10 @@ it('keeps chained shell commands short, with one rail and a clock before the tim
   }];
   activity.counts = { running: 0, succeeded: 1, failed: 0, cancelled: 0 };
   paintActivity({ activity });
-  const head = screen.getByRole('button', { name: /Gh run cancel/ });
-  expect(head).toHaveTextContent('Gh run cancel · Git tag · Git push …');
-  expect(head).not.toHaveTextContent('50395172722');
+  // The head is the command itself. Only the width cuts it.
+  const head = screen.getByRole('button', { name: /gh run cancel/ });
+  expect(within(head).getByTitle(command)).toHaveTextContent(command, { normalizeWhitespace: false });
+  expect(within(head).getByTitle(command)).toHaveClass('truncate');
   const time = within(head).getByLabelText('Duration 50.5s');
   expect(time.firstElementChild).toHaveClass('lucide-clock');
   fireEvent.click(head);
@@ -183,7 +184,7 @@ it('paints a Bash terminal block with its outcome, aside and live tail', () => {
   expect(document.querySelector('[data-activity-outcome]')).toHaveTextContent('41 passed');
   expect(document.querySelector('[data-activity-aside]')).toHaveTextContent('~/vis · exit 0');
   expect(document.querySelector('[data-activity-terminal]')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: /Npm test && npm run lint/ }));
+  fireEvent.click(screen.getByRole('button', { name: /npm test && npm run lint/ }));
   const block = screen.getByRole('group', { name: 'Terminal' });
   // A phone hides the aside in the head line, so the open step repeats it first.
   expect(document.querySelector('[data-activity-aside-body]')).toHaveTextContent('~/vis · exit 0');

@@ -515,36 +515,9 @@ const ACTIVITY_TERMINAL_TAIL = 3;
 
 type ActivityTerminalBlock = Extract<ActivityContent, { type: 'terminal' }>;
 
-// Take only command names from simple chains. Leave quoted arguments and pipes alone.
-function chainPreview(command: string) {
-  const names: string[] = [];
-  const tokens = /'[^']*'|"(?:\\.|[^"\\])*"|`[^`]*`|\\.|&&|\|\||[;\n]|<<|\$\(|['"`#]/g;
-  let start = 0;
-  for (const token of (command + ';').matchAll(tokens)) {
-    if (![';', '\n', '&&', '||'].includes(token[0])) {
-      if (['<<', '$(', "'", '"', '`', '#'].includes(token[0])) break;
-      continue;
-    }
-    const part = command.slice(start, token.index).trim();
-    start = token.index + token[0].length;
-    if (!part || /^(cd|sleep)\s/.test(part)) continue;
-    const name = /^(?:gh\s+[\w-]+\s+[\w-]+|(?:git|npm|cargo|docker|gh)\s+[\w-]+|[a-zA-Z][\w.-]*)(?=\s|$)/.exec(part)?.[0];
-    if (!name) break;
-    names.push(commandLabel(name));
-    if (names.length === 3) break;
-  }
-  return names.length > 1 ? names.join(' · ') : '';
-}
-
-// Shorten only the preview. The terminal keeps the exact stages from the receipt.
+// The head is the command itself, on one line. Only the width of the row cuts it.
 function commandPreview(command: string) {
-  if (command.length <= 56 && !command.includes('\n')) return command;
-  const chain = chainPreview(command);
-  if (chain) return chain.slice(0, 48) + ' …';
-  const start = command.trimStart().replace(/^cd\s+[^;&|\n]+&&\s*/, '');
-  const first = start.split(/\s+(?:&&|\|\||\||-[A-Za-z-])|[;\n]/, 1)[0].trim();
-  const preview = first.slice(0, 48).replace(/\s+\S*$/, (word) => first.length > 48 ? '' : word);
-  return preview ? `${preview} …` : 'Shell command';
+  return command.trim().replace(/\s*\n\s*/g, ' ') || 'shell command';
 }
 
 function TerminalCommand({ command }: Pick<ActivityTerminalBlock, 'command'>) {
@@ -1012,9 +985,9 @@ function stepDetails(row: ActivityRow, depth: number, groupLabel?: string) {
   const groupedShell = row.presenter === 'shell' && groupLabel !== undefined;
   const lead = groupedShell
     ? terminal?.command.join(' ') || headline
-    : row.presenter === 'shell' && terminal?.command.length
-      ? commandLabel(commandPreview(headline))
-      : row.presenter === 'shell' || row.operation === 'grep' || row.operation === 'search'
+    : row.presenter === 'shell'
+      ? commandPreview(headline)
+      : row.operation === 'grep' || row.operation === 'search'
         ? commandLabel(headline)
         : headline;
   const linkedSummary =
