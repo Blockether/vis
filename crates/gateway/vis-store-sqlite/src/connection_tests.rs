@@ -1514,6 +1514,11 @@ fn large_iteration_forms_are_packed_but_export_as_plain_json() {
         .session_fork_with_state(&sid, &turn, "/fork", &mut |_, _| Ok(()))
         .unwrap()
         .unwrap();
+    let both = [restored.clone(), fork.clone()];
+    let many = store.sessions_turns_meta(&both).unwrap();
+    for id in &both {
+        assert_eq!(many[id], store.session_turns_meta(id).unwrap());
+    }
     let fork_turn = store.session_turns_meta(&fork).unwrap().remove(0).id;
     check(&store, &fork_turn);
 }

@@ -152,6 +152,13 @@ pub fn turn_meta() -> String {
         "{CHAIN} SELECT {META} FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id {TURN_JOIN} {ORDER}"
     )
 }
+/// `turn_meta` of each session in a JSON array.
+pub const TURN_METAS: &str = "WITH RECURSIVE chain(sid,id,parent_state_id,depth) AS (
+    SELECT w.value,s.id,s.parent_state_id,0 FROM json_each(?1) w CROSS JOIN session_state s ON s.id=(SELECT id FROM session_state WHERE session_soul_id=w.value ORDER BY version DESC LIMIT 1)
+    UNION ALL SELECT c.sid,s.id,s.parent_state_id,c.depth+1 FROM chain c CROSS JOIN session_state s ON s.id=c.parent_state_id)
+    SELECT q.id,q.position,q.created_at,q.request_kind,ts.status,c.sid FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id
+    JOIN session_turn_state ts ON ts.id=(SELECT id FROM session_turn_state WHERE session_turn_soul_id=q.id ORDER BY version DESC LIMIT 1)
+    ORDER BY c.depth DESC,q.position,q.created_at";
 pub const ROOTS: &str =
     "SELECT id,root FROM session_root WHERE id IN (SELECT value FROM json_each(?1))";
 

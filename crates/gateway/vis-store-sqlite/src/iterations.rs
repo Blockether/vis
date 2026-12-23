@@ -439,13 +439,33 @@ pub(crate) fn turns_iterations_on(
     db: &Connection,
     ids: &[String],
     options: IterationReadOptions,
+    newest: Option<usize>,
 ) -> Result<BTreeMap<String, Vec<Iteration>>> {
+    let newest = newest.map_or(0, |count| i64::try_from(count).unwrap_or(i64::MAX));
     let mut found: BTreeMap<String, Vec<Iteration>> =
         ids.iter().map(|id| (id.clone(), Vec::new())).collect();
     for batch in ids.chunks(500) {
         let requested = serde_json::to_string(batch)?;
-        let data=rows(db,&format!("SELECT {},s.session_turn_soul_id FROM session_turn_state s JOIN session_turn_iteration i ON i.session_turn_state_id=s.id
-            WHERE s.session_turn_soul_id IN (SELECT value FROM json_each(?1)) AND s.version=(SELECT max(x.version) FROM session_turn_state x WHERE x.session_turn_soul_id=s.session_turn_soul_id) ORDER BY i.position",select(options.request_health)),[requested],|r|Ok((r.get::<_,String>("session_turn_soul_id")?,iteration(r)?)))?;
+        let data = rows(
+            db,
+            &format!(
+                "WITH latest AS MATERIALIZED (SELECT value turn,(SELECT id FROM session_turn_state
+                     WHERE session_turn_soul_id=value ORDER BY version DESC LIMIT 1) state FROM json_each(?1)),
+                 wanted AS MATERIALIZED (SELECT turn,state,CASE WHEN ?2<1 THEN 0 ELSE coalesce(
+                     (SELECT o.position FROM session_turn_iteration o WHERE o.session_turn_state_id=state
+                      AND o.position<=(SELECT position FROM session_turn_iteration
+                          WHERE session_turn_state_id=state ORDER BY position DESC LIMIT 1 OFFSET ?2-1)
+                      AND (trim(o.llm_assistant_prose,char(9,10,11,12,13,32))<>''
+                           OR o.user_input NOT IN ('','[]','null'))
+                      ORDER BY o.position DESC LIMIT 1),0) END first FROM latest)
+                 SELECT {},wanted.turn FROM wanted
+                 CROSS JOIN session_turn_iteration i ON i.session_turn_state_id=wanted.state
+                 WHERE i.position>=wanted.first ORDER BY i.position",
+                select(options.request_health)
+            ),
+            params![requested, newest],
+            |r| Ok((r.get::<_, String>("turn")?, iteration(r)?)),
+        )?;
         let (turns, mut iterations): (Vec<_>, Vec<_>) = data.into_iter().unzip();
         add_details(db, &mut iterations)?;
         for (id, it) in turns.into_iter().zip(iterations) {
@@ -566,8 +586,9 @@ impl IterationStore for SqliteStore {
         &self,
         ids: &[String],
         options: IterationReadOptions,
+        newest: Option<usize>,
     ) -> vis_store::Result<BTreeMap<String, Vec<Iteration>>> {
-        self.read(|db| turns_iterations_on(db, ids, options))
+        self.read(|db| turns_iterations_on(db, ids, options, newest))
     }
 
     /// Latest-attempt counters and routing, without reading payload columns.

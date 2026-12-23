@@ -116,8 +116,8 @@ pub(super) fn run(
             worker.fold_views.expire(last_expiry);
         }
         match next_job(clock, inbox, if persistent { delay } else { IDLE }) {
-            Ok(Some((work, reply))) => {
-                let _ = reply.send(work(worker));
+            Ok(Some(job)) => {
+                worker.run(job);
                 delay = ACTIVE;
             }
             Ok(None) => return,

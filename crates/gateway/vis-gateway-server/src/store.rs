@@ -50,6 +50,8 @@ mod maintenance;
     )
 )]
 pub(crate) mod project_admin;
+mod readers;
+use readers::{Read, ReadJob, Readers, Reading};
 pub(crate) mod restart;
 mod secrets;
 mod snapshots;
@@ -135,6 +137,7 @@ struct Worker {
     public: context::Public,
     shells: context::ShellSamples,
     db: Box<dyn db::Store>,
+    readers: Option<Readers>,
     creates: BTreeMap<String, (Instant, SessionFacts)>,
     replay_history: BTreeMap<String, turns::ReplayHistory>,
     views: ViewStore,
@@ -151,6 +154,26 @@ struct Worker {
 }
 
 impl Worker {
+    fn run(&mut self, job: Job) {
+        match job {
+            Job::Work(work, reply) => {
+                let _ = reply.send(work(self));
+            }
+            Job::Read(job) => {
+                let kept = match &self.readers {
+                    Some(readers) => readers.send(job).err(),
+                    None => Some(job),
+                };
+                if let Some((read, reply)) = kept {
+                    let _ = reply.send(read(&Reading {
+                        db: &*self.db,
+                        home: &self.home,
+                    }));
+                }
+            }
+        }
+    }
+
     fn session_facts(&mut self, id: &str) -> db::Result<Option<SessionFacts>> {
         self.session_page(id)?
             .map(|page| facts(&*self.db, page, true))
@@ -183,7 +206,10 @@ impl Worker {
 type Opened = oneshot::Receiver<Result<(), String>>;
 type Reply = StoreResult<Box<dyn Any + Send>>;
 type Work = Box<dyn FnOnce(&mut Worker) -> Reply + Send>;
-type Job = (Work, oneshot::Sender<Reply>);
+enum Job {
+    Work(Work, oneshot::Sender<Reply>),
+    Read(ReadJob),
+}
 
 #[derive(Clone)]
 pub(crate) struct NativeStore {
@@ -244,6 +270,11 @@ impl NativeStore {
                         return;
                     }
                 };
+                // Without them the store thread makes the reads itself.
+                let readers = Readers::start(db.as_ref(), &home).unwrap_or_else(|error| {
+                    glog!("Cannot read beside the store thread: {error}");
+                    None
+                });
                 let mut worker = Worker {
                     #[cfg(all(unix, feature = "identity-bootstrap"))]
                     hosted: None,
@@ -254,6 +285,7 @@ impl NativeStore {
                     public,
                     shells,
                     db,
+                    readers,
                     creates: BTreeMap::new(),
                     replay_history: BTreeMap::new(),
                     views: ViewStore::new(&home),
@@ -281,6 +313,7 @@ impl NativeStore {
                     return;
                 }
                 maintenance::run(&clock, &mut inbox, &mut worker, persistent);
+                drop(worker.readers.take());
                 worker.db.close();
             })?;
         Ok((store, ready, worker))
@@ -341,16 +374,22 @@ impl NativeStore {
         &self,
         work: impl FnOnce(&mut Worker) -> db::Result<T> + Send + 'static,
     ) -> StoreFuture<'_, T> {
-        let mut pending = self.dispatch(Box::new(move |worker| {
-            Ok(Box::new(work(worker).map_err(store_error)?))
-        }));
-        Box::pin(std::future::poll_fn(move |cx| {
-            pending.as_mut().poll(cx).map(|result| {
-                result?
-                    .downcast::<T>()
-                    .map(|v| *v)
-                    .map_err(|_| StoreError::Failed)
-            })
+        typed(self.dispatch(|reply| {
+            let work: Work =
+                Box::new(move |worker| Ok(Box::new(work(worker).map_err(store_error)?)));
+            Job::Work(work, reply)
+        }))
+    }
+
+    /// Run a read that needs nothing of the worker, beside the store thread when it can.
+    /// It sees each write that was queued before it, and one snapshot of the store.
+    fn read<T: Send + 'static>(
+        &self,
+        read: impl FnOnce(&Reading<'_>) -> db::Result<T> + Send + 'static,
+    ) -> StoreFuture<'_, T> {
+        typed(self.dispatch(|reply| {
+            let read: Read = Box::new(move |store| Ok(Box::new(read(store).map_err(store_error)?)));
+            Job::Read((read, reply))
         }))
     }
 
@@ -379,7 +418,7 @@ impl NativeStore {
         let (send, receive) = oneshot::channel();
         let work: Work = Box::new(move |worker| Ok(Box::new(work(worker).map_err(store_error)?)));
         self.jobs
-            .blocking_send((work, send))
+            .blocking_send(Job::Work(work, send))
             .map_err(|_| StoreError::Unavailable)?;
         receive
             .blocking_recv()
@@ -389,17 +428,41 @@ impl NativeStore {
             .map_err(|_| StoreError::Failed)
     }
 
+    fn dispatch(
+        &self,
+        job: impl FnOnce(oneshot::Sender<Reply>) -> Job,
+    ) -> StoreFuture<'_, Box<dyn Any + Send>> {
+        let (send, receive) = oneshot::channel();
+        self.queue(job(send), receive)
+    }
+
     #[inline(never)]
-    fn dispatch(&self, work: Work) -> StoreFuture<'_, Box<dyn Any + Send>> {
+    fn queue(
+        &self,
+        job: Job,
+        receive: oneshot::Receiver<Reply>,
+    ) -> StoreFuture<'_, Box<dyn Any + Send>> {
         Box::pin(async move {
-            let (send, receive) = oneshot::channel();
             self.jobs
-                .send((work, send))
+                .send(job)
                 .await
                 .map_err(|_| StoreError::Unavailable)?;
             receive.await.map_err(|_| StoreError::Unavailable)?
         })
     }
+}
+
+fn typed<T: Send + 'static>(
+    mut pending: StoreFuture<'_, Box<dyn Any + Send>>,
+) -> StoreFuture<'_, T> {
+    Box::pin(std::future::poll_fn(move |cx| {
+        pending.as_mut().poll(cx).map(|result| {
+            result?
+                .downcast::<T>()
+                .map(|v| *v)
+                .map_err(|_| StoreError::Failed)
+        })
+    }))
 }
 
 #[cold]
@@ -494,8 +557,16 @@ fn facts(
     page: db::SessionPageFacts,
     is_claimed: bool,
 ) -> db::Result<SessionFacts> {
+    let turns = store.session_turns_meta(&page.session.id)?;
+    with_turns(page, is_claimed, &turns)
+}
+
+fn with_turns(
+    page: db::SessionPageFacts,
+    is_claimed: bool,
+    turns: &[db::TurnMeta],
+) -> db::Result<SessionFacts> {
     let mut scoped = scope(page, is_claimed)?;
-    let turns = store.session_turns_meta(&scoped.session.id)?;
     scoped.last_activity_ms = turns
         .iter()
         .map(|turn| turn.created_at)
@@ -1034,15 +1105,17 @@ impl Store for NativeStore {
         })
     }
     fn session_list(&self, filter: SessionLookup) -> StoreFuture<'_, Vec<SessionFacts>> {
-        self.call(move |w| {
-            let list = w.db.session_list(filter.channel.as_deref())?;
+        self.read(move |r| {
+            let list = r.db.session_list(filter.channel.as_deref())?;
             let ids = list.iter().map(|s| s.id.clone()).collect::<Vec<_>>();
-            let mut pages = w.db.session_page_facts(&ids)?;
+            let mut pages = r.db.session_page_facts(&ids)?;
+            let turns = r.db.sessions_turns_meta(&ids)?;
             list.into_iter()
                 .filter_map(|s| {
+                    let turns = turns.get(&s.id).map_or(&[][..], Vec::as_slice);
                     pages
                         .remove(&s.id)
-                        .map(|page| facts(&*w.db, page, s.claimed_at != 0))
+                        .map(|page| with_turns(page, s.claimed_at != 0, turns))
                 })
                 .collect()
         })
@@ -1053,8 +1126,8 @@ impl Store for NativeStore {
         query: String,
         scope: Option<Vec<String>>,
     ) -> StoreFuture<'_, BTreeMap<String, Value>> {
-        self.call(move |w| {
-            w.db.session_search(channel.as_deref(), &query, scope.as_deref())?
+        self.read(move |r| {
+            r.db.session_search(channel.as_deref(), &query, scope.as_deref())?
                 .into_iter()
                 .map(|hit| {
                     let mut value = serde_json::to_value(&hit)?;
@@ -1073,15 +1146,15 @@ impl Store for NativeStore {
         offset: usize,
         limit: usize,
     ) -> StoreFuture<'_, Option<Value>> {
-        self.call(move |w| {
-            if w.db.session_get(&id)?.is_none() {
+        self.read(move |r| {
+            if r.db.session_get(&id)?.is_none() {
                 return Ok(None);
             }
             let mode = db::FindMode {
                 match_case: find.match_case,
                 regex: find.regex,
             };
-            Ok(Some(serde_json::to_value(w.db.transcript_search(
+            Ok(Some(serde_json::to_value(r.db.transcript_search(
                 &id,
                 &find.query,
                 mode,
@@ -1118,10 +1191,10 @@ impl Store for NativeStore {
         })
     }
     fn session_turns(&self, id: String) -> StoreFuture<'_, Vec<Value>> {
-        self.call(move |w| {
-            let turns = w.db.session_turns(&id)?;
+        self.read(move |r| {
+            let turns = r.db.session_turns(&id)?;
             let keys = turns.iter().map(|t| t.meta.id.clone()).collect::<Vec<_>>();
-            let mut attachments = w.db.turns_attachments(
+            let mut attachments = r.db.turns_attachments(
                 &keys,
                 &db::AttachmentReadOptions {
                     inline_limit: Some(256 * 1024),
@@ -1145,12 +1218,12 @@ impl Store for NativeStore {
         self.call(move |w| Ok(w.db.session_turn(&id, &turn)?.map(|t| turn_wire(&id, t))))
     }
     fn turn_steps(&self, id: String, turn: String) -> StoreFuture<'_, Option<Vec<Value>>> {
-        self.call(move |w| {
-            let Some(row) = w.db.session_turn(&id, &turn)? else {
+        self.read(move |r| {
+            let Some(row) = r.db.session_turn(&id, &turn)? else {
                 return Ok(None);
             };
             let row = BTreeMap::from([(turn.clone(), row)]);
-            let mut found = steps::load(&*w.db, &id, &row, None)?;
+            let mut found = steps::load(r.db, &id, &row, None)?;
             Ok(Some(found.remove(&turn).unwrap_or_default().steps))
         })
     }
@@ -1323,7 +1396,7 @@ impl Store for NativeStore {
         self.call(move |w| w.db.session_seed_read_marks(&reader, &marks))
     }
     fn transcript(&self, id: String, query: TranscriptQuery) -> StoreFuture<'_, TranscriptPage> {
-        self.call(move |w| transcript::load(&*w.db, &crate::runtime_dir::logs(&w.home), &id, query))
+        self.read(move |r| transcript::load(r.db, &crate::runtime_dir::logs(r.home), &id, query))
     }
     fn history(
         &self,
@@ -1332,7 +1405,7 @@ impl Store for NativeStore {
         limit: i64,
         steps: bool,
     ) -> StoreFuture<'_, TranscriptPage> {
-        self.call(move |w| transcript::history(&*w.db, &id, offset, limit, steps))
+        self.read(move |r| transcript::history(r.db, &id, offset, limit, steps))
     }
     fn activity_page(
         &self,
@@ -1340,10 +1413,10 @@ impl Store for NativeStore {
         activity: String,
         query: ActivityQuery,
     ) -> StoreFuture<'_, Option<ActivityPage>> {
-        self.call(move |w| activity::page(&*w.db, &id, &activity, query))
+        self.read(move |r| activity::page(r.db, &id, &activity, query))
     }
     fn session_artifacts(&self, id: String) -> StoreFuture<'_, Vec<Value>> {
-        self.call(move |w| transcript::artifacts(&*w.db, &id))
+        self.read(move |r| transcript::artifacts(r.db, &id))
     }
     fn session_child_ids(&self, id: String) -> StoreFuture<'_, Vec<String>> {
         self.call(move |w| {
@@ -1360,7 +1433,7 @@ impl Store for NativeStore {
         iteration: String,
         index: usize,
     ) -> StoreFuture<'_, Option<ArtifactBytes>> {
-        self.call(move |w| transcript::bytes(&*w.db, &id, &iteration, index))
+        self.read(move |r| transcript::bytes(r.db, &id, &iteration, index))
     }
     fn visualization(
         &self,
@@ -1408,7 +1481,7 @@ impl Store for NativeStore {
         turn: String,
         attachment: String,
     ) -> StoreFuture<'_, Option<ArtifactBytes>> {
-        self.call(move |w| transcript::turn_bytes(&*w.db, &id, &turn, &attachment))
+        self.read(move |r| transcript::turn_bytes(r.db, &id, &turn, &attachment))
     }
     fn turn_attachments(
         &self,

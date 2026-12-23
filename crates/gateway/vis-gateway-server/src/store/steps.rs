@@ -51,8 +51,8 @@ fn left_open(turn: &db::Turn) -> Option<Status> {
     Some(turn_status(turn)).filter(|state| matches!(state, Status::Cancelled | Status::Interrupted))
 }
 
-/// The steps of the latest attempt of each turn. With `newest`, an earlier stored step of
-/// a turn has only its id, position, revision and status.
+/// The steps of the latest attempt of each turn. With `newest`, a step before that many of
+/// the last ones can have only its id, position, revision and status.
 pub(super) fn load(
     db: &dyn db::Store,
     sid: &str,
@@ -74,12 +74,30 @@ pub(super) fn load(
         })
         .cloned()
         .collect();
-    let mut old = db.turns_iterations(
-        &old,
-        db::IterationReadOptions {
-            request_health: false,
-        },
-    )?;
+    let options = db::IterationReadOptions {
+        request_health: false,
+    };
+    let mut old = db.turns_iterations(&old, options, newest)?;
+    if newest.is_some() {
+        // A run starts at a step that opens it, so the first step that was read must.
+        let cut: Vec<_> = old
+            .iter()
+            .filter(|(id, read)| {
+                let first = calls.get(*id).and_then(|calls| calls.first());
+                read.first().is_some_and(|read| {
+                    first.is_some_and(|first| first.position < read.position)
+                        && !trace_run::opens(&from_call(
+                            &turns[*id],
+                            read.clone(),
+                            Vec::new(),
+                            &BTreeMap::new(),
+                        ))
+                })
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        old.extend(db.turns_iterations(&cut, options, None)?);
+    }
     let call_ids: Vec<_> = calls.values().flatten().map(|it| it.id.clone()).collect();
     let mut attachments: BTreeMap<String, Vec<Value>> = db
         .iterations_attachments_meta(&call_ids)?
@@ -108,7 +126,20 @@ pub(super) fn load(
             .into_iter()
             .filter(|call| is_unstored(&stored, &call.id, call.position))
             .collect();
-        result.steps = from_calls(db, sid, turn, earlier, &mut attachments)?;
+        let first = earlier.first().map(|call| call.position);
+        result.steps = calls
+            .iter()
+            .filter(|call| {
+                first.is_some_and(|first| call.position < first)
+                    && is_unstored(&stored, &call.id, call.position)
+            })
+            .map(|call| {
+                json!({"id":format!("{id}:{}", call.position),"position":call.position,
+                    "revision":1,"status":call_status(call.status, left_open(turn))})
+            })
+            .collect();
+        let read = from_calls(db, sid, turn, earlier, &mut attachments)?;
+        result.steps.extend(read);
         for row in stored {
             let mut step = row.step;
             // A copy of a session names its files anew, so read their rows again.
@@ -169,6 +200,17 @@ fn usage(call: &db::IterationUsage, position: i64) -> Value {
         "llm_actual":side(routing.and_then(|routing| routing.actual.as_ref()))})
 }
 
+/// The state of the step of a model call that has no stored step.
+fn call_status(status: db::TurnStatus, open: Option<Status>) -> Value {
+    match status {
+        db::TurnStatus::Done => json!("done"),
+        db::TurnStatus::Error => json!("failed"),
+        db::TurnStatus::Running | db::TurnStatus::Interrupted => {
+            json!(open.unwrap_or(Status::Interrupted))
+        }
+    }
+}
+
 /// Steps of a turn that has no stored steps for these model calls.
 fn from_calls(
     db: &dyn db::Store,
@@ -218,13 +260,7 @@ fn from_call(
 ) -> Value {
     let id = format!("{}:{}", turn.meta.id, call.position);
     let open = left_open(turn);
-    let status = match call.status {
-        db::TurnStatus::Done => json!("done"),
-        db::TurnStatus::Error => json!("failed"),
-        db::TurnStatus::Running | db::TurnStatus::Interrupted => {
-            json!(open.unwrap_or(Status::Interrupted))
-        }
-    };
+    let status = call_status(call.status, open);
     let blocks: Vec<_> = call
         .forms
         .iter()
@@ -340,6 +376,90 @@ mod tests {
     use super::*;
     use crate::store::{NativeStore, tests::Shadow};
 
+    /// A limited read of a turn of an earlier Vis gives the same last steps, runs and
+    /// revisions as a whole one, and does not unpack the rest.
+    #[tokio::test]
+    async fn a_limited_read_of_an_old_turn_matches_the_whole_one() {
+        let home = Shadow::new();
+        let (store, opened, worker) =
+            NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
+        opened.await.unwrap().unwrap();
+        store
+            .call(|w| {
+                let sid = w.db.session_create(&db::NewSession {
+                    root: "/work".into(),
+                    ..Default::default()
+                })?;
+                // Blank text of a no-break space opens no run, but SQLite does not trim it.
+                for texts in [
+                    [
+                        Some("Start."),
+                        None,
+                        Some("Next."),
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                    ],
+                    [None; 8],
+                    [
+                        Some("Start."),
+                        None,
+                        Some("\u{a0}"),
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                    ],
+                ] {
+                    let id = w.db.turn_create(&db::NewTurn {
+                        session_id: sid.clone(),
+                        ..Default::default()
+                    })?;
+                    for (index, text) in texts.into_iter().enumerate() {
+                        w.db.iteration_append(&db::NewIteration {
+                            turn_id: id.clone(),
+                            forms: vec![json!({"src":format!("call({index})")})],
+                            assistant_prose: text.map(str::to_owned),
+                            ..Default::default()
+                        })?;
+                    }
+                    let turn = w.db.session_turn(&sid, &id)?.unwrap();
+                    let turns = BTreeMap::from([(id.clone(), turn)]);
+                    let read = |newest| -> db::Result<Vec<Value>> {
+                        Ok(load(&*w.db, &sid, &turns, newest)?
+                            .remove(&id)
+                            .unwrap()
+                            .steps)
+                    };
+                    let whole = read(None)?;
+                    assert_eq!(whole.len(), 8);
+                    for newest in [1, 3, 8, 20] {
+                        let short = read(Some(newest))?;
+                        let cut = 8_usize.saturating_sub(newest);
+                        assert_eq!(short[cut..], whole[cut..], "{texts:?} {newest}");
+                        for (short, whole) in short.iter().zip(&whole) {
+                            for key in ["id", "position", "revision", "status"] {
+                                assert_eq!(short[key], whole[key]);
+                            }
+                        }
+                    }
+                    if texts[2] == Some("Next.") {
+                        let short = read(Some(3))?;
+                        assert!(short[1].get("blocks").is_none());
+                        assert!(short[2].get("blocks").is_some());
+                    }
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+        drop(store);
+        worker.join().unwrap();
+    }
+
     /// The same open call in a turn that a person stopped, in one whose gateway stopped,
     /// and in one that an old gateway closed as a cancel after its stop.
     #[tokio::test]
@@ -388,7 +508,7 @@ mod tests {
                         request_health: false,
                     };
                     let mut calls =
-                        w.db.turns_iterations(std::slice::from_ref(&id), options)?
+                        w.db.turns_iterations(std::slice::from_ref(&id), options, None)?
                             .remove(&id)
                             .unwrap();
                     // No current code writes a model call in this state.

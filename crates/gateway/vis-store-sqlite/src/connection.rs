@@ -174,7 +174,34 @@ struct Pool {
 }
 
 #[derive(Debug)]
-pub struct SqliteStore(Option<Arc<Pool>>);
+pub struct SqliteStore {
+    pool: Option<Arc<Pool>>,
+    /// The connection of a reader. It makes each read of this handle.
+    own: Option<Mutex<Connection>>,
+}
+
+impl From<Arc<Pool>> for SqliteStore {
+    fn from(pool: Arc<Pool>) -> Self {
+        Self {
+            pool: Some(pool),
+            own: None,
+        }
+    }
+}
+
+impl vis_store::Reader for SqliteStore {
+    fn snapshot(&self, f: &mut dyn FnMut(&dyn vis_store::Store)) -> vis_store::Result<()> {
+        let own = self.own.as_ref().ok_or(Error::Closed)?;
+        let run = |sql: &str| -> Result<()> {
+            let conn = own.lock().unwrap_or_else(PoisonError::into_inner);
+            Ok(conn.execute_batch(sql)?)
+        };
+        // Do not hold the lock: each read in `f` takes it.
+        run("BEGIN")?;
+        f(self);
+        Ok(run("COMMIT")?)
+    }
+}
 
 impl SqliteStore {
     /// A store specification is a directory, not the database filename.
@@ -192,16 +219,14 @@ impl SqliteStore {
         if let Some(pool) = pools.get(&file).and_then(Weak::upgrade)
             && pool.identity == Identity::read(&file).ok()
         {
-            return Ok(Self(Some(pool)));
+            return Ok(pool.into());
         }
         let mut writer = configure(Connection::open(&file)?)?;
         install(&mut writer)?;
         writer.pragma_update(None, "journal_mode", "WAL")?;
         let mut readers = Vec::new();
         for _ in 0..2 {
-            let reader = configure(Connection::open(&file)?)?;
-            reader.pragma_update(None, "query_only", true)?;
-            readers.push(Mutex::new(reader));
+            readers.push(Mutex::new(read_connection(&file)?));
         }
         let cipher = crate::cipher::Cipher::in_dir(&dir, now_ms())?;
         let pool = Arc::new(Pool {
@@ -215,14 +240,14 @@ impl SqliteStore {
             readers,
         });
         pools.insert(file, Arc::downgrade(&pool));
-        Ok(Self(Some(pool)))
+        Ok(pool.into())
     }
 
     /// Each memory handle has its own database. Reads and writes share the gate.
     pub fn memory() -> Result<Self> {
         let mut writer = configure(Connection::open_in_memory()?)?;
         install(&mut writer)?;
-        Ok(Self(Some(Arc::new(Pool {
+        Ok(Arc::new(Pool {
             id: pool_id(),
             identity: None,
             path: None,
@@ -231,12 +256,13 @@ impl SqliteStore {
             revisions: Mutex::default(),
             compaction: Mutex::default(),
             readers: Vec::new(),
-        }))))
+        })
+        .into())
     }
 
     /// The database file, or none for a store in memory.
     pub fn path(&self) -> Option<&Path> {
-        self.0.as_ref()?.path.as_deref()
+        self.pool.as_ref()?.path.as_deref()
     }
 
     /// Compare live backing files, including hard links. Memory stores share
@@ -300,7 +326,7 @@ impl SqliteStore {
     }
 
     fn pool(&self) -> Result<&Pool> {
-        let pool = self.0.as_deref().ok_or(Error::Closed)?;
+        let pool = self.pool.as_deref().ok_or(Error::Closed)?;
         if let Some(path) = &pool.path
             && pool.identity != Identity::read(path).ok()
         {
@@ -329,6 +355,16 @@ impl SqliteStore {
     #[inline(never)]
     fn read_transaction(&self, f: &mut dyn FnMut(&Connection) -> Result<()>) -> Result<()> {
         let pool = self.pool()?;
+        if let Some(own) = &self.own {
+            let conn = own.lock().unwrap_or_else(PoisonError::into_inner);
+            if !conn.is_autocommit() {
+                return f(&conn);
+            }
+            let tx = conn.unchecked_transaction()?;
+            f(&tx)?;
+            tx.commit()?;
+            return Ok(());
+        }
         // A file pool has two readers. A memory pool has none and reads through the writer.
         let conn = match pool.readers.as_slice() {
             [first, second] => first
@@ -423,6 +459,9 @@ impl SqliteStore {
         f: &mut dyn FnMut(&Connection) -> Result<Option<Cow<'a, str>>>,
     ) -> Result<()> {
         let pool = self.pool()?;
+        if self.own.is_some() {
+            return Err(Error::Invalid("A store reader cannot write."));
+        }
         let mut gaps = [5, 10, 20, 40, 80, 160].into_iter();
         loop {
             let result = pool.write_attempt(f);
@@ -475,6 +514,17 @@ impl Pool {
 }
 
 impl vis_store::Store for SqliteStore {
+    fn reader(&self) -> vis_store::Result<Option<Box<dyn vis_store::Reader>>> {
+        let pool = self.pool.as_ref().ok_or(Error::Closed)?;
+        let Some(path) = &pool.path else {
+            return Ok(None);
+        };
+        Ok(Some(Box::new(Self {
+            own: Some(Mutex::new(read_connection(path)?)),
+            pool: Some(pool.clone()),
+        })))
+    }
+
     fn maintain_storage(&self, checkpoint: bool) -> vis_store::Result<bool> {
         let pool = self.pool()?;
         if pool.path.is_none() {
@@ -496,7 +546,8 @@ impl vis_store::Store for SqliteStore {
 
     /// Release this handle. Other handles to the same file remain open.
     fn close(&mut self) {
-        self.0 = None;
+        self.pool = None;
+        self.own = None;
     }
 
     fn maintain_json_payloads(&self) -> vis_store::Result<bool> {
@@ -547,6 +598,12 @@ fn configure(connection: Connection) -> Result<Connection> {
         "PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL; PRAGMA journal_size_limit=16777216;",
     )?;
     Ok(connection)
+}
+
+fn read_connection(file: &Path) -> Result<Connection> {
+    let reader = configure(Connection::open(file)?)?;
+    reader.pragma_update(None, "query_only", true)?;
+    Ok(reader)
 }
 
 fn empty(conn: &Connection) -> Result<bool> {

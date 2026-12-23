@@ -156,6 +156,8 @@ pub trait TurnStore {
     fn turn_states(&self, id: &str) -> Result<Vec<TurnState>>;
     fn session_turns(&self, id: &str) -> Result<Vec<Turn>>;
     fn session_turns_meta(&self, id: &str) -> Result<Vec<TurnMeta>>;
+    /// `session_turns_meta` of many sessions, in one read.
+    fn sessions_turns_meta(&self, ids: &[String]) -> Result<BTreeMap<String, Vec<TurnMeta>>>;
     fn session_turn(&self, id: &str, turn: &str) -> Result<Option<Turn>>;
     fn session_read_turns(&self, id: &str, turns: &[String]) -> Result<BTreeMap<String, Turn>>;
     fn session_turn_window(&self, id: &str, limit: i64, offset: Option<i64>) -> Result<TurnWindow>;
@@ -219,10 +221,13 @@ pub trait IterationStore {
         replay: &NewAggregate,
     ) -> Result<Option<String>>;
     fn turn_iterations(&self, id: &str, options: IterationReadOptions) -> Result<Vec<Iteration>>;
+    /// With `newest`, read only that many of the last model calls of each turn, and the
+    /// calls before them back to one with a text or a message of the user.
     fn turns_iterations(
         &self,
         ids: &[String],
         options: IterationReadOptions,
+        newest: Option<usize>,
     ) -> Result<BTreeMap<String, Vec<Iteration>>>;
     /// Latest-attempt counters, routing, and the tool forms used to compute usage.
     /// Does not read the code, answer, or request health.
@@ -533,6 +538,12 @@ pub trait QueueStore {
     fn list_pending_turns(&self) -> Result<PendingTurns>;
 }
 
+/// Reads beside the store thread, on a connection of its own. It refuses writes.
+pub trait Reader: std::fmt::Debug + Send {
+    /// Run `f` on one snapshot: each read in it sees the same commit.
+    fn snapshot(&self, f: &mut dyn FnMut(&dyn Store)) -> Result<()>;
+}
+
 /// One storage backend. The gateway owns one value and calls it on its store thread.
 pub trait Store:
     SessionStore
@@ -553,6 +564,11 @@ pub trait Store:
     + std::fmt::Debug
     + Send
 {
+    /// Open a reader, or `None` when only this value can read the store.
+    fn reader(&self) -> Result<Option<Box<dyn Reader>>> {
+        Ok(None)
+    }
+
     /// Run a bounded idle batch. True keeps the faster idle cadence.
     fn maintain_storage(&self, _checkpoint: bool) -> Result<bool> {
         Ok(false)

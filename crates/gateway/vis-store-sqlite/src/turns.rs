@@ -277,7 +277,7 @@ impl SqliteStore {
         self.read(|db| {
             let turns=full_turns(db,&format!("{CHAIN} SELECT {FULL} FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id {TURN_JOIN} {ORDER}"),[id])?;
             let ids=turns.iter().map(|t|t.meta.id.clone()).collect::<Vec<_>>();
-            let mut steps=crate::iterations::turns_iterations_on(db,&ids,IterationReadOptions{request_health:false})?;
+            let mut steps=crate::iterations::turns_iterations_on(db,&ids,IterationReadOptions{request_health:false},None)?;
             Ok(turns.into_iter().map(|turn| {
                 let iterations=steps.remove(&turn.meta.id).unwrap_or_default();
                 TranscriptRow {turn,iterations}
@@ -454,6 +454,22 @@ impl TurnStore for SqliteStore {
 
     fn session_turns_meta(&self, id: &str) -> vis_store::Result<Vec<TurnMeta>> {
         self.read(|db| rows(db, &sql::turn_meta(), [id], meta))
+    }
+
+    fn sessions_turns_meta(
+        &self,
+        ids: &[String],
+    ) -> vis_store::Result<BTreeMap<String, Vec<TurnMeta>>> {
+        let wanted = serde_json::to_string(ids)?;
+        self.read(|db| {
+            let mut found = BTreeMap::<String, Vec<TurnMeta>>::new();
+            for (id, turn) in rows(db, sql::TURN_METAS, [wanted], |r| {
+                Ok((r.get::<_, String>("sid")?, meta(r)?))
+            })? {
+                found.entry(id).or_default().push(turn);
+            }
+            Ok(found)
+        })
     }
 
     fn session_turn(&self, id: &str, turn: &str) -> vis_store::Result<Option<Turn>> {

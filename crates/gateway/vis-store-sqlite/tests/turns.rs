@@ -559,7 +559,7 @@ fn display_forms_health_and_prose() {
         request_health: false,
     };
     let shown = db
-        .turns_iterations(std::slice::from_ref(&id), options)
+        .turns_iterations(std::slice::from_ref(&id), options, None)
         .unwrap();
     assert!(shown[&id].iter().all(|i| i.request_health.is_none()));
     assert_eq!(

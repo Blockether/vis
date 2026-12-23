@@ -43,12 +43,8 @@ impl Snapshots for NativeStore {
         token: String,
     ) -> ApiFuture<'_, Option<Value>> {
         Box::pin(async move {
-            self.call(move |w| {
-                Ok(trajectory::run(
-                    &*w.db, &w.home, &id, limit, &version, token,
-                ))
-            })
-            .await?
+            self.read(move |r| Ok(trajectory::run(r.db, r.home, &id, limit, &version, token)))
+                .await?
         })
     }
 
@@ -60,20 +56,20 @@ impl Snapshots for NativeStore {
         token: String,
     ) -> ApiFuture<'_, Option<Vec<u8>>> {
         Box::pin(async move {
-            self.call(move |w| {
+            self.read(move |r| {
                 let result = (|| {
                     let Some(mut tree) =
-                        w.db.snapshot_tree(&id, limit)
+                        r.db.snapshot_tree(&id, limit)
                             .map_err(|e| mapped(e, incomplete))?
                     else {
                         return Ok(None);
                     };
-                    let info = session(&*w.db, &id).map_err(|e| mapped(e, incomplete))?;
+                    let info = session(r.db, &id).map_err(|e| mapped(e, incomplete))?;
                     let root = info
                         .as_ref()
                         .and_then(|row| row.root.as_deref())
                         .map(Path::new);
-                    let scrub = redact::new(&w.home, root, token);
+                    let scrub = redact::new(r.home, root, token);
                     scrub.tree(&mut tree, limit)?;
                     let now = crate::server::wall_ms();
                     encode(&tree, &version, now, limit).map(Some)

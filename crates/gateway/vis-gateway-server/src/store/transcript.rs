@@ -50,7 +50,7 @@ impl NativeStore {
     }
 
     pub(crate) fn recording_bytes(&self, id: String) -> StoreFuture<'_, Option<Vec<u8>>> {
-        self.call(move |w| w.db.attachment_bytes(&id))
+        self.read(move |r| r.db.attachment_bytes(&id))
     }
 
     pub(crate) fn save_transcription(
