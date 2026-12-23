@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { QrScanner } from './QrScanner';
+import { ChevronIcon } from './icons';
 import { Button } from './ui/button';
 
 type Offer = { expiresAt: number; modules: boolean[] };
@@ -39,16 +40,18 @@ function InvitationCode({ modules }: Pick<Offer, 'modules'>) {
   );
 }
 
-export function InvitePerson({ access }: { access: Owner }) {
+type Props = { access: Owner; onBack?: () => void };
+
+export function InvitePerson({ access, onBack }: Props) {
   const [scope, replace] = useState({ access, key: 0 });
   if (scope.access !== access) {
     replace({ access, key: scope.key + 1 });
     return null;
   }
-  return <Invitation key={scope.key} access={access} />;
+  return <Invitation key={scope.key} access={access} onBack={onBack} />;
 }
 
-function Invitation({ access }: { access: Owner }) {
+function Invitation({ access, onBack }: Props) {
   const [state, show] = useState<State>({ step: 'ready' });
   const flight = useRef(false);
   const expiresAt = 'offer' in state ? state.offer.expiresAt : undefined;
@@ -105,7 +108,14 @@ function Invitation({ access }: { access: Owner }) {
     });
   }
 
-  return (
+  // Leaving during a request would hide whether the person was added.
+  const busy = state.step === 'issuing' || state.step === 'checking' || state.step === 'deciding';
+
+  return <>
+    {onBack && <Button nativeClick variant="link" className="self-start" disabled={busy} onClick={onBack}>
+      <ChevronIcon back className="size-(--layout-icon)" />
+      Back to machine
+    </Button>}
     <section aria-label="People" className="flex min-w-0 flex-col gap-(--layout-gap) [overflow-wrap:anywhere]">
       <h2 className="emphasis-strong">People · <bdi>{access.machine}</bdi></h2>
       {state.step === 'ready' && <Button onClick={issue}>Invite person</Button>}
@@ -147,5 +157,5 @@ function Invitation({ access }: { access: Owner }) {
       )}
       {state.step === 'declined' && <output>Request declined</output>}
     </section>
-  );
+  </>;
 }

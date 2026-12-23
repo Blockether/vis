@@ -18,12 +18,17 @@ function access() {
 const button = (name: string) => screen.getByRole('button', { name });
 const click = (name: string) => fireEvent.click(button(name));
 
+function action(name: string) {
+  click('Actions for Analytics');
+  fireEvent.click(screen.getByRole('menuitem', { name }));
+}
+
 it('requires separate actions to manage, grant read access and confirm removal', async () => {
   const host = access();
   render(<ProjectSharing access={host} />);
   expect(host.accept).not.toHaveBeenCalled();
   expect(screen.queryByText('Share read-only with Bob')).toBeNull();
-  click('Manage Analytics');
+  action('Manage sharing');
   await screen.findByText('Share read-only with Bob');
   expect(host.accept).toHaveBeenCalledTimes(1);
   expect(host.share).not.toHaveBeenCalled();
@@ -32,11 +37,11 @@ it('requires separate actions to manage, grant read access and confirm removal',
   click('Share read-only with Bob');
   await screen.findByText('Shared read-only with Bob');
   expect(host.share).toHaveBeenCalledTimes(1);
-  click('Stop sharing with Bob');
+  action('Stop sharing with Bob');
   click('Cancel');
   expect(host.withdraw).not.toHaveBeenCalled();
   expect(screen.queryByText('Confirm stop sharing')).toBeNull();
-  click('Stop sharing with Bob');
+  action('Stop sharing with Bob');
   click('Confirm stop sharing');
   await screen.findByText('Stopped sharing with Bob');
   expect(host.withdraw).toHaveBeenCalledTimes(1);
@@ -50,17 +55,17 @@ it('hides private errors and never reports an unconfirmed change', async () => {
   host.share.mockRejectedValueOnce(refused);
   host.withdraw.mockRejectedValueOnce(refused);
   render(<ProjectSharing access={host} />);
-  click('Manage Analytics');
+  action('Manage sharing');
   await screen.findByText('Sharing unavailable');
   expect(screen.queryByText('Share read-only with Bob')).toBeNull();
-  click('Manage Analytics');
+  action('Manage sharing');
   await screen.findByText('Share read-only with Bob');
   click('Share read-only with Bob');
   await screen.findByText('Sharing unavailable');
   expect(screen.queryByText('Stop sharing with Bob')).toBeNull();
   click('Share read-only with Bob');
   await screen.findByText('Shared read-only with Bob');
-  click('Stop sharing with Bob');
+  action('Stop sharing with Bob');
   click('Confirm stop sharing');
   await screen.findByText('Sharing unavailable');
   expect(screen.queryByText('Stopped sharing with Bob')).toBeNull();
@@ -74,7 +79,7 @@ it('blocks duplicate submissions and discards late results after a new login', a
   let finish!: () => void;
   host.share.mockImplementation(() => new Promise<void>(resolve => { finish = resolve; }));
   const view = render(<ProjectSharing access={host} />);
-  click('Manage Analytics');
+  action('Manage sharing');
   const share = await screen.findByRole('button', { name: 'Share read-only with Bob' });
   fireEvent.click(share);
   fireEvent.click(share);
@@ -83,5 +88,18 @@ it('blocks duplicate submissions and discards late results after a new login', a
   await act(async () => finish());
   expect(screen.queryByText('Shared read-only with Bob')).toBeNull();
   expect(screen.queryByText('Stop sharing with Bob')).toBeNull();
-  expect(button('Manage Analytics')).toBeTruthy();
+  expect(button('Actions for Analytics')).toBeTruthy();
+});
+
+it('closes the sharing review and reopens it without accepting the same mandate twice', async () => {
+  const host = access();
+  render(<ProjectSharing access={host} />);
+  action('Manage sharing');
+  await screen.findByText('Share read-only with Bob');
+  click('Cancel');
+  expect(screen.queryByText('Share read-only with Bob')).toBeNull();
+  action('Manage sharing');
+  expect(button('Share read-only with Bob')).toBeEnabled();
+  expect(host.accept).toHaveBeenCalledOnce();
+  expect(host.share).not.toHaveBeenCalled();
 });

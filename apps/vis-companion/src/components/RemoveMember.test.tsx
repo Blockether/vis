@@ -119,3 +119,17 @@ it('rechecks the identity before dispatch even without a render', () => {
   click('Confirm removal');
   expect(host.remove).not.toHaveBeenCalled();
 });
+
+it('keeps a pending removal in view until its result is known', async () => {
+  const host = access();
+  let finish!: (value: boolean) => void;
+  host.remove.mockImplementation(() => new Promise<boolean>(resolve => { finish = resolve; }));
+  render(<RemoveMember access={host} collapsible />);
+  click('People');
+  click('Remove access');
+  click('Confirm removal');
+  expect(button('People')).toBeDisabled();
+  await act(async () => finish(false));
+  expect(screen.getByText('Could not remove Bob')).toBeVisible();
+  expect(button('People')).toBeEnabled();
+});

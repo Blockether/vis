@@ -52,3 +52,65 @@ it('does not fall back to paired gateways for a closed or missing login', async 
   expect(screen.getByText('Session unavailable')).toBeVisible();
   expect(useAppNavigation).not.toHaveBeenCalled();
 });
+
+function owner(machine = 'Studio') {
+  const access = {
+    machine, issue: vi.fn(async () => ({
+      expiresAt: Date.now() + 30000, modules: Array<boolean>(441).fill(true),
+    })), scan: vi.fn(), decide: vi.fn(),
+  };
+  return { access, signal: new AbortController().signal };
+}
+
+it('opens People from the owner machine and drops an open invitation on back', async () => {
+  const people = owner();
+  render(<App people={people} />);
+  expect(await screen.findByText('Studio')).toBeVisible();
+  expect(screen.queryByText('Invite person')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'People' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Invite person' }));
+  expect(screen.getByText('Creating invitation…')).toBeVisible();
+  // Leaving now would allow a second request beside this one.
+  expect(screen.getByRole('button', { name: 'Back to machine' })).toBeDisabled();
+  expect(await screen.findByRole('img')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Back to machine' }));
+  fireEvent.click(screen.getByRole('button', { name: 'People' }));
+  expect(screen.getByRole('button', { name: 'Invite person' })).toBeVisible();
+  expect(screen.queryByRole('img')).toBeNull();
+  expect(people.access.issue).toHaveBeenCalledOnce();
+  expect(people.access.decide).not.toHaveBeenCalled();
+  expect(useAppNavigation).not.toHaveBeenCalled();
+});
+
+it('clears People on access or login change and closes on abort', async () => {
+  const people = owner();
+  const view = render(<App people={people} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'People' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Invite person' }));
+  expect(await screen.findByRole('img')).toBeVisible();
+  const access = owner('Laptop').access;
+  view.rerender(<App people={{ ...people, access }} />);
+  expect(screen.queryByRole('img')).toBeNull();
+  expect(screen.getByText('Laptop')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'People' }));
+  const controller = new AbortController();
+  view.rerender(<App people={{ access, signal: controller.signal }} />);
+  fireEvent.click(screen.getByRole('button', { name: 'People' }));
+  act(() => controller.abort());
+  expect(screen.getByText('Session unavailable')).toBeVisible();
+  expect(screen.queryByText('Invite person')).toBeNull();
+  view.rerender(<App />);
+  expect(useAppNavigation).not.toHaveBeenCalled();
+});
+
+it('rejects mixed logins and prevents changing from People to a workspace', async () => {
+  const people = owner();
+  const view = render(<App people={people} identity={identity()} />);
+  expect(screen.getByText('Session unavailable')).toBeVisible();
+  view.unmount();
+  const machine = render(<App people={people} />);
+  expect(await screen.findByText('Studio')).toBeVisible();
+  machine.rerender(<App identity={identity()} />);
+  expect(screen.getByText('Session unavailable')).toBeVisible();
+  expect(useAppNavigation).not.toHaveBeenCalled();
+});

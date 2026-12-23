@@ -125,3 +125,22 @@ it('does not offer approval for an unexpected role', async () => {
   await screen.findByRole('alert');
   expect(screen.queryByText('Approve')).toBeNull();
 });
+
+it('blocks leaving while an approval is pending', async () => {
+  const access = owner();
+  const onBack = vi.fn();
+  let finish!: (value: boolean) => void;
+  access.decide.mockImplementation(() => new Promise<boolean>(resolve => { finish = resolve; }));
+  vi.mocked(scanWithNativeScanner).mockResolvedValue(code);
+  render(<InvitePerson access={access} onBack={onBack} />);
+  await scan();
+  fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
+  const back = screen.getByRole('button', { name: 'Back to machine' });
+  expect(back).toBeDisabled();
+  fireEvent.click(back);
+  expect(onBack).not.toHaveBeenCalled();
+  await act(async () => finish(true));
+  expect(screen.getByText('Member added')).toBeVisible();
+  fireEvent.click(back);
+  expect(onBack).toHaveBeenCalledOnce();
+});

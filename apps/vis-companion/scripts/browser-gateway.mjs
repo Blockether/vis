@@ -25,8 +25,6 @@ import { personalWorkspace } from './src/lib/personal-workspace';
 import { App } from './src/App';
 import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
-import { InvitePerson } from './src/components/InvitePerson';
-import { AddMachine } from './src/components/Machines';
 import { connectBrowser } from './src/lib/browser-channel';
 import { enrollOwner, browserLogin } from './src/lib/browser-join';
 import { getActiveUrl, getPrimaryUrl, loadConnections, saveConnections, setActiveUrl, setPrimaryUrl } from './src/lib/storage';
@@ -176,12 +174,14 @@ window.login = async function({ id, epoch, doc, key, owner, guest }) {
   return workspace.id;
 };
 window.people = function(ticket) {
+  const lease = new AbortController();
+  window.addEventListener('pagehide', () => lease.abort(), { once: true, signal: lease.signal });
   async function exchange(body) {
     const key = ticket;
     ticket = null;
     if (!key) throw new Error('Already used');
     const reply = await fetch('/exchange', {
-      method: 'POST', mode: 'same-origin', credentials: 'omit', redirect: 'error', cache: 'no-store',
+      method: 'POST', mode: 'same-origin', credentials: 'omit', redirect: 'error', cache: 'no-store', signal: lease.signal,
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
       body: JSON.stringify(body),
     });
@@ -200,7 +200,7 @@ window.people = function(ticket) {
     },
     decide: (request, allow) => exchange([request.match(/../g).map(pair => parseInt(pair, 16)), allow]),
   };
-  createRoot(document.querySelector('main')).render(createElement(InvitePerson, { access }));
+  createRoot(document.querySelector('main')).render(createElement(App, { people: { access, signal: lease.signal } }));
 };
 window.mount = async function({ link, id, epoch, expiry, scenario, ticket }) {
   const module = await WebAssembly.compile(await (await fetch('/join.wasm')).arrayBuffer());
@@ -247,9 +247,8 @@ window.mount = async function({ link, id, epoch, expiry, scenario, ticket }) {
       },
     }, module, '');
   };
-  createRoot(document.querySelector('main')).render(createElement(AddMachine, {
-    onInvite, onAdd: () => { throw new Error('Unexpected owner pairing'); },
-  }));
+  window.addEventListener('pagehide', () => lease.abort(), { once: true, signal: lease.signal });
+  createRoot(document.querySelector('main')).render(createElement(App, { onInvite }));
 };`;
 const input = root + 'private-entry.jsx';
 const info = companionBuildInfo();
@@ -298,6 +297,17 @@ async function pointAt(target, image) {
   }, frame);
 }
 
+// Exact reads an unreachable saved gateway may receive while another invitation is open.
+const offlineProbes = new Map([
+  ['/healthz', /^$/],
+  ['/v1/capabilities', /^$/],
+  ['/v1/admin/status', /^$/],
+  ['/v1/proxy', /^$/],
+  ['/v1/attach', /^\?fleet=true&app_patches=elided&app_opens=summary$/],
+  ['/v1/sessions', /^\?order=recent&limit=\d+$/],
+  ['/v1/apps', /^\?summary=true$/],
+]);
+
 async function run(engine) {
   const browser = await engine.launch();
   try {
@@ -314,7 +324,7 @@ async function run(engine) {
       { url: 'https://primary.invalid', label: privateLabel, token: privateLabel + '-one' },
       { url: 'https://current.invalid', label: privateLabel + '-two', token: privateLabel + '-two' },
     ];
-    const saved = engine === webkit ? existing : [];
+    const saved = engine === webkit ? existing.map(conn => ({ ...conn, alts: [conn.url] })) : [];
     const checkSaved = async () => {
       assert.deepEqual(await page.evaluate(() => window.saved()), saved);
       assert.deepEqual(await page.evaluate(() => window.selection()), saved.length ? saved.map(c => c.url) : [null, null]);
@@ -330,12 +340,38 @@ async function run(engine) {
     page.on('response', response => { if (response.status() === 403) denied++; });
     let calls;
     let unexpected = false;
+    let probes = 0;
+    const secrets = new Set();
+    // Invitation data in any encoding a client could plausibly put in a URL or header.
+    const protect = (link, id, ticket) => {
+      const bytes = Buffer.from(id);
+      const values = [link, link?.split('#')[1], ticket, bytes.toString('hex'), bytes.toString('base64'), bytes.toString('base64url')];
+      for (const value of values) if (typeof value === 'string' && value.length >= 8) secrets.add(value.toLowerCase());
+    };
+    const probeAllowed = (request, endpoint, conn) => {
+      const headers = request.headers();
+      const text = (request.url() + JSON.stringify(headers)).toLowerCase();
+      const seen = [text, decodeURIComponent(text)];
+      return request.method() === 'GET' && request.postDataBuffer() === null &&
+        !endpoint.username && !endpoint.password && !endpoint.hash &&
+        offlineProbes.get(endpoint.pathname)?.test(endpoint.search) === true &&
+        (headers.authorization === undefined || headers.authorization === 'Bearer ' + conn.token) &&
+        !seen.some(value => /invite|vis:/.test(value) || [...secrets].some(secret => value.includes(secret)));
+    };
+    for (const target of [page, alice]) target.on('websocket', () => { unexpected = true; });
     let ownerCalls = 0;
     for (const target of [page, alice]) await target.route('**/*', route => {
       const url = route.request().url();
       if (url === origin) return route.fulfill({ contentType: 'text/html', body: '<!doctype html><meta name="viewport" content="width=device-width"><main id="root"></main>' });
       if (route.request().resourceType() === 'font' && fonts.has(url)) {
         return route.fulfill({ contentType: 'font/woff2', body: Buffer.from(fonts.get(url)) });
+      }
+      // A returning user may have offline gateways. Never send these probes to the network.
+      const endpoint = new URL(url);
+      const offline = target === page && saved.find(conn => conn.url === endpoint.origin);
+      if (offline && probeAllowed(route.request(), endpoint, offline)) {
+        probes++;
+        return route.abort();
       }
       if (url === origin + 'join.wasm') return route.fulfill({ contentType: 'application/wasm', body: wasm });
       if (url === origin + 'exchange' && route.request().method() === 'POST') {
@@ -348,7 +384,8 @@ async function run(engine) {
         else calls++;
         return route.continue();
       }
-      console.error('Unexpected browser resource', route.request().resourceType());
+      console.error('Unexpected browser resource', route.request().resourceType(), route.request().method(), offline ? 'offline' : 'other',
+        /^\/v1\/[a-z-]+$/.test(endpoint.pathname) ? endpoint.pathname : 'other');
       unexpected = true;
       return route.abort();
     });
@@ -363,11 +400,15 @@ async function run(engine) {
       if (interactive) {
         const ownerTicket = await receive();
         await alice.goto(origin);
-        await load(alice);
+        await load(alice, true);
         await alice.evaluate(key => window.people(key), ownerTicket);
+        await press(alice.getByRole('button', { name: 'People', exact: true }));
+        await alice.getByRole('button', { name: 'Invite person' }).waitFor({ timeout: 5000 });
+        assert.equal(await alice.getByRole('img', { name: 'Invitation QR code' }).count(), 0);
         await press(alice.getByRole('button', { name: 'Invite person' }));
       }
       const [name, id, epoch, expiry, link, modules, ticket] = await receive();
+      protect(link, id, ticket);
       denied = dropped = 0;
       assert.equal(name, expected);
       calls = 0;
@@ -380,11 +421,15 @@ async function run(engine) {
         }));
       }
       await page.addScriptTag({ content: decoder });
-      await load();
+      await load(page, true);
       if (name === 'disconnect' && saved.length) await page.evaluate(data => window.remember(data), saved);
       await checkSaved();
       const scan = interactive ? null : await decode(page, modules);
       await page.evaluate(data => window.mount(data), { link, id, epoch, expiry, ticket, scenario: name });
+      const settings = page.getByRole('dialog', { name: 'Settings' });
+      await settings.waitFor({ timeout: 8000 });
+      if (saved.length) await press(settings.getByRole('button', { name: 'Add machine', exact: true }));
+      const invitation = settings.getByRole('region', { name: 'Invitation' });
       if (interactive) {
         await pointAt(page, alice.getByRole('img', { name: 'Invitation QR code' }));
         await press(page.getByRole('button', { name: 'Scan QR' }));
@@ -399,12 +444,12 @@ async function run(engine) {
       assert.ok(await join.isDisabled());
       if (name === 'approve') await page.getByLabel('Display name (optional)').fill('Bob');
       assert.equal(calls, 0);
-      await press(page.getByRole('checkbox'));
+      await press(invitation.getByRole('checkbox'));
       await press(join);
       const qr = page.getByRole('img', { name: 'Approval QR code' });
       if (['approve', 'decline', 'new-pair', 'old-approval', 'guest'].includes(name)) {
         await qr.waitFor();
-        assert.match(await page.getByRole('status').innerText(), /Waiting for approval/);
+        assert.match(await invitation.getByRole('status').innerText(), /Waiting for approval/);
         const result = await qr.evaluate(svg => {
           const canvas = document.createElement('canvas');
           canvas.width = canvas.height = 225;
@@ -442,7 +487,7 @@ async function run(engine) {
           assert.equal(await alice.getByRole('button', { name: 'Approve' }).count(), 0);
         } else send(result);
       } else {
-        await page.getByRole('alert').waitFor();
+        await invitation.getByRole('alert').waitFor();
         assert.equal(await qr.count(), 0);
         send(null);
       }
@@ -526,6 +571,7 @@ async function run(engine) {
             await alice.getByText('Selected Reports', { exact: true }).waitFor();
             assert.equal(await page.getByText(/Reports|Choose host folder/).count(), 0);
             await history(page, 'Untitled session', 'No messages yet');
+            await press(alice.getByRole('button', { name: 'People', exact: true }));
             const members = alice.getByRole('region', { name: 'Gateway members' });
             const choose = name => members.getByRole('button', { name, exact: true }).click();
             const row = members.getByRole('listitem');
@@ -620,7 +666,11 @@ async function run(engine) {
 
               const sharing = alice.getByRole('region', { name: 'Project sharing' });
               const manage = name => sharing.getByRole('button', { name, exact: true }).click();
-              await manage('Manage Analytics');
+              const projectAction = async name => {
+                await manage('Actions for Analytics');
+                await press(alice.getByRole('menuitem', { name, exact: true }));
+              };
+              await projectAction('Manage sharing');
               await manage('Share read-only with Bob');
               await sharing.getByText('Shared read-only with Bob', { exact: true }).waitFor();
               await press(discover);
@@ -768,9 +818,9 @@ async function run(engine) {
               assert.equal(await shortcut.count(), 0);
               assert.equal(await recent.count(), 0);
               await privateHistory();
-              await manage('Stop sharing with Bob');
+              await projectAction('Stop sharing with Bob');
               await manage('Cancel');
-              await manage('Stop sharing with Bob');
+              await projectAction('Stop sharing with Bob');
               await manage('Confirm stop sharing');
               await sharing.getByText('Stopped sharing with Bob', { exact: true }).waitFor();
               await manage('Share read-only with Bob');
@@ -786,7 +836,7 @@ async function run(engine) {
               await press(discover);
               await press(report);
               await inspect('report.txt', '42');
-              await manage('Stop sharing with Bob');
+              await projectAction('Stop sharing with Bob');
               await manage('Confirm stop sharing');
               await sharing.getByText('Stopped sharing with Bob', { exact: true }).waitFor();
               await press(report);
@@ -827,6 +877,7 @@ async function run(engine) {
       }
       await checkSaved();
       assert.equal(unexpected, false);
+      assert.equal(probes > 0, saved.length > 0);
     }
   } finally {
     await browser.close();

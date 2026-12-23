@@ -213,19 +213,34 @@ const IdentityWorkspace = splitScreen(
   <Splash />,
 ).Screen;
 
+const OwnerPeople = splitScreen(
+  async () => (await import('./components/OwnerPeople')).OwnerPeople,
+  <Splash />,
+).Screen;
+
 interface AppProps {
+  people?: ComponentProps<typeof OwnerPeople> | null;
   identity?: ComponentProps<typeof IdentityWorkspace> | null;
   onInvite?: import('./components/Machines').ReviewInvitation;
   launch?: WebLaunch | null;
 }
 
+function entry(props: AppProps) {
+  const identity = Object.hasOwn(props, 'identity');
+  if (Object.hasOwn(props, 'people')) return identity ? 'invalid' : 'people';
+  return identity ? 'identity' : 'paired';
+}
+
 export function App(props: AppProps = {}) {
   // A lost login must not mount the paired fleet. Changing the source requires a new root.
-  const [privateLogin] = useState(() => Object.hasOwn(props, 'identity'));
-  if (privateLogin || Object.hasOwn(props, 'identity')) {
-    if (!privateLogin || !props.identity) return <output>Session unavailable</output>;
+  const source = entry(props);
+  const [initial] = useState(source);
+  if (initial !== source || source === 'invalid') return <output>Session unavailable</output>;
+  if (source !== 'paired') {
     return <div className="h-full overflow-y-auto overscroll-contain bg-ink px-(--layout-gutter) py-(--layout-md) text-white">
-      <IdentityWorkspace {...props.identity} />
+      {source === 'people' && props.people ? <OwnerPeople {...props.people} />
+        : source === 'identity' && props.identity ? <IdentityWorkspace {...props.identity} />
+        : <output>Session unavailable</output>}
     </div>;
   }
   return <PairedApp launch={props.launch} onInvite={props.onInvite} />;

@@ -1,5 +1,8 @@
 import { useRef, useState } from 'react';
 import { Button } from './ui/button';
+import { DotsIcon, FolderIcon, ShareIcon } from './icons';
+import { HeaderTitle, SectionHeader } from './SessionNavigator';
+import { DropdownMenu } from './ui/dropdown-menu';
 
 type Access = {
   project: string;
@@ -9,7 +12,7 @@ type Access = {
   withdraw: () => Promise<void>;
 };
 
-type Step = 'manage' | 'review' | 'shared' | 'confirm';
+type Step = 'manage' | 'closed' | 'review' | 'shared' | 'confirm';
 
 export function ProjectSharing({ access }: { access: Access }) {
   const [scope, setScope] = useState({ access, key: 0 });
@@ -57,21 +60,28 @@ function SharingControls({ access }: { access: Access }) {
 
   return (
     <section aria-label="Project sharing" className="flex flex-col gap-(--layout-gap)">
-      {step === 'manage' && (
-        <Button disabled={busy} onClick={() => void submit()}>Manage {project}</Button>
-      )}
+      <SectionHeader>
+        <HeaderTitle name={<bdi>{project}</bdi>} mark={<FolderIcon open={step !== 'manage'} />} />
+        <DropdownMenu
+          label={`Actions for ${project}`}
+          variant="band" align="end" icon={<DotsIcon className="size-3.5" />}
+          disabled={busy || step === 'confirm' || step === 'review'}
+          items={[{ id: 'sharing', label: step === 'shared' ? `Stop sharing with ${person}` : 'Manage sharing', icon: <ShareIcon /> }]}
+          onSelect={() => {
+            if (step === 'shared') move('confirm');
+            else if (step === 'closed') move('review');
+            else if (step === 'manage') void submit();
+          }}
+        />
+      </SectionHeader>
       {step === 'review' && (
         <>
           <p>{person} can read files in {project} if you share it. No write access, execution, history or sharing.</p>
           <Button disabled={busy} onClick={() => void submit()}>Share read-only with {person}</Button>
+          <Button variant="outline" disabled={busy} onClick={() => move('closed')}>Cancel</Button>
         </>
       )}
-      {step === 'shared' && (
-        <>
-          <p>{project} · Read-only</p>
-          <Button onClick={() => move('confirm')}>Stop sharing with {person}</Button>
-        </>
-      )}
+      {step === 'shared' && <p>{project} · Read-only</p>}
       {step === 'confirm' && (
         <>
           <p>Remove {person}’s read access to {project}?</p>

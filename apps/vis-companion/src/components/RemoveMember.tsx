@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { AppIcon, ChevronIcon } from './icons';
 import { Button } from './ui/button';
 
 type Access = {
@@ -22,17 +23,19 @@ function sameMember(access: Access, shown: Access) {
     access.remove === shown.remove;
 }
 
-export function RemoveMember({ access }: { access: Access }) {
+export function RemoveMember({ access, collapsible = false }: { access: Access; collapsible?: boolean }) {
   const [scope, setScope] = useState({ access, shown: { ...access }, key: 0 });
   if (!valid(access)) return null;
   if (scope.access !== access || !sameMember(access, scope.shown)) {
     setScope({ access, shown: { ...access }, key: scope.key + 1 });
     return null;
   }
-  return <Removal key={scope.key} access={access} shown={scope.shown} />;
+  return <Removal collapsible={collapsible} key={scope.key} access={access} shown={scope.shown} />;
 }
 
-function Removal({ access, shown }: { access: Access; shown: Access }) {
+function Removal({ access, shown, collapsible }: { access: Access; shown: Access; collapsible: boolean }) {
+  const [expanded, setExpanded] = useState(false);
+  const open = !collapsible || expanded;
   const [step, setStep] = useState<Step>('ready');
   const flight = useRef(false);
   const busy = step === 'pending';
@@ -55,8 +58,16 @@ function Removal({ access, shown }: { access: Access; shown: Access }) {
     flight.current = false;
   }
 
-  return (
-    <section aria-label="Gateway members" aria-busy={busy} className="flex flex-col gap-(--layout-gap) [overflow-wrap:anywhere]">
+  return <>
+    {collapsible && <Button nativeClick variant="plain" aria-expanded={open} disabled={busy} onClick={() => {
+      if (step === 'confirm') setStep('ready');
+      setExpanded(!open);
+    }} className="rail-list-row session-row-height w-full text-left type-navigation-detail emphasis-label">
+      <ChevronIcon open={open} className="size-(--layout-icon)" />
+      <AppIcon name="users" className="size-(--layout-icon)" />
+      People
+    </Button>}
+    {open && <section aria-label="Gateway members" aria-busy={busy} className="flex flex-col gap-(--layout-gap) [overflow-wrap:anywhere]">
       {step !== 'removed' && (
         <ul aria-label="Gateway members">
           <li className="flex flex-col gap-(--layout-gap)">
@@ -82,6 +93,6 @@ function Removal({ access, shown }: { access: Access; shown: Access }) {
         {step === 'failed' && `Could not remove ${person ?? 'member'}`}
         {step === 'removed' && `${person ?? 'Member'} removed`}
       </output>
-    </section>
-  );
+    </section>}
+  </>;
 }

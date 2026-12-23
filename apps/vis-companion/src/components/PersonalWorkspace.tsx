@@ -87,16 +87,14 @@ function Project({ workspace, onChange }: Props) {
               </li>;
             })}
           </ul>
+          {management && <ProjectSharing access={management.sharing} />}
+          {removal && <RemoveMember access={removal} collapsible />}
         </nav>}
         <div className="flex min-w-0 flex-col gap-(--layout-lg) [overflow-wrap:anywhere]">
           {management && <CouncilAttachments access={management.council} />}
           {personal && <PersonalAttachments access={personal} />}
-          {removal && <RemoveMember access={removal} />}
           {hostFolders && <HostPicker load={hostFolders} />}
-          {management && <>
-            <ManagedProjects access={management.managed} />
-            <ProjectSharing access={management.sharing} />
-          </>}
+          {management && <ManagedProjects access={management.managed} />}
         </div>
       </div>
     </div>

@@ -175,6 +175,8 @@ it('confirms only the reviewed identity and aborts on disconnect', async () => {
   const page = login({ ...base, member: target }, true, exchange, controller.signal);
   target.human[0] = 18;
   render(<PersonalWorkspace workspace={page} />);
+  expect(screen.queryByRole('button', { name: 'Remove access' })).toBeNull();
+  press('People');
   fireEvent.click(screen.getByText('Remove access'));
   fireEvent.click(screen.getByText('Confirm removal'));
   await screen.findByText('Bob removed');
@@ -228,6 +230,7 @@ it('only offers host folders on an explicitly approved owner device', () => {
 it('allows an owner to choose a folder alongside member removal without project management', async () => {
   const exchange = vi.fn().mockResolvedValueOnce({ folders: ['Reports'] }).mockResolvedValueOnce(true);
   render(<PersonalWorkspace workspace={login({ ...base, member, hostFolders: true }, true, exchange)} />);
+  press('People');
   expect(screen.getByText('Remove access')).toBeVisible();
   expect(screen.queryByText('New private project')).toBeNull();
   expect(exchange).not.toHaveBeenCalled();
@@ -380,4 +383,36 @@ it('limits Guest to an explicit listing and clears it on denial', async () => {
   expect(screen.queryByText(/Alice|Personal|Analytics/)).toBeNull();
   await expect(page.personal!.preview(shared.project, 'report.md', shared.selection)).rejects.toThrow();
   expect(exchange).toHaveBeenCalledTimes(3);
+});
+
+it('puts sharing beside the project and hides owner actions on a member login', () => {
+  const view = render(<PersonalWorkspace workspace={login({ ...base, member }, true)} />);
+  expect(screen.getByRole('button', { name: 'People' })).toBeVisible();
+  view.rerender(<PersonalWorkspace workspace={login({ ...base, management }, true)} />);
+  const rail = screen.getByRole('navigation', { name: 'Sessions' });
+  expect(within(rail).getByRole('button', { name: 'Actions for Analytics' })).toBeVisible();
+  press('Actions for Analytics');
+  expect(screen.getByRole('menuitem', { name: 'Manage sharing' })).toBeVisible();
+  view.rerender(<PersonalWorkspace workspace={login(base)} />);
+  expect(screen.queryByRole('menu')).toBeNull();
+  expect(screen.queryByText('Analytics')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'People' })).toBeNull();
+});
+
+it('drops an unconfirmed removal on collapse and never restores a removed member', async () => {
+  const exchange = vi.fn().mockResolvedValue(true);
+  render(<PersonalWorkspace workspace={login({ ...base, member }, true, exchange)} />);
+  press('People');
+  press('Remove access');
+  press('People');
+  press('People');
+  expect(screen.queryByText('Confirm removal')).toBeNull();
+  expect(exchange).not.toHaveBeenCalled();
+  press('Remove access');
+  press('Confirm removal');
+  await screen.findByText('Bob removed');
+  press('People');
+  press('People');
+  expect(screen.queryByText('Remove access')).toBeNull();
+  expect(screen.getByText('Bob removed')).toBeVisible();
 });
