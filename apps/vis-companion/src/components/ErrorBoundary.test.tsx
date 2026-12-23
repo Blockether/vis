@@ -8,11 +8,12 @@ it('keeps recovery prominent and technical details closed until requested', () =
   const message = 'Failed to fetch dynamically imported module: http://localhost/SessionScreen.tsx';
   render(<ErrorFallback message={message} onReload={onReload} />);
   expect(screen.getByRole('img', { name: 'Vis' })).toBeVisible();
+  expect(screen.queryByRole('heading')).toBeNull();
   const reload = screen.getByRole('button', { name: 'Reload Vis' });
   expect(reload).toHaveClass('bg-accent');
   expect(screen.getByText(message)).not.toBeVisible();
   fireEvent.click(screen.getByText('Technical details'));
-  expect(screen.getByText(message)).toBeVisible();
+  expect(screen.getByText(message).closest('pre > code')).toBeVisible();
   fireEvent.click(reload);
   expect(onReload).toHaveBeenCalledOnce();
 });

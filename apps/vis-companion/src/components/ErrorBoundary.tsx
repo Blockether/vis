@@ -13,12 +13,9 @@ export function ErrorFallback({ message, onReload }: { message: string; onReload
   return (
     <main className="flex min-h-svh flex-col items-center justify-center gap-6 bg-ink px-(--layout-safe-left-xl) py-(--layout-safe-top-xl) text-center text-white">
       <BrandLogo alt={name} className="h-14 w-auto max-w-full object-contain sm:h-16" />
-      <div role="alert" className="flex max-w-sm flex-col gap-2 text-balance">
-        <Text as="h3" variant="heading">This screen couldn’t load</Text>
-        <Text as="p" variant="description">
-          Your sessions are on the gateway. Your drafts are on this device.
-        </Text>
-      </div>
+      <Text as="p" variant="description" role="alert" className="max-w-sm text-balance">
+        Your sessions are on the gateway. Your drafts are on this device.
+      </Text>
       <div className="flex w-full max-w-sm flex-col items-center gap-3">
         <Button type="button" className="inline-flex items-center gap-(--layout-sm)" nativeClick onClick={onReload}>
           <RotateCw aria-hidden className="size-3.5" />
@@ -30,7 +27,9 @@ export function ErrorFallback({ message, onReload }: { message: string; onReload
               <ChevronRight aria-hidden className="size-3 group-open:rotate-90" />
               Technical details
             </summary>
-            <p className="mt-2 max-h-[25svh] overflow-auto whitespace-pre-wrap border-t border-edge pt-3 text-left face-code [overflow-wrap:anywhere]">{message}</p>
+            <pre className="mt-2 max-h-[25svh] overflow-auto whitespace-pre-wrap border border-edge bg-code p-3 text-left text-code-foreground [overflow-wrap:anywhere]">
+              <code>{message}</code>
+            </pre>
           </details>
         )}
       </div>
