@@ -19,6 +19,10 @@ const USAGE: &str = "Usage:
   vis-transcribe install --models-dir DIR
   vis-transcribe transcribe --models-dir DIR [--language CODE] [--mode verbatim|clean] [--confidence-method geometric|arithmetic] --input A.wav [--input B.wav ...]";
 
+#[expect(
+    clippy::print_stdout,
+    reason = "the JSON lines on stdout are the output of this tool"
+)]
 fn main() -> ExitCode {
     let args = env::args_os().skip(1).collect::<Vec<_>>();
     match run(&args, |event| println!("{event}")) {

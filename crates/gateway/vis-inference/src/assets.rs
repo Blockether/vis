@@ -72,19 +72,19 @@ impl Assets {
 
     pub(crate) fn state(&self, needed: &[&Value], native_ready: bool) -> Value {
         let jobs = lock(&self.downloads);
-        let count = needed.len() + usize::from(native_ready);
+        let count = needed.len().saturating_add(usize::from(native_ready));
         let mut ready = usize::from(native_ready);
-        let mut progress = if native_ready { 100 } else { 0 };
+        let mut progress: u64 = if native_ready { 100 } else { 0 };
         let mut phase = None;
         for asset in needed {
             if self.installed(asset) {
-                ready += 1;
-                progress += 100;
+                ready = ready.saturating_add(1);
+                progress = progress.saturating_add(100);
             } else if let Some(row) = jobs.get(field(asset, "id")) {
                 if row["status"] == "failed" {
                     return row.clone();
                 }
-                progress += row["progress"].as_u64().unwrap_or_default();
+                progress = progress.saturating_add(row["progress"].as_u64().unwrap_or_default());
                 phase = phase.or(row["phase"].as_str());
             }
         }
@@ -321,10 +321,10 @@ pub(crate) fn install(
             items.iter().try_for_each(|file| {
                 let part = cached(file, &partials, http, |bytes| {
                     let weight = file["bytes"].as_u64().unwrap_or_default();
-                    report(
-                        "downloading",
-                        (100 * done + weight * percent(bytes, file)) * 99 / (100 * total),
-                    );
+                    report("downloading", {
+                        let part = weight.saturating_mul(percent(bytes, file)) / 100;
+                        share(done.saturating_add(part), total)
+                    });
                 })?;
                 let output = files.join(field(file, "path"));
                 if let Some(parent) = output.parent() {
@@ -333,7 +333,7 @@ pub(crate) fn install(
                 if fs::hard_link(&part, &output).is_err() {
                     fs::copy(part, output)?;
                 }
-                done += file["bytes"].as_u64().unwrap_or(0);
+                done = done.saturating_add(file["bytes"].as_u64().unwrap_or(0));
                 Ok::<_, io::Error>(())
             })
         };
@@ -398,8 +398,8 @@ fn extract(path: &Path, destination: &Path, mut report: impl FnMut(u64)) -> io::
                 return Ok(());
             }
             input.write_all(&bytes[..n])?;
-            sent += n as u64;
-            let progress = 90 + ((100 * sent / total).min(99) * 9 / 100);
+            sent = sent.saturating_add(n as u64);
+            let progress = 90 + share(sent, total) * 9 / 100;
             if progress > last {
                 report(progress);
                 last = progress;
@@ -416,7 +416,14 @@ fn extract(path: &Path, destination: &Path, mut report: impl FnMut(u64)) -> io::
 }
 
 fn percent(bytes: u64, source: &Value) -> u64 {
-    (100 * bytes / source["bytes"].as_u64().unwrap_or(1).max(1)).min(99)
+    share(bytes, source["bytes"].as_u64().unwrap_or(1))
+}
+
+/// The percentage of `total` that is done. It stays below 100 until the work ends.
+fn share(done: u64, total: u64) -> u64 {
+    done.saturating_mul(100)
+        .checked_div(total)
+        .map_or(0, |percent| percent.min(99))
 }
 
 fn bearer_token(token: &str) -> bool {
@@ -621,7 +628,7 @@ fn verify_transfer(source: &Value, dest: &Path, success: bool) -> io::Result<()>
 fn model_digest(dest: &Path) -> io::Result<Digest> {
     let mut file = File::open(dest)?;
     let mut digest = Digest::default();
-    let mut buffer = [0; 32 * 1024];
+    let mut buffer = vec![0; 32 * 1024];
     loop {
         let n = file.read(&mut buffer)?;
         if n == 0 {

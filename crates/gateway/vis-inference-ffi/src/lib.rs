@@ -46,11 +46,14 @@ fn reply(f: impl FnOnce() -> Reply) -> *mut c_char {
 /// # Safety
 /// Keep the NUL-terminated input valid for the lifetime of the returned borrow.
 unsafe fn string<'a>(s: *const c_char) -> Result<&'a str, Value> {
-    if !s.is_null()
-        && let Ok(text) = unsafe { CStr::from_ptr(s) }.to_str()
-        && !text.is_empty()
-    {
-        return Ok(text);
+    if !s.is_null() {
+        // SAFETY: the pointer is not null, and the caller gives a NUL-terminated string.
+        let text = unsafe { CStr::from_ptr(s) };
+        if let Ok(text) = text.to_str()
+            && !text.is_empty()
+        {
+            return Ok(text);
+        }
     }
     Err(error(
         "invalid_arguments",
@@ -60,6 +63,7 @@ unsafe fn string<'a>(s: *const c_char) -> Result<&'a str, Value> {
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn vis_transcribe_status(dir: *const c_char) -> *mut c_char {
+    // SAFETY: the caller keeps `dir` valid until this call returns.
     reply(|| Ok(transcription::status(Path::new(unsafe { string(dir)? }))))
 }
 
@@ -69,8 +73,9 @@ unsafe extern "C" fn vis_transcribe_open(dir: *const c_char, out: *mut *mut Hand
         if out.is_null() {
             return Err(error("invalid_arguments", "Missing output pointer"));
         }
-        // The output slot may be uninitialized on entry.
+        // SAFETY: `out` is not null and the caller owns the slot. It may be uninitialized.
         unsafe { out.write(ptr::null_mut()) };
+        // SAFETY: the caller keeps `dir` valid until this call returns.
         let dir = Path::new(unsafe { string(dir)? });
         transcription::verify(dir)?;
         let model = Transcriber::open(dir).map_err(|e| error("model_load_failed", &e))?;
@@ -79,11 +84,15 @@ unsafe extern "C" fn vis_transcribe_open(dir: *const c_char, out: *mut *mut Hand
             running: Mutex::new(()),
             cancelled: AtomicBool::new(false),
         });
+        // SAFETY: as above. The caller now owns the handle.
         unsafe { out.write(Box::into_raw(handle)) };
         Ok(json!({"event":"ready"}))
     })
 }
 
+/// # Safety
+/// `handle` is null or comes from `vis_transcribe_open` and stays open during the call.
+/// `language` and `mode` are null or NUL-terminated strings that stay valid as long.
 unsafe fn run(
     handle: *const Handle,
     recording: Recording<'_>,
@@ -92,13 +101,16 @@ unsafe fn run(
     progress: Progress,
     context: *mut c_void,
 ) -> Reply {
+    // SAFETY: the caller gives null or an open handle.
     let handle = unsafe { handle.as_ref() }
         .ok_or_else(|| error("invalid_arguments", "Missing transcriber"))?;
     let _guard = handle
         .running
         .try_lock()
         .map_err(|_| error("busy", "Transcriber is busy"))?;
+    // SAFETY: the caller keeps both strings valid during the call.
     let language = transcription::language(unsafe { string(language)? })?;
+    // SAFETY: as above.
     let mode = transcription::mode(unsafe { string(mode)? })?;
     let mut report = |percent| {
         if let Some(callback) = progress {
@@ -121,7 +133,9 @@ unsafe fn run(
     let mut transcript = Transcript::default();
     transcript.append(0, result);
     let mut output = transcript.into_json();
-    output["text"] = Value::String(text);
+    if let Some(output) = output.as_object_mut() {
+        output.insert("text".into(), Value::String(text));
+    }
     report(100);
     Ok(output)
 }
@@ -136,6 +150,7 @@ unsafe extern "C" fn vis_transcribe_wav(
     context: *mut c_void,
 ) -> *mut c_char {
     reply(|| {
+        // SAFETY: the caller keeps `path` valid until this call returns.
         let path = Path::new(unsafe { string(path)? });
         let file = Wav::open(path)
             .ok()
@@ -146,6 +161,7 @@ unsafe extern "C" fn vis_transcribe_wav(
                     "Expected nonempty 16 kHz PCM16 or float32 WAV",
                 )
             })?;
+        // SAFETY: this function has the same contract as `run`.
         unsafe {
             run(
                 handle,
@@ -184,6 +200,7 @@ unsafe extern "C" fn vis_transcribe_pcm(
         if !pcm.iter().all(|v| v.is_finite()) {
             return Err(error("invalid_pcm", "Non-finite PCM sample"));
         }
+        // SAFETY: this function has the same contract as `run`.
         unsafe {
             run(
                 handle,
@@ -199,6 +216,7 @@ unsafe extern "C" fn vis_transcribe_pcm(
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn vis_transcribe_cancel(handle: *const Handle) {
+    // SAFETY: the caller gives null or an open handle.
     if let Some(handle) = unsafe { handle.as_ref() } {
         handle.cancelled.store(true, Ordering::Relaxed);
     }
@@ -207,6 +225,7 @@ unsafe extern "C" fn vis_transcribe_cancel(handle: *const Handle) {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn vis_transcribe_close(handle: *mut Handle) {
     if !handle.is_null() {
+        // SAFETY: the handle comes from `vis_transcribe_open`, and the caller closes it once.
         drop(unsafe { Box::from_raw(handle) });
     }
 }
@@ -214,6 +233,7 @@ unsafe extern "C" fn vis_transcribe_close(handle: *mut Handle) {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn vis_transcribe_free(json: *mut c_char) {
     if !json.is_null() {
+        // SAFETY: the string comes from `reply`, and the caller frees it once.
         drop(unsafe { CString::from_raw(json) });
     }
 }

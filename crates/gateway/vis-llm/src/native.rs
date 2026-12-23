@@ -113,13 +113,21 @@ impl NativeHttp {
     }
 }
 
+/// When the connection may serve the next request.
+enum Keep {
+    /// The peer closes it, or did not promise to keep it.
+    Never,
+    /// After the last byte of the body.
+    AtEnd,
+    /// Now: the reader has the whole message, only the end of the framing can be missing.
+    Now,
+}
+
 struct ResponseState {
     lease: Option<client::Lease>,
     framing: Body,
-    reuse: bool,
+    keep: Keep,
     aborted: bool,
-    /// The reader has the whole message, so only the end of the framing can be missing.
-    finished: bool,
     reader: Option<Waker>,
 }
 
@@ -128,7 +136,12 @@ impl ResponseState {
         let Some(lease) = self.lease.take() else {
             return false;
         };
-        if self.reuse && (self.finished || matches!(self.framing, Body::Fixed(0))) {
+        let keep = match self.keep {
+            Keep::Never => false,
+            Keep::AtEnd => matches!(self.framing, Body::Fixed(0)),
+            Keep::Now => true,
+        };
+        if keep {
             lease.idle(core::mem::replace(&mut self.framing, Body::Fixed(0)));
         }
         true
@@ -175,7 +188,10 @@ impl ByteStream for ResponseBody {
     }
 
     fn finish(self: Pin<&mut Self>) {
-        self.0.lock().finished = true;
+        let mut state = self.0.lock();
+        if matches!(state.keep, Keep::AtEnd) {
+            state.keep = Keep::Now;
+        }
     }
 }
 
@@ -212,9 +228,12 @@ impl HttpPort for NativeHttp {
             let state = Arc::new(Lock::new(ResponseState {
                 lease: Some(lease),
                 framing: response.body,
-                reuse: response.reuse,
+                keep: if response.reuse {
+                    Keep::AtEnd
+                } else {
+                    Keep::Never
+                },
                 aborted: false,
-                finished: false,
                 reader: None,
             }));
             Ok(HttpResponse {

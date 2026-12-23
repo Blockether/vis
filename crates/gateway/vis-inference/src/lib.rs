@@ -376,7 +376,7 @@ fn env_path(name: &str) -> Option<PathBuf> {
 }
 
 /// Each update of these tables is complete, so a panic elsewhere leaves them usable.
-fn lock<T>(value: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+fn lock<T>(value: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     value
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
