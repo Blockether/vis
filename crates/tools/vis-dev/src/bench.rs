@@ -5,14 +5,18 @@
 //!   cargo run --bin vis-bench -- run --vis <bin> --runtimes <dir> --resources <dir>
 //!                                   [--store <dir>] [--quick] [--json <file>]
 //!                                   [--check <thresholds.json>] [--only a,b]
+//!                                   [--baseline <older bin>]
 //!
 //! `--runtimes` is a runtime package store and `--resources` the jail resources,
 //! as `tools/stage-linux-jail-test` stages them. The bench never reads `~/.vis`.
 //!
 //! The provider is a loopback fixture that answers at once, so each number is
 //! gateway time, not model time. Each gateway gets a private home and port.
+//! `--baseline` also times an older binary in turns with `--vis` on the same host
+//! and fails when a metric of `--check` is much slower in two comparisons.
 //! `bench store` makes a large store once; `bench run` uses a copy of it.
 
+mod compare;
 mod gateway;
 mod http;
 mod provider;
@@ -57,6 +61,7 @@ struct Options {
     out: Option<PathBuf>,
     json: Option<PathBuf>,
     check: Option<PathBuf>,
+    baseline: Option<PathBuf>,
     only: Vec<String>,
     quick: bool,
     sessions: usize,
@@ -101,6 +106,7 @@ fn parse(root: &Path, args: &[&str]) -> io::Result<Options> {
             "--out" => options.out = Some(path),
             "--json" => options.json = Some(path),
             "--check" => options.check = Some(path),
+            "--baseline" => options.baseline = Some(path),
             "--only" => options.only = value.split(',').map(str::to_owned).collect(),
             "--sessions" => options.sessions = number(value)?,
             "--events" => {
@@ -110,6 +116,11 @@ fn parse(root: &Path, args: &[&str]) -> io::Result<Options> {
         }
     }
     options.vis = options.vis.canonicalize()?;
+    if options.baseline.is_some() && options.check.is_none() {
+        return Err(io::Error::other(
+            "--baseline needs --check <thresholds.json>",
+        ));
+    }
     let (Some(runtimes), Some(resources)) = (&options.runtimes, &options.resources) else {
         return Err(io::Error::other(
             "bench needs --runtimes <runtime package store> and --resources <jail resources>",
@@ -204,9 +215,38 @@ fn wanted(options: &Options, group: &str) -> bool {
 }
 
 fn run_all(options: &Options) -> io::Result<()> {
+    let report = measure(options, &options.vis)?;
+    let mut output = json!({
+        "binary": options.vis,
+        "build": build_id(&options.vis),
+        "host": format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS),
+        "quick": options.quick,
+        "results": report.0,
+    });
+    let absolute = options
+        .check
+        .as_ref()
+        .map_or(Ok(()), |path| check(path, &output));
+    let relative = match (&options.baseline, &options.check) {
+        (Some(baseline), Some(limits)) if absolute.is_ok() => {
+            compare::run(options, baseline, limits, &mut output)
+        }
+        _ => Ok(()),
+    };
+    if let Some(path) = &options.json {
+        fs::write(
+            path,
+            serde_json::to_vec_pretty(&output).map_err(io::Error::other)?,
+        )?;
+    }
+    absolute.and(relative)
+}
+
+/// Time each wanted group of one gateway binary.
+fn measure(options: &Options, binary: &Path) -> io::Result<Report> {
     let provider = Provider::start()?;
     let setup = Setup {
-        binary: options.vis.clone(),
+        binary: binary.to_path_buf(),
         runtimes: options.runtimes.clone(),
         resources: options.resources.clone(),
         provider: provider.addr,
@@ -232,23 +272,7 @@ fn run_all(options: &Options) -> io::Result<()> {
     {
         big(&setup, store, options, reps, &mut report)?;
     }
-    let output = json!({
-        "binary": options.vis,
-        "build": build_id(&options.vis),
-        "host": format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS),
-        "quick": options.quick,
-        "results": report.0,
-    });
-    if let Some(path) = &options.json {
-        fs::write(
-            path,
-            serde_json::to_vec_pretty(&output).map_err(io::Error::other)?,
-        )?;
-    }
-    if let Some(path) = &options.check {
-        check(path, &output)?;
-    }
-    Ok(())
+    Ok(report)
 }
 
 fn build_id(binary: &Path) -> String {

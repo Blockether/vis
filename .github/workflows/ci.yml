@@ -305,6 +305,9 @@ jobs:
   linux-jail:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
     name: Linux jail and gateway (${{ matrix.runner }})
+    permissions:
+      actions: read
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -368,12 +371,41 @@ jobs:
           tools/build --elf-map "$RUNNER_TEMP/vis.map" --release -p vis-gateway-server --bin vis
           wc -c target/release/vis
           python3 tools/bench/language-size "$RUNNER_TEMP/vis.map" | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Time the gateway against the regression limits
+      - name: Get the last main gateway that passed the timing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: bench-gateway-${{ matrix.runner }}
+        run: |
+          # Without it, for example on the first run, only the absolute limits apply.
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$NAME&per_page=100" --jq '
+            [.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == "main"
+              and .workflow_run.head_repository_id == .workflow_run.repository_id)]
+            | sort_by(.created_at) | last | .id // empty') || id=
+          mkdir -p "$RUNNER_TEMP/bench-gateway"
+          if [ -n "$id" ] &&
+              gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/bench-gateway.zip" &&
+              unzip -q "$RUNNER_TEMP/bench-gateway.zip" -d "$RUNNER_TEMP/bench-gateway"; then
+            chmod +x "$RUNNER_TEMP/bench-gateway/vis"
+          else
+            echo "::warning::No earlier main gateway to compare with"
+          fi
+      - name: Time the gateway against the limits and the last main gateway
         run: |
           jail="$RUNNER_TEMP/vis-linux-jail"
+          old="$RUNNER_TEMP/bench-gateway/vis"
+          baseline=()
+          if [ -x "$old" ]; then baseline=(--baseline "$old"); fi
           cargo run --bin vis-bench -- run --quick --only cold,session,turn,queue,reads \
             --vis target/release/vis --runtimes "$jail/runtimes" --resources "$jail" \
-            --check tools/bench/thresholds.json --json target/bench.json
+            --check tools/bench/thresholds.json --json target/bench.json "${baseline[@]}"
+      - name: Keep this main gateway for the next comparison
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-gateway-${{ matrix.runner }}
+          path: target/release/vis
+          retention-days: 30
+          overwrite: true
       - name: Keep the timing report
         if: always()
         uses: actions/upload-artifact@v4
