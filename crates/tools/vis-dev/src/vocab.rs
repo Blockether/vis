@@ -6,7 +6,7 @@ use serde_json::Value;
 use crate::{openapi::read_schema, variant};
 
 /// The Rust name, the schema file and the pointer of each vocabulary.
-const VOCABULARIES: &[(&str, &str, &str)] = &[
+pub(crate) const VOCABULARIES: &[(&str, &str, &str)] = &[
     ("AgentStatus", "agents", "/$defs/agent/properties/status"),
     (
         "AgentRunStatus",

@@ -8,6 +8,7 @@ mod attach;
 mod config_schema;
 mod extension_schema;
 mod openapi;
+mod shapes;
 mod speech_catalog;
 mod time_names;
 mod view_rules;
@@ -67,7 +68,7 @@ fn generate(root: &Path, check: bool) -> std::io::Result<()> {
             root.join(format!("contract/engine/prompts/{name}.txt")),
         )?);
     }
-    let outputs: Vec<(PathBuf, Vec<u8>)> = vec![
+    let mut outputs: Vec<(PathBuf, Vec<u8>)> = vec![
         (
             root.join("crates/gateway/vis-events/src/attach_limits.rs"),
             attach_limits.into_bytes(),
@@ -176,6 +177,10 @@ fn generate(root: &Path, check: bool) -> std::io::Result<()> {
             asset("crates/gateway/vis-llm-providers/src/models.dev.json")?,
         ),
     ];
+    let contract = root.join("crates/wire/vis-contract/src");
+    for (name, source) in shapes::generate(root)? {
+        outputs.push((contract.join(name), source.into_bytes()));
+    }
     let mut stale = false;
     for (path, text) in outputs {
         let current = std::fs::read(&path).unwrap_or_default();
