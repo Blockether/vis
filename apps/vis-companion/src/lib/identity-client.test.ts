@@ -45,8 +45,8 @@ afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
 it('claims with the host link and pins that gateway', async () => {
   await claimGateway(module, `vis://owner/${gateway}#${secret}`, signal());
-  expect(body(0)).toEqual({ secret: Array(32).fill(0xcd), human: 'human', client: 'client', nonce: id });
-  expect(body(1)).toEqual({ attempt: id, owner: 'owner', human: 'human-proof', client: 'client-proof' });
+  expect(body(1)).toEqual({ secret: Array(32).fill(0xcd), human: 'human', client: 'client', nonce: id });
+  expect(body(2)).toEqual({ attempt: id, owner: 'owner', human: 'human-proof', client: 'client-proof' });
   expect(pinnedGateway()).toEqual(new Uint8Array(32).fill(0xab));
 });
 
@@ -55,7 +55,18 @@ it('refuses another link shape and a second gateway before it sends a claim proo
   expect(request).not.toHaveBeenCalled();
   pinGateway(new Uint8Array(32).fill(1));
   await expect(claimGateway(module, `vis://owner/${gateway}#${secret}`, signal())).rejects.toThrow('another gateway');
-  expect(request.mock.calls.map(([path]) => path)).toEqual(['/v1/identity/claim/begin']);
+  expect(request.mock.calls.map(([path]) => path)).toEqual(['/v1/identity/status', '/v1/identity/claim/begin']);
+});
+
+it('never sends the owner secret to a gateway that the link does not name', async () => {
+  for (const other of [Array(32).fill(1), Array(31).fill(0xab), null]) {
+    request.mockClear();
+    replies.status = { gateway: other, claimed: false };
+    await expect(claimGateway(module, `vis://owner/${gateway}#${secret}`, signal())).rejects.toThrow();
+    expect(request.mock.calls.map(([path]) => path)).toEqual(['/v1/identity/status']);
+  }
+  expect(join.enrollOwner).not.toHaveBeenCalled();
+  expect(pinnedGateway()).toBeNull();
 });
 
 it('logs in only to the pinned gateway and keeps the ticket out of storage', async () => {
@@ -83,7 +94,7 @@ it('stops every call when the login ends', async () => {
 it('joins through the bound attempt and pins the gateway only when it applies', async () => {
   channel.connectBrowser.mockImplementation(async (_scan: string, port: BrowserPort) => {
     expect(port.gatewayId).toEqual(new Uint8Array(32).fill(0xab));
-    expect(await port.begin('scan', 'human', 'client', id)).toBe('join');
+    expect(await port.begin('scan', 'human', 'client', id)).toEqual({ document: 'join', expiresAt: 1 });
     expect(pinnedGateway()).toBeNull();
     expect(await port.apply('human-proof', 'client-proof', 'Bob', 'signed-name')).toEqual(id);
     return null;

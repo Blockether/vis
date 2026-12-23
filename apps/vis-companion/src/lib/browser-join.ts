@@ -8,7 +8,8 @@ type Signed = { document: Uint8Array; humanProof: Uint8Array; clientProof: Uint8
 export interface PersonChannel extends Omit<VerifiedOffer, 'begin'> {
   readonly mode: 'person';
   readonly gatewayEpoch: number;
-  challenge(publicKeys: Evidence): Promise<Uint8Array>;
+  // `expiresAt` of the channel is an upper bound. The gateway names the real end here.
+  challenge(publicKeys: Evidence): Promise<{ document: Uint8Array; expiresAt: number }>;
   // Resolve only after acknowledgement of these exact bytes.
   submit(proofs: Signed): Promise<void>;
 }
@@ -218,15 +219,17 @@ export function prepareBrowserJoin(scan: string, channel: PersonChannel, module:
       const clientNonce = crypto.getRandomValues(new Uint8Array(32));
       const [client, human] = await Promise.all([identity(pair.clientEvidence), identity(pair.humanEvidence)]);
       check();
-      const raw = await challenge({ client: pair.clientEvidence, human: pair.humanEvidence, clientNonce: clientNonce.slice() });
+      const { document: raw, expiresAt: end } = await challenge({ client: pair.clientEvidence, human: pair.humanEvidence, clientNonce: clientNonce.slice() });
       check();
+      // The gateway may only shorten the window that this page allows.
+      if (!Number.isSafeInteger(end) || end <= Date.now() || end > expiresAt) throw new Error('Invalid invitation window');
       const document = checkedDocument(raw, { client_invitation: {
         enrollment: {
           client_nonce: Array.from(clientNonce), client_purpose: 'interactive', gateway_epoch: gatewayEpoch,
           human, human_epoch: 0, surface: 'browser',
         },
-        expires_at: expiresAt, link: scan, pinned_human: null,
-      } }, Array.from(gatewayId), client, expiresAt);
+        expires_at: end, link: scan, pinned_human: null,
+      } }, Array.from(gatewayId), client, end);
       const { humanProof, clientProof } = await pair.sign(document);
       check();
       await submit({ document: document.slice(), humanProof: humanProof.slice(), clientProof: clientProof.slice() });

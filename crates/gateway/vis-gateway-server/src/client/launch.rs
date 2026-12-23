@@ -22,7 +22,7 @@ pub(crate) fn host_address(home: &Path) -> io::Result<Option<String>> {
     Ok(Some(address.to_owned()))
 }
 
-fn loopback(host: &str) -> bool {
+pub(crate) fn loopback(host: &str) -> bool {
     host == "localhost"
         || crate::server::host_name(host)
             .parse::<std::net::IpAddr>()

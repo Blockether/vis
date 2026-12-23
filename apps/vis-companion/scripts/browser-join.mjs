@@ -46,7 +46,7 @@ async function exercise(change) {
   const expiresAt = Date.now() + 59000;
   let sent, client, human;
   const prompt = await prepareBrowserJoin(scan, {
-    scan, gatewayId, expiresAt, gatewayEpoch: 1, mode: 'person', inviter: 'Alice', machine: 'Home',
+    scan, gatewayId, expiresAt: expiresAt + 500, gatewayEpoch: 1, mode: 'person', inviter: 'Alice', machine: 'Home',
     active: () => true,
     async challenge(keys) {
       client = text(keys.client);
@@ -67,7 +67,9 @@ async function exercise(change) {
       if (change === 'expiry') document.expires_at++;
       if (change === 'surface') enrollment.surface = 'native';
       if (change === 'dismiss') prompt.dismiss();
-      return enc.encode(JSON.stringify(document) + (change === 'space' ? ' ' : ''));
+      const end = change === 'late' ? expiresAt + 60000 : change === 'past' ? Date.now() - 1 : expiresAt;
+      if (change === 'late' || change === 'past') document.client_invitation.expires_at = end;
+      return { document: enc.encode(JSON.stringify(document) + (change === 'space' ? ' ' : '')), expiresAt: end };
     },
     async submit({ document, humanProof, clientProof }) {
       sent = { document: text(document), humanProof: text(humanProof), clientProof: text(clientProof) };
@@ -158,7 +160,7 @@ for (const engine of [chromium, webkit]) {
     check(first.client, first.sent.clientProof, first.sent.document, 'vis-client-proof+jws');
     check(first.human, first.sent.humanProof, first.sent.document, 'vis-client-enrollment+jws');
     await page.reload();
-    for (const change of ['role', 'nonce', 'pin', 'link', 'human', 'client', 'epoch', 'expiry', 'surface', 'dismiss', 'space', 'refuse']) {
+    for (const change of ['role', 'nonce', 'pin', 'link', 'human', 'client', 'epoch', 'expiry', 'surface', 'dismiss', 'space', 'late', 'past', 'refuse']) {
       const result = await page.evaluate(exercise, change);
       assert.equal(result.ok, false, change);
       assert.equal(result.qr, null);

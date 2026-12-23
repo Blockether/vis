@@ -965,7 +965,8 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
                             any(target_os = "macos", target_os = "linux")
                         ))]
                         if let Some(opening) = opening.take() {
-                            identity::attach(opening, &startup_store).await?;
+                            let addresses = crate::client_proof::portal::pages::reachable_live(&options, port).await?;
+                            identity::attach(opening, &startup_store, addresses).await?;
                         }
                         let owners = startup_store.recover_turns(false).await.map_err(|error| io::Error::other(format!("Cannot reconcile abandoned turns: {error:?}")))?;
                         if !owners.is_empty() {

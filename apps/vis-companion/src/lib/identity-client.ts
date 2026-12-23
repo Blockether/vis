@@ -59,11 +59,21 @@ export function pinGateway(gateway: Uint8Array): void {
   localStorage.setItem(PIN, pin);
 }
 
+/** The gateway behind this page, by its own word. Compare it with a link or a pin. */
+async function currentGateway(signal: AbortSignal): Promise<Uint8Array> {
+  const { gateway } = record(await send('status', {}, signal));
+  if (!Array.isArray(gateway) || gateway.length !== 32 ||
+      !gateway.every(n => Number.isInteger(n) && n >= 0 && n <= 255)) throw new Error('Invalid reply');
+  return Uint8Array.from(gateway as number[]);
+}
+
 /** Take over a new gateway with the one link that its host printed. */
 export async function claimGateway(module: WebAssembly.Module, link: string, signal: AbortSignal): Promise<void> {
   const match = ownerLink.exec(link);
   if (!match) throw new Error('Invalid owner link');
   const gatewayId = fromHex(match[1]);
+  // A link opened at the wrong address must not hand its secret to that gateway.
+  if (toHex(await currentGateway(signal)) !== match[1]) throw new Error('This link belongs to another gateway');
   const secret = fromHex(match[2]);
   const encode = new TextEncoder();
   let human = '';
@@ -97,25 +107,23 @@ export async function claimGateway(module: WebAssembly.Module, link: string, sig
  * The gateway sends no names here: the page shows only its own address.
  */
 export async function joinGateway(module: WebAssembly.Module, scan: string, signal: AbortSignal) {
-  const { gateway } = record(await send('status', {}, signal));
-  if (!Array.isArray(gateway) || gateway.length !== 32 ||
-      !gateway.every(n => Number.isInteger(n) && n >= 0 && n <= 255)) throw new Error('Invalid reply');
-  const gatewayId = Uint8Array.from(gateway as number[]);
+  const gatewayId = await currentGateway(signal);
   const pin = pinnedGateway();
   if (pin && toHex(pin) !== toHex(gatewayId)) throw new Error('This browser belongs to another gateway');
   let pending: unknown;
   return connectBrowser(scan, {
     scan, mode: 'person', gatewayId, gatewayEpoch: EPOCH, closed: signal,
     inviter: 'Gateway owner', machine: location.host,
-    // The upper bound of an offer. The gateway enforces the real end.
+    // The upper bound of an offer. `begin` brings the real end.
     expiresAt: Date.now() + 60_000,
     active: () => !signal.aborted,
     async begin(invitation, human, client, nonce) {
       const reply = await send('join/begin', { scan: invitation, human, client, nonce }, signal);
-      if (record(reply).epoch !== EPOCH) throw new Error('Invalid reply');
+      const { epoch, expires_at } = record(reply);
+      if (epoch !== EPOCH || typeof expires_at !== 'number') throw new Error('Invalid reply');
       const next = attempt(reply);
       pending = next.attempt;
-      return next.document;
+      return { document: next.document, expiresAt: expires_at };
     },
     async apply(human, client, name, profile) {
       // Pin first, as in a claim: the reply can get lost.

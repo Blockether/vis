@@ -10,7 +10,8 @@ import { loadHost, stampShellHost } from './lib/host';
 import { perfActive } from './lib/perf';
 import { getAppearance, watchAppearance, watchThemePref } from './lib/storage';
 import { followSystemTheme, paintAppearance, paintStoredTheme, paintThemePref } from './lib/theme';
-import { attachToSession, IDENTITY_HASH, loadSigner } from './lib/identity-attach';
+import { attachToSession, loadSigner } from './lib/identity-attach';
+import { IDENTITY_HASH, takeIdentityLink } from './lib/identity-link';
 import { takeWebLaunch } from './lib/web-launch';
 import './index.css';
 
@@ -48,9 +49,19 @@ void loadHost();
 // A `vis-agent web` launch rides in the fragment. Take it out before the hash router
 // reads the address, so the used code never stays in the address bar or the history.
 const launch = typeof window === 'undefined' ? null : takeWebLaunch();
+// An owner link or an invitation leaves the address bar the same way.
+const invite = typeof window === 'undefined' ? null : takeIdentityLink();
+if (typeof window !== 'undefined') {
+  // A link opened in this tab changes only the fragment. Load again, before the router reads it.
+  window.addEventListener('hashchange', (event) => {
+    if (!location.hash.startsWith(`${IDENTITY_HASH}?`)) return;
+    event.stopImmediatePropagation();
+    location.reload();
+  });
+}
 // Chosen once per page load. The two roots never replace each other.
 const signedIn = typeof window !== 'undefined' && location.hash === IDENTITY_HASH;
-const identity = { signer: loadSigner, attach: attachToSession };
+const identity = { signer: loadSigner, attach: attachToSession, invite };
 
 const root = createRoot(document.getElementById('root')!);
 

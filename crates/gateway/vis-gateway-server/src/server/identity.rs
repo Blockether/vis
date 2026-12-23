@@ -59,7 +59,11 @@ pub(super) fn prepare(home: &Path, main: Option<PathBuf>) -> io::Result<Option<O
 }
 
 /// Give the portal the open store.
-pub(super) async fn attach(opening: Opening, store: &NativeStore) -> io::Result<()> {
+pub(super) async fn attach(
+    opening: Opening,
+    store: &NativeStore,
+    addresses: Vec<String>,
+) -> io::Result<()> {
     let Opening { prepared, places } = opening;
     let (projects, admin) = prepared
         .finish(store.clone())
@@ -68,6 +72,7 @@ pub(super) async fn attach(opening: Opening, store: &NativeStore) -> io::Result<
     PORTAL.with_borrow_mut(|slot| {
         if let Some(portal) = slot {
             portal.attach(Projects::new(projects, admin), places);
+            portal.reach(addresses);
         }
     });
     Ok(())
@@ -217,6 +222,8 @@ mod tests {
         }
 
         fn attach(&mut self, _: Projects, _: Places) {}
+
+        fn reach(&mut self, _: Vec<String>) {}
     }
 
     #[tokio::test(flavor = "current_thread")]

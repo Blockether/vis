@@ -57,11 +57,18 @@ export function invitations(call: Call, machine: string) {
   return {
     machine,
     async issue() {
-      const { modules, expires_at } = record(await call('invite', {}));
-      if (!Array.isArray(modules) || !modules.length || !modules.every(dark => typeof dark === 'boolean')) {
-        throw new Error('Invalid reply');
-      }
-      return { modules: modules as boolean[], expiresAt: count(expires_at) };
+      const { pages, expires_at } = record(await call('invite', { page: location.origin }));
+      return {
+        expiresAt: count(expires_at),
+        pages: list(pages).map(({ address, link, modules }) => {
+          // Without HTTPS the address has no link.
+          if (link === null) return { address: text(address), link, modules: [] };
+          if (!Array.isArray(modules) || !modules.length || !modules.every(dark => typeof dark === 'boolean')) {
+            throw new Error('Invalid reply');
+          }
+          return { address: text(address), link: text(link), modules: modules as boolean[] };
+        }),
+      };
     },
     async scan(code: string) {
       const { name, human, client, request, role, surface } = record(await call('invite/scan', { scan: code }));

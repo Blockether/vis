@@ -78,3 +78,22 @@ it('keeps the cause of a failed link private', async () => {
   expect(screen.queryByText(/private/)).toBeNull();
   expect(screen.getByLabelText('Owner link or invitation')).toHaveValue('');
 });
+
+it('follows an invitation from the address once, also for a browser that is signed in', async () => {
+  client.joinGateway.mockResolvedValue(null);
+  const invitation = `vis://invite/person/${'ab'.repeat(32)}#${'cd'.repeat(32)}`;
+  render(<IdentityHome signer={signer} attach={attach} invite={invitation} />);
+  expect(await screen.findByText('Could not use this link. Ask for a new one.')).toBeVisible();
+  expect(client.joinGateway.mock.calls.map(args => args[1])).toEqual([invitation]);
+  expect(client.signIn).not.toHaveBeenCalled();
+});
+
+it('claims with an owner link from the address only after Continue', async () => {
+  client.pinnedGateway.mockReturnValueOnce(null);
+  render(<IdentityHome signer={signer} attach={attach} invite={link} />);
+  expect(await screen.findByLabelText('Owner link or invitation')).toHaveValue(link);
+  expect(client.claimGateway).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+  expect(await screen.findByText('Owner page')).toBeVisible();
+  expect(client.claimGateway.mock.calls.map(args => args[1])).toEqual([link]);
+});

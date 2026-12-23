@@ -2,6 +2,7 @@ import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { isPersonInvitation, type EnrollmentPrompt } from '../lib/enrollment';
 import { type Call, claimGateway, joinGateway, pinnedGateway, Refused, signIn } from '../lib/identity-client';
 import type { Attach } from '../lib/identity-council';
+import { identityLink } from '../lib/identity-link';
 import { people } from '../lib/identity-people';
 import { Enrollment } from './Enrollment';
 import { MemberHome } from './MemberHome';
@@ -30,7 +31,7 @@ async function enter(signer: Signer, signal: AbortSignal): Promise<View> {
   return { phase: 'member', call };
 }
 
-/** The link is a secret. It stays in this field and never enters the address bar. */
+/** The link is a secret. Keep it out of the address bar and of every message. */
 async function follow(link: string, signer: Signer, signal: AbortSignal): Promise<View> {
   if (isPersonInvitation(link)) {
     const prompt = await joinGateway(await signer(), link, signal);
@@ -41,19 +42,21 @@ async function follow(link: string, signer: Signer, signal: AbortSignal): Promis
 }
 
 /** The signed-in page of one activated gateway. It never opens the paired fleet. */
-export function IdentityHome({ signer, attach }: { signer: Signer; attach: Attach }) {
+export function IdentityHome({ signer, attach, invite = null }: { signer: Signer; attach: Attach; invite?: string | null }) {
   const [view, setView] = useState<View>({ phase: 'busy' });
   const [round, setRound] = useState(0);
-  const [link, setLink] = useState('');
+  // An owner link works once, so it waits in the field for the person.
+  const [link, setLink] = useState(invite && !isPersonInvitation(invite) ? invite : '');
   const lease = useRef<AbortController | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     lease.current = controller;
-    enter(signer, controller.signal)
+    const invited = round === 0 && invite && isPersonInvitation(invite) ? invite : null;
+    (invited ? follow(invited, signer, controller.signal) : enter(signer, controller.signal))
       .then(next => { if (!controller.signal.aborted) setView(next); })
-      .catch(() => { if (!controller.signal.aborted) setView({ phase: 'refused' }); });
+      .catch(() => { if (!controller.signal.aborted) setView({ phase: invited ? 'failed' : 'refused' }); });
     return () => controller.abort();
-  }, [signer, round]);
+  }, [signer, round, invite]);
 
   function retry() {
     setView({ phase: 'busy' });
@@ -66,7 +69,7 @@ export function IdentityHome({ signer, attach }: { signer: Signer; attach: Attac
     if (!signal || !text) return;
     setLink('');
     setView({ phase: 'busy' });
-    void follow(text, signer, signal).catch((): View => ({ phase: 'failed' }))
+    void follow(identityLink(text) ?? text, signer, signal).catch((): View => ({ phase: 'failed' }))
       .then(next => { if (!signal.aborted) setView(next); });
   }
 

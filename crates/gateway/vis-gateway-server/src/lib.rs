@@ -272,6 +272,18 @@ pub fn main_with(args: Vec<String>) -> io::Result<()> {
                 let link = host::invite_owner(root, &options.home)
                     .map_err(|_| io::Error::other("Cannot invite an owner"))?;
                 println!("{}", link.as_str());
+                // The secret is spent, so a wrong address must not hide the link.
+                let pages = client_proof::portal::pages::reachable(&options, options.port)
+                    .map(|known| {
+                        client_proof::portal::pages::pages(known.iter().map(String::as_str), &link)
+                    })
+                    .unwrap_or_default();
+                for (address, page) in pages {
+                    match page {
+                        Some(page) => println!("{page}"),
+                        None => println!("{address} needs HTTPS to open this link in a browser"),
+                    }
+                }
                 return Ok(());
             }
             let mut lease = None;

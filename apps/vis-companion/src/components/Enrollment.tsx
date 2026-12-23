@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { applicantPath } from '../lib/applicantQr';
 import type { EnrollmentPrompt } from '../lib/enrollment';
+import { CopyButton } from './CopyButton';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Checkbox } from './ui/checkbox';
@@ -111,6 +112,7 @@ function Invitation({ prompt, onClose }: Props) {
         </Checkbox>
       )}
       {path && <ApprovalCode path={path} />}
+      {path && qr && <CopyButton text={qr}>Copy return code</CopyButton>}
       {(phase === 'sending' || phase === 'pending') && <p>Closing this screen does not withdraw your request.</p>}
       <div className="flex flex-wrap gap-(--layout-gap)">
         {phase === 'consent' && <Button ref={join} type="button" disabled={!store || invalid} onClick={() => { heading.current?.focus(); submit(store, name); }}>Join</Button>}
@@ -129,7 +131,7 @@ function InvitationStatus({ phase, inviter, ready }: { phase: Phase; inviter: st
       {phase === 'sending' && 'Sending request…'}
       {phase === 'expired' && 'Invitation expired. Ask for a new invitation.'}
       {(phase === 'failed' || (phase === 'pending' && !ready)) && <p role="alert">Could not confirm your request. Ask for a new invitation.</p>}
-      {ready && <>Waiting for approval. Show this QR code to <bdi>{inviter}</bdi>. You don’t have access yet.</>}
+      {ready && <>Waiting for approval. Show this QR code to <bdi>{inviter}</bdi> or send them the return code. You don’t have access yet.</>}
     </div>
   );
 }

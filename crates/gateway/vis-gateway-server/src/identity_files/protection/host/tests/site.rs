@@ -536,7 +536,16 @@ async fn the_owner_admits_one_person_who_never_manages_the_gateway() {
     assert!(login(&laptop).await.is_none());
 
     // A declined person gets nothing.
-    let issued = post("invite", &alice_auth, empty()).await.unwrap();
+    let page = json!({"page": "http://127.0.0.1:5373"});
+    let issued = post("invite", &alice_auth, page).await.unwrap();
+    assert_eq!(issued["pages"][0]["address"], "http://127.0.0.1:5373");
+    assert!(
+        issued["pages"][0]["link"]
+            .as_str()
+            .unwrap()
+            .starts_with("http://127.0.0.1:5373/#/identity?invite=vis%3A")
+    );
+    assert!(issued["pages"][0]["modules"].is_array());
     assert!(
         join("vis://invite/person/0#0", &eve, &tablet, None)
             .await

@@ -21,9 +21,14 @@ it('lists and removes people', async () => {
 
 it('issues, scans and decides one invitation', async () => {
   const review = { name: 'Bob', human: bob, client: 'c'.repeat(64), request: 'd'.repeat(64), role: 'Member', surface: 'Browser' };
-  const call = answers({ link: 'vis://invite', modules: [true, false], expires_at: 7 }, review, { decided: true });
+  vi.stubGlobal('location', { origin: 'https://vis.example.com' });
+  const page = { address: 'https://vis.example.com', link: 'https://vis.example.com/#/identity', modules: [true, false] };
+  const plain = { address: 'http://10.0.0.2:7890', link: null, modules: null };
+  const call = answers({ pages: [page, plain], expires_at: 7 }, review, { decided: true });
   const access = invitations(call, 'studio');
-  expect(await access.issue()).toEqual({ modules: [true, false], expiresAt: 7 });
+  expect(await access.issue()).toEqual({ pages: [page, { ...plain, modules: [] }], expiresAt: 7 });
+  expect(call).toHaveBeenCalledWith('invite', { page: 'https://vis.example.com' });
+  vi.unstubAllGlobals();
   expect(await access.scan('vis://applicant#1')).toEqual(review);
   expect(await access.decide(review.request, false)).toBe(true);
   expect(call).toHaveBeenLastCalledWith('invite/decide', { request: review.request, allow: false });
@@ -66,6 +71,9 @@ it('creates and opens a Personal session', async () => {
 it('refuses malformed replies', async () => {
   await expect(people(answers({ people: [{ human: 'short', name: 'Bob', role: 'Member' }] }))).rejects.toThrow();
   await expect(people(answers(null))).rejects.toThrow();
-  await expect(invitations(answers({ modules: ['yes'], expires_at: 1 }), 'm').issue()).rejects.toThrow();
+  vi.stubGlobal('location', { origin: 'https://vis.example.com' });
+  const broken = { address: 'https://vis.example.com', link: 'https://vis.example.com/', modules: ['yes'] };
+  await expect(invitations(answers({ pages: [broken], expires_at: 1 }), 'm').issue()).rejects.toThrow('Invalid reply');
+  vi.unstubAllGlobals();
   await expect(projects(answers({ projects: [{ id: 'p' }] }))).rejects.toThrow();
 });

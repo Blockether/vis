@@ -78,6 +78,11 @@ it('keeps keyboard focus and the live region through submission and expiry', asy
   expect(status?.textContent).toContain('Alice');
   expect(screen.getByText(/does not withdraw/)).toBeTruthy();
   await user.tab();
+  expect(document.activeElement).toBe(button('Copy return code'));
+  await user.keyboard('{Enter}');
+  await screen.findByText('Copied');
+  expect(await navigator.clipboard.readText()).toBe(code);
+  await user.tab();
   expect(document.activeElement).toBe(button('Close'));
   vi.setSystemTime(props.prompt.expiresAt);
   await screen.findByText(/Invitation expired/, {}, { timeout: 2000 });

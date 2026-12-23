@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { InvitePerson } from './InvitePerson';
 import { scanWithNativeScanner } from '../lib/scan';
@@ -16,6 +17,11 @@ afterEach(() => {
 });
 
 const code = 'vis://applicant#' + 'ab'.repeat(32);
+const at = (address: string) => ({
+  address, modules: Array<boolean>(441).fill(true),
+  link: `${address}/#/identity?invite=${encodeURIComponent('vis://invite/person/' + 'cd'.repeat(32) + '#' + 'ef'.repeat(32))}` as string | null,
+});
+const link = at('https://vis.example.com').link!;
 const review = {
   human: '11'.repeat(32), client: '22'.repeat(32), request: '33'.repeat(32),
   name: 'Bob' as string | null, role: 'Member', surface: 'Browser',
@@ -23,7 +29,7 @@ const review = {
 function owner() {
   return {
     machine: 'Studio',
-    issue: vi.fn(async () => ({ expiresAt: Date.now() + 30000, modules: Array<boolean>(441).fill(true) })),
+    issue: vi.fn(async () => ({ expiresAt: Date.now() + 30000, pages: [at('https://vis.example.com')] })),
     scan: vi.fn(async (_code: string) => review),
     decide: vi.fn(async (_request: string, _allow: boolean) => true),
   };
@@ -143,4 +149,70 @@ it('blocks leaving while an approval is pending', async () => {
   expect(screen.getByText('Member added')).toBeVisible();
   fireEvent.click(back);
   expect(onBack).toHaveBeenCalledOnce();
+});
+
+it('copies the invitation link and takes a pasted return code', async () => {
+  const access = owner();
+  const user = userEvent.setup();
+  render(<InvitePerson access={access} />);
+  await user.click(screen.getByRole('button', { name: 'Invite person' }));
+  await user.click(await screen.findByRole('button', { name: 'Copy invitation link' }));
+  await screen.findByText('Copied');
+  expect(await navigator.clipboard.readText()).toBe(link);
+  expect(document.body.innerHTML).not.toContain(link);
+  expect(screen.getByRole('button', { name: 'Check code' })).toBeDisabled();
+  await user.type(screen.getByLabelText('Return code'), ` ${code} `);
+  await user.click(screen.getByRole('button', { name: 'Check code' }));
+  await screen.findByRole('button', { name: 'Approve' });
+  expect(access.scan).toHaveBeenCalledExactlyOnceWith(code);
+  expect(access.decide).not.toHaveBeenCalled();
+});
+
+it('refuses a pasted text that is not a return code', async () => {
+  const access = owner();
+  const user = userEvent.setup();
+  render(<InvitePerson access={access} />);
+  await user.click(screen.getByRole('button', { name: 'Invite person' }));
+  await user.type(await screen.findByLabelText('Return code'), link);
+  await user.click(screen.getByRole('button', { name: 'Check code' }));
+  await screen.findByRole('alert');
+  expect(access.scan).not.toHaveBeenCalled();
+});
+
+it('prefers an address that others can reach and explains the rest', async () => {
+  const access = owner();
+  const plain = { address: 'http://100.64.0.10:7890', link: null, modules: [] };
+  const pages = [at('http://127.0.0.1:5373'), at('https://vis.example.com'), plain];
+  access.issue.mockResolvedValue({ expiresAt: Date.now() + 30000, pages });
+  render(<InvitePerson access={access} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Invite person' }));
+  expect(await screen.findByRole('button', { name: 'https://vis.example.com', pressed: true })).toBeTruthy();
+  expect(screen.queryByText('This link works only on this computer.')).toBeNull();
+  expect(screen.queryByRole('button', { name: plain.address })).toBeNull();
+  expect(screen.getByText(plain.address)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'http://127.0.0.1:5373' }));
+  expect(screen.getByText('This link works only on this computer.')).toBeTruthy();
+});
+
+it('shows no invitation when no address can open it', async () => {
+  const access = owner();
+  access.issue.mockResolvedValue({ expiresAt: Date.now() + 30000, pages: [{ ...at('http://10.0.0.2:7890'), link: null }] });
+  render(<InvitePerson access={access} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Invite person' }));
+  expect(await screen.findByRole('alert')).toBeTruthy();
+});
+
+it.each([
+  ['another address', { ...at('https://vis.example.com'), link: at('https://evil.example').link }],
+  ['no HTTPS', at('http://192.168.1.5:7890')],
+  ['a path in the address', at('https://vis.example.com/other')],
+])('refuses an invitation link with %s', async (_name, page) => {
+  const access = owner();
+  access.issue.mockResolvedValue({ expiresAt: Date.now() + 30000, pages: [page] });
+  render(<InvitePerson access={access} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Invite person' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not confirm the request.');
+  expect(access.issue).toHaveBeenCalledOnce();
+  expect(screen.queryByRole('img', { name: 'Invitation QR code' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Copy invitation link' })).toBeNull();
 });

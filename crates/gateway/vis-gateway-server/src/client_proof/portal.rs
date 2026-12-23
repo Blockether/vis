@@ -1,6 +1,7 @@
 //! JSON operations of one activated gateway. The HTTP layer checks the origin
 //! and hides the reason of every refusal.
 mod council;
+pub(crate) mod pages;
 use super::{
     Invalid, Kind,
     credentials::Credential,
@@ -78,6 +79,16 @@ pub(crate) trait Portal {
 
     /// Give the portal the project shares and Council once the main store is open.
     fn attach(&mut self, projects: Projects, places: Places);
+
+    /// Addresses for browser links, best first.
+    fn reach(&mut self, addresses: Vec<String>);
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Invite {
+    /// The origin of the owner's page, which can be a proxy.
+    page: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -201,6 +212,15 @@ fn read<T: DeserializeOwned>(body: &[u8]) -> Result<T, Invalid> {
     serde_json::from_slice(body).map_err(|_| Invalid)
 }
 
+fn modules(link: &str) -> Result<Vec<bool>, Invalid> {
+    Ok(qrcode::QrCode::new(link.as_bytes())
+        .map_err(|_| Invalid)?
+        .into_colors()
+        .into_iter()
+        .map(|c| c == qrcode::Color::Dark)
+        .collect())
+}
+
 fn empty(body: &[u8]) -> Result<(), Invalid> {
     (body == b"{}").then_some(()).ok_or(Invalid)
 }
@@ -231,6 +251,10 @@ impl<I: Installation> Portal for Site<I> {
     fn attach(&mut self, projects: Projects, places: Places) {
         self.council = Some(Council::new(projects.clone(), places));
         self.projects = Some(projects);
+    }
+
+    fn reach(&mut self, addresses: Vec<String>) {
+        self.addresses = addresses;
     }
 }
 
@@ -476,17 +500,22 @@ impl<I: Installation> Site<I> {
                 Ok(json!({"people": rows.into_iter().map(row).collect::<Vec<_>>()}))
             }
             "invite" => {
-                empty(body)?;
+                let Invite { page } = read(body)?;
                 let issued = self.invite(target, credential)?;
-                let modules: Vec<_> = qrcode::QrCode::new(issued.link.as_bytes())
-                    .map_err(|_| Invalid)?
-                    .into_colors()
-                    .into_iter()
-                    .map(|c| c == qrcode::Color::Dark)
-                    .collect();
-                Ok(
-                    json!({"link": issued.link, "modules": modules, "expires_at": issued.expires_at}),
-                )
+                let known = self.addresses.iter().map(String::as_str);
+                // The advertised address, when set, stays first.
+                let addresses = known.clone().take(1).chain(page.as_deref()).chain(known);
+                let mut rows = Vec::new();
+                for (address, link) in pages::pages(addresses, &issued.link) {
+                    let modules = link.as_deref().map(modules).transpose()?;
+                    rows.push(json!({"address": address, "link": link, "modules": modules}));
+                }
+                Ok(json!({
+                    "link": issued.link,
+                    "modules": modules(&issued.link)?,
+                    "expires_at": issued.expires_at,
+                    "pages": rows,
+                }))
             }
             "invite/scan" => {
                 let Scan { scan } = read(body)?;

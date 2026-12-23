@@ -1,9 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
+import { reachOf } from '../lib/endpoints';
+import { isPersonInvitation } from '../lib/enrollment';
+import { identityLink } from '../lib/identity-link';
+import { CopyButton } from './CopyButton';
 import { QrScanner } from './QrScanner';
 import { ChevronIcon } from './icons';
 import { Button } from './ui/button';
+import { Input } from './ui/input';
 
-type Offer = { expiresAt: number; modules: boolean[] };
+// An address without HTTPS has no link: a browser would not make keys there.
+type Page = { address: string; link: string | null; modules: boolean[] };
+type Offer = { expiresAt: number; pages: Page[] };
 type Review = { name: string | null; human: string; client: string; request: string; role: string; surface: string };
 
 // The owner channel binds these actions to one machine, login and invitation.
@@ -26,7 +33,17 @@ function valid({ human, client, request, role, surface, name }: Review) {
     [human, client, request].every(id => typeof id === 'string' && /^[a-f0-9]{64}$/.test(id));
 }
 
-function InvitationCode({ modules }: Pick<Offer, 'modules'>) {
+function validPage({ address, link, modules }: Page) {
+  if (link === null) return true;
+  // The owner picks by address, so the link must open exactly that address.
+  if (!link.startsWith(`${address}/#/identity?invite=`)) return false;
+  if (!/^https:\/\/[^/?#]+$/.test(address) && reachOf(address) !== 'loopback') return false;
+  const width = Math.sqrt(modules.length);
+  return isPersonInvitation(identityLink(link) ?? '') && width >= 21 && width <= 177 && (width - 21) % 4 === 0 &&
+    modules.every(bit => typeof bit === 'boolean');
+}
+
+function InvitationCode({ modules }: Pick<Page, 'modules'>) {
   const width = Math.sqrt(modules.length);
   const side = width + 8;
   const path = modules.map((dark, i) => dark
@@ -80,10 +97,8 @@ function Invitation({ access, onBack }: Props) {
     void run({ step: 'issuing' }, async () => {
       const offer = await access.issue();
       const left = offer.expiresAt - Date.now();
-      const width = Math.sqrt(offer.modules.length);
       if (!Number.isSafeInteger(offer.expiresAt) || left <= 0 || left > 60000 ||
-          !Array.isArray(offer.modules) || width < 21 || width > 177 || (width - 21) % 4 ||
-          !offer.modules.every(bit => typeof bit === 'boolean')) return { step: 'failed' };
+          !offer.pages.some(page => page.link) || !offer.pages.every(validPage)) return { step: 'failed' };
       return { step: 'invite', offer };
     });
   }
@@ -137,9 +152,10 @@ function InvitationStep({ state, show, issue, scan, decide }: {
       return <output>Creating invitation…</output>;
     case 'invite':
       return <>
-        <p>Ask the new member to scan this code in Companion. Then scan their return code.</p>
-        <InvitationCode modules={state.offer.modules} />
+        <p>Send the new member this link, or let them scan the code. It opens in their browser and works for one minute. Then scan or paste their return code.</p>
+        <InvitationPages pages={state.offer.pages} />
         <Button onClick={() => show({ step: 'scan', offer: state.offer })}>Scan return QR</Button>
+        <ReturnCode onSubmit={code => scan(state.offer, code)} />
       </>;
     case 'scan':
       return <QrScanner onResult={code => scan(state.offer, code)}
@@ -166,6 +182,40 @@ function InvitationStep({ state, show, issue, scan, decide }: {
     case 'declined':
       return <output>Request declined</output>;
   }
+}
+
+function InvitationPages({ pages }: Pick<Offer, 'pages'>) {
+  const open = pages.filter(page => page.link);
+  const closed = pages.filter(page => !page.link);
+  const [chosen, choose] = useState(() => (open.find(page => reachOf(page.address) !== 'loopback') ?? open[0])?.address);
+  const page = open.find(({ address }) => address === chosen);
+  if (!page?.link) return null;
+  return <>
+    {open.length > 1 && <div role="group" aria-label="Address" className="flex flex-wrap gap-(--layout-gap)">
+      {open.map(({ address }) => (
+        <Button key={address} variant={address === chosen ? undefined : 'outline'} aria-pressed={address === chosen}
+          onClick={() => choose(address)}><bdi>{address}</bdi></Button>
+      ))}
+    </div>}
+    <InvitationCode modules={page.modules} />
+    {reachOf(page.address) === 'loopback' && <p>This link works only on this computer.</p>}
+    <CopyButton key={page.address} text={page.link}>Copy invitation link</CopyButton>
+    {closed.length > 0 && <div className="type-control-caption text-muted">
+      <p>These addresses need HTTPS before someone can join:</p>
+      <ul>{closed.map(({ address }) => <li key={address}><bdi>{address}</bdi></li>)}</ul>
+    </div>}
+  </>;
+}
+
+function ReturnCode({ onSubmit }: { onSubmit: (code: string) => void }) {
+  const [code, setCode] = useState('');
+  return (
+    <form className="flex flex-wrap gap-(--layout-gap)" onSubmit={event => { event.preventDefault(); onSubmit(code.trim()); }}>
+      <Input aria-label="Return code" placeholder="Paste return code" autoComplete="off" value={code}
+        onChange={event => setCode(event.target.value)} />
+      <Button type="submit" variant="outline" disabled={!code.trim()}>Check code</Button>
+    </form>
+  );
 }
 
 function JoinRequest({ review, busy, decide }: { review: Review; busy: boolean; decide: (allow: boolean) => void }) {

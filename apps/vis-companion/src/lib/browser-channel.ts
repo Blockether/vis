@@ -6,7 +6,7 @@ import { returnQr, type EnrollmentPrompt } from './enrollment';
 export interface BrowserPort extends Omit<PersonChannel, 'challenge' | 'submit'> {
   // The host invalidates this lease permanently on suspension or disconnect.
   readonly closed: AbortSignal;
-  begin(scan: string, human: string, client: string, nonce: number[]): Promise<string>;
+  begin(scan: string, human: string, client: string, nonce: number[]): Promise<{ document: string; expiresAt: number }>;
   apply(humanProof: string, clientProof: string, name: string | null, signature: string): Promise<number[]>;
 }
 
@@ -28,10 +28,10 @@ export async function connectBrowser(scan: string, port: BrowserPort, module: We
       if (phase !== 'fresh' || !active()) throw new Error('Inactive channel');
       phase = 'spent';
       person = human.slice();
-      const document = await begin(scan, decode.decode(human), decode.decode(client), Array.from(clientNonce));
+      const { document, expiresAt: end } = await begin(scan, decode.decode(human), decode.decode(client), Array.from(clientNonce));
       if (!active() || typeof document !== 'string' || document.length > 4096) throw new Error('Invalid challenge');
       phase = 'challenged';
-      return encode.encode(document);
+      return { document: encode.encode(document), expiresAt: end };
     },
     async submit(proofs) {
       if (phase !== 'challenged' || !active()) throw new Error('Inactive channel');

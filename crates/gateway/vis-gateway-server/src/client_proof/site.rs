@@ -100,6 +100,7 @@ pub(crate) struct Site<I> {
     /// Present once the main store is open.
     pub(super) projects: Option<projects::Projects>,
     pub(super) council: Option<council::Council>,
+    pub(super) addresses: Vec<String>,
 }
 
 /// One unfinished login. It grants nothing and expires with its challenge.
@@ -141,6 +142,7 @@ impl<I: Installation> Site<I> {
             desk: None,
             projects: None,
             council: None,
+            addresses: Vec::new(),
         };
         if let Some(owner) = site.installation.owner()? {
             let (roster, people, ledger, db, evidence) = site.read(&owner)?;

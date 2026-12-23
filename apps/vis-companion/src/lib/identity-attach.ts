@@ -5,9 +5,6 @@ import type { Attach } from './identity-council';
 import { sessionHash } from './router';
 import { loadConnections } from './storage';
 
-/** The address of the signed-in page. It carries no link and no secret. */
-export const IDENTITY_HASH = '#/identity';
-
 /**
  * Put the copy in the ordinary draft and open that session. The reload starts a new
  * root, so the signed-in page and the paired fleet never share one.
