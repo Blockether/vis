@@ -57,6 +57,8 @@
 - Companion follows the checkout. The gateway keeps its old build until a restart. After gateway or contract changes,
   run `cargo build --bin vis` and stop the gateway on 17890. launchd (`local.vis.dev.gateway`) starts it again
   from `target/debug/vis`. Never start it by hand or from a copy of the binary.
+  Its job file is `gateway.plist` in the dev home, with `ProcessType` `Interactive`. Never use `launchctl submit`:
+  macOS then runs the gateway and its builds like a background service, about four times slower.
 - Changed runtime package or SDK: run its `build-package macos-arm64 <dir>` and put the result in
   `home/.vis/runtimes/<id>/<version>` of the dev home before the restart. The gateway does not do this in dev.
 - Restart without asking. Then check that `/healthz` shows the current protocol, and report any turns that stopped.
