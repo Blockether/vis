@@ -1,4 +1,6 @@
 //! A provider registration belongs to one admitted session and worker generation.
+mod absent;
+
 use super::*;
 use std::{
     cell::Cell,
@@ -16,6 +18,7 @@ pub(super) struct Scopes {
     generation: Cell<u64>,
     loaded: RefCell<BTreeMap<String, Loaded>>,
     loading: ScopeLoads,
+    absent: absent::Absent,
 }
 
 struct Loaded {
@@ -51,6 +54,7 @@ impl Scopes {
 
     pub(super) fn invalidate(&self, root: Option<&Path>) {
         self.generation.set(self.generation.get().wrapping_add(1));
+        self.absent.clear();
         let root = root.map(|root| root.canonicalize().unwrap_or_else(|_| root.into()));
         self.loaded
             .borrow_mut()
@@ -106,6 +110,19 @@ impl AuthFlight {
             }
         })
     }
+}
+
+/// The extensions, approvals and configuration that decide which packages a scope has.
+fn reviewed_files(home: &Path, user: &Path, root: Option<&Path>) -> Vec<PathBuf> {
+    let config = vis_config::ConfigPaths {
+        home: home.to_string_lossy().into_owned(),
+        root: root.map(|root| root.to_string_lossy().into_owned()),
+    };
+    crate::host::extensions::directories(home, user, root)
+        .map(|(_, path)| path)
+        .chain([home.join("extension-approvals")])
+        .chain(config.all().into_iter().map(PathBuf::from))
+        .collect()
 }
 
 fn revoked() -> ApiError {
@@ -388,6 +405,16 @@ impl Installed {
                 .admitted(session, root.as_deref(), sources, package.root());
         let starts = turn && package.descriptor().roles.contains(&Role::Extension);
         if admitted.is_none() && !starts {
+            let scope = absent::Scope {
+                root: root.clone(),
+                sources,
+                runtime: package.root().to_owned(),
+            };
+            // Read before the review, so a change during the review asks for a new one.
+            let stamp = absent::Stamp::of(reviewed_files(&home, &user, root.as_deref()));
+            if stamp.is_some_and(|stamp| scopes.absent.holds(&scope, stamp)) {
+                return Ok(None);
+            }
             let resources = self.resources.as_deref().ok_or_else(config_error)?;
             let declares = crate::host::extensions::Installed::declares_providers(
                 self.home.clone(),
@@ -399,6 +426,11 @@ impl Installed {
             .await
             .unwrap_or(true);
             if !declares {
+                if let Some(stamp) = stamp
+                    && generation == scopes.generation.get()
+                {
+                    scopes.absent.note(scope, stamp);
+                }
                 return Ok(None);
             }
         }

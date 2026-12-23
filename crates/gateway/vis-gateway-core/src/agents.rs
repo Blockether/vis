@@ -2,7 +2,7 @@
 
 use crate::{
     ApiError, Gateway, council,
-    services::ApiFuture,
+    services::{ApiFuture, RouteRow},
     store::{ModelPin, SessionFacts},
     turns::{Call, Operation, Query},
 };
@@ -1122,10 +1122,9 @@ fn priority_list(setting: &Value) -> &Value {
 /// Resolve against one project catalog and its cached limits, never a request per model.
 fn ordered_routes(
     setting: &Value,
-    snapshot: &Value,
+    rows: &[RouteRow],
     ready: impl Fn(&str) -> bool,
 ) -> Vec<ModelPin> {
-    let providers = snapshot["providers"].as_array().into_iter().flatten();
     let mut listed = Vec::new();
     let mut live = Vec::new();
     for pair in priority_list(setting)
@@ -1134,15 +1133,10 @@ fn ordered_routes(
         .flatten()
         .filter_map(model_pair)
     {
-        let Some(row) = providers.clone().find(|row| row["id"] == pair.provider) else {
+        let Some(row) = rows.iter().find(|row| row.provider == pair.provider) else {
             continue;
         };
-        let status = &row["status"];
-        if (status["is_authenticated"] == false && status["auth_state"] != "unverified")
-            || !row["models"]
-                .as_array()
-                .is_some_and(|models| models.iter().any(|m| m == &pair.model))
-        {
+        if !row.is_usable || !row.models.contains(&pair.model) {
             continue;
         }
         if ready(&pair.provider) {
@@ -1165,11 +1159,8 @@ async fn configured_routes(
     if priority_list(&setting).as_array().is_none_or(Vec::is_empty) {
         return Ok(None);
     }
-    let router = &gw.services().routing;
-    let snapshot = router
-        .snapshot_scoped(crate::services::Probe::None, sid)
-        .await?;
-    scoped_routes(gw, &setting, &snapshot, sid).await
+    let rows = gw.services().routing.route_rows(sid).await?;
+    scoped_routes(gw, &setting, &rows, sid).await
 }
 
 /// The routes of a session in priority order. A provider that the router or the session's
@@ -1177,12 +1168,12 @@ async fn configured_routes(
 pub(crate) async fn scoped_routes(
     gw: &Gateway,
     setting: &Value,
-    snapshot: &Value,
+    rows: &[RouteRow],
     sid: &str,
 ) -> Result<Option<Vec<ModelPin>>, ApiError> {
     let routing = &gw.services().routing;
     let blocked = routing.project_blocked(sid).await?;
-    let routes = ordered_routes(setting, snapshot, |id| {
+    let routes = ordered_routes(setting, rows, |id| {
         !blocked.contains(id) && routing.route_available(id)
     });
     if routes.is_empty() && setting["mode"] == "custom" {
@@ -2625,7 +2616,8 @@ mod tests {
                     vec![previous.clone()],
                 ] {
                     let fleet = json!({"providers":[{"id":provider,"models":models}]});
-                    let routes = ordered_routes(&setting, &fleet, |_| true);
+                    let routes =
+                        ordered_routes(&setting, &RouteRow::from_snapshot(&fleet), |_| true);
                     assert_eq!(routes[0].model, *models.last().unwrap());
                     assert_eq!(routes.len(), models.len());
                 }
@@ -2645,15 +2637,23 @@ mod tests {
             ("cost", "gpt-6-luna"),
         ] {
             let setting = json!({"mode":"recommended", "preset":preset,"custom":[]});
-            assert_eq!(ordered_routes(&setting, &fleet, |_| true)[0].model, model);
+            assert_eq!(
+                ordered_routes(&setting, &RouteRow::from_snapshot(&fleet), |_| true)[0].model,
+                model
+            );
         }
         let custom = json!({"mode":"custom","preset":"balanced","custom":[
             {"provider":"other","model":"missing"}, {"provider":"other","model":"local"},
             {"provider":"openai-codex","model":"gpt-6-luna"}]});
-        let routes = ordered_routes(&custom, &fleet, |id| id != "other");
+        let routes = ordered_routes(&custom, &RouteRow::from_snapshot(&fleet), |id| {
+            id != "other"
+        });
         assert_eq!(routes.len(), 1);
         assert_eq!(routes[0].model, "gpt-6-luna");
-        assert_eq!(ordered_routes(&custom, &fleet, |_| false)[0].model, "local");
+        assert_eq!(
+            ordered_routes(&custom, &RouteRow::from_snapshot(&fleet), |_| false)[0].model,
+            "local"
+        );
     }
 
     /// Rule 6: a project provider that its project's health blocks is skipped when routes
@@ -2695,9 +2695,14 @@ mod tests {
         let setting = json!({"mode":"custom","preset":"balanced","custom":[
             {"provider":"project","model":"m"}, {"provider":"machine","model":"n"}]});
         let first = |sid| {
-            ready(scoped_routes(&gw, &setting, &fleet, sid))
-                .unwrap()
-                .unwrap()[0]
+            ready(scoped_routes(
+                &gw,
+                &setting,
+                &RouteRow::from_snapshot(&fleet),
+                sid,
+            ))
+            .unwrap()
+            .unwrap()[0]
                 .provider
                 .clone()
         };

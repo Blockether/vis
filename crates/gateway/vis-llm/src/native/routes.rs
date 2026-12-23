@@ -15,7 +15,7 @@ use std::{
 };
 use vis_gateway_core::{
     ApiError,
-    services::{ApiFuture, Probe, ProviderOp, ProviderRoutes, Routing},
+    services::{ApiFuture, Probe, ProviderOp, ProviderRoutes, RouteRow, Routing},
     store::{ModelPin, SessionFacts},
 };
 use vis_llm_providers::{
@@ -503,7 +503,13 @@ impl Routes {
     async fn fleet(&self, probe: Probe) -> Value {
         self.scoped_fleet(probe, Vec::new()).await
     }
-    async fn scoped_fleet(&self, probe: Probe, mut project: Vec<ProjectProviderRow>) -> Value {
+    /// The providers of the machine and of a project, after the checks that `probe` allows.
+    /// Drop the project rows that the person removed.
+    async fn checked_fleet(
+        &self,
+        probe: Probe,
+        project: &mut Vec<ProjectProviderRow>,
+    ) -> Vec<router::Provider> {
         if !project.is_empty() {
             let config = self.credentials.config.borrow();
             project.retain(|row| !config.suppressed.contains(&row.provider.id));
@@ -533,13 +539,18 @@ impl Routes {
         }
         poll_rows(work).await;
         let mut fleet = self.driver.fleet();
-        for row in &project {
+        for row in project.iter() {
             if let Some(base) = fleet.iter_mut().find(|p| p.id == row.provider.id) {
                 *base = row.provider.clone();
             } else {
                 fleet.push(row.provider.clone());
             }
         }
+        fleet
+    }
+    async fn scoped_fleet(&self, probe: Probe, mut project: Vec<ProjectProviderRow>) -> Value {
+        let fleet = self.checked_fleet(probe, &mut project).await;
+        let config = self.driver.config();
         let (primary, fallback) = router::selections(&fleet, config.tags.view());
         let rows = fleet
             .iter()
@@ -1063,6 +1074,29 @@ impl Routing for Routes {
     fn snapshot_scoped<'a>(&'a self, probe: Probe, session: &'a str) -> ApiFuture<'a, Value> {
         let project = self.hooks.project_fleet(session, probe);
         Box::pin(async move { Ok(self.scoped_fleet(probe, project.await?).await) })
+    }
+    fn route_rows<'a>(&'a self, session: &'a str) -> ApiFuture<'a, Vec<RouteRow>> {
+        Box::pin(async move {
+            let mut project = self.hooks.project_fleet(session, Probe::None).await?;
+            let fleet = self.checked_fleet(Probe::None, &mut project).await;
+            let rows = fleet.iter().map(|row| {
+                let own = project.iter().find(|own| own.provider.id == row.id);
+                let is_usable = row.shared.is_some()
+                    || own
+                        .map(|own| own.status.clone())
+                        .or_else(|| self.driver.probe_status(&row.id))
+                        .is_none_or(|status| RouteRow::is_usable(&status));
+                RouteRow {
+                    provider: row.id.clone(),
+                    is_usable,
+                    models: catalog::offered_models(preset(&row.id).copied(), &row.models)
+                        .into_iter()
+                        .map(|model| model.name.clone())
+                        .collect(),
+                }
+            });
+            Ok(rows.collect())
+        })
     }
     fn default_model(&self) -> ApiFuture<'_, ModelPin> {
         Box::pin(async {

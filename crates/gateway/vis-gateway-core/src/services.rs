@@ -20,6 +20,38 @@ pub enum Probe {
     All,
 }
 
+/// What the route order needs of a provider: a small part of its catalog row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RouteRow {
+    pub provider: String,
+    /// False only when a check found that nobody is signed in.
+    pub is_usable: bool,
+    pub models: Vec<String>,
+}
+
+impl RouteRow {
+    /// False only when `status` says that a check found nobody signed in.
+    pub fn is_usable(status: &Value) -> bool {
+        status["is_authenticated"] != false || status["auth_state"] == "unverified"
+    }
+
+    /// The rows of a whole catalog snapshot.
+    pub fn from_snapshot(snapshot: &Value) -> Vec<Self> {
+        let rows = snapshot["providers"].as_array().into_iter().flatten();
+        rows.filter_map(|row| {
+            let models = row["models"].as_array().into_iter().flatten();
+            Some(Self {
+                provider: row["id"].as_str()?.to_owned(),
+                is_usable: Self::is_usable(&row["status"]),
+                models: models
+                    .filter_map(|model| model.as_str().map(str::to_owned))
+                    .collect(),
+            })
+        })
+        .collect()
+    }
+}
+
 /// The router owns the model catalog and makes no live call for `Probe::None`.
 pub trait Routing {
     /// Refresh shared quota state without probing model catalogs.
@@ -34,6 +66,15 @@ pub trait Routing {
     /// Read the catalog in a session project, or use the machine catalog.
     fn snapshot_scoped<'a>(&'a self, probe: Probe, _session: &'a str) -> ApiFuture<'a, Value> {
         self.snapshot(probe)
+    }
+
+    /// The providers and models of `snapshot_scoped`, without the details that only a
+    /// picker shows. Each open of a session asks for them.
+    fn route_rows<'a>(&'a self, session: &'a str) -> ApiFuture<'a, Vec<RouteRow>> {
+        Box::pin(async move {
+            let snapshot = self.snapshot_scoped(Probe::None, session).await?;
+            Ok(RouteRow::from_snapshot(&snapshot))
+        })
     }
 
     /// Report whether a route can be tried now. Do not probe a provider.

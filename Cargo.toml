@@ -236,6 +236,9 @@ opt-level = 2
 [profile.dev.package.vis-events]
 opt-level = 2
 
+[profile.dev.package.vis-llm-providers]
+opt-level = 1
+
 # Keep path checks and tool replies short on shared development gateways.
 [profile.dev.package.vis-tools]
 opt-level = 1
