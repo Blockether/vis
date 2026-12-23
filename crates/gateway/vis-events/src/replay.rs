@@ -121,6 +121,14 @@ fn turn(event: &Event) -> Option<&str> {
     event.as_wire()["turn_id"].as_str()
 }
 
+fn block_field<'a>(event: &'a Event, key: &str) -> &'a Value {
+    event
+        .as_wire()
+        .get("block")
+        .and_then(|block| block.get(key))
+        .unwrap_or(&Value::Null)
+}
+
 fn is_terminal(event: &Event) -> bool {
     event.kind().is_some_and(Kind::is_terminal)
 }
@@ -130,10 +138,10 @@ fn same_key(before: &Event, after: &Event) -> bool {
         (Some(Kind::TurnProgress), Some(Kind::TurnProgress)) => true,
         (Some(Kind::BlockUpdated), Some(Kind::BlockUpdated)) => {
             // A client that misses a change of the same running block reads the step.
-            let running = |event: &Event| event.as_wire()["block"]["status"] == "running";
+            let running = |event: &Event| block_field(event, "status") == "running";
             running(before)
                 && running(after)
-                && before.as_wire()["block"]["id"] == after.as_wire()["block"]["id"]
+                && block_field(before, "id") == block_field(after, "id")
         }
         _ => false,
     }
@@ -145,7 +153,7 @@ fn retained(event: Rc<Event>, store: bool) -> Option<Rc<Event>> {
         Some(Kind::TurnProgress) => !["silent_ms", "busy_ms", "deadline_in_ms"]
             .iter()
             .any(|k| body.get(*k).is_some()),
-        Some(Kind::BlockUpdated) => !body["block"]["id"].is_null(),
+        Some(Kind::BlockUpdated) => !block_field(&event, "id").is_null(),
         _ => false,
     };
     if store || materialized {

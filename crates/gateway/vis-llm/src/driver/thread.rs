@@ -402,6 +402,17 @@ fn small_history(history: &[Value]) -> bool {
         <= MAX_HISTORY_BYTES
 }
 
+fn ask_for_threads(headers: &mut Headers) {
+    let beta = headers.entry("anthropic-beta".into()).or_default();
+    if beta.split(',').any(|v| v.trim() == BETA) {
+        return;
+    }
+    if !beta.is_empty() {
+        beta.push(',');
+    }
+    beta.push_str(BETA);
+}
+
 impl Plan {
     pub(super) fn invalid_input(&self) -> bool {
         self.invalid_input
@@ -417,35 +428,47 @@ impl Plan {
         self.encode(original, &mut FieldCache::default())
     }
 
+    /// The body without the prefix of the thread: its system, its tools and its first
+    /// `count` messages.
+    fn continuation(&self, count: usize, id: &str) -> Value {
+        let fields = self.body.as_object().into_iter().flatten();
+        let mut fields: serde_json::Map<_, _> = fields
+            .filter(|(key, _)| !matches!(key.as_str(), "system" | "tools"))
+            .map(|(key, value)| {
+                let value = if key == "messages" {
+                    let new = value.as_array().and_then(|rows| rows.get(count..));
+                    Value::Array(new.unwrap_or_default().to_vec())
+                } else {
+                    value.clone()
+                };
+                (key.clone(), value)
+            })
+            .collect();
+        fields.insert(
+            "thread".into(),
+            serde_json::json!({"type":"continue","previous_message_id":id}),
+        );
+        Value::Object(fields)
+    }
+
+    /// How many leading messages lose their thinking blocks.
+    fn stale_thinking(&self) -> usize {
+        let fields = &self.identity.fields;
+        let model = fields.get("model").and_then(Value::as_str);
+        // A fold can replace messages at the old indices. Let the binding
+        // check remove exactly the blocks that no longer match.
+        let is_bound = messages::preserves_thinking("anthropic", model.unwrap_or_default())
+            && fields
+                .pointer("/thinking/block_binding/prefix_mismatch_behavior")
+                .and_then(Value::as_str)
+                == Some("drop_block");
+        if is_bound { 0 } else { self.invalid_thinking }
+    }
+
     pub(super) fn encode(&self, original: &HttpRequest, cache: &mut FieldCache) -> HttpRequest {
         let mut wire = original.clone();
         let mut body = if let Some((count, cursor)) = &self.delta {
-            let mut fields = serde_json::Map::new();
-            for (key, value) in self.body.as_object().into_iter().flatten() {
-                match key.as_str() {
-                    "system" | "tools" => continue,
-                    "messages" => {
-                        fields.insert(
-                            key.clone(),
-                            Value::Array(
-                                value
-                                    .as_array()
-                                    .and_then(|rows| rows.get(*count..))
-                                    .unwrap_or_default()
-                                    .to_vec(),
-                            ),
-                        );
-                    }
-                    _ => {
-                        fields.insert(key.clone(), value.clone());
-                    }
-                }
-            }
-            fields.insert(
-                "thread".into(),
-                serde_json::json!({"type":"continue","previous_message_id":cursor.id}),
-            );
-            Value::Object(fields)
+            self.continuation(*count, &cursor.id)
         } else {
             self.body.clone()
         };
@@ -454,18 +477,7 @@ impl Plan {
             return wire;
         };
         if self.delta.is_none() && !self.bypass {
-            // A fold can replace messages at the old indices. Let the binding
-            // check remove exactly the blocks that no longer match.
-            let invalid_thinking = if messages::preserves_thinking(
-                "anthropic",
-                self.identity.fields["model"].as_str().unwrap_or_default(),
-            ) && self.identity.fields["thinking"]["block_binding"]["prefix_mismatch_behavior"]
-                == "drop_block"
-            {
-                0
-            } else {
-                self.invalid_thinking
-            };
+            let invalid_thinking = self.stale_thinking();
             let refused = &self.refused;
             let original = &self.starting_history;
             let mut index = 0;
@@ -504,13 +516,7 @@ impl Plan {
             }
         }
         if !self.disabled {
-            let beta = wire.headers.entry("anthropic-beta".into()).or_default();
-            if !beta.split(',').any(|v| v.trim() == BETA) {
-                if !beta.is_empty() {
-                    beta.push(',');
-                }
-                beta.push_str(BETA);
-            }
+            ask_for_threads(&mut wire.headers);
         }
         wire.body = messages::encode_body(&body, cache);
         wire

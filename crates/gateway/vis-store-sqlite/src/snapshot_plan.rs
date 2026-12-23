@@ -110,11 +110,11 @@ fn restore_turn<E: From<Invalid>>(
         for source in if steps.is_null() { &[] } else { vector(steps)? } {
             let source = fields(source)?;
             let mut step = value(&source, "step").clone();
-            let position = step["position"].as_i64().ok_or(INVALID)?;
+            let position = step.get("position").and_then(S::as_i64).ok_or(INVALID)?;
             if !step.is_object() {
                 return Err(INVALID.into());
             }
-            if step["status"] == "running" {
+            if crate::steps::is_running(&step) {
                 crate::steps::closed(&mut step, "interrupted");
             }
             crate::steps::rename(&mut step, &turn_id);
@@ -122,11 +122,12 @@ fn restore_turn<E: From<Invalid>>(
                 .map(|old| iteration_ids.get(old).map(|new| s(new)).ok_or(INVALID))
                 .transpose()?
                 .unwrap_or(S::Null);
+            let field = |key: &str| step.get(key).cloned().unwrap_or_default();
             let row = Fields::from([
                 ("session_turn_state_id".to_owned(), s(&state_id)),
                 ("position".to_owned(), json!(position)),
-                ("revision".to_owned(), step["revision"].clone()),
-                ("status".to_owned(), step["status"].clone()),
+                ("revision".to_owned(), field("revision")),
+                ("status".to_owned(), field("status")),
                 ("view".to_owned(), s(&step.to_string())),
                 ("iteration_id".to_owned(), call),
                 ("updated_at".to_owned(), json!(0)),

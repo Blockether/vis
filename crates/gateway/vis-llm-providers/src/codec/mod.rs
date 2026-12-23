@@ -673,11 +673,19 @@ struct ToolBuffer {
     name: String,
     arguments: String,
     started: bool,
-    ended: bool,
     overflow: bool,
+    end: ToolEnd,
+}
+
+#[derive(Debug, Default, Eq, PartialEq)]
+enum ToolEnd {
+    /// More arguments can arrive.
+    #[default]
+    Open,
+    Ended,
     /// The arguments ended and are not a JSON object. The finish reason says if the output
     /// limit cut them.
-    broken: bool,
+    Broken,
 }
 
 #[derive(Debug, Default)]
@@ -842,7 +850,7 @@ impl Output {
             .or_default()
             .tool
             .get_or_insert_with(ToolBuffer::default);
-        if b.ended {
+        if b.end != ToolEnd::Open {
             return;
         }
         if !id.is_empty() {
@@ -903,10 +911,10 @@ impl Output {
             return;
         };
         let Some(b) = slot.tool.as_mut() else { return };
-        if b.ended {
+        if b.end != ToolEnd::Open {
             return;
         }
-        b.ended = true;
+        b.end = ToolEnd::Ended;
         if !b.started || b.overflow {
             return;
         }
@@ -923,7 +931,7 @@ impl Output {
             self.reached_output = true;
             events.push(StreamEvent::ToolCallEnd { index, call });
         } else {
-            b.broken = true;
+            b.end = ToolEnd::Broken;
         }
     }
 
@@ -935,19 +943,24 @@ impl Output {
             let Some(b) = slot.tool.as_mut() else {
                 continue;
             };
-            if slot.part.is_some() || !b.started || b.overflow || !(is_cut || b.broken) {
+            if slot.part.is_some()
+                || !b.started
+                || b.overflow
+                || !(is_cut || b.end == ToolEnd::Broken)
+            {
                 continue;
             }
-            b.ended = true;
-            let input = if is_cut {
-                arguments::cut(&b.arguments)
+            b.end = ToolEnd::Ended;
+            let settled = if is_cut {
+                Ok(arguments::cut(&b.arguments))
             } else {
-                arguments::whole(&b.arguments).unwrap_or_else(|error| {
-                    let broken = &mut self.data.continuation.broken_calls;
-                    broken.insert(b.id.clone(), error);
-                    json!({})
-                })
+                arguments::whole(&b.arguments)
             };
+            let input = settled.unwrap_or_else(|error| {
+                let broken = &mut self.data.continuation.broken_calls;
+                broken.insert(b.id.clone(), error);
+                json!({})
+            });
             let call = ToolCall {
                 id: b.id.clone(),
                 name: b.name.clone(),

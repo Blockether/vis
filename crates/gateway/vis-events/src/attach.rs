@@ -262,7 +262,7 @@ fn revision_of(step: &Value) -> Value {
 
 /// Put the revision of one step at its position.
 fn place(steps: &mut Vec<Value>, row: Value) {
-    let position = row["position"].as_u64();
+    let position = row.get("position").and_then(Value::as_u64);
     match steps.binary_search_by_key(&position, |held| held["position"].as_u64()) {
         Ok(at) => {
             if let Some(held) = steps.get_mut(at) {
@@ -390,18 +390,24 @@ impl LiveTurn {
     /// The `attach_transcript` of this turn.
     pub fn wire(&self) -> Value {
         let mut wire = json!({"turn_id":self.turn_id,"start":self.start,"steps":self.steps});
-        if self.is_start_truncated {
-            wire["is_start_truncated"] = json!(true);
-        }
-        if let Some(step) = self
+        let open_step = self
             .step
             .as_ref()
-            .filter(|step| step["status"] == "running" && bytes(step) <= self.max_step_bytes)
-        {
-            wire["open_step"] = step.clone();
-        }
-        if let Some(progress) = &self.progress {
-            wire["progress"] = progress.clone();
+            .filter(|step| step["status"] == "running" && bytes(step) <= self.max_step_bytes);
+        let optional = [
+            (
+                "is_start_truncated",
+                self.is_start_truncated.then_some(Value::Bool(true)),
+            ),
+            ("open_step", open_step.cloned()),
+            ("progress", self.progress.clone()),
+        ];
+        if let Some(fields) = wire.as_object_mut() {
+            fields.extend(
+                optional
+                    .into_iter()
+                    .filter_map(|(key, value)| Some((key.to_owned(), value?))),
+            );
         }
         wire
     }

@@ -55,7 +55,7 @@ impl FieldCache {
             } else {
                 let start = out.len();
                 serde_json::to_writer(&mut out, value)?;
-                let encoded = &out[start..];
+                let encoded = out.get(start..).unwrap_or_default();
                 *entry = (encoded.len() <= 256 * 1024).then(|| (value.clone(), encoded.to_vec()));
             }
         }

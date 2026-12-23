@@ -109,7 +109,11 @@ pub fn edit_text(before: &str, changes: &[Value]) -> Result<EditedText, FileFaul
         let mut count = 0_usize;
         // A nonempty UTF-8 needle can only match at a character boundary.
         let finder = memchr::memmem::Finder::new(old);
-        while let Some(found) = finder.find(&before.as_bytes()[at..]) {
+        while let Some(found) = before
+            .as_bytes()
+            .get(at..)
+            .and_then(|rest| finder.find(rest))
+        {
             let found = at.checked_add(found).ok_or_else(invalid_span)?;
             if count == 0 {
                 start = found;

@@ -9,12 +9,16 @@
     )
 )]
 
-use std::process::ExitCode;
+use std::{
+    io::{self, Write as _},
+    process::ExitCode,
+};
 
 fn main() -> ExitCode {
     if let Some(result) = vis_gateway_server::rust_driver() {
         if let Err(error) = result {
-            eprintln!("{error}");
+            // The exit code still tells the failure when standard error is closed.
+            writeln!(io::stderr(), "{error}").unwrap_or_default();
             return ExitCode::FAILURE;
         }
         return ExitCode::SUCCESS;

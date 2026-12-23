@@ -284,7 +284,7 @@ fn line_preview(
         activity_line("deletion", removed, &mut truncated),
         activity_line("addition", added, &mut truncated),
     ];
-    Some((text, activity_diff(path, lines, 1, 1, truncated)))
+    Some((text, activity_diff(path, &lines, 1, 1, truncated)))
 }
 
 fn edit_preview(
@@ -394,7 +394,7 @@ fn render_preview(
     }
     let activity = activity_diff(
         path,
-        lines,
+        &lines,
         added,
         removed,
         truncated || shown < added.saturating_add(removed),
@@ -414,7 +414,7 @@ fn activity_line(kind: &str, text: &str, truncated: &mut bool) -> Value {
 
 fn activity_diff(
     path: &str,
-    lines: Vec<Value>,
+    lines: &[Value],
     added: usize,
     removed: usize,
     truncated: bool,

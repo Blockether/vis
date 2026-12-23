@@ -1108,6 +1108,32 @@ impl Routing for Routes {
     }
 }
 
+fn is_cloudflare_gateway(url: &str) -> bool {
+    let parts = url.trim_end_matches('/').split('/').collect::<Vec<_>>();
+    matches!(parts.as_slice(), ["https:", "", "gateway.ai.cloudflare.com", "v1", account, gateway, "compat"]
+        if [account, gateway].iter().all(|s| !s.is_empty()
+            && s.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))))
+}
+
+fn is_custom_id(id: &str) -> bool {
+    id.len() <= 64
+        && id.starts_with(|c: char| c.is_ascii_lowercase())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// An HTTP or HTTPS URL with a host, without credentials or a query.
+fn is_endpoint(url: &str) -> bool {
+    url.parse::<http::Uri>().is_ok_and(|uri| {
+        matches!(uri.scheme_str(), Some("https" | "http"))
+            && uri
+                .authority()
+                .is_some_and(|a| !a.as_str().contains('@') && !a.host().is_empty())
+            && uri.query().is_none()
+    })
+}
+
 fn provider_entry(id: &str, input: &Value) -> Result<ConfiguredProvider, ApiError> {
     let mut entry = ConfiguredProvider {
         id: id.into(),
@@ -1115,21 +1141,13 @@ fn provider_entry(id: &str, input: &Value) -> Result<ConfiguredProvider, ApiErro
         ..ConfiguredProvider::default()
     };
     if let Some(p) = preset(id) {
-        if id == "cloudflare-ai-gateway" {
-            let parts = entry
-                .base_url
-                .as_deref()
-                .unwrap_or_default()
-                .trim_end_matches('/')
-                .split('/')
-                .collect::<Vec<_>>();
-            if !matches!(parts.as_slice(),["https:", "", "gateway.ai.cloudflare.com","v1",account,gateway,"compat"] if [account,gateway].iter().all(|s| !s.is_empty() && s.bytes().all(|c|c.is_ascii_alphanumeric() || matches!(c,b'-'|b'_'))))
-            {
-                return Err(sdk_error(
-                    "invalid-request",
-                    "Enter the Cloudflare gateway URL ending in /compat.",
-                ));
-            }
+        if id == "cloudflare-ai-gateway"
+            && !is_cloudflare_gateway(entry.base_url.as_deref().unwrap_or_default())
+        {
+            return Err(sdk_error(
+                "invalid-request",
+                "Enter the Cloudflare gateway URL ending in /compat.",
+            ));
         }
         entry.base_url.get_or_insert_with(|| p.base_url.into());
         return Ok(entry);
@@ -1141,11 +1159,7 @@ fn provider_entry(id: &str, input: &Value) -> Result<ConfiguredProvider, ApiErro
             format!("no such provider preset: {id}"),
         ));
     };
-    if id.len() > 64
-        || !id.starts_with(|c: char| c.is_ascii_lowercase())
-        || !id
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    if !is_custom_id(id)
         || !matches!(
             style,
             "openai-compatible-chat" | "openai-compatible-responses" | "anthropic"
@@ -1156,18 +1170,7 @@ fn provider_entry(id: &str, input: &Value) -> Result<ConfiguredProvider, ApiErro
             "Invalid provider ID or API style.",
         ));
     }
-    if !entry
-        .base_url
-        .as_deref()
-        .and_then(|url| url.parse::<http::Uri>().ok())
-        .is_some_and(|uri| {
-            matches!(uri.scheme_str(), Some("https" | "http"))
-                && uri
-                    .authority()
-                    .is_some_and(|a| !a.as_str().contains('@') && !a.host().is_empty())
-                && uri.query().is_none()
-        })
-    {
+    if !entry.base_url.as_deref().is_some_and(is_endpoint) {
         return Err(sdk_error(
             "invalid-request",
             "Enter an HTTP or HTTPS base URL without credentials or a query.",

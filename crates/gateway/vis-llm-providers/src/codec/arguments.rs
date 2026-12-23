@@ -68,13 +68,13 @@ pub(super) fn cut(args: &str) -> Value {
     let mut open = Vec::new();
     let mut in_string = false;
     // Characters of the running escape that did not arrive yet.
-    let mut escape = 0;
+    let mut escape = 0_u8;
     let mut whole = 0;
     for (at, c) in args.char_indices() {
         match (in_string, escape, c) {
             (true, 5, 'u') => escape = 4,
             (true, 5, _) => escape = 0,
-            (true, 1.., _) => escape -= 1,
+            (true, 1.., _) => escape = escape.saturating_sub(1),
             (true, 0, '\\') => escape = 5,
             (_, _, '"') => in_string = !in_string,
             (false, _, '{') => open.push('}'),
@@ -85,7 +85,7 @@ pub(super) fn cut(args: &str) -> Value {
             _ => {}
         }
         if escape == 0 {
-            whole = at + c.len_utf8();
+            whole = at.saturating_add(c.len_utf8());
         }
     }
     let mut text = args.get(..whole).unwrap_or_default().to_owned();

@@ -97,7 +97,7 @@ struct PendingActivity {
 struct BlockActivity(Vec<Value>);
 
 impl BlockActivity {
-    fn record(&mut self, event: ActivityRecord) -> bool {
+    fn record(&mut self, event: &ActivityRecord) -> bool {
         let shell = matches!(event, ActivityRecord::Shell(_));
         let row = event.row();
         if shell
@@ -157,7 +157,7 @@ impl PendingActivity {
             .await;
             match next {
                 Ok(event) => {
-                    if activity.record(event)
+                    if activity.record(&event)
                         && let Some(view) = crate::activity_rows::projection(activity.0.clone())
                     {
                         publish(view).await;

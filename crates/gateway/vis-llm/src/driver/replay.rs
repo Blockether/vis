@@ -1,21 +1,59 @@
 use super::*;
-use vis_llm_providers::canonical::{Message, Role};
+use vis_llm_providers::canonical::{Message, Role, ToolCall};
+
+/// The calls of the last assistant message whose ids changed, as (saved, incoming).
+/// Each of them needs its result in the same order.
+#[derive(Default)]
+struct Renamed<'a> {
+    calls: Vec<(&'a str, &'a str)>,
+    results: usize,
+}
+
+impl<'a> Renamed<'a> {
+    /// `scope` is the turn and step of the results that follow the call.
+    fn call(&mut self, scope: Option<(u64, u64)>, old: &'a ToolCall, new: &'a ToolCall) -> bool {
+        let is_same = old.name == new.name
+            && old.input == new.input
+            && scope.is_some_and(|(turn, step)| {
+                new.id == format!("vis_t{turn}_i{step}_{}", self.calls.len())
+            });
+        self.calls.push((&old.id, &new.id));
+        is_same
+    }
+
+    fn result(&mut self, old: &str, new: &str) -> bool {
+        let is_same = self.calls.get(self.results) == Some(&(old, new));
+        self.results = self.results.saturating_add(1);
+        is_same
+    }
+
+    /// Forget the calls. False when one of them has no result.
+    fn close(&mut self) -> bool {
+        let is_answered = self.results == self.calls.len();
+        self.calls.clear();
+        is_answered
+    }
+}
+
+/// The incoming message names another route or finish than the saved one.
+fn contradicts(old: &Message, new: &Message) -> bool {
+    new.origin.is_some() && new.origin != old.origin
+        || new.finish.is_some() && new.finish != old.finish
+}
+
 // The store projects completed turns to public text and deterministic call IDs.
 // Check that projection against the driver's own completed reply. Never accept
 // edited text, pixels, arguments or unmatched call/result pairs.
 pub(super) fn settled(history: &[Message], incoming: &[Message]) -> bool {
-    let mut pending = Vec::new();
+    let mut pending = Renamed::default();
     for (index, (old, new)) in history.iter().zip(incoming).enumerate() {
         if old.role != new.role {
             return false;
         }
-        if pending.is_empty() && old == new {
+        if pending.calls.is_empty() && old == new {
             continue;
         }
-        if old.role == Role::Assistant
-            && (new.origin.is_some() && new.origin != old.origin
-                || new.finish.is_some() && new.finish != old.finish)
-        {
+        if old.role == Role::Assistant && contradicts(old, new) {
             return false;
         }
         let mut previous = old.parts.iter().filter(|p| {
@@ -23,26 +61,16 @@ pub(super) fn settled(history: &[Message], incoming: &[Message]) -> bool {
                 && new.origin.is_none()
                 && matches!(p.content, Content::Thinking { .. }))
         });
-        let mut results = 0;
+        pending.results = 0;
         for part in &new.parts {
             let Some(saved) = previous.next() else {
                 return false;
             };
-            match (&saved.content, &part.content) {
+            let is_same = match (&saved.content, &part.content) {
                 (Content::ToolCall(a), Content::ToolCall(b)) if a.id != b.id => {
-                    let Some((turn, step)) =
-                        history.get(index + 1).and_then(|m| m.parts.result_scope())
-                    else {
-                        return false;
-                    };
-                    if old.role != Role::Assistant
-                        || a.name != b.name
-                        || a.input != b.input
-                        || b.id != format!("vis_t{turn}_i{step}_{}", pending.len())
-                    {
-                        return false;
-                    }
-                    pending.push((&a.id, &b.id));
+                    let next = history.get(index.saturating_add(1));
+                    let scope = next.and_then(|m| m.parts.result_scope());
+                    old.role == Role::Assistant && pending.call(scope, a, b)
                 }
                 (
                     Content::ToolResult {
@@ -56,31 +84,26 @@ pub(super) fn settled(history: &[Message], incoming: &[Message]) -> bool {
                         is_error: fails,
                     },
                 ) if a != b => {
-                    if old.role != Role::User
-                        || old.parts.result_scope() != new.parts.result_scope()
-                        || x != y
-                        || failed != fails
-                        || pending.get(results) != Some(&(a, b))
-                    {
-                        return false;
-                    }
-                    results += 1;
+                    old.role == Role::User
+                        && old.parts.result_scope() == new.parts.result_scope()
+                        && x == y
+                        && failed == fails
+                        && pending.result(a, b)
                 }
-                (a, b) if a == b => {}
-                _ => return false,
+                (a, b) => a == b,
+            };
+            if !is_same {
+                return false;
             }
         }
         if previous.next().is_some() {
             return false;
         }
-        if !pending.is_empty() && old.role != Role::Assistant {
-            if results != pending.len() {
-                return false;
-            }
-            pending.clear();
+        if old.role != Role::Assistant && !pending.close() {
+            return false;
         }
     }
-    pending.is_empty() && incoming.len() == history.len()
+    pending.calls.is_empty() && incoming.len() == history.len()
 }
 
 use vis_engine::cache::{MESSAGE_LIMIT, Namespace, ttl_ms};
@@ -139,8 +162,9 @@ impl Pool {
             return None;
         }
         let suffix = request.messages.get(prior.history.len()..)?;
-        if suffix.first()?.parts.kind() != Some(MessageKind::UserRequest)
-            || suffix[1..]
+        let (next, rest) = suffix.split_first()?;
+        if next.parts.kind() != Some(MessageKind::UserRequest)
+            || rest
                 .iter()
                 .any(|m| m.parts.kind() == Some(MessageKind::UserRequest))
         {
@@ -181,11 +205,13 @@ impl Pool {
                 Content::Text { text } | Content::ToolResult { text, .. } => text.len(),
                 Content::Thinking {
                     text, signature, ..
-                } => text.len() + signature.as_ref().map_or(0, String::len),
+                } => text
+                    .len()
+                    .saturating_add(signature.as_ref().map_or(0, String::len)),
                 Content::ToolCall(call) => call.input.to_string().len(),
-                _ => return,
+                Content::Audio { .. } | Content::Video { .. } | Content::Document { .. } => return,
             };
-            let Some(left) = remaining.checked_sub(bytes + std::mem::size_of_val(part)) else {
+            let Some(left) = remaining.checked_sub(bytes.saturating_add(size_of_val(part))) else {
                 return;
             };
             remaining = left;

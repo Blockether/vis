@@ -106,10 +106,7 @@ fn entry(path: &Path, access: Access) -> io::Result<PathBuf> {
 /// As [`std::fs::read`], or the policy refuses the path.
 pub fn read(path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
     let path = path.as_ref();
-    match door()? {
-        Some(door) => door.read(path),
-        None => fs::read(path),
-    }
+    door()?.map_or_else(|| fs::read(path), |door| door.read(path))
 }
 
 /// # Errors

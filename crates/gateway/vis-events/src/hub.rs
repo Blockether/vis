@@ -258,7 +258,7 @@ impl Hub {
             .and_then(|session| session.live_turn.as_mut())
             .filter(|turn| turn.turn_id() == turn_id)
         {
-            std::rc::Rc::make_mut(turn).seed_steps(revisions);
+            Rc::make_mut(turn).seed_steps(revisions);
         }
     }
 

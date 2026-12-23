@@ -4,6 +4,16 @@ use super::*;
 
 use vis_llm_providers::ports::{HttpResponse, PortError};
 
+fn safe_input(input: &Value, clean: &impl Fn(&str) -> bool) -> bool {
+    match input {
+        Value::String(s) => clean(s),
+        Value::Object(map) => map.iter().all(|(k, v)| clean(k) && safe_input(v, clean)),
+        Value::Array(values) => values.iter().all(|v| safe_input(v, clean)),
+        Value::Number(n) => clean(&n.to_string()),
+        Value::Null | Value::Bool(_) => true,
+    }
+}
+
 /// Per-call only. Keep earlier leases until the last attempt has finished.
 /// Reject the entire answer before any text, tool input or media is published.
 #[derive(Default)]
@@ -15,6 +25,18 @@ impl Secrets {
         if !value.is_empty() {
             self.0.borrow_mut().insert(value.to_owned());
         }
+    }
+
+    fn of(def: &Definition) -> Self {
+        let secrets = Self::default();
+        secrets.headers(&def.extra_headers);
+        if let Some(base) = &def.base_url {
+            secrets.add(base.trim().trim_end_matches('/'));
+        }
+        if let Some(path) = &def.responses_path {
+            secrets.add(path);
+        }
+        secrets
     }
 
     fn headers(&self, headers: &Headers) {
@@ -53,22 +75,19 @@ impl Secrets {
     fn permits(&self, reply: &FinalResponse) -> bool {
         let secrets = self.0.borrow();
         let clean = |text: &str| !secrets.iter().any(|value| text.contains(value));
-        fn safe_input(input: &Value, clean: &impl Fn(&str) -> bool) -> bool {
-            match input {
-                Value::String(s) => clean(s),
-                Value::Object(map) => map.iter().all(|(k, v)| clean(k) && safe_input(v, clean)),
-                Value::Array(values) => values.iter().all(|v| safe_input(v, clean)),
-                Value::Number(n) => clean(&n.to_string()),
-                _ => true,
-            }
-        }
         let mut text = String::new();
         for part in &reply.parts {
             match &part.content {
                 Content::Text { text: value } => text.push_str(value),
                 Content::ToolCall(tool)
                     if clean(&tool.id) && clean(&tool.name) && safe_input(&tool.input, &clean) => {}
-                _ => return false,
+                Content::ToolCall(_)
+                | Content::ToolResult { .. }
+                | Content::Thinking { .. }
+                | Content::Image { .. }
+                | Content::Audio { .. }
+                | Content::Video { .. }
+                | Content::Document { .. } => return false,
             }
         }
         clean(&text)
@@ -83,23 +102,51 @@ impl Secrets {
 
 struct CheckedHttp(Rc<dyn HttpPort>);
 
+/// Return to the host gate once, and ask for the next poll at once.
+async fn pass_gate() {
+    let mut first = true;
+    poll_fn(|cx| {
+        if std::mem::take(&mut first) {
+            cx.waker().wake_by_ref();
+            Poll::Pending
+        } else {
+            Poll::Ready(())
+        }
+    })
+    .await;
+}
+
 impl HttpPort for CheckedHttp {
     fn send(&self, request: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
         Box::pin(async move {
             // Return to the host gate before every send, including immediate retries.
-            let mut first = true;
-            poll_fn(|cx| {
-                if std::mem::take(&mut first) {
-                    cx.waker().wake_by_ref();
-                    Poll::Pending
-                } else {
-                    Poll::Ready(())
-                }
-            })
-            .await;
+            pass_gate().await;
             self.0.send(request).await
         })
     }
+}
+
+/// Drop what the call shares with its session, and every way to another route.
+fn isolate(call: &mut CallRequest, model: &str) {
+    call.extra_body = None;
+    call.history = None;
+    call.cache = None;
+    call.turn_features = Some(
+        [
+            "provider_fallback",
+            "refusal_fallback",
+            "vision_fallback_describe",
+        ]
+        .map(|name| (name.into(), Value::Bool(false)))
+        .into_iter()
+        .collect(),
+    );
+    let session = vis_codec::etag::sha256_hex(call.run.session_id.as_bytes());
+    let request = call.request_mut();
+    request.evicted_image = None;
+    request.cache_account = None;
+    request.cache_key = Some(format!("vis-private-{session}"));
+    model.clone_into(&mut request.model);
 }
 
 impl ModelDriver {
@@ -118,6 +165,24 @@ impl ModelDriver {
     /// configuration reload and account changes, even when the IDs stay the same.
     pub fn fleet_revision(&self) -> Rc<()> {
         self.0.revision.borrow().clone()
+    }
+
+    /// A driver with only `def` and fresh state. It shares the spend limit.
+    fn private_driver(&self, def: Definition) -> Self {
+        let mut builder = Self::builder(
+            Configured {
+                providers: vec![def],
+                ..Default::default()
+            },
+            Rc::new(CheckedHttp(self.0.http.clone())),
+            self.0.clock.clone(),
+            self.0.timer.clone(),
+            self.0.credentials.clone(),
+        )
+        .with_policy(Rc::new(()), self.0.timeouts)
+        .with_retry_policy(self.0.retry.clone());
+        builder.0.spend = self.0.spend.clone();
+        builder.build()
     }
 
     /// The host must authorize the session and route on each poll. This future
@@ -155,47 +220,9 @@ impl ModelDriver {
         {
             return None;
         }
-        let secrets = Secrets::default();
-        secrets.headers(&def.extra_headers);
-        if let Some(base) = &def.base_url {
-            secrets.add(base.trim().trim_end_matches('/'));
-        }
-        if let Some(path) = &def.responses_path {
-            secrets.add(path);
-        }
-        let mut builder = Self::builder(
-            Configured {
-                providers: vec![def],
-                ..Default::default()
-            },
-            Rc::new(CheckedHttp(self.0.http.clone())),
-            self.0.clock.clone(),
-            self.0.timer.clone(),
-            self.0.credentials.clone(),
-        )
-        .with_policy(Rc::new(()), self.0.timeouts)
-        .with_retry_policy(self.0.retry.clone());
-        builder.0.spend = self.0.spend.clone();
-        let private = builder.build();
-        call.extra_body = None;
-        call.history = None;
-        call.cache = None;
-        call.turn_features = Some(
-            [
-                "provider_fallback",
-                "refusal_fallback",
-                "vision_fallback_describe",
-            ]
-            .map(|name| (name.into(), Value::Bool(false)))
-            .into_iter()
-            .collect(),
-        );
-        let session = vis_codec::etag::sha256_hex(call.run.session_id.as_bytes());
-        let request = call.request_mut();
-        request.evicted_image = None;
-        request.cache_account = None;
-        request.cache_key = Some(format!("vis-private-{session}"));
-        request.model.clone_from(&route.model);
+        let secrets = Secrets::of(&def);
+        let private = self.private_driver(def);
+        isolate(&mut call, &route.model);
         let slot = Slot {
             private: Some(secrets),
             ..Slot::silent()

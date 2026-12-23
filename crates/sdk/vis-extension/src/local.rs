@@ -2,7 +2,7 @@
 
 use std::{
     cell::Cell,
-    io,
+    io::{self, Write as _},
     pin::Pin,
     sync::mpsc,
     task::{Context, Poll},
@@ -61,7 +61,8 @@ pub fn serve_local(
             };
             let result = runtime.block_on(serve_on(make(), reader, Replies(replies)));
             if let Err(error) = result {
-                eprintln!("{label}: {error}");
+                // No one is left to tell when standard error is closed too.
+                writeln!(io::stderr(), "{label}: {error}").unwrap_or_default();
             }
             runtime.shutdown_background();
         })?;
@@ -115,7 +116,7 @@ impl io::Read for Output {
             .get_mut(..count)
             .unwrap_or_default()
             .copy_from_slice(rest.get(..count).unwrap_or_default());
-        self.at += count;
+        self.at = self.at.saturating_add(count);
         Ok(count)
     }
 }
@@ -145,7 +146,7 @@ impl AsyncRead for Requests {
         let rest = self.chunk.get(self.at..).unwrap_or_default();
         let count = rest.len().min(buffer.remaining());
         buffer.put_slice(rest.get(..count).unwrap_or_default());
-        self.at += count;
+        self.at = self.at.saturating_add(count);
         Poll::Ready(Ok(()))
     }
 }

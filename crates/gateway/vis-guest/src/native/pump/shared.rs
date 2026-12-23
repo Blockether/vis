@@ -417,8 +417,8 @@ mod tests {
                     BTreeMap::new(),
                 )
                 .unwrap();
-            lane.live.state.lock().unwrap().extension_bound =
-                Some(BTreeSet::from(["example".into()]));
+            lane.live.state.lock().unwrap().extension =
+                Extension::Bound(BTreeSet::from(["example".into()]));
             let call = Operation::Call(Call {
                 package: Some(lane.name.clone()),
                 call: CallId("call".into()),

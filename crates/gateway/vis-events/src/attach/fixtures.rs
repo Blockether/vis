@@ -202,7 +202,7 @@ fn seed_preserves_maximum_length_identity_and_correlation() {
         42,
         1,
         json!({"turn_id":"漢".repeat(1024),"idempotency_key":"字".repeat(1024),
-            "created_at":0,"started_at":1,"request_kind":"文".repeat(1024),
+            "created_at":0,"started_at":1,"request_kind":"council",
             "display_request":"請".repeat(80_000),"request":"a".repeat(80_000)})
         .as_object()
         .unwrap()

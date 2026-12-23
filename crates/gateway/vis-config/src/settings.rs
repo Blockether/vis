@@ -499,9 +499,9 @@ impl ShellSwitch {
             Some(session),
         );
         let mut key = [None; 6];
-        for (index, layer) in layers.iter().enumerate() {
+        for (slot, layer) in key.iter_mut().zip(&layers) {
             if let Some(value) = layer.toggle(spec) {
-                key[index] = Some(value.as_bool()?);
+                *slot = Some(value.as_bool()?);
             }
         }
         if let Some((prior, enabled)) = self.last

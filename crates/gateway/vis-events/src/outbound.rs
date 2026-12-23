@@ -54,7 +54,7 @@ impl Outbound {
 
     pub(crate) fn prime_session(&mut self, sid: &str, turn: &Value) {
         if turn["open_step"].is_object() {
-            self.whole_step(Some(sid.into()), &turn["turn_id"], &turn["open_step"]);
+            self.whole_step(Some(sid.into()), turn, "open_step");
         }
     }
 
@@ -62,8 +62,9 @@ impl Outbound {
         self.steps.clear();
     }
 
-    /// A whole step replaces what the client held of it.
-    fn whole_step(&mut self, sid: Option<String>, turn_id: &Value, step: &Value) {
+    /// A whole step replaces what the client held of it. `key` names the step in `turn`.
+    fn whole_step(&mut self, sid: Option<String>, turn: &Value, key: &str) {
+        let step = &turn[key];
         let rows = step["blocks"]
             .as_array()
             .into_iter()
@@ -79,7 +80,7 @@ impl Outbound {
             revision: step["revision"].as_u64().unwrap_or(0),
             rows,
         };
-        let key = (sid, owned(turn_id), owned(&step["id"]));
+        let key = (sid, owned(&turn["turn_id"]), owned(&step["id"]));
         self.hold(key, sent);
     }
 
@@ -150,7 +151,7 @@ impl Outbound {
                 self.hold(key, sent);
             }
             Some(Kind::StepUpdated) => {
-                self.whole_step(sid, &event["turn_id"], &event["step"]);
+                self.whole_step(sid, &event, "step");
             }
             Some(kind) if kind.is_terminal() => {
                 let tid = event["turn_id"].as_str();
@@ -165,34 +166,40 @@ impl Outbound {
     /// Send only the changed Activity rows when the client has the others.
     fn block(&mut self, sid: Option<String>, event: &mut Value) {
         let (key, mut sent) = self.advance(sid, event);
-        let Some(id) = owned(&event["block"]["id"]) else {
-            self.hold(key, sent);
-            return;
-        };
-        let previous = sent.rows.remove(&id);
-        if let Some(rows) = stream_rows(&event["block"]["activity"]) {
-            if let Some(previous) = previous
-                && let Some(ordered) = event["block"]["activity"]["rows"].as_array()
-            {
-                let ids: Vec<_> = ordered.iter().map(|row| row["id"].clone()).collect();
-                let changed: Vec<_> = ordered
-                    .iter()
-                    .filter(|row| {
-                        row["id"]
-                            .as_str()
-                            .is_none_or(|id| previous.get(id) != Some(*row))
-                    })
-                    .cloned()
-                    .collect();
-                event["block"]["activity"]["rows"] = json!(changed);
-                event["row_ids"] = json!(ids);
-                if let Some(fields) = event.as_object_mut() {
-                    crate::event::hash_map_order(fields);
-                }
+        let block = event.get("block").unwrap_or(&Value::Null);
+        if let Some(id) = owned(&block["id"]) {
+            let rows = stream_rows(&block["activity"]);
+            let previous = sent.rows.remove(&id);
+            if let (Some(_), Some(previous)) = (&rows, &previous) {
+                keep_changed(event, previous);
             }
-            sent.rows.insert(id, rows);
+            if let Some(rows) = rows {
+                sent.rows.insert(id, rows);
+            }
         }
         self.hold(key, sent);
+    }
+}
+
+/// Keep the Activity rows that differ from `previous`, and give the ids of all rows in order.
+fn keep_changed(event: &mut Value, previous: &Rows) {
+    let Some(rows) = event
+        .get_mut("block")
+        .and_then(|block| block.get_mut("activity"))
+        .and_then(|activity| activity.get_mut("rows"))
+        .and_then(Value::as_array_mut)
+    else {
+        return;
+    };
+    let ids = rows.iter().map(|row| row["id"].clone()).collect();
+    rows.retain(|row| {
+        row["id"]
+            .as_str()
+            .is_none_or(|id| previous.get(id) != Some(row))
+    });
+    if let Some(fields) = event.as_object_mut() {
+        fields.insert("row_ids".into(), Value::Array(ids));
+        crate::event::hash_map_order(fields);
     }
 }
 

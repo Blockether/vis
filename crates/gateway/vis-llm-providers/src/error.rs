@@ -2,6 +2,7 @@
 use crate::{canonical::StreamFailure, ports::Headers};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -316,7 +317,8 @@ const VARYING_SEPARATOR: &[(&str, &str)] = &[
 fn is_overflow(status: Option<u16>, text: &str) -> bool {
     let limit = |words: &&str| {
         text.match_indices(*words).any(|(at, _)| {
-            text.get(at + words.len()..)
+            text.get(at..)
+                .and_then(|rest| rest.strip_prefix(*words))
                 .is_some_and(|tail| tail.starts_with(|c: char| c.is_ascii_digit()))
         })
     };
@@ -509,9 +511,10 @@ fn category(
         (ContextLengthExceeded, false, yes)
     } else if (any(text, MODEL) && !text.contains("no deployments available"))
         || (status == Some(404)
-            && json["error"]["type"] == "not_found_error"
-            && json["error"]["message"]
-                .as_str()
+            && json.pointer("/error/type").and_then(Value::as_str) == Some("not_found_error")
+            && json
+                .pointer("/error/message")
+                .and_then(Value::as_str)
                 .is_some_and(|s| s.starts_with("model: claude-")))
     {
         (ModelUnavailable, false, no)
@@ -619,18 +622,16 @@ pub fn request_repair(e: &Evidence<'_>) -> Option<Repair> {
     }
 }
 
-/// A number in a unit of `ms` milliseconds.
-fn positive(raw: &str, ms: f64) -> Option<u64> {
-    let delay = raw.trim().parse::<f64>().ok()? * ms;
-    (0.0..u64::MAX as f64)
-        .contains(&delay)
-        .then_some(delay as u64)
+/// Whole milliseconds of a number, also a fraction, in a unit of `seconds`.
+fn positive(raw: &str, seconds: f64) -> Option<u64> {
+    let delay = raw.trim().parse::<f64>().ok()? * seconds;
+    let delay = Duration::try_from_secs_f64(delay).ok()?;
+    u64::try_from(delay.as_millis()).ok()
 }
 
 /// Retry-After with seconds, also fractions, or an IMF-fixdate and the caller's wall clock.
 pub fn parse_retry_after(raw: &str, now_ms: i64) -> Option<u64> {
-    positive(raw, 1000.0)
-        .or_else(|| Some(remaining(http_date_ms(raw.trim())?, now_ms).unwrap_or(0)))
+    positive(raw, 1.0).or_else(|| Some(remaining(http_date_ms(raw.trim())?, now_ms).unwrap_or(0)))
 }
 
 fn remaining(deadline_ms: i64, now_ms: i64) -> Option<u64> {
@@ -762,7 +763,7 @@ pub(crate) fn epoch_or_iso_ms(raw: &str) -> Option<i64> {
 
 fn cooldown(e: &Evidence<'_>, json: &Value, now_ms: i64) -> Option<u64> {
     let delay = header(e, "retry-after-ms")
-        .and_then(|raw| positive(raw, 1.0))
+        .and_then(|raw| positive(raw, 0.001))
         .or_else(|| parse_retry_after(header(e, "retry-after")?, now_ms));
     if delay.is_some() {
         return delay;

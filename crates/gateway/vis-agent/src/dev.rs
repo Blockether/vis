@@ -155,7 +155,7 @@ pub(crate) fn install(ctx: &Ctx, choice: &Choice) -> io::Result<Stamp> {
     require("git", "Install Git.")?;
     require("cargo", "Install Rust with rustup: https://rustup.rs")?;
     let (engine, commit, source) = build_gateway(ctx, choice)?;
-    assemble(ctx, choice, engine, &source, &commit)
+    assemble(ctx, choice, &engine, &source, &commit)
 }
 
 /// Build the selected gateway's Companion on the first local web launch.
@@ -232,7 +232,7 @@ fn checkout_web(ctx: &Ctx, checkout: &Path, commit: &str) -> io::Result<()> {
 fn assemble(
     ctx: &Ctx,
     choice: &Choice,
-    engine: PathBuf,
+    engine: &Path,
     source: &Path,
     commit: &str,
 ) -> io::Result<Stamp> {
@@ -249,7 +249,7 @@ fn assemble(
     if web {
         build_web(ctx, staging.path(), commit, &bundle.join("vis-web-dev"))?;
     }
-    install::replace_executable(&engine, &bundle.join(paths::engine_file()))?;
+    install::replace_executable(engine, &bundle.join(paths::engine_file()))?;
     let version = engine_version(&bundle).unwrap_or_else(|| "dev".to_owned());
     let stamp = Stamp {
         version,

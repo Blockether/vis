@@ -3,24 +3,25 @@ use super::*;
 mod prefix;
 pub(super) use prefix::Prefixes;
 use serde_json::json;
+use std::num::Saturating;
 
 #[derive(Default)]
 pub(super) struct Traffic {
-    http: usize,
-    websocket: usize,
-    input_bytes: usize,
-    compressed: usize,
-    continuation: usize,
-    sent: usize,
-    received: usize,
+    http: Saturating<usize>,
+    websocket: Saturating<usize>,
+    input_bytes: Saturating<usize>,
+    compressed: Saturating<usize>,
+    continuation: Saturating<usize>,
+    sent: Saturating<usize>,
+    received: Saturating<usize>,
     first: Option<u64>,
     started: Option<u64>,
-    encoding: u64,
+    encoding: Saturating<u64>,
     detail: bool,
     prefix: Option<prefix::Prefix>,
-    system: usize,
-    tools: usize,
-    history: usize,
+    system: Saturating<usize>,
+    tools: Saturating<usize>,
+    history: Saturating<usize>,
 }
 
 impl Traffic {
@@ -41,10 +42,10 @@ impl Traffic {
         if self.detail
             && let Ok(body) = serde_json::from_slice::<Value>(bytes)
         {
-            let delta =
-                body.get("previous_response_id").is_some() || body["thread"]["type"] == "continue";
+            let delta = body.get("previous_response_id").is_some()
+                || body.pointer("/thread/type").and_then(Value::as_str) == Some("continue");
             self.continuation += usize::from(delta);
-            let size = |key: &str| body.get(key).map_or(0, |v| v.to_string().len());
+            let size = |key: &str| Saturating(body.get(key).map_or(0, |v| v.to_string().len()));
             self.system += size("instructions") + size("system") + size("systemInstruction");
             self.tools += size("tools");
             let embedded = body
@@ -54,11 +55,10 @@ impl Traffic {
                 .into_iter()
                 .flatten()
                 .filter(|m| matches!(m["role"].as_str(), Some("developer" | "system")))
-                .map(|m| m.to_string().len())
-                .sum::<usize>();
+                .map(|m| Saturating(m.to_string().len()))
+                .sum::<Saturating<usize>>();
             self.system += embedded;
-            self.history +=
-                (size("messages") + size("input") + size("contents")).saturating_sub(embedded);
+            self.history += size("messages") + size("input") + size("contents") - embedded;
             self.prefix = Some(prefix::Prefix::from_body(body, delta));
         }
     }
@@ -71,12 +71,17 @@ impl Traffic {
             "ttft_ms":self.first.zip(self.started).map(|(at,start)|at.saturating_sub(start)),
             "zstd_requests":self.compressed,"ok":ok
         });
-        if self.detail {
-            data["images"] = json!(self.prefix.as_ref().map(prefix::Prefix::images));
-            data["continuations"] = json!(self.continuation);
-            data["system_bytes"] = json!(self.system);
-            data["tools_bytes"] = json!(self.tools);
-            data["history_bytes"] = json!(self.history);
+        if self.detail
+            && let Some(fields) = data.as_object_mut()
+        {
+            let images = self.prefix.as_ref().map(prefix::Prefix::images);
+            fields.extend([
+                ("images".to_owned(), json!(images)),
+                ("continuations".to_owned(), json!(self.continuation)),
+                ("system_bytes".to_owned(), json!(self.system)),
+                ("tools_bytes".to_owned(), json!(self.tools)),
+                ("history_bytes".to_owned(), json!(self.history)),
+            ]);
         }
         data
     }
@@ -104,7 +109,10 @@ impl Slot {
                 StreamEvent::ToolCallStart { .. }
                 | StreamEvent::ToolCallDelta { .. }
                 | StreamEvent::ToolCallEnd { .. } => true,
-                _ => false,
+                StreamEvent::Progress
+                | StreamEvent::Usage { .. }
+                | StreamEvent::Finish { .. }
+                | StreamEvent::Error { .. } => false,
             }
         {
             stats.borrow_mut().first.get_or_insert(now);

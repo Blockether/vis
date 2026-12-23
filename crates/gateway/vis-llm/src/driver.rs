@@ -1223,13 +1223,11 @@ impl ModelDriver {
         if self.now() >= at { Err(()) } else { Ok(data) }
     }
 
-    async fn run(&self, call: &CallRequest, slot: &Slot) -> Result<FinalResponse, Failed> {
-        let config = self.config();
-        let mut fleet = self.fleet();
-        for p in &mut fleet {
-            // The fleet and the config come from the same configuration.
-            if let Some(route) = &call.route
-                && route.provider == p.id
+    /// Add the model of an explicit route to its provider. The fleet and the config come
+    /// from the same configuration.
+    fn offer(&self, route: &Route, config: &Configured, fleet: &mut [router::Provider]) {
+        for p in fleet {
+            if route.provider == p.id
                 && !p.models.iter().any(|m| m.name == route.model)
                 && let Some(def) = config.providers.iter().find(|d| d.id == p.id)
             {
@@ -1238,6 +1236,31 @@ impl ModelDriver {
                     self.0.catalog.lookup(def.preset_or_custom(), &route.model),
                 );
             }
+        }
+    }
+
+    /// No other route can serve the call after this failure.
+    fn ends_routing(&self, failed: &Failed) -> bool {
+        let class = &failed.class;
+        let configured = self.0.retry.configured_transient(class);
+        (failed.failure.reached_output && !class.retryable)
+            || (class.category == Category::RateLimited && !self.0.retry.fallback_on_rate_limit)
+            || configured == Some(false)
+            || configured.is_none()
+                && matches!(
+                    class.category,
+                    Category::ContentFiltered
+                        | Category::ContextLengthExceeded
+                        | Category::InvalidRequest
+                        | Category::ToolSchemaUnsupported
+                )
+    }
+
+    async fn run(&self, call: &CallRequest, slot: &Slot) -> Result<FinalResponse, Failed> {
+        let config = self.config();
+        let mut fleet = self.fleet();
+        if let Some(route) = &call.route {
+            self.offer(route, &config, &mut fleet);
         }
         let features = call.turn_features.as_ref();
         // A managed turn names its routes in priority order; only those run.
@@ -1396,24 +1419,10 @@ impl ModelDriver {
                             recovery.fallback.as_ref(),
                         );
                     }
-                    let class = &failed.class;
-                    let configured = self.0.retry.configured_transient(class);
-                    if (failed.failure.reached_output && !class.retryable)
-                        || (class.category == Category::RateLimited
-                            && !self.0.retry.fallback_on_rate_limit)
-                        || configured == Some(false)
-                        || configured.is_none()
-                            && matches!(
-                                class.category,
-                                Category::ContentFiltered
-                                    | Category::ContextLengthExceeded
-                                    | Category::InvalidRequest
-                                    | Category::ToolSchemaUnsupported
-                            )
-                    {
+                    if self.ends_routing(&failed) {
                         return Err(failed);
                     }
-                    if class.category != Category::ModelUnavailable {
+                    if failed.class.category != Category::ModelUnavailable {
                         // A block of one model leaves the account's other models (step 5).
                         tried.insert(if self.model_blocked(pick) {
                             router::model_key(&key, &pick.model)

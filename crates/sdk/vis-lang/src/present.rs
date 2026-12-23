@@ -18,6 +18,11 @@ fn count(value: &Value, key: &str) -> u64 {
         .unwrap_or_default()
 }
 
+/// How many of `total` rows stay hidden after the first `shown`.
+fn hidden(total: usize, shown: usize) -> Option<usize> {
+    total.checked_sub(shown).filter(|left| *left > 0)
+}
+
 fn evaluation(value: &Value) -> String {
     let mut output = text(value, "output");
     for key in ["value", "error"] {
@@ -66,8 +71,8 @@ fn formatted(value: &Value) -> String {
                 line.push('\n');
                 line.push_str(path);
             }
-            if changed > 10 {
-                line.push_str(&format!("\n… {} more in result[\"changed\"]", changed - 10));
+            if let Some(left) = hidden(changed, 10) {
+                line.push_str(&format!("\n… {left} more in result[\"changed\"]"));
             }
         }
         line
@@ -98,6 +103,44 @@ fn append_row(line: &mut String, row: &Value) {
     }
 }
 
+fn tests_line(value: &Value) -> String {
+    let mut line = format!("{} passed", count(value, "passed"));
+    for field in ["failed", "skipped"] {
+        let n = count(value, field);
+        if n > 0 {
+            line.push_str(&format!(", {n} {field}"));
+        }
+    }
+    line
+}
+
+fn package_line(package: &Value) -> String {
+    let mut line = text(package, "name");
+    let Some(paths) = package.get("test_paths").and_then(Value::as_array) else {
+        return line;
+    };
+    for (i, path) in paths.iter().take(6).filter_map(Value::as_str).enumerate() {
+        line.push_str(if i == 0 { "  " } else { ", " });
+        line.push_str(path);
+    }
+    if let Some(left) = hidden(paths.len(), 6) {
+        line.push_str(&format!(", … {left} more test_paths"));
+    }
+    line
+}
+
+fn workspace(value: &Value) -> Option<String> {
+    let packages = value.get("packages")?.as_array()?;
+    if packages.is_empty() {
+        return Some(format!("{}: no packages", text(value, "root")));
+    }
+    let mut lines: Vec<_> = packages.iter().take(12).map(package_line).collect();
+    if let Some(left) = hidden(packages.len(), 12) {
+        lines.push(format!("… {left} more in result[\"packages\"]"));
+    }
+    Some(lines.join("\n"))
+}
+
 fn heading(value: &Value) -> Option<(&'static str, String)> {
     let result = if value.get("state").is_some() {
         (
@@ -107,14 +150,7 @@ fn heading(value: &Value) -> Option<(&'static str, String)> {
     } else if value.get("is_running").is_some() {
         return Some(("ReplResult", evaluation(value)));
     } else if value.get("passed").is_some() {
-        let mut line = format!("{} passed", count(value, "passed"));
-        for field in ["failed", "skipped"] {
-            let n = count(value, field);
-            if n > 0 {
-                line.push_str(&format!(", {n} {field}"));
-            }
-        }
-        ("TestResult", line)
+        ("TestResult", tests_line(value))
     } else if value.get("is_built").is_some() {
         (
             "BuildResult",
@@ -137,33 +173,26 @@ fn heading(value: &Value) -> Option<(&'static str, String)> {
     } else if value.get("changed").is_some() {
         ("FormatResult", formatted(value))
     } else {
-        let packages = value.get("packages").unwrap_or(&Value::Null).as_array()?;
-        let mut lines = Vec::new();
-        for package in packages.iter().take(12) {
-            let mut line = text(package, "name");
-            if let Some(paths) = package.get("test_paths").and_then(Value::as_array) {
-                for (i, path) in paths.iter().take(6).filter_map(Value::as_str).enumerate() {
-                    line.push_str(if i == 0 { "  " } else { ", " });
-                    line.push_str(path);
-                }
-                if paths.len() > 6 {
-                    line.push_str(&format!(", … {} more test_paths", paths.len() - 6));
-                }
-            }
-            lines.push(line);
-        }
-        if packages.len() > 12 {
-            lines.push(format!(
-                "… {} more in result[\"packages\"]",
-                packages.len() - 12
-            ));
-        }
-        if lines.is_empty() {
-            lines.push(format!("{}: no packages", text(value, "root")));
-        }
-        ("WorkspaceResult", lines.join("\n"))
+        ("WorkspaceResult", workspace(value)?)
     };
     Some(result)
+}
+
+/// Print the runner log when no row explains the failure. Otherwise name its field.
+fn append_log(line: &mut String, log: &str, is_only_evidence: bool) {
+    if log.is_empty() || line.contains(log) {
+        return;
+    }
+    if !is_only_evidence {
+        line.push_str("\nRunner log in result[\"output\"]");
+        return;
+    }
+    let excerpt = crate::run::excerpt(log);
+    if excerpt.len() != log.len() {
+        line.push_str("\nExcerpt from result[\"output\"]");
+    }
+    line.push('\n');
+    line.push_str(&excerpt);
 }
 
 fn summary(value: &Value) -> Option<(&'static str, String)> {
@@ -204,20 +233,7 @@ fn summary(value: &Value) -> Option<(&'static str, String)> {
         ));
     }
     if failed || value.get("is_built").and_then(Value::as_bool) == Some(false) {
-        let output = text(value, "output");
-        let log = output.trim();
-        if !log.is_empty() && !line.contains(log) {
-            if rows.is_empty() {
-                let excerpt = crate::run::excerpt(log);
-                if excerpt.len() != log.len() {
-                    line.push_str("\nExcerpt from result[\"output\"]");
-                }
-                line.push('\n');
-                line.push_str(&excerpt);
-            } else {
-                line.push_str("\nRunner log in result[\"output\"]");
-            }
-        }
+        append_log(&mut line, text(value, "output").trim(), rows.is_empty());
     }
     Some((name, line.trim_end().to_owned()))
 }

@@ -4,7 +4,7 @@
 use crate::types::*;
 use crate::{Result, SqliteStore, json_col, now_ms, packed_json, rows, turns::latest_turn};
 use rusqlite::{Connection, params};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
 /// Write one step of the turn state `state`.
@@ -40,6 +40,15 @@ fn upsert(db: &Connection, state: &str, step: &Value) -> Result<()> {
 /// The calls that wait to run. Only the stored open step has them (`vis_engine::step_view`).
 const WAITING: &str = "waiting";
 
+pub(crate) fn is_running(step: &Value) -> bool {
+    step["status"] == "running"
+}
+
+/// Take the field `key` out of `value`, or null.
+fn take(value: &mut Value, key: &str) -> Value {
+    value.get_mut(key).map(Value::take).unwrap_or_default()
+}
+
 /// Close a running step and its running blocks with `status`. A call that never started
 /// becomes a block. The start of a call whose reply did not complete goes away.
 pub(crate) fn closed(step: &mut Value, status: &str) {
@@ -66,7 +75,9 @@ pub(crate) fn closed(step: &mut Value, status: &str) {
     };
     if let Some(Value::Array(waiting)) = waiting {
         blocks.extend(waiting.into_iter().map(|mut call| {
-            call["status"] = never_ran.into();
+            if let Some(call) = call.as_object_mut() {
+                call.insert("status".into(), never_ran.into());
+            }
             call
         }));
     }
@@ -131,7 +142,7 @@ pub(crate) fn put_copy(
     turn: &str,
     mut source: StoredStep,
 ) -> Result<()> {
-    if source.step["status"] == "running" {
+    if is_running(&source.step) {
         closed(&mut source.step, "cancelled");
     }
     rename(&mut source.step, turn);
@@ -222,44 +233,49 @@ pub(crate) fn unfinished_on(
 
 /// The replay data of a step view whose model call was not saved.
 fn unfinished(position: i64, mut view: Value) -> ReplayIteration {
-    if view["status"] == "running" {
+    if is_running(&view) {
         closed(&mut view, "interrupted");
     }
     let list = |value: Value| match value {
         Value::Array(items) => items,
         _ => Vec::new(),
     };
-    let mut blocks = list(view["blocks"].take());
+    let mut blocks = list(take(&mut view, "blocks"));
     // The calls that never started are after the ones that ran.
     blocks.sort_by_key(|block| block["index"].as_u64());
     ReplayIteration {
         position,
         forms: blocks.into_iter().map(form).collect(),
-        assistant_prose: view["assistant_prose"]
-            .as_str()
+        assistant_prose: view
+            .get("assistant_prose")
+            .and_then(Value::as_str)
             .filter(|text| !text.trim().is_empty())
             .map(str::to_owned),
-        user_input: list(view["user_input"].take()),
+        user_input: list(take(&mut view, "user_input")),
         is_unfinished: true,
     }
 }
 
 fn form(mut block: Value) -> Value {
-    let mut form = serde_json::json!({"src": block["code"].take()});
+    let mut form = Map::new();
+    form.insert("src".into(), take(&mut block, "code"));
     for key in ["tool_call_id", "stdout", "error"] {
         if let Some(value) = block.get_mut(key) {
-            form[key] = value.take();
+            form.insert(key.into(), value.take());
         }
     }
-    if matches!(block["status"].as_str(), Some("cancelled" | "interrupted")) {
-        form["unfinished"] = if block.get("started_at").is_some() {
+    if matches!(
+        block.get("status").and_then(Value::as_str),
+        Some("cancelled" | "interrupted")
+    ) {
+        let unfinished = if block.get("started_at").is_some() {
             "interrupted"
         } else {
             "not_run"
-        }
-        .into();
+        };
+        form.insert("unfinished".into(), unfinished.into());
     }
-    form
+    Value::Object(form)
 }
 
 impl StepStore for SqliteStore {

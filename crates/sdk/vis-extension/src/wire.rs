@@ -7,6 +7,9 @@ pub(crate) const VERSION: u64 = 1;
 pub(crate) const MAX_ID: u64 = (1 << 53) - 1;
 const NAME_CHARS: usize = 256;
 const MESSAGE_CHARS: usize = 4096;
+/// A long message keeps its head, an ellipsis and its tail.
+const HEAD_CHARS: usize = MESSAGE_CHARS / 2;
+const TAIL_CHARS: usize = MESSAGE_CHARS - HEAD_CHARS - 1;
 pub(crate) type Object = Map<String, Value>;
 
 fn valid_name(value: &str) -> bool {
@@ -108,13 +111,11 @@ fn outgoing_fault(error: Error) -> Fault {
     if message.trim().is_empty() {
         fault.message = "The extension failed without a message.".into();
     } else if len > MESSAGE_CHARS {
-        let head = MESSAGE_CHARS / 2;
-        let tail = MESSAGE_CHARS - head - 1;
         fault.message = message
             .chars()
-            .take(head)
+            .take(HEAD_CHARS)
             .chain(['…'])
-            .chain(message.chars().skip(len - tail))
+            .chain(message.chars().skip(len.saturating_sub(TAIL_CHARS)))
             .collect();
     }
     fault

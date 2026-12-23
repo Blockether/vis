@@ -418,6 +418,16 @@ struct Live {
     logs: Option<PathBuf>,
 }
 
+/// The extension of this lane. Discovery and binding exclude each other.
+#[derive(Default)]
+enum Extension {
+    #[default]
+    Unbound,
+    Discovering,
+    /// The targets that the extension bound.
+    Bound(BTreeSet<String>),
+}
+
 #[derive(Default)]
 struct State {
     /// The host asked the worker to stop, so its exit is not a failure.
@@ -426,8 +436,7 @@ struct State {
     retired: BTreeSet<FrameId>,
     pending: BTreeMap<FrameId, Pending>,
     capabilities: Option<Capabilities>,
-    extension_bound: Option<BTreeSet<String>>,
-    discovering: bool,
+    extension: Extension,
     binding: Option<CallbackCancel>,
     active: Vec<Active>,
     closed: bool,
@@ -644,8 +653,7 @@ impl Live {
             Operation::Hello(_) => return Err(busy()),
             Operation::Discover(discover)
                 if state.pending.is_empty()
-                    && state.extension_bound.is_none()
-                    && !state.discovering
+                    && matches!(state.extension, Extension::Unbound)
                     && state.supports(DISCOVER) =>
             {
                 if !discovery_entry(&discover.entry)
@@ -656,14 +664,12 @@ impl Live {
                 {
                     return Err(protocol());
                 }
-                state.discovering = true;
+                state.extension = Extension::Discovering;
                 budget = EXTENSION_START;
                 Effect::Discover
             }
             Operation::Bind(bind)
-                if state.pending.is_empty()
-                    && state.extension_bound.is_none()
-                    && !state.discovering =>
+                if state.pending.is_empty() && matches!(state.extension, Extension::Unbound) =>
             {
                 if bind.environment.is_some() && bind.package.is_none()
                     || bind.access_requests == Some(false)
@@ -1023,7 +1029,7 @@ impl State {
     fn admit_call(&self, call: &Call, mode: &CallMode) -> Result<usize, Fault> {
         if !valid_text(&call.call.0, 256)
             || !valid_text(&call.target, 256)
-            || !self.extension_bound.as_ref().is_some_and(|targets| {
+            || !matches!(&self.extension, Extension::Bound(targets) if {
                 targets.contains(&call.target)
                     || (call.kind == CallKind::Callback
                         && call.target == "view_event"
@@ -1114,7 +1120,7 @@ impl State {
                 if targets.len() != count {
                     return Err(protocol());
                 }
-                self.extension_bound = Some(targets);
+                self.extension = Extension::Bound(targets);
             }
             Effect::ExtensionCall(call) => {
                 if self.active.iter().any(|a| a.parent.as_ref() == Some(call)) {
@@ -1643,7 +1649,7 @@ mod tests {
             context: Default::default(),
         };
         let mut state = State {
-            extension_bound: Some(BTreeSet::from(["test".into()])),
+            extension: Extension::Bound(BTreeSet::from(["test".into()])),
             active: vec![Active {
                 parallel: false,
                 parent: None,

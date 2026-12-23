@@ -141,8 +141,10 @@ pub(crate) fn insert_metadata(db: &Connection, id: &str, input: &NewAttachment) 
             Some(owner) => serde_json::to_value(owner)?,
             None => serde_json::json!({}),
         };
-        if let Some(view) = &input.view_id {
-            live["view_id"] = view.as_str().into();
+        if let Some(view) = &input.view_id
+            && let Some(live) = live.as_object_mut()
+        {
+            live.insert("view_id".into(), view.as_str().into());
         }
         db.execute(
             "INSERT INTO session_attachment_meta(attachment_id,key,value) VALUES (?1,'live',?2)",

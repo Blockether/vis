@@ -89,7 +89,7 @@ fn base(api: Api, base_url: &str) -> String {
 }
 
 fn multipart(fields: &[(&str, &str)], wav: &[u8]) -> Vec<u8> {
-    let mut body = Vec::with_capacity(wav.len() + 512);
+    let mut body = Vec::with_capacity(wav.len().saturating_add(512));
     for (name, value) in fields {
         body.extend_from_slice(
             format!(
@@ -163,8 +163,10 @@ fn transcribe_request(
         Api::DashScope => {
             let mut parameters = json!({"format": "wav",
                 "sample_rate": wav_rate(wav).unwrap_or(16_000).to_string()});
-            if let Some(language) = primary {
-                parameters["language_hints"] = json!([language]);
+            if let Some(language) = primary
+                && let Some(fields) = parameters.as_object_mut()
+            {
+                fields.insert("language_hints".into(), json!([language]));
             }
             let audio = format!("data:audio/wav;base64,{}", base64_encode(wav));
             let body = json!({"model": model,
@@ -210,11 +212,9 @@ fn synthesize_request(
 /// The provider's own error text, bounded, or the status.
 fn error_text(status: u16, body: &[u8]) -> String {
     let value: Value = serde_json::from_slice(body).unwrap_or_default();
-    let detail = value["error"]["message"]
-        .as_str()
-        .or_else(|| value["message"].as_str())
-        .or_else(|| value["detail"].as_str())
-        .or_else(|| value["error"].as_str())
+    let detail = ["/error/message", "/message", "/detail", "/error"]
+        .into_iter()
+        .find_map(|path| value.pointer(path)?.as_str())
         .unwrap_or_default();
     let detail: String = detail.chars().take(300).collect();
     if detail.is_empty() {
@@ -224,29 +224,33 @@ fn error_text(status: u16, body: &[u8]) -> String {
     }
 }
 
+fn dashscope_text(output: &Value) -> Option<String> {
+    let sentence = &output["sentence"];
+    let whole = output["text"]
+        .as_str()
+        .or_else(|| sentence["text"].as_str());
+    if let Some(text) = whole {
+        return Some(text.to_owned());
+    }
+    let content = output["choices"].get(0)?.pointer("/message/content")?;
+    if let Some(text) = content.as_str() {
+        return Some(text.to_owned());
+    }
+    let parts = content.as_array()?;
+    Some(
+        parts
+            .iter()
+            .filter_map(|part| part["text"].as_str())
+            .collect(),
+    )
+}
+
 fn transcript(api: Api, body: &[u8]) -> Result<String, ApiError> {
     let value: Value = serde_json::from_slice(body)
         .map_err(|_| failure("The provider sent a transcript that is not JSON."))?;
     let text = match api {
-        Api::OpenAi | Api::ChatGpt => value["text"].as_str().map(str::to_owned),
-        Api::DashScope => {
-            let output = &value["output"];
-            output["text"]
-                .as_str()
-                .or_else(|| output["sentence"]["text"].as_str())
-                .map(str::to_owned)
-                .or_else(|| {
-                    let content = &output["choices"].get(0)?["message"]["content"];
-                    content.as_str().map(str::to_owned).or_else(|| {
-                        content.as_array().map(|parts| {
-                            parts
-                                .iter()
-                                .filter_map(|part| part["text"].as_str())
-                                .collect::<String>()
-                        })
-                    })
-                })
-        }
+        Api::OpenAi | Api::ChatGpt => value.get("text").and_then(Value::as_str).map(str::to_owned),
+        Api::DashScope => value.get("output").and_then(dashscope_text),
     };
     text.map(|text| text.trim().to_owned())
         .ok_or_else(|| failure("The provider sent no transcript."))
@@ -261,7 +265,7 @@ enum Spoken {
 fn dashscope_audio(body: &[u8]) -> Result<Spoken, ApiError> {
     let value: Value = serde_json::from_slice(body)
         .map_err(|_| failure("The provider sent speech that is not JSON."))?;
-    let audio = &value["output"]["audio"];
+    let audio = value.pointer("/output/audio").unwrap_or(&Value::Null);
     if let Some(data) = audio["data"].as_str().filter(|data| !data.is_empty()) {
         return base64_decode(data)
             .map(Spoken::Bytes)
@@ -276,6 +280,18 @@ fn dashscope_audio(body: &[u8]) -> Result<Spoken, ApiError> {
     }
 }
 
+async fn bounded(mut body: Body) -> Result<Vec<u8>, ApiError> {
+    let mut bytes = Vec::new();
+    while let Some(chunk) = body.next().await {
+        let chunk = chunk.map_err(|_| failure("The provider connection failed."))?;
+        if bytes.len().saturating_add(chunk.len()) > MAX_AUDIO_BYTES {
+            return Err(failure("The provider answer is too large."));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
 impl Routes {
     async fn send(&self, request: HttpRequest) -> Result<(u16, Vec<u8>), ApiError> {
         let exchange = async {
@@ -285,16 +301,7 @@ impl Routes {
                 .await
                 .map_err(|_| failure("The provider could not be reached."))?;
             let status = response.status;
-            let mut body = Body(response);
-            let mut bytes = Vec::new();
-            while let Some(chunk) = body.next().await {
-                let chunk = chunk.map_err(|_| failure("The provider connection failed."))?;
-                if bytes.len().saturating_add(chunk.len()) > MAX_AUDIO_BYTES {
-                    return Err(failure("The provider answer is too large."));
-                }
-                bytes.extend_from_slice(&chunk);
-            }
-            Ok((status, bytes))
+            Ok((status, bounded(Body(response)).await?))
         };
         before(self.time.as_ref(), TIMEOUT_MS, exchange)
             .await

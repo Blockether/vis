@@ -49,6 +49,16 @@ pub fn plain_block(content: &Content) -> Option<Value> {
     })
 }
 
+fn image_source(url: &str) -> Value {
+    match url
+        .strip_prefix("data:")
+        .and_then(|s| s.split_once(";base64,"))
+    {
+        Some((media, data)) => json!({"type":"base64","media_type":media,"data":data}),
+        None => json!({"type":"url","url":url}),
+    }
+}
+
 fn blocks(role: Role, parts: &[Part], preserve: bool) -> Vec<Value> {
     let mut leading = true;
     parts
@@ -71,15 +81,7 @@ fn blocks(role: Role, parts: &[Part], preserve: bool) -> Vec<Value> {
                 }
                 Content::Image { url, .. } => {
                     leading = false;
-                    let source = if let Some((media, data)) = url
-                        .strip_prefix("data:")
-                        .and_then(|s| s.split_once(";base64,"))
-                    {
-                        json!({"type":"base64","media_type":media,"data":data})
-                    } else {
-                        json!({"type":"url","url":url})
-                    };
-                    json!({"type":"image","source":source})
+                    json!({"type":"image","source":image_source(url)})
                 }
                 Content::Document {
                     name,
@@ -153,6 +155,22 @@ fn message_wire(role: Role, parts: &[Part], preserve: bool) -> Option<Value> {
     Some(json!({"role":role.as_str(),"content":content}))
 }
 
+/// Vis can fold earlier tool results. Keep matching signatures across folds.
+/// Keep the thread identity stable from the first adaptive request.
+fn bind_thinking(body: &mut Value, signed_history: bool) {
+    let body = obj(body);
+    if signed_history && body.get("thinking").is_none_or(Value::is_null) {
+        body.insert("thinking".into(), json!({"type":"adaptive"}));
+    }
+    if let Some(Value::Object(thinking)) = body.get_mut("thinking")
+        && thinking.get("type").and_then(Value::as_str) == Some("adaptive")
+    {
+        thinking
+            .entry("block_binding")
+            .or_insert_with(|| json!({"prefix_mismatch_behavior":"drop_block"}));
+    }
+}
+
 fn shape(request: &CanonicalRequest, facts: &ProviderFacts) -> Value {
     let preserve = preserves_thinking(&facts.provider, &request.model);
     let mut messages = replay(request, facts, Style::Messages);
@@ -199,8 +217,13 @@ fn shape(request: &CanonicalRequest, facts: &ProviderFacts) -> Value {
         }
     }
     let mut body = json!({"model":request.model});
-    body["messages"] = Value::Array(content);
-    body["max_tokens"] = json!(request.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS));
+    obj(&mut body).extend([
+        ("messages".to_owned(), Value::Array(content)),
+        (
+            "max_tokens".to_owned(),
+            request.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS).into(),
+        ),
+    ]);
     if stream_requested(request, facts) {
         body["stream"] = json!(true);
     }
@@ -242,16 +265,8 @@ fn shape(request: &CanonicalRequest, facts: &ProviderFacts) -> Value {
     ) {
         obj(&mut body).remove("service_tier");
     }
-    // Vis can fold earlier tool results. Keep matching signatures across folds.
-    // Keep the thread identity stable from the first adaptive request.
-    if signed_history || (preserve && body["thinking"]["type"] == "adaptive") {
-        if body["thinking"].is_null() {
-            body["thinking"] = json!({"type":"adaptive"});
-        }
-        if body["thinking"]["type"] == "adaptive" && body["thinking"].get("block_binding").is_none()
-        {
-            body["thinking"]["block_binding"] = json!({"prefix_mismatch_behavior":"drop_block"});
-        }
+    if preserve {
+        bind_thinking(&mut body, signed_history);
     }
     if body["thinking"]["type"] == "enabled"
         && let Some(budget) = body["thinking"]["budget_tokens"]
@@ -321,7 +336,7 @@ fn build(request: &CanonicalRequest, facts: &ProviderFacts, count: bool) -> (Htt
             "claude-code-20250219,oauth-2025-04-20",
         ),
         (
-            body["thinking"].get("block_binding").is_some(),
+            body.pointer("/thinking/block_binding").is_some(),
             "thinking-binding-controls-2026-08-01",
         ),
         (fallback, FALLBACK_BETA),
@@ -397,6 +412,11 @@ pub fn parse_count_response(status: u16, body: &[u8]) -> Option<u64> {
 }
 
 // Stream deltas carry cumulative counters but may omit unchanged input fields.
+fn thinking_tokens(data: &Value) -> Option<u64> {
+    let details = &data["output_tokens_details"];
+    details["thinking_tokens"].as_u64()
+}
+
 fn counts(data: &Value, previous: Option<&Usage>) -> Usage {
     let empty = Usage::default();
     let old = previous.unwrap_or(&empty);
@@ -406,6 +426,7 @@ fn counts(data: &Value, previous: Option<&Usage>) -> Usage {
     let write = data["cache_creation_input_tokens"]
         .as_u64()
         .unwrap_or(old.cache_write);
+    let created = &data["cache_creation"];
     Usage {
         input: data["input_tokens"]
             .as_u64()
@@ -415,15 +436,13 @@ fn counts(data: &Value, previous: Option<&Usage>) -> Usage {
         output: data["output_tokens"].as_u64().unwrap_or(old.output),
         cache_read: read,
         cache_write: write,
-        cache_write_5m: data["cache_creation"]["ephemeral_5m_input_tokens"]
+        cache_write_5m: created["ephemeral_5m_input_tokens"]
             .as_u64()
             .unwrap_or(old.cache_write_5m),
-        cache_write_1h: data["cache_creation"]["ephemeral_1h_input_tokens"]
+        cache_write_1h: created["ephemeral_1h_input_tokens"]
             .as_u64()
             .unwrap_or(old.cache_write_1h),
-        reasoning: data["output_tokens_details"]["thinking_tokens"]
-            .as_u64()
-            .unwrap_or(old.reasoning),
+        reasoning: thinking_tokens(data).unwrap_or(old.reasoning),
         ..Usage::default()
     }
 }
@@ -436,11 +455,20 @@ fn free_refusal(usage: &Usage, category: Option<&str>) -> bool {
         )
 }
 
+/// Who answers on the Messages API. The usage and refusal rules of Anthropic do not hold
+/// for a compatible host.
+#[derive(Debug, Default, Eq, PartialEq)]
+enum Vendor {
+    Anthropic,
+    #[default]
+    Compatible,
+}
+
 #[derive(Debug, Default)]
 pub struct Stream {
     declined: Vec<(String, Usage)>,
     triggers: Vec<Option<String>>,
-    anthropic: bool,
+    vendor: Vendor,
     output: Output,
     reported_reasoning: bool,
     empty_tool_input: BTreeMap<u64, String>,
@@ -456,10 +484,10 @@ impl Stream {
         let output = Output::new(&request.model, facts);
         Self {
             output,
-            anthropic: matches!(
-                facts.provider.as_str(),
-                "anthropic" | "anthropic-coding-plan"
-            ),
+            vendor: match facts.provider.as_str() {
+                "anthropic" | "anthropic-coding-plan" => Vendor::Anthropic,
+                _ => Vendor::Compatible,
+            },
             requested: request.model.clone(),
             ..Self::default()
         }
@@ -480,15 +508,21 @@ impl Stream {
             .filter(|row| matches!(str_at(row, "type"), "message" | "fallback_message"))
             .map(|row| (str_at(row, "model").to_owned(), counts(row, None)))
             .collect::<Vec<_>>();
-        let mut current = self.output.data.usage.as_ref().filter(|_| self.anthropic);
-        if let Some((last, prior)) = iterations.split_last()
-            && self.output.data.continuation.model_fallback.is_some()
-        {
-            self.declined = prior.to_vec();
-            current = Some(&last.1);
-        }
+        let fell_back = self.output.data.continuation.model_fallback.is_some();
+        let current = match iterations.split_last() {
+            Some((last, prior)) if fell_back => {
+                self.declined = prior.to_vec();
+                Some(&last.1)
+            }
+            _ => self
+                .output
+                .data
+                .usage
+                .as_ref()
+                .filter(|_| self.vendor == Vendor::Anthropic),
+        };
         let usage = counts(data, current);
-        self.reported_reasoning |= data["output_tokens_details"]["thinking_tokens"].is_u64();
+        self.reported_reasoning |= thinking_tokens(data).is_some();
         self.output.usage(usage, events);
     }
 
@@ -527,9 +561,10 @@ impl Stream {
                         || str_at(&block["from"], "model").into(),
                         |f| f.from.clone(),
                     );
-                self.fallback(&from, &block["to"], block["trigger"]["category"].as_str());
-                self.triggers
-                    .push(block["trigger"]["category"].as_str().map(str::to_owned));
+                let trigger = &block["trigger"];
+                let category = trigger["category"].as_str();
+                self.fallback(&from, &block["to"], category);
+                self.triggers.push(category.map(str::to_owned));
                 self.fallback_index = Some(n);
                 // The first model's text survives. Its thinking and tool calls do not.
                 self.output.slots.retain(|index, slot| {
@@ -582,7 +617,7 @@ impl Stream {
                 _ => "other",
             };
             let (count, first) = counts.entry(reason).or_default();
-            *count += 1;
+            *count = count.saturating_add(1);
             if first.is_none()
                 && let Some((message, part)) = str_at(change, "path")
                     .strip_prefix("messages.")
@@ -602,7 +637,7 @@ impl Stream {
             }
             fallback.declined = std::mem::take(&mut self.declined);
         }
-        if self.anthropic
+        if self.vendor == Vendor::Anthropic
             && self.stop_reason.as_deref() == Some("refusal")
             && let Some(mut usage) = self.output.data.usage.clone()
         {

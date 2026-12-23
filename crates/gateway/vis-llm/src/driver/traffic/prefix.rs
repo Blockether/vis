@@ -18,6 +18,21 @@ struct Block {
     anchor: bool,
 }
 
+impl Block {
+    /// Why the block `next` at the same position is not this block.
+    fn difference(&self, next: &Self) -> Option<&'static str> {
+        if self.kind != next.kind {
+            Some("kind")
+        } else if self.digest != next.digest {
+            Some("content")
+        } else if self.id != next.id {
+            Some("tool_id")
+        } else {
+            None
+        }
+    }
+}
+
 impl Prefix {
     fn push(&mut self, kind: &'static str, mut value: Value) {
         if self.blocks.len() >= 4096 {
@@ -70,36 +85,44 @@ impl Prefix {
                 if p.truncated {
                     break;
                 }
-                let role = match item["role"].as_str() {
-                    Some("user") => "user",
-                    Some("assistant") => "assistant",
-                    Some("system" | "developer") => "system",
-                    _ => "item",
-                };
-                // Messages encodes a lone unmarked text block as a string.
-                // Moving its cache mark must not look like a content rewrite.
-                if key == "messages" && item.get("content").is_some_and(Value::is_string) {
-                    let text = item["content"].take();
-                    p.push(role, item.take());
-                    p.part(role, json!({"type":"text","text":text}));
-                } else if item.get("content").is_some_and(Value::is_array) {
-                    let content = item["content"].take();
-                    p.push(role, item.take());
-                    if let Value::Array(parts) = content {
-                        for part in parts {
-                            p.part(role, part)
-                        }
-                    }
-                } else {
-                    p.part(role, item.take())
-                }
+                p.item(key == "messages", item.take());
             }
         }
         p
     }
 
+    fn item(&mut self, is_message: bool, mut item: Value) {
+        let role = match item.get("role").and_then(Value::as_str) {
+            Some("user") => "user",
+            Some("assistant") => "assistant",
+            Some("system" | "developer") => "system",
+            _ => "item",
+        };
+        match item.get_mut("content").map(Value::take) {
+            // Messages encodes a lone unmarked text block as a string.
+            // Moving its cache mark must not look like a content rewrite.
+            Some(text @ Value::String(_)) if is_message => {
+                self.push(role, item);
+                self.part(role, json!({"type":"text","text":text}));
+            }
+            Some(Value::Array(parts)) => {
+                self.push(role, item);
+                for part in parts {
+                    self.part(role, part);
+                }
+            }
+            Some(content) => {
+                if let Some(held) = item.get_mut("content") {
+                    *held = content;
+                }
+                self.part(role, item);
+            }
+            None => self.part(role, item),
+        }
+    }
+
     fn part(&mut self, role: &'static str, value: Value) {
-        let kind = match value["type"].as_str() {
+        let kind = match value.get("type").and_then(Value::as_str) {
             Some("input_image" | "image" | "image_url") => "image",
             Some("tool_use" | "function_call") => "tool_call",
             Some("tool_result" | "function_call_output") => "tool_result",
@@ -114,23 +137,14 @@ impl Prefix {
     }
 
     fn diff(&self, old: &Self) -> Value {
-        let mut shared = 0;
-        let mut reason = "append";
-        for (a, b) in old.blocks.iter().zip(&self.blocks) {
-            if a.kind != b.kind {
-                reason = "kind";
-                break;
-            }
-            if a.digest != b.digest {
-                reason = "content";
-                break;
-            }
-            if a.id != b.id {
-                reason = "tool_id";
-                break;
-            }
-            shared += 1;
-        }
+        let rewrite = old
+            .blocks
+            .iter()
+            .zip(&self.blocks)
+            .enumerate()
+            .find_map(|(at, (a, b))| Some((at, a.difference(b)?)));
+        let (shared, mut reason) =
+            rewrite.unwrap_or((old.blocks.len().min(self.blocks.len()), "append"));
         if shared == self.blocks.len() && shared < old.blocks.len() {
             reason = "shorter"
         }
@@ -144,14 +158,14 @@ impl Prefix {
         };
         let before = images(old);
         let after = images(self);
-        let changed = before.len().max(after.len())
-            - before.iter().zip(&after).filter(|(a, b)| a == b).count();
+        let same = before.iter().zip(&after).filter(|(a, b)| a == b).count();
+        let changed = before.len().max(after.len()).saturating_sub(same);
         let kind = |p: &Self| p.blocks.get(shared).map(|b| b.kind);
         json!({
             "reason":reason, "shared_blocks":shared,
             "previous_kind":kind(old), "next_kind":kind(self),
             "image_positions_changed":changed,
-            "last_shared_anchor":old.blocks[..shared].iter().rposition(|b|b.anchor)
+            "last_shared_anchor":old.blocks.iter().take(shared).rposition(|b|b.anchor)
         })
     }
 }

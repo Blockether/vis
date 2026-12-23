@@ -201,7 +201,7 @@ fn request_parts(
                 && (codex || facts.provider == "openai")
                 && model_version >= (5, 3)
             {
-                item["phase"] = json!("commentary");
+                optional(&mut item, "phase", Some("commentary"));
             }
             input.push(item);
         }
@@ -209,7 +209,7 @@ fn request_parts(
         input.extend(outputs);
     }
     let mut body = json!({"model":request.model});
-    body["input"] = Value::Array(input);
+    obj(&mut body).insert("input".into(), Value::Array(input));
     optional(
         &mut body,
         "instructions",
@@ -395,19 +395,17 @@ impl CodexSocketRequest {
                 return None;
             }
         }
-        for message in new {
-            if message.role != Role::User {
+        if new.iter().any(|message| message.role != Role::User) {
+            return None;
+        }
+        for part in new.iter().flat_map(|message| &message.parts) {
+            if let Content::ToolResult { id, .. } = &part.content
+                && !pending.remove(id.as_str())
+            {
                 return None;
             }
-            for part in &message.parts {
-                if let Content::ToolResult { id, .. } = &part.content
-                    && !pending.remove(id.as_str())
-                {
-                    return None;
-                }
-                if matches!(part.content, Content::ToolCall(_)) {
-                    return None;
-                }
+            if matches!(part.content, Content::ToolCall(_)) {
+                return None;
             }
         }
         if !pending.is_empty() {
@@ -839,13 +837,13 @@ impl Stream {
             return;
         }
         let incomplete = kind == "response.incomplete" || response["status"] == "incomplete";
-        for (i, item) in array(response, "output").enumerate() {
+        for (i, item) in (0_u64..).zip(array(response, "output")) {
             let n = self
                 .item_ids
                 .get(str_at(item, "id"))
                 .copied()
                 .or_else(|| self.inferred.remove(str_at(item, "type")))
-                .unwrap_or(i as u64);
+                .unwrap_or(i);
             // Calls that did not arrive whole settle with the finish reason.
             let is_whole = !incomplete || item["type"] != "function_call";
             self.item(n, item, is_whole, events);
