@@ -16,6 +16,8 @@ type Management = Options & { linked: string[] };
 type Access = {
   /** The person who sent the invitation. Known before the check. */
   from?: string;
+  /** A link joined before this page opened. */
+  joined?: Management & { id: string; space: string } | null;
   check: () => Promise<Invitation | null>;
   decide: (ticket: string, sessions: string[] | null) => Promise<string | null>;
   manage?: (space: string) => Promise<Management>;
@@ -55,8 +57,21 @@ type State =
   | { step: 'decide'; invitation: Invitation; selected: string[] }
   | { step: 'joined'; sessions: Session[]; space: SpaceEntry };
 
+function shared(id: string, name: string): SpaceEntry {
+  return { id, name, kind: 'Shared', unread: false, activeAt: 0 };
+}
+
+function start({ joined }: Access): State {
+  if (!joined) return { step: 'check' };
+  try {
+    return { step: 'joined', sessions: linkedSessions(joined), space: shared(joined.id, joined.space) };
+  } catch {
+    return { step: 'check', message: 'Could not check invitations' };
+  }
+}
+
 function Reader({ access }: { access: Access }) {
-  const [state, setState] = useState<State>({ step: 'check' });
+  const [state, setState] = useState<State>(() => start(access));
   const [busy, setBusy] = useState(false);
   const started = useRef(false);
 
@@ -79,7 +94,7 @@ function Reader({ access }: { access: Access }) {
       if (!sessions.length || sessions.length !== state.selected.length) return state;
       const id = await access.decide(state.invitation.ticket, sessions.map(session => session.value));
       if (!id?.trim()) throw new Error('Missing space');
-      return { step: 'joined', sessions, space: { id, name: state.invitation.space, kind: 'Shared', unread: false, activeAt: 0 } };
+      return { step: 'joined', sessions, space: shared(id, state.invitation.space) };
     }
     return state;
   }

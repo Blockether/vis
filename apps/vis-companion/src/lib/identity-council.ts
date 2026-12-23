@@ -1,7 +1,7 @@
 // The owner's side of Council on the private identity endpoints. Each access
 // covers one member session. The gateway checks every call again.
 import type { PendingAttachment } from './attachments';
-import type { Call } from './identity-client';
+import { Refused, type Call } from './identity-client';
 import type { SharedAttachment } from './shared-attachment';
 
 export type CouncilLink = { session: string; human: string };
@@ -63,6 +63,15 @@ export function councilAccess(call: Call, { session }: CouncilLink, from: string
       return sessions ? session : null;
     },
     manage,
+    /** The link that the owner joined earlier, or null while there is none. */
+    async resume() {
+      try {
+        return { id: session, space: 'Council', ...await manage() };
+      } catch (error) {
+        if (error instanceof Refused) return null;
+        throw error;
+      }
+    },
     async replace(ticket: string, sessions: string[]) {
       const { state } = record(await call('council/replace', { session, ticket, sessions }));
       return state === 'updated';

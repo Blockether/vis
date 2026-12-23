@@ -23,7 +23,7 @@ async function load({ call, attach }: Props): Promise<Member[]> {
   const [everyone, { projects: owned, shares }, links] = await Promise.all([
     people(call), projects(call), councilLinks(call),
   ]);
-  return everyone.filter(({ role }) => role === 'Member').map(({ human, name: signed }) => {
+  return Promise.all(everyone.filter(({ role }) => role === 'Member').map(async ({ human, name: signed }) => {
     const name = signed ?? `Member ${human.slice(0, 8)}`;
     return {
       human, name,
@@ -36,10 +36,12 @@ async function load({ call, attach }: Props): Promise<Member[]> {
           ...projectShare(call, human, project.id),
         },
       })),
-      links: links.filter(link => link.human === human)
-        .map(link => ({ session: link.session, access: councilAccess(call, link, name, attach) })),
+      links: await Promise.all(links.filter(link => link.human === human).map(async link => {
+        const access = councilAccess(call, link, name, attach);
+        return { session: link.session, access: { ...access, joined: await access.resume() } };
+      })),
     };
-  });
+  }));
 }
 
 /** What the gateway owner manages: people, their read-only projects and Council links. */
