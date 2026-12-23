@@ -26,6 +26,8 @@ use tokio::{
 const WRITE_TIMEOUT: Duration = Duration::from_millis(WRITE_TIMEOUT_MS);
 // Drain ready work only. Do not wait to fill the batch before writing a row.
 const WRITER_BATCH: usize = 16;
+/// How much of a journal `high_water` reads when the session has a floor.
+const TAIL_BYTES: u64 = 256 * 1024;
 static FLOOR_LOCK: Mutex<()> = Mutex::new(());
 static REPLACEMENT_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -261,7 +263,14 @@ impl FileJournal {
         blocking(move || {
             let base = session_base(&dir, &sid)?;
             let floor = read_floor(&base).unwrap_or_default();
-            let saved = read_snapshot(&base).map_or(0, |snapshot| snapshot.high_water());
+            // `reserve` saves the floor before it gives out a sequence, so a floor covers
+            // each row. A power cut can bring an old floor back: the last rows show that.
+            let saved = if floor == 0 {
+                read_snapshot(&base)
+            } else {
+                read_tail(&base)
+            }
+            .map_or(0, |snapshot| snapshot.high_water());
             Ok(floor.max(saved))
         })
     }
@@ -457,6 +466,21 @@ fn write_floor(base: &Path, floor: u64) -> io::Result<()> {
     let tmp = base.with_extension("seq.tmp");
     fs::write(&tmp, floor.to_string())?;
     fs::rename(tmp, base.with_extension("seq"))
+}
+
+/// The last complete rows of a journal, at most `TAIL_BYTES`.
+fn read_tail(base: &Path) -> io::Result<JournalSnapshot> {
+    let mut file = File::open(base.with_extension("ndjson"))?;
+    let start = file.metadata()?.len().saturating_sub(TAIL_BYTES);
+    file.seek(SeekFrom::Start(start))?;
+    let mut bytes = Vec::new();
+    file.take(TAIL_BYTES).read_to_end(&mut bytes)?;
+    if start > 0 {
+        // The first row is cut.
+        let cut = bytes.iter().position(|b| *b == b'\n');
+        bytes.drain(..cut.map_or(bytes.len(), |at| at + 1));
+    }
+    Ok(JournalSnapshot::new(None, bytes))
 }
 
 fn read_snapshot(base: &Path) -> io::Result<JournalSnapshot> {

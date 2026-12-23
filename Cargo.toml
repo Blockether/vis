@@ -223,6 +223,19 @@ opt-level = 3
 [profile.dev.package.fff-search]
 opt-level = 2
 
+# A session open unpacks and reads each stored step and the event journal.
+[profile.dev.package.ruzstd]
+opt-level = 3
+
+[profile.dev.package.serde_json]
+opt-level = 3
+
+[profile.dev.package.vis-codec]
+opt-level = 2
+
+[profile.dev.package.vis-events]
+opt-level = 2
+
 # Keep path checks and tool replies short on shared development gateways.
 [profile.dev.package.vis-tools]
 opt-level = 1

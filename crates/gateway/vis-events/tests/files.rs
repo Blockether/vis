@@ -68,6 +68,11 @@ async fn writes_canonical_rows_and_ignores_partial_tails() {
     assert!(record.stored);
     fs::write(home.file("ndjson"), format!("{ROW}{{\"seq\":900}}")).unwrap();
     assert_eq!(adapter.high_water(SID).await.unwrap(), 41);
+    // A row with no usable sequence never hides the rows around it.
+    let odd = "{\"seq\":-1}\n{\"seq\":\"99\"}\n{\"type\":\"x\"}\nbroken\n";
+    fs::write(home.file("ndjson"), format!("{odd}{ROW}{odd}")).unwrap();
+    assert_eq!(adapter.high_water(SID).await.unwrap(), 41);
+    fs::write(home.file("ndjson"), format!("{ROW}{{\"seq\":900}}")).unwrap();
     let mut cursor = JournalCursor::default();
     let snapshot = adapter.read(SID).await.unwrap();
     assert!(
@@ -164,6 +169,14 @@ async fn restart_and_other_adapters_reserve_disjoint_sequence_ranges() {
     let again = FileJournal::new(&home.0, "again".into(), 44);
     assert_eq!(again.high_water(SID).await.unwrap(), 200015);
     assert_eq!(again.reserve(SID, 200015).await.unwrap(), 200016);
+    // A power cut can bring an old floor back. The last journal rows are newer.
+    let row = |seq: u64, pad: usize| format!("{{\"seq\":{seq},\"pad\":\"{}\"}}\n", "x".repeat(pad));
+    fs::write(home.file("ndjson"), row(7, 400_000) + &row(900_000, 10)).unwrap();
+    assert_eq!(again.high_water(SID).await.unwrap(), 900_000);
+    // Without a floor, each row counts.
+    fs::remove_file(home.file("seq")).unwrap();
+    fs::write(home.file("ndjson"), row(9, 400_000) + &row(8, 400_000)).unwrap();
+    assert_eq!(again.high_water(SID).await.unwrap(), 9);
     fs::write(home.file("seq"), "not a number").unwrap();
     assert!(again.reserve(SID, 500000).await.is_err());
     assert!(again.reserve("../../wrong", 0).await.is_err());

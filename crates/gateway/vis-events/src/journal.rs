@@ -1,4 +1,5 @@
 use crate::{Event, Fields};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{fmt, future::Future, pin::Pin};
 use vis_codec::wire::canonical_json_str;
@@ -74,6 +75,12 @@ pub struct JournalCursor {
     complete: usize,
 }
 
+/// The one field of a journal row that `high_water` reads.
+#[derive(Deserialize)]
+struct SeqOnly {
+    seq: Option<u64>,
+}
+
 #[derive(Debug, Default)]
 pub struct JournalSnapshot {
     identity: Option<(u64, u64)>,
@@ -87,11 +94,13 @@ impl JournalSnapshot {
         Self { identity, bytes }
     }
 
+    /// The highest sequence number. A journal can have megabytes of step text, so this
+    /// reads no other field of a row.
     pub fn high_water(&self) -> u64 {
         self.bytes
             .split(|b| *b == b'\n')
-            .filter_map(|row| serde_json::from_slice::<Value>(row).ok())
-            .filter_map(|row| row["seq"].as_u64())
+            .filter_map(|row| serde_json::from_slice::<SeqOnly>(row).ok())
+            .filter_map(|row| row.seq)
             .max()
             .unwrap_or(0)
     }
