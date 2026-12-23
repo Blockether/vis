@@ -190,3 +190,71 @@ async fn does_not_retry_writes_or_reads_with_an_incomplete_head() {
     .await
     .unwrap();
 }
+
+/// Send one streamed reply whose last chunk comes in a later write, then a second request.
+/// Return the number of connections that the server saw.
+async fn connections_of_two_replies(finish: bool, tail: &'static [u8]) -> usize {
+    let client = NativeHttp::default();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut request = get(&listener, "/reply");
+    request.method = Method::Post;
+    request.body = b"{}".to_vec();
+    let (sent, tail_sent) = oneshot::channel();
+    let (dropped, wait) = oneshot::channel::<()>();
+    let server = tokio::spawn(async move {
+        let mut sent = Some(sent);
+        let mut wait = Some(wait);
+        for connections in 1.. {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut byte = [0];
+            while socket.peek(&mut byte).await.unwrap_or_default() != 0 {
+                read_head(&mut socket).await;
+                socket.read_exact(&mut [0; 2]).await.unwrap();
+                let Some(wait) = wait.take() else {
+                    let end = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+                    socket.write_all(end).await.unwrap();
+                    return connections;
+                };
+                let start = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n6\r\n[DONE]";
+                socket.write_all(start).await.unwrap();
+                wait.await.unwrap();
+                let _ = socket.write_all(tail).await;
+                sent.take().unwrap().send(()).unwrap();
+            }
+        }
+        0
+    });
+    let mut first = client.send(request.clone()).await.unwrap();
+    let mut text = Vec::new();
+    while text.len() < 6 {
+        text.extend(chunk(&mut first).await.unwrap().unwrap());
+    }
+    if finish {
+        first.chunks.as_mut().finish();
+    }
+    drop(first);
+    dropped.send(()).unwrap();
+    tail_sent.await.unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let mut second = client.send(request).await.unwrap();
+    assert_eq!(drain(&mut second).await.unwrap(), b"ok");
+    server.await.unwrap()
+}
+
+#[tokio::test]
+async fn a_finished_stream_keeps_its_connection_and_a_dropped_one_does_not() {
+    timeout(Duration::from_secs(8), async {
+        let end = b"\r\n0\r\n\r\n";
+        assert_eq!(connections_of_two_replies(true, end).await, 1);
+        // Nobody read this reply to its end, so its provider must stop.
+        assert_eq!(connections_of_two_replies(false, end).await, 2);
+        // The end did not come. More data would mix with the next reply.
+        assert_eq!(connections_of_two_replies(true, b"\r\n4\r\nmo").await, 2);
+        assert_eq!(
+            connections_of_two_replies(true, b"\r\n0\r\n\r\nHTTP/1.1").await,
+            2
+        );
+    })
+    .await
+    .unwrap();
+}

@@ -61,6 +61,10 @@ pub trait ByteStream {
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Vec<u8>, PortError>>>;
+
+    /// The reader has the whole message and needs no more bytes. The host can then keep
+    /// the connection for the next request. A stream dropped without this stops the peer.
+    fn finish(self: Pin<&mut Self>) {}
 }
 
 pub trait Abort {

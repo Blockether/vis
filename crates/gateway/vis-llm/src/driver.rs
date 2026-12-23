@@ -2444,6 +2444,8 @@ impl ModelDriver {
             // Per-chunk work stays proportional to the chunk: the decoder is
             // read once, by value, only after it reaches its terminal event.
             if decoder.ended() {
+                // The next model call then needs no new connection.
+                body.0.chunks.as_mut().finish();
                 break decoder.response();
             }
         };

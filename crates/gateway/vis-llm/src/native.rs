@@ -117,6 +117,8 @@ struct ResponseState {
     framing: Body,
     reuse: bool,
     aborted: bool,
+    /// The reader has the whole message, so only the end of the framing can be missing.
+    finished: bool,
     reader: Option<Waker>,
 }
 
@@ -125,8 +127,8 @@ impl ResponseState {
         let Some(lease) = self.lease.take() else {
             return false;
         };
-        if self.reuse && matches!(self.framing, Body::Fixed(0)) {
-            lease.idle();
+        if self.reuse && (self.finished || matches!(self.framing, Body::Fixed(0))) {
+            lease.idle(core::mem::replace(&mut self.framing, Body::Fixed(0)));
         }
         true
     }
@@ -170,6 +172,10 @@ impl ByteStream for ResponseBody {
             }
         }
     }
+
+    fn finish(self: Pin<&mut Self>) {
+        self.0.borrow_mut().finished = true;
+    }
 }
 
 impl Drop for ResponseBody {
@@ -207,6 +213,7 @@ impl HttpPort for NativeHttp {
                 framing: response.body,
                 reuse: response.reuse,
                 aborted: false,
+                finished: false,
                 reader: None,
             }));
             Ok(HttpResponse {

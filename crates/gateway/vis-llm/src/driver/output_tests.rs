@@ -23,8 +23,12 @@ impl TimerPort for Time {
         Box::pin(async {})
     }
 }
-struct Chunks(VecDeque<Vec<u8>>);
+struct Chunks(VecDeque<Vec<u8>>, Rc<Cell<bool>>);
 impl ByteStream for Chunks {
+    fn finish(self: Pin<&mut Self>) {
+        self.1.set(true);
+    }
+
     fn poll_chunk(
         mut self: Pin<&mut Self>,
         _: &mut Context<'_>,
@@ -39,12 +43,29 @@ impl Abort for NoAbort {
 
 /// Keeps each request body and gives the cut reply of its protocol.
 #[derive(Default)]
-struct Host(RefCell<Vec<Value>>);
+struct Host {
+    sent: RefCell<Vec<Value>>,
+    /// Events to stream instead of the cut reply.
+    events: Option<&'static str>,
+    /// The driver told the connection that the reply is complete.
+    finished: Rc<Cell<bool>>,
+}
 impl HttpPort for Host {
     fn send(&self, request: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
-        self.0
+        self.sent
             .borrow_mut()
             .push(serde_json::from_slice(&request.body).unwrap());
+        let finished = self.finished.clone();
+        if let Some(events) = self.events {
+            return Box::pin(async move {
+                Ok(HttpResponse {
+                    status: 200,
+                    headers: Headers::from([("content-type".into(), "text/event-stream".into())]),
+                    chunks: Box::pin(Chunks(VecDeque::from([events.into()]), finished)),
+                    abort: Box::new(NoAbort),
+                })
+            });
+        }
         let body = if request.url.ends_with("/messages") {
             json!({"type":"message","stop_reason":"max_tokens","usage":{"output_tokens":7},
                 "content":[{"type":"tool_use","id":"c","name":"py3","input":{"code":"cut"}}]})
@@ -62,7 +83,10 @@ impl HttpPort for Host {
             Ok(HttpResponse {
                 status: 200,
                 headers: Headers::from([("content-type".into(), "application/json".into())]),
-                chunks: Box::pin(Chunks(VecDeque::from([body.to_string().into_bytes()]))),
+                chunks: Box::pin(Chunks(
+                    VecDeque::from([body.to_string().into_bytes()]),
+                    finished,
+                )),
                 abort: Box::new(NoAbort),
             })
         })
@@ -92,6 +116,21 @@ fn send(
     extra: Option<Value>,
 ) -> (Value, FinalResponse) {
     let host = Rc::new(Host::default());
+    let Ok(reply) = run(&host, provider, style, model, chars, extra) else {
+        panic!("a cut reply is a reply: {provider} {style:?}")
+    };
+    let body = host.sent.borrow().last().unwrap().clone();
+    (body, reply)
+}
+
+fn run(
+    host: &Rc<Host>,
+    provider: &str,
+    style: ApiStyle,
+    model: Model,
+    chars: usize,
+    extra: Option<Value>,
+) -> Result<FinalResponse, Failed> {
     let config = Configured {
         providers: vec![Definition {
             id: provider.into(),
@@ -140,11 +179,21 @@ fn send(
     else {
         panic!("expected a scripted reply")
     };
-    let Ok(reply) = reply else {
-        panic!("a cut reply is a reply: {provider} {style:?}")
-    };
-    let body = host.0.borrow().last().unwrap().clone();
-    (body, reply)
+    reply
+}
+
+#[test]
+fn a_complete_stream_gives_its_connection_back_and_a_cut_one_does_not() {
+    const TEXT: &str = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\n";
+    const DONE: &str = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+    for (events, complete) in [(DONE, true), (TEXT, false)] {
+        let host = Rc::new(Host {
+            events: Some(events),
+            ..Host::default()
+        });
+        let _ = run(&host, "p", ApiStyle::Chat, model(None, None), 1, None);
+        assert_eq!(host.finished.get(), complete, "{events}");
+    }
 }
 
 fn model(context: Option<u64>, output_limit: Option<u64>) -> Model {

@@ -6,7 +6,7 @@ use std::{
     pin::Pin,
     rc::Rc,
     sync::Arc,
-    task::Poll,
+    task::{Context, Poll},
     time::{Duration, Instant},
 };
 
@@ -19,10 +19,12 @@ use tokio::{
 use tokio_rustls::TlsConnector;
 use vis_llm_providers::ports::{HttpRequest, Method, PortError};
 
-use crate::native::wire::{HeadError, Response, Stream, Wire};
+use crate::native::wire::{Body, HeadError, Response, Stream, Wire};
 
 const POOL_LIMIT: usize = 16;
 const IDLE: Duration = Duration::from_secs(12);
+/// The most bytes that may follow a finished message on its connection.
+const TAIL_LIMIT: usize = 64 * 1024;
 
 pub(super) struct Client {
     tls: TlsConnector,
@@ -42,6 +44,36 @@ struct Idle {
     origin: String,
     since: Instant,
     wire: Wire,
+    /// The end of the last reply. Its bytes can come after the reader left.
+    tail: Body,
+}
+
+impl Idle {
+    /// True when the last reply ended and the peer sent nothing after it. Never waits.
+    fn is_quiet(&mut self, cx: &mut Context<'_>) -> bool {
+        let mut seen = 0_usize;
+        loop {
+            match self.wire.poll_body(&mut self.tail, cx) {
+                Poll::Ready(Ok(None)) => break,
+                Poll::Ready(Ok(Some(data))) => {
+                    seen = seen.saturating_add(data.len());
+                    if seen > TAIL_LIMIT {
+                        return false;
+                    }
+                }
+                Poll::Ready(Err(_)) | Poll::Pending => return false,
+            }
+        }
+        if !self.wire.is_empty() {
+            return false;
+        }
+        // Test for EOF or unsolicited data before writing any request bytes.
+        let mut byte = [0];
+        let mut buf = ReadBuf::new(&mut byte);
+        Pin::new(&mut self.wire.io)
+            .poll_read(cx, &mut buf)
+            .is_pending()
+    }
 }
 
 pub(super) struct Lease {
@@ -51,10 +83,8 @@ pub(super) struct Lease {
 }
 
 impl Lease {
-    pub(super) fn idle(self) {
-        if !self.wire.is_empty() {
-            return;
-        }
+    /// Keep the connection. `tail` is what the last reply still has to send.
+    pub(super) fn idle(self, tail: Body) {
         let mut pool = self.pool.borrow_mut();
         if pool.len() == POOL_LIMIT {
             pool.remove(0);
@@ -63,6 +93,7 @@ impl Lease {
             origin: self.origin,
             since: Instant::now(),
             wire: self.wire,
+            tail,
         });
     }
 }
@@ -204,26 +235,19 @@ impl Client {
     }
 
     async fn open_idle(&self, origin: &str) -> Option<Wire> {
-        while let Some(mut wire) = self.checkout(origin) {
-            // Test for EOF or unsolicited data before writing any request bytes.
-            let quiet = poll_fn(|cx| {
-                let mut byte = [0];
-                let mut buf = ReadBuf::new(&mut byte);
-                Poll::Ready(Pin::new(&mut wire.io).poll_read(cx, &mut buf).is_pending())
-            })
-            .await;
-            if quiet {
-                return Some(wire);
+        while let Some(mut idle) = self.checkout(origin) {
+            if poll_fn(|cx| Poll::Ready(idle.is_quiet(cx))).await {
+                return Some(idle.wire);
             }
         }
         None
     }
 
-    fn checkout(&self, origin: &str) -> Option<Wire> {
+    fn checkout(&self, origin: &str) -> Option<Idle> {
         let mut pool = self.pool.borrow_mut();
         pool.retain(|entry| entry.since.elapsed() < IDLE);
         let index = pool.iter().rposition(|entry| entry.origin == origin)?;
-        Some(pool.remove(index).wire)
+        Some(pool.remove(index))
     }
 }
 
