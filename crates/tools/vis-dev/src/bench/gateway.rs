@@ -20,6 +20,8 @@ pub(crate) struct Setup {
     pub(crate) runtimes: Option<PathBuf>,
     pub(crate) resources: Option<PathBuf>,
     pub(crate) provider: SocketAddr,
+    /// Let the gateway log the times of its store jobs.
+    pub(crate) store_metrics: bool,
 }
 
 /// A running gateway. Drop stops its process group.
@@ -40,6 +42,10 @@ pub(crate) struct Gateway {
 impl Gateway {
     pub(crate) fn client(&self) -> Client {
         Client::new(self.addr, Some(&self.token))
+    }
+
+    pub(crate) fn pid(&self) -> u32 {
+        self.child.id()
     }
 
     pub(crate) fn root(&self) -> PathBuf {
@@ -186,6 +192,9 @@ fn command(home: &Path, setup: &Setup, port: u16) -> Command {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0);
+    if setup.store_metrics {
+        command.env("VIS_STORE_METRICS", "1");
+    }
     if let Some(resources) = &setup.resources {
         command.env("VIS_GATEWAY_RESOURCES", resources);
     }

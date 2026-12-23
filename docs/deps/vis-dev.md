@@ -6,4 +6,4 @@
 | `vis-codec` | Write the strong OpenAPI ETag | Build tool only |
 | `zstd` | Compress the native OpenAPI asset during generation | Build tool only |
 | `pulldown-cmark` | Parse manual Markdown with defaults off | Build tool only; already in the lock |
-| `libc` (Unix only) | Stop the gateway process group in `bench` | Build tool only, already in the lock |
+| `libc` (Unix only) | Stop the gateway process group and read CPU times in `bench` | Build tool only, already in the lock |

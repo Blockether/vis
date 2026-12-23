@@ -41,6 +41,7 @@ pub(crate) mod guest_files;
 mod image_replay;
 pub(crate) use image_replay::ImageReplay;
 mod maintenance;
+mod metrics;
 #[cfg(all(unix, feature = "identity-bootstrap"))]
 #[cfg_attr(
     not(test),
@@ -375,8 +376,11 @@ impl NativeStore {
         work: impl FnOnce(&mut Worker) -> db::Result<T> + Send + 'static,
     ) -> StoreFuture<'_, T> {
         typed(self.dispatch(|reply| {
-            let work: Work =
-                Box::new(move |worker| Ok(Box::new(work(worker).map_err(store_error)?)));
+            let queued = metrics::queued();
+            let work: Work = Box::new(move |worker| {
+                let _run = queued.start(false);
+                Ok(Box::new(work(worker).map_err(store_error)?))
+            });
             Job::Work(work, reply)
         }))
     }
@@ -388,7 +392,11 @@ impl NativeStore {
         read: impl FnOnce(&Reading<'_>) -> db::Result<T> + Send + 'static,
     ) -> StoreFuture<'_, T> {
         typed(self.dispatch(|reply| {
-            let read: Read = Box::new(move |store| Ok(Box::new(read(store).map_err(store_error)?)));
+            let queued = metrics::queued();
+            let read: Read = Box::new(move |store| {
+                let _run = queued.start(true);
+                Ok(Box::new(read(store).map_err(store_error)?))
+            });
             Job::Read((read, reply))
         }))
     }
@@ -416,7 +424,11 @@ impl NativeStore {
         work: impl FnOnce(&mut Worker) -> db::Result<T> + Send + 'static,
     ) -> StoreResult<T> {
         let (send, receive) = oneshot::channel();
-        let work: Work = Box::new(move |worker| Ok(Box::new(work(worker).map_err(store_error)?)));
+        let queued = metrics::queued();
+        let work: Work = Box::new(move |worker| {
+            let _run = queued.start(false);
+            Ok(Box::new(work(worker).map_err(store_error)?))
+        });
         self.jobs
             .blocking_send(Job::Work(work, send))
             .map_err(|_| StoreError::Unavailable)?;

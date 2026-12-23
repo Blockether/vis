@@ -18,6 +18,8 @@ use super::http::{at, read_body, read_head};
 pub(crate) const MODEL: &str = "bench-local";
 pub(crate) const ANSWER: &str = "Benchmark complete.";
 pub(crate) const TOOL_ANSWER: &str = "The result is 42.";
+/// The tool of the default runtime.
+pub(crate) const TOOL_NAME: &str = "py3";
 pub(crate) const TOOL: &str = "[bench:tool]";
 pub(crate) const HOLD: &str = "[bench:hold]";
 
@@ -104,7 +106,7 @@ fn answer(body: &[u8], gate: &Gate) -> (&'static str, &'static str, Vec<u8>) {
     let call = if has_result {
         None
     } else if says(TOOL) {
-        Some(("call_bench", "py3", r#"{"code":"print(6 * 7)"}"#))
+        Some(("call_bench", TOOL_NAME, r#"{"code":"print(6 * 7)"}"#))
     } else {
         if says(HOLD) {
             hold(gate);

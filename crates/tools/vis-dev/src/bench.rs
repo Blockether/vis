@@ -6,6 +6,10 @@
 //!                                   [--store <dir>] [--quick] [--json <file>]
 //!                                   [--check <thresholds.json>] [--only a,b]
 //!                                   [--baseline <older bin>]
+//!   cargo run --bin vis-bench -- load --vis <bin> --runtimes <dir> --resources <dir>
+//!                                    [--json <file>] [--long | --busy] [--repeats N] [--seed N]
+//!                                    [--commit <text>] [--baseline <older bin>]
+//!   cargo run --bin vis-bench -- load-compare <old.json> <new.json>
 //!
 //! `--runtimes` is a runtime package store and `--resources` the jail resources,
 //! as `tools/stage-linux-jail-test` stages them. The bench never reads `~/.vis`.
@@ -19,6 +23,7 @@
 mod compare;
 mod gateway;
 mod http;
+mod load;
 mod provider;
 
 use std::collections::BTreeMap;
@@ -50,6 +55,7 @@ fn read_runtime(root: &Path) -> io::Result<()> {
     Ok(())
 }
 
+const USAGE: &str = "usage: vis-bench store|run|load|load-compare [options]";
 const STORE_FILE: &str = "bench-store.json";
 
 #[derive(Debug, Default)]
@@ -64,34 +70,50 @@ struct Options {
     baseline: Option<PathBuf>,
     only: Vec<String>,
     quick: bool,
+    /// The options of `load`.
+    load: load::Scale,
+    repeats: Option<usize>,
+    seed: u64,
+    commit: Option<String>,
     sessions: usize,
     events: Vec<usize>,
 }
 
 pub(crate) fn run(root: &Path, args: &[&str]) -> io::Result<()> {
-    let (command, rest) = args
-        .split_first()
-        .ok_or_else(|| io::Error::other("usage: vis-bench store|run [options]"))?;
+    let (command, rest) = args.split_first().ok_or_else(|| io::Error::other(USAGE))?;
+    if *command == "load-compare" {
+        return load::compare(rest);
+    }
     let options = parse(root, rest)?;
     read_runtime(root)?;
     match *command {
         "store" => make_store(&options),
+        "run" if options.baseline.is_some() && options.check.is_none() => Err(io::Error::other(
+            "--baseline needs --check <thresholds.json>",
+        )),
         "run" => run_all(&options),
-        _ => Err(io::Error::other("usage: vis-bench store|run [options]")),
+        "load" => load::run(&options),
+        _ => Err(io::Error::other(USAGE)),
     }
 }
 
 fn parse(root: &Path, args: &[&str]) -> io::Result<Options> {
     let mut options = Options {
         vis: vis_dev::build_dir(root).join("release/vis"),
+        seed: 1,
         sessions: 10_000,
         events: vec![1_000, 10_000, 100_000],
         ..Options::default()
     };
     let mut args = args.iter();
     while let Some(flag) = args.next() {
-        if *flag == "--quick" {
-            options.quick = true;
+        match *flag {
+            "--quick" => options.quick = true,
+            "--long" => options.load = load::Scale::Long,
+            "--busy" => options.load = load::Scale::Busy,
+            _ => {}
+        }
+        if matches!(*flag, "--quick" | "--long" | "--busy") {
             continue;
         }
         let value = args
@@ -108,6 +130,9 @@ fn parse(root: &Path, args: &[&str]) -> io::Result<Options> {
             "--check" => options.check = Some(path),
             "--baseline" => options.baseline = Some(path),
             "--only" => options.only = value.split(',').map(str::to_owned).collect(),
+            "--repeats" => options.repeats = Some(number(value)?),
+            "--seed" => options.seed = value.parse().map_err(io::Error::other)?,
+            "--commit" => options.commit = Some((*value).to_owned()),
             "--sessions" => options.sessions = number(value)?,
             "--events" => {
                 options.events = value.split(',').map(number).collect::<io::Result<_>>()?;
@@ -116,11 +141,6 @@ fn parse(root: &Path, args: &[&str]) -> io::Result<Options> {
         }
     }
     options.vis = options.vis.canonicalize()?;
-    if options.baseline.is_some() && options.check.is_none() {
-        return Err(io::Error::other(
-            "--baseline needs --check <thresholds.json>",
-        ));
-    }
     let (Some(runtimes), Some(resources)) = (&options.runtimes, &options.resources) else {
         return Err(io::Error::other(
             "bench needs --runtimes <runtime package store> and --resources <jail resources>",
@@ -250,6 +270,7 @@ fn measure(options: &Options, binary: &Path) -> io::Result<Report> {
         runtimes: options.runtimes.clone(),
         resources: options.resources.clone(),
         provider: provider.addr,
+        store_metrics: false,
     };
     let reps = if options.quick { 5 } else { 20 };
     let mut report = Report::default();
@@ -749,6 +770,7 @@ fn make_store(options: &Options) -> io::Result<()> {
         runtimes: options.runtimes.clone(),
         resources: options.resources.clone(),
         provider: provider.addr,
+        store_metrics: false,
     };
     let gateway = gateway::start(&out, &setup)?;
     let result = fill(&gateway, options);

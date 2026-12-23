@@ -1,0 +1,76 @@
+# Load bench
+
+`vis-bench load` measures what a person waits for while many sessions run. Use it before and
+after a change of threads, store or streaming.
+
+It starts a real gateway in a private temp home and talks HTTP and SSE to it, so a change
+inside the gateway does not change the bench. The model is a local fixture. No call costs money.
+
+## Run
+
+```sh
+cargo build --bin vis --bin vis-bench
+target/debug/vis-bench load --vis target/debug/vis \
+  --runtimes <runtime store> --resources <jail resources> --json new.json
+target/debug/vis-bench load-compare old.json new.json
+```
+
+| Option | Use |
+| --- | --- |
+| none | 5 repeats with a window of 1 s for each cell, about 2 minutes |
+| `--long` | All scenes with 1, 5, 20 and 40 sessions and a window of 5 s |
+| `--busy` | Only the mixed scene, alone and beside 2 busy processes for each core |
+| `--baseline <bin>` | Measure an older binary in turns with `--vis`, then compare |
+| `--repeats N`, `--seed N` | Other repeats or another order |
+
+`--baseline` is the best comparison: a slow minute of the computer slows both binaries.
+Compare files only from the same computer and build profile.
+
+## Workload
+
+The same seed gives the same plan and order. 45 sessions have a history before the first cell.
+Each session starts its next turn when the last one ends.
+
+| Scene | Sessions do |
+| --- | --- |
+| `stream` | One answer of 50 pieces, 12 ms apart, first piece after 100 ms |
+| `tools` | Three steps with a tool call that prints 8 KB |
+| `open` | No turns. A client opens long sessions |
+| `heavy` | One session streams a piece each ms and prints 60 KB. The numbers show only the others |
+| `mixed` | Half `stream`, three of eight `tools`, one of eight heavy, and 2 opens each second |
+| `busy`, `busy-nice` | `mixed` beside busy processes with nice 0 or 10, the priority of agent commands |
+
+## Numbers
+
+| Metric | Meaning |
+| --- | --- |
+| `probe_ms` | `/healthz` each 5 ms: how long the gateway needs to do anything at all |
+| `list_ms`, `open_ms` | The session list each 100 ms, and the open of a long session |
+| `text_ms` | From the time the model sends a piece to the time the client has it |
+| `turn_extra_ms` | Turn time without the time that the model took |
+| `store.work`, `store.reads` | Jobs of the store thread and of the readers: wait in the queue, then run |
+| `cpu.*` | Cores used by the main thread, store threads, pool, whole gateway and its children |
+| `stalls` | Lines about a blocked gateway thread in the log |
+
+`probe`, `list` and `open` are open loop: a request that is due while the last one waits
+counts from its planned time. So one stall of 500 ms gives 100 slow probes, not one.
+
+`VIS_STORE_METRICS=1` makes the gateway log the store times. The bench sets it.
+
+## Trust
+
+- The first 400 ms of each cell do not count. Cells run in a mixed order in each repeat.
+- A cell waits up to 5 s for a quiet computer. A repeat is invalid when other programs used
+  more than a quarter of the cores. It runs once more, and the invalid one stays in the JSON.
+- `load-compare` prints median, lowest and highest. It says `lower` or `higher` only when no
+  repeat of one side lies in the range of the other. Else it says `no clear change`. It needs
+  4 valid repeats on each side.
+- p99 and max of a 1 s window come from few samples. Use `--long` to judge them.
+- The JSON has the commit, profile, computer, seed, load and each repeat.
+
+## What it does not show
+
+- Real providers, TLS, compaction, MCP servers, language tools or a slow network.
+- A large store. Use `vis-bench store` and `run` for that.
+- The priority class of a service. A gateway that `launchd` starts can get less CPU than one
+  that a terminal starts.
