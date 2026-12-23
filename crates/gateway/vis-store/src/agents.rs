@@ -106,6 +106,16 @@ pub struct BudgetAttempt {
     pub iterations_used: i64,
 }
 
+/// The answer to a child that wants to start its next step.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AgentClaim {
+    Granted,
+    /// The leader cancelled the child.
+    Cancelled,
+    /// The store has no such child.
+    Missing,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct AgentCreate {
     pub id: String,

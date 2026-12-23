@@ -314,50 +314,6 @@ fn transport_fold_gist_counts_only_the_omitted_work() {
 }
 
 #[test]
-fn a_child_gets_one_uncharged_handoff_only_after_a_durable_claim() {
-    use vis_engine::council::{ChildBudget, Claim, ClaimFacts};
-    let spent = ClaimFacts {
-        is_child: true,
-        enabled: true,
-        durable_claim: false,
-        exhausted: true,
-        cancelled: false,
-        budget_limited: false,
-    };
-    let mut budget = ChildBudget::default();
-    assert_eq!(
-        budget.decide(spent),
-        Claim::Refused {
-            mark_budget_limited: true
-        }
-    );
-    assert_eq!(
-        budget.decide(ClaimFacts {
-            durable_claim: true,
-            exhausted: false,
-            ..spent
-        }),
-        Claim::Charged
-    );
-    assert_eq!(budget.decide(spent), Claim::Handoff);
-    assert_eq!(
-        budget.decide(spent),
-        Claim::Refused {
-            mark_budget_limited: true
-        }
-    );
-    assert_eq!(
-        budget.decide(ClaimFacts {
-            cancelled: true,
-            ..spent
-        }),
-        Claim::Refused {
-            mark_budget_limited: false
-        }
-    );
-}
-
-#[test]
 fn child_prefix_reuses_handoff_only_for_the_same_runtime() {
     use vis_engine::council::stable_prefix;
     let checkpoint = [

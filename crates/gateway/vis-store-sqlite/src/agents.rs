@@ -395,18 +395,19 @@ impl AgentStore for SqliteStore {
         })
     }
 
-    fn agent_claim_iteration(&self, sid: &str) -> vis_store::Result<bool> {
+    fn agent_claim_iteration(&self, sid: &str) -> vis_store::Result<AgentClaim> {
         self.write(|db| {
             let before=one(db,"SELECT leader_id,started_at,status FROM session_agent WHERE session_id=?1",[sid],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<i64>>(1)?,r.get::<_,String>(2)?)))?;
-            let Some((leader, start, status))=before else{return Ok(false)};
+            let Some((leader, start, status))=before else{return Ok(AgentClaim::Missing)};
+            if status=="cancelled" {return Ok(AgentClaim::Cancelled)}
             let ended=terminal(&status);
-            let changed=db.execute("UPDATE session_agent SET iterations_used=iterations_used+1,status='running',claimed_at=?2,
+            db.execute("UPDATE session_agent SET iterations_used=iterations_used+1,status='running',claimed_at=?2,
                runs=CASE WHEN ?3 THEN json_insert(coalesce(runs,'[]'),'$[#]',json_object('start',coalesce(started_at,finished_at,resumed_at,created_at),'end',coalesce(finished_at,started_at,resumed_at,created_at),'status',status,'outcome',outcome)) ELSE runs END,
                started_at=CASE WHEN ?3 THEN ?2 ELSE coalesce(started_at,?2) END,
                finished_at=CASE WHEN ?3 THEN NULL ELSE finished_at END
-               WHERE session_id=?1 AND status NOT IN ('cancelled','budget_limited') AND iterations_used<iteration_budget",params![sid,now_ms(),ended])?>0;
-            if changed && (start.is_none() || ended) { refresh_teams(db,&leader)?; }
-            Ok(changed)
+               WHERE session_id=?1",params![sid,now_ms(),ended])?;
+            if start.is_none() || ended { refresh_teams(db,&leader)?; }
+            Ok(AgentClaim::Granted)
         })
     }
 
@@ -423,7 +424,7 @@ impl AgentStore for SqliteStore {
     fn agent_resume(&self, sid: &str, turns: i64, now: i64) -> vis_store::Result<Option<Agent>> {
         self.write(|db|{
             let Some(a)=agent_info(db,sid)? else{return Ok(None)};
-            if matches!(a.status.as_str(),"queued"|"running") || a.iterations_used>=a.iteration_budget {return Ok(None)}
+            if matches!(a.status.as_str(),"queued"|"running") {return Ok(None)}
             let marks=rows(db,&format!("{} SELECT q.id,q.created_at FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id WHERE EXISTS(SELECT 1 FROM session_turn_state s WHERE s.session_turn_soul_id=q.id) ORDER BY q.created_at,c.depth DESC,q.position",crate::turns::CHAIN),[&a.leader_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?)))?;
             let after=|ms|marks.iter().take_while(|(_,at)|*at<=ms).last().map(|(id,_)|id.clone());
             let mut ids=a.turn_ids.clone();
@@ -671,7 +672,10 @@ mod tests {
             db.agent_end_orphan(&child).unwrap().unwrap().status,
             "failed"
         );
-        assert!(db.agent_claim_iteration(&child).unwrap());
+        assert_eq!(
+            db.agent_claim_iteration(&child).unwrap(),
+            AgentClaim::Granted
+        );
         let retried = db.agent_info(&child).unwrap().unwrap();
         assert_eq!(retried.status, "running");
         assert_eq!(retried.resumed_at, None);
@@ -740,7 +744,10 @@ mod tests {
         // Restarting the scan skips already migrated payloads rather than projecting twice.
         cursor = 0;
         while db.maintain_agent_checkpoints(&mut cursor, project).unwrap() {}
-        assert!(db.agent_claim_iteration(&ids[9]).unwrap());
+        assert_eq!(
+            db.agent_claim_iteration(&ids[9]).unwrap(),
+            AgentClaim::Granted
+        );
         assert_eq!(
             db.agent_checkpoint(&ids[9]).unwrap(),
             Some(json!(["rules"]))
@@ -764,11 +771,6 @@ mod tests {
         assert_eq!(end.finished_at, Some(30));
         assert_eq!(end.worked_ms, 10);
         assert_eq!(db.agent_end_orphan(&child).unwrap(), Some(end));
-        assert!(db.agent_resume(&child, 0, i64::MAX).unwrap().is_none());
-        assert_eq!(
-            db.agent_extend_budget(&child, 1).unwrap().unwrap().status,
-            "failed"
-        );
         let resumed = db.agent_resume(&child, 0, i64::MAX).unwrap().unwrap();
         assert_eq!(resumed.status, "queued");
         assert_eq!(resumed.runs[0].start, Some(20));
@@ -780,6 +782,42 @@ mod tests {
             lead_turn
         );
         assert_eq!(db.latest_child_turn(&child).unwrap().total, 0);
+    }
+
+    #[test]
+    fn only_a_cancelled_or_missing_child_is_refused_a_step() {
+        let (db, _, child, other) = sessions();
+        let set = |status: &str| {
+            db.write(|sql| {
+                sql.execute(
+                    "UPDATE session_agent SET status=?2,iterations_used=4,iteration_budget=4 WHERE session_id=?1",
+                    params![child, status],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        };
+        // `budget_limited` is in old rows only.
+        for status in ["running", "failed", "budget_limited"] {
+            set(status);
+            assert_eq!(
+                db.agent_claim_iteration(&child).unwrap(),
+                AgentClaim::Granted
+            );
+            let row = db.agent_info(&child).unwrap().unwrap();
+            assert_eq!((row.status.as_str(), row.iterations_used), ("running", 5));
+        }
+        set("cancelled");
+        let before = db.agent_info(&child).unwrap();
+        assert_eq!(
+            db.agent_claim_iteration(&child).unwrap(),
+            AgentClaim::Cancelled
+        );
+        assert_eq!(db.agent_info(&child).unwrap(), before);
+        assert_eq!(
+            db.agent_claim_iteration(&other).unwrap(),
+            AgentClaim::Missing
+        );
     }
 
     #[test]
@@ -810,7 +848,10 @@ mod tests {
     #[test]
     fn running_agent_and_team_report_elapsed_time() {
         let (db, leader, child, _) = sessions();
-        assert!(db.agent_claim_iteration(&child).unwrap());
+        assert_eq!(
+            db.agent_claim_iteration(&child).unwrap(),
+            AgentClaim::Granted
+        );
         let started = crate::now_ms() - 5_000;
         db.write(|sql| {
             sql.execute(
@@ -835,7 +876,10 @@ mod tests {
     fn clock_ignores_queue_time_and_accrues_each_end_once() {
         let (db, leader, child, _) = sessions();
         assert!(db.team_clocks(&leader).unwrap().is_empty());
-        assert!(db.agent_claim_iteration(&child).unwrap());
+        assert_eq!(
+            db.agent_claim_iteration(&child).unwrap(),
+            AgentClaim::Granted
+        );
         let started = db.agent_info(&child).unwrap().unwrap().started_at.unwrap();
         let clock = db.team_clocks(&leader).unwrap()["team"];
         assert_eq!((clock.worked_ms, clock.busy_started_at), (0, Some(started)));

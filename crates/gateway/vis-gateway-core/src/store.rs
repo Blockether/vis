@@ -370,7 +370,6 @@ pub trait Store {
         agent_create(input: crate::agents::NewAgent) -> Value;
         agent_extend(id: String, iterations: i64) -> Option<Value>;
         agent_patch(id: String, patch: Value) -> Option<Value>;
-        agent_claim(id: String, at: i64) -> bool;
         agent_resume(id: String, turns: i64, at: i64) -> Option<Value>;
         agent_timeline(id: String, since: i64) -> Vec<Value>;
         agent_answer(id: String, after: i64) -> Option<Value>;

@@ -1,6 +1,7 @@
 //! Pure decisions for an active turn. No provider, guest or store calls.
 
 use crate::{
+    driver::ClaimRefusal,
     queue::{Event, Status, blank},
     transcript::{Step, answer_text, trim_nonblank},
 };
@@ -247,7 +248,14 @@ impl Reducer {
         self.stop(Status::Failed, content, Some(message))
     }
 
-    pub fn child_stop(&mut self, reason: &str, session: &str) -> Outcome {
+    pub fn child_stop(&mut self, refusal: ClaimRefusal, session: &str) -> Outcome {
+        let (status, reason) = match refusal {
+            ClaimRefusal::Cancelled => (
+                Status::Cancelled,
+                "The leader cancelled this subagent. It can continue it with a ping.",
+            ),
+            ClaimRefusal::Missing => (Status::Failed, "This subagent no longer exists."),
+        };
         let report = self
             .sticky
             .iter()
@@ -266,16 +274,8 @@ impl Reducer {
             format!("Last report:\n{report}")
         };
         let content = self.prose_content(format!("{reason}\n\n{tail}"));
-        self.stop(Status::Failed, content, Some(reason.into()))
-    }
-
-    pub fn stop_with_latest(&mut self, status: Status, message: String) -> Outcome {
-        let content = if self.sticky.is_empty() {
-            self.prose_content(message.clone())
-        } else {
-            self.sticky.clone()
-        };
-        self.stop(status, content, Some(message))
+        let error = (status == Status::Failed).then(|| reason.into());
+        self.stop(status, content, error)
     }
 
     pub fn cancel(&mut self) -> Outcome {

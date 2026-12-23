@@ -1801,20 +1801,6 @@ async fn cancel_by_id(gw: &Gateway, actor: &str, args: Value) -> Result<Value, A
     cancel_child(gw, id, row).await
 }
 
-/// Budget text for the guest session context and the model projection.
-pub fn budget_notice(limit: i64, used: i64) -> Option<String> {
-    let left = limit.saturating_sub(used);
-    if left <= 0 {
-        Some("Your iteration budget is used. Your next response is your handoff. If the task needs more, call council.ask_budget(iterations, reason). Else do not call other tools: give your parent the done work, the changed files and the next step.".into())
-    } else if left <= 5.max(limit / 5) {
-        Some(format!(
-            "{left} of {limit} iterations left. Finish the task, or call council.ask_budget(iterations, reason) for more. Before the budget ends, report the done work, the changed files and the next step."
-        ))
-    } else {
-        None
-    }
-}
-
 /// Stable role guidance. An adapter may add runtime-specific call examples.
 pub fn role_guide(child: bool) -> &'static str {
     if child {
@@ -1863,7 +1849,7 @@ pub async fn finish(
         return Ok(());
     };
     let status = match row["status"].as_str() {
-        Some(st @ ("cancelled" | "budget_limited")) => st,
+        Some("cancelled") => "cancelled",
         _ if status == "completed" && row["role"] == "verify" && row["outcome"].is_null() => {
             "failed"
         }

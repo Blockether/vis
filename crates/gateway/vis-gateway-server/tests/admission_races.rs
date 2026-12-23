@@ -1,6 +1,5 @@
-//! SIM-03 storage controls: single-use session claims and a one-slot local
-//! agent budget. This does not test owner bootstrap, invite redemption or
-//! delegated quota.
+//! SIM-03 storage controls: single-use session claims. This does not test owner
+//! bootstrap, invite redemption or delegated quota.
 
 use std::env;
 use std::fs;
@@ -10,11 +9,10 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Barrier, mpsc};
 use std::thread;
 use std::time::Duration;
-use vis_store::{AgentCreate, AgentStore, NewSession, NewTurn, SessionStore, TurnStore};
+use vis_store::{NewSession, SessionStore};
 use vis_store_sqlite::SqliteStore;
 use vis_testkit::schedules::{ADMISSION, Outcome, Step, Trace};
 
-const CHILD_CLAIM: &str = "VIS_TEST_ADMISSION_CLAIM";
 const CHILD_ID: &str = "VIS_TEST_ADMISSION_ID";
 const MESSAGE: &str = "admission: ";
 
@@ -37,102 +35,41 @@ impl Drop for Scratch {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-enum Claim {
-    Session,
-    Iteration,
+fn create(store: &SqliteStore) -> String {
+    store
+        .session_create(&NewSession {
+            root: "/work".into(),
+            claimed: Some(false),
+            ..Default::default()
+        })
+        .unwrap()
 }
 
-impl Claim {
-    fn create(self, store: &SqliteStore) -> String {
-        let session = store
-            .session_create(&NewSession {
-                root: "/work".into(),
-                claimed: Some(false),
-                ..Default::default()
-            })
-            .unwrap();
-        if matches!(self, Self::Session) {
-            return session;
-        }
-        let turn = store
-            .turn_create(&NewTurn {
-                session_id: session.clone(),
-                user_request: Some("Run one iteration".into()),
-                ..Default::default()
-            })
-            .unwrap();
-        store
-            .agent_create(&AgentCreate {
-                id: "00000000-0000-4000-8000-000000000001".into(),
-                state_id: "00000000-0000-4000-8000-000000000002".into(),
-                parent: session,
-                turn,
-                task: "Run one iteration".into(),
-                session_title: "Agent".into(),
-                title: None,
-                role: "worker".into(),
-                status: "queued".into(),
-                model: "test-model".into(),
-                provider: "test-provider".into(),
-                budget: 1,
-                inherited_turns: 0,
-                files: None,
-                key: "agent".into(),
-                fingerprint: "agent".into(),
-                checkpoint: serde_json::Value::Null,
-                created_at: 1,
-                after: None,
-            })
-            .unwrap()
-            .session_id
-    }
+/// Unclaimed sessions do not appear in the production listing.
+fn is_free(store: &SqliteStore, id: &str) -> bool {
+    !store
+        .session_list(None)
+        .unwrap()
+        .iter()
+        .any(|row| row.id == id)
+}
 
-    fn read(self, store: &SqliteStore, id: &str) -> bool {
-        match self {
-            // Unclaimed root sessions do not appear in the production listing.
-            Self::Session => !store
-                .session_list(None)
-                .unwrap()
-                .iter()
-                .any(|row| row.id == id),
-            Self::Iteration => {
-                let agent = store.agent_info(id).unwrap().unwrap();
-                agent.iterations_used < agent.iteration_budget
-            }
-        }
-    }
+fn claim(store: &SqliteStore, id: &str) -> bool {
+    store.session_claim(id).unwrap()
+}
 
-    fn commit(self, store: &SqliteStore, id: &str) -> bool {
-        match self {
-            Self::Session => store.session_claim(id).unwrap(),
-            Self::Iteration => store.agent_claim_iteration(id).unwrap(),
-        }
-    }
-
-    fn verify_reopen(self, path: &Path, id: &str) {
-        let store = SqliteStore::open(path).unwrap();
-        assert!(!self.read(&store, id), "{self:?} reopened with capacity");
-        if matches!(self, Self::Iteration) {
-            let agent = store.agent_info(id).unwrap().unwrap();
-            assert_eq!((agent.iterations_used, agent.iteration_budget), (1, 1));
-        }
-        assert!(!self.commit(&store, id), "{self:?} accepted after reopen");
-    }
+fn verify_reopen(path: &Path, id: &str) {
+    let store = SqliteStore::open(path).unwrap();
+    assert!(!is_free(&store, id), "reopened with capacity");
+    assert!(!claim(&store, id), "accepted after reopen");
 }
 
 #[test]
 #[ignore = "subprocess entry point"]
 fn admission_worker() {
-    let Ok(kind) = env::var(CHILD_CLAIM) else {
+    let Ok(id) = env::var(CHILD_ID) else {
         return;
     };
-    let claim = match kind.as_str() {
-        "session" => Claim::Session,
-        "iteration" => Claim::Iteration,
-        _ => panic!("unknown admission claim: {kind}"),
-    };
-    let id = env::var(CHILD_ID).unwrap();
     assert_eq!(fs::read_to_string("worker-id").unwrap(), id);
     assert!(Path::new("store.db").is_file());
     let store = SqliteStore::open(".").unwrap();
@@ -142,8 +79,8 @@ fn admission_worker() {
     out.flush().unwrap();
     for input in io::stdin().lock().lines() {
         let allowed = match input.unwrap().as_str() {
-            "read" => claim.read(&store, &id),
-            "commit" => claim.commit(&store, &id),
+            "read" => is_free(&store, &id),
+            "commit" => claim(&store, &id),
             op => panic!("unknown admission operation: {op}"),
         };
         writeln!(out, "{MESSAGE}{allowed}").unwrap();
@@ -157,20 +94,13 @@ struct Worker {
 }
 
 impl Worker {
-    fn start(path: &Path, claim: Claim, id: &str) -> Self {
+    fn start(path: &Path, id: &str) -> Self {
         // Same-process opens share a writer pool. Use a second process to get
         // an independent SQLite writer for the same database file.
         fs::write(path.join("worker-id"), id).unwrap();
         let mut child = Command::new(env::current_exe().unwrap())
             .args(["--exact", "admission_worker", "--ignored", "--nocapture"])
             .current_dir(path)
-            .env(
-                CHILD_CLAIM,
-                match claim {
-                    Claim::Session => "session",
-                    Claim::Iteration => "iteration",
-                },
-            )
             .env(CHILD_ID, id)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -243,18 +173,18 @@ fn decision(allowed: bool) -> Outcome {
     }
 }
 
-fn replay(claim: Claim, trace: Trace) {
+fn replay(trace: Trace) {
     let dir = Scratch::new();
     let store = SqliteStore::open(&dir.0).unwrap();
-    let id = claim.create(&store);
-    let mut worker = Worker::start(&dir.0, claim, &id);
+    let id = create(&store);
+    let mut worker = Worker::start(&dir.0, &id);
     let mut read_a = None;
     let mut read_b = None;
     let mut stale = trace;
     for (step, expected) in &mut stale {
         let (actual, unchecked) = match *step {
             Step::ReadA => {
-                let seen = decision(claim.read(&store, &id));
+                let seen = decision(is_free(&store, &id));
                 read_a = Some(seen);
                 (seen, seen)
             }
@@ -263,11 +193,11 @@ fn replay(claim: Claim, trace: Trace) {
                 read_b = Some(seen);
                 (seen, seen)
             }
-            Step::CommitA => (decision(claim.commit(&store, &id)), read_a.unwrap()),
+            Step::CommitA => (decision(claim(&store, &id)), read_a.unwrap()),
             Step::CommitB => (decision(worker.step("commit")), read_b.unwrap()),
             step => panic!("unexpected admission step: {step:?}"),
         };
-        assert_eq!(actual, *expected, "{claim:?} {trace:?}: {step:?}");
+        assert_eq!(actual, *expected, "{trace:?}: {step:?}");
         // Negative control: admit from the real prior read, with no live check.
         *expected = unchecked;
     }
@@ -276,50 +206,42 @@ fn replay(claim: Claim, trace: Trace) {
         .zip(trace)
         .position(|(actual, expected)| *actual != expected);
     let both_read_first = matches!(trace[1].0, Step::ReadA | Step::ReadB);
-    assert_eq!(
-        mismatch,
-        both_read_first.then_some(3),
-        "{claim:?} {trace:?}"
-    );
+    assert_eq!(mismatch, both_read_first.then_some(3), "{trace:?}");
     if both_read_first {
         assert_eq!(stale[3].1, Outcome::Allow);
     }
     worker.finish();
     drop(store);
-    claim.verify_reopen(&dir.0, &id);
+    verify_reopen(&dir.0, &id);
 }
 
 #[test]
 fn sqlite_replays_all_admission_schedules() {
-    for claim in [Claim::Session, Claim::Iteration] {
-        for trace in ADMISSION {
-            replay(claim, trace);
-        }
+    for trace in ADMISSION {
+        replay(trace);
     }
 }
 
 #[test]
 fn sqlite_concurrent_claims_admit_exactly_one() {
-    for claim in [Claim::Session, Claim::Iteration] {
-        let dir = Scratch::new();
-        let store = SqliteStore::open(&dir.0).unwrap();
-        let id = claim.create(&store);
-        let mut worker = Worker::start(&dir.0, claim, &id);
-        assert!(claim.read(&store, &id));
-        assert!(worker.step("read"));
-        // Release both starts after both reads, without prescribing a winner.
-        let start = Barrier::new(2);
-        let (a, b) = thread::scope(|scope| {
-            let remote = scope.spawn(|| {
-                start.wait();
-                worker.step("commit")
-            });
+    let dir = Scratch::new();
+    let store = SqliteStore::open(&dir.0).unwrap();
+    let id = create(&store);
+    let mut worker = Worker::start(&dir.0, &id);
+    assert!(is_free(&store, &id));
+    assert!(worker.step("read"));
+    // Release both starts after both reads, without prescribing a winner.
+    let start = Barrier::new(2);
+    let (a, b) = thread::scope(|scope| {
+        let remote = scope.spawn(|| {
             start.wait();
-            (claim.commit(&store, &id), remote.join().unwrap())
+            worker.step("commit")
         });
-        assert_ne!(a, b, "{claim:?}: A={a}, B={b}");
-        worker.finish();
-        drop(store);
-        claim.verify_reopen(&dir.0, &id);
-    }
+        start.wait();
+        (claim(&store, &id), remote.join().unwrap())
+    });
+    assert_ne!(a, b, "A={a}, B={b}");
+    worker.finish();
+    drop(store);
+    verify_reopen(&dir.0, &id);
 }

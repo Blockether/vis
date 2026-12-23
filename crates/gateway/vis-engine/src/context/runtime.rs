@@ -179,10 +179,6 @@ impl SessionContext {
             agent.iterations_used = decode(child.get("iterations_used"));
             agent.status = decode(child.get("status"));
             agent.files = child.get("files").cloned();
-            agent.budget_notice = agent
-                .iteration_budget
-                .zip(agent.iterations_used)
-                .and_then(|(limit, used)| vis_gateway_core::agents::budget_notice(limit, used));
         }
     }
 

@@ -8,8 +8,9 @@ use std::{
 };
 use vis_engine::{
     driver::{
-        CallRequest, Cancel, Clock, Events, Invocation, Journal, Ordinary, Policy, Ports, Provider,
-        ProviderFrame, ProviderStream, Record, Run, RunError, RunResult, Tools, TurnPlan, run_turn,
+        CallRequest, Cancel, Claim, ClaimRefusal, Clock, Events, Invocation, Journal, Ordinary,
+        Policy, Ports, Provider, ProviderFrame, ProviderStream, Record, Run, RunError, RunResult,
+        Tools, TurnPlan, run_turn,
     },
     queue::{Admission, Event, Previews, RoutePick, SessionQueue, Status, validate_submission},
     reducer::AnswerGate,
@@ -1975,15 +1976,20 @@ fn initial_media_shows_only_image_parts_and_recording_words() {
     assert_eq!(parts.len(), 2);
 }
 
-struct Child(Cell<u64>);
+/// Answers with `granted` steps, then with `end`.
+struct Child {
+    granted: Cell<u64>,
+    end: fn() -> Result<Claim, RunError>,
+}
 impl Policy for Child {
-    async fn claim_iteration(&self) -> bool {
-        let n = self.0.get();
-        self.0.set(n + 1);
-        n == 0
-    }
-    fn child_stop_reason(&self) -> Option<String> {
-        Some("The leader stopped the child.".into())
+    async fn claim_iteration(&self) -> Result<Claim, RunError> {
+        let left = self.granted.get();
+        self.granted.set(left.saturating_sub(1));
+        if left == 0 {
+            (self.end)()
+        } else {
+            Ok(Claim::Granted)
+        }
     }
     async fn answer_gate(&self, _: &[Value]) -> AnswerGate {
         AnswerGate::Continue {
@@ -1994,21 +2000,46 @@ impl Policy for Child {
 }
 
 #[test]
-fn child_claim_refusal_keeps_the_last_report_without_another_request() {
+fn child_claim_refusal_ends_the_turn_with_its_reason() {
+    let cancelled = "The leader cancelled this subagent. It can continue it with a ping.";
+    let missing = "This subagent no longer exists.";
+    let report = "Last report:\nFound the cause.";
+    for (refusal, granted, status, reason) in [
+        (ClaimRefusal::Cancelled, 0, Status::Cancelled, cancelled),
+        (ClaimRefusal::Cancelled, 1, Status::Cancelled, cancelled),
+        (ClaimRefusal::Missing, 1, Status::Failed, missing),
+    ] {
+        let host = Scripted::new(vec![reply("Found the cause.")]);
+        let policy = Child {
+            granted: Cell::new(granted),
+            end: match refusal {
+                ClaimRefusal::Cancelled => || Ok(Claim::Refused(ClaimRefusal::Cancelled)),
+                ClaimRefusal::Missing => || Ok(Claim::Refused(ClaimRefusal::Missing)),
+            },
+        };
+        let result =
+            terminal(run_ready(run_turn(host.ports(&policy), plan(), &Cancel::default())).unwrap());
+        assert_eq!(result.status, status);
+        let text = result.content[0]["markdown"].as_str().unwrap();
+        assert!(text.starts_with(reason), "{text}");
+        assert_eq!(text.ends_with(report), granted == 1, "{text}");
+        assert_eq!(
+            result.error.as_deref(),
+            (status == Status::Failed).then_some(reason)
+        );
+        assert_eq!(host.requests.borrow().len() as u64, granted);
+    }
+}
+
+#[test]
+fn a_store_error_at_the_child_claim_stops_the_run() {
     let host = Scripted::new(vec![reply("Found the cause.")]);
-    let result = terminal(
-        run_ready(run_turn(
-            host.ports(&Child(Cell::new(0))),
-            plan(),
-            &Cancel::default(),
-        ))
-        .unwrap(),
-    );
-    assert_eq!(result.status, Status::Failed);
-    assert_eq!(
-        result.content[0]["markdown"],
-        "The leader stopped the child.\n\nLast report:\nFound the cause."
-    );
+    let policy = Child {
+        granted: Cell::new(1),
+        end: || Err(RunError::Store("Disk full.".into())),
+    };
+    let result = run_ready(run_turn(host.ports(&policy), plan(), &Cancel::default()));
+    assert!(matches!(result, Err(RunError::Store(_))));
     assert_eq!(host.requests.borrow().len(), 1);
 }
 

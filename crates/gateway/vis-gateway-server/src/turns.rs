@@ -818,10 +818,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                 interactive,
                 group,
                 voice,
-                budget: Cell::new(None),
                 claimed: Cell::new(false),
-                exhausted: Cell::new(false),
-                handoff: Cell::new(false),
                 cursor: Cell::new(turn.council_entry_id.unwrap_or_default().saturating_sub(1)),
                 trusted_task,
                 unacked: RefCell::default(),
@@ -1043,7 +1040,6 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
             if let (Some(row), Some(gw)) = (child, this.gateway()) {
                 let status = match landing {
                     Landing::UserCancelled => "cancelled",
-                    _ if policy.exhausted.get() => "budget_limited",
                     Landing::Completed => "completed",
                     _ => "failed",
                 };
@@ -2553,10 +2549,7 @@ struct TurnPolicy {
     interactive: bool,
     group: Option<String>,
     voice: bool,
-    budget: Cell<Option<(i64, i64)>>,
     claimed: Cell<bool>,
-    exhausted: Cell<bool>,
-    handoff: Cell<bool>,
     cursor: Cell<i64>,
     trusted_task: Option<i64>,
     /// The turn that showed these pings, and their entry ids.
@@ -2746,33 +2739,17 @@ fn project_cache(
     });
 }
 
-const BUDGET_NOTICE: &str = "\n\nBudget: ";
-
-fn budget_notice(messages: &mut Vec<Message>, notice: &str, bound: bool) {
-    if bound {
-        messages.push(
-            text_message(Role::User, format!("Budget: {notice}"))
-                .with_kind(MessageKind::PressureHint),
-        );
-        return;
-    }
-    use vis_llm_providers::canonical::Content;
-    if let Some(message) = messages
-        .last_mut()
-        .filter(|message| message.role == Role::User)
-        && let Some(part) = message.parts.last_mut()
-        && let Content::Text { text } | Content::ToolResult { text, .. } = &mut part.content
-    {
-        text.push_str(BUDGET_NOTICE);
-        text.push_str(notice);
-    }
-}
-
 fn includes_context(messages: &[Message], iteration: u64, note: &str) -> bool {
-    messages.iter().rev().take_while(|m| m.role == Role::User).filter(|m|m.parts.context_iteration()==Some(iteration)).flat_map(|msg| msg.parts.iter()).any(|p| {
-        matches!(&p.content, canonical::Content::Text { text }
-            if text.strip_prefix(note).is_some_and(|tail| tail.is_empty() || tail.starts_with(BUDGET_NOTICE)))
-    })
+    messages
+        .iter()
+        .rev()
+        .take_while(|m| m.role == Role::User)
+        .filter(|m| m.parts.context_iteration() == Some(iteration))
+        .flat_map(|msg| msg.parts.iter())
+        .any(|p| {
+            matches!(&p.content, canonical::Content::Text { text }
+            if text == note)
+        })
 }
 
 // Council can delay completion after the client has already shown this text.
@@ -2953,14 +2930,6 @@ impl driver::Policy for TurnPolicy {
         let pending =
             project_fold_history(request, self.prior.as_ref(), self.cache.as_ref(), &folds);
         goals::project(self, request);
-        let notice = self
-            .budget
-            .get()
-            .and_then(|(limit, used)| agents::budget_notice(limit, used));
-        if let Some(notice) = &notice {
-            let bound = request.preserves_thinking();
-            budget_notice(&mut request.request_mut().messages, notice, bound);
-        }
         project_cache(request, self.prior.as_ref(), pending);
     }
 
@@ -3128,50 +3097,30 @@ impl driver::Policy for TurnPolicy {
         }
     }
 
-    async fn claim_iteration(&self) -> bool {
+    async fn claim_iteration(&self) -> Result<driver::Claim, RunError> {
+        use driver::{Claim, ClaimRefusal};
+        use vis_store::AgentClaim;
         if !self.child {
-            return true;
+            return Ok(Claim::Granted);
         }
         let store = &self.host.0.store;
-        let charged = store
-            .agent_claim(self.sid.clone(), self.host.wall_ms() as i64)
+        let claim = store
+            .agent_claim(self.sid.clone())
             .await
-            .unwrap_or(false);
-        let row = store.agent_get(self.sid.clone()).await.ok().flatten();
-        let counts = row.as_ref().and_then(|row| {
-            Some((
-                row["iteration_budget"].as_i64()?,
-                row["iterations_used"].as_i64()?,
-            ))
-        });
-        self.budget.set(counts);
-        if charged {
-            if !self.claimed.replace(true)
-                && let (Some(gw), Some(row)) = (self.host.gateway(), row.as_ref())
-                && let Err(error) = agents::child_started(&gw, row).await
-            {
-                glog!(session = self.sid; "Cannot publish the child start: {error:?}");
-            }
-            self.handoff.set(false);
-            self.exhausted.set(false);
-            return true;
+            .map_err(|error| RunError::Store(format!("Cannot claim the next step: {error:?}")))?;
+        match claim {
+            AgentClaim::Granted => {}
+            AgentClaim::Cancelled => return Ok(Claim::Refused(ClaimRefusal::Cancelled)),
+            AgentClaim::Missing => return Ok(Claim::Refused(ClaimRefusal::Missing)),
         }
-        if let Some(row) = row
-            && row["status"] != "cancelled"
-            && counts.is_some_and(|(limit, used)| used >= limit)
+        if !self.claimed.replace(true)
+            && let Some(gw) = self.host.gateway()
+            && let Ok(Some(row)) = store.agent_get(self.sid.clone()).await
+            && let Err(error) = agents::child_started(&gw, &row).await
         {
-            self.exhausted.set(true);
-            return row["status"] != "budget_limited"
-                && self.claimed.get()
-                && !self.handoff.replace(true);
+            glog!(session = self.sid; "Cannot publish the child start: {error:?}");
         }
-        false
-    }
-
-    fn child_stop_reason(&self) -> Option<String> {
-        self.budget.get().filter(|_| self.exhausted.get()).map(|(limit, _)| format!(
-            "Subagent stopped: it used its full iteration budget of {limit} and its handoff iteration. Its parent can add iterations with council.extend and continue it with a Council ping."
-        ))
+        Ok(Claim::Granted)
     }
 
     async fn answer_gate(&self, _candidate: &[Value]) -> AnswerGate {
@@ -3781,47 +3730,9 @@ mod tests {
     }
 
     #[test]
-    fn bound_child_budget_keeps_the_original_prefix() {
-        let original = text_message(Role::User, "original");
-        let mut messages = vec![original.clone()];
-        budget_notice(&mut messages, "4 left.", true);
-        assert_eq!(messages[0], original);
-        assert_eq!(messages[1].parts.kind(), Some(MessageKind::PressureHint));
-    }
-
-    #[test]
-    fn child_budget_notice_keeps_the_tool_result_as_the_last_message() {
-        use vis_llm_providers::canonical::Content;
-        let mut messages = vec![
-            text_message(Role::User, "Check the fixture."),
-            Message::new(
-                Role::User,
-                vec![
-                    Content::ToolResult {
-                        id: "call-1".into(),
-                        text: "Fixture checked.".into(),
-                        is_error: false,
-                    }
-                    .into(),
-                ],
-            ),
-        ];
-        budget_notice(&mut messages, "4 of 8 iterations left.", false);
-        assert_eq!(messages.len(), 2);
-        assert_eq!(messages[0], text_message(Role::User, "Check the fixture."));
-        assert!(matches!(
-            &messages[1].parts[0].content,
-            Content::ToolResult { id, text, is_error: false }
-                if id == "call-1" && text.starts_with("Fixture checked.")
-                    && text.ends_with("Budget: 4 of 8 iterations left.")
-        ));
-    }
-
-    #[test]
-    fn a_shell_notice_with_a_child_budget_is_still_delivered() {
+    fn a_shell_notice_counts_only_as_marked_context() {
         let note = "Shell · p1: finished";
         let mut messages = vec![text_message(Role::User, note)];
-        budget_notice(&mut messages, "4 of 8 iterations left.", false);
         assert!(!super::includes_context(&messages, 1, note));
         messages[0].parts.mark_context(1);
         assert!(super::includes_context(&messages, 1, note));

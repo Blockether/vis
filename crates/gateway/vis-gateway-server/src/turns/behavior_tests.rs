@@ -992,6 +992,97 @@ fn a_running_child_keeps_the_streamed_answer_as_progress() {
     });
 }
 
+/// Start a gateway with one leader and one child of it.
+async fn team(home: &Home, script: &Rc<Script>) -> (Harness, String) {
+    let factories = Scripted {
+        script: script.clone(),
+        titles: false,
+    };
+    let h = Harness::start(home, "vis.db", factories, "{}").await;
+    let leader = h.session(Some("Leader")).await;
+    let checkpoint = serde_json::to_value(DelegationCheckpoint::from_messages(&[])).unwrap();
+    let child = child_of(&h, &leader, checkpoint).await;
+    (h, child)
+}
+
+#[test]
+fn a_child_past_its_old_step_limit_takes_another_step() {
+    run(async {
+        let home = Home::new();
+        let script = Rc::new(Script::default());
+        script.reply("Checked.");
+        let (h, child) = team(&home, &script).await;
+        for _ in 0..4 {
+            h.store.agent_claim(child.clone()).await.unwrap();
+        }
+        let receipt = h.submit(&child, json!({"request":"Check."})).await;
+        let tid = receipt["turn_id"].as_str().unwrap();
+        let mut row = Value::Null;
+        h.until(async || {
+            row = h.store.agent_get(child.clone()).await.unwrap().unwrap();
+            row["finished_at"].is_i64()
+        })
+        .await;
+        assert_eq!(status(&h, &child, tid).await, "completed");
+        assert_eq!(row["status"], "completed");
+        assert_eq!(row["iterations_used"], 5);
+        assert_eq!(script.calls.borrow().len(), 1);
+        h.stop().await;
+    });
+}
+
+/// Cancels the child in the store while its tool runs, as a leader can do
+/// before the stop signal reaches the turn.
+#[derive(Default)]
+struct CancelRow(RefCell<Option<(Rc<NativeStore>, String)>>);
+impl Tools for CancelRow {
+    fn run(&self, _: Invocation) -> LocalFuture<'_, ToolResult> {
+        Box::pin(async {
+            let target = self.0.borrow_mut().take();
+            if let Some((store, child)) = target {
+                store
+                    .agent_patch(child, json!({"status":"cancelled"}))
+                    .await
+                    .unwrap();
+            }
+            ToolResult::default()
+        })
+    }
+}
+
+#[test]
+fn a_child_cancelled_between_two_steps_never_ends_as_failed() {
+    run(async {
+        let home = Home::new();
+        let tools = Rc::new(CancelRow::default());
+        let script = Rc::new(Script {
+            tool_output: Some(String::new()),
+            tools: Some(tools.clone()),
+            ..Default::default()
+        });
+        script.reply("");
+        let (h, child) = team(&home, &script).await;
+        *tools.0.borrow_mut() = Some((h.store.clone(), child.clone()));
+        let receipt = h.submit(&child, json!({"request":"Check."})).await;
+        let tid = receipt["turn_id"].as_str().unwrap();
+        h.until(async || {
+            !matches!(
+                status(&h, &child, tid).await.as_str(),
+                "queued" | "running" | "streaming"
+            )
+        })
+        .await;
+        h.until(async || !h.turns.0.active.borrow().contains_key(&child))
+            .await;
+        let turn = status(&h, &child, tid).await;
+        let row = h.store.agent_get(child).await.unwrap().unwrap();
+        h.stop().await;
+        assert_eq!(turn, "cancelled");
+        assert_eq!(row["status"], "cancelled");
+        assert_eq!(script.calls.borrow().len(), 1);
+    });
+}
+
 #[test]
 fn session_tools_take_only_source_code() {
     check_tool_fields(false);

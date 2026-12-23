@@ -340,7 +340,10 @@ async fn a_deleted_subagent_leaves_the_team_of_its_leader_once() {
             .await
             .unwrap();
     }
-    assert!(store.agent_claim(id(0), 1).await.unwrap());
+    assert_eq!(
+        store.agent_claim(id(0)).await.unwrap(),
+        vis_store::AgentClaim::Granted
+    );
     assert_eq!(store.team_clocks(leads[0].clone()).await.unwrap().len(), 1);
     let session = |id: &str| format!("/v1/sessions/{id}");
     let taken = || events.seen.take();

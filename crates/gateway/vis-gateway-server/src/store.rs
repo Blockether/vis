@@ -199,6 +199,11 @@ pub(crate) struct NativeStore {
 }
 
 impl NativeStore {
+    /// Ask for the next step of a child. The step count and the status change in one write.
+    pub(crate) fn agent_claim(&self, id: String) -> StoreFuture<'_, vis_store::AgentClaim> {
+        self.call(move |w| w.db.agent_claim_iteration(&id))
+    }
+
     pub(crate) fn app_notes(
         &self,
         id: String,
@@ -776,9 +781,6 @@ impl Store for NativeStore {
     }
     fn agent_patch(&self, id: String, patch: Value) -> StoreFuture<'_, Option<Value>> {
         agents::patch(self, id, patch)
-    }
-    fn agent_claim(&self, id: String, _at: i64) -> StoreFuture<'_, bool> {
-        self.call(move |w| w.db.agent_claim_iteration(&id))
     }
     fn agent_resume(&self, id: String, turns: i64, at: i64) -> StoreFuture<'_, Option<Value>> {
         agents::resume(self, id, turns, at)

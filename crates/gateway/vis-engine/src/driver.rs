@@ -193,6 +193,22 @@ pub enum RunError {
     Events(String),
 }
 
+/// The answer of the host before each step.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Claim {
+    Granted,
+    Refused(ClaimRefusal),
+}
+
+/// Why a child may not take another step.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ClaimRefusal {
+    /// The leader cancelled the child.
+    Cancelled,
+    /// The store has no such child.
+    Missing,
+}
+
 /// The run journal: each record of a run, in order. The host writes it to its store.
 pub trait Journal {
     fn stores_generated_images(&self) -> bool {
@@ -275,12 +291,9 @@ pub trait Policy {
     fn park_requested(&self) -> bool {
         false
     }
-    async fn claim_iteration(&self) -> bool {
-        true
-    }
-    /// Return the current Council stop reason if a child could not claim another iteration.
-    fn child_stop_reason(&self) -> Option<String> {
-        None
+    /// Ask to start the next step. A refusal ends the turn.
+    async fn claim_iteration(&self) -> Result<Claim, RunError> {
+        Ok(Claim::Granted)
     }
     /// Load images and await recording words through the media host. Store full words with the attachment.
     /// A resume passes the stored descriptors and must reuse available transcription.
@@ -828,20 +841,13 @@ impl<P: Policy> Driver<'_, P> {
             if self.ports.policy.park_requested() {
                 return self.park(true).await;
             }
-            let claim = self.cancel.race(self.ports.policy.claim_iteration()).await;
-            if claim.is_none() {
+            let Some(claim) = self.cancel.race(self.ports.policy.claim_iteration()).await else {
                 return Ok(RunResult::Terminal(self.state.cancel()));
-            }
-            if claim == Some(false) {
-                if let Some(reason) = self.ports.policy.child_stop_reason() {
-                    return Ok(RunResult::Terminal(
-                        self.state.child_stop(&reason, &self.run.session_id),
-                    ));
-                }
-                return Ok(RunResult::Terminal(self.state.stop_with_latest(
-                    Status::Failed,
-                    "The turn reached its iteration limit.".into(),
-                )));
+            };
+            if let Claim::Refused(refusal) = claim? {
+                return Ok(RunResult::Terminal(
+                    self.state.child_stop(refusal, &self.run.session_id),
+                ));
             }
             let iteration = self.state.iteration() + 1;
             let Some(input) = self

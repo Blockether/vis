@@ -413,7 +413,6 @@ pub fn call_id(gw: &Gateway) -> Result<String, ApiError> {
 
 fn resumable(row: &Value, leader_active: bool) -> bool {
     !matches!(row["status"].as_str(), Some("waiting" | "blocked"))
-        && row["iterations_used"].as_i64() < row["iteration_budget"].as_i64()
         && (row["status"] != "cancelled" || leader_active)
 }
 
@@ -616,7 +615,7 @@ fn follow_up_refusal(row: &Value, leader_active: bool) -> Option<ApiError> {
         )),
         _ => (),
     }
-    (row["iterations_used"].as_i64() >= row["iteration_budget"].as_i64()).then(|| error(409, "budget-exceeded", "The subagent has no iterations left. Call council.extend(session_id, iterations) first."))
+    None
 }
 
 pub async fn publish(
@@ -982,8 +981,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn idle_wake_respects_managed_team_and_budget() {
-        let mut child = json!({"status":"completed","parent_id":"leader","leader_id":"leader","team_id":"first","iterations_used":1,"iteration_budget":3});
+    fn idle_wake_respects_the_managed_team() {
+        let mut child = json!({"status":"completed","parent_id":"leader","leader_id":"leader","team_id":"first","iterations_used":3,"iteration_budget":3});
         assert!(can_wake("leader", None, "child", Some(&child), true, false));
         assert!(!can_wake("peer", None, "child", Some(&child), false, false));
         assert!(can_wake(
@@ -994,20 +993,7 @@ mod tests {
             false,
             false
         ));
-        child["iteration_budget"] = 1.into();
-        assert!(!can_wake(
-            "leader",
-            None,
-            "child",
-            Some(&child),
-            true,
-            false
-        ));
-        assert_eq!(
-            follow_up_refusal(&child, true).unwrap().envelope()["error"]["type"],
-            "budget-exceeded"
-        );
-        child["iteration_budget"] = 3.into();
+        assert!(follow_up_refusal(&child, true).is_none());
         child["status"] = "cancelled".into();
         assert!(!can_wake("leader", None, "child", Some(&child), true, true));
         assert!(!can_wake(
