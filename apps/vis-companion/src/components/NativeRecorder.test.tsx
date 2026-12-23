@@ -189,3 +189,18 @@ it('checks MP4 support before prompting and releases the screen on microphone de
   // the person's own answer, so the recorder ends without a notice.
   expect(props.onError).not.toHaveBeenCalled();
 });
+
+it('lets the user leave the audio dialog without releasing the microphone', async () => {
+  const { props, mic, getUserMedia } = device();
+  render(<NativeRecorder {...props} />);
+  act(() => props.trigger.current?.('audio'));
+  await screen.findByRole('timer');
+  press('Minimize recording');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(mic.stop).not.toHaveBeenCalled();
+  press('Recording audio');
+  await screen.findByRole('timer');
+  expect(getUserMedia).toHaveBeenCalledOnce();
+  press('Cancel');
+  await waitFor(() => expect(mic.stop).toHaveBeenCalledOnce());
+});

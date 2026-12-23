@@ -1,3 +1,4 @@
+import { type Dictation } from '../lib/dictation';
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import type { GatewayConn, SettingsTarget } from '../lib/types';
 import { nextOpenTarget, type OpenTarget } from '../lib/open-session';
@@ -310,18 +311,18 @@ function useSessionParent(openTarget: OpenTarget | null, client: GatewayClient |
   return { parentSid, reportParent };
 }
 
-function useSessionKeys(openTarget: OpenTarget | null) {
+function useSessionKeys(openTarget: OpenTarget | null, dictation: Dictation | null) {
   // Keep the parent mounted on phones so returning preserves its scroll position.
   const openKey = openTarget ? paneKey(openTarget.conn, openTarget.sid) : null;
   const [freshKeys, setFreshKeys] = useState<ReadonlySet<string>>(() => new Set());
   if (openTarget?.fresh && openKey && !freshKeys.has(openKey)) setFreshKeys(new Set(freshKeys).add(openKey));
-  if (!openTarget && freshKeys.size > 0) setFreshKeys(new Set());
+  if (!openTarget && !dictation && freshKeys.size > 0) setFreshKeys(new Set());
   const [lastPaneKey, setLastPaneKey] = useState<string | null>(null);
   if (openKey && openKey !== lastPaneKey) setLastPaneKey(openKey);
   return { openKey, freshKeys, lastPaneKey };
 }
 
-export function useAppNavigation(launch: WebLaunch | null) {
+export function useAppNavigation(launch: WebLaunch | null, dictation: Dictation | null) {
   const gateways = useAppGateways(launch);
   const [openTarget, setOpenTarget] = useState<OpenTarget | null>(null);
   const gateway = useSessionGateway(gateways.active, openTarget);
@@ -581,7 +582,7 @@ export function useAppNavigation(launch: WebLaunch | null) {
   }, []);
 
   const { parentSid, reportParent } = useSessionParent(openTarget, client);
-  const keys = useSessionKeys(openTarget);
+  const keys = useSessionKeys(openTarget, dictation);
   function goBack() {
     if (openTarget && parentSid) returnToSession(openTarget.conn, parentSid);
     else leaveSession();

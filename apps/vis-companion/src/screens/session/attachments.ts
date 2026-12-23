@@ -8,6 +8,7 @@ import type {
 import type { ComposerEditorElement } from '../../components/ComposerEditor';
 import type { ComposerMarkCommands } from '../../components/ComposerMarks';
 import type { ComposerPayloadCommands } from '../../components/ComposerPayloadShelf';
+import type { AudioRecording } from '../../components/NativeRecorder';
 import {
   ATTACHMENTS_UNAVAILABLE, attachmentLimits, attachmentsFromFiles, capturePhotoAttachment,
   dragCarriesFiles, editedAttachment, isVideoMediaType, pickDocumentAttachments, pickMediaAttachments,
@@ -49,6 +50,7 @@ export function useRecorderOptions({
   // what is acceptable or a third way of reporting a refusal.
   const advertisedAttachmentLimits = attachmentLimits(capabilities?.features?.attachments);
   const startRecording = useRef<(kind: 'audio' | 'camera' | 'screen') => void>(null);
+  const [audioRecording, setAudioRecording] = useState<AudioRecording | null>(null);
   const [nativeBusy, setRecorderBusy] = useState(false);
   const recordingModels = useMemo(() => (modelFleet ?? []).flatMap((provider) => {
     const status = provider.status;
@@ -71,8 +73,8 @@ export function useRecorderOptions({
   const attachmentIntake = composerAttachmentIntake(advertisedAttachmentLimits, attachments.length);
 
   return {
-    advertisedAttachmentLimits, startRecording, nativeBusy, setRecorderBusy, currentRecorder, nativeAudio,
-    videoRoute, canAttach, attachmentIntake,
+    advertisedAttachmentLimits, startRecording, audioRecording, setAudioRecording, nativeBusy,
+    setRecorderBusy, currentRecorder, nativeAudio, videoRoute, canAttach, attachmentIntake,
   };
 }
 
@@ -83,7 +85,7 @@ export function useFileIntake({
   modelPreferences: { modelPrefRevisionRef, commitModelPref },
   readStatus: { isActive },
   draftAttachments: { intakeGenerationRef, stageAttachments, setComposerNotice, setDropActive },
-  voiceState: { voicePhase, liveVoiceActive },
+  voiceState: { voicePhase, liveVoiceActive, dictatingElsewhere, isVoiceElsewhere },
   recorderOptions: {
     startRecording, nativeBusy, currentRecorder, nativeAudio, videoRoute, canAttach, attachmentIntake,
   },
@@ -248,7 +250,7 @@ export function useFileIntake({
     if (files.length) void addBrowserFiles(files);
   }
 
-  const recordingDisabled = attachmentIntake.disabled || voicePhase !== 'idle' || liveVoiceActive || isArchived;
+  const recordingDisabled = attachmentIntake.disabled || !!dictatingElsewhere || isVoiceElsewhere || voicePhase !== 'idle' || liveVoiceActive || isArchived;
   const attachmentCommands: ComposerAttachmentCommands = {
     addBrowserFiles,
     pickNative: pickNativeAttachments,

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { DictationSocket } from '../../lib/dictation-socket';
 import { savePendingVoice } from '../../lib/pending-voice';
 import { speechOutput } from '../../lib/speech';
@@ -13,18 +13,24 @@ export function buildVoiceCapture({
   draftAttachments: { setComposerNotice },
   voiceState: {
     setVoicePhase, setVoicePreview, readingRef, liveVoiceActive, setVoiceStarting, voiceAcquisitionRef,
-    voiceHandoffRef, voiceVisitRef, voiceMountedRef, isVoiceElsewhere, setVoiceRequested, recordingRef,
-    recordingMailboxRef, pendingVoiceRef,
+    voiceHandoffRef, voiceVisitRef, voiceMountedRef, dictatingElsewhere, isVoiceElsewhere,
+    setVoiceRequested, recordingRef, recordingMailboxRef, pendingVoiceRef,
   },
   voiceCapabilities: { capabilities, voiceModel, setVoiceModel, chosenAsrEngine },
   speechTranscription: {
     setVoiceTranscribed, dictatedRef, appendDictation, finishVoice, finishVoiceRef, retryPendingVoice,
   },
+  recorderOptions: { audioRecording },
 }: Pick<SessionParts,
   'route' | 'draft' | 'draftAttachments' | 'voiceState' | 'voiceCapabilities' | 'speechTranscription'
+  | 'recorderOptions'
 >) {
   async function toggleVoice(press?: Promise<boolean>) {
     if (liveVoiceActive || voiceAcquisitionRef.current || voiceHandoffRef.current) return;
+    if (audioRecording || dictatingElsewhere) {
+      setComposerNotice('Finish the current recording before using the microphone.');
+      return;
+    }
     if (isVoiceElsewhere) {
       setComposerNotice('Hands-free voice is live in another session. End it before you use the microphone here.');
       return;
@@ -216,21 +222,44 @@ export function buildVoiceCapture({
 }
 
 export function useHandsFreeVoice({
-  route: { sid, talk },
+  route: { client, subscriptions, sid, talk },
   draft: { composerRef, attachments },
   draftAttachments: { pastes, setComposerNotice },
   voiceState: {
-    setVoicePhase, liveVoiceActive, voiceAcquisitionRef, voiceHandoffRef, voiceVisitRef, voiceMountedRef,
-    setLiveVoiceRequest, isVoiceElsewhere, recordingRef,
+    voicePhase, setVoicePhase, liveVoiceActive, voiceStarting, voiceAcquisitionRef, voiceHandoffRef,
+    voiceVisitRef, voiceMountedRef, setLiveVoiceRequest, reportDictation, dictatingElsewhere,
+    isVoiceElsewhere, recordingRef,
   },
   voiceCapabilities: { voiceSupported },
+  speechTranscription: { finishVoiceRef },
+  recorderOptions: { audioRecording },
   voiceCapture: { toggleVoice },
+  sessionTitle: { title },
 }: Pick<SessionParts,
-  'route' | 'draft' | 'draftAttachments' | 'voiceState' | 'voiceCapabilities' | 'voiceCapture'
+  'route' | 'draft' | 'draftAttachments' | 'voiceState' | 'voiceCapabilities' | 'speechTranscription'
+  | 'recorderOptions' | 'voiceCapture' | 'sessionTitle'
 >) {
+  useLayoutEffect(() => {
+    if (!reportDictation || (!audioRecording && voicePhase === 'idle' && !voiceStarting)) return;
+    const owner = {
+      client, subscriptions, sid, title,
+      phase: audioRecording?.phase ?? (voicePhase === 'recording' ? 'Dictating' : voicePhase === 'transcribing' ? 'Transcribing' : 'Starting dictation'),
+      finish: audioRecording?.stop ?? (() => void finishVoiceRef.current()),
+    } as const;
+    reportDictation((current) => current ?? owner);
+    return () => reportDictation((current) => current === owner ? null : current);
+  }, [
+    reportDictation, audioRecording, client, subscriptions, sid, title, voicePhase, voiceStarting,
+    finishVoiceRef,
+  ]);
+
   // The live voice button starts hands-free voice.
   const requestHandsFreeVoice = async () => {
     if (liveVoiceActive) return;
+    if (audioRecording || dictatingElsewhere) {
+      setComposerNotice('Finish the current recording before using the microphone.');
+      return;
+    }
     if (isVoiceElsewhere) {
       setComposerNotice('Hands-free voice is live in another session. End it before you use the microphone here.');
       return;

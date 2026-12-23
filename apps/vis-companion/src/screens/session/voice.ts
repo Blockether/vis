@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useDictation, useReportDictation } from '../../lib/dictation';
 import { DictationSocket } from '../../lib/dictation-socket';
 import { isLiveVoiceActive, isLiveVoiceOf, useLiveVoice } from '../../lib/live-voice-owner';
 import { speechOutput } from '../../lib/speech';
@@ -37,6 +38,9 @@ export function useVoiceState({
   const voiceMountedRef = useRef(true);
   const [liveVoiceRequest, setLiveVoiceRequest] = useState({ sid, count: 0 });
   // The device voice outlives this screen: it shows here again on return.
+  const dictation = useDictation();
+  const reportDictation = useReportDictation();
+  const dictatingElsewhere = dictation && (dictation.client.base !== client.base || dictation.sid !== sid);
   const deviceVoice = useLiveVoice();
   const isVoiceHere = isLiveVoiceOf(deviceVoice, client.base, sid);
   const isVoiceElsewhere = isLiveVoiceActive(deviceVoice) && !isVoiceHere;
@@ -78,9 +82,10 @@ export function useVoiceState({
     dictationPreview, setVoicePreview, readingRef, voicePhaseRef, retryPendingVoiceRef, liveVoiceActive,
     setLiveVoiceActive, voiceToolbar, setVoiceToolbar, voiceControlsTarget, setVoiceControlsTarget,
     voiceStarting, setVoiceStarting, voiceAcquisitionRef, voiceHandoffRef, voiceVisitRef, voiceMountedRef,
-    liveVoiceRequest, setLiveVoiceRequest, deviceVoice, isVoiceHere, isVoiceElsewhere, isVoicePanelShown,
-    voiceProgress, setVoiceProgress, voiceRequested, setVoiceRequested, recordingRef, recordingMailboxRef,
-    shelveRecording, pendingVoiceRef, voiceFailures, setVoiceFailures,
+    liveVoiceRequest, setLiveVoiceRequest, reportDictation, dictatingElsewhere, deviceVoice, isVoiceHere,
+    isVoiceElsewhere, isVoicePanelShown, voiceProgress, setVoiceProgress, voiceRequested,
+    setVoiceRequested, recordingRef, recordingMailboxRef, shelveRecording, pendingVoiceRef, voiceFailures,
+    setVoiceFailures,
   };
 }
 

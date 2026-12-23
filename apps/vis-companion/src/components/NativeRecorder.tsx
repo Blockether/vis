@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 
+import { useSessionActive } from '../lib/session-active';
 import { recordMedia, type Capture, type CaptureKind } from '../lib/native-recording';
 import { StopIcon } from './icons';
 import { Button } from './ui/button';
 import { Dialog, DialogContent } from './ui/dialog';
 
+export type AudioRecording = { phase: 'Starting audio' | 'Recording audio' | 'Review recording'; stop?: () => void };
+
 type Props = {
+  onAudio?: (audio: AudioRecording | null) => void;
   audio: boolean;
   compactAudio?: boolean;
   video: boolean;
@@ -19,7 +23,7 @@ type Props = {
   onBusy: (busy: boolean) => void;
 };
 
-function Monitor({ capture, video }: { capture: Capture; video: boolean }) {
+function Monitor({ capture, video, startedAt }: { capture: Capture; video: boolean; startedAt: number }) {
   const player = useRef<HTMLVideoElement>(null);
   const [seconds, setSeconds] = useState(0);
   const [levels, setLevels] = useState<number[]>(() => Array(48).fill(0));
@@ -27,20 +31,19 @@ function Monitor({ capture, video }: { capture: Capture; video: boolean }) {
     const element = player.current;
     if (element) element.srcObject = capture.stream;
     const samples = new Float32Array(capture.analyser.fftSize);
-    const start = performance.now();
     const timer = window.setInterval(() => {
       capture.analyser.getFloatTimeDomainData(samples);
       let peak = 0;
       for (const sample of samples) peak = Math.max(peak, Math.abs(sample));
       const level = Math.min(1, Math.sqrt(peak));
       setLevels((previous) => [...previous.slice(1), level]);
-      setSeconds(Math.floor((performance.now() - start) / 1000));
+      setSeconds(Math.floor((performance.now() - startedAt) / 1000));
     }, 75);
     return () => {
       window.clearInterval(timer);
       if (element) element.srcObject = null;
     };
-  }, [capture]);
+  }, [capture, startedAt]);
   return (
     <>
       {video && <video ref={player} autoPlay muted playsInline className="max-h-[50dvh] w-full" />}
@@ -62,9 +65,12 @@ type Session = {
   controller: AbortController;
   url?: string;
   onBusy: Props['onBusy'];
+  onAudio: Props['onAudio'];
 };
 
-function useRecording({ audio, compactAudio, video, maxAudioBytes, maxVideoBytes, trigger, disabled, onFile, onError, onBusy }: Props) {
+function useRecording({ audio, compactAudio, video, maxAudioBytes, maxVideoBytes, trigger, disabled, onFile, onError, onBusy, onAudio }: Props) {
+  const [minimized, setMinimized] = useState(false);
+  const [startedAt, setStartedAt] = useState(0);
   const current = useRef<Session | null>(null);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -79,6 +85,7 @@ function useRecording({ audio, compactAudio, video, maxAudioBytes, maxVideoBytes
     active.controller.abort();
     if (active.url) URL.revokeObjectURL(active.url);
     active.onBusy(false);
+    active.onAudio?.(null);
   }, []);
   useEffect(() => release, [release]);
 
@@ -93,20 +100,26 @@ function useRecording({ audio, compactAudio, video, maxAudioBytes, maxVideoBytes
 
   async function start(kind: CaptureKind) {
     if (disabled || current.current) return;
-    const next: Session = { controller: new AbortController(), onBusy };
+    const next: Session = { controller: new AbortController(), onBusy, onAudio };
     current.current = next;
     setSource(kind);
+    setMinimized(false);
+    if (kind === 'audio') onAudio?.({ phase: 'Starting audio' });
     onBusy(true);
     const limit = kind === 'audio' ? maxAudioBytes : maxVideoBytes;
     await recordMedia(kind, next.controller.signal, (ready) => {
       if (current.current !== next) return;
+      setStartedAt(performance.now());
       setCapture(ready);
+      if (kind === 'audio') onAudio?.({ phase: 'Recording audio', stop: ready.stop });
     }, limit, compactAudio).then((blob) => {
       if (current.current !== next) return;
       const extension = blob.type === 'audio/mp4' ? 'm4a' : kind === 'audio' ? 'wav' : 'mp4';
       const file = new File([blob], `${kind}-${Date.now()}.${extension}`, { type: blob.type });
       next.url = URL.createObjectURL(file);
       setCapture(null);
+      if (kind === 'audio') onAudio?.({ phase: 'Review recording' });
+      setMinimized(false);
       setPreview({ file, url: next.url });
     }).catch((error) => {
       if (current.current !== next) return;
@@ -130,7 +143,7 @@ function useRecording({ audio, compactAudio, video, maxAudioBytes, maxVideoBytes
     else cancel();
   }
 
-  return { capture, source, preview, failure, saving, cancel, attach };
+  return { minimized, setMinimized, capture, source, preview, failure, saving, startedAt, cancel, attach };
 }
 
 function showSwitchNotice(preview: unknown, source: CaptureKind, switchTo?: string) {
@@ -140,8 +153,12 @@ function showSwitchNotice(preview: unknown, source: CaptureKind, switchTo?: stri
 export function NativeRecorder(props: Props) {
   const { switchTo } = props;
   const recording = useRecording(props);
-  const { capture, source, preview, failure, cancel } = recording;
-  if (!source || (!capture && !preview)) return null;
+  const { minimized, setMinimized, capture, source, preview, failure, startedAt, cancel } = recording;
+  const active = useSessionActive();
+  if (!active || !source || (!capture && !preview)) return null;
+  if (minimized && capture) return (
+    <Button type="button" size="inline" variant="outline" onClick={() => setMinimized(false)}>Recording audio</Button>
+  );
   return (
     <Dialog variant="fit" paneClassName={source === 'audio' ? undefined : 'sm:max-w-2xl'} onOpenChange={cancel}>
       <DialogContent manageFocus title={preview ? 'Review recording' : `Recording ${source}`}
@@ -152,7 +169,7 @@ export function NativeRecorder(props: Props) {
               ? <audio controls src={preview.url} className="w-full" />
               : <video controls playsInline src={preview.url} className="max-h-[50dvh] w-full" />
           ) : capture && (
-            <Monitor capture={capture} video={source !== 'audio'} />
+            <Monitor startedAt={startedAt} capture={capture} video={source !== 'audio'} />
           )}
           {showSwitchNotice(preview, source, switchTo) && (
             <p>Attaching this video switches the session to {switchTo}.</p>
@@ -167,10 +184,13 @@ export function NativeRecorder(props: Props) {
 
 function RecordingActions({ recording, options }: { recording: ReturnType<typeof useRecording>; options: Props }) {
   const { audio, video, disabled } = options;
-  const { capture, source, preview, saving, cancel, attach } = recording;
+  const { setMinimized, capture, source, preview, saving, cancel, attach } = recording;
   return (
     <div className="flex flex-wrap items-center justify-end gap-(--layout-gap)">
       <Button type="button" variant="ghost" disabled={saving} onClick={cancel}>Cancel</Button>
+      {capture && source === 'audio' && (
+        <Button type="button" variant="outline" onClick={() => setMinimized(true)}>Minimize recording</Button>
+      )}
       {capture && (
         <Button type="button" className="inline-flex items-center justify-center gap-(--layout-gap) whitespace-nowrap" onClick={capture.stop}>
           <StopIcon className="size-3.5" /> Stop recording

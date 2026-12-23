@@ -104,7 +104,7 @@ export function SessionScreen({ fresh = false, ...props }: SessionScreenProps) {
     fileIntake,
   });
   const voiceCapture = buildVoiceCapture({
-    route, draft, draftAttachments, voiceState, voiceCapabilities, speechTranscription,
+    route, draft, draftAttachments, voiceState, voiceCapabilities, speechTranscription, recorderOptions,
   });
   const sessionSubmission = useSessionSubmission({
     route, conversation, draft, sessionNotices, turnState, turnQueue, completionState, draftAttachments,
@@ -144,7 +144,8 @@ export function SessionScreen({ fresh = false, ...props }: SessionScreenProps) {
     openingPrefix, sessionEvents, openingWindow, visibleTurns, earlierTurns,
   });
   const handsFreeVoice = useHandsFreeVoice({
-    route, draft, draftAttachments, voiceState, voiceCapabilities, voiceCapture,
+    route, draft, draftAttachments, voiceState, voiceCapabilities, speechTranscription, recorderOptions,
+    voiceCapture, sessionTitle,
   });
   const headerModel = buildHeaderModel({
     route, conversation, turnState, historyOffset, artifacts, responseControls, sessionTitle, sessionTeam,

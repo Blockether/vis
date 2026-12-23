@@ -58,11 +58,19 @@ function ComposerRecorder({ model }: { model: SessionViewModel }) {
   const { sid } = model.route;
   const { isActive } = model.readStatus;
   const { setComposerNotice } = model.draftAttachments;
-  const { advertisedAttachmentLimits, startRecording, setRecorderBusy, currentRecorder, nativeAudio, videoRoute } =
-    model.recorderOptions;
+  const {
+    advertisedAttachmentLimits,
+    startRecording,
+    audioRecording,
+    setAudioRecording,
+    setRecorderBusy,
+    currentRecorder,
+    nativeAudio,
+    videoRoute,
+  } = model.recorderOptions;
   const { attachRecording, recordingDisabled } = model.fileIntake;
   const recordAudio = nativeAudio && model.voiceState.voicePhase === 'idle';
-  if (!(isActive && (nativeAudio || videoRoute))) return null;
+  if (!audioRecording && !(isActive && (nativeAudio || videoRoute))) return null;
   return (
     <NativeRecorder
       key={sid}
@@ -78,6 +86,7 @@ function ComposerRecorder({ model }: { model: SessionViewModel }) {
       disabled={recordingDisabled}
       onFile={attachRecording}
       onError={setComposerNotice}
+      onAudio={setAudioRecording}
       onBusy={setRecorderBusy}
     />
   );

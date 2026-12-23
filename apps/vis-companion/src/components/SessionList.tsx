@@ -1,4 +1,6 @@
 import { archiveRefusal, STILL_WORKING } from './archive-refusal';
+import { useDictation } from '../lib/dictation';
+import { isLiveVoiceActive, isLiveVoiceOf, useLiveVoice } from '../lib/live-voice-owner';
 import {
   memo,
   useCallback,
@@ -31,6 +33,7 @@ import {
   PinIcon,
   TrashIcon,
 } from './icons';
+import { normalizeBase } from '../lib/gateway';
 import type { GatewayConn, Session, SessionGroup, SessionUsage } from '../lib/types';
 import { draftMessageHasUnsent, sessionTitle, type DraftMessage } from '../lib/draft-messages';
 import { unreadAfterVisit } from '../lib/unread';
@@ -381,13 +384,14 @@ function SessionStatusMark({ status, inProject, renameBusy }: {
 
 // Unread marks sit in the project indent so titles stay aligned.
 function SessionRowContent({
-  inProject, status, isStarred, renameBusy, timestamp, children,
+  inProject, status, isStarred, renameBusy, timestamp, voiceMark, children,
 }: {
   inProject: boolean;
   status: string;
   isStarred: boolean;
   renameBusy: boolean;
   timestamp?: string;
+  voiceMark: ReactNode;
   children: ReactNode;
 }) {
   const leading = inProject && status.startsWith('NEW');
@@ -431,6 +435,22 @@ function SessionRowContent({
         {rowAge(timestamp)}
       </span>
       {inProject && !leading && statusMark}
+      {voiceMark}
+    </span>
+  );
+}
+
+function VoiceMark({ base, sid }: { base: string; sid: string }) {
+  const voice = useLiveVoice();
+  const dictation = useDictation();
+  const label = dictation?.client.base === base && dictation.sid === sid ? dictation.phase
+    : isLiveVoiceActive(voice) && isLiveVoiceOf(voice, base, sid) ? 'Hands-free voice' : null;
+  if (!label) return null;
+  return (
+    <span data-session-trailing role="img" aria-label={label} title={label} className="col-start-4 row-start-1 inline-flex shrink-0 justify-self-end h-3 items-center gap-(--layout-hairline) align-middle text-accent-ink motion-safe:animate-pulse">
+      {[4, 9, 6, 12, 7, 4].map((height, index) => (
+        <span key={index} className="w-0.5 bg-current" style={{ height }} />
+      ))}
     </span>
   );
 }
@@ -625,6 +645,7 @@ export const SessionRow = memo(function SessionRow({
                 isStarred={isStarred}
                 renameBusy={renameBusy}
                 timestamp={timestamp}
+                voiceMark={<VoiceMark base={normalizeBase(conn.url)} sid={session.id} />}
               >
                 <RowTitle {...{
                   renameDraft, renameBusy, renameInputRef, title, skipRenameBlurRef, commitRename,

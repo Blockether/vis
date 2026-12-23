@@ -1,3 +1,4 @@
+import { DictationContext, ReportDictation, type Dictation } from './lib/dictation';
 import {
   type ComponentProps,
   memo,
@@ -15,6 +16,7 @@ import { upsertConnection } from './lib/storage';
 import { isIosNativeApp } from './lib/host';
 import { splitScreen } from './lib/split-screen';
 import { SessionEventsContext } from './lib/session-events';
+import { SessionSubscriptionHub } from './lib/subscriptions';
 import { type WebLaunch } from './lib/web-launch';
 import { paintThemePref } from './lib/theme';
 import { getThemePref } from './lib/storage';
@@ -256,9 +258,10 @@ function PairedApp({ launch = null, onInvite }: AppProps) {
 
   // The one hands-free voice of this device, wherever it was started.
   const voice = useLiveVoice();
+  const [dictation, setDictation] = useState<Dictation | null>(null);
   // One registry for the life of the shell: screens add the verbs that they can run.
   const [commandRegistry] = useState(() => new CommandRegistry());
-  const { gateways, gateway, sessions, settings } = useAppNavigation(launch);
+  const { gateways, gateway, sessions, settings } = useAppNavigation(launch, dictation);
   const { active, conns, ready } = gateways;
   const { subscriptions } = gateway;
   const { routeApplied, openSearch } = sessions;
@@ -266,7 +269,23 @@ function PairedApp({ launch = null, onInvite }: AppProps) {
   const pairedKey = useAppNotifications(conns);
   useFleetSync(gateways, pairedKey);
 
-  useEffect(() => () => subscriptions?.dispose(), [subscriptions]);
+  // A dictation may still need its gateway after the user switches machines.
+  const hubs = useRef(new Set<SessionSubscriptionHub>());
+  useEffect(() => {
+    if (subscriptions) hubs.current.add(subscriptions);
+    for (const hub of hubs.current) {
+      if (hub === subscriptions || hub === dictation?.subscriptions) continue;
+      hubs.current.delete(hub);
+      hub.dispose();
+    }
+  }, [subscriptions, dictation]);
+  useEffect(() => {
+    const activeHubs = hubs.current;
+    return () => {
+      for (const hub of activeHubs) hub.dispose();
+      activeHubs.clear();
+    };
+  }, []);
 
   // The visual-viewport pin is owned by <Shell> below. Owning it there (instead of in
   // this component) means a keyboard or rotation frame re-renders only <Shell>'s root,
@@ -280,9 +299,13 @@ function PairedApp({ launch = null, onInvite }: AppProps) {
   if (!ready) return <Splash />;
 
   return (
+    <ReportDictation.Provider value={setDictation}>
+    <DictationContext.Provider value={dictation}>
     <CommandProvider registry={commandRegistry}>
-      <AppShell {...{ gateways, gateway, settings, sessions, isDesk, voice, onInvite }} />
+      <AppShell {...{ gateways, gateway, settings, sessions, isDesk, voice, dictation, onInvite }} />
     </CommandProvider>
+    </DictationContext.Provider>
+    </ReportDictation.Provider>
   );
 }
 
@@ -290,6 +313,7 @@ interface ShellState extends ReturnType<typeof useAppNavigation> {
   onInvite?: AppProps['onInvite'];
   isDesk: boolean;
   voice: ReturnType<typeof useLiveVoice>;
+  dictation: Dictation | null;
 }
 
 function shellLayout({ gateways, gateway, sessions, isDesk }: ShellState) {
@@ -409,10 +433,11 @@ function sessionNavigation(
 }
 
 function sessionPanes(
-  { sessions }: ShellState,
+  { sessions, gateways, dictation }: ShellState,
   { canSplit, isScreenUp }: ShellLayout,
 ) {
   const { openTarget, parentSid, openKey, lastPaneKey } = sessions;
+  const { conns } = gateways;
   // The pane under the open one: its parent, or until that is known, the session that opened it.
   const underSid = !canSplit && isScreenUp && parentSid !== openTarget?.sid ? parentSid : null;
   const panes: { key: string; target: typeof openTarget; isTop: boolean }[] = [];
@@ -420,15 +445,29 @@ function sessionPanes(
     panes.push({ key: paneKey(openTarget.conn, underSid), target: { conn: openTarget.conn, sid: underSid }, isTop: false });
   const topKey = isScreenUp ? openKey : lastPaneKey;
   if (topKey) panes.push({ key: topKey, target: isScreenUp ? openTarget : null, isTop: true });
-  return { panes };
+  const dictationConn = dictation && conns.find((conn) => normalizeBase(conn.url) === dictation.client.base);
+  const dictationKey = dictation && dictationConn && paneKey(dictationConn, dictation.sid);
+  const docked = dictationKey && (!isScreenUp || dictationKey !== openKey);
+  let hiddenKey: string | undefined;
+  if (docked && dictation && dictationConn) {
+    // Preserve the keyed composer, including pending microphone permission and ASR.
+    const existing = panes.find((pane) => pane.key === dictationKey);
+    if (!existing?.target) {
+      hiddenKey = dictationKey;
+      if (existing) panes.splice(panes.indexOf(existing), 1);
+      panes.unshift({ key: dictationKey, target: { conn: dictationConn, sid: dictation.sid }, isTop: false });
+    }
+  }
+  return { panes, dictationKey, docked, dictationConn, hiddenKey };
 }
 
 type PaneStack = ReturnType<typeof sessionPanes>;
 
 function SessionDocks({
-  state: { gateways, sessions, voice },
+  state: { gateways, sessions, voice, dictation },
   shellView,
-}: { state: ShellState; shellView: ShellScreen }) {
+  stack: { docked, dictationConn },
+}: { state: ShellState; shellView: ShellScreen; stack: PaneStack }) {
   const { conns } = gateways;
   const { openTarget, openGatewaySession } = sessions;
   // Voice that runs in a session that is not on screen keeps a way back and a way out.
@@ -438,6 +477,20 @@ function SessionDocks({
     !(shellView === 'session' && openTarget && isLiveVoiceOf(voice, normalizeBase(openTarget.conn.url), openTarget.sid));
   return (
     <>
+      {docked && dictation && dictationConn && (
+        <section aria-label="Dictation in another session" className="flex shrink-0 items-center gap-(--layout-gap) border-b border-field-edge px-(--layout-md) py-(--layout-compact) face-app type-detail">
+          <p role="status" className="min-w-0 flex-1 truncate">{dictation.phase} · {dictation.title}</p>
+          <Button variant="outline" size="inline" onClick={() => openGatewaySession(dictationConn, dictation.sid)}>
+            Open session
+          </Button>
+          {dictation.phase === 'Recording audio' && (
+            <Button variant="outline" size="inline" onClick={dictation.finish}>Stop recording</Button>
+          )}
+          {dictation.phase === 'Dictating' && (
+            <Button variant="outline" size="inline" onClick={dictation.finish}>Finish dictation</Button>
+          )}
+        </section>
+      )}
       {isVoiceDocked && voice && (
         <LiveVoiceDock
           voice={voice}
@@ -497,9 +550,9 @@ function SessionRail({
 }
 
 function SessionStack({
-  state: { gateway, sessions, settings },
+  state: { gateway, sessions, settings, dictation },
   layout: { shellView, canSplit },
-  stack: { panes },
+  stack: { panes, dictationKey, hiddenKey },
   navigation,
 }: { state: ShellState; layout: ShellLayout; stack: PaneStack; navigation: ReactNode }) {
   const { client, subscriptions } = gateway;
@@ -509,39 +562,44 @@ function SessionStack({
   } = sessions;
   return (
     <>
-      {panes.map((entry) => (
-        <SessionPane
-          key={entry.key}
-          className={canSplit ? DESK_PANE_CLASS : PHONE_PANE_CLASS}
-          isHeld={entry.isTop && !canSplit && shellView === 'sessions'}
-          isBackground={!entry.isTop}
-        >
-          {entry.target && client && subscriptions && (
-            <SessionActive.Provider value={entry.isTop}>
-              <CommandScope isOn={entry.isTop}>
-                <SessionEventsContext.Provider value={subscriptions}>
-                  <SessionScreen
-                    client={client}
-                    subscriptions={subscriptions}
-                    sid={entry.target.sid}
-                    navigation={navigation}
-                    searchTarget={entry.isTop && searchLanding?.pane === entry.key ? searchLanding.hit : undefined}
-                    fresh={freshKeys.has(entry.key)}
-                    talk={entry.isTop ? entry.target.talk : undefined}
-                    onBack={entry.isTop ? leaveSession : ignoreBack}
-                    onOpenSession={(sid, fresh) =>
-                      void openGatewaySession(entry.target!.conn, sid, fresh, undefined, entry.target!.sid)
-                    }
-                    onParent={reportParent}
-                    onOpenParent={(sid) => returnToSession(entry.target!.conn, sid)}
-                    onManageProviders={openProviderSettings}
-                  />
-                </SessionEventsContext.Provider>
-              </CommandScope>
-            </SessionActive.Provider>
-          )}
-        </SessionPane>
-      ))}
+      {panes.map((entry) => {
+        const owner = entry.key === dictationKey ? dictation : null;
+        const paneClient = owner?.client ?? client;
+        const paneEvents = owner?.subscriptions ?? subscriptions;
+        return (
+          <SessionPane
+            key={entry.key}
+            className={entry.key === hiddenKey ? 'hidden' : canSplit ? DESK_PANE_CLASS : PHONE_PANE_CLASS}
+            isHeld={entry.isTop && !canSplit && shellView === 'sessions'}
+            isBackground={!entry.isTop}
+          >
+            {entry.target && paneClient && paneEvents && (
+              <SessionActive.Provider value={entry.isTop}>
+                <CommandScope isOn={entry.isTop}>
+                  <SessionEventsContext.Provider value={paneEvents}>
+                    <SessionScreen
+                      client={paneClient}
+                      subscriptions={paneEvents}
+                      sid={entry.target.sid}
+                      navigation={navigation}
+                      searchTarget={entry.isTop && searchLanding?.pane === entry.key ? searchLanding.hit : undefined}
+                      fresh={freshKeys.has(entry.key)}
+                      talk={entry.isTop ? entry.target.talk : undefined}
+                      onBack={entry.isTop ? leaveSession : ignoreBack}
+                      onOpenSession={(sid, fresh) =>
+                        void openGatewaySession(entry.target!.conn, sid, fresh, undefined, entry.target!.sid)
+                      }
+                      onParent={reportParent}
+                      onOpenParent={(sid) => returnToSession(entry.target!.conn, sid)}
+                      onManageProviders={openProviderSettings}
+                    />
+                  </SessionEventsContext.Provider>
+                </CommandScope>
+              </SessionActive.Provider>
+            )}
+          </SessionPane>
+        );
+      })}
     </>
   );
 }
@@ -660,7 +718,7 @@ function AppShell(state: ShellState) {
               globalApps={{ apps: listedApps, openId: globalAppId, onOpen: openGlobalApp }}
             />
           )}
-          <SessionDocks state={state} shellView={shellView} />
+          <SessionDocks state={state} shellView={shellView} stack={stack} />
           <SessionWorkspace {...{ state, layout, stack }} />
           {(canSplit || shellView === 'sessions') && client && sessionConn && (
             <UsageBar
