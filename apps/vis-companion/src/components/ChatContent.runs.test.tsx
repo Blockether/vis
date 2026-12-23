@@ -137,10 +137,9 @@ describe('gateway runs', () => {
     expect(view.getByRole('tab', { name: 'Activity', selected: true })).toBeVisible();
   });
 
-  it.each(['#', '//'])('uses a public %s Step title even without a summary heading', (prefix) => {
-    const source = `${prefix} Step: Sprawdzanie stanu repozytorium\nrun()`;
+  it('names the command even without a summary heading', () => {
     const step: TranscriptIteration = {
-      id: 'check', thinking: 'Plain text stays folded.', forms: [{ source, activity: {
+      id: 'check', thinking: 'Plain text stays folded.', forms: [{ source: 'run()', activity: {
         state: 'succeeded', counts: { running: 0, succeeded: 1, failed: 0, cancelled: 0 },
         rows: [{ id: 's', sequence: 1, operation: 'bash', presenter: 'shell', signal: 'external',
           state: 'succeeded', summary: 'git status', resources: [], evidence: [],
@@ -148,10 +147,7 @@ describe('gateway runs', () => {
       } }],
     };
     const view = render(<IterationTrace whole iterations={[step]} />);
-    const digest = view.getByRole('button', { name: /Sprawdzanie stanu repozytorium.*1 command/ });
-    expect(digest).not.toHaveTextContent('git status');
-    view.rerender(<IterationTrace whole iterations={[{ ...step, forms: [{ ...step.forms![0], source: 'run()' }] }]} />);
-    expect(view.getByRole('button', { name: /Checking Git status/ })).not.toHaveTextContent('cd ~/vis');
+    expect(view.getByRole('button', { name: /Checking Git status.*1 command/ })).not.toHaveTextContent('cd ~/vis');
   });
 
   it('names Git commands without showing arguments or the generic shell caption', () => {

@@ -15,15 +15,9 @@ function summaryHeading(text: string): string {
   return heading;
 }
 
-// Older sessions carry their label in the source.
 function blockSource(form: TranscriptForm | undefined): string {
   const source = form?.code ?? form?.source ?? form?.src ?? form?.display_code;
   return typeof source === 'string' ? source : '';
-}
-
-function blockTitle(source: string): string {
-  const line = source.trimStart().split(/\r?\n/, 1)[0];
-  return /^(?:#|\/\/|--|;+)\s*Step:\s*(.+)$/.exec(line)?.[1].trim() ?? '';
 }
 
 export function commandLabel(text: string): string {
@@ -101,7 +95,6 @@ export function digestCaption(
     return { icon: 'terminal', title: comma > 0 ? label.slice(0, comma).trimEnd() : label };
   }
   const source = blockSource(forms.at(-1));
-  const step = blockTitle(source);
   const heading = summaryHeading(thinking);
   const file = attachments.filter(attachmentIsArtifact).at(-1);
   const row = rows.find((item) => item.state === 'running') ?? rows.at(-1);
@@ -110,15 +103,15 @@ export function digestCaption(
   const attempt = !file && !row && /^\s*(?:await\s+)?(visualize|attach)\s*\(/m.exec(source)?.[1];
   if (isVisualization(file?.filename, file?.media_type) || operation === 'visualize' ||
       attempt === 'visualize' || (attempt === 'attach' && source.includes('.visualize.html'))) {
-    return { icon: 'image', title: step || 'Visualization' };
+    return { icon: 'image', title: 'Visualization' };
   }
-  if (attempt === 'attach') return { icon: 'image', title: step || 'Attaching file' };
+  if (attempt === 'attach') return { icon: 'image', title: 'Attaching file' };
   if (file || operation === 'attach') {
-    return { icon: 'image', title: step || heading || (file?.filename ? `Attached ${file.filename}` : 'Attachment') };
+    return { icon: 'image', title: heading || (file?.filename ? `Attached ${file.filename}` : 'Attachment') };
   }
   const active = rows.filter((item) => item.state === 'running');
   const current = active.length ? active : rows;
-  if (!step && row && testTitle(row)) {
+  if (row && testTitle(row)) {
     const tests = [...new Set(current.map(testTitle).filter((test): test is string => Boolean(test)))];
     return { icon: 'terminal', title: 'Testing ' + testNames.format(tests) };
   }
@@ -137,6 +130,6 @@ export function digestCaption(
   return {
     icon: edit ? 'edit' : operationIcon(row),
     // The tools name the work. A thinking heading only fills in before the first operation.
-    title: step || (row && workTitle(row, current)) || activityTitle(row) || heading || fallback,
+    title: (row && workTitle(row, current)) || activityTitle(row) || heading || fallback,
   };
 }

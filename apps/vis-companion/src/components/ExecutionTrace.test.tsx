@@ -136,8 +136,6 @@ describe('execution grouping', () => {
     expect(row).toHaveTextContent('Running code');
     view.rerender(trace({ source: 'wait_for_runner()', activity: titled('running', 'Checking runners') }));
     expect(row).toHaveTextContent('Checking runners');
-    view.rerender(trace({ source: '# Step: Waiting for runners\nwait_for_runner()' }));
-    expect(row).toHaveTextContent('Waiting for runners');
     view.rerender(trace({ source: 'wait_for_runner()', error: { message: 'private' } }));
     expect(row).toHaveTextContent('Execution failed');
     expect(row).not.toHaveTextContent('private');
