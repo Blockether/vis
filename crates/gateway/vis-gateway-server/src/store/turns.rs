@@ -1063,7 +1063,9 @@ impl NativeStore {
                     store.save_step(run, step)
                 }))
             }
-            record => self.settle(run, record, cost_usd, selected),
+            record @ (Record::Start(_) | Record::End { .. } | Record::Park { .. }) => {
+                self.settle(run, record, cost_usd, selected)
+            }
         }
     }
 
