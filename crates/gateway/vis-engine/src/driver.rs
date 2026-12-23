@@ -292,6 +292,11 @@ pub trait Policy {
     async fn finished_cache(&self, _checkpoint: &crate::cache::Checkpoint) {}
     /// Update the goal that owned the run, after the terminal slot is claimed.
     async fn finished_goal(&self, _run: &Run, _status: Status) {}
+    /// The facts that the visible history does not show the model yet. The driver asks again
+    /// after a fold, which can hide the message that had them.
+    async fn live_context(&self, _run: &Run, _iteration: u64) -> Result<Option<Message>, RunError> {
+        Ok(None)
+    }
     /// Atomically take queued/Council input for this request boundary.
     async fn input(&self, _run: &Run, _iteration: u64) -> Vec<Message> {
         Vec::new()
@@ -747,7 +752,7 @@ impl<P: Policy> Driver<'_, P> {
                 ));
             }
             let iteration = self.state.iteration() + 1;
-            let Some(input) = self
+            let Some(mut input) = self
                 .cancel
                 .race(self.ports.policy.input(&self.run, iteration))
                 .await
@@ -780,7 +785,7 @@ impl<P: Policy> Driver<'_, P> {
                 user_input,
             );
             self.step(Some(change)).await?;
-            let result = self.ask(&mut request, &input).await?;
+            let result = self.ask(&mut request, &mut input).await?;
             let (reply, elapsed_ms, sent) = match result {
                 Asked::Cancelled => return Ok(RunResult::Terminal(self.state.cancel())),
                 Asked::Failed(failure) => {
@@ -800,7 +805,6 @@ impl<P: Policy> Driver<'_, P> {
                 .race(self.ports.policy.accepted_reply(&sent, &reply))
                 .await;
             // Signed blocks bind the exact prefix, including a pressure reminder.
-            let mut input = input;
             if reply
                 .route
                 .as_ref()
@@ -909,17 +913,27 @@ impl<P: Policy> Driver<'_, P> {
         call
     }
 
-    /// Build the request again after a saved fold. The attempt stays.
-    fn rebuild(&self, request: &mut CallRequest, input: &[Message]) {
+    /// Build the request again after a saved fold, with the live context that the fold hid.
+    /// The attempt stays.
+    async fn rebuild(
+        &self,
+        request: &mut CallRequest,
+        input: &mut Vec<Message>,
+    ) -> Result<(), RunError> {
+        let policy = self.ports.policy;
+        let context = policy.live_context(&self.run, request.iteration).await?;
+        input.retain(|message| message.parts.context_iteration().is_none());
+        input.splice(..0, context);
         let attempt = request.attempt;
         *request = self.request(request.iteration, input);
         request.attempt = attempt;
+        Ok(())
     }
 
     async fn ask(
         &mut self,
         request: &mut CallRequest,
-        input: &[Message],
+        input: &mut Vec<Message>,
     ) -> Result<Asked, RunError> {
         let started_at = self.ports.clock.wall_ms();
         let Some(compacted) = self
@@ -934,7 +948,7 @@ impl<P: Policy> Driver<'_, P> {
             return Ok(Asked::Cancelled);
         };
         if compacted? {
-            self.rebuild(request, input);
+            self.rebuild(request, input).await?;
         }
         let mut compacted_overflow = false;
         loop {
@@ -1038,7 +1052,7 @@ impl<P: Policy> Driver<'_, P> {
                 return Ok(Asked::Failed(Box::new(failure)));
             }
             compacted_overflow = true;
-            self.rebuild(request, input);
+            self.rebuild(request, input).await?;
             request.attempt += 1;
             self.state.clear_partial();
             self.clear_step().await?;

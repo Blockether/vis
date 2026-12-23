@@ -302,8 +302,9 @@ These values override discovery for one model. `output_limit` must be below `con
 | `context` and `input_limit` are unknown | Vis assumes 128000 tokens for compaction. It never refuses a request because of this guess. |
 
 A compaction replaces the older history with a summary that the model writes. About 20000 tokens
-of recent work stay word for word, or half of a smaller window. Your older messages are part of
-the summary. The session history on disk does not change.
+of recent work stay word for word. In a smaller window it is half of the room that the system
+prompt and the tools leave. Your older messages are part of the summary. The session history on
+disk does not change.
 
 A limit that you set in `extra_body` wins.
 

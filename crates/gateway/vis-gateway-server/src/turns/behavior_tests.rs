@@ -68,6 +68,8 @@ pub(super) struct Script {
     /// Rates for every priced call, so a test can read the money back.
     pub(super) rates: RefCell<Option<Value>>,
     pub(super) measured: Cell<Option<u64>>,
+    /// Count the input of each request, instead of the fixed `measured`.
+    pub(super) count: Option<fn(&canonical::CanonicalRequest) -> u64>,
     pub(super) input_limit: Option<i64>,
     pub(super) tool_output: Option<String>,
     pub(super) tools: Option<Rc<dyn Tools>>,
@@ -163,7 +165,7 @@ impl Provider for Model {
                 )
             });
         }
-        if self.0.overflow_first && call.request.background {
+        if (self.0.overflow_first || self.0.compact.is_some()) && call.request.background {
             self.0.summaries.borrow_mut().push(call);
             let summary = self.0.compact;
             let usage = self.0.summary_usage.borrow().clone();
@@ -188,6 +190,7 @@ impl Provider for Model {
                 )
             });
         }
+        let counted = self.0.count.map(|count| count(&call.request));
         self.0.calls.borrow_mut().push(call);
         if self.0.overflow_first && self.0.calls.borrow().len() == 1 {
             return Box::pin(async {
@@ -254,10 +257,12 @@ impl Provider for Model {
             };
             let reply = FinalResponse {
                 parts: vec![part.into()],
-                usage: self.0.measured.get().map(|input| canonical::Usage {
-                    input,
-                    ..Default::default()
-                }),
+                usage: counted
+                    .or(self.0.measured.get())
+                    .map(|input| canonical::Usage {
+                        input,
+                        ..Default::default()
+                    }),
                 finish: Some(finish),
                 ..FinalResponse::default()
             };

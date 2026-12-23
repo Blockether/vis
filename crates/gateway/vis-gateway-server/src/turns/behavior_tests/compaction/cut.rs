@@ -1,5 +1,7 @@
 //! One cut in the history: a summary of the old part and the recent part word for word.
 use super::*;
+use vis_engine::request_health::estimate_input;
+use vis_gateway_core::store::Store as _;
 
 const LIMIT: i64 = 60_000;
 const FULL: u64 = 54_000;
@@ -16,11 +18,30 @@ struct Case {
 
 /// `output` is what every tool call returns.
 async fn case(output: Option<String>) -> Case {
+    start(Script {
+        tool_output: output,
+        ..Default::default()
+    })
+    .await
+}
+
+/// Every call returns about 3000 tokens, every summary is `FIRST`, and the provider counts
+/// each request.
+async fn long_steps(count: fn(&canonical::CanonicalRequest) -> u64) -> Case {
+    start(Script {
+        tool_output: Some("line of output\n".repeat(800)),
+        compact: Some(FIRST),
+        count: Some(count),
+        ..Default::default()
+    })
+    .await
+}
+
+async fn start(script: Script) -> Case {
     let home = Home::new();
     let script = Rc::new(Script {
         input_limit: Some(LIMIT),
-        tool_output: output,
-        ..Default::default()
+        ..script
     });
     script.measured.set(Some(500));
     let h = Harness::start(
@@ -47,16 +68,21 @@ async fn case(output: Option<String>) -> Case {
 impl Case {
     /// Settled turns of plain text, about 1000 tokens each.
     fn talk(&self, turns: std::ops::RangeInclusive<usize>) {
+        self.talk_words(turns, 400);
+    }
+
+    /// Settled turns with this many words in each question and in each answer.
+    fn talk_words(&self, turns: std::ops::RangeInclusive<usize>, words: usize) {
         for turn in turns {
             let id = self
                 .db
                 .turn_create(&vis_store::NewTurn {
                     session_id: self.sid.clone(),
-                    user_request: Some(format!("question-{turn}. {}", "word ".repeat(400))),
+                    user_request: Some(format!("question-{turn}. {}", "word ".repeat(words))),
                     ..Default::default()
                 })
                 .unwrap();
-            let answer = format!("answer-{turn}. {}", "word ".repeat(400));
+            let answer = format!("answer-{turn}. {}", "word ".repeat(words));
             self.db
                 .turn_finish(
                     &id,
@@ -81,6 +107,15 @@ impl Case {
     async fn folds(&self) -> Vec<vis_engine::fold::Intent> {
         let saved = self.h.store.saved_folds(self.sid.clone()).await;
         saved.unwrap().unwrap().intents().to_vec()
+    }
+
+    /// One turn with this many tool steps.
+    async fn work(&self, steps: usize, request: &str) {
+        for step in 1..=steps {
+            self.script.call(&format!("step({step})"));
+        }
+        self.script.reply("Done.");
+        complete(&self.h, &self.sid, request).await;
     }
 
     fn sent(&self, index: usize) -> CallRequest {
@@ -238,27 +273,19 @@ fn a_long_last_turn_is_cut_between_steps_and_keeps_its_request() {
 #[test]
 fn compaction_runs_between_the_steps_of_one_turn() {
     run(async {
-        let c = case(Some("line of output\n".repeat(800))).await;
-        c.script.measured.set(Some(FULL));
-        // Every reply reports a full window. A summary runs as soon as the steps are longer
-        // than the recent part, and the next scripted text is its answer.
-        for step in 1..=7 {
-            c.script.call(&format!("step({step})"));
-        }
-        for _ in 0..3 {
-            c.script.reply("Done.");
-        }
-        let receipt =
-            c.h.submit(&c.sid, json!({"request":"Rename every file"}))
-                .await;
-        let tid = receipt["turn_id"].as_str().unwrap().to_owned();
-        c.h.until(async || status(&c.h, &c.sid, &tid).await == "completed")
-            .await;
+        let c = long_steps(estimate_input).await;
+        c.work(20, "Rename every file").await;
+        assert_eq!(c.script.summaries.borrow().len(), 1);
         let calls = c.script.calls.borrow().clone();
-        let at = calls.iter().position(|call| call.request.background);
+        let at = calls.iter().position(|call| text(call).contains(FIRST));
         let at = at.expect("the running turn was compacted");
-        assert_eq!(at, 7, "the recent part holds seven steps");
-        for call in calls.iter().filter(|call| !call.request.background) {
+        assert!(
+            (15..=18).contains(&at),
+            "{at}: the turn first fills the window"
+        );
+        let pairs = scenarios::check_pairs(&calls[at].request);
+        assert_eq!(pairs, 6, "the recent part holds six steps");
+        for call in &calls {
             scenarios::check_pairs(&call.request);
             assert!(text(call).contains("Rename every file"));
         }
@@ -310,30 +337,51 @@ fn a_stop_during_the_summary_saves_nothing() {
     });
 }
 
+/// The history is longer than the window, so the summary is made in parts.
 #[test]
 fn a_model_with_a_smaller_window_compacts_after_the_refusal() {
     run(async {
-        let c = case(None).await;
-        c.talk(1..=10);
+        let c = start(Script {
+            compact: Some(FIRST),
+            ..Default::default()
+        })
+        .await;
+        c.talk_words(1..=20, 200);
         c.script.refuse();
-        c.script.reply(FIRST);
         c.script.reply("Done.");
         let body = json!({"request":"Continue","provider":"test","model":SMALL_MODEL});
         let receipt = c.h.submit(&c.sid, body).await;
         let tid = receipt["turn_id"].as_str().unwrap().to_owned();
         c.h.until(async || status(&c.h, &c.sid, &tid).await == "completed")
             .await;
-        let summary = c.sent(1);
-        assert!(summary.request.background);
-        assert_eq!(summary.route.as_ref().unwrap().model, SMALL_MODEL);
-        let retry = c.sent(2);
+
+        let summaries = c.script.summaries.borrow().clone();
+        assert!(summaries.len() > 1);
+        for (index, call) in summaries.iter().enumerate() {
+            assert!(call.request.background);
+            assert_eq!(call.route.as_ref().unwrap().model, SMALL_MODEL);
+            // 1.6 tokens for each unit of the estimate, as for the newer Claude models.
+            assert!(estimate_input(&call.request) * 8 / 5 <= 3_200, "{index}");
+            assert_eq!(text(call).contains(FIRST), index > 0, "{index}");
+        }
+        let evidence: String = summaries.iter().map(text).collect();
+        let retry = c.sent(1);
         assert_eq!(retry.attempt, 1);
         let next = text(&retry);
-        assert!(next.contains(FIRST) && next.contains("question-10."));
+        assert!(next.contains(FIRST) && next.contains("question-20. "));
         assert!(
-            !next.contains("question-8."),
-            "half of the small window stays"
+            !next.contains("question-18. "),
+            "half of the free room stays"
         );
+        for turn in 1..=20 {
+            for side in ["question", "answer"] {
+                let name = format!("{side}-{turn}. ");
+                let found = evidence.matches(&name).count() + next.matches(&name).count();
+                assert_eq!(found, 1, "{name}");
+            }
+        }
+        let words = evidence.matches("word ").count() + next.matches("word ").count();
+        assert_eq!(words, 40 * 200, "no text is lost");
         assert_eq!(c.folds().await.len(), 1);
         c.h.stop().await;
     });
@@ -352,6 +400,122 @@ fn a_refusal_after_compaction_ends_the_turn() {
         c.h.until(async || status(&c.h, &c.sid, &tid).await == "failed")
             .await;
         assert_eq!(c.script.calls.borrow().len(), 3);
+        c.h.stop().await;
+    });
+}
+
+#[test]
+fn a_fold_inside_a_turn_keeps_the_live_context() {
+    run(async {
+        let c = long_steps(estimate_input).await;
+        let view = json!({"id":"cccccccc-0000-4000-8000-000000000003","session_id":c.sid,
+            "placement":"attachment","agent_note":"REVIEW NOTE"});
+        let row = vis_gateway_core::views::ViewRecord {
+            owner: vis_gateway_core::views::Owner::Extension("build".into()),
+            view,
+            result: None,
+            reload: None,
+            logs: Default::default(),
+        };
+        c.h.store.view_put(row).await.unwrap();
+        c.work(20, "Rename every file").await;
+        assert_eq!(c.script.summaries.borrow().len(), 1);
+        let calls = c.script.calls.borrow().clone();
+        assert!(calls.iter().any(|call| text(call).contains(FIRST)));
+        for call in &calls {
+            let notes = text(call).matches("REVIEW NOTE").count();
+            assert_eq!(notes, 1, "step {}", call.iteration);
+        }
+        c.h.stop().await;
+    });
+}
+
+/// The request of a split turn never folds. With it, each summary would free one step.
+#[test]
+fn a_large_fixed_part_does_not_pay_for_a_summary_at_each_step() {
+    run(async {
+        let c = long_steps(estimate_input).await;
+        c.work(30, &"word ".repeat(32_000)).await;
+        assert_eq!(c.script.summaries.borrow().len(), 0);
+        c.h.stop().await;
+    });
+}
+
+#[test]
+fn a_smaller_recent_part_makes_room_for_the_fixed_part() {
+    run(async {
+        // 1.6 tokens for each unit of the estimate, as for the newer Claude models.
+        let c = long_steps(|request| estimate_input(request) * 8 / 5).await;
+        c.work(30, &"word ".repeat(8_000)).await;
+        let calls = c.script.calls.borrow().clone();
+        let sizes: Vec<_> = calls
+            .iter()
+            .map(|call| estimate_input(&call.request) * 8 / 5)
+            .collect();
+        assert!(sizes.iter().all(|size| *size < FULL + 6_000), "{sizes:?}");
+        let folds = sizes.windows(2).filter(|pair| pair[1] < pair[0]).count();
+        assert_eq!(folds, c.script.summaries.borrow().len());
+        assert!((3..=8).contains(&folds), "{folds}: {sizes:?}");
+        c.h.stop().await;
+    });
+}
+
+#[test]
+fn a_summary_that_frees_nothing_is_not_repeated() {
+    run(async {
+        let c = long_steps(|_| FULL).await;
+        c.work(30, "Rename every file").await;
+        assert_eq!(c.script.summaries.borrow().len(), 1);
+        c.h.stop().await;
+    });
+}
+
+#[test]
+fn a_second_summary_still_names_the_hidden_images() {
+    use vis_store::{IterationStore, TurnStore};
+    run(async {
+        let c = case(None).await;
+        let picture = |name: &str| {
+            let turn =
+                c.db.turn_create(&vis_store::NewTurn {
+                    session_id: c.sid.clone(),
+                    user_request: Some("Draw".into()),
+                    ..Default::default()
+                })
+                .unwrap();
+            c.db.iteration_append(&vis_store::NewIteration {
+                turn_id: turn.clone(),
+                attachments: vec![replay_png(name)],
+                ..Default::default()
+            })
+            .unwrap();
+            let done = vis_store::FinishTurn {
+                status: Some(vis_store::TurnStatus::Done),
+                ..Default::default()
+            };
+            c.db.turn_finish(&turn, &done).unwrap();
+        };
+        let named = |gist: &str| -> Vec<String> {
+            let (_, ids) = gist.split_once("Image IDs (not shown): ").unwrap();
+            ids.split(", ").map(str::to_owned).collect()
+        };
+        picture("one.png");
+        c.talk(2..=40);
+        c.fill().await;
+        c.script.reply(FIRST);
+        c.script.reply("Done.");
+        complete(&c.h, &c.sid, "Continue").await;
+        let first = named(c.folds().await[0].gist.as_deref().unwrap());
+        assert_eq!(first.len(), 1);
+        picture("two.png");
+        c.talk(44..=70);
+        c.fill().await;
+        c.script.reply(SECOND);
+        c.script.reply("Done.");
+        complete(&c.h, &c.sid, "Finish").await;
+        let second = named(c.folds().await[0].gist.as_deref().unwrap());
+        assert_eq!(second.len(), 2, "{second:?}");
+        assert!(second.contains(&first[0]));
         c.h.stop().await;
     });
 }

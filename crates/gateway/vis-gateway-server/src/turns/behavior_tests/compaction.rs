@@ -350,9 +350,17 @@ fn one_summary_takes_in_many_manual_gists_and_literal_user_markers_stay() {
         };
         assert_eq!(count(&calls[0], MessageKind::FoldSummary), COUNT);
         let summaries = script.summaries.borrow();
-        assert_eq!(summaries.len(), 1);
-        let evidence = serde_json::to_string(&summaries[0].request.messages).unwrap();
-        assert_eq!(evidence.matches("[Earlier summary]").count(), COUNT);
+        // The gists do not fit in one call. Each later part starts with the summary so far.
+        assert!(summaries.len() > 1);
+        let evidence: String = summaries
+            .iter()
+            .map(|call| serde_json::to_string(&call.request.messages).unwrap())
+            .collect();
+        let parts = summaries.len() - 1;
+        assert_eq!(evidence.matches("[Earlier summary]").count(), COUNT + parts);
+        for i in 1..=COUNT {
+            assert_eq!(evidence.matches(&format!("Record {i}: ")).count(), 1);
+        }
         assert!(evidence.contains("Record 1: old instruction") && evidence.contains(FAILURE));
         assert!(!evidence.contains(CURRENT));
         for call in &calls[1..] {

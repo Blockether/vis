@@ -3220,9 +3220,7 @@ impl driver::Policy for TurnPolicy {
         }
     }
 
-    async fn input(&self, run: &Run, index: u64) -> Vec<Message> {
-        let mut input = Vec::new();
-        let store = &self.host.0.store;
+    async fn live_context(&self, _: &Run, index: u64) -> Result<Option<Message>, RunError> {
         let checked_at = std::time::Instant::now();
         if self
             .view_revision
@@ -3230,9 +3228,9 @@ impl driver::Policy for TurnPolicy {
             .as_ref()
             .is_none_or(|revision| !revision.is_current(checked_at))
         {
-            let Ok((revision, rows)) = store.app_notes(self.sid.clone()).await else {
+            let Ok((revision, rows)) = self.host.0.store.app_notes(self.sid.clone()).await else {
                 self.view_revision.take();
-                return input;
+                return Err(RunError::Store("Cannot read app notes.".into()));
             };
             self.context_sync.borrow_mut().replace_apps(rows);
             self.view_revision
@@ -3246,17 +3244,26 @@ impl driver::Policy for TurnPolicy {
                 .borrow()
                 .needs_sample(self.folds.as_deref());
         let update = self.shell_update(sample).await;
-        if let Some(note) = self.context_sync.borrow_mut().prepare(
+        let note = self.context_sync.borrow_mut().prepare(
             self.turn_position,
             index,
             self.folds.as_deref(),
             goals::snapshot(self),
             update,
-        ) {
+        );
+        Ok(note.map(|note| {
             let mut message = text_message(Role::User, note);
             message.parts.mark_context(index);
-            input.push(message);
-        }
+            message
+        }))
+    }
+
+    async fn input(&self, run: &Run, index: u64) -> Vec<Message> {
+        // A failed read has no revision, and then `compact_before_send` ends the turn.
+        let Ok(context) = self.live_context(run, index).await else {
+            return Vec::new();
+        };
+        let mut input = Vec::from_iter(context);
         if let Some(group) = &self.group
             && let Ok(rows) = self
                 .host

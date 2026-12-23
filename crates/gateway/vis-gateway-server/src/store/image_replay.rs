@@ -17,6 +17,8 @@ pub(crate) struct ImageReplay {
     /// The places of the pictures that the user sent into a running turn, by picture.
     delivered: BTreeMap<String, delivered::Place>,
     pub(super) omitted: Vec<(Scope, Value)>,
+    /// The pictures that a fold already hides, newest first. A new summary names them again.
+    hidden: Vec<(Scope, String)>,
     paired: BTreeSet<Anchor>,
     reopened: BTreeSet<Scope>,
     upload_notes: BTreeMap<String, Part>,
@@ -93,6 +95,12 @@ impl ImageReplay {
                     .filter_map(|(_, row)| row["id"].as_str()),
             )
             .take(MAX_IMAGES)
+            .chain(
+                self.hidden
+                    .iter()
+                    .filter(|(s, _)| folded(*s))
+                    .map(|(_, id)| id.as_str()),
+            )
             .collect()
     }
 
@@ -390,6 +398,7 @@ fn replay(
     }
     let mut originals = Vec::new();
     let mut result = Vec::new();
+    let mut hidden = Vec::new();
     for row in rows {
         let info = &row.attachment.info;
         let scope = row.scope.and_then(|(turn, index)| {
@@ -397,12 +406,16 @@ fn replay(
                 turn,
                 iteration: index,
             };
-            (info.audience != "user"
-                && (row.turn_id != run.turn_id || index < iteration)
-                && !visible.hidden(turn, (index != 0).then_some(scope)))
-            .then_some(scope)
+            (info.audience != "user" && (row.turn_id != run.turn_id || index < iteration))
+                .then_some(scope)
         });
         if let Some(scope) = scope {
+            if visible.hidden(scope.turn, (scope.iteration != 0).then_some(scope)) {
+                if !restored.contains_key(&info.id) {
+                    hidden.push((scope, info.id.clone()));
+                }
+                continue;
+            }
             let dest = if latest.contains(info.id.as_str()) {
                 &mut originals
             } else if !restored.contains_key(&info.id) {
@@ -421,6 +434,8 @@ fn replay(
     result.extend(shown.keys().filter_map(|id| restored.remove(id)));
     let mut current = select(db, result.iter().collect(), descriptions)?;
     current.delivered = delivered;
+    hidden.sort_by_key(|(scope, _)| std::cmp::Reverse(*scope));
+    current.hidden = hidden;
     if latest.is_empty()
         || descriptions.is_none()
         || !current

@@ -16,6 +16,8 @@ pub(super) struct Measurement {
     sent_revision: Option<u64>,
     budget: Option<Budget>,
     low_yield: u8,
+    /// The first count after a compaction was still over the cap. Another one cannot help.
+    futile: bool,
 }
 
 impl Measurement {
@@ -24,7 +26,11 @@ impl Measurement {
     }
 
     fn compaction_limit(self, revision: u64, cap: u64) -> Option<u64> {
-        (self.fresh_tokens(Some(revision))? >= cap).then_some(cap)
+        (!self.futile && self.fresh_tokens(Some(revision))? >= cap).then_some(cap)
+    }
+
+    pub(super) fn tokens(self) -> Option<u64> {
+        self.tokens
     }
 
     fn fresh_tokens(self, revision: Option<u64>) -> Option<u64> {
@@ -57,6 +63,11 @@ impl Measurement {
             revision,
             budget: Some(budget),
             ..Self::default()
+        };
+        next.futile = if self.revision == revision {
+            self.futile && self.budget == Some(budget)
+        } else {
+            self.revision.is_some() && !manual && tokens >= cap
         };
         if self.stale || self.budget != Some(budget) || cap == 0 || tokens < cap - cap / 4 {
             return next;
