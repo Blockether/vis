@@ -471,6 +471,7 @@ export const SessionRow = memo(function SessionRow({
   dragIds,
   isDraggable,
   inProject = false,
+  project,
   paper = 'panel',
 }: {
   session: Session;
@@ -514,6 +515,8 @@ export const SessionRow = memo(function SessionRow({
   isDraggable?: boolean;
   /** Project sessions use their set's paper; other lists keep their panel paper. */
   inProject?: boolean;
+  /** The project's name, for a row that stands outside its project's own list. */
+  project?: string;
   paper?: 'panel' | 'set-sessions';
 }) {
   const timestamp = session.modified_at ?? session.created_at;
@@ -651,6 +654,9 @@ export const SessionRow = memo(function SessionRow({
                   renameDraft, renameBusy, renameInputRef, title, skipRenameBlurRef, commitRename,
                   selectRenameOnFocusRef, setRenameDraft, setRenameError, cancelRename, session,
                 }} />
+                {project && (
+                  <bdi className="max-w-1/3 shrink-0 truncate type-control-caption text-dialog-hint" title={project}>{project}</bdi>
+                )}
               </SessionRowContent>
             </SessionRowSurface>
           </div>

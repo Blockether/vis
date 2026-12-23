@@ -227,7 +227,7 @@ export type ProjectGroupProps = {
 
 function getSessionRows(
   {
-    conn, drafts, needle, rowActions, openRow, previewId, readFloors, base, pendingDeleteId,
+    project, conn, drafts, needle, rowActions, openRow, previewId, readFloors, base, pendingDeleteId,
   }: ReturnType<typeof useProjectSource>,
   { isGroupRevealing, isSessionRevealing }: ReturnType<typeof usePageWindow>,
   { bands, groupById }: ReturnType<typeof useGroupBands>,
@@ -236,7 +236,7 @@ function getSessionRows(
   { moveMenu }: ReturnType<typeof useMoveSession>,
   { rowCommands, soleGroupCommands }: ReturnType<typeof useRowCommands>,
 ) {
-  const row = (session: Session) => {
+  const row = (session: Session, depth: number) => {
     const pending = pendingDeleteId === session.id;
     // Nowhere to move it: this project has ONE group and the row is filed under it.
     const soleGroup = bands.length === 1 && bands[0].id === session.group_id;
@@ -269,6 +269,8 @@ function getSessionRows(
         key={session.id}
         session={session}
         inProject
+        // A Space stands outside its project, so its sessions name theirs. Agents follow their leader.
+        project={depth === 0 && groupById.has(session.group_id ?? '') ? session.project_name ?? project : undefined}
         group={groupById.get(typeof session.group_id === 'string' ? session.group_id : '') ?? null}
         draft={drafts[draftMessageKey(base, session.id)] ?? EMPTY_DRAFT_MESSAGE}
         conn={conn}
@@ -288,9 +290,9 @@ function getSessionRows(
   };
   // A subagent row steps in under its parent; the rule on its left edge joins the team.
   const nestedRow = ({ session, depth }: NestedSession) =>
-    depth === 0 ? row(session) : (
+    depth === 0 ? row(session, depth) : (
       <div key={session.id} style={{ paddingLeft: `calc(min(var(--layout-depth-limit), ${depth} * var(--layout-indent)) - var(--layout-pixel))` }} className="border-l border-edge" data-agent-depth={depth}>
-        {row(session)}
+        {row(session, depth)}
       </div>
     );
   return {

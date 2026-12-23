@@ -13,6 +13,7 @@ import {
   EditableNameField,
   HeaderActions,
   HEADER_COUNTS,
+  HOVER_MARK,
   CONTEXT_TRIGGER,
   LIST_MARK,
   ProjectCrumb,
@@ -20,13 +21,16 @@ import {
 } from '../../components/SessionNavigator';
 import { LIST_EDGE_END, sessionStatusTone } from '../../components/navigator-style';
 import { Checkbox } from '@/components/ui/checkbox';
-import { DotsIcon, LoadingIcon, FolderIcon, NewSessionIcon } from '../../components/icons';
+import { ChevronIcon, DotsIcon, LoadingIcon, FolderIcon, NewSessionIcon } from '../../components/icons';
 import { Button, LoadMore } from '@/components/ui/button';
 import { GatewayError } from '../../lib/gateway';
+import { machineKey } from '../../lib/fleet';
 import { groupSwatch } from '../../lib/group-colors';
 import { MOTION_KEY } from '../../lib/list-motion';
 import { hasHardwarePointer } from '../../lib/pointer';
+import { projectFoldKey, readProjectFold, writeProjectFold } from '../../lib/project-fold';
 import { SESSION_DRAG_MIME, useSessionDropTarget } from '../../lib/session-drag';
+import { onSpaceReveal } from '../../lib/space-changes';
 import { SHELF_ROWS, nestAgentSessions } from './agent-nesting';
 import { creationKey } from './creation-key';
 import { cn } from '@/lib/utils';
@@ -368,7 +372,8 @@ function NameField({
 
 function GroupBand({
   name,
-  project,
+  isOpen,
+  onToggle,
   color,
   status,
   create,
@@ -379,7 +384,8 @@ function GroupBand({
   onCancelRename,
 }: {
   name: string;
-  project: string;
+  isOpen: boolean;
+  onToggle: () => void;
   color: string | null;
   status: GroupStatusCounts;
   create?: ReactNode;
@@ -416,7 +422,7 @@ function GroupBand({
   // its own heading; otherwise the next group or set supplies that boundary.
   return (
     <div
-      className="sticky top-[calc(var(--project-header-height,3.5rem)+var(--groups-header-height,0px))] z-1 flex items-stretch bg-panel mouse:static"
+      className="group/header sticky top-[calc(var(--project-header-height,3.5rem)+var(--groups-header-height,0px))] z-1 flex items-stretch bg-panel mouse:static"
       onContextMenu={(event) => {
         if (!hasHardwarePointer() || event.target instanceof HTMLInputElement) return;
         event.preventDefault();
@@ -431,17 +437,19 @@ function GroupBand({
         variant="plain"
         nativeClick
         type="button"
-        aria-haspopup="dialog"
+        aria-expanded={isOpen}
         aria-label={`Space ${name}`}
         aria-describedby={!isRenaming && statuses.length > 0 ? statusId : undefined}
-        onClick={event => onActions(event.currentTarget)}
+        onClick={onToggle}
         className={cn(SPACE_LABEL_CLASS, isRenaming ? undefined : 'flex-1')}
       >
         {!isRenaming && (
           <span className="flex min-w-0 flex-1 items-center gap-(--layout-gap)">
             <span className="flex min-w-0 flex-1 items-center">
               <span className="min-w-0 truncate face-app type-copy emphasis-label text-white" title={name}>{name}</span>
-              <bdi className="ml-(--layout-gap) max-w-1/3 truncate text-dialog-hint type-control-caption" title={project}>{project}</bdi>
+              <span aria-hidden className={cn(LIST_MARK, isOpen && HOVER_MARK)}>
+                <ChevronIcon open={isOpen} className="size-3.5 text-dialog-hint" />
+              </span>
               {selection && <SelectedCount count={selection.count} />}
             </span>
             {statuses.length > 0 && (
@@ -566,6 +574,19 @@ export function ProjectBands({ view }: { view: ProjectView }) {
   const { dropSessions } = view.bulkDrop;
   const { nestedRow } = view.sessionRows;
   const { groupPager, groupView, emptyGroups } = view.projectLayout;
+  // Each Space folds on its own, and the fold is kept with the project folds.
+  const foldKey = projectFoldKey(machineKey(conn), root);
+  const [folds, setFolds] = useState<Readonly<Record<string, boolean>>>({});
+  const isSpaceOpen = (id: string) => folds[id] ?? readProjectFold(`${foldKey}\u0000${id}`) ?? true;
+  const foldSpace = useCallback((id: string, open: boolean) => {
+    writeProjectFold(`${foldKey}\u0000${id}`, open);
+    setFolds((held) => ({ ...held, [id]: open }));
+  }, [foldKey]);
+  // The list finds the Space and scrolls to it. This only opens it.
+  useEffect(() => onSpaceReveal((id) => {
+    if (bands.some((band) => band.id === id)) foldSpace(id, true);
+    return false;
+  }), [bands, foldSpace]);
   if (!groupView.isPainted || emptyGroups) return null;
   return (
     <div role="group" aria-label="Private Spaces">
@@ -583,6 +604,7 @@ export function ProjectBands({ view }: { view: ProjectView }) {
         const shelf = groupShelf(band.id);
         const hidden = shelf.hidden + (filed.rest.get(band.id)?.sessions ?? 0);
         const busy = creating?.at === creationKey(base, root, band.id);
+        const isOpen = isSpaceOpen(band.id);
         return (
           <SessionDropArea
             key={band.id}
@@ -591,7 +613,8 @@ export function ProjectBands({ view }: { view: ProjectView }) {
           >
             <GroupBand
               name={band.name}
-              project={view.projectSource.project}
+              isOpen={isOpen}
+              onToggle={() => foldSpace(band.id, !isOpen)}
               color={band.color}
               status={filed.statuses.get(band.id)!}
               create={!band.archived && !shelf.shown.length && !hidden && (
@@ -616,8 +639,8 @@ export function ProjectBands({ view }: { view: ProjectView }) {
               }}
               onCancelRename={() => setRenamingGroupId(null)}
             />
-            {shelf.shown.map(nestedRow)}
-            {hidden > 0 && (
+            {isOpen && shelf.shown.map(nestedRow)}
+            {isOpen && hidden > 0 && (
               <LoadMore
                 aria-label={`Show ${Math.min(hidden, SHELF_ROWS)} more sessions in ${band.name}`}
                 onClick={() =>

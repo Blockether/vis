@@ -129,7 +129,7 @@ describe('session group status counts', () => {
     expectCounts(0, 0, 0, 'Empty work');
     expect(document.querySelector('[data-session-id="input-a"]')).toBeVisible();
     expect(client.prefetchTranscript).not.toHaveBeenCalled();
-    expect(heading()).not.toHaveAttribute('aria-expanded');
+    expect(heading()).toHaveAttribute('aria-expanded', 'true');
   });
 
   it('keeps complete counts in a grown loose list and refreshes HITL after an answer', async () => {

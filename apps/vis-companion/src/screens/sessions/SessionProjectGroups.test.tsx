@@ -671,10 +671,40 @@ describe('ProjectGroup groups', () => {
     expect(creation.start).toHaveBeenCalledWith(conn, ROOT, empty.id);
   });
 
-  it('opens Space actions from the title without hiding linked sessions', async () => {
+  it('folds a Space from its title and keeps the fold', async () => {
+    const { user, unmount } = mount();
+    const title = within(await band('Wallet work')).getByRole('button', { name: 'Space Wallet work' });
+    expect(title).toHaveAttribute('aria-expanded', 'true');
+    expect(surface(ROWS[0].id)).toBeVisible();
+    await user.click(title);
+    expect(title).toHaveAttribute('aria-expanded', 'false');
+    expect(surface(ROWS[0].id)).toBeNull();
+    expect(surface(LOOSE.id)).toBeVisible();
+    unmount();
+    mount();
+    const again = await screen.findByRole('button', { name: 'Space Wallet work' });
+    expect(again).toHaveAttribute('aria-expanded', 'false');
+    await user.click(again);
+    expect(surface(ROWS[0].id)).toBeVisible();
+  });
+
+  it('names the project on each session in a Space, not on the Space', async () => {
+    const rows = ROWS.map((row, index) => index === 1 ? { ...row, project_name: 'bridge' } : { ...row, project_name: 'vis' });
+    const page = { rows, total: rows.length, awaiting: [], grouped: [], nextCursor: '' };
+    mount(machine({ heldProjectPage: () => page, listProjectPage: vi.fn(async () => page) }), undefined, '', rows);
+    const title = within(await band('Wallet work')).getByRole('button', { name: 'Space Wallet work' });
+    expect(title).not.toHaveTextContent(STORY_NEWER_PROJECT.name);
+    expect(title).not.toHaveTextContent('vis');
+    expect(within(surface(ROWS[0].id)).getByText('vis')).toBeVisible();
+    expect(within(surface(ROWS[1].id)).getByText('bridge')).toBeVisible();
+    // A loose row stands under its project's own header.
+    expect(within(surface(LOOSE.id)).queryByText('vis')).toBeNull();
+  });
+
+  it('opens Space actions from the menu button without hiding linked sessions', async () => {
     const { user } = mount();
     const wallet = await band('Wallet work');
-    await user.click(within(wallet).getByRole('button', { name: 'Space Wallet work' }));
+    await user.click(within(wallet).getByRole('button', { name: 'Actions for Wallet work' }));
     expect(within(sheet(`Private Spaces in ${ROOT}`)).getByText('Rename Space')).toBeVisible();
     await user.keyboard('{Escape}');
     expect(wallet.querySelector(`[data-session-id="${ROWS[0].id}"]`)).toBeVisible();
@@ -794,7 +824,7 @@ describe('ProjectGroup groups', () => {
         expect(within(menu).getAllByRole('button').map((button) => button.textContent)).toEqual(verbs);
         expect(menu.style.getPropertyValue('--menu-left')).toBe('40px');
         expect(menu.style.getPropertyValue('--menu-top')).toBe('46px');
-        expect(heading).not.toHaveAttribute('aria-expanded');
+        expect(heading).toHaveAttribute('aria-expanded', 'true');
         await user.click(within(menu).getByText('New session'));
         await waitFor(() => expect(creation.start).toHaveBeenCalledWith(conn, ROOT, WALLET));
       },
@@ -824,7 +854,7 @@ describe('ProjectGroup groups', () => {
       const heading = screen.getByRole('button', { name: 'Space Wallet work' });
       expect(fireEvent.contextMenu(heading, { clientX: 40, clientY: 40 })).toBe(true);
       expect(screen.queryByRole('dialog')).toBeNull();
-      expect(heading).not.toHaveAttribute('aria-expanded');
+      expect(heading).toHaveAttribute('aria-expanded', 'true');
     });
 
     it('keeps the native editing menu while renaming a group', async () => {
@@ -1269,7 +1299,7 @@ describe('ProjectGroup groups', () => {
     fireEvent.click(surface(ROWS[0].id));
     fireEvent.click(surface(ROWS[1].id), { shiftKey: true });
     expect(surface(ROWS[1].id)).toHaveAttribute('aria-pressed', 'true');
-    await user.click(within(wallet).getByRole('button', { name: 'Space Wallet work' }));
+    await user.click(within(wallet).getByRole('button', { name: 'Actions for Wallet work' }));
     expect(surface(ROWS[0].id)).toHaveAttribute('aria-pressed', 'true');
     await user.keyboard('{Escape}');
     expect(surface(ROWS[0].id)).toHaveAttribute('aria-pressed', 'false');
@@ -1283,7 +1313,7 @@ describe('ProjectGroup groups', () => {
     const wallet = await band('Wallet work');
     fireEvent.click(surface(ROWS[2].id));
     fireEvent.click(surface(ROWS[3].id), { shiftKey: true });
-    await user.click(within(wallet).getByRole('button', { name: 'Space Wallet work' }));
+    await user.click(within(wallet).getByRole('button', { name: 'Actions for Wallet work' }));
     expect(surface(ROWS[2].id)).toHaveAttribute('aria-pressed', 'true');
     expect(surface(ROWS[3].id)).toHaveAttribute('aria-pressed', 'true');
     await user.keyboard('{Escape}');
