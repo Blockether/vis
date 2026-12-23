@@ -40,6 +40,18 @@ pub(crate) fn pages<'a>(
     pages
 }
 
+/// The addresses for an invitation, the advertised one first. The owner's open
+/// page replaces the loopback address of the gateway, which may serve no page.
+pub(crate) fn offered<'a>(known: &'a [String], page: Option<&'a str>) -> Vec<&'a str> {
+    let local =
+        |address: &str| origin(address).is_some_and(|(_, uri)| uri.host().is_some_and(loopback));
+    let known = known
+        .iter()
+        .map(String::as_str)
+        .filter(|address| page.is_none() || !local(address));
+    known.clone().take(1).chain(page).chain(known).collect()
+}
+
 /// Where a browser can reach this gateway: the advertised address first. A
 /// loopback bind has no other address.
 pub(crate) fn reachable(options: &crate::Options, port: u16) -> std::io::Result<Vec<String>> {
@@ -97,6 +109,19 @@ mod tests {
     fn a_loopback_bind_lists_the_advertised_address_and_itself() {
         let found = list("127.0.0.1", Some("https://vis.example.com".into()), 7890).unwrap();
         assert_eq!(found, ["https://vis.example.com", "http://127.0.0.1:7890"]);
+    }
+
+    // User report: the invitation offered the bare gateway port beside the page.
+    #[test]
+    fn the_open_page_replaces_the_loopback_address_of_the_gateway() {
+        let local = "http://127.0.0.1:17990".to_owned();
+        let public = "https://vis.example.com".to_owned();
+        let page = "http://127.0.0.1:5373";
+        assert_eq!(offered(std::slice::from_ref(&local), Some(page)), [page]);
+        let known = [public.clone(), local.clone()];
+        assert_eq!(pages(offered(&known, Some(page)), "x").len(), 2);
+        assert_eq!(offered(&known, Some(page))[..2], [public.as_str(), page]);
+        assert_eq!(offered(std::slice::from_ref(&local), None)[0], local);
     }
 
     #[test]

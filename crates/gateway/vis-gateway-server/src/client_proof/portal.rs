@@ -502,9 +502,7 @@ impl<I: Installation> Site<I> {
             "invite" => {
                 let Invite { page } = read(body)?;
                 let issued = self.invite(target, credential)?;
-                let known = self.addresses.iter().map(String::as_str);
-                // The advertised address, when set, stays first.
-                let addresses = known.clone().take(1).chain(page.as_deref()).chain(known);
+                let addresses = pages::offered(&self.addresses, page.as_deref());
                 let mut rows = Vec::new();
                 for (address, link) in pages::pages(addresses, &issued.link) {
                     let modules = link.as_deref().map(modules).transpose()?;
