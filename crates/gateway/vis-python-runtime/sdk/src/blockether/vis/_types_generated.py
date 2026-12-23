@@ -1823,12 +1823,14 @@ class DocsSearchIndex(TypedDict):
     pages: list[DocsSearchIndexPagesItem]
 
 
-class Handshake(TypedDict):
-    protocol: Literal[26]
-    min_client: Literal[26]
-    min_gateway: Literal[26]
-    version: str | None
+class ProtocolInfo(TypedDict):
+    """The protocol numbers and build of the gateway."""
+
     build: str | None
+    min_client: int
+    min_gateway: int
+    protocol: int
+    version: str
     dev: bool
 
 
@@ -1840,7 +1842,7 @@ class Health(TypedDict):
 
     status: Literal["ok"]
     id: str
-    protocol: Handshake
+    protocol: ProtocolInfo
     machine_name: NotRequired[ConfigMachineName]
     require_token: NotRequired[bool]
     secret_match: NotRequired[bool]
@@ -1902,17 +1904,6 @@ class OpenapiDocument(TypedDict):
     openapi: str
     info: NotRequired[dict[str, JSONValue]]
     paths: dict[str, JSONValue]
-
-
-class ProtocolInfo(TypedDict):
-    """The protocol numbers and build of the gateway."""
-
-    build: str | None
-    min_client: int
-    min_gateway: int
-    protocol: int
-    version: str
-    dev: bool
 
 
 class GatewayStatus(TypedDict):
@@ -2279,17 +2270,17 @@ class SdkEventReceipt(TypedDict):
 class FsEntry(TypedDict):
     name: str
     path: str
-    entry_count: NotRequired[int | None]
-    is_repo: NotRequired[bool]
+    entry_count: int | None
+    is_repo: bool
     branch: NotRequired[str | None]
     access: NotRequired[Literal["pending"]]
 
 
 class FsListing(TypedDict):
     path: str
-    parent: NotRequired[str | None]
-    home: NotRequired[str]
-    is_truncated: NotRequired[bool]
+    parent: str | None
+    home: str
+    is_truncated: bool
     entries: list[FsEntry]
 
 
@@ -2388,14 +2379,26 @@ class ModelsCatalog(TypedDict):
 
 class Project(TypedDict):
     id: str
-    owner_id: NotRequired[str]
+    owner_id: str
     name: str
-    color: NotRequired[str | None]
-    position: NotRequired[int]
-    session_count: NotRequired[int]
+    color: str | None
+    position: int
+    session_count: int
     created_at: int
-    archived_at: NotRequired[int | None]
-    root: NotRequired[str | None]
+    archived_at: int | None
+    root: str | None
+
+
+SessionGroupColor: TypeAlias = Literal[
+    "slate",
+    "blue",
+    "green",
+    "amber",
+    "red",
+    "violet",
+    "cyan",
+    "pink",
+]
 
 
 class SessionGroupRecord(TypedDict):
@@ -2404,11 +2407,11 @@ class SessionGroupRecord(TypedDict):
     id: str
     owner_id: str
     name: str
-    color: NotRequired[str | None]
-    active_at: NotRequired[int | None]
-    session_count: NotRequired[int]
-    created_at: NotRequired[int]
-    archived_at: NotRequired[int | None]
+    color: SessionGroupColor
+    active_at: int
+    session_count: int
+    created_at: int
+    archived_at: int | None
 
 
 class ProjectList(TypedDict):
@@ -2429,11 +2432,11 @@ class ProjectSessionsMoved(TypedDict):
 
 class SessionGroupPage(TypedDict):
     groups: list[SessionGroupRecord]
-    total: NotRequired[int]
-    session_total: NotRequired[int]
-    limit: NotRequired[int | None]
-    offset: NotRequired[int]
-    has_more: NotRequired[bool]
+    total: int
+    session_total: int
+    limit: int | None
+    offset: int
+    has_more: bool
 
 
 class SessionGroupDeleted(TypedDict):
@@ -2553,6 +2556,9 @@ class AgentsModelPair(TypedDict):
     account: NotRequired[str]
 
 
+RequestKind: TypeAlias = Literal["user", "council"]
+
+
 class TurnCouncilEntry(TypedDict):
     """One Council entry that a turn took."""
 
@@ -2598,101 +2604,6 @@ TurnExecutionTerminalStatus: TypeAlias = Literal[
 TurnSettledStatus: TypeAlias = (
     TurnExecutionTerminalStatus | Literal["suspended", "error", "sent"]
 )
-
-
-class TurnTokens(TypedDict):
-    cache_created: int
-    cached: int
-    input: int
-    input_regular: int
-    output: int
-    reasoning: int
-
-
-class TurnCost(TypedDict):
-    total_cost: float
-
-
-class TurnRecord(TypedDict):
-    """One turn of a session as the turn routes answer it. The engine can add fields."""
-
-    turn_id: str
-    session_id: str
-    status: TurnOpenStatus | TurnSettledStatus
-    request: NotRequired[str | None]
-    request_kind: str
-    role: NotRequired[str]
-    content: NotRequired[list[dict[str, JSONValue]]]
-    created_at: int
-    position: NotRequired[int]
-    completed_at: NotRequired[int | None]
-    duration_ms: NotRequired[int | None]
-    into_turn_id: NotRequired[str]
-    iteration: NotRequired[int]
-    sent_at: NotRequired[int]
-    iteration_count: NotRequired[int]
-    council: NotRequired[TurnCouncil | None]
-    tokens: NotRequired[TurnTokens]
-    cost: NotRequired[TurnCost]
-    seq: NotRequired[int]
-
-
-class QueuePausedMarker(TypedDict):
-    """The live hold of the turn queue: held turns wait for reason."""
-
-    reason: str
-    held: int
-    gen: NotRequired[int]
-    at: NotRequired[int]
-
-
-class SessionMatchHitsItem(TypedDict):
-    turn_id: str
-    turn_position: int
-    part: NotRequired[str]
-    side: Literal["request", "reply", "thinking"]
-    snippet: str | None
-    at: int
-    request_kind: NotRequired[Literal["user", "council"]]
-    council: NotRequired[TurnCouncil]
-
-
-class SessionMatch(TypedDict):
-    """Why a search row matched the query. Only search rows carry it."""
-
-    hits: list[SessionMatchHitsItem]
-    rank: int
-    is_in_title: bool
-    is_in_request: bool
-    is_in_reply: bool
-    is_in_thinking: bool
-    request_snippet: NotRequired[str | None]
-    reply_snippet: NotRequired[str | None]
-
-
-class SessionResume(TypedDict):
-    cursor: int
-    queued_turns: list[TurnRecord]
-    queue_paused: None | QueuePausedMarker
-    running_client_id: str | None
-    root: str | None
-
-
-class SessionAttachCursor(TypedDict):
-    epoch: str
-    cursor: int
-
-
-StepStatus: TypeAlias = Literal["running", "done", "failed", "cancelled", "interrupted"]
-
-
-class StepRevision(TypedDict):
-    """The revision of one step, without its data."""
-
-    id: str
-    position: int
-    revision: int
-    status: StepStatus
 
 
 VoiceSpeechText: TypeAlias = str
@@ -2741,6 +2652,9 @@ class ContentBlockVariant7(TypedDict):
     type: Literal["tool"]
     tool: CommonNonBlankString
     status: Literal["cancelled", "completed", "failed", "pending", "running"]
+    input: NotRequired[JSONValue]
+    output: NotRequired[JSONValue]
+    error: NotRequired[JSONValue]
 
 
 class ContentBlockVariant8(TypedDict):
@@ -2753,12 +2667,29 @@ class ContentBlockVariant8(TypedDict):
 CommonSnakeCaseId: TypeAlias = str
 
 
+class ContentBlockVariant9AttemptsItem(TypedDict):
+    provider: NotRequired[str]
+    model: NotRequired[str]
+    status: NotRequired[int | str]
+    reason: NotRequired[str]
+
+
 class ContentBlockVariant9(TypedDict):
     id: CommonNonBlankString
     type: Literal["error"]
     code: CommonSnakeCaseId
     message: CommonNonBlankString
     retryable: NotRequired[bool]
+    kind: NotRequired[str]
+    title: NotRequired[str]
+    explanation: NotRequired[str]
+    next_step: NotRequired[str]
+    status: NotRequired[int]
+    provider: NotRequired[str]
+    request_id: NotRequired[str]
+    log_id: NotRequired[str]
+    body: NotRequired[str]
+    attempts: NotRequired[list[ContentBlockVariant9AttemptsItem]]
 
 
 class ContentBlockVariant10(TypedDict):
@@ -2794,11 +2725,261 @@ ContentBlock: TypeAlias = (
 ContentContent: TypeAlias = list[ContentBlock]
 
 
+class TurnTokens(TypedDict):
+    cache_created: int
+    cached: int
+    input: int
+    input_regular: int
+    output: int
+    reasoning: int
+
+
+class TurnCost(TypedDict):
+    total_cost: float
+
+
+AttachmentAudience: TypeAlias = Literal["both", "user", "model"]
+
+
+class TranscriptionSegment(TypedDict):
+    """One line of the words in a recording, with its place in the recording."""
+
+    start: float
+    end: float
+    text: str
+
+
+class AttachmentOrigin(TypedDict):
+    """Where a copied Council file came from. The sending client supplies it: a label,
+    never proof of authorship.
+    """
+
+    author: str
+    delivery: str
+    version: int
+
+
+class TurnAttachment(TypedDict):
+    """A file of a turn. A large one leaves base64 out: read its bytes from the
+    attachment route.
+    """
+
+    id: str
+    source: Literal["user", "tool"]
+    tool_call_id: str | None
+    position: int
+    kind: str
+    media_type: str
+    filename: str | None
+    reference: str | None
+    version: int
+    audience: AttachmentAudience
+    storage_uri: str | None
+    size: int
+    queued_turn_id: NotRequired[str]
+    base64: NotRequired[str | None]
+    transcription: str | None
+    transcription_status: NotRequired[Literal["silent", "unavailable"]]
+    transcription_segments: list[TranscriptionSegment] | None
+    duration_ms: NotRequired[int]
+    peaks: NotRequired[list[float]]
+    view_id: NotRequired[str]
+    owner: NotRequired[ViewLiveOwner]
+    origin: NotRequired[AttachmentOrigin]
+
+
+class TurnRecord(TypedDict):
+    """One turn of a session as the turn routes answer it. The engine can add fields."""
+
+    turn_id: str
+    session_id: str
+    status: TurnOpenStatus | TurnSettledStatus
+    request: NotRequired[str | None]
+    request_kind: RequestKind
+    role: NotRequired[str]
+    content: NotRequired[ContentContent]
+    created_at: int
+    position: NotRequired[int]
+    completed_at: NotRequired[int | None]
+    duration_ms: NotRequired[int | None]
+    into_turn_id: NotRequired[str]
+    iteration: NotRequired[int]
+    sent_at: NotRequired[int]
+    iteration_count: NotRequired[int]
+    council: NotRequired[TurnCouncil | None]
+    tokens: NotRequired[TurnTokens]
+    cost: NotRequired[TurnCost]
+    seq: NotRequired[int]
+    display_request: NotRequired[str]
+    error: NotRequired[str]
+    attachments: NotRequired[list[TurnAttachment]]
+
+
+class QueuePausedMarker(TypedDict):
+    """The live hold of the turn queue: held turns wait for reason."""
+
+    reason: str
+    held: int
+    gen: NotRequired[int]
+    at: NotRequired[int]
+
+
+class SessionMatchHitsItem(TypedDict):
+    turn_id: str
+    turn_position: int
+    part: NotRequired[str]
+    side: Literal["request", "reply", "thinking"]
+    snippet: str | None
+    at: int
+    request_kind: NotRequired[RequestKind]
+    council: NotRequired[TurnCouncil]
+
+
+class SessionMatch(TypedDict):
+    """Why a search row matched the query. Only search rows carry it."""
+
+    hits: list[SessionMatchHitsItem]
+    rank: int
+    is_in_title: bool
+    is_in_request: bool
+    is_in_reply: bool
+    is_in_thinking: bool
+    request_snippet: NotRequired[str | None]
+    reply_snippet: NotRequired[str | None]
+
+
+class SessionResume(TypedDict):
+    cursor: int
+    queued_turns: list[TurnRecord]
+    queue_paused: None | QueuePausedMarker
+    running_client_id: str | None
+    root: str | None
+
+
+class SessionAttachCursor(TypedDict):
+    epoch: str
+    cursor: int
+
+
+class StepError(TypedDict):
+    """Why a step failed."""
+
+    message: NotRequired[str]
+    type: NotRequired[str]
+    data: NotRequired[dict[str, JSONValue]]
+
+
+AgentsRole: TypeAlias = Literal["research", "implement", "verify"]
+
+
+class AgentsAgentRunsItem(TypedDict):
+    start: int
+    end: int
+    status: Literal["completed", "failed", "cancelled"]
+    outcome: NotRequired[Literal["passed", "failed"]]
+
+
+class AgentsAgent(TypedDict):
+    id: NotRequired[str]
+    session_id: str
+    parent_id: str
+    leader_id: str
+    team_id: str
+    task: str
+    title: NotRequired[str]
+    role: NotRequired[AgentsRole]
+    status: Literal[
+        "waiting",
+        "queued",
+        "running",
+        "completed",
+        "failed",
+        "cancelled",
+        "blocked",
+    ]
+    after: NotRequired[list[str]]
+    iterations_used: int
+    provider: NotRequired[str]
+    model: NotRequired[str]
+    pending_input: NotRequired[bool]
+    pending_input_count: NotRequired[int]
+    question: NotRequired[str]
+    question_entry_id: NotRequired[int]
+    activity: NotRequired[str]
+    note: NotRequired[str]
+    result: NotRequired[str]
+    outcome: NotRequired[Literal["passed", "failed"]]
+    created_at: NotRequired[int]
+    resumed_at: NotRequired[int | None]
+    finished_at: NotRequired[int]
+    turn_ids: NotRequired[list[str]]
+    worked_ms: NotRequired[int]
+    busy_started_at: NotRequired[int]
+    elapsed_ms: NotRequired[int]
+    runs: NotRequired[list[AgentsAgentRunsItem]]
+
+
+class AgentsTeamClock(TypedDict):
+    turn_id: str
+    worked_ms: int
+    busy_started_at: NotRequired[int]
+    elapsed_ms: NotRequired[int]
+
+
+StepStatus: TypeAlias = Literal["running", "done", "failed", "cancelled", "interrupted"]
+
+
+class StepRevision(TypedDict):
+    """The revision of one step, without its data."""
+
+    id: str
+    position: int
+    revision: int
+    status: StepStatus
+
+
+class AttachmentPreview(TypedDict):
+    """A file of a message without its bytes, for a queue row or a chip."""
+
+    filename: str
+    media_type: str
+    size: int
+    size_label: str
+    reference: NotRequired[str]
+    path: NotRequired[str]
+
+
 class StepUserInputItem(TypedDict):
     queued_turn_id: str
     request: str
     display_request: NotRequired[str]
-    attachment_previews: NotRequired[list[dict[str, JSONValue]]]
+    attachment_previews: NotRequired[list[AttachmentPreview]]
+
+
+class IterationAttachment(TypedDict):
+    """A file that a tool call saved, without its bytes. Read them by iteration_id and
+    index.
+    """
+
+    index: int
+    attachment_id: str
+    iteration_id: str
+    tool_call_id: str | None
+    kind: str
+    media_type: str
+    filename: str | None
+    version: int
+    audience: AttachmentAudience
+    size: int
+    storage: NotRequired[Literal["reference"]]
+    path: NotRequired[str]
+    transcription: NotRequired[str]
+    transcription_status: NotRequired[Literal["silent", "unavailable"]]
+    transcription_segments: NotRequired[list[TranscriptionSegment]]
+    duration_ms: NotRequired[int]
+    peaks: NotRequired[list[float]]
+    view_id: NotRequired[str]
+    owner: NotRequired[ViewLiveOwner]
 
 
 RuntimeBlockKind: TypeAlias = Literal["code"]
@@ -3140,7 +3321,7 @@ class StepBlock(TypedDict):
     render_segments: NotRequired[JSONValue]
     result_kind: NotRequired[str]
     result_detail: NotRequired[JSONValue]
-    tag: NotRequired[JSONValue]
+    tag: NotRequired[str]
     tool_call_id: NotRequired[str]
     llm_model: NotRequired[str]
     silent: NotRequired[bool]
@@ -3158,7 +3339,7 @@ class TraceRun(TypedDict):
 
     head: int
     kind: Literal["steps", "error"]
-    error: NotRequired[dict[str, JSONValue]]
+    error: NotRequired[StepError]
 
 
 class Step(TypedDict):
@@ -3176,23 +3357,65 @@ class Step(TypedDict):
     assistant_prose: NotRequired[str]
     presentation_content: NotRequired[ContentContent]
     user_input: NotRequired[list[StepUserInputItem]]
-    attachments: NotRequired[list[dict[str, JSONValue]]]
-    error: NotRequired[dict[str, JSONValue]]
+    attachments: NotRequired[list[IterationAttachment]]
+    error: NotRequired[StepError]
     llm_model: NotRequired[str]
     blocks: list[StepBlock]
     run: NotRequired[TraceRun]
 
 
-class TranscriptTurnsItem(TypedDict):
+class ModelRoute(TypedDict):
+    """The provider and the model of a call."""
+
+    provider: str | None
+    model: str | None
+
+
+class TranscriptTurn(TypedDict):
+    """One turn of a session with its steps. A turn that runs sends the steps that it
+    has so far.
+    """
+
     turn_id: str
+    type: Literal["turn"]
+    session_state_id: str
+    position: int
+    created_at: int
+    status: Literal["running", "done", "error", "interrupted", "cancelled"]
+    prior_outcome: NotRequired[str]
+    request: str | None
+    display_request: NotRequired[str]
+    request_kind: RequestKind
+    council: NotRequired[TurnCouncil]
+    content: ContentContent
+    error: NotRequired[str | StepError]
+    attachments: NotRequired[list[TurnAttachment]]
+    agents: NotRequired[list[AgentsAgent]]
+    team_clock: NotRequired[AgentsTeamClock]
     revisions: list[StepRevision]
     steps: list[Step]
-    display_request: NotRequired[str]
-    council: NotRequired[TurnCouncil | None]
+    iteration_count: int
+    duration_ms: int
+    input_tokens: int
+    input_regular_tokens: int
+    input_cache_write_tokens: int
+    input_cache_read_tokens: int
+    output_tokens: int
+    output_reasoning_tokens: int
+    total_cost: float
+    provider: NotRequired[str]
+    model: NotRequired[str]
+    llm_selected: ModelRoute | None
+    llm_actual: ModelRoute | None
+    is_llm_fallback: bool
+    llm_routing_trace: list[dict[str, JSONValue]] | None
+    tokens_per_second: NotRequired[float]
+    meta_summary: NotRequired[str]
+    meta_fallback_note: NotRequired[str]
 
 
 class TranscriptRecord(TypedDict):
-    turns: list[TranscriptTurnsItem]
+    turns: list[TranscriptTurn]
     total: int
     offset: int
     has_more: bool
@@ -3367,15 +3590,15 @@ class SessionRecord(TypedDict):
 
     runtime_id: NotRequired[RuntimeRuntimeId]
     id: str
-    channel: str | None
+    channel: str
     agent_name: str
     title: str | None
     goal: None | SessionGoal
     model: str | None
-    created_at: int | None
+    created_at: int
     project_id: str | None
     project_name: str | None
-    project_position: int | None
+    project_position: int
     group_ids: list[str]
     favorite_rank: float | None
     archived_at: int | None
@@ -3395,7 +3618,7 @@ class SessionRecord(TypedDict):
     model_pref: NotRequired[None | AgentsModelPair]
     modified_at: NotRequired[int]
     running_request: NotRequired[str]
-    running_request_kind: NotRequired[str]
+    running_request_kind: NotRequired[RequestKind]
     running_council: NotRequired[TurnCouncil | None]
     running_started_at: NotRequired[int]
     running_position: NotRequired[int]
@@ -3438,14 +3661,14 @@ class ProjectOverviewProjectsItem(TypedDict):
 
 
 class ProjectOverview(TypedDict):
-    project_count: NotRequired[int]
-    session_count: NotRequired[int]
-    live_count: NotRequired[int]
-    awaiting_count: NotRequired[int]
-    unread_count: NotRequired[int]
-    stopped_count: NotRequired[int]
+    project_count: int
+    session_count: int
+    live_count: int
+    awaiting_count: int
+    unread_count: int
+    stopped_count: int
     projects: list[ProjectOverviewProjectsItem]
-    server_time_ms: NotRequired[int]
+    server_time_ms: int
 
 
 class ProviderPresets(TypedDict):
@@ -3663,7 +3886,7 @@ class SessionCreatedMinimal(TypedDict):
 
     runtime_id: NotRequired[RuntimeRuntimeId]
     id: str
-    channel: str | None
+    channel: str
     title: str | None
     goal: None | SessionGoal
     external_id: str | None
@@ -3678,8 +3901,34 @@ SessionCreated: TypeAlias = SessionCreatedMinimal | SessionRecord
 ActivityPage: TypeAlias = dict[str, JSONValue]
 
 
+class SessionArtifactRow(TypedDict):
+    """One file of a session with the turn that made it."""
+
+    index: int
+    attachment_id: str
+    iteration_id: str
+    tool_call_id: str | None
+    kind: str
+    media_type: str
+    filename: str | None
+    version: int
+    audience: AttachmentAudience
+    size: int
+    storage: NotRequired[Literal["reference"]]
+    path: NotRequired[str]
+    transcription: NotRequired[str]
+    transcription_status: NotRequired[Literal["silent", "unavailable"]]
+    transcription_segments: NotRequired[list[TranscriptionSegment]]
+    duration_ms: NotRequired[int]
+    peaks: NotRequired[list[float]]
+    view_id: NotRequired[str]
+    owner: NotRequired[ViewLiveOwner]
+    turn: int
+    turn_id: str
+
+
 class SessionArtifacts(TypedDict):
-    artifacts: list[dict[str, JSONValue]]
+    artifacts: list[SessionArtifactRow]
 
 
 class Upload(TypedDict):
@@ -3868,56 +4117,6 @@ class HistoryText(TypedDict):
 class CouncilBinding(TypedDict):
     group_ids: list[str]
     activation_id: str | None
-
-
-AgentsRole: TypeAlias = Literal["research", "implement", "verify"]
-
-
-class AgentsAgentRunsItem(TypedDict):
-    start: int
-    end: int
-    status: Literal["completed", "failed", "cancelled"]
-    outcome: NotRequired[Literal["passed", "failed"]]
-
-
-class AgentsAgent(TypedDict):
-    id: NotRequired[str]
-    session_id: str
-    parent_id: str
-    leader_id: str
-    team_id: str
-    task: str
-    title: NotRequired[str]
-    role: NotRequired[AgentsRole]
-    status: Literal[
-        "waiting",
-        "queued",
-        "running",
-        "completed",
-        "failed",
-        "cancelled",
-        "blocked",
-    ]
-    after: NotRequired[list[str]]
-    iterations_used: int
-    provider: NotRequired[str]
-    model: NotRequired[str]
-    pending_input: NotRequired[bool]
-    pending_input_count: NotRequired[int]
-    question: NotRequired[str]
-    question_entry_id: NotRequired[int]
-    activity: NotRequired[str]
-    note: NotRequired[str]
-    result: NotRequired[str]
-    outcome: NotRequired[Literal["passed", "failed"]]
-    created_at: NotRequired[int]
-    resumed_at: NotRequired[int | None]
-    finished_at: NotRequired[int]
-    turn_ids: NotRequired[list[str]]
-    worked_ms: NotRequired[int]
-    busy_started_at: NotRequired[int]
-    elapsed_ms: NotRequired[int]
-    runs: NotRequired[list[AgentsAgentRunsItem]]
 
 
 AgentSpawned: TypeAlias = AgentsAgent
@@ -4289,7 +4488,7 @@ class SessionEvents(TypedDict):
 class SessionForkTurnsTurnsItem(TypedDict):
     turn_id: str
     request: NotRequired[str | None]
-    request_kind: NotRequired[str]
+    request_kind: NotRequired[RequestKind]
     council: NotRequired[TurnCouncil | None]
     status: str
     created_at: int
@@ -4641,7 +4840,7 @@ class TurnSteps(TypedDict):
 
 
 class TurnAttachments(TypedDict):
-    attachments: list[dict[str, JSONValue]]
+    attachments: list[TurnAttachment]
 
 
 class TurnAttachmentLink(TypedDict):
@@ -5768,7 +5967,18 @@ class SessionAgentNameUpdatedData(TypedDict):
 AttachEpoch: TypeAlias = str
 
 
-TurnStartData: TypeAlias = JSONValue
+class TurnStartedPayloadAttachmentsItem(TypedDict):
+    """Bound nested metadata and allow inline bytes in the turn request. The start
+    event omits base64 data.
+    """
+
+    filename: NotRequired[str]
+    media_type: NotRequired[str]
+    reference: NotRequired[str]
+    kind: NotRequired[str]
+    size: NotRequired[int]
+    native_input: NotRequired[bool]
+    origin: NotRequired[AttachmentOrigin]
 
 
 class TurnStartedPayload(TypedDict):
@@ -5779,13 +5989,13 @@ class TurnStartedPayload(TypedDict):
     created_at: NotRequired[int]
     request: NotRequired[str | None]
     display_request: NotRequired[str | None]
-    request_kind: NotRequired[str]
+    request_kind: NotRequired[RequestKind]
     council: NotRequired[TurnCouncil | None]
     started_at: NotRequired[int]
     is_queued: NotRequired[bool]
     resumed: NotRequired[bool]
     idempotency_key: NotRequired[str]
-    attachments: NotRequired[list[dict[str, TurnStartData]]]
+    attachments: NotRequired[list[TurnStartedPayloadAttachmentsItem]]
 
 
 class TurnProgressPayloadTranscription(TypedDict):
@@ -5885,13 +6095,6 @@ class SessionDeletedData(TypedDict):
 
     schema: int
     ts: int
-
-
-class AgentsTeamClock(TypedDict):
-    turn_id: str
-    worked_ms: int
-    busy_started_at: NotRequired[int]
-    elapsed_ms: NotRequired[int]
 
 
 class SessionDetail(TypedDict):
@@ -6127,7 +6330,7 @@ class TurnCancelledData(TypedDict):
     position: NotRequired[int]
     created_at: NotRequired[int]
     status: TurnSettledStatus
-    request_kind: NotRequired[str]
+    request_kind: NotRequired[RequestKind]
     subagent: NotRequired[bool]
     idempotency_key: NotRequired[str]
     content: NotRequired[list[ContentBlock]]
@@ -6143,7 +6346,7 @@ class TurnCompletedData(TypedDict):
     position: NotRequired[int]
     created_at: NotRequired[int]
     status: TurnSettledStatus
-    request_kind: NotRequired[str]
+    request_kind: NotRequired[RequestKind]
     subagent: NotRequired[bool]
     idempotency_key: NotRequired[str]
     content: NotRequired[list[ContentBlock]]
@@ -6159,7 +6362,7 @@ class TurnFailedData(TypedDict):
     position: NotRequired[int]
     created_at: NotRequired[int]
     status: TurnSettledStatus
-    request_kind: NotRequired[str]
+    request_kind: NotRequired[RequestKind]
     subagent: NotRequired[bool]
     idempotency_key: NotRequired[str]
     content: NotRequired[list[ContentBlock]]
@@ -6175,7 +6378,7 @@ class TurnInterruptedData(TypedDict):
     position: NotRequired[int]
     created_at: NotRequired[int]
     status: TurnSettledStatus
-    request_kind: NotRequired[str]
+    request_kind: NotRequired[RequestKind]
     subagent: NotRequired[bool]
     idempotency_key: NotRequired[str]
     content: NotRequired[list[ContentBlock]]
@@ -6247,7 +6450,7 @@ class TurnQueuedData(TypedDict):
     deliver: Literal["turn_end", "next_iteration"]
     idempotency_key: NotRequired[str]
     request_preview: NotRequired[str]
-    attachment_previews: NotRequired[list[dict[str, JSONValue]]]
+    attachment_previews: NotRequired[list[AttachmentPreview]]
     display_request: NotRequired[str]
     schema: int
     ts: int
@@ -6312,10 +6515,24 @@ class TurnQueuedUpdatedData(TypedDict):
     deliver: Literal["turn_end", "next_iteration"]
     display_request: NotRequired[str]
     request_preview: NotRequired[str]
-    attachment_previews: NotRequired[list[dict[str, JSONValue]]]
+    attachment_previews: NotRequired[list[AttachmentPreview]]
     edit: NotRequired[QueuedTurnEditHold]
     schema: int
     ts: int
+
+
+class TurnStartedDataAttachmentsItem(TypedDict):
+    """Bound nested metadata and allow inline bytes in the turn request. The start
+    event omits base64 data.
+    """
+
+    filename: NotRequired[str]
+    media_type: NotRequired[str]
+    reference: NotRequired[str]
+    kind: NotRequired[str]
+    size: NotRequired[int]
+    native_input: NotRequired[bool]
+    origin: NotRequired[AttachmentOrigin]
 
 
 class TurnStartedData(TypedDict):
@@ -6325,13 +6542,13 @@ class TurnStartedData(TypedDict):
     created_at: NotRequired[int]
     request: NotRequired[str | None]
     display_request: NotRequired[str | None]
-    request_kind: NotRequired[str]
+    request_kind: NotRequired[RequestKind]
     council: NotRequired[TurnCouncil | None]
     started_at: NotRequired[int]
     is_queued: NotRequired[bool]
     resumed: NotRequired[bool]
     idempotency_key: NotRequired[str]
-    attachments: NotRequired[list[dict[str, TurnStartData]]]
+    attachments: NotRequired[list[TurnStartedDataAttachmentsItem]]
     schema: int
     ts: int
 

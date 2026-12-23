@@ -910,7 +910,7 @@ const testMarks = {
 
 function ActivityDuration({ duration, className }: { duration: string; className?: string }) {
   return (
-    <TimeLabel clock aria-label={`Duration ${duration}`} className={className}>{duration}</TimeLabel>
+    <TimeLabel clock transcript aria-label={`Duration ${duration}`} className={className}>{duration}</TimeLabel>
   );
 }
 

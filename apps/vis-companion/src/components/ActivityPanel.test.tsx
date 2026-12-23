@@ -139,6 +139,8 @@ it('keeps chained shell commands short, with one rail and a clock before the tim
   expect(within(head).getByTitle(command)).toHaveClass('truncate');
   const time = within(head).getByLabelText('Duration 50.5s');
   expect(time.firstElementChild).toHaveClass('lucide-clock');
+  // The same size as the time of the step row above the list.
+  expect(time).toHaveClass('type-turn-meta');
   fireEvent.click(head);
   const terminal = screen.getByRole('group', { name: 'Terminal' });
   expect(terminal).not.toHaveClass('border-l');
