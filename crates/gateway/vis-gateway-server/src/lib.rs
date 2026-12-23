@@ -1,4 +1,14 @@
 //! Native host for the Vis gateway.
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice
+    )
+)]
 // Windows on other architectures builds without the native session host. Some
 // shared items are only used by that host.
 #![cfg_attr(

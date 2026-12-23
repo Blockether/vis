@@ -27,7 +27,7 @@ use {
     super::macos::seatbelt,
     std::{
         ffi::{CStr, CString},
-        sync::Mutex,
+        sync::{Mutex, PoisonError},
     },
 };
 
@@ -646,12 +646,9 @@ fn owner_service() -> io::Result<CString> {
     if unsafe { libc::getentropy(random.as_mut_ptr().cast(), random.len()) } != 0 {
         return Err(io::Error::last_os_error());
     }
-    let mut name = String::from("com.blockether.vis.jail.owner.");
-    for value in random {
-        use std::fmt::Write as _;
-        write!(name, "{value:02x}").unwrap();
-    }
-    CString::new(name).map_err(|_| invalid("Jail owner is not a valid service name"))
+    let id = u128::from_be_bytes(random);
+    CString::new(format!("com.blockether.vis.jail.owner.{id:032x}"))
+        .map_err(|_| invalid("Jail owner is not a valid service name"))
 }
 
 #[derive(Debug)]
@@ -673,7 +670,7 @@ impl Owned {
         Ok(())
     }
     fn end_retired(&self) -> io::Result<()> {
-        let mut retired = self.retired.lock().expect("jail owners");
+        let mut retired = self.retired.lock().unwrap_or_else(PoisonError::into_inner);
         let mut problem = Ok(());
         retired.retain(|owner| match self.end(owner) {
             Ok(()) => false,
@@ -885,7 +882,9 @@ impl WorkerProcess for Child {
     }
 
     fn wait(&mut self) -> io::Result<ExitStatus> {
-        let status = self.reap(false)?.expect("blocking wait");
+        let status = self
+            .reap(false)?
+            .ok_or_else(|| io::Error::other("The jailed process has no exit status"))?;
         self.finish_pumps()?;
         Ok(status)
     }
@@ -913,7 +912,7 @@ impl Drop for Child {
             owned
                 .retired
                 .lock()
-                .expect("jail owners")
+                .unwrap_or_else(PoisonError::into_inner)
                 .push(owner.clone());
         }
     }
@@ -936,7 +935,9 @@ pub fn spawn_terminal(
         retired: Mutex::new(Vec::new()),
     });
     let (mut child, streams) = start(&owned, command, policy, home, temp, true)?;
-    let stdout = streams.stdout.expect("terminal output");
+    let stdout = streams
+        .stdout
+        .ok_or_else(|| io::Error::other("The jailed terminal has no output"))?;
     let input = if interactive {
         Some(streams.stdin.map_or_else(|| stdout.try_clone(), Ok)?)
     } else {

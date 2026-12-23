@@ -105,12 +105,12 @@ pub fn encode(
             .chain(data.map(|s| ("data: ", s)))
         {
             let mut rest = text;
-            while let Some(i) = rest.find(['\n', '\r']) {
-                writeln!(out, "{marker}{}", &rest[..i])?;
-                rest = if rest.as_bytes().get(i..i + 2) == Some(b"\r\n") {
-                    &rest[i + 2..]
+            while let Some((line, tail)) = rest.split_once(['\n', '\r']) {
+                writeln!(out, "{marker}{line}")?;
+                rest = if rest.as_bytes().get(line.len()) == Some(&b'\r') {
+                    tail.strip_prefix('\n').unwrap_or(tail)
                 } else {
-                    &rest[i + 1..]
+                    tail
                 };
             }
             writeln!(out, "{marker}{rest}")?;

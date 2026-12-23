@@ -1,6 +1,17 @@
 //! Keep runtime names out of neutral code and limit existing names elsewhere.
 //! Host code may not name an external runtime at all. The pins say which ones exist.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice
+    )
+)]
+
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs, io, path::Path, process::Command};
 use vis_codec::etag::sha256_hex;
@@ -328,7 +339,7 @@ fn production<'a>(path: &str, text: &'a str) -> Vec<(usize, &'a str)> {
         });
         if module.is_some() {
             // rustfmt puts the closing brace at the indent of the attribute.
-            let indent = &line[..line.len() - line.trim_start().len()];
+            let indent = line.strip_suffix(line.trim_start()).unwrap_or_default();
             for (_, line) in lines.by_ref() {
                 if line.strip_prefix(indent) == Some("}") {
                     break;
@@ -400,7 +411,7 @@ fn id_words(text: &str, words: &[(usize, usize)], key: &[u8], separated: bool) -
     let mut last = None;
     for (index, &(start, end)) in words.iter().enumerate() {
         if let Some(last) = last {
-            let gap = &text[last..start];
+            let gap = text.get(last..start)?;
             if !gap.is_empty() && !(separated && matches!(gap, "-" | "_" | ".")) {
                 return None;
             }

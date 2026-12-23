@@ -1,5 +1,16 @@
 //! MCP I/O over supplied host transports. This crate does not select TLS or a jail.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice
+    )
+)]
+
 mod features;
 mod http;
 mod params;

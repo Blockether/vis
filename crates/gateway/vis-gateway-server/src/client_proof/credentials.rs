@@ -288,16 +288,21 @@ impl Credential {
         now: u64,
         latest: Arc<AtomicU64>,
     ) -> Result<Self, Invalid> {
-        let read =
-            |i: usize| u64::from_be_bytes(ticket[i..i + 8].try_into().expect("fixed ticket field"));
-        let issued_at = read(32);
-        let refresh_until_at = read(40);
+        let read = |i: usize| {
+            ticket
+                .get(i..)
+                .and_then(<[u8]>::first_chunk)
+                .map(|field| u64::from_be_bytes(*field))
+                .ok_or(Invalid)
+        };
+        let issued_at = read(32)?;
+        let refresh_until_at = read(40)?;
         let credential = Self {
             secret: Zeroizing::new(*ticket),
             latest,
             pins,
-            started: read(48),
-            refresh_end: read(56),
+            started: read(48)?,
+            refresh_end: read(56)?,
             issued_at,
             expires_at: issued_at
                 .checked_add(ACCESS_MS)

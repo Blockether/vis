@@ -1,4 +1,15 @@
 //! Derive declarations and register async Vis tool handlers.
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice
+    )
+)]
+
 use proc_macro::TokenStream;
 use quote::{format_ident, quote};
 use syn::{

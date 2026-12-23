@@ -1,5 +1,16 @@
 //! Decode the host's isolated interpreter probe. The host resolves paths on disk.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice
+    )
+)]
+
 #[cfg(any(windows, test))]
 pub mod windows;
 

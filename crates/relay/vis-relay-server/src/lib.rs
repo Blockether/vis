@@ -10,6 +10,17 @@
 //! request. Serve it on a current-thread Tokio runtime with a `LocalSet`, which
 //! [`run`] does.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice
+    )
+)]
+
 mod config;
 mod limits;
 mod native;

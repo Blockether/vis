@@ -1,3 +1,14 @@
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice
+    )
+)]
+
 use serde_json::{Value, json};
 use std::{env, ffi::OsString, path::Path, process::ExitCode};
 use vis_inference::transcription::{self, Transcript, error, status};

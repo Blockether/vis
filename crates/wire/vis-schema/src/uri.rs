@@ -39,7 +39,7 @@ pub(crate) fn resolve(base: &str, reference: &str) -> String {
         return [protocol, ":", authority, reference].concat();
     }
     let path = path.split('?').next().unwrap_or_default();
-    let parent = &path[..path.rfind('/').map_or(0, |i| i + 1)];
+    let (parent, _) = path.split_at(path.rfind('/').map_or(0, |i| i + 1));
     let end = reference.find(['?', '#']).unwrap_or(reference.len());
     let (relative, suffix) = reference.split_at(end);
     let joined = [

@@ -1,5 +1,5 @@
 use super::{Arg, Kind, Spec, children, specs};
-use std::{fmt::Write, io::IsTerminal};
+use std::io::IsTerminal;
 
 struct Help {
     out: String,
@@ -33,13 +33,15 @@ impl Help {
     fn row(&mut self, key: &str, doc: &str, width: usize, color: &str) {
         let pad = width.saturating_sub(key.encode_utf16().count());
         let key = self.paint(color, key);
-        writeln!(self.out, "  {key}{:pad$}{doc}", "").unwrap();
+        self.out.push_str(&format!("  {key}{:pad$}{doc}\n", ""));
     }
 
     fn children(&mut self, path: &[&str]) {
         let width = width(children(path).filter_map(|s| s.path.last().copied()), 16);
         for s in children(path) {
-            self.row(s.path.last().unwrap(), summary(s.doc), width, "35");
+            if let Some(name) = s.path.last() {
+                self.row(name, summary(s.doc), width, "35");
+            }
         }
     }
 
@@ -157,7 +159,7 @@ pub(super) fn root() -> String {
         {
             h.section(line);
         } else {
-            writeln!(h.out, "  {line}").unwrap();
+            h.out.push_str(&format!("  {line}\n"));
         }
     }
     let engine: Vec<_> = children(&[])
@@ -181,7 +183,7 @@ pub(super) fn root() -> String {
         "90",
         "Run \"vis-agent <command> --help\" for more information about a command.",
     );
-    writeln!(h.out, "\n{hint}").unwrap();
+    h.out.push_str(&format!("\n{hint}\n"));
     h.out
 }
 
@@ -204,12 +206,12 @@ pub(super) fn command(s: &Spec) -> String {
     });
     h.section("USAGE");
     let usage = h.paint("1", &usage);
-    writeln!(h.out, "  {usage}").unwrap();
+    h.out.push_str(&format!("  {usage}\n"));
     if !s.doc.is_empty() {
         h.out.push('\n');
         h.section("DESCRIPTION");
         for line in s.doc.lines() {
-            writeln!(h.out, "  {line}").unwrap();
+            h.out.push_str(&format!("  {line}\n"));
         }
     }
     h.extra(s.path);
@@ -232,7 +234,7 @@ pub(super) fn command(s: &Spec) -> String {
         h.section("EXAMPLES");
         let dollar = h.paint("90", "$");
         for example in s.examples {
-            writeln!(h.out, "  {dollar} {example}").unwrap();
+            h.out.push_str(&format!("  {dollar} {example}\n"));
         }
     }
     if has_children {
@@ -240,7 +242,7 @@ pub(super) fn command(s: &Spec) -> String {
             "90",
             &format!("Run \"{path} <subcommand> --help\" for more details."),
         );
-        writeln!(h.out, "\n{hint}").unwrap();
+        h.out.push_str(&format!("\n{hint}\n"));
     }
     h.out
 }

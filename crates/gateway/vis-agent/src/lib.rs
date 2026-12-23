@@ -6,6 +6,17 @@
 //! for each engine command. Anywhere else (in a bundle, a Cargo build, a
 //! download) it is the engine itself. The commands of this crate run in place
 //! in both roles. See `docs/RELEASE.md`.
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice
+    )
+)]
+
 mod archive;
 mod arguments;
 mod cli;

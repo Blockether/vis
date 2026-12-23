@@ -105,7 +105,9 @@ pub(crate) fn wording(n: &Number) -> String {
         return text;
     }
     let text = format!("{value:e}");
-    let (mantissa, exponent) = text.split_once('e').expect("scientific notation");
+    let Some((mantissa, exponent)) = text.split_once('e') else {
+        return text;
+    };
     let fraction = if mantissa.contains('.') { "" } else { ".0" };
     format!("{mantissa}{fraction}E{exponent}")
 }

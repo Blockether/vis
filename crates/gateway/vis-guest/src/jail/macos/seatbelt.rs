@@ -5,7 +5,6 @@ use crate::jail::files::real_or_missing;
 use std::{
     collections::BTreeSet,
     ffi::{CStr, CString},
-    fmt::Write,
     io,
     path::Path,
 };
@@ -124,13 +123,11 @@ pub(crate) fn compile(
         sb.push_str("(allow process-exec)");
         SYSTEM
     };
-    write!(
-        sb,
+    sb.push_str(&format!(
         "(allow mach-lookup (global-name {})(global-name {}))",
         quote(MARK)?,
         quote(owner.to_str().map_err(io::Error::other)?)?
-    )
-    .unwrap();
+    ));
     sb.push_str(r#"(allow file-ioctl (literal "/dev/tty")(regex #"^/dev/ttys[0-9]+$"))"#);
     // xcrun keeps its lookup cache in the per-user temp folder, not in TMPDIR.
     sb.push_str(
@@ -219,7 +216,7 @@ pub(crate) fn compile(
             .canonicalize()
             .map_err(|e| path_error("canonicalize socket directory", dir, &e))?;
         let escaped = quote(text(&dir)?)?;
-        write!(sb, "(allow network-bind (local unix-socket (subpath {escaped})))(allow network-outbound (remote unix-socket (subpath {escaped})))").unwrap();
+        sb.push_str(&format!("(allow network-bind (local unix-socket (subpath {escaped})))(allow network-outbound (remote unix-socket (subpath {escaped})))"));
     }
     CString::new(sb).map_err(|_| invalid("Jail profile contains a zero byte"))
 }
@@ -267,7 +264,7 @@ fn filters(
     paths: impl IntoIterator<Item = impl AsRef<str>>,
 ) -> io::Result<()> {
     for path in paths {
-        write!(sb, "({selector} {})", quote(path.as_ref())?).unwrap();
+        sb.push_str(&format!("({selector} {})", quote(path.as_ref())?));
     }
     Ok(())
 }
@@ -376,12 +373,10 @@ fn deny<'a>(
         }
     }
     if !targets.is_empty() {
-        write!(
-            sb,
+        sb.push_str(&format!(
             "(deny {operation}{})",
             targets.into_iter().collect::<String>()
-        )
-        .unwrap();
+        ));
     }
     Ok(())
 }
@@ -458,7 +453,7 @@ fn network(sb: &mut String, profile: &Profile) -> io::Result<()> {
         if port == 0 {
             return Err(invalid("Jail inbound port must not be zero"));
         }
-        write!(sb, "(allow network-inbound (local ip \"*:{port}\"))").unwrap();
+        sb.push_str(&format!("(allow network-inbound (local ip \"*:{port}\"))"));
     }
     if let Egress::Proxy {
         port,
@@ -469,19 +464,15 @@ fn network(sb: &mut String, profile: &Profile) -> io::Result<()> {
         if *port == 0 {
             return Err(invalid("Jail proxy port must not be zero"));
         }
-        write!(
-            sb,
+        sb.push_str(&format!(
             "(allow network-outbound (remote ip \"localhost:{port}\"))"
-        )
-        .unwrap();
+        ));
         if *loopback {
             sb.push_str(r#"(allow network-outbound (remote ip "localhost:*"))"#);
             for denied in loopback_deny.iter().filter(|denied| *denied != port) {
-                write!(
-                    sb,
+                sb.push_str(&format!(
                     "(deny network-outbound (remote ip \"localhost:{denied}\"))"
-                )
-                .unwrap();
+                ));
             }
         }
     }

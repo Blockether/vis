@@ -1,4 +1,15 @@
 //! Blocking C ABI. The caller owns the worker thread and the lifetime of each handle.
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice
+    )
+)]
+
 use serde_json::{Value, json};
 use std::{
     ffi::{CStr, CString, c_char, c_void},
@@ -26,8 +37,9 @@ fn reply(f: impl FnOnce() -> Reply) -> *mut c_char {
     let value = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
         .unwrap_or_else(|_| Err(error("internal", "Internal transcription error")))
         .unwrap_or_else(|e| e);
+    // JSON escapes NUL, so this is never the empty default.
     CString::new(value.to_string())
-        .expect("JSON escapes NUL")
+        .unwrap_or_default()
         .into_raw()
 }
 

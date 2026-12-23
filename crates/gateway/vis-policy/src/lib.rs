@@ -1,5 +1,16 @@
 //! Plan policy from host inputs. This crate does not resolve or open a path.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice
+    )
+)]
+
 mod network;
 mod paths;
 mod rules;

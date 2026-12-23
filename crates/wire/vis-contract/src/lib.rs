@@ -3,6 +3,17 @@
 //! `contract/` owns every value: its schemas and fixtures. This crate is the Rust view of them.
 //! It does no I/O.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice
+    )
+)]
+
 pub mod agents;
 pub mod ids;
 pub mod language;

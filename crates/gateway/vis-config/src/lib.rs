@@ -1,5 +1,16 @@
 //! Configuration data and file transactions shared by all gateway hosts.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice
+    )
+)]
+
 mod files;
 mod legacy;
 mod notices;

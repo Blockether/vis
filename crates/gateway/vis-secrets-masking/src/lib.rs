@@ -12,6 +12,17 @@
 //! Personal data ([`pii`]: emails, phone numbers, cards, IBANs, PESEL, NIP, REGON, SSN)
 //! is masked only when a [`Policy`] turns it on.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice
+    )
+)]
+
 mod detect;
 mod formats;
 pub mod model;

@@ -11,6 +11,17 @@
 //! Center links, `index.html` and `openapi.json`. It has no alias files and no
 //! `SOURCE` file. `--source-json <file>` writes the page list that `build.mjs` reads.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice
+    )
+)]
+
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;

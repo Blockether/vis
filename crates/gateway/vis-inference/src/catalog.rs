@@ -3,6 +3,10 @@
 use serde_json::Value;
 use vis_codec::etag::Sha256Hex;
 
+#[expect(
+    clippy::expect_used,
+    reason = "vis-gen checks the embedded manifest against its source"
+)]
 pub(crate) fn speech() -> Vec<Value> {
     serde_json::from_slice(&vis_codec::compression::embedded(include_bytes!(
         "speech-manifest.gen.json.zst"
@@ -21,6 +25,10 @@ pub(crate) fn injection() -> &'static Value {
     })
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "vis-gen checks the embedded manifest against its source"
+)]
 fn decisions() -> &'static [Value] {
     static MODELS: std::sync::OnceLock<Vec<Value>> = std::sync::OnceLock::new();
     MODELS.get_or_init(|| {

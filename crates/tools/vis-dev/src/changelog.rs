@@ -9,6 +9,17 @@
 //!   vis-changelog notes <version>                print one section: the release notes
 //!   vis-changelog check                          the workspace version has its section
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice
+    )
+)]
+
 use std::collections::BTreeMap;
 use std::io::{self, Write as _};
 use std::path::Path;

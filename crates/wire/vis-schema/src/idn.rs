@@ -32,7 +32,7 @@ fn mapped(s: &str) -> Cow<'_, str> {
             | 0x180B..=0x180D
             | 0xFE00..=0xFE0F => continue,
             0x3002 | 0xFF0E | 0xFF61 => '.',
-            v @ (0xFF01..=0xFF5E) => char::from_u32(v - 0xFEE0).unwrap(),
+            v @ (0xFF01..=0xFF5E) => char::from_u32(v - 0xFEE0).unwrap_or(c),
             _ => c,
         };
         out.extend(c.to_lowercase());
@@ -185,12 +185,9 @@ fn encoded_len(label: &[char]) -> usize {
     let mut h = basic;
     let (mut n, mut delta, mut bias) = (128u32, 0u32, 72u32);
     while h < label.len() {
-        let next = label
-            .iter()
-            .map(|c| *c as u32)
-            .filter(|c| *c >= n)
-            .min()
-            .unwrap();
+        let Some(next) = label.iter().map(|c| *c as u32).filter(|c| *c >= n).min() else {
+            break;
+        };
         delta += (next - n) * (h as u32 + 1);
         n = next;
         for &c in label {
@@ -240,7 +237,7 @@ fn punycode(s: &str) -> Option<String> {
                 b'0'..=b'9' => b - b'0' + 26,
                 _ => return None,
             });
-            bytes = &bytes[1..];
+            bytes = bytes.get(1..)?;
             i = i.checked_add(digit.checked_mul(weight)?)?;
             let limit = k.saturating_sub(bias).clamp(1, 26);
             if digit < limit {

@@ -83,12 +83,7 @@ pub(in crate::store) struct Ownership<'a> {
 }
 
 pub(in crate::store) fn identity(id: IdentityId) -> String {
-    use std::fmt::Write;
-    let mut text = String::with_capacity(64);
-    for byte in id.as_bytes() {
-        write!(text, "{byte:02x}").expect("writing to String cannot fail");
-    }
-    text
+    vis_codec::etag::hex(id.as_bytes())
 }
 
 fn denied() -> Error {

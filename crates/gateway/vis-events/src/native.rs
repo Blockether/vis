@@ -635,7 +635,9 @@ fn complete_length(file: &mut File, len: u64) -> io::Result<u64> {
 }
 
 fn rotate(file: &Path, head: &[u8], row: &[u8]) -> io::Result<()> {
-    let dir = file.parent().expect("journal directory");
+    let dir = file
+        .parent()
+        .ok_or_else(|| io::Error::other("The journal path has no directory"))?;
     loop {
         let n = REPLACEMENT_ID.fetch_add(1, Ordering::Relaxed);
         let tmp = dir.join(format!("journal-{}-{n}.rotate", std::process::id()));

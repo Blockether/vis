@@ -461,7 +461,7 @@ impl<R: Approved, M: Membership> Picker<'_, R, M> {
         };
         if protected
             .iter()
-            .any(|p| root.chain.contains(p.chain.last().expect("rooted chain")))
+            .any(|p| p.chain.last().is_none_or(|last| root.chain.contains(last)))
         {
             return Err(Invalid);
         }

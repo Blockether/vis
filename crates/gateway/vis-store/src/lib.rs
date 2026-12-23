@@ -4,6 +4,17 @@
 //! `vis-store-sqlite`, implements each focused trait.
 //! The host calls a store on one store thread, so a method is synchronous.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice
+    )
+)]
+
 /// Session count limit for context views and their revision tokens.
 pub const CONTEXT_CACHE_SESSIONS: usize = 1_000;
 

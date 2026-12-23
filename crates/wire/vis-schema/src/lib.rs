@@ -4,6 +4,17 @@
 //! supplied document or the bundled meta-schema. The default asserts formats,
 //! as the Vis structured output command does.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice
+    )
+)]
+
 mod eval;
 mod formats;
 mod idn;
@@ -54,6 +65,10 @@ pub fn validate_with_registry(
 /// can accept an answer must refuse a literal `false` separately.
 pub fn check_schema(schema: &Value) -> Result<(), Vec<Problem>> {
     let bundled = refs::bundled();
+    #[expect(
+        clippy::expect_used,
+        reason = "The build embeds the meta-schema files, and vis-gen checks them"
+    )]
     let meta = bundled.last().expect("bundled draft 2020-12 meta-schema");
     let index = Index::build(meta, bundled, &[]).map_err(|p| vec![p])?;
     let root = refs::Entry {

@@ -8,6 +8,17 @@
 //! `eval` is total, so it always ends and never fails. The gateway and terminal client use this
 //! crate. Companion's evaluator runs the same `contract/fixtures/expr-cases.json` cases.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice
+    )
+)]
+
 use serde_json::{Map, Value};
 
 /// Bounds of one expression and one view.

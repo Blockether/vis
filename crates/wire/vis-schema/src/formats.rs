@@ -121,7 +121,7 @@ fn units(mut s: &str, order: &[u8]) -> bool {
             return false;
         }
         next = Some(i + 1);
-        s = &s[n + 1..];
+        s = s.get(n + 1..).unwrap_or_default();
     }
     next.is_some()
 }
@@ -147,7 +147,10 @@ fn pointer(s: &str) -> bool {
 
 fn relative_pointer(s: &str) -> bool {
     let count = s.bytes().take_while(u8::is_ascii_digit).count();
-    count > 0 && (count == 1 || !s.starts_with('0')) && (&s[count..] == "#" || pointer(&s[count..]))
+    count > 0
+        && (count == 1 || !s.starts_with('0'))
+        && s.get(count..)
+            .is_some_and(|rest| rest == "#" || pointer(rest))
 }
 
 fn ucs(c: char) -> bool {
@@ -161,7 +164,7 @@ fn private(c: char) -> bool {
 
 fn encoded(mut s: &str, allowed: impl Fn(char) -> bool) -> bool {
     while let Some(c) = s.chars().next() {
-        if c == '%' {
+        let size = if c == '%' {
             if !s
                 .as_bytes()
                 .get(1..3)
@@ -169,13 +172,14 @@ fn encoded(mut s: &str, allowed: impl Fn(char) -> bool) -> bool {
             {
                 return false;
             }
-            s = &s[3..];
+            3
         } else {
             if !allowed(c) {
                 return false;
             }
-            s = &s[c.len_utf8()..];
-        }
+            c.len_utf8()
+        };
+        s = s.get(size..).unwrap_or_default();
     }
     true
 }
@@ -216,11 +220,11 @@ fn identifier(input: &str, iri: bool, relative: bool) -> bool {
             }
             suffix
         } else {
-            let end = host.find(':').unwrap_or(host.len());
-            if !encoded(&host[..end], unreserved) {
+            let (name, port) = host.split_at(host.find(':').unwrap_or(host.len()));
+            if !encoded(name, unreserved) {
                 return false;
             }
-            &host[end..]
+            port
         };
         if !port.is_empty()
             && !port
@@ -308,11 +312,10 @@ fn email(s: &str, idn: bool) -> bool {
             || domain
                 .strip_prefix('[')
                 .and_then(|s| s.strip_suffix(']'))
-                .is_some_and(|s| {
-                    if s.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("ipv6:")) {
-                        s[5..].parse::<Ipv6Addr>().is_ok()
-                    } else {
-                        s.parse::<Ipv4Addr>().is_ok()
+                .is_some_and(|s| match s.split_at_checked(5) {
+                    Some((tag, address)) if tag.eq_ignore_ascii_case("ipv6:") => {
+                        address.parse::<Ipv6Addr>().is_ok()
                     }
+                    _ => s.parse::<Ipv4Addr>().is_ok(),
                 }))
 }

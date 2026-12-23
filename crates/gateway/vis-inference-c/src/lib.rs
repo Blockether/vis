@@ -9,6 +9,17 @@
 //! A [`Vad`] loads one `.vvad` voice activity detector: a [`VadStream`] returns the speech probability of each
 //! 10 ms of live audio.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice
+    )
+)]
+
 pub mod d1;
 pub mod d3;
 
@@ -506,14 +517,14 @@ impl Stream {
         for part in samples.chunks(SAMPLE_RATE as usize) {
             self.call(part, false)?;
         }
-        Ok(self.out.text[start..].to_owned())
+        Ok(self.out.text.get(start..).unwrap_or_default().to_owned())
     }
 
     /// Flushes buffered audio and returns the remaining text.
     pub fn finish(&mut self) -> Result<String, Error> {
         let start = self.out.text.len();
         self.call(&[], true)?;
-        Ok(self.out.text[start..].to_owned())
+        Ok(self.out.text.get(start..).unwrap_or_default().to_owned())
     }
 
     /// All text of this stream so far.

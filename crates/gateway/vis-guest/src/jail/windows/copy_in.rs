@@ -545,7 +545,7 @@ fn local_path(path: &Path) -> io::Result<PathBuf> {
         && matches!(prefix.kind(), Prefix::VerbatimDisk(_))
     {
         let value = utf8(path.as_os_str())?;
-        return Ok(PathBuf::from(&value[4..]));
+        return Ok(PathBuf::from(value.strip_prefix(r"\\?\").unwrap_or(value)));
     }
     Ok(path)
 }

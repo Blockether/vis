@@ -150,16 +150,6 @@
     "clippy::exit": {
       "vis-gateway-server": 2
     },
-    "clippy::expect_used": {
-      "vis-codec": 8,
-      "vis-dev": 40,
-      "vis-events": 1,
-      "vis-guest": 2,
-      "vis-inference": 45,
-      "vis-inference-c": 1,
-      "vis-policy": 1,
-      "vis-schema": 3
-    },
     "clippy::if_not_else": {
       "vis-gateway-server": 2
     },
@@ -283,10 +273,6 @@
       "vis-gateway-core": 1,
       "vis-gateway-server": 3
     },
-    "clippy::panic": {
-      "vis-dev": 3,
-      "vis-testkit": 2
-    },
     "clippy::print_stderr": {
       "vis-dev": 4,
       "vis-gateway-server": 29,
@@ -303,13 +289,6 @@
     "clippy::single_match_else": {
       "vis-events": 1,
       "vis-gateway-server": 4
-    },
-    "clippy::string_slice": {
-      "vis-codec": 7,
-      "vis-dev": 4,
-      "vis-inference": 11,
-      "vis-policy": 4,
-      "vis-schema": 12
     },
     "clippy::struct_excessive_bools": {
       "vis-cli": 1,
@@ -355,9 +334,6 @@
       "vis-events": 1,
       "vis-gateway-server": 2
     },
-    "clippy::unreachable": {
-      "vis-inference-c": 1
-    },
     "clippy::unused_self": {
       "vis-gateway-core": 2,
       "vis-gateway-server": 1,
@@ -368,11 +344,6 @@
     "clippy::unwrap_in_result": {
       "vis-codec": 4,
       "vis-inference": 3
-    },
-    "clippy::unwrap_used": {
-      "vis-cli": 10,
-      "vis-dev": 29,
-      "vis-schema": 3
     },
     "clippy::useless_let_if_seq": {
       "vis-dev": 1,
@@ -557,15 +528,6 @@
     "clippy::exit": {
       "vis-gateway-server": 2
     },
-    "clippy::expect_used": {
-      "vis-codec": 8,
-      "vis-dev": 35,
-      "vis-events": 1,
-      "vis-guest": 4,
-      "vis-inference": 29,
-      "vis-policy": 1,
-      "vis-schema": 3
-    },
     "clippy::if_not_else": {
       "vis-gateway-server": 1
     },
@@ -675,10 +637,6 @@
       "vis-gateway-core": 1,
       "vis-gateway-server": 2
     },
-    "clippy::panic": {
-      "vis-dev": 3,
-      "vis-testkit": 2
-    },
     "clippy::print_stderr": {
       "vis-dev": 3,
       "vis-gateway-server": 3
@@ -690,13 +648,6 @@
     "clippy::single_match_else": {
       "vis-events": 1,
       "vis-gateway-server": 3
-    },
-    "clippy::string_slice": {
-      "vis-codec": 7,
-      "vis-dev": 1,
-      "vis-inference": 1,
-      "vis-policy": 4,
-      "vis-schema": 12
     },
     "clippy::struct_excessive_bools": {
       "vis-cli": 1,
@@ -750,12 +701,6 @@
       "vis-codec": 4,
       "vis-guest": 9,
       "vis-inference": 2
-    },
-    "clippy::unwrap_used": {
-      "vis-cli": 9,
-      "vis-dev": 26,
-      "vis-guest": 8,
-      "vis-schema": 3
     },
     "clippy::useless_let_if_seq": {
       "vis-dev": 1,
@@ -949,15 +894,6 @@
     "clippy::exit": {
       "vis-gateway-server": 2
     },
-    "clippy::expect_used": {
-      "vis-codec": 8,
-      "vis-dev": 40,
-      "vis-events": 1,
-      "vis-inference": 45,
-      "vis-inference-c": 1,
-      "vis-policy": 1,
-      "vis-schema": 3
-    },
     "clippy::if_not_else": {
       "vis-gateway-server": 2
     },
@@ -1082,10 +1018,6 @@
       "vis-gateway-core": 1,
       "vis-gateway-server": 3
     },
-    "clippy::panic": {
-      "vis-dev": 3,
-      "vis-testkit": 2
-    },
     "clippy::print_stderr": {
       "vis-dev": 4,
       "vis-gateway-server": 28,
@@ -1103,14 +1035,6 @@
     "clippy::single_match_else": {
       "vis-events": 1,
       "vis-gateway-server": 4
-    },
-    "clippy::string_slice": {
-      "vis-codec": 7,
-      "vis-dev": 4,
-      "vis-guest": 2,
-      "vis-inference": 11,
-      "vis-policy": 4,
-      "vis-schema": 12
     },
     "clippy::struct_excessive_bools": {
       "vis-cli": 1,
@@ -1155,9 +1079,6 @@
       "vis-gateway-server": 1,
       "vis-tools": 1
     },
-    "clippy::unreachable": {
-      "vis-inference-c": 1
-    },
     "clippy::unused_self": {
       "vis-gateway-core": 2,
       "vis-gateway-server": 1,
@@ -1168,11 +1089,6 @@
     "clippy::unwrap_in_result": {
       "vis-codec": 4,
       "vis-inference": 3
-    },
-    "clippy::unwrap_used": {
-      "vis-cli": 10,
-      "vis-dev": 29,
-      "vis-schema": 3
     },
     "clippy::useless_let_if_seq": {
       "vis-dev": 1,

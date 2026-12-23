@@ -35,10 +35,7 @@ pub fn verify(dir: &Path) -> Result<(), Value> {
             ));
         }
         let root = store.dir(asset);
-        for file in asset["sources"][0]["files"]
-            .as_array()
-            .expect("pinned files")
-        {
+        for file in assets::rows(&asset["sources"][0], "files") {
             let path = root.join(assets::field(file, "path"));
             if !assets::pinned(&path, file)
                 .map_err(|_| error("model_load_failed", "Cannot read model files"))?

@@ -111,8 +111,8 @@ impl Voices {
             if let Some(value) = changes.get(from) {
                 if let Some(text) = value.as_str().map(str::trim).filter(|s| !s.is_empty()) {
                     row[to] = json!(text);
-                } else {
-                    row.as_object_mut().expect("voice row").remove(to);
+                } else if let Some(row) = row.as_object_mut() {
+                    row.remove(to);
                 }
             }
         }
@@ -145,5 +145,5 @@ fn slug(label: &str) -> Option<String> {
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join("-");
-    (!id.is_empty()).then(|| id[..id.len().min(48)].to_owned())
+    (!id.is_empty()).then(|| id.chars().take(48).collect())
 }

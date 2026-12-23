@@ -31,7 +31,7 @@ pub(super) fn rooted_glob_ancestor<'a>(pattern: &'a str, ancestor: &'a str) -> &
         if matches!(p.kind(), Prefix::Disk(_)) && p.as_os_str() == ancestor)
         && pattern.as_bytes().get(ancestor.len()) == Some(&b'/')
     {
-        return &pattern[..=ancestor.len()];
+        return pattern.get(..=ancestor.len()).unwrap_or(ancestor);
     }
     ancestor
 }

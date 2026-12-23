@@ -32,8 +32,12 @@ impl SpaceId {
     }
 
     pub fn to_bytes(&self) -> [u8; 16] {
-        u128::from_str_radix(&self.0[Self::PREFIX.len()..], 16)
-            .expect("SpaceId contains exactly 32 hex digits")
+        // `parse` and `from_bytes` let in only hex digits after the prefix.
+        self.0
+            .chars()
+            .skip(Self::PREFIX.len())
+            .filter_map(|c| c.to_digit(16))
+            .fold(0u128, |n, digit| n << 4 | u128::from(digit))
             .to_be_bytes()
     }
 

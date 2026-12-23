@@ -1,12 +1,14 @@
 # Static checks
 
-A gateway panic stops the daemon and all its sessions: the release panic hook logs it and aborts. A panic in a built-in language tool ends only that call. The language crates and their SDK deny `unwrap`, `expect`, `panic!`, `unreachable!` and string slices outside tests. The release profile uses `panic = "unwind"` for this.
+A gateway panic stops the daemon and all its sessions: the release panic hook logs it and aborts. A panic in a built-in language tool ends only that call. The release profile uses `panic = "unwind"` for this.
 
 Local `.github/scripts/check` checks tracked files, whitespace, lint reasons and shell syntax without compiling Rust. It also runs the check scripts’ tests or the Companion typecheck when those files change.
 
 `.github/scripts/check --workspace` runs host checks and tests. `.github/scripts/check-layout` compares manifests with `cargo metadata` using `jq`. When SDK inputs are staged, it uses the debug gateway built by the workspace tests. `.github/scripts/check --full` also builds and measures the release gateway, uses it for the SDK suite and checks Windows. A check whose tool or input is missing prints `not run: <check> (<how to get it>)`. The last line is `ALL CHECKS RAN` or `NOT RUN: <checks>`. `.github/scripts/check --strict` runs the full set and fails on `NOT RUN`. CI uses it.
 
 ## Lints
+
+Each library and program root denies `unwrap_used`, `expect_used`, `panic`, `unreachable` and `string_slice` outside tests. Return an error, or use `get`, `let ... else` or `strip_prefix`. Copy the `#![cfg_attr(not(test), deny(...))]` attribute into a new crate. The ratchet has no baseline rows for these lints, so it fails on a crate without the attribute. The contract generators may panic: they stop on a contract they cannot read.
 
 `[workspace.lints]` in `Cargo.toml` denies strict lints with zero findings, including pedantic, nursery and restriction lints such as `todo`, `unimplemented`, `dbg_macro`, `get_unwrap`, `mem_forget` and `large_futures`.
 
@@ -20,7 +22,7 @@ cargo run --bin vis-lint-ratchet -- --lower   # writes the lower counts for this
 | Baseline | `tools/lint-ratchet.json` keeps non-test counts by lint, crate and OS. |
 | Scope | Workspace, in `target/lint-ratchet`. |
 | Counted lints | `LINTS` in `crates/tools/vis-dev/src/lint_ratchet.rs` lists `unwrap_used`, `expect_used`, `panic`, `unreachable`, `indexing_slicing`, `string_slice`, `arithmetic_side_effects`, `as_conversions`, `cast_*`, `print_stdout`, `print_stderr`, `exit`, unsafe documentation lints, `unreachable_pub`, `unused_qualifications` and the generated code lints below. |
-| Lower counts | Use `--lower` in the same commit when prompted. At zero on every OS, move the lint to `deny` in `Cargo.toml` and remove it from `LINTS`. |
+| Lower counts | Use `--lower` in the same commit when prompted. At zero on every OS, move the lint to `deny` in `Cargo.toml` and remove it from `LINTS`. The panic lints stay in `LINTS` because tests share `Cargo.toml`. |
 | OS | `cfg(target_os)` gives `macos`, `linux` and `windows` separate counts. CI checks Linux. `.github/scripts/check --full` checks Windows via `x86_64-pc-windows-gnullvm`. From macOS, use `--target <triple>` and a cross C compiler such as `zig cc` via `CC_x86_64_unknown_linux_gnu`. |
 | Denied lints | Pass on all `.github/scripts/check` lint targets (host and Windows with `--all-features`). For an exception, use `#[expect(clippy::<lint>, reason = "...")]` at the site. |
 | Indexing | JSON string literal keys such as `value["id"]` count under `clippy::indexing_slicing_keyed`. Reads return null for missing keys or non-maps. Writes can panic on non-maps. Positions and slices count under `clippy::indexing_slicing`. |

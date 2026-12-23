@@ -2,6 +2,17 @@
 //! `native` feature, which adds the host side of installed runtime packages
 //! (`native`) and the process and file jail (`jail`).
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice
+    )
+)]
+
 pub mod codec;
 #[cfg(feature = "native")]
 pub mod jail;

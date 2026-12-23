@@ -1,5 +1,5 @@
 use crate::catalog::Digest;
-use crate::{env_path, nonce};
+use crate::{env_path, lock, nonce};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -35,6 +35,10 @@ impl Assets {
         &self.manifest
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "Callers pass ID constants that the embedded manifest contains"
+    )]
     pub(crate) fn entry(&self, id: &str) -> &Value {
         self.all()
             .iter()
@@ -67,7 +71,7 @@ impl Assets {
     }
 
     pub(crate) fn state(&self, needed: &[&Value], native_ready: bool) -> Value {
-        let jobs = self.downloads.lock().expect("model download lock");
+        let jobs = lock(&self.downloads);
         let count = needed.len() + usize::from(native_ready);
         let mut ready = usize::from(native_ready);
         let mut progress = if native_ready { 100 } else { 0 };
@@ -95,7 +99,7 @@ impl Assets {
 
     pub(crate) fn start(self: &Arc<Self>, asset: &Value) {
         let id = field(asset, "id").to_owned();
-        let mut jobs = self.downloads.lock().expect("model download lock");
+        let mut jobs = lock(&self.downloads);
         let ready = self.installed(asset)
             && (transcription_license(asset).is_none()
                 || matches_text(
@@ -115,13 +119,9 @@ impl Assets {
         let asset = asset.clone();
         tokio::task::spawn_blocking(move || {
             let result = install(&asset, &assets.dir(&asset), |phase, progress| {
-                assets
-                    .downloads
-                    .lock()
-                    .expect("model download lock")
-                    .insert(id.clone(), transfer(phase, progress));
+                lock(&assets.downloads).insert(id.clone(), transfer(phase, progress));
             });
-            let mut jobs = assets.downloads.lock().expect("model download lock");
+            let mut jobs = lock(&assets.downloads);
             if result.is_ok() {
                 jobs.remove(&id);
             } else {
@@ -131,11 +131,19 @@ impl Assets {
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "The embedded manifest is checked in and pinned, never user input"
+)]
 pub(crate) fn field<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().expect("pinned manifest string")
 }
 
-fn rows<'a>(value: &'a Value, key: &str) -> &'a Vec<Value> {
+#[expect(
+    clippy::expect_used,
+    reason = "The embedded manifest is checked in and pinned, never user input"
+)]
+pub(crate) fn rows<'a>(value: &'a Value, key: &str) -> &'a Vec<Value> {
     value[key].as_array().expect("pinned manifest array")
 }
 
@@ -176,7 +184,9 @@ pub(crate) fn inventory_present(asset: &Value, dir: &Path) -> bool {
     {
         let files = rows(&asset["sources"][0], "files");
         return rows(asset, "requires").iter().all(|name| {
-            let path = dir.join(name.as_str().expect("pinned path"));
+            let Some(path) = name.as_str().map(|name| dir.join(name)) else {
+                return false;
+            };
             files
                 .iter()
                 .find(|file| file["path"] == *name)
@@ -195,7 +205,7 @@ pub(crate) fn inventory_present(asset: &Value, dir: &Path) -> bool {
     }
     rows(asset, "requires")
         .iter()
-        .all(|file| dir.join(file.as_str().expect("pinned path")).is_file())
+        .all(|file| file.as_str().is_some_and(|file| dir.join(file).is_file()))
 }
 
 fn model_notice(asset: &Value) -> String {
@@ -317,7 +327,9 @@ pub(crate) fn install(
                     );
                 })?;
                 let output = files.join(field(file, "path"));
-                fs::create_dir_all(output.parent().expect("model file has a parent"))?;
+                if let Some(parent) = output.parent() {
+                    fs::create_dir_all(parent)?;
+                }
                 if fs::hard_link(&part, &output).is_err() {
                     fs::copy(part, output)?;
                 }
@@ -372,7 +384,10 @@ fn extract(path: &Path, destination: &Path, mut report: impl FnMut(u64)) -> io::
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()?;
-    let mut input = tar.stdin.take().expect("piped archive input");
+    let mut input = tar
+        .stdin
+        .take()
+        .ok_or_else(|| io::Error::other("tar has no input"))?;
     let result = (|| {
         let mut bytes = vec![0; 256 * 1024];
         let mut sent = 0u64;
@@ -561,7 +576,10 @@ fn transfer_file(
         .stderr(Stdio::null())
         .spawn()?;
     if let Some(token) = http.token {
-        let mut input = curl.stdin.take().expect("piped curl config");
+        let mut input = curl
+            .stdin
+            .take()
+            .ok_or_else(|| io::Error::other("curl has no input"))?;
         if let Err(error) = writeln!(input, "header = \"Authorization: Bearer {token}\"") {
             let _ = curl.kill();
             let _ = curl.wait();

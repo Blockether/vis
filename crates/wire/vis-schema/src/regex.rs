@@ -190,7 +190,9 @@ fn translate(s: &str) -> String {
                     }
                 }
                 Some('c') if chars.peek().is_some_and(char::is_ascii_alphabetic) => {
-                    out.push_str(&format!("\\x{:02x}", chars.next().unwrap() as u8 & 31));
+                    if let Some(letter) = chars.next() {
+                        out.push_str(&format!("\\x{:02x}", letter as u8 & 31));
+                    }
                 }
                 Some('v') => out.push_str(r"\x0b"),
                 Some('b') if class => out.push_str(r"\x08"),
@@ -212,19 +214,24 @@ fn translate(s: &str) -> String {
     out
 }
 
+fn first(text: &str) -> Option<(char, &str)> {
+    let mut chars = text.chars();
+    Some((chars.next()?, chars.as_str()))
+}
+
 pub(crate) fn valid_format(text: &str) -> bool {
     let mut shape = String::new();
     let mut class = false;
     let mut names = Vec::new();
     let mut rest = text;
-    while let Some(c) = rest.chars().next() {
-        rest = &rest[c.len_utf8()..];
+    while let Some((c, tail)) = first(rest) {
+        rest = tail;
         match c {
             '\\' => {
-                let Some(e) = rest.chars().next() else {
+                let Some((e, tail)) = first(rest) else {
                     return false;
                 };
-                rest = &rest[e.len_utf8()..];
+                rest = tail;
                 if e.is_ascii_alphabetic() && !"dDwWsSbBfnrtvcxukpP".contains(e) {
                     return false;
                 }

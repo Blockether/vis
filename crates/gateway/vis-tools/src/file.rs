@@ -140,8 +140,8 @@ pub(crate) fn show(
             let _ = write!(body, "\n{total}│ {row}");
         }
     }
-    if let Some((offset, _)) = rows.next() {
-        total += vis_guest::runtime::file_text::line_count(&text[offset..]);
+    if let Some(rest) = rows.next().and_then(|(offset, _)| text.get(offset..)) {
+        total += vis_guest::runtime::file_text::line_count(rest);
     }
     let stop = stop.min(total);
     let region = if start <= stop {

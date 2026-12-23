@@ -75,7 +75,9 @@ impl Decoder {
             }
             self.model = Some(asr::Model::open(&assets.dir(asset))?);
         }
-        Ok(self.model.as_mut().expect("model was opened"))
+        self.model
+            .as_mut()
+            .ok_or_else(|| "The GigaAM speech recognition model is not open".into())
     }
 }
 
@@ -258,7 +260,9 @@ impl Transcriber {
                 Err("The ASR stream is not open".into())
             };
         }
-        let (_, mut stream) = state.active.take().expect("checked stream owner");
+        let Some((_, mut stream)) = state.active.take() else {
+            return Err("The ASR stream is not open".into());
+        };
         let result = match work {
             LiveWork::FeedAsr { offset, pcm } => {
                 if (offset as usize).saturating_add(pcm.len()) > MAX_SAMPLES {

@@ -1,5 +1,16 @@
 //! Native engine CLI. The parser does not perform I/O or start the engine.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice
+    )
+)]
+
 pub mod completion;
 mod help;
 mod specs;
@@ -190,8 +201,8 @@ fn globals(args: Vec<String>) -> Result<(Globals, Vec<String>, Vec<String>), Str
     let mut out = Vec::new();
     let mut run = Vec::new();
     let mut args = args.into_iter().peekable();
-    while args.peek().is_some_and(|s| s.starts_with("-D")) {
-        if let Some(home) = args.next().unwrap().strip_prefix("-Duser.home=") {
+    while let Some(arg) = args.next_if(|s| s.starts_with("-D")) {
+        if let Some(home) = arg.strip_prefix("-Duser.home=") {
             globals.user_home = Some(home.into());
         }
     }

@@ -1,4 +1,4 @@
-use crate::{AsrResult, failure, nonce, speech::Worker};
+use crate::{AsrResult, failure, lock, nonce, speech::Worker};
 use futures_util::stream;
 use serde_json::{Value, json};
 use std::{
@@ -58,7 +58,7 @@ impl Jobs {
             row["voice"] = json!(voice);
         }
         {
-            let mut jobs = self.0.lock().expect("speech job lock");
+            let mut jobs = lock(&self.0);
             jobs.retain(|_, job| {
                 job.row["is_done"] != true
                     || at.saturating_sub(job.row["updated_at"].as_u64().unwrap_or(at)) < TTL_MS
@@ -241,7 +241,7 @@ impl Jobs {
         extra: Option<Value>,
         audio: Option<Audio>,
     ) {
-        let mut jobs = self.0.lock().expect("speech job lock");
+        let mut jobs = lock(&self.0);
         let Some(job) = jobs.get_mut(id) else {
             return;
         };
@@ -255,8 +255,8 @@ impl Jobs {
         row["progress"] = json!(progress);
         row["is_done"] = json!(matches!(phase, "done" | "failed"));
         row["updated_at"] = json!(now());
-        if let Some(Value::Object(fields)) = extra {
-            row.as_object_mut().expect("job row").extend(fields);
+        if let (Some(Value::Object(fields)), Some(row)) = (extra, row.as_object_mut()) {
+            row.extend(fields);
         }
         if let Some(audio) = audio {
             job.audio = Some(audio);
@@ -271,30 +271,19 @@ impl Jobs {
     }
 
     pub(crate) fn row(&self, id: &str) -> Option<Value> {
-        self.0
-            .lock()
-            .expect("speech job lock")
-            .get(id)
-            .map(|job| job.row.clone())
+        lock(&self.0).get(id).map(|job| job.row.clone())
     }
 
     pub(crate) fn audio(&self, id: &str) -> Option<Audio> {
-        self.0
-            .lock()
-            .expect("speech job lock")
-            .get(id)
-            .and_then(|job| job.audio.clone())
+        lock(&self.0).get(id).and_then(|job| job.audio.clone())
     }
 
     pub(crate) fn forget(&self, id: &str) {
-        self.0.lock().expect("speech job lock").remove(id);
+        lock(&self.0).remove(id);
     }
 
     pub(crate) fn updates(&self, id: &str) -> JobUpdates {
-        let state = self
-            .0
-            .lock()
-            .expect("speech job lock")
+        let state = lock(&self.0)
             .get(id)
             .map(|job| (Some(job.row.clone()), job.tx.subscribe()));
         Box::pin(stream::unfold(state, |state| async move {

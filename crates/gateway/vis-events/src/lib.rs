@@ -1,5 +1,16 @@
 //! Session and fleet event streams. The host supplies time and journal I/O.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice
+    )
+)]
+
 mod attach;
 mod attach_limits;
 mod attach_read;

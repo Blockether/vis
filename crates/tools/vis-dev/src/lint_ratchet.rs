@@ -4,6 +4,10 @@
 //! `tools/lint-ratchet.json` keeps the count per OS, lint and crate. A count can go down
 //! (then run `--lower`) but never up. When a lint has no finding in each crate,
 //! move it to `deny` in `[workspace.lints]` and remove it here.
+//!
+//! The panic lints stay here with no baseline rows: tests, examples and build scripts
+//! share `[workspace.lints]`, so each crate root denies them for non-test code instead.
+//! The ratchet also catches a new crate without that attribute.
 
 use serde_json::{Value, json};
 use std::{

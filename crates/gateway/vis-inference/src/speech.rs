@@ -234,10 +234,10 @@ impl Worker {
 }
 
 fn u16le(bytes: &[u8]) -> u16 {
-    u16::from_le_bytes(bytes[..2].try_into().expect("checked WAV field"))
+    bytes.first_chunk().map_or(0, |b| u16::from_le_bytes(*b))
 }
 fn u32le(bytes: &[u8]) -> u32 {
-    u32::from_le_bytes(bytes[..4].try_into().expect("checked WAV field"))
+    bytes.first_chunk().map_or(0, |b| u32::from_le_bytes(*b))
 }
 
 fn recording_samples(bytes: &[u8]) -> Result<Vec<f32>, String> {

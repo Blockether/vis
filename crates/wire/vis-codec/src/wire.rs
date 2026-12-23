@@ -177,7 +177,7 @@ fn convert(value: &EngineValue, ordered: bool) -> Result<Value, Error> {
         EngineValue::EpochMillis(ms) => Value::from(*ms),
         EngineValue::F64(v) | EngineValue::Approximate(v) => float_value(*v),
         EngineValue::F32(v) if v.is_finite() => {
-            float_value(wire_single(*v).parse().expect("f32 decimal is a valid f64"))
+            wire_single(*v).parse().map_or(Value::Null, float_value)
         }
         EngineValue::F32(_) => Value::Null,
         EngineValue::Decimal(text) => Number::from_str(text)
@@ -198,7 +198,7 @@ fn wire_single(v: f32) -> String {
 fn write_aggregate(out: &mut String, value: &EngineValue) -> Result<(), Error> {
     match value {
         EngineValue::Json(v) => {
-            write_value(out, v, true, true).expect("String cannot fail to write")
+            write_value(out, v, true, true).map_err(|_| Error::AggregateValue)?;
         }
         EngineValue::Map(entries) => {
             let mut entries: Vec<_> = entries
@@ -214,7 +214,7 @@ fn write_aggregate(out: &mut String, value: &EngineValue) -> Result<(), Error> {
                 if i > 0 {
                     out.push(',');
                 }
-                write_string(out, &key, true).expect("String cannot fail to write");
+                write_string(out, &key, true).map_err(|_| Error::AggregateValue)?;
                 out.push(':');
                 write_aggregate(out, value)?;
             }
@@ -246,7 +246,7 @@ fn write_aggregate(out: &mut String, value: &EngineValue) -> Result<(), Error> {
             out.push(']');
         }
         EngineValue::Named(s) | EngineValue::Text(s) => {
-            write_string(out, s, true).expect("String cannot fail to write")
+            write_string(out, s, true).map_err(|_| Error::AggregateValue)?;
         }
         EngineValue::F64(v) if v.is_finite() => out.push_str(&wire_double(*v)),
         EngineValue::F32(v) if v.is_finite() => out.push_str(&wire_single(*v)),
@@ -274,8 +274,13 @@ fn wire_double(v: f64) -> String {
 // Use plain form for exponents -3..=6 and scientific form elsewhere.
 // A floating value always has a decimal point and at least one decimal digit.
 fn wire_float(shortest: String, two_digit: impl FnOnce() -> String) -> String {
-    let (mantissa, exponent) = shortest.split_once('e').expect("LowerExp has an exponent");
-    let exponent: i32 = exponent.parse().expect("LowerExp uses a decimal exponent");
+    // LowerExp always has a decimal exponent.
+    let Some((mantissa, exponent)) = shortest
+        .split_once('e')
+        .and_then(|(mantissa, exponent)| Some((mantissa, exponent.parse::<i32>().ok()?)))
+    else {
+        return shortest;
+    };
     if !(-3..=6).contains(&exponent) {
         let mut text = if mantissa.contains('.') {
             shortest
@@ -312,6 +317,7 @@ fn wire_float(shortest: String, two_digit: impl FnOnce() -> String) -> String {
     out
 }
 
+#[expect(clippy::expect_used, reason = "fmt::Write on a String never fails")]
 fn stringify(value: &Value, ordered: bool, aggregate: bool) -> String {
     let mut text = String::new();
     write_value(&mut text, value, ordered, aggregate).expect("String cannot fail to write");
@@ -389,7 +395,7 @@ fn write_string(out: &mut impl Write, text: &str, aggregate: bool) -> fmt::Resul
                 || (!aggregate && !c.is_ascii())
                 || matches!(c, '\u{2028}' | '\u{2029}') =>
             {
-                out.write_str(&text[start..i])?;
+                out.write_str(text.get(start..i).unwrap_or_default())?;
                 for unit in c.encode_utf16(&mut [0; 2]) {
                     write!(out, "\\u{unit:04x}")?;
                 }
@@ -398,11 +404,11 @@ fn write_string(out: &mut impl Write, text: &str, aggregate: bool) -> fmt::Resul
             }
             _ => continue,
         };
-        out.write_str(&text[start..i])?;
+        out.write_str(text.get(start..i).unwrap_or_default())?;
         out.write_str(escape)?;
         start = i + c.len_utf8();
     }
-    out.write_str(&text[start..])?;
+    out.write_str(text.get(start..).unwrap_or_default())?;
     out.write_char('"')
 }
 

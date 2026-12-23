@@ -1,5 +1,16 @@
 //! Host tool behavior over host-owned file, search, process and time ports.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice
+    )
+)]
+
 pub mod language;
 
 mod activity_rows;

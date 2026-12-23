@@ -1,4 +1,4 @@
-use crate::{assets, catalog, edge, env_path, liquid};
+use crate::{assets, catalog, edge, env_path, liquid, lock};
 use serde_json::{Value, json};
 use std::{
     fmt, io,
@@ -187,7 +187,9 @@ impl Store {
                 used: Instant::now(),
             });
         }
-        let loaded = resident.as_mut().expect("model was opened");
+        let Some(loaded) = resident.as_mut() else {
+            return Err(DecisionRefusal::InvalidBundle);
+        };
         let result = run(&mut loaded.runner);
         loaded.used = Instant::now();
         if matches!(
@@ -201,7 +203,7 @@ impl Store {
     }
 
     fn set_state(&self, value: Option<(&'static str, ResidencyState)>) {
-        *self.state.lock().expect("decision residency state") = value;
+        *lock(&self.state) = value;
     }
 }
 

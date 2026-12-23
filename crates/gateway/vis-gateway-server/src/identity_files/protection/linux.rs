@@ -72,7 +72,9 @@ impl<'a> SecretService<'a> {
         hash.update(NAMESPACE.as_bytes());
         hash.update(slot.owner.tag());
         hash.update(&slot.id);
-        hash.finish().as_ref().try_into().expect("SHA-256 length")
+        let mut address = [0; 32];
+        address.copy_from_slice(hash.finish().as_ref());
+        address
     }
 
     // One operation per channel. Only a verified empty search returns zero.

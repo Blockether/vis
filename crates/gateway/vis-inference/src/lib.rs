@@ -1,5 +1,16 @@
 //! Model state and workers. `vis-inference-c` owns the native bindings.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice
+    )
+)]
+
 pub use vis_inference_c::BertClassifier;
 
 mod asr;
@@ -365,15 +376,17 @@ fn env_path(name: &str) -> Option<PathBuf> {
     std::path::absolute(PathBuf::from(path)).ok()
 }
 
+/// Each update of these tables is complete, so a panic elsewhere leaves them usable.
+fn lock<T>(value: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    value
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 fn nonce() -> io::Result<String> {
-    use std::fmt::Write;
     let mut bytes = [0; 16];
     getrandom::fill(&mut bytes).map_err(|_| io::Error::other("Cannot generate a model work ID"))?;
-    let mut hex = String::with_capacity(32);
-    for byte in bytes {
-        write!(hex, "{byte:02x}").expect("String cannot fail to write");
-    }
-    Ok(hex)
+    Ok(vis_codec::etag::hex(&bytes))
 }
 
 fn failure(err: impl AsRef<str>) -> ApiError {

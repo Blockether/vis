@@ -1,4 +1,21 @@
 //! Generate the contract projections consumed by the gateway and clients.
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice
+    )
+)]
+#![expect(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "This developer tool must stop on a contract it cannot read"
+)]
+
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 

@@ -1,4 +1,15 @@
 //! Common paths and arguments for standalone development binaries.
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice
+    )
+)]
+
 pub mod lint_ratchet;
 
 use std::io;

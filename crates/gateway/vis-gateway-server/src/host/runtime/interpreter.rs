@@ -244,6 +244,10 @@ const IMPLEMENTATION: &str = "cpython";
 pub(super) const PORTABLE: &str = "micropython";
 
 /// The portable fallback shares the built-in language's naming rules.
+#[expect(
+    clippy::expect_used,
+    reason = "The build embeds this descriptor, and the interpreter tests parse it"
+)]
 pub(in crate::host) static LANGUAGE: LazyLock<vis_guest::runtime::Descriptor> =
     LazyLock::new(|| {
         vis_guest::runtime::package::parse_descriptor(include_bytes!(

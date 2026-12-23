@@ -1,5 +1,16 @@
 //! Offline contract helpers for tests. Do not link this crate into a gateway.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice
+    )
+)]
+
 pub mod schedules;
 
 use jsonschema::{Draft, Retrieve, Uri};
@@ -101,6 +112,7 @@ fn validator(reference: &str) -> Result<Arc<jsonschema::Validator>, String> {
     Ok(validator)
 }
 
+#[expect(clippy::panic, reason = "A test helper fails its test with a panic")]
 #[track_caller]
 pub fn assert_schema(file: &str, def_name: &str, value: &Value) {
     if let Err(error) = validate_schema(file, def_name, value) {
@@ -109,6 +121,7 @@ pub fn assert_schema(file: &str, def_name: &str, value: &Value) {
 }
 
 /// Read JSON from `contract/fixtures`. The `.json` suffix is optional.
+#[expect(clippy::panic, reason = "A test helper fails its test with a panic")]
 #[track_caller]
 pub fn load_fixture(name: &str) -> Value {
     read("fixtures", name).unwrap_or_else(|e| panic!("Cannot load fixture {name:?}: {e}"))

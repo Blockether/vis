@@ -103,8 +103,11 @@ fn split_glob_for(rule: &str, windows: bool) -> Option<(&str, &str)> {
     } else {
         0
     };
-    let index = prefix + rule[prefix..].find(glob_character)?;
-    let Some(slash) = rule[..index].rfind(|c| c == '/' || (windows && c == '\\')) else {
+    let index = prefix + rule.get(prefix..)?.find(glob_character)?;
+    let Some(slash) = rule
+        .get(..index)?
+        .rfind(|c| c == '/' || (windows && c == '\\'))
+    else {
         return Some(("", rule));
     };
     let drive_root = windows
@@ -114,7 +117,7 @@ fn split_glob_for(rule: &str, windows: bool) -> Option<(&str, &str)> {
             [b'A'..=b'Z' | b'a'..=b'z', b':']
         );
     let end = slash + usize::from(slash == 0 || drive_root);
-    Some((&rule[..end], &rule[slash + 1..]))
+    Some((rule.get(..end)?, rule.get(slash + 1..)?))
 }
 
 // Use one separator in the pattern and in the path that it matches.
@@ -175,10 +178,9 @@ fn glob_expression(glob: &str) -> Result<String, InvalidRule> {
                     if ch == '-'
                         && !negated
                         && last.is_some_and(|start| start < '/')
-                        && chars.peek().is_some_and(|&end| end > '/' && end != ']')
+                        && let Some(end) = chars.next_if(|&end| end > '/' && end != ']')
                     {
                         out.push_str("-.");
-                        let end = chars.next().expect("Range endpoint");
                         if end > '0' {
                             out.push_str("0-");
                         }

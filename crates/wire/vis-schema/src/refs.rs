@@ -6,6 +6,10 @@ use std::{collections::BTreeMap, sync::OnceLock};
 pub(crate) const META: &str = "https://json-schema.org/draft/2020-12/schema";
 pub(crate) const DEPTH: usize = 192;
 
+#[expect(
+    clippy::expect_used,
+    reason = "vis-gen checks the embedded meta-schema against its source"
+)]
 pub(crate) fn bundled() -> &'static [Value] {
     static DOCS: OnceLock<Vec<Value>> = OnceLock::new();
     DOCS.get_or_init(|| {

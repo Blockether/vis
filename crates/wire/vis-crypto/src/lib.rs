@@ -1,5 +1,15 @@
 //! Key imports are structural only. The caller chooses the expected algorithm from trusted
 //! policy. A matching tag and length do not validate a key or prove ownership.
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice
+    )
+)]
 #![forbid(unsafe_code)]
 
 mod canonical;

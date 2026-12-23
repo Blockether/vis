@@ -108,7 +108,7 @@ fn argument(mut s: &str) -> Option<&str> {
         b'[' => ']',
         _ => return strings(s),
     };
-    s = trivia(&s[1..]);
+    s = trivia(s.get(1..)?);
     while !s.starts_with(end) {
         s = strings(s)?;
         let Some(next) = s.strip_prefix(',') else {
@@ -136,9 +136,9 @@ fn literal(s: &str) -> Option<&str> {
         .into_iter()
         .find(|q| s.starts_with(q))?;
     let delimiter = quote.chars().next()?;
-    let mut s = &s[quote.len()..];
+    let mut s = s.strip_prefix(quote)?;
     loop {
-        s = &s[s.find([delimiter, '\\'])?..];
+        s = s.get(s.find([delimiter, '\\'])?..)?;
         if let Some(rest) = s.strip_prefix(quote) {
             return Some(rest);
         }

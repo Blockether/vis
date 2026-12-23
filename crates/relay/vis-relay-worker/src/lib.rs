@@ -1,4 +1,15 @@
 //! Cloudflare supplies streams, fetch and rate limits through request-scoped callbacks.
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice
+    )
+)]
+
 use js_sys::{Function, Promise, Uint8Array};
 use vis_relay_core::{Host, Limit, Post, Relay, TooLarge, Unavailable};
 use wasm_bindgen::prelude::*;

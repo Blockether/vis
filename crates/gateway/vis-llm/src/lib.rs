@@ -1,5 +1,16 @@
 //! The turn driver uses provider protocols through local host ports. The
 //! `native` feature adds the TLS transport of the host (`native`).
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice
+    )
+)]
+
 pub mod cache_warmer;
 mod driver;
 mod fleet;

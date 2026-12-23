@@ -205,15 +205,16 @@ fn binding(alias: &str, name: &str, row: &Value, kind: McpKind, words: &Names) -
             later.push(json!({"name":field,"kind":"keyword_only","required":false}));
         }
     }
-    let rest = open.then(|| {
+    let rest = if open {
         ["extra", "extra_args", "more_args"]
             .into_iter()
             .map(str::to_owned)
             .chain(std::iter::once("vis_extra".to_owned()))
             .chain((1..).map(|i| format!("vis_extra_{i}")))
             .find(|name| !properties.contains_key(name) && !words.contains(name))
-            .expect("finite reserved names")
-    });
+    } else {
+        None
+    };
     let mut params = first;
     params.extend(later);
     if let Some(rest) = &rest {

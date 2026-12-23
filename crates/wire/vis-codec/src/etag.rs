@@ -2,7 +2,6 @@
 
 use crate::wire::{EngineValue, Error, json_str};
 use ring::digest::{Context, SHA256};
-use std::fmt::Write;
 
 /// SHA-256 for an input that arrives in parts. `ring` finds the CPU
 /// instructions at run time on each host, Windows on Arm included.
@@ -61,12 +60,13 @@ impl Sha256Hex {
     }
 }
 
-fn hex(bytes: &[u8; 32]) -> String {
-    let mut hex = String::with_capacity(64);
-    for byte in bytes {
-        write!(hex, "{byte:02x}").expect("String cannot fail to write");
-    }
-    hex
+/// Lowercase hex, two digits per byte.
+pub fn hex(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .flat_map(|byte| [byte >> 4, byte & 15])
+        .filter_map(|digit| char::from_digit(digit.into(), 16))
+        .collect()
 }
 
 pub fn sha256(bytes: &[u8]) -> [u8; 32] {
@@ -102,7 +102,7 @@ pub fn hmac_sha256_hex(key: &[u8], parts: &[&[u8]]) -> String {
 }
 
 pub fn strong_etag(body: &[u8]) -> String {
-    format!("\"{}\"", &sha256_hex(body)[..32])
+    format!("\"{:.32}\"", sha256_hex(body))
 }
 
 /// A weak validator for bytes already written in the required JSON dialect.

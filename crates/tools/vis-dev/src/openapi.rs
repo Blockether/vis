@@ -1,4 +1,10 @@
 //! OpenAPI 3.1 projection of the canonical gateway schema.
+#![expect(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "The generator must stop on a contract it cannot read"
+)]
 
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, path::Path};

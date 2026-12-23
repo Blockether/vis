@@ -8,6 +8,17 @@
 //! `--pii` also masks or reports personal data: emails, phones, cards, IBANs, PESEL, NIP,
 //! REGON and SSN.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice
+    )
+)]
+
 use std::io::{self, Read, Write};
 
 fn main() -> io::Result<()> {
