@@ -5,7 +5,6 @@ import { BrandLogo } from './BrandLogo';
 import { useBrand, VIS_NAME } from '../lib/brand';
 import { recordDiagnostic } from '../lib/diagnostics';
 import { Button } from '@/components/ui/button';
-import { Text } from '@/components/ui/text';
 
 /** The deterministic recovery surface; the boundary only supplies the caught message. */
 export function ErrorFallback({ message, onReload }: { message: string; onReload: () => void }) {
@@ -13,14 +12,8 @@ export function ErrorFallback({ message, onReload }: { message: string; onReload
   return (
     <main className="flex min-h-svh flex-col items-center justify-center gap-6 bg-ink px-(--layout-safe-left-xl) py-(--layout-safe-top-xl) text-center text-white">
       <BrandLogo alt={name} className="h-14 w-auto max-w-full object-contain sm:h-16" />
-      <Text as="p" variant="description" role="alert" className="max-w-sm text-balance">
-        Your sessions are on the gateway. Your drafts are on this device.
-      </Text>
+      <span role="alert" className="sr-only">This screen couldn’t load.</span>
       <div className="flex w-full max-w-sm flex-col items-center gap-3">
-        <Button type="button" className="inline-flex items-center gap-(--layout-sm)" nativeClick onClick={onReload}>
-          <RotateCw aria-hidden className="size-3.5" />
-          Reload {name}
-        </Button>
         {message.trim() && (
           <details className="group w-full text-dialog-hint type-trace-detail">
             <summary className="mx-auto flex min-h-8 w-fit cursor-pointer list-none items-center gap-1 hover:text-accent-ink [&::-webkit-details-marker]:hidden">
@@ -32,6 +25,10 @@ export function ErrorFallback({ message, onReload }: { message: string; onReload
             </pre>
           </details>
         )}
+        <Button type="button" className="inline-flex items-center gap-(--layout-sm)" nativeClick onClick={onReload}>
+          <RotateCw aria-hidden className="size-3.5" />
+          Reload {name}
+        </Button>
       </div>
     </main>
   );

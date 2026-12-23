@@ -10,6 +10,8 @@ it('keeps recovery prominent and technical details closed until requested', () =
   expect(screen.getByRole('img', { name: 'Vis' })).toBeVisible();
   expect(screen.queryByRole('heading')).toBeNull();
   const reload = screen.getByRole('button', { name: 'Reload Vis' });
+  expect(screen.queryByText(/Your sessions are on the gateway/)).toBeNull();
+  expect(screen.getByText('Technical details').compareDocumentPosition(reload) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(reload).toHaveClass('bg-accent');
   expect(screen.getByText(message)).not.toBeVisible();
   fireEvent.click(screen.getByText('Technical details'));
