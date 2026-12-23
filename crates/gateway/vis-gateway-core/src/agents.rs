@@ -1119,6 +1119,12 @@ fn priority_list(setting: &Value) -> &Value {
     }
 }
 
+/// The provider and model pairs of a routing setting, in order.
+pub(crate) fn listed_pairs(setting: &Value) -> Vec<ModelPin> {
+    let list = priority_list(setting).as_array().into_iter().flatten();
+    list.filter_map(model_pair).collect()
+}
+
 /// Resolve against one project catalog and its cached limits, never a request per model.
 fn ordered_routes(
     setting: &Value,
@@ -1127,19 +1133,19 @@ fn ordered_routes(
 ) -> Vec<ModelPin> {
     let mut listed = Vec::new();
     let mut live = Vec::new();
-    for pair in priority_list(setting)
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(model_pair)
-    {
+    // A list names one provider for many models.
+    let mut checked = BTreeMap::new();
+    for pair in listed_pairs(setting) {
         let Some(row) = rows.iter().find(|row| row.provider == pair.provider) else {
             continue;
         };
         if !row.is_usable || !row.models.contains(&pair.model) {
             continue;
         }
-        if ready(&pair.provider) {
+        if *checked
+            .entry(pair.provider.clone())
+            .or_insert_with(|| ready(&pair.provider))
+        {
             live.push(pair.clone());
         }
         listed.push(pair);
@@ -1159,7 +1165,8 @@ async fn configured_routes(
     if priority_list(&setting).as_array().is_none_or(Vec::is_empty) {
         return Ok(None);
     }
-    let rows = gw.services().routing.route_rows(sid).await?;
+    let wanted = listed_pairs(&setting);
+    let rows = gw.services().routing.route_rows(sid, &wanted).await?;
     scoped_routes(gw, &setting, &rows, sid).await
 }
 
@@ -2616,8 +2623,11 @@ mod tests {
                     vec![previous.clone()],
                 ] {
                     let fleet = json!({"providers":[{"id":provider,"models":models}]});
-                    let routes =
-                        ordered_routes(&setting, &RouteRow::from_snapshot(&fleet), |_| true);
+                    let routes = ordered_routes(
+                        &setting,
+                        &RouteRow::from_snapshot(&fleet, &listed_pairs(&setting)),
+                        |_| true,
+                    );
                     assert_eq!(routes[0].model, *models.last().unwrap());
                     assert_eq!(routes.len(), models.len());
                 }
@@ -2638,20 +2648,32 @@ mod tests {
         ] {
             let setting = json!({"mode":"recommended", "preset":preset,"custom":[]});
             assert_eq!(
-                ordered_routes(&setting, &RouteRow::from_snapshot(&fleet), |_| true)[0].model,
+                ordered_routes(
+                    &setting,
+                    &RouteRow::from_snapshot(&fleet, &listed_pairs(&setting)),
+                    |_| true
+                )[0]
+                .model,
                 model
             );
         }
         let custom = json!({"mode":"custom","preset":"balanced","custom":[
             {"provider":"other","model":"missing"}, {"provider":"other","model":"local"},
             {"provider":"openai-codex","model":"gpt-6-luna"}]});
-        let routes = ordered_routes(&custom, &RouteRow::from_snapshot(&fleet), |id| {
-            id != "other"
-        });
+        let routes = ordered_routes(
+            &custom,
+            &RouteRow::from_snapshot(&fleet, &listed_pairs(&custom)),
+            |id| id != "other",
+        );
         assert_eq!(routes.len(), 1);
         assert_eq!(routes[0].model, "gpt-6-luna");
         assert_eq!(
-            ordered_routes(&custom, &RouteRow::from_snapshot(&fleet), |_| false)[0].model,
+            ordered_routes(
+                &custom,
+                &RouteRow::from_snapshot(&fleet, &listed_pairs(&custom)),
+                |_| false
+            )[0]
+            .model,
             "local"
         );
     }
@@ -2698,7 +2720,7 @@ mod tests {
             ready(scoped_routes(
                 &gw,
                 &setting,
-                &RouteRow::from_snapshot(&fleet),
+                &RouteRow::from_snapshot(&fleet, &listed_pairs(&setting)),
                 sid,
             ))
             .unwrap()

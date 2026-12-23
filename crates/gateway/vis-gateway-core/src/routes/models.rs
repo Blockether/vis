@@ -108,7 +108,10 @@ async fn creation_snapshot(
     let fleet = router
         .snapshot_scoped(crate::services::Probe::None, &facts.session.id)
         .await?;
-    let rows = crate::services::RouteRow::from_snapshot(&fleet);
+    let rows = crate::services::RouteRow::from_snapshot(
+        &fleet,
+        &crate::agents::listed_pairs(&settings.routing),
+    );
     let default = if let Some(routes) =
         crate::agents::scoped_routes(g, &settings.routing, &rows, &facts.session.id).await?
     {

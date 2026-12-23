@@ -669,10 +669,42 @@ fn never_ran(step: &serde_json::Value, status: &str) {
 }
 
 fn stored_steps(db: &SqliteStore, turn: &str) -> Vec<serde_json::Value> {
-    db.turns_steps(&[turn.to_owned()]).unwrap()[turn]
+    db.turns_steps(&[turn.to_owned()], None).unwrap()[turn]
         .iter()
         .map(|row| row.step.clone())
         .collect()
+}
+
+#[test]
+fn a_limited_read_keeps_the_revisions_of_earlier_steps() {
+    let db = SqliteStore::memory().unwrap();
+    let sid = session(&db);
+    let turn = turn(&db, &sid, "steps");
+    for position in 1..=4 {
+        let step = serde_json::json!({"id":format!("{turn}:{position}"),"position":position,
+            "revision":position + 1,"status":"done","blocks":[],"thinking":"Long text."});
+        assert!(db.step_put(&turn, None, &step).unwrap());
+    }
+    let ids = [turn.clone()];
+    let whole = db.turns_steps(&ids, None).unwrap().remove(&turn).unwrap();
+    let read = |newest| {
+        db.turns_steps(&ids, Some(newest))
+            .unwrap()
+            .remove(&turn)
+            .unwrap()
+    };
+    let limited = read(2);
+    assert_eq!(limited[2..], whole[2..]);
+    for (short, full) in limited[..2].iter().zip(&whole) {
+        assert_eq!(short.position, full.position);
+        assert_eq!(
+            short.step,
+            serde_json::json!({"id":full.step["id"],"position":full.step["position"],
+                "revision":full.step["revision"],"status":full.step["status"]})
+        );
+    }
+    assert_eq!(read(4), whole);
+    assert_eq!(read(9), whole);
 }
 
 #[test]

@@ -241,6 +241,7 @@ pub(super) fn transcript_window(
     let query = TranscriptQuery {
         limit,
         offset,
+        step_limit: iteration_limit,
         attachments: if req.query_raw("attachments").as_deref() == Some("descriptors") {
             TranscriptAttachments::Descriptors
         } else {

@@ -51,14 +51,16 @@ fn left_open(turn: &db::Turn) -> Option<Status> {
     Some(turn_status(turn)).filter(|state| matches!(state, Status::Cancelled | Status::Interrupted))
 }
 
-/// The steps of the latest attempt of each turn.
+/// The steps of the latest attempt of each turn. With `newest`, an earlier stored step of
+/// a turn has only its id, position, revision and status.
 pub(super) fn load(
     db: &dyn db::Store,
     sid: &str,
     turns: &BTreeMap<String, db::Turn>,
+    newest: Option<usize>,
 ) -> db::Result<BTreeMap<String, TurnSteps>> {
     let ids: Vec<_> = turns.keys().cloned().collect();
-    let mut stored = db.turns_steps(&ids)?;
+    let mut stored = db.turns_steps(&ids, newest)?;
     let calls = db.turns_iteration_usage(&ids)?;
     // Only a turn of an earlier Vis has calls without a stored step.
     let old: Vec<_> = ids

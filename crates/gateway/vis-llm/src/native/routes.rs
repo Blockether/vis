@@ -503,13 +503,9 @@ impl Routes {
     async fn fleet(&self, probe: Probe) -> Value {
         self.scoped_fleet(probe, Vec::new()).await
     }
-    /// The providers of the machine and of a project, after the checks that `probe` allows.
-    /// Drop the project rows that the person removed.
-    async fn checked_fleet(
-        &self,
-        probe: Probe,
-        project: &mut Vec<ProjectProviderRow>,
-    ) -> Vec<router::Provider> {
+    /// Drop the project rows that the person removed, then make the checks of the machine
+    /// providers that `probe` allows.
+    async fn check_fleet(&self, probe: Probe, project: &mut Vec<ProjectProviderRow>) {
         if !project.is_empty() {
             let config = self.credentials.config.borrow();
             project.retain(|row| !config.suppressed.contains(&row.provider.id));
@@ -538,18 +534,17 @@ impl Routes {
             }));
         }
         poll_rows(work).await;
+    }
+    async fn scoped_fleet(&self, probe: Probe, mut project: Vec<ProjectProviderRow>) -> Value {
+        self.check_fleet(probe, &mut project).await;
         let mut fleet = self.driver.fleet();
-        for row in project.iter() {
+        for row in &project {
             if let Some(base) = fleet.iter_mut().find(|p| p.id == row.provider.id) {
                 *base = row.provider.clone();
             } else {
                 fleet.push(row.provider.clone());
             }
         }
-        fleet
-    }
-    async fn scoped_fleet(&self, probe: Probe, mut project: Vec<ProjectProviderRow>) -> Value {
-        let fleet = self.checked_fleet(probe, &mut project).await;
         let config = self.driver.config();
         let (primary, fallback) = router::selections(&fleet, config.tags.view());
         let rows = fleet
@@ -1075,27 +1070,46 @@ impl Routing for Routes {
         let project = self.hooks.project_fleet(session, probe);
         Box::pin(async move { Ok(self.scoped_fleet(probe, project.await?).await) })
     }
-    fn route_rows<'a>(&'a self, session: &'a str) -> ApiFuture<'a, Vec<RouteRow>> {
+    fn route_rows<'a>(
+        &'a self,
+        session: &'a str,
+        wanted: &'a [ModelPin],
+    ) -> ApiFuture<'a, Vec<RouteRow>> {
         Box::pin(async move {
             let mut project = self.hooks.project_fleet(session, Probe::None).await?;
-            let fleet = self.checked_fleet(Probe::None, &mut project).await;
-            let rows = fleet.iter().map(|row| {
-                let own = project.iter().find(|own| own.provider.id == row.id);
-                let is_usable = row.shared.is_some()
-                    || own
-                        .map(|own| own.status.clone())
-                        .or_else(|| self.driver.probe_status(&row.id))
-                        .is_none_or(|status| RouteRow::is_usable(&status));
-                RouteRow {
-                    provider: row.id.clone(),
-                    is_usable,
-                    models: catalog::offered_models(preset(&row.id).copied(), &row.models)
-                        .into_iter()
-                        .map(|model| model.name.clone())
-                        .collect(),
+            self.check_fleet(Probe::None, &mut project).await;
+            let row = |provider: &router::Provider, status: Option<&Value>| RouteRow {
+                provider: provider.id.clone(),
+                is_usable: provider.shared.is_some() || status.is_none_or(RouteRow::is_usable),
+                models: wanted
+                    .iter()
+                    .filter(|pin| pin.provider == provider.id)
+                    .filter(|pin| {
+                        let preset = preset(&provider.id).copied();
+                        let mut named = provider.models.iter().filter(|m| m.name == pin.model);
+                        named.any(|model| catalog::offered(preset, model))
+                    })
+                    .map(|pin| pin.model.clone())
+                    .collect(),
+            };
+            let is_wanted = |id: &str| wanted.iter().any(|pin| pin.provider == id);
+            // A project row replaces the machine row of the same provider.
+            let mut rows: Vec<_> = project
+                .iter()
+                .filter(|own| is_wanted(&own.provider.id))
+                .map(|own| row(&own.provider, Some(&own.status)))
+                .collect();
+            self.driver.with_rows(|machine| {
+                for provider in machine {
+                    if is_wanted(&provider.id)
+                        && !project.iter().any(|own| own.provider.id == provider.id)
+                    {
+                        let status = self.driver.probe_status(&provider.id);
+                        rows.push(row(provider, status.as_ref()));
+                    }
                 }
             });
-            Ok(rows.collect())
+            Ok(rows)
         })
     }
     fn default_model(&self) -> ApiFuture<'_, ModelPin> {

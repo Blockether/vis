@@ -1150,7 +1150,7 @@ impl Store for NativeStore {
                 return Ok(None);
             };
             let row = BTreeMap::from([(turn.clone(), row)]);
-            let mut found = steps::load(&*w.db, &id, &row)?;
+            let mut found = steps::load(&*w.db, &id, &row, None)?;
             Ok(Some(found.remove(&turn).unwrap_or_default().steps))
         })
     }

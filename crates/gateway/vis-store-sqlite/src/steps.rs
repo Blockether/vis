@@ -163,25 +163,39 @@ pub(crate) fn link(db: &Connection, state: &str, position: i64, call: Option<&st
 pub(crate) fn turns_steps_on(
     db: &Connection,
     ids: &[String],
+    newest: Option<usize>,
 ) -> Result<BTreeMap<String, Vec<StoredStep>>> {
+    // SQLite reads a negative limit as no limit.
+    let newest = newest.map_or(-1, |count| i64::try_from(count).unwrap_or(i64::MAX));
     let mut found: BTreeMap<String, Vec<StoredStep>> =
         ids.iter().map(|id| (id.clone(), Vec::new())).collect();
     for batch in ids.chunks(500) {
         for (turn, mut step) in rows(
             db,
-            "SELECT s.session_turn_soul_id,p.position,p.iteration_id,p.view
-             FROM session_turn_state s JOIN session_turn_step p ON p.session_turn_state_id=s.id
-             WHERE s.session_turn_soul_id IN (SELECT value FROM json_each(?1))
-             AND s.version=(SELECT max(x.version) FROM session_turn_state x WHERE x.session_turn_soul_id=s.session_turn_soul_id)
+            "WITH latest AS MATERIALIZED (SELECT value turn,(SELECT id FROM session_turn_state
+                 WHERE session_turn_soul_id=value ORDER BY version DESC LIMIT 1) state FROM json_each(?1)),
+             whole AS MATERIALIZED (SELECT turn,state,CASE WHEN ?2<0 THEN 0 ELSE coalesce(
+                 (SELECT position FROM session_turn_step WHERE session_turn_state_id=state
+                 ORDER BY position DESC LIMIT 1 OFFSET ?2),0) END after FROM latest)
+             SELECT whole.turn,p.position,p.iteration_id,p.revision,p.status,
+                 CASE WHEN p.position>whole.after THEN p.view END view
+             FROM whole JOIN session_turn_step p ON p.session_turn_state_id=whole.state
              ORDER BY p.position",
-            [serde_json::to_string(batch)?],
+            params![serde_json::to_string(batch)?, newest],
             |r| {
+                let turn: String = r.get(0)?;
+                let position: i64 = r.get(1)?;
+                let step = match packed_json::json(r, "view")? {
+                    Some(step) => step,
+                    None => serde_json::json!({"id":format!("{turn}:{position}"),"position":position,
+                        "revision":r.get::<_, i64>(3)?,"status":r.get::<_, String>(4)?}),
+                };
                 Ok((
-                    r.get::<_, String>(0)?,
+                    turn,
                     StoredStep {
-                        position: r.get(1)?,
+                        position,
                         iteration_id: r.get(2)?,
-                        step: packed_json::json(r, "view")?.unwrap_or_default(),
+                        step,
                     },
                 ))
             },
@@ -306,8 +320,12 @@ impl StepStore for SqliteStore {
         })
     }
 
-    fn turns_steps(&self, ids: &[String]) -> vis_store::Result<BTreeMap<String, Vec<StoredStep>>> {
-        self.read(|db| turns_steps_on(db, ids))
+    fn turns_steps(
+        &self,
+        ids: &[String],
+        newest: Option<usize>,
+    ) -> vis_store::Result<BTreeMap<String, Vec<StoredStep>>> {
+        self.read(|db| turns_steps_on(db, ids, newest))
     }
 
     fn unfinished_steps(

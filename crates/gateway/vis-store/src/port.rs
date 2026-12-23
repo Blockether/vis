@@ -240,7 +240,13 @@ pub trait StepStore {
     /// Upsert the step of the latest attempt by its position. A lower or equal
     /// revision changes nothing. With `state`, write only while that run is active.
     fn step_put(&self, turn_id: &str, state: Option<&str>, step: &Value) -> Result<bool>;
-    fn turns_steps(&self, ids: &[String]) -> Result<BTreeMap<String, Vec<StoredStep>>>;
+    /// The steps of each turn. With `newest`, only that many of the last steps are read in
+    /// full. An earlier one has only its id, position, revision and status.
+    fn turns_steps(
+        &self,
+        ids: &[String],
+        newest: Option<usize>,
+    ) -> Result<BTreeMap<String, Vec<StoredStep>>>;
     /// The steps of each turn that the turn left before their model call was saved.
     fn unfinished_steps(&self, ids: &[String]) -> Result<BTreeMap<String, Vec<ReplayIteration>>>;
     /// The steps of each turn that received messages of the user, with nothing else.

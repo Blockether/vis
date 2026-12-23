@@ -212,6 +212,9 @@ pub enum ForkOutcome {
 pub struct TranscriptQuery {
     pub limit: Option<i64>,
     pub offset: Option<i64>,
+    /// Read this many of the newest stored steps of each turn in full. An earlier one has
+    /// only its id, position, revision and status.
+    pub step_limit: Option<usize>,
     pub attachments: TranscriptAttachments,
 }
 

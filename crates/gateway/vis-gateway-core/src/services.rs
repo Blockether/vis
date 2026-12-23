@@ -26,6 +26,7 @@ pub struct RouteRow {
     pub provider: String,
     /// False only when a check found that nobody is signed in.
     pub is_usable: bool,
+    /// The wanted models that the provider offers.
     pub models: Vec<String>,
 }
 
@@ -35,16 +36,20 @@ impl RouteRow {
         status["is_authenticated"] != false || status["auth_state"] == "unverified"
     }
 
-    /// The rows of a whole catalog snapshot.
-    pub fn from_snapshot(snapshot: &Value) -> Vec<Self> {
+    /// The rows of a whole catalog snapshot, with the models that `wanted` names.
+    pub fn from_snapshot(snapshot: &Value, wanted: &[ModelPin]) -> Vec<Self> {
         let rows = snapshot["providers"].as_array().into_iter().flatten();
         rows.filter_map(|row| {
-            let models = row["models"].as_array().into_iter().flatten();
+            let provider = row["id"].as_str()?;
+            let offered = row["models"].as_array().into_iter().flatten();
             Some(Self {
-                provider: row["id"].as_str()?.to_owned(),
+                provider: provider.to_owned(),
                 is_usable: Self::is_usable(&row["status"]),
-                models: models
-                    .filter_map(|model| model.as_str().map(str::to_owned))
+                models: wanted
+                    .iter()
+                    .filter(|pin| pin.provider == provider)
+                    .filter(|pin| offered.clone().any(|model| *model == pin.model))
+                    .map(|pin| pin.model.clone())
                     .collect(),
             })
         })
@@ -68,12 +73,16 @@ pub trait Routing {
         self.snapshot(probe)
     }
 
-    /// The providers and models of `snapshot_scoped`, without the details that only a
-    /// picker shows. Each open of a session asks for them.
-    fn route_rows<'a>(&'a self, session: &'a str) -> ApiFuture<'a, Vec<RouteRow>> {
+    /// The providers of `snapshot_scoped` that `wanted` names, without the details that
+    /// only a picker shows. Each open of a session asks for them.
+    fn route_rows<'a>(
+        &'a self,
+        session: &'a str,
+        wanted: &'a [ModelPin],
+    ) -> ApiFuture<'a, Vec<RouteRow>> {
         Box::pin(async move {
             let snapshot = self.snapshot_scoped(Probe::None, session).await?;
-            Ok(RouteRow::from_snapshot(&snapshot))
+            Ok(RouteRow::from_snapshot(&snapshot, wanted))
         })
     }
 

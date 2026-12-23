@@ -579,15 +579,25 @@ impl ModelDriver {
     /// Return the current verdict without claiming a half-open provider.
     /// A provider is available while any of its accounts is.
     pub fn route_available(&self, provider: &str) -> bool {
-        core::iter::once(None)
-            .chain(self.fallback_accounts(provider).into_iter().map(Some))
-            .any(|account| self.account_available(provider, account.as_deref()))
+        // Each list of the accounts reads their files, so read it once.
+        let accounts = self.0.credentials.accounts(provider);
+        let primary = accounts.iter().find(|a| a.is_primary);
+        self.key_available(provider, primary.map(|a| a.id.as_str()), true)
+            || accounts
+                .iter()
+                .filter(|a| !a.is_primary)
+                .any(|a| self.key_available(provider, Some(&a.id), false))
     }
 
     pub fn account_available(&self, provider: &str, account: Option<&str>) -> bool {
-        let key = self.health_key(provider, account);
+        let id = self.account_id(provider, account);
+        self.key_available(provider, id.as_deref(), account.is_none())
+    }
+
+    fn key_available(&self, provider: &str, id: Option<&str>, is_primary: bool) -> bool {
+        let key = router::account_key(provider, id);
         // The sign-in probe checks the primary account only.
-        !(account.is_none() && self.auth_rejected(provider))
+        !(is_primary && self.auth_rejected(provider))
             && matches!(
                 self.health(&key).borrow().admission(&key, self.now(), true),
                 Admission::Ready | Admission::Trial
@@ -619,22 +629,24 @@ impl ModelDriver {
             .collect()
     }
 
+    /// Read the provider rows in place. They do not have their accounts: use `fleet`.
+    pub fn with_rows<R>(&self, read: impl FnOnce(&[router::Provider]) -> R) -> R {
+        let mut rows = self.0.rows.borrow_mut();
+        read(rows.get_or_insert_with(|| {
+            let config = self.0.config.borrow();
+            let live = self.0.live.borrow();
+            let models = |id| live.get(id).map(Vec::as_slice).unwrap_or_default();
+            config
+                .providers
+                .iter()
+                .map(|def| def.row(&self.0.catalog, models(&def.id)))
+                .collect()
+        }))
+    }
+
     pub fn fleet(&self) -> Vec<router::Provider> {
+        let mut fleet = self.with_rows(<[router::Provider]>::to_vec);
         let config = self.0.config.borrow();
-        let mut fleet = self
-            .0
-            .rows
-            .borrow_mut()
-            .get_or_insert_with(|| {
-                let live = self.0.live.borrow();
-                let models = |id| live.get(id).map(Vec::as_slice).unwrap_or_default();
-                config
-                    .providers
-                    .iter()
-                    .map(|def| def.row(&self.0.catalog, models(&def.id)))
-                    .collect()
-            })
-            .clone();
         // Accounts can change without a new configuration.
         for (row, def) in fleet.iter_mut().zip(&config.providers) {
             if !def.project {

@@ -75,7 +75,7 @@ pub(super) fn load(
     let page = db.session_turn_window(sid, query.limit.unwrap_or(i64::MAX), query.offset)?;
     let ids = page.turns.into_iter().map(|t| t.id).collect::<Vec<_>>();
     let mut turns = db.session_read_turns(sid, &ids)?;
-    let mut steps = steps::load(db, sid, &turns)?;
+    let mut steps = steps::load(db, sid, &turns, query.step_limit)?;
     // The routing trace of a fallback call is only in the logs.
     let fallbacks = steps
         .values()
@@ -210,7 +210,7 @@ pub(super) fn history(
     let mut turns = db.session_read_turns(sid, &ids)?;
     let mut counts = db.turns_block_counts(&ids)?;
     let mut steps = if with_steps {
-        steps::load(db, sid, &turns)?
+        steps::load(db, sid, &turns, None)?
     } else {
         BTreeMap::new()
     };

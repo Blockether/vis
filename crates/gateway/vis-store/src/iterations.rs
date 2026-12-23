@@ -149,7 +149,8 @@ pub struct StoredStep {
     pub position: i64,
     /// The model call of this step, once it is saved.
     pub iteration_id: Option<String>,
-    /// `gateway.json` `$defs/step`, as the gateway sends it.
+    /// `gateway.json` `$defs/step`, as the gateway sends it. An earlier step of a limited
+    /// read is only its `$defs/step_revision`.
     pub step: Value,
 }
 

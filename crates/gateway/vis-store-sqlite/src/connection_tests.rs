@@ -841,12 +841,12 @@ fn upgrades_generation_49_with_the_turn_steps_and_no_rewrite() {
     assert_eq!(calls(&store), old);
     // The old turn keeps its calls: a reader makes its steps from them.
     let ids = [turn.clone()];
-    assert!(store.turns_steps(&ids).unwrap()[&turn].is_empty());
+    assert!(store.turns_steps(&ids, None).unwrap()[&turn].is_empty());
     // A resumed old turn stores its next step.
     let step =
         json!({"id":format!("{turn}:2"),"position":2,"revision":1,"status":"running","blocks":[]});
     assert!(store.step_put(&turn, None, &step).unwrap());
-    assert_eq!(store.turns_steps(&ids).unwrap()[&turn][0].step, step);
+    assert_eq!(store.turns_steps(&ids, None).unwrap()[&turn][0].step, step);
 }
 
 /// The agent table of generations 47 to 50, with the step limit and the file grant.
