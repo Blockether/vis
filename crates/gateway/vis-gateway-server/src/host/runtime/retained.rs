@@ -5,6 +5,7 @@ use super::{AttachmentOwner, Policy, Session};
 use crate::compat::fs::MetadataExt;
 use crate::host::callbacks::TaskHandles;
 use serde_json::Value;
+#[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::{
     collections::BTreeMap,
@@ -18,7 +19,6 @@ use std::{
     time::Duration,
 };
 use tokio::time::Instant;
-#[cfg(unix)]
 use vis_codec::lock::Lock;
 
 const DEFAULT_TTL_MS: i64 = 60_000;

@@ -4,7 +4,7 @@ use super::*;
 use crate::host::extensions::loose_review::worker::{
     Access, Environment, Launch, Proxy, Services, ShellHost, Shells,
 };
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use vis_codec::lock::Lock;
 use vis_guest::runtime::{Fault, RuntimeFuture};
 
@@ -36,7 +36,7 @@ pub(in super::super) struct Shared {
     pub pool: Arc<pool::Pool>,
     pub resources: PathBuf,
     pub owner: String,
-    pub lanes: AtomicU32,
+    pub lanes: std::sync::atomic::AtomicU32,
 }
 
 struct Live {

@@ -760,8 +760,7 @@ pub(super) mod background {
                 let mut pending = pool.reserve(live(&counts)).unwrap();
                 let calls = std::sync::atomic::AtomicUsize::new(0);
                 let failed = pending.commit(|| {
-                    calls.set(calls.get() + 1);
-                    if calls.get() == 2 {
+                    if calls.fetch_add(1, Ordering::Relaxed) == 1 {
                         Err(io::Error::from(kind))
                     } else {
                         Ok(())
