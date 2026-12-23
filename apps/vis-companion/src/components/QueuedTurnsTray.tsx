@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 
 import type { GatewayClient } from '../lib/gateway';
 import { GatewayError, isCommandRequest } from '../lib/gateway';
@@ -6,7 +6,8 @@ import { hasPasteFence } from '../lib/paste';
 import { useCommands } from '../lib/command-registry';
 import type { QueuedTurn, QueuePausedInfo } from '../lib/types';
 import { MOTION_KEY, useListMotion } from '../lib/list-motion';
-import { ChevronIcon, PencilIcon, SendIcon, TrashIcon } from './icons';
+import { CollapsibleTrigger } from './ui/collapsible';
+import { CircleDashedIcon, ChevronIcon, PencilIcon, SendIcon, TrashIcon } from './icons';
 import { QueuedPreview } from './ChatContent';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -53,6 +54,8 @@ export function QueuedTurnsTray({
   const [resuming, setResuming] = useState(false);
   const [sendingAll, setSendingAll] = useState(false);
   const [editError, setEditError] = useState<{ turnId: string; message: string } | null>(null);
+  const [open, setOpen] = useState(true);
+  const listId = useId();
   const canMove = queued.length > 1;
   const markable = running ? queued.filter((item) => !item.sending && canSendNow(item)) : [];
   const unmarked = markable.filter((item) => item.deliver !== 'next_iteration');
@@ -70,7 +73,10 @@ export function QueuedTurnsTray({
   // C-x q s and C-x q e run the same actions as the tray.
   useCommands({
     'queue-send-all-now': !sendingAll && unmarked.length > 0 && sendAllNow,
-    'queue-edit': queued.length > 0 && (() => list.current?.focus()),
+    'queue-edit': queued.length > 0 && (() => {
+      setOpen(true);
+      requestAnimationFrame(() => list.current?.focus());
+    }),
   });
 
   const markBusy = (turnId: string, busy: boolean) => {
@@ -86,18 +92,22 @@ export function QueuedTurnsTray({
 
   return (
     <>
-      {/* The queue joins the composer card's top edge, styled like the @file list: bold title, no rules. */}
       {queued.length > 0 && (
         <div data-chip-frame className="@container overflow-clip border border-b-0 border-edge bg-panel">
-          <div className="flex items-center gap-(--layout-compact) px-(--layout-gutter) pt-(--layout-sm) pb-(--layout-xs) face-app type-caption emphasis-strong casing-heading text-dialog-foreground">
-            QUEUED
+          <div data-digest-row className={`relative flex h-[calc(var(--layout-header)-var(--layout-pixel))] items-center gap-(--layout-gap) px-(--layout-gutter) face-app type-team ${open ? 'border-b border-edge' : ''}`}>
+            <CollapsibleTrigger variant="chronology" size="lg" inlineChevron open={open} onOpenChange={setOpen}
+              aria-label={`Queued ${queued.length}`} aria-controls={listId} data-step-digest className="w-auto min-h-6 rhythm-trace after:absolute after:inset-0"
+              tally={<span className="figures-table type-control-detail text-dialog-hint">{queued.length}</span>}>
+              <CircleDashedIcon className="size-3.5 text-white" />
+              <span className="text-code-duration">Queued</span>
+            </CollapsibleTrigger>
             {paused && (
               <Button
                 variant="ghost" size="icon"
                 aria-label="Continue queue"
                 title="Continue queue"
                 disabled={resuming}
-                className="ml-auto shrink-0 text-inherit disabled:opacity-50"
+                className="relative ml-auto shrink-0 text-inherit disabled:opacity-50"
                 onClick={() => {
                   setResuming(true);
                   void client.resumeQueue(sid).catch(report).finally(() => setResuming(false));
@@ -111,25 +121,26 @@ export function QueuedTurnsTray({
               <Button
                 variant="default"
                 size="inline"
-                aria-label="Send all queued messages now"
-                title="Deliver every queued message into the running turn at its next step"
+                title="Add all eligible messages to the running turn at its next step"
                 disabled={sendingAll || unmarked.length === 0}
-                className="ml-auto shrink-0"
+                className="relative ml-auto shrink-0"
                 onClick={sendAllNow}
               >
-                Send all now
+                Steer all now
               </Button>
             )}
           </div>
           {/* Limit the tray to four rows and keep it from scrolling sideways. */}
           <div
             ref={list}
+            id={listId}
+            hidden={!open}
             role="region"
             aria-label="Queued messages"
             tabIndex={0}
-            className={`touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-[-2px] ${canMove ? 'max-h-[calc(4*2.75rem+3px)]' : 'max-h-[calc(4*2.25rem+3px)] mouse:max-h-[calc(4*2rem+3px)]'}`}
+            className="touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-[-2px] max-h-[calc(4*2.25rem+2*var(--layout-sm))] mouse:max-h-[calc(4*1.75rem+2*var(--layout-sm))]"
           >
-            <ul role="list" className="m-0 list-none pb-(--layout-compact)">
+            <ul role="list" className="m-0 list-none py-(--layout-sm)">
               {queued.map((item, index) => {
                 const isBusy = busyIds.has(item.turnId);
                 const actionsDisabled = isBusy || moving || !!item.sending;
@@ -141,36 +152,35 @@ export function QueuedTurnsTray({
                     {...{ [MOTION_KEY]: item.turnId }}
                     className={`flex min-h-9 items-center gap-(--layout-md) py-(--layout-compact) pr-(--layout-gutter) hover:bg-hover/60 mouse:min-h-7 mouse:py-(--layout-hairline) transition-[opacity,background-color] duration-150 motion-reduce:transition-none ${canMove ? 'pl-(--layout-action-gutter)' : 'pl-(--layout-gutter)'}${isBusy ? ' opacity-50' : ''}`}
                   >
-                    {/* One narrow column at the row start: up above down. */}
                     {canMove && (
-                      <div className="flex shrink-0 flex-col">
+                      <div className="flex shrink-0 items-center">
                         <Button
                           size="icon"
                           aria-label={`Move up queued message ${index + 1}`}
                           title="Move up"
                           variant="ghost"
-                          className="h-5! w-7! after:content-none disabled:opacity-25"
+                          className="size-6! mouse:size-5! after:content-none disabled:opacity-25"
                           disabled={moving || busyIds.size > 0 || !!item.sending || index === 0}
                           onClick={() => onMove(item, index)}
                         >
-                          <ChevronIcon open className="size-4 rotate-180" />
+                          <ChevronIcon open className="size-3 rotate-180" />
                         </Button>
                         <Button
                           size="icon"
                           aria-label={`Move down queued message ${index + 1}`}
                           title="Move down"
                           variant="ghost"
-                          className="h-5! w-7! after:content-none disabled:opacity-25"
+                          className="size-6! mouse:size-5! after:content-none disabled:opacity-25"
                           disabled={moving || busyIds.size > 0 || !!item.sending || index === queued.length - 1}
                           onClick={() => onMove(item, index + 2)}
                         >
-                          <ChevronIcon open className="size-4" />
+                          <ChevronIcon open className="size-3" />
                         </Button>
                       </div>
                     )}
                     {/* No row number: a person can move the rows, so the place is the order. */}
                     <div className="flex min-w-0 flex-1 items-baseline gap-(--layout-gap) face-app">
-                      <span className="min-w-0 flex-1 truncate type-caption emphasis-heading text-accent-ink">
+                      <span className="min-w-0 flex-1 truncate type-trace-detail text-white">
                         {hasPasteFence(item.preview) || (item.preview.includes('[IMAGE #') && item.attachments.length) ? (
                           <QueuedPreview item={item} client={client} sid={sid} />
                         ) : (

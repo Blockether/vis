@@ -39,6 +39,16 @@ const second: QueuedTurn = {
 
 describe('queued turns tray', () => {
 
+  it('folds the queue under a counted header and keeps its rows in order', () => {
+    render(<QueuedTurnsTray client={gateway()} sid="s" queued={[queued[0], second]}
+      running paused={null} onMove={vi.fn()} onEdit={noEdit} onError={vi.fn()} />);
+    const toggle = screen.getByRole('button', { name: 'Queued 2', expanded: true });
+    fireEvent.click(toggle);
+    expect(screen.queryByRole('region', { name: 'Queued messages' })).toBeNull();
+    fireEvent.click(toggle);
+    expect(screen.getAllByRole('listitem').map(row => row.textContent)).toEqual([queued[0].preview, second.preview]);
+  });
+
   // User report: a paste opened from the queue was as narrow as its chip, a word per line.
   it('opens a paste panel as wide as the queue, not the chip', () => {
     const preview = ['````vis-paste', '[Pasted #2: 1 line, 40B]', 'Zeby szukac dalej, potrzebuje dwoch rzeczy', '````', ' ddd'].join('\n');
@@ -263,8 +273,8 @@ describe('send now', () => {
       />,
     );
 
-    const all = screen.getByRole('button', { name: 'Send all queued messages now' });
-    expect(all).toHaveTextContent(/^Send all now$/);
+    const all = screen.getByRole('button', { name: 'Steer all now' });
+    expect(all).toHaveTextContent(/^Steer all now$/);
     fireEvent.click(all);
     expect(client.sendQueueNow).toHaveBeenCalledWith('session-1');
     await waitFor(() => expect(onError).toHaveBeenCalledWith('gateway away'));
@@ -284,7 +294,7 @@ describe('send now', () => {
         onError={onError}
       />,
     );
-    expect(screen.getByRole('button', { name: 'Send all queued messages now' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Steer all now' })).toBeDisabled();
   });
 
   it('offers no controls without a running turn and none on command rows', () => {
@@ -340,11 +350,11 @@ describe('send now', () => {
     expect(screen.getByRole('button', { name: 'Send queued message 2 now' })).toBeEnabled();
     // One markable row: its own button is enough, the header offers no Send all.
     expect(
-      screen.queryByRole('button', { name: 'Send all queued messages now' }),
+      screen.queryByRole('button', { name: 'Steer all now' }),
     ).not.toBeInTheDocument();
   });
 
-  // Regression, user report: one queued message showed "Send all now" next to its own
+  // Regression, user report: one queued message showed "Steer all now" next to its own
   // "Send it now". The header button starts at two markable rows.
   it('offers no header button for a single queued message', () => {
     render(
@@ -362,7 +372,7 @@ describe('send now', () => {
 
     expect(screen.getByRole('button', { name: 'Send queued message 1 now' })).toBeEnabled();
     expect(
-      screen.queryByRole('button', { name: 'Send all queued messages now' }),
+      screen.queryByRole('button', { name: 'Steer all now' }),
     ).not.toBeInTheDocument();
   });
 });

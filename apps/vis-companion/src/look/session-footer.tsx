@@ -16,9 +16,15 @@ function mountFooter(state: string) {
   });
   const events = subscriptionHub();
   let seq = 0;
-  let turns: QueuedTurn[] = state === 'running' || state === 'team' ? [] : [{
-    turnId: 'next', request: 'Check the mobile layout too.', preview: 'Check the mobile layout too.', attachments: [],
-  }];
+  const messages = ['Check the mobile layout too.', 'Test the migration rollback.', 'Summarize the changes.'];
+  let turns: QueuedTurn[] = state === 'running' || state === 'team' ? [] :
+    messages.map((request, i) => ({ turnId: `next-${i}`, request, preview: request, attachments: [] }));
+  const mark = (id: string, deliver: QueuedTurnDeliver) => {
+    turns = turns.map(row => row.turnId === id ? { ...row, deliver } : row);
+    const row = turns.find(item => item.turnId === id);
+    if (row) events.emit({ type: 'turn.queued.updated', seq: ++seq, turn_id: id,
+      request: row.request, request_preview: row.preview, deliver });
+  };
   return renderSessionScreen({
     session, attachIteration: 1,
     subscriptions: {
@@ -36,11 +42,14 @@ function mountFooter(state: string) {
         turns = turns.filter(row => row.turnId !== id);
         events.emit({ type: 'turn.queued.deleted', seq: ++seq, turn_id: id, reason: 'cancelled' });
       },
-      markQueuedTurn: async (_sid: string, id: string, deliver: QueuedTurnDeliver) => {
-        turns = turns.map(row => row.turnId === id ? { ...row, deliver } : row);
+      markQueuedTurn: async (_sid: string, id: string, deliver: QueuedTurnDeliver) => mark(id, deliver),
+      sendQueueNow: async () => turns.forEach(row => mark(row.turnId, 'next_iteration')),
+      moveQueuedTurn: async (_sid: string, id: string, position: number) => {
         const row = turns.find(item => item.turnId === id);
-        if (row) events.emit({ type: 'turn.queued.updated', seq: ++seq, turn_id: id,
-          request: row.request, request_preview: row.preview, deliver });
+        if (!row) return;
+        turns = turns.filter(item => item !== row);
+        turns.splice(position - 1, 0, row);
+        events.emit({ type: 'turn.queued.moved', seq: ++seq, turn_id: id, queue: turns.map(item => item.turnId) });
       },
       editQueuedTurn: async (_sid: string, id: string, _token: string, action: string,
         draft?: { request: string; displayRequest: string }) => {
