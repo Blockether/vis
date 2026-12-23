@@ -1,4 +1,4 @@
-//! Keep a confined worker between turns of one session.
+//! Keep a confined worker while a client has its session open, then for a short time.
 
 use super::{AttachmentOwner, Policy, Session};
 #[cfg(windows)]
@@ -19,8 +19,7 @@ use std::{
 };
 use tokio::time::Instant;
 
-const DEFAULT_TTL_MS: i64 = 1_800_000;
-const MAX_IDLE: usize = 8;
+const DEFAULT_TTL_MS: i64 = 60_000;
 const DEFAULT_REAPER_MS: u64 = 1_000;
 
 fn idle_ttl() -> Option<Duration> {
@@ -37,8 +36,12 @@ fn idle_ttl() -> Option<Duration> {
 #[derive(Default)]
 pub(super) struct Cache(Rc<RefCell<State>>);
 
+type Watched = Rc<dyn Fn(&str) -> bool>;
+
 #[derive(Default)]
 struct State {
+    /// Whether a client has this session open.
+    watched: Option<Watched>,
     current: BTreeMap<String, Weak<Cell<bool>>>,
     idle: BTreeMap<String, Entry>,
     /// The release mark of each lease. A newer lease does not release an older one.
@@ -54,7 +57,24 @@ pub(super) struct Lease {
     released: Rc<Cell<bool>>,
 }
 
+impl State {
+    /// The idle time starts when the last client leaves.
+    fn sweep(&mut self, now: Instant, ttl: Option<Duration>) {
+        let watched = self.watched.clone();
+        self.idle.retain(|id, entry| {
+            if watched.as_ref().is_some_and(|watched| watched(id)) {
+                entry.idle_since = now;
+            }
+            entry.live_at(now, ttl)
+        });
+    }
+}
+
 impl Cache {
+    pub fn watch(&self, watched: impl Fn(&str) -> bool + 'static) {
+        self.0.borrow_mut().watched = Some(Rc::new(watched));
+    }
+
     pub fn checkout(&self, id: &str) -> (Lease, Option<Entry>) {
         let mut state = self.0.borrow_mut();
         state.current.retain(|_, mark| mark.strong_count() > 0);
@@ -154,16 +174,6 @@ impl Lease {
         let mut state = state.borrow_mut();
         state.idle.retain(|_, entry| entry.live());
         state.idle.insert(self.id.clone(), entry);
-        // A text-only turn may return an older worker without using it.
-        if state.idle.len() > MAX_IDLE
-            && let Some(oldest) = state
-                .idle
-                .iter()
-                .min_by_key(|(_, entry)| entry.idle_since)
-                .map(|(id, _)| id.clone())
-        {
-            state.idle.remove(&oldest);
-        }
     }
 
     pub fn arm(&self) {
@@ -188,7 +198,7 @@ async fn reap(state: Weak<RefCell<State>>) {
         tokio::time::sleep(Duration::from_millis(ms)).await;
         let Some(state) = state.upgrade() else { break };
         let mut state = state.borrow_mut();
-        state.idle.retain(|_, entry| entry.live());
+        state.sweep(Instant::now(), idle_ttl());
         if state.idle.is_empty() {
             state.reaping = false;
             break;
@@ -481,6 +491,11 @@ mod tests {
             assert_eq!(starts, 1 + turn.saturating_sub(2).min(2));
             if turn == 4 {
                 assert_eq!(cache.idle(), 2);
+                // An open session keeps its worker. The other one ends on time.
+                cache.watch(|id| id == "session");
+                let mut state = cache.0.borrow_mut();
+                state.sweep(expires, Some(ttl));
+                assert!(state.idle.keys().eq(["session"]));
             }
         }
     }

@@ -181,6 +181,12 @@ impl Installed {
 
     pub(super) fn attach(self: &Rc<Self>, gateway: &Rc<vis_gateway_core::Gateway>) {
         let previous = self.gateway.replace(Rc::downgrade(gateway));
+        let watching = Rc::downgrade(gateway);
+        self.retained.watch(move |sid| {
+            watching
+                .upgrade()
+                .is_some_and(|gateway| gateway.events().is_watched(sid))
+        });
         if previous.strong_count() == 0 {
             self.schedule_scope_reaper();
             self.start_prompt_warmer();
