@@ -305,8 +305,9 @@ export function checkAndroid(graph, root, packages, evidence = {}, accepted = {}
   const issues = [];
   if (!Array.isArray(graph.modules) || !graph.modules.length || !Array.isArray(graph.projects) || !Array.isArray(graph.artifacts)) throw new Error('Expected a nonempty Android release runtime graph');
   const terms = new Set();
+  const modules = new Map(graph.modules.map((module) => [module.id, module]));
   for (const [id, entry] of Object.entries(accepted)) {
-    const module = graph.modules.find((candidate) => candidate.id === id);
+    const module = modules.get(id);
     if (module && termsAccepted(entry, module, graph.artifacts)) terms.add(id);
     else issues.push(`${id}: accepted terms do not match a resolved Android artifact`);
   }
