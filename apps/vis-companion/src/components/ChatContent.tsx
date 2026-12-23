@@ -3149,7 +3149,7 @@ function DigestTime({ blocks, live, divided }: { blocks: TranscriptBlock[]; live
 
 /**
  * One summary row for the steps under a note. It names their Activity and counts running and
- * failed steps, including executions without Activity. Failures and stops color the chevron.
+ * failed steps, including executions without Activity. Failures and stops color only their count.
  * The time stays on the right and counts while a step runs. The row keeps its live control when open.
  * Open the row to see thinking, code, Activity and errors. Mirrors `render/step-digest-entries`.
  */
@@ -3208,7 +3208,6 @@ function StepDigest({
     ...(counts.notRun ? [activityStatePart(counts.notRun, 'not run')] : []),
   ];
   const { icon, title } = digestCaption(thinking, activity.rows, blocks, attachments, counts);
-  const failed = counts.failed > 0 || counts.cancelled > 0;
   return (
     <div className={cn('isolate flex min-w-0 items-center gap-x-(--layout-gap) py-(--layout-fixed-7) mouse:py-(--layout-fixed-5)', enters && transcriptEnterClass)} data-digest-row>
       <CollapsibleTrigger
@@ -3216,7 +3215,7 @@ function StepDigest({
         alignsWithMarks
         size="lg"
         open={isOpen}
-        className={`${traceChevron} relative flex-1 min-h-6 rhythm-row after:absolute after:inset-x-0 after:-inset-y-2.5 after:-z-10 after:content-[""] mouse:after:inset-y-0 ${failed ? 'text-err-ink!' : ''}`}
+        className={`${traceChevron} relative flex-1 min-h-6 rhythm-row after:absolute after:inset-x-0 after:-inset-y-2.5 after:-z-10 after:content-[""] mouse:after:inset-y-0`}
         inlineChevron
         tally={parts.length > 0 && (
           <span className="ml-auto max-w-[65%] shrink-0 pl-(--layout-sm) text-right [&>span>span]:whitespace-nowrap">

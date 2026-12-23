@@ -913,6 +913,7 @@ describe('a Python evaluation without detected Activity', () => {
       const word = state === 'cancelled' ? 'interrupted' : state;
       expect(digest).toHaveAttribute('aria-label', `Expand steps: Shell command: 1 ${word}`);
       expect(digest.querySelector('.text-err-ink')).toHaveTextContent(`1 ${word}`);
+      expect(digest.className).not.toContain('text-err-ink');
       expect(digest.parentElement).toHaveTextContent('1.2s');
       expect(painted.container.textContent).not.toContain('Interrupted');
       fireEvent.click(digest);
@@ -956,6 +957,7 @@ describe('a Python evaluation without detected Activity', () => {
     const digest = painted.container.querySelector<HTMLElement>('[data-step-digest]')!;
     expect(digest).toHaveAttribute('aria-label', 'Expand steps: Testing JavaScript: 1 failed');
     expect(digest.querySelector('.text-err-ink')).toHaveTextContent('1 failed');
+    expect(digest.className).not.toContain('text-err-ink');
   });
 
   it('enhances the same receipt when semantic activity arrives', () => {
