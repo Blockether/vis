@@ -10,6 +10,7 @@ mod stored;
 use serde::{Deserialize, Serialize};
 use std::{rc::Rc, sync::Arc};
 use vis_codec::etag::sha256_hex;
+pub use vis_llm_providers::canonical::Fingerprint;
 use vis_llm_providers::canonical::{CanonicalRequest, Content, Message, Route};
 
 pub const ROUTE_LIMIT: usize = 8;
@@ -253,13 +254,11 @@ fn same_json(a: &serde_json::Value, b: &serde_json::Value) -> bool {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Fingerprint {
-    hash: [u8; 32],
-    pub weight: u64,
+pub fn fingerprint(message: &Message) -> Fingerprint {
+    message.fingerprint(make_fingerprint)
 }
 
-pub fn fingerprint(message: &Message) -> Fingerprint {
+fn make_fingerprint(message: &Message) -> Fingerprint {
     fn order(value: &mut serde_json::Value) {
         match value {
             serde_json::Value::Object(map) => {
@@ -272,8 +271,8 @@ pub fn fingerprint(message: &Message) -> Fingerprint {
     }
     let mut m = message.clone();
     if m.parts.iter().any(|p| p.cache.is_some()) {
-        for p in &mut m.parts {
-            p.cache = None;
+        for (_, mark) in m.parts.cache_marks() {
+            *mark = None;
         }
     }
     #[expect(
@@ -483,8 +482,105 @@ pub fn root_key(root: Option<&str>, leader_id: Option<&str>) -> Option<String> {
 #[cfg(test)]
 mod fingerprint_tests {
     use super::*;
-    use crate::transcript::text_message;
-    use vis_llm_providers::canonical::{CacheTtl, Role};
+    use crate::{request_health::estimate_message, transcript::text_message};
+    use vis_llm_providers::canonical::{CacheTtl, FinishReason, Part, Role};
+
+    /// Messages with every kind of content.
+    fn samples() -> Vec<Message> {
+        let contents = serde_json::json!([
+            {"type":"text","text":"Zażółć \"gęślą\" 🦀\n\u{1}"},
+            {"type":"image","url":"data:image/png;base64,iVBORw0KGgo=","detail":"low"},
+            {"type":"image","url":"https://example.com/a.png","detail":null},
+            {"type":"audio","media_type":"audio/wav","data":"AAAA"},
+            {"type":"video","media_type":"video/mp4","data":"AAAA"},
+            {"type":"document","name":"żółw.pdf","media_type":"application/pdf","data":"AAAA"},
+            {"type":"thinking","text":"plan ♥","signature":"sig","redacted":false},
+            {"type":"tool_call","id":"c1","name":"do",
+                "input":{"z":[1,-0.0,1.5e300,{"b":null,"a":true}],"cache":"kept","code":"print(\"🦀\")\n"}},
+            {"type":"tool_result","id":"c1","text":"a\tb\\ 漢字","is_error":true},
+        ]);
+        let contents: Vec<Content> = serde_json::from_value(contents).unwrap();
+        let mut messages: Vec<_> = contents
+            .iter()
+            .map(|content| Message::new(Role::User, vec![content.clone().into()]))
+            .collect();
+        let mut whole = Message::new(
+            Role::Assistant,
+            contents.into_iter().map(Part::from).collect(),
+        );
+        whole.origin = Some(Route {
+            provider: "p".into(),
+            model: "m".into(),
+        });
+        whole.finish = Some(FinishReason::Other("late".into()));
+        messages.push(whole);
+        messages
+    }
+
+    /// The JSON text with sorted keys and without cache marks.
+    fn canonical(value: serde_json::Value, depth: usize) -> String {
+        match value {
+            serde_json::Value::Object(map) => {
+                let sorted: std::collections::BTreeMap<_, _> = map
+                    .into_iter()
+                    .filter(|(key, _)| depth != 2 || key != "cache")
+                    .collect();
+                let rows: Vec<_> = sorted
+                    .into_iter()
+                    .map(|(key, value)| {
+                        format!("{}:{}", serde_json::json!(key), canonical(value, depth + 1))
+                    })
+                    .collect();
+                format!("{{{}}}", rows.join(","))
+            }
+            serde_json::Value::Array(items) => {
+                let rows: Vec<_> = items
+                    .into_iter()
+                    .map(|item| canonical(item, depth + 1))
+                    .collect();
+                format!("[{}]", rows.join(","))
+            }
+            value => value.to_string(),
+        }
+    }
+
+    #[test]
+    fn a_shared_measure_equals_a_measure_of_the_whole_text() {
+        for mut message in samples() {
+            for pass in 0..3 {
+                let text = canonical(serde_json::to_value(&message).unwrap(), 0);
+                assert_eq!(
+                    fingerprint(&message),
+                    Fingerprint {
+                        hash: vis_codec::etag::sha256(text.as_bytes()),
+                        weight: text.encode_utf16().count() as u64,
+                    },
+                    "{text}"
+                );
+                let tokens: u64 = message
+                    .parts
+                    .iter()
+                    .map(|part| match &part.content {
+                        Content::Text { text } | Content::Thinking { text, .. } => {
+                            text.len().div_ceil(4) as u64
+                        }
+                        Content::Image { .. } => crate::image_tokens::part(part),
+                        value => serde_json::to_string(value).unwrap().len().div_ceil(4) as u64,
+                    })
+                    .sum();
+                assert_eq!(estimate_message(&message), tokens + 4, "{text}");
+                // A mark keeps the measure. A write to the content must not.
+                if pass == 0 {
+                    for (_, mark) in message.parts.cache_marks() {
+                        *mark = Some(CacheTtl::OneHour);
+                    }
+                } else {
+                    let copy = message.parts[0].clone();
+                    message.parts.push(copy);
+                }
+            }
+        }
+    }
 
     #[test]
     fn settled_fingerprints_are_exact_and_ignore_cache_marks() {

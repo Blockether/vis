@@ -11,7 +11,7 @@ use std::collections::VecDeque;
 use vis_llm_providers::{
     canonical::{
         CacheTtl, CanonicalRequest, Content, ExactInputCount, Message, MessageKind, Role, Route,
-        Usage,
+        Size, Usage,
     },
     presets::prompt_cache_ttl,
 };
@@ -161,51 +161,73 @@ pub fn observe_cache(
     )
 }
 
+/// Counts the bytes of a JSON text without keeping it.
+#[derive(Default)]
+struct Length(usize);
+
+impl std::io::Write for Length {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0 = self.0.saturating_add(bytes.len());
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn json_tokens(value: &impl serde::Serialize) -> u64 {
+    let mut length = Length::default();
+    // The maps of a request have only string keys, so this always serializes.
+    serde_json::to_writer(&mut length, value).map_or(0, |()| estimate(length.0))
+}
+
+/// The local estimate of one message without its framing.
+pub(crate) fn size(message: &Message) -> Size {
+    message.size(measure)
+}
+
 #[inline(never)]
-fn message_tokens(message: &Message, count: &mut dyn FnMut(&str) -> Option<u64>) -> Option<u64> {
-    message.parts.iter().try_fold(0u64, |sum, part| {
+fn measure(message: &Message) -> Size {
+    let mut size = Size {
+        tokens: 0,
+        images: 0,
+    };
+    for part in message.parts.iter() {
         let tokens = match &part.content {
             // Opaque reasoning signatures are replay state, not prompt text.
-            Content::Text { text } | Content::Thinking { text, .. } => count(text)?,
+            Content::Text { text } | Content::Thinking { text, .. } => estimate(text.len()),
             // Base64 is not text: price the pixels, never the characters.
-            Content::Image { .. } => image_tokens::part(part),
-            value => count(&serde_json::to_string(value).ok()?)?,
+            Content::Image { .. } => {
+                let pixels = image_tokens::part(part);
+                size.images = size.images.saturating_add(pixels);
+                pixels
+            }
+            value => json_tokens(value),
         };
-        Some(sum.saturating_add(tokens))
-    })
+        size.tokens = size.tokens.saturating_add(tokens);
+    }
+    size
 }
 
 /// The byte estimate of a settled history segment. Extend it only with new messages.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct HistoryEstimate {
     messages: usize,
-    tokens: Option<u64>,
+    tokens: u64,
     groups: Vec<(&'static str, u64)>,
     has_system: bool,
-}
-
-impl Default for HistoryEstimate {
-    fn default() -> Self {
-        Self {
-            messages: 0,
-            tokens: Some(0),
-            groups: Vec::new(),
-            has_system: false,
-        }
-    }
 }
 
 impl HistoryEstimate {
     pub fn extend(&mut self, messages: &[Message]) {
         for message in messages {
-            let tokens = message_tokens(message, &mut |text| Some(estimate(text.len())));
-            self.tokens = self
-                .tokens
-                .zip(tokens)
-                .map(|(total, count)| total.saturating_add(count).saturating_add(4));
+            let Size {
+                tokens: total,
+                images,
+            } = size(message);
+            self.tokens = self.tokens.saturating_add(total).saturating_add(4);
             self.has_system |= message.role == Role::System;
-            let total = tokens.unwrap_or_default();
-            let images = image_tokens::message(message).min(total);
             if images != 0 {
                 self.add_group(IMAGE_LABEL, images);
             }
@@ -226,7 +248,7 @@ impl HistoryEstimate {
 
     /// The local estimate for this history, including images.
     pub fn estimated_tokens(&self) -> Option<u64> {
-        self.tokens
+        Some(self.tokens)
     }
 
     pub fn at(&self, start: usize) -> EstimateSpan {
@@ -253,38 +275,10 @@ impl EstimateSpan {
     }
 }
 
-fn estimate_messages(
-    messages: &[Message],
-    start: u64,
-    count: &mut dyn FnMut(&str) -> Option<u64>,
-) -> Option<u64> {
-    messages.iter().try_fold(start, |tokens, message| {
-        Some(
-            tokens
-                .saturating_add(message_tokens(message, count)?)
-                .saturating_add(4),
-        )
+fn estimate_messages(messages: &[Message]) -> u64 {
+    messages.iter().fold(0, |sum, message| {
+        sum.saturating_add(size(message).tokens).saturating_add(4)
     })
-}
-
-#[inline(never)]
-fn estimate_request(
-    request: &CanonicalRequest,
-    history: Option<&EstimateSpan>,
-    count: &mut dyn FnMut(&str) -> Option<u64>,
-) -> Option<u64> {
-    let mut tokens = if let Some((span, (head, tail))) =
-        history.and_then(|span| Some((span, span.rest(&request.messages)?)))
-    {
-        let built = estimate_messages(head, span.history.tokens?, count)?;
-        estimate_messages(tail, built, count)?
-    } else {
-        estimate_messages(&request.messages, 0, count)?
-    };
-    if !request.tools.is_empty() {
-        tokens = tokens.saturating_add(count(&serde_json::to_string(&request.tools).ok()?)?);
-    }
-    Some(tokens)
 }
 
 /// Estimate the logical request before provider preparation.
@@ -296,7 +290,20 @@ pub fn estimate_input_with_history(
     request: &CanonicalRequest,
     history: Option<&EstimateSpan>,
 ) -> u64 {
-    estimate_request(request, history, &mut |text| Some(estimate(text.len()))).unwrap_or_default()
+    let tokens = if let Some((span, (head, tail))) =
+        history.and_then(|span| Some((span, span.rest(&request.messages)?)))
+    {
+        span.history
+            .tokens
+            .saturating_add(estimate_messages(head))
+            .saturating_add(estimate_messages(tail))
+    } else {
+        estimate_messages(&request.messages)
+    };
+    if request.tools.is_empty() {
+        return tokens;
+    }
+    tokens.saturating_add(json_tokens(&request.tools))
 }
 
 /// Text and image parts the host appends in a single replay message.
@@ -310,8 +317,7 @@ pub fn replay_tokens(part: &vis_llm_providers::canonical::Part) -> u64 {
 
 /// One message in the units of `estimate_input`.
 pub fn estimate_message(message: &Message) -> u64 {
-    let count = &mut |text: &str| Some(estimate(text.len()));
-    estimate_messages(std::slice::from_ref(message), 0, count).unwrap_or_default()
+    estimate_messages(std::slice::from_ref(message))
 }
 
 fn estimate(bytes: usize) -> u64 {
@@ -477,8 +483,7 @@ fn named_messages<'a>(
     groups: &mut Breakdown<'a>,
 ) {
     for message in messages {
-        let mut tokens =
-            message_tokens(message, &mut |text| Some(estimate(text.len()))).unwrap_or_default();
+        let Size { mut tokens, images } = size(message);
         if message.role == Role::System
             && let [part] = message.parts.as_slice()
             && let Content::Text { text } = &part.content
@@ -490,7 +495,7 @@ fn named_messages<'a>(
                 tokens -= counted;
             }
         }
-        let images = image_tokens::message(message).min(tokens);
+        let images = images.min(tokens);
         if images != 0 {
             groups.add(IMAGE_LABEL, None, images);
         }
@@ -771,10 +776,8 @@ mod tests {
                 })
         );
         assert_eq!(
-            estimate_request(&request, Some(&history.at(1)), &mut |text| Some(estimate(
-                text.len()
-            ))),
-            Some(expected)
+            estimate_input_with_history(&request, Some(&history.at(1))),
+            expected
         );
         assert!(history.estimated_tokens().unwrap_or_default() > 0);
     }
@@ -833,16 +836,10 @@ mod tests {
             ..Default::default()
         };
         let span = history.at(1);
-        let mut counted = 0;
-        let estimate_with_history = estimate_request(&request, Some(&span), &mut |text| {
-            counted += 1;
-            Some(estimate(text.len()))
-        });
         assert_eq!(
-            counted, 2,
-            "Only the live prompt and input need a byte count"
+            estimate_input_with_history(&request, Some(&span)),
+            estimate_input(&request)
         );
-        assert_eq!(estimate_with_history, Some(estimate_input(&request)));
         let sections = [prompt];
         assert_eq!(
             named_estimate(&request, Some(&span), &sections, None),

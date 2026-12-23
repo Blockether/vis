@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     ops::{Deref, DerefMut},
-    sync::Arc,
+    sync::{Arc, OnceLock},
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -132,12 +132,64 @@ pub struct ReplayMarks {
     tool_replay: bool,
 }
 
-/// Clones share the parts. A provider can change its own copy of a message.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// The local token estimate of the parts of a message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Size {
+    pub tokens: u64,
+    /// The share of the images.
+    pub images: u64,
+}
+
+/// The identity of a message in a provider cache, without its cache marks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Fingerprint {
+    pub hash: [u8; 32],
+    pub weight: u64,
+}
+
+/// What was measured on the parts. A write to their content starts a new one.
+#[derive(Debug, Default)]
+struct Measured {
+    size: OnceLock<Size>,
+    fingerprint: OnceLock<Named>,
+}
+
+/// A fingerprint also covers these fields, which the parts do not see change.
+#[derive(Debug)]
+struct Named {
+    role: Role,
+    origin: Option<Route>,
+    finish: Option<FinishReason>,
+    fingerprint: Fingerprint,
+}
+
+/// Clones share the parts and what was measured on them. A provider can change its own
+/// copy of a message.
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct Parts(Arc<Vec<Part>>, #[serde(skip)] ReplayMarks);
+pub struct Parts(
+    Arc<Vec<Part>>,
+    #[serde(skip)] ReplayMarks,
+    #[serde(skip)] Arc<Measured>,
+);
+
+impl PartialEq for Parts {
+    fn eq(&self, other: &Self) -> bool {
+        self.1 == other.1 && self.0 == other.0
+    }
+}
 
 impl Parts {
+    /// Each part with its cache mark. A mark changes no size and no fingerprint, so a copy
+    /// that differs only in marks still shares what was measured.
+    pub fn cache_marks(
+        &mut self,
+    ) -> impl DoubleEndedIterator<Item = (&Content, &mut Option<CacheTtl>)> {
+        Arc::make_mut(&mut self.0)
+            .iter_mut()
+            .map(|part| (&part.content, &mut part.cache))
+    }
+
     pub fn replay_marks(&self) -> ReplayMarks {
         self.1
     }
@@ -221,7 +273,7 @@ impl Parts {
 
 impl From<Vec<Part>> for Parts {
     fn from(parts: Vec<Part>) -> Self {
-        Self(Arc::new(parts), ReplayMarks::default())
+        Self(Arc::new(parts), ReplayMarks::default(), Arc::default())
     }
 }
 
@@ -235,6 +287,11 @@ impl Deref for Parts {
 
 impl DerefMut for Parts {
     fn deref_mut(&mut self) -> &mut Self::Target {
+        if let Some(measured) = Arc::get_mut(&mut self.2) {
+            *measured = Measured::default();
+        } else {
+            self.2 = Arc::default();
+        }
         Arc::make_mut(&mut self.0)
     }
 }
@@ -276,6 +333,26 @@ pub struct Message {
 }
 
 impl Message {
+    /// The size of the parts. `measure` runs once until a write to their content.
+    pub fn size(&self, measure: impl FnOnce(&Self) -> Size) -> Size {
+        *self.parts.2.size.get_or_init(|| measure(self))
+    }
+
+    /// The fingerprint of the message. `make` runs once until a write to the message.
+    pub fn fingerprint(&self, make: impl Fn(&Self) -> Fingerprint) -> Fingerprint {
+        let named = self.parts.2.fingerprint.get_or_init(|| Named {
+            role: self.role,
+            origin: self.origin.clone(),
+            finish: self.finish.clone(),
+            fingerprint: make(self),
+        });
+        if named.role == self.role && named.origin == self.origin && named.finish == self.finish {
+            named.fingerprint
+        } else {
+            make(self)
+        }
+    }
+
     pub fn with_kind(mut self, kind: MessageKind) -> Self {
         self.parts.mark_kind(kind);
         self
@@ -552,13 +629,13 @@ pub fn place_cache_breakpoints(
     session_scoped: impl Fn(&Message) -> bool,
 ) {
     for i in cache_breakpoints(messages, session_scoped) {
-        if let Some(part) = messages.get_mut(i).and_then(|message| {
+        if let Some((_, mark)) = messages.get_mut(i).and_then(|message| {
             message
                 .parts
-                .iter_mut()
-                .rfind(|p| !matches!(p.content, Content::Thinking { .. }))
+                .cache_marks()
+                .rfind(|(content, _)| !matches!(content, Content::Thinking { .. }))
         }) {
-            part.cache = Some(ttl);
+            *mark = Some(ttl);
         }
     }
 }
@@ -599,6 +676,55 @@ mod tests {
             assert_eq!(message.parts.kind(), None);
             assert_eq!(message.role, Role::User);
         }
+    }
+
+    #[test]
+    fn a_message_is_measured_once_until_a_write() {
+        let runs = std::cell::Cell::new(0);
+        let length = |text: String| {
+            runs.set(runs.get() + 1);
+            text.len() as u64
+        };
+        // The size, the fingerprint and how many of them ran.
+        let measure = |message: &Message| {
+            runs.set(0);
+            let size = message.size(|m| Size {
+                tokens: length(serde_json::to_string(&m.parts).unwrap()),
+                images: 0,
+            });
+            let name = message.fingerprint(|m| Fingerprint {
+                hash: [0; 32],
+                weight: length(serde_json::to_string(m).unwrap()),
+            });
+            (size.tokens, name.weight, runs.get())
+        };
+        let text = |text: &str| {
+            let content = Content::Text { text: text.into() };
+            Message::new(Role::User, vec![content.into()])
+        };
+        let mut message = text("Hello");
+        let (size, name, count) = measure(&message);
+        assert_eq!(count, 2);
+        // A copy that differs only in its cache marks keeps both values.
+        let mut marked = message.clone();
+        for (_, mark) in marked.parts.cache_marks() {
+            *mark = Some(CacheTtl::FiveMinutes);
+        }
+        assert_eq!(marked.parts[0].cache, Some(CacheTtl::FiveMinutes));
+        assert_eq!(message.parts[0].cache, None);
+        assert_eq!(measure(&marked), (size, name, 0));
+        // A write changes the copy that it writes to, and no other one.
+        marked.parts.push(message.parts[0].clone());
+        assert!(measure(&marked).0 > size);
+        assert_eq!(measure(&message), (size, name, 0));
+        drop(marked);
+        message.parts[0] = Content::Text { text: "Hi".into() }.into();
+        assert_eq!(measure(&message), (size - 3, name - 3, 2));
+        // The fingerprint also covers the fields beside the parts.
+        message.role = Role::Assistant;
+        assert_eq!(measure(&message), (size - 3, name + 2, 1));
+        message.role = Role::User;
+        assert_eq!(measure(&message), (size - 3, name - 3, 0));
     }
 
     #[test]

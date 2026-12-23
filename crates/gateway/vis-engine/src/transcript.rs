@@ -578,28 +578,36 @@ pub fn project_history(
         }
         messages.extend(turn_ending(turn));
     }
+    let replays: Vec<_> = replay_current(current_steps, target).collect();
     finish_replay(
         &mut messages,
         &mut shown,
-        current_steps,
+        current_steps.iter().zip(&replays),
         current_position,
-        target,
         &visible,
     );
     project_mixed_folds(&mut messages, &visible, &shown);
     messages
 }
 
-pub(crate) fn finish_replay(
+/// The messages of each step of the running turn.
+pub(crate) fn replay_current(
+    steps: &[Step],
+    target: Option<&Route>,
+) -> impl Iterator<Item = Vec<Message>> {
+    steps.iter().map(move |step| step.replay(target, None))
+}
+
+/// Append the current steps, each with its replay.
+pub(crate) fn finish_replay<'a>(
     messages: &mut Vec<Message>,
     shown: &mut [bool],
-    steps: &[Step],
+    steps: impl ExactSizeIterator<Item = (&'a Step, &'a Vec<Message>)>,
     position: u64,
-    target: Option<&Route>,
     visible: &Visibility<'_>,
 ) -> Vec<(u64, std::ops::Range<usize>)> {
     let mut spans = Vec::with_capacity(steps.len());
-    for step in steps {
+    for (step, replay) in steps {
         let start = messages.len();
         if let Some(owner) = visible.owner_index(
             position,
@@ -617,7 +625,7 @@ pub(crate) fn finish_replay(
             );
             push_gist(messages, shown, visible, owner);
         } else {
-            messages.extend(step.replay(target, None));
+            messages.extend_from_slice(replay);
         }
         spans.push((step.position, start..messages.len()));
     }

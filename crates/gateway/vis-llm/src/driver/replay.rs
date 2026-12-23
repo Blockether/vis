@@ -253,9 +253,8 @@ fn restore(old: &[Message], request: &CanonicalRequest) -> Option<CanonicalReque
         }
         let mut parts = saved.parts.clone();
         let mut marks = new.parts.iter();
-        for part in &mut parts {
-            part.cache = if new.origin.is_none() && matches!(part.content, Content::Thinking { .. })
-            {
+        for (content, mark) in parts.cache_marks() {
+            *mark = if new.origin.is_none() && matches!(content, Content::Thinking { .. }) {
                 None
             } else {
                 marks.next()?.cache

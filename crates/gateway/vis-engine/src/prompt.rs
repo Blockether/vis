@@ -221,8 +221,8 @@ pub fn mark_cache(messages: &mut [Message], ttl: CacheTtl, standing: Option<&str
         .iter_mut()
         .filter(|m| m.parts.iter().any(|p| p.cache.is_some()))
     {
-        for part in &mut message.parts {
-            part.cache = None;
+        for (_, mark) in message.parts.cache_marks() {
+            *mark = None;
         }
     }
     place_cache_breakpoints(messages, ttl, |m| {

@@ -10,7 +10,7 @@ use crate::{
     step_view::{Change, StepViews, Steps, form_block},
     transcript::{
         Form, Step, ToolResult, Unfinished, answer_text, finish_replay, normalize_calls,
-        progress_prose, text_message,
+        progress_prose, replay_current, text_message,
     },
 };
 use serde_json::{Value, json};
@@ -520,6 +520,7 @@ pub async fn run_turn<P: Policy>(
         cut_replies: 0,
         broken_calls: BTreeMap::new(),
         saved_steps,
+        replays: Vec::new(),
     };
     driver.start().await?;
     driver.ports.policy.started();
@@ -562,6 +563,9 @@ struct Driver<'a, P> {
     /// Calls of the reply whose arguments are not JSON, with the result for the model.
     broken_calls: BTreeMap<String, String>,
     saved_steps: u64,
+    /// The messages of each step in `plan.steps`. A settled step does not change, so each
+    /// request shares them, with what was measured on them.
+    replays: Vec<Vec<Message>>,
     repeat: crate::limits::RepeatGuard,
     /// Set when a tool call failed too often with the same error.
     repeat_stop: Option<String>,
@@ -860,7 +864,14 @@ impl<P: Policy> Driver<'_, P> {
             .await
     }
 
-    fn request(&self, iteration: u64, input: &[Message]) -> CallRequest {
+    fn request(&mut self, iteration: u64, input: &[Message]) -> CallRequest {
+        let added = self
+            .plan
+            .steps
+            .get(self.replays.len()..)
+            .unwrap_or_default();
+        self.replays
+            .extend(replay_current(added, self.plan.selected_route.as_ref()));
         let mut request = self.plan.base.as_ref().clone();
         request.stream = true;
         if request.cache_key.is_none() {
@@ -872,9 +883,8 @@ impl<P: Policy> Driver<'_, P> {
         let spans = finish_replay(
             &mut request.messages,
             &mut shown,
-            &self.plan.steps,
+            self.plan.steps.iter().zip(&self.replays),
             self.plan.turn.position.unwrap_or(1),
-            self.plan.selected_route.as_ref(),
             &ledger.visibility(),
         );
         request.messages.extend_from_slice(input);
@@ -915,7 +925,7 @@ impl<P: Policy> Driver<'_, P> {
     /// Build the request again after a saved fold, with the live context that the fold hid.
     /// The attempt stays.
     async fn rebuild(
-        &self,
+        &mut self,
         request: &mut CallRequest,
         input: &mut Vec<Message>,
     ) -> Result<(), RunError> {

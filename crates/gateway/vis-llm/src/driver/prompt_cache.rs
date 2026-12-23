@@ -79,19 +79,19 @@ pub(super) fn prepare<'a>(
                 .count();
             // Old anchors keep their positions. The suffix uses only free slots.
             let mut free = 4usize.saturating_sub(used);
-            for part in messages
+            for (_, mark) in messages
                 .get_mut(old.messages.len()..)
                 .unwrap_or_default()
                 .iter_mut()
                 .rev()
-                .flat_map(|m| m.parts.iter_mut().rev())
+                .filter(|m| m.parts.iter().any(|p| p.cache.is_some()))
+                .flat_map(|m| m.parts.cache_marks().rev())
+                .filter(|(_, mark)| mark.is_some())
             {
-                if part.cache.is_some() {
-                    if free == 0 {
-                        part.cache = None;
-                    } else {
-                        free = free.saturating_sub(1);
-                    }
+                if free == 0 {
+                    *mark = None;
+                } else {
+                    free = free.saturating_sub(1);
                 }
             }
             let mut resumed = request.clone();

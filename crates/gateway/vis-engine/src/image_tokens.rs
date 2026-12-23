@@ -15,7 +15,7 @@ pub fn part(part: &Part) -> u64 {
 }
 
 pub fn message(message: &Message) -> u64 {
-    message.parts.iter().map(part).sum()
+    crate::request_health::size(message).images
 }
 
 fn url_tokens(url: &str, detail: Option<&str>) -> u64 {

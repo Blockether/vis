@@ -18,8 +18,8 @@ use vis_engine::{
 };
 use vis_llm_providers::{
     canonical::{
-        CanonicalRequest, Content, FinalResponse, FinishReason, MessageKind, Part, Role, Route,
-        StreamEvent, StreamFailure, ToolCall, ToolDefinition, Usage,
+        CanonicalRequest, Content, FinalResponse, FinishReason, Message, MessageKind, Part, Role,
+        Route, StreamEvent, StreamFailure, ToolCall, ToolDefinition, Usage,
     },
     ports::LocalFuture,
 };
@@ -2312,4 +2312,76 @@ fn a_prompt_that_fails_preparation_does_not_acknowledge_boundary_input() {
     assert!(matches!(result, Err(RunError::Store(_))));
     assert!(!policy.0.get());
     assert!(host.requests.borrow().is_empty());
+}
+
+/// Four tool steps and an answer, then the call for the next prompt. Every request sends
+/// all messages again, and none of them may be measured again.
+#[test]
+fn a_turn_measures_each_message_once() {
+    use vis_engine::{cache, request_health, title};
+    use vis_llm_providers::canonical::{CacheTtl, Size};
+
+    for ttl in [None, Some(CacheTtl::FiveMinutes)] {
+        let tool = |i: usize| {
+            let source = json!({"src":format!("run {i}")});
+            let call = call(&format!("c{i}"), "do", source);
+            Script::Frames(vec![finish(vec![call], FinishReason::ToolCalls)])
+        };
+        let host = Scripted::new((0..4).map(tool).chain([reply("Done.")]).collect());
+        host.results.borrow_mut().extend((0..4).map(|i| ToolResult {
+            stdout: Some(format!("output {i}")),
+            ..ToolResult::default()
+        }));
+        let mut plan = plan();
+        plan.cache_ttl = ttl;
+        terminal(run_ready(run_turn(host.ports(&Ordinary), plan, &Cancel::default())).unwrap());
+        let mut calls = host.requests.take();
+        let ProviderFrame::Reply(last) = finish(parts("Done."), FinishReason::Stop) else {
+            panic!("expected a reply")
+        };
+        let sample = title::ThreadSample::from_reply(&calls[4], &last).unwrap();
+        let background = std::rc::Rc::new(Scripted::new(vec![reply("null")]));
+        let titler = title::Titler {
+            provider: background.clone(),
+            fleet: Vec::new(),
+        };
+        run_ready(sample.next_prompt(&titler, "t"));
+        calls.extend(background.requests.take());
+
+        let (sized, named) = (Cell::new(0), Cell::new(0));
+        let mut sent = 0;
+        for call in &calls {
+            let request = &call.request;
+            sent += request.messages.len();
+            for message in &request.messages {
+                message.size(|message| {
+                    sized.set(sized.get() + 1);
+                    // The real measure runs on a message of its own.
+                    let own = Message::new(message.role, message.parts.to_vec());
+                    Size {
+                        tokens: request_health::estimate_message(&own) - 4,
+                        images: 0,
+                    }
+                });
+                message.fingerprint(|message| {
+                    named.set(named.get() + 1);
+                    let mut own = Message::new(message.role, message.parts.to_vec());
+                    own.origin.clone_from(&message.origin);
+                    own.finish.clone_from(&message.finish);
+                    cache::fingerprint(&own)
+                });
+            }
+            let own: CanonicalRequest = serde_json::from_value(json!(**request)).unwrap();
+            assert_eq!(
+                request_health::estimate_input(request),
+                request_health::estimate_input(&own)
+            );
+            assert_eq!(
+                cache::fingerprints(&request.messages, None),
+                cache::fingerprints(&own.messages, None)
+            );
+        }
+        assert_eq!((calls.len(), sent), (6, 36));
+        assert_eq!((sized.get(), named.get()), (11, 11), "{ttl:?}");
+    }
 }
