@@ -1379,8 +1379,20 @@ async fn session_creation_uses_the_prepared_scope_before_the_global_router() {
             ..Default::default()
         },
     );
-    let absent = call(&g, "POST", "/v1/sessions", json!({}), 503, None).await;
-    assert_eq!(absent["error"]["type"], "no-provider");
+    // Without a provider the session still opens. The first turn picks the model.
+    let absent = call(
+        &g,
+        "POST",
+        "/v1/sessions",
+        json!({}),
+        201,
+        Some("session_created"),
+    )
+    .await;
+    let id = absent["id"].as_str().unwrap();
+    let facts = store.session_get(id.into()).await.unwrap().unwrap();
+    assert_eq!(facts.session.provider, None);
+    assert_eq!(facts.session.model_pref, None);
     let created = call(
         &g,
         "POST",

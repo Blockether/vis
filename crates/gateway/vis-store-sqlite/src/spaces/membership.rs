@@ -186,6 +186,24 @@ fn lookup(
     }))
 }
 
+fn sessions(db: &Connection, gateway: &str, host: &Genesis) -> Result<Vec<(SpaceId, String)>> {
+    let prefix = Address::session_prefix(host);
+    let mut query = db.prepare(
+        "SELECT m.space, substr(m.participant,length(?2)+1)
+         FROM space_member m JOIN space s ON s.id=m.space
+         WHERE s.gateway=?1 AND m.role IN ('owner','admin','member')
+         AND substr(m.participant,1,length(?2))=?2 ORDER BY m.space,m.participant",
+    )?;
+    let mut rows = query.query(params![gateway, prefix])?;
+    let mut sessions = Vec::new();
+    while let Some(row) = rows.next()? {
+        let id = String::from_utf8(row.get(1)?).map_err(|_| denied())?;
+        host.session(&id).map_err(|_| denied())?;
+        sessions.push((SpaceId::from_bytes(row.get(0)?), id));
+    }
+    Ok(sessions)
+}
+
 impl Spaces {
     /// A new space and its sole owner commit together. Existing IDs cannot be claimed.
     pub fn create_owned(&mut self, owner: HumanId) -> Result<SpaceId> {
@@ -211,21 +229,31 @@ impl Spaces {
         if gateway != self.gateway || host.kind() != vis_crypto::genesis::Kind::Gateway {
             return Err(denied());
         }
-        let prefix = Address::session_prefix(host);
-        let mut query = self.db.prepare(
-            "SELECT m.space, substr(m.participant,length(?2)+1)
-             FROM space_member m JOIN space s ON s.id=m.space
-             WHERE s.gateway=?1 AND m.role IN ('owner','admin','member')
-             AND substr(m.participant,1,length(?2))=?2 ORDER BY m.space,m.participant",
-        )?;
-        let mut rows = query.query(params![gateway, prefix])?;
-        let mut sessions = Vec::new();
-        while let Some(row) = rows.next()? {
-            let id = String::from_utf8(row.get(1)?).map_err(|_| denied())?;
-            host.session(&id).map_err(|_| denied())?;
-            sessions.push((SpaceId::from_bytes(row.get(0)?), id));
+        sessions(&self.db, gateway, host)
+    }
+
+    /// Retire every hosted session outside `live`. A link ends with the gateway
+    /// or its person, but its rows stay and would block the roster check.
+    pub fn retire_sessions(&mut self, host: &Genesis, live: &[(SpaceId, String)]) -> Result<()> {
+        let gateway = self.gateway.clone();
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for (space, id) in sessions(&tx, &gateway, host)? {
+            if live.iter().any(|(s, l)| *s == space && *l == id) {
+                continue;
+            }
+            let mut address = Address::session_prefix(host);
+            address.extend_from_slice(id.as_bytes());
+            tx.execute(
+                "UPDATE space_member SET role=NULL,
+                 generation=(SELECT max(generation)+1 FROM space_member WHERE space=?1)
+                 WHERE space=?1 AND participant=?2",
+                params![space.to_bytes(), address],
+            )?;
         }
-        Ok(sessions)
+        tx.commit()?;
+        Ok(())
     }
 
     /// Reconciliation permanently retires absent assignments. Require every active

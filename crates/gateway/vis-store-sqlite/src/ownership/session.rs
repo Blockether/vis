@@ -26,7 +26,7 @@ fn final_answer(content: &str) -> Option<String> {
     }
 
     let [part]: [Prose; 1] = serde_json::from_str(content).ok()?;
-    (part.id == "answer" && part.r#type == "prose" && !part.markdown.trim().is_empty())
+    (!part.id.is_empty() && part.r#type == "prose" && !part.markdown.trim().is_empty())
         .then(|| part.markdown.chars().take(4096).collect())
 }
 
@@ -213,6 +213,10 @@ impl Binding {
                 db,
                 "SELECT q.id, substr(coalesce(q.display_request,q.user_request),1,4096),
                         CASE WHEN ts.status='done' AND length(cast(ts.content_json AS blob))<=262144
+                             -- A last step without a model is a host command, not an answer.
+                             AND (SELECT i.llm_actual_provider FROM session_turn_iteration i
+                                  WHERE i.session_turn_state_id=ts.id
+                                  ORDER BY i.position DESC LIMIT 1) IS NOT NULL
                              THEN ts.content_json END
                  FROM session_turn_soul q
                  LEFT JOIN session_turn_state ts ON ts.id=(SELECT id FROM session_turn_state
@@ -249,6 +253,21 @@ impl Binding {
         store.read(|db| {
             let (title, archived) = self.project_in(db, project, id, true)?;
             Ok((!archived).then(|| (id.to_owned(), title)))
+        })
+    }
+
+    /// Whether the owner may link this session now. A failed read is an error,
+    /// so it never looks like a withdrawn approval.
+    pub fn is_council_choice(
+        &self,
+        store: &SqliteStore,
+        project: CouncilProject<'_>,
+        id: &str,
+    ) -> vis_store::Result<bool> {
+        store.read(|db| match self.project_in(db, project, id, true) {
+            Ok((_, archived)) => Ok(!archived),
+            Err(Error::Sqlite(rusqlite::Error::QueryReturnedNoRows)) => Ok(false),
+            Err(error) => Err(error),
         })
     }
 
@@ -606,6 +625,7 @@ mod tests {
         );
         for hidden in [&audit, &child] {
             assert!(choice(&main, growth_pin, hidden).is_err());
+            assert!(!main.is_council_choice(&store, growth_pin, hidden).unwrap());
         }
         assert!(choice(&main, pin(&other, "/other"), &id).is_err());
         assert!(choice(&main, pin(&growth, "/other"), &id).is_err());
@@ -801,18 +821,31 @@ mod tests {
                 })
                 .unwrap();
         };
+        let final_text =
+            serde_json::json!([{"id":"block_1","type":"prose","markdown":"ą".repeat(4097)}]);
+        set_content(&final_text.to_string());
+        // The last step had no model, so this is the output of a host command.
+        assert_eq!(history().unwrap().1[18].answer, None);
+        store
+            .write(|db| {
+                db.execute(
+                    "UPDATE session_turn_iteration SET llm_actual_provider='p',llm_actual_model='m'
+                     WHERE id='test'",
+                    [],
+                )?;
+                Ok(())
+            })
+            .unwrap();
         for invalid in [
             "not JSON",
-            r#"[{"type":"prose","id":"draft","markdown":"internal"}]"#,
-            r#"[{"type":"tool","id":"answer","markdown":"code"}]"#,
-            r#"[{"type":"prose","id":"answer","markdown":"internal","reasoning":true}]"#,
-            r#"[{"type":"prose","id":"answer","markdown":"internal"},{"type":"tool"}]"#,
+            r#"[{"type":"prose","id":"","markdown":"internal"}]"#,
+            r#"[{"type":"tool","id":"block_1","markdown":"code"}]"#,
+            r#"[{"type":"prose","id":"block_1","markdown":"internal","reasoning":true}]"#,
+            r#"[{"type":"prose","id":"block_1","markdown":"internal"},{"type":"tool"}]"#,
         ] {
             set_content(invalid);
             assert_eq!(history().unwrap().1[18].answer, None);
         }
-        let final_text =
-            serde_json::json!([{"id":"answer","type":"prose","markdown":"ą".repeat(4097)}]);
         set_content(&final_text.to_string());
         assert_eq!(
             history().unwrap().1[18],

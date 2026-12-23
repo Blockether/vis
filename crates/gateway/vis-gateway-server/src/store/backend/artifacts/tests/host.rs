@@ -1379,7 +1379,7 @@ fn check_clients<const N: usize>(
         change(&mut spaces, Change::Join(&sender, Role::Member));
         change(&mut spaces, Change::Join(&target, Role::Member));
         let n = |value| NonZeroU64::new(value).unwrap();
-        let assigned = |id: &str| {
+        let assigned = |_: &vis_codec::id::SpaceId, id: &str| {
             Some(Assigned {
                 owner: if id == from {
                     owner
@@ -1409,7 +1409,7 @@ fn check_clients<const N: usize>(
             })
         };
         let roster = Roster::load(&host, &spaces).unwrap();
-        assert!(roster.resolve(&host, &spaces, |_| None).is_err());
+        assert!(roster.resolve(&host, &spaces, |_, _| None).is_err());
         let mut rows = roster.resolve(&host, &spaces, assigned).unwrap();
         rows.sort_by_key(|row| row.incarnation);
         assert_eq!(rows.len(), 2);
@@ -1832,7 +1832,7 @@ fn check_clients<const N: usize>(
             let hosted = address(session);
             change(&mut spaces, Change::Join(&person, Role::Member));
             change(&mut spaces, Change::Join(&hosted, Role::Member));
-            let all = |sid: &str| {
+            let all = |space: &vis_codec::id::SpaceId, sid: &str| {
                 if sid == third {
                     Some(Assigned {
                         owner: outsider,
@@ -1842,7 +1842,7 @@ fn check_clients<const N: usize>(
                         expires_at: u64::MAX,
                     })
                 } else {
-                    assigned(sid)
+                    assigned(space, sid)
                 }
             };
             let roster = Roster::load(&host, &spaces).unwrap();
@@ -2195,7 +2195,7 @@ fn one_hosted_session_has_one_owner_across_spaces() {
         );
         let roster = Roster::load(&host, &spaces).unwrap();
         let rows = roster
-            .resolve(&host, &spaces, |id| {
+            .resolve(&host, &spaces, |_, id| {
                 (id == shared).then_some(Assigned {
                     owner: alice,
                     members: &pins,

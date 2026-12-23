@@ -51,7 +51,9 @@ pub(crate) struct SharedMessage {
 }
 
 impl SharedMessage {
-    fn from_turn(turn: vis_store::Turn) -> Option<Self> {
+    /// `answered` is true when a model made the last step. The output of a host
+    /// command has the same shape, so its missing model is the only sign.
+    fn from_turn(turn: vis_store::Turn, answered: bool) -> Option<Self> {
         if turn.meta.request_kind != vis_store::RequestKind::User || turn.council.is_some() {
             return None;
         }
@@ -59,8 +61,10 @@ impl SharedMessage {
         let question = turn.display_request.or(turn.user_request)?;
         let answer = match turn.content.as_array().map(Vec::as_slice) {
             Some([part])
-                if turn.meta.status == vis_store::TurnStatus::Done
-                    && part["id"] == "answer"
+                if answered
+                    // The text of a stopped goal comes from the host and has no id.
+                    && part["id"].as_str().is_some_and(|id| !id.is_empty())
+                    && turn.meta.status == vis_store::TurnStatus::Done
                     && part["type"] == "prose" =>
             {
                 part["markdown"].as_str().filter(|s| !s.trim().is_empty())
@@ -145,10 +149,14 @@ impl Requests<'_> {
         let window = self.0.db.session_turn_window(session, 20, None)?;
         let ids: Vec<_> = window.turns.into_iter().map(|turn| turn.id).collect();
         let mut turns = self.0.db.session_read_turns(session, &ids)?;
+        let steps = self.0.db.iterations_meta(&ids)?;
+        let answered = |id: &String| {
+            let last = steps.get(id).and_then(|steps| steps.last());
+            last.is_some_and(|step| step.provider.is_some())
+        };
         Ok(ids
             .iter()
-            .filter_map(|id| turns.remove(id))
-            .filter_map(SharedMessage::from_turn)
+            .filter_map(|id| SharedMessage::from_turn(turns.remove(id)?, answered(id)))
             .collect())
     }
 

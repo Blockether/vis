@@ -179,7 +179,7 @@ impl Pending {
         client: Client<'_, impl Approved>,
         project: &str,
         ticket: &str,
-        council: Council<'_, impl Fn(&str) -> Option<Assigned<'a>>>,
+        council: Council<'_, impl Fn(&SpaceId, &str) -> Option<Assigned<'a>>>,
     ) -> Result<Delivery> {
         if self.ticket != ticket || self.source != project || !self.current() {
             return Err(Error::Closed);
@@ -338,7 +338,7 @@ impl Delivery {
         requests: &mut Requests<'_>,
         client: Client<'_, impl Approved>,
         destination: Option<&str>,
-        council: Council<'_, impl Fn(&str) -> Option<Assigned<'a>>>,
+        council: Council<'_, impl Fn(&SpaceId, &str) -> Option<Assigned<'a>>>,
         deliver: impl FnOnce(Vec<u8>, Vec<String>),
     ) -> Result<()> {
         let Council {

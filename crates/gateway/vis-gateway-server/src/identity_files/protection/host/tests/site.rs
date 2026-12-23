@@ -844,7 +844,10 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
     use crate::client_proof::site::projects::Projects;
     use crate::store::{backend::Backend, project_admin::ProjectAdmin};
     use serde_json::json;
-    use vis_store::{FinishTurn, NewProject, NewSession, NewTurn, ProjectPatch, TurnStatus};
+    use vis_store::{
+        FinishTurn, ModelRoute, NewIteration, NewProject, NewSession, NewTurn, ProjectPatch,
+        Routing, TurnStatus,
+    };
     let (host, secret, gateway) = remote("site-projects");
     let (alice, phone) = (Key::new(Kind::Human, 7), Key::new(Kind::Client, 40));
     let (bob, laptop) = (Key::new(Kind::Human, 50), Key::new(Kind::Client, 60));
@@ -892,12 +895,68 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
                 ..Default::default()
             })?;
             let content =
-                json!([{"id": "answer", "type": "prose", "markdown": "Previous week: 35."}]);
+                json!([{"id": "block_1", "type": "prose", "markdown": "Previous week: 35."}]);
+            // A model step closes an answer. A host command has no model.
+            let model = ModelRoute {
+                provider: Some("p".into()),
+                model: Some("m".into()),
+            };
+            db.iteration_append(&NewIteration {
+                turn_id: turn.clone(),
+                llm_routing: Some(Routing {
+                    actual: Some(model),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })?;
+            let command = db.turn_create(&NewTurn {
+                session_id: chat.clone(),
+                user_request: Some("!cat plan".into()),
+                ..Default::default()
+            })?;
+            db.iteration_append(&NewIteration {
+                turn_id: command.clone(),
+                ..Default::default()
+            })?;
+            let output = json!([{"id": "block_2", "type": "prose", "markdown": "HOST OUTPUT"}]);
+            db.turn_finish(
+                &command,
+                &FinishTurn {
+                    status: Some(TurnStatus::Done),
+                    content: Some(output),
+                    ..Default::default()
+                },
+            )?;
             db.turn_finish(
                 &turn,
                 &FinishTurn {
                     status: Some(TurnStatus::Done),
                     content: Some(content),
+                    ..Default::default()
+                },
+            )?;
+            // A goal that stopped after a model step writes a text without an id.
+            let goal = db.turn_create(&NewTurn {
+                session_id: chat.clone(),
+                user_request: Some("Finish the report".into()),
+                ..Default::default()
+            })?;
+            db.iteration_append(&NewIteration {
+                turn_id: goal.clone(),
+                llm_routing: Some(Routing {
+                    actual: Some(ModelRoute {
+                        provider: Some("p".into()),
+                        model: Some("m".into()),
+                    }),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })?;
+            db.turn_finish(
+                &goal,
+                &FinishTurn {
+                    status: Some(TurnStatus::Done),
+                    content: Some(json!([{"type": "prose", "markdown": "GOAL STOPPED"}])),
                     ..Default::default()
                 },
             )?;
@@ -981,7 +1040,11 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
         .await
         .unwrap();
     let messages = history["messages"].as_array().unwrap();
-    assert_eq!(messages.len(), 1);
+    assert_eq!(messages.len(), 3);
+    assert_eq!(messages[1]["answer"], json!(null));
+    assert_eq!(messages[2]["answer"], json!(null));
+    assert!(!history.to_string().contains("HOST OUTPUT"));
+    assert!(!history.to_string().contains("GOAL STOPPED"));
     assert_eq!(messages[0]["question"], json!("Compare weekly activations"));
     assert_eq!(messages[0]["answer"], json!("Previous week: 35."));
     for hidden in [&child, &audit, &other] {
@@ -1172,6 +1235,17 @@ async fn a_member_sends_one_file_that_only_the_owner_links_and_opens() {
         .unwrap();
     assert_eq!(state, json!({"state": "joined"}));
 
+    // An open invitation from another session must not block this link.
+    let second = post(
+        "personal/session",
+        &bob_auth,
+        json!({"project": home["id"]}),
+    )
+    .await
+    .unwrap();
+    let open = json!({"session": second["session"]});
+    post("council/invite", &bob_auth, open).await.unwrap();
+
     // Bob saves, reviews and sends. Nothing is readable before Send.
     let words = "Account activations: 42 (35 + 7)";
     let saved = post("council/save", &bob_auth, json!({"text": words}))
@@ -1195,7 +1269,14 @@ async fn a_member_sends_one_file_that_only_the_owner_links_and_opens() {
     assert_eq!(opened["author"], json!({"human": bob_id, "name": "Bob"}));
     assert_eq!(opened["sessions"], json!([chat]));
     let mine = post("council", &bob_auth, json!({})).await.unwrap();
-    assert_eq!(mine, json!({"links": [{"session": made["session"]}]}));
+    let mut mine: Vec<_> = mine["links"].as_array().unwrap().clone();
+    mine.sort_by_key(ToString::to_string);
+    let mut both = vec![
+        json!({"session": made["session"]}),
+        json!({"session": second["session"]}),
+    ];
+    both.sort_by_key(ToString::to_string);
+    assert_eq!(mine, both);
 
     // Removal ends the link, the file and the login.
     post("people/remove", &auth, json!({"human": bob_id}))

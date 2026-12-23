@@ -29,6 +29,38 @@ fn fixture(name: &str, run: impl FnOnce(&Path)) {
 }
 
 #[test]
+fn a_session_without_a_live_link_leaves_the_roster() {
+    fixture("retire", |path| {
+        let owner = party(1, Kind::Human).0.human_id().unwrap();
+        let host = party(9, Kind::Gateway).0;
+        let mut db = Spaces::open(path, "home").unwrap();
+        let person = Address::person(owner);
+        let mut join = |name: &str| {
+            let space = db.create_owned(owner).unwrap();
+            let seat = Participant::Session(host.session(name).unwrap());
+            let session = Address::verified(seat, &host).unwrap();
+            let actor = db.membership(&space, &person).unwrap().unwrap();
+            db.change(&actor, Join(&session, Member)).unwrap();
+            (space, session)
+        };
+        let (old, same) = join("same");
+        let (live, _) = join("same");
+        join("gone");
+        let keep = [(live.clone(), "same".to_owned())];
+        for _ in 0..2 {
+            db.retire_sessions(&host, &keep).unwrap();
+            assert_eq!(db.local_sessions("home", &host).unwrap(), keep);
+        }
+        assert!(db.membership(&old, &same).unwrap().is_none());
+        assert!(db.membership(&old, &person).unwrap().is_some());
+        // Another gateway cannot retire these sessions.
+        let foreign = party(13, Kind::Gateway).0;
+        db.retire_sessions(&foreign, &[]).unwrap();
+        assert_eq!(db.local_sessions("home", &host).unwrap(), keep);
+    });
+}
+
+#[test]
 fn only_the_owner_can_select_a_session_and_only_on_its_host() {
     fixture("owner", |path| {
         let owner = party(1, Kind::Human).0.human_id().unwrap();

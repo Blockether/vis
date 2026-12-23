@@ -139,6 +139,22 @@ impl Connection {
     pub fn destinations(&self) -> &[(String, u64)] {
         &self.selected
     }
+    /// Drop every session whose approval ended or changed. The link stays, also
+    /// without a session.
+    pub fn keep_approved(&mut self, projects: &Projects) {
+        let before = self.selected.len();
+        let approved = &self.projects.0;
+        self.selected.retain(|(id, _)| {
+            projects.0.contains_key(id) && projects.0.get(id) == approved.get(id)
+        });
+        if self.selected.len() != before {
+            self.generations[3] = self.selected.first().map_or(0, |(_, g)| *g);
+            self.edit = None;
+        }
+    }
+    pub fn space(&self) -> &SpaceId {
+        &self.space
+    }
     pub fn joined(&self) -> Result<(&SpaceId, [u64; 4])> {
         (!self.selected.is_empty())
             .then_some((&self.space, self.generations))

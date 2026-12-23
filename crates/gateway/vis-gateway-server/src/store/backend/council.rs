@@ -34,13 +34,13 @@ impl Roster {
         &'a self,
         host: &Genesis,
         spaces: &Spaces,
-        assigned: impl Fn(&str) -> Option<Assigned<'host>>,
+        assigned: impl Fn(&SpaceId, &str) -> Option<Assigned<'host>>,
     ) -> Result<Vec<Ownership<'a>>> {
         self.0
             .iter()
             .map(|(space, id)| {
                 let session = host.session(id).map_err(|_| denied())?;
-                let assigned = assigned(id).ok_or_else(denied)?;
+                let assigned = assigned(space, id).ok_or_else(denied)?;
                 let generation = |actor| -> Result<NonZeroU64> {
                     let member = spaces.membership(space, &actor)?.ok_or_else(denied)?;
                     if member.role() == vis_store_sqlite::spaces::membership::Role::Guest {

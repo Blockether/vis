@@ -5,6 +5,7 @@ use super::invitation::{Approval, Connection, Participants, Projects};
 use super::*;
 use crate::client_proof::session::Members;
 use std::collections::BTreeMap;
+use vis_codec::id::SpaceId;
 use vis_crypto::{IdentityId, jws::Invalid};
 use vis_store::{ArchiveFilter, NavigationStore, SessionStore};
 use vis_store_sqlite::ownership::session::{MAIN_OWNER, PersonalPin};
@@ -140,6 +141,9 @@ impl Desk {
         {
             return Err(Error::Closed);
         }
+        if matches!(action, Action::Status) {
+            self.settle()?;
+        }
         let session = seat.session.clone();
         let link = self.links.entry(session.clone()).or_insert(Link {
             seat,
@@ -174,6 +178,9 @@ impl Desk {
         {
             return Err(Error::Closed);
         }
+        if matches!(action, Action::Manage(_)) {
+            self.settle()?;
+        }
         self.request(client, session, action)
     }
 
@@ -192,6 +199,7 @@ impl Desk {
             return Err(Error::Closed);
         }
         link.pending = None;
+        self.settle()?;
         if !matches!(
             self.request(client, session, Action::Status)?,
             Reply::Joined
@@ -243,24 +251,17 @@ impl Desk {
             return Err(Error::Closed);
         }
         let pending = link.pending.take().ok_or(Error::Closed)?;
-        let connection = link.connection.as_ref().ok_or(Error::Closed)?;
-        let projects = approvals(&self.main, &linked(Some(connection)))?;
-        let (from, to) = rows(&self.host, self.owner, &link.seat);
-        let (main, owner, seat) = (&self.main, self.owner, &link.seat);
+        self.settle()?;
+        let table = Table::new(&self.host, &self.main, self.owner, &self.links)?;
+        let seat = &self.links.get(session).ok_or(Error::Closed)?.seat;
         let council = Council {
             host: &self.host,
             spaces: &mut self.spaces,
             messages: &self.messages,
-            assigned: |id: &str| {
-                if id == session {
-                    Some(member(seat, &from))
-                } else {
-                    connection.destination(&projects, reader(main, owner, &to), id)
-                }
-            },
+            assigned: |space: &SpaceId, id: &str| table.assigned(space, id),
         };
         let sent = pending.send(requests, copy(client), &seat.project, ticket, council)?;
-        link.delivery = Some(sent);
+        self.links.get_mut(session).ok_or(Error::Closed)?.delivery = Some(sent);
         Ok(())
     }
 
@@ -278,23 +279,32 @@ impl Desk {
         }
         let link = self.links.get_mut(session).ok_or(Error::Closed)?;
         let connection = link.connection.as_ref().ok_or(Error::Closed)?;
-        let delivery = link.delivery.as_mut().ok_or(Error::Closed)?;
+        let destinations = connection.destinations().to_vec();
+        // Taken out, because the roster reads every link. Always put back.
+        let mut delivery = link.delivery.take().ok_or(Error::Closed)?;
         // The owner may have edited the links after the member sent the file.
-        delivery.route.destinations = connection.destinations().to_vec();
-        let projects = approvals(&self.main, &linked(Some(connection)))?;
-        let (from, to) = rows(&self.host, self.owner, &link.seat);
-        let (main, owner, seat) = (&self.main, self.owner, &link.seat);
+        delivery.route.destinations = destinations;
+        let opened = self.deliver(requests, client, session, &mut delivery, deliver);
+        self.links.get_mut(session).ok_or(Error::Closed)?.delivery = Some(delivery);
+        opened
+    }
+
+    fn deliver(
+        &mut self,
+        requests: &mut Requests<'_>,
+        client: &Client<'_, impl Approved>,
+        session: &str,
+        delivery: &mut Delivery,
+        deliver: impl FnOnce(HumanId, Vec<u8>, Vec<String>, &str, &str, &Descriptor),
+    ) -> Result<()> {
+        self.settle()?;
+        let table = Table::new(&self.host, &self.main, self.owner, &self.links)?;
+        let seat = &self.links.get(session).ok_or(Error::Closed)?.seat;
         let council = Council {
             host: &self.host,
             spaces: &mut self.spaces,
             messages: &self.messages,
-            assigned: |id: &str| {
-                if id == session {
-                    Some(member(seat, &from))
-                } else {
-                    connection.destination(&projects, reader(main, owner, &to), id)
-                }
-            },
+            assigned: |space: &SpaceId, id: &str| table.assigned(space, id),
         };
         delivery.open(
             requests,
@@ -315,7 +325,8 @@ impl Desk {
     pub(crate) fn space(&self, session: &str) -> Result<String> {
         let link = self.links.get(session).ok_or(Error::Closed)?;
         let connection = link.connection.as_ref().ok_or(Error::Closed)?;
-        Ok(connection.joined()?.0.as_str().to_owned())
+        // Also without a session, so the owner can select one again.
+        Ok(connection.space().as_str().to_owned())
     }
 
     /// Drop every link of a removed person.
@@ -334,6 +345,23 @@ impl Desk {
             .unwrap();
     }
 
+    /// Make the roster match the links. A session that was archived, moved or
+    /// deleted leaves its link, so it blocks neither this link nor another one.
+    /// Only a new selection by the owner brings it back.
+    fn settle(&mut self) -> Result<()> {
+        let connections = self
+            .links
+            .values_mut()
+            .filter_map(|l| l.connection.as_mut());
+        for connection in connections {
+            let used = linked(Some(connection));
+            connection.keep_approved(&approvals(&self.main, &used, false)?);
+        }
+        self.spaces
+            .retire_sessions(&self.host, &live(&self.links))
+            .map_err(|_| Error::Closed)
+    }
+
     fn request(
         &mut self,
         client: &Client<'_, impl Approved>,
@@ -341,7 +369,7 @@ impl Desk {
         action: Action<'_>,
     ) -> Result<Reply> {
         let link = self.links.get_mut(session).ok_or(Error::Closed)?;
-        let projects = approvals(&self.main, &linked(link.connection.as_ref()))?;
+        let projects = approvals(&self.main, &linked(link.connection.as_ref()), true)?;
         let (author, owner) = rows(&self.host, self.owner, &link.seat);
         let participants = Participants {
             host: &self.host,
@@ -351,6 +379,86 @@ impl Desk {
         };
         participants.request(&mut self.spaces, &mut link.connection, client, action)
     }
+}
+
+/// Every link with the rows of its people. The roster covers all hosted
+/// sessions, so one operation must know the other links too.
+struct Table<'a> {
+    main: &'a SqliteStore,
+    owner: HumanId,
+    projects: Projects,
+    links: Vec<(&'a str, &'a Link, Row<'a>, Row<'static>)>,
+}
+
+impl<'a> Table<'a> {
+    fn new(
+        host: &Genesis,
+        main: &'a SqliteStore,
+        owner: HumanId,
+        links: &'a BTreeMap<String, Link>,
+    ) -> Result<Self> {
+        let used: Vec<_> = links
+            .values()
+            .flat_map(|link| linked(link.connection.as_ref()))
+            .collect();
+        Ok(Self {
+            main,
+            owner,
+            projects: approvals(main, &used, false)?,
+            links: links
+                .iter()
+                .map(|(id, link)| {
+                    let (from, to) = rows(host, owner, &link.seat);
+                    (id.as_str(), link, from, to)
+                })
+                .collect(),
+        })
+    }
+
+    /// Only the link that owns the Space decides. The same session can be in two
+    /// links, and the approval of one never counts for the other.
+    fn assigned(&self, space: &SpaceId, id: &str) -> Option<Assigned<'_>> {
+        let (own, link, from, to) = self.links.iter().find(|(_, link, ..)| {
+            let connection = link.connection.as_ref();
+            connection.is_some_and(|connection| connection.space() == space)
+        })?;
+        if *own != id {
+            let reader = reader(self.main, self.owner, to);
+            return link
+                .connection
+                .as_ref()?
+                .destination(&self.projects, reader, id);
+        }
+        let mut assigned = member(&link.seat, from);
+        // The roster takes one store for each person, compared by address.
+        // Every seat of a person opens the same database.
+        let same = |seat: &&Seat| {
+            seat.person == link.seat.person
+                && seat.owner == link.seat.owner
+                && seat.project == link.seat.project
+                && seat.root == link.seat.root
+        };
+        assigned.store = &self
+            .links
+            .iter()
+            .map(|(_, l, ..)| &l.seat)
+            .find(same)?
+            .store;
+        Some(assigned)
+    }
+}
+
+/// The sessions that a link still holds, with their Space.
+fn live(links: &BTreeMap<String, Link>) -> Vec<(SpaceId, String)> {
+    links
+        .iter()
+        .filter_map(|(id, link)| Some((id, link.connection.as_ref()?)))
+        .flat_map(|(id, connection)| {
+            std::iter::once(id.clone())
+                .chain(linked(Some(connection)))
+                .map(|session| (connection.space().clone(), session))
+        })
+        .collect()
 }
 
 fn linked(connection: Option<&Connection>) -> Vec<String> {
@@ -373,17 +481,23 @@ fn copy<'a, R: Approved>(client: &Client<'a, R>) -> Client<'a, R> {
 
 /// The gateway owner may use every ordinary session of the main store. Linked
 /// sessions come first, so new sessions never push a link out of the limit.
-fn approvals(main: &SqliteStore, linked: &[String]) -> Result<Projects> {
+/// Without `choices` only the linked sessions count, and all of them do.
+fn approvals(main: &SqliteStore, linked: &[String], choices: bool) -> Result<Projects> {
     let roots: BTreeMap<_, _> = main
         .project_list(None, ArchiveFilter::Exclude)?
         .into_iter()
-        .filter_map(|p| Some((p.id, p.root?)))
+        .filter_map(|p| Some((p.id, p.root.filter(|root| !root.is_empty())?)))
         .collect();
     let mut rows = main.session_list(None)?;
     rows.sort_by_key(|row| (!linked.contains(&row.id), std::cmp::Reverse(row.created_at)));
     let mut open = BTreeMap::new();
     for row in rows {
-        if open.len() == CHOICES {
+        let done = if choices {
+            open.len() == CHOICES
+        } else {
+            !linked.contains(&row.id)
+        };
+        if done {
             break;
         }
         let Some((project, root)) = row
@@ -404,10 +518,7 @@ fn approvals(main: &SqliteStore, linked: &[String]) -> Result<Projects> {
             row: MAIN_OWNER.into(),
             subject: String::new(),
         };
-        if matches!(
-            owner.council_choice(main, approval.pin(), &row.id),
-            Ok(Some(_))
-        ) {
+        if owner.is_council_choice(main, approval.pin(), &row.id)? {
             open.insert(row.id, approval);
         }
     }

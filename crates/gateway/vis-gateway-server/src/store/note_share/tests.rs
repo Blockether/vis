@@ -990,6 +990,128 @@ async fn a_member_sends_one_reviewed_file_that_only_the_owner_opens() {
                     .unwrap();
                 closed(&mut desk, &mut requests);
                 resend(&mut desk, &mut requests);
+
+                // Two links of one member select the same session.
+                let second = vis_store_sqlite::ownership::session::Binding {
+                    row: row.clone(),
+                    subject: label.clone(),
+                }
+                .create_personal(&sessions(), &project, &root, || true)
+                .unwrap();
+                let join = |desk: &mut Desk, id: &str| {
+                    let seat = Seat {
+                        session: id.to_owned(),
+                        ..seat()
+                    };
+                    desk.author(&author(), seat, InviteAction::Invite).unwrap();
+                    let Ok(Reply::Ticket(ticket, _)) =
+                        desk.reader(&reader(), id, InviteAction::Check)
+                    else {
+                        panic!("missing invitation");
+                    };
+                    desk.reader(&reader(), id, InviteAction::Decide(&ticket, Some(&ids)))
+                        .unwrap();
+                };
+                let select = |desk: &mut Desk, id: &str, selected: &[String]| {
+                    let space = desk.space(id).unwrap();
+                    let Ok(Reply::Editing { ticket, .. }) =
+                        desk.reader(&reader(), id, InviteAction::Manage(&space))
+                    else {
+                        panic!("missing editor");
+                    };
+                    desk.reader(&reader(), id, InviteAction::Replace(&ticket, selected))
+                        .unwrap();
+                };
+                let send = |desk: &mut Desk, requests: &mut Requests<'_>, id: &str| {
+                    let mut ticket = String::new();
+                    desk.review(requests, &author(), (id, &path), route, |new, _| {
+                        ticket = new.to_owned();
+                    })?;
+                    desk.send(requests, &author(), id, &ticket)
+                };
+                let open = |desk: &mut Desk, requests: &mut Requests<'_>, id: &str| {
+                    let mut seen = Vec::new();
+                    desk.open(requests, &reader(), id, |_, _, ids, _, _, _| seen = ids)
+                        .map(|()| seen)
+                };
+                join(&mut desk, &second);
+                for id in [link.as_str(), second.as_str()] {
+                    send(&mut desk, &mut requests, id).unwrap();
+                    assert_eq!(open(&mut desk, &mut requests, id).unwrap(), ids);
+                }
+
+                // The session moves to another project and only the second link
+                // approves it again. That approval never opens the first file.
+                let main = SqliteStore::open(area.join("main")).unwrap();
+                let moved = main
+                    .project_create(&NewProject {
+                        name: "Moved".into(),
+                        root: Some("/moved".into()),
+                        ..Default::default()
+                    })
+                    .unwrap()
+                    .id;
+                main.session_set_project(&target, Some(&moved)).unwrap();
+                assert!(open(&mut desk, &mut requests, &second).is_err());
+                select(&mut desk, &second, &[]);
+                select(&mut desk, &second, &ids);
+                assert!(open(&mut desk, &mut requests, &link).is_err());
+                assert!(send(&mut desk, &mut requests, &link).is_err());
+
+                // The stale link does not block the other one, and the owner
+                // can still repair it.
+                send(&mut desk, &mut requests, &second).unwrap();
+                assert_eq!(open(&mut desk, &mut requests, &second).unwrap(), ids);
+                assert!(open(&mut desk, &mut requests, &link).is_err());
+                select(&mut desk, &link, &ids);
+                send(&mut desk, &mut requests, &link).unwrap();
+                assert_eq!(open(&mut desk, &mut requests, &link).unwrap(), ids);
+
+                // A deleted session cannot block the other links either.
+                let gone = main
+                    .session_create(&NewSession {
+                        root: "/growth".into(),
+                        claimed: Some(true),
+                        ..Default::default()
+                    })
+                    .unwrap();
+                main.session_set_project(&gone, Some(&growth)).unwrap();
+                select(&mut desk, &second, &[]);
+                select(&mut desk, &second, std::slice::from_ref(&gone));
+                main.session_delete_tree(&gone).unwrap();
+                send(&mut desk, &mut requests, &link).unwrap();
+                select(&mut desk, &second, &ids);
+                send(&mut desk, &mut requests, &second).unwrap();
+
+                // The member can still prepare a file while one of the selected
+                // sessions is gone. The other one stays selected.
+                let extra = main
+                    .session_create(&NewSession {
+                        root: "/growth".into(),
+                        claimed: Some(true),
+                        ..Default::default()
+                    })
+                    .unwrap();
+                main.session_set_project(&extra, Some(&growth)).unwrap();
+                let both = [target.clone(), extra.clone()];
+                select(&mut desk, &link, &both);
+                main.session_delete_tree(&extra).unwrap();
+                assert!(matches!(
+                    desk.author(&author(), seat(), InviteAction::Status),
+                    Ok(Reply::Joined)
+                ));
+                send(&mut desk, &mut requests, &link).unwrap();
+                assert_eq!(open(&mut desk, &mut requests, &link).unwrap(), ids);
+
+                // Links end with the gateway. Their old rows block nothing.
+                drop(desk);
+                let host = verified_genesis(Kind::Gateway, pair(1), pair(2));
+                let spaces = Spaces::open(&area.join("council"), &identity(host.id())).unwrap();
+                let messages = SqliteStore::open(area.join("council")).unwrap();
+                let mut desk = Desk::new(host, alice, (main, messages), spaces);
+                join(&mut desk, &link);
+                send(&mut desk, &mut requests, &link).unwrap();
+                assert_eq!(open(&mut desk, &mut requests, &link).unwrap(), ids);
             });
             Ok(())
         })

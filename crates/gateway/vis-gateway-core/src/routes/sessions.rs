@@ -707,7 +707,12 @@ fn create<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
                 })
                 .await?;
             if input.model.is_none() {
-                input.model = Some(g.services().routing.default_model().await?);
+                // Without a reachable provider the first turn picks the model.
+                input.model = match g.services().routing.default_model().await {
+                    Ok(model) => Some(model),
+                    Err(error) if error.is_no_provider() => None,
+                    Err(error) => return Err(error),
+                };
             }
             if registration.is_some() && !g.has_named_lease(req) {
                 return Err(client::owner_error("A live client lease is required"));
