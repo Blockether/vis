@@ -23,9 +23,6 @@ fn sentences(text: &str) -> Vec<&str> {
 
 impl crate::speech::Worker {
     pub(crate) fn live_tts(&self) -> Result<String, String> {
-        if crate::vox::selected() {
-            return Ok(crate::vox::BARITONE.into());
-        }
         self.with_zonos(|_| Ok(()))?;
         self.default_zonos_voice()
     }
@@ -33,41 +30,11 @@ impl crate::speech::Worker {
     /// Speaks live text sentence by sentence at `target` Hz.
     pub(crate) fn tts_stream(
         &self,
-        use_vox: bool,
-        voice: Option<&str>,
         text: &str,
         target: u32,
         cancelled: &dyn Fn() -> bool,
         sink: &mut dyn FnMut(&[f32]) -> bool,
     ) -> Result<(), String> {
-        if use_vox {
-            let speaker = crate::vox::validate(voice)?;
-            for sentence in sentences(text) {
-                if cancelled() {
-                    break;
-                }
-                let mut stopped = false;
-                self.vox.speak(
-                    &self.lexicon.spelling(sentence),
-                    4200,
-                    speaker,
-                    None,
-                    cancelled,
-                    &mut |chunk| {
-                        stopped = !sink(&crate::asr::resample_borrowed(
-                            chunk,
-                            crate::vox::RATE,
-                            target,
-                        ));
-                        !stopped
-                    },
-                )?;
-                if stopped {
-                    break;
-                }
-            }
-            return Ok(());
-        }
         self.with_zonos(|_| Ok(()))?;
         let model = self.default_zonos_voice()?;
         for sentence in sentences(text) {

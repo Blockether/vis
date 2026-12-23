@@ -47,7 +47,6 @@ pub(crate) struct Worker {
     limits: Mutex<Limits>,
     preloading: std::sync::atomic::AtomicBool,
     batch: Mutex<()>,
-    pub(crate) vox: crate::vox::Engine,
     pub(crate) lexicon: crate::lexicon::Lexicon,
     pub(crate) asr: crate::Transcriber,
     pub(crate) voices: crate::voice::Voices,
@@ -63,7 +62,6 @@ impl Worker {
             limits: Mutex::default(),
             preloading: std::sync::atomic::AtomicBool::new(false),
             batch: Mutex::new(()),
-            vox: crate::vox::Engine::default(),
             lexicon: crate::lexicon::Lexicon::open(home),
             voices: crate::voice::Voices::new(home),
             zonos: Mutex::default(),
@@ -147,7 +145,6 @@ impl Worker {
     pub(crate) fn sweep(&self, now: Instant, idle: &ModelIdle) {
         let pressure = crate::pressure::now();
         self.asr.sweep(now, idle, pressure);
-        self.vox.sweep(now, idle, pressure);
         if let Ok(mut slot) = self.zonos.try_lock()
             && slot.as_ref().is_some_and(|(_, used)| {
                 expired(now, *used, idle.for_model(crate::zonos::ASSET), pressure)
@@ -160,7 +157,7 @@ impl Worker {
     /// The `speech_models` value of `/healthz`.
     pub(crate) fn report(&self) -> Value {
         let limits = self.limits();
-        let (mut models, mut bytes) = if self.zonos.try_lock().is_ok_and(|slot| slot.is_some()) {
+        let (models, bytes) = if self.zonos.try_lock().is_ok_and(|slot| slot.is_some()) {
             (
                 vec![crate::zonos::ASSET],
                 model_bytes(&self.assets.dir(self.assets.entry(crate::zonos::ASSET))),
@@ -168,10 +165,6 @@ impl Worker {
         } else {
             (Vec::new(), 0)
         };
-        if let Some(size) = self.vox.loaded_bytes() {
-            models.push(crate::vox::ENGINE);
-            bytes += size;
-        }
         json!({
             "models": models,
             "bytes": bytes,
@@ -184,25 +177,6 @@ impl Worker {
         work: &SpeechWork,
         mut progress: impl FnMut(u32),
     ) -> Result<(u32, Audio), String> {
-        if work.engine == crate::vox::ENGINE {
-            let speaker = crate::vox::validate(work.voice.as_deref())?;
-            let _batch = self.batch.lock().map_err(|_| "The speech worker failed")?;
-            let mut pcm = Vec::new();
-            self.vox.speak(
-                &self.lexicon.spelling(&work.text),
-                work.seed.unwrap_or(4200),
-                speaker,
-                work.language.as_deref(),
-                &|| false,
-                &mut |part| {
-                    pcm.extend_from_slice(part);
-                    true
-                },
-            )?;
-            let audio = wav_with(crate::vox::RATE, &pcm, |n| (n * 32767.).round() as i16)?;
-            progress(100);
-            return Ok((crate::vox::RATE, audio));
-        }
         let assets = self.required(&work.engine, work.voice.as_deref())?;
         if assets.iter().any(|asset| !self.assets.installed(asset)) {
             return Err("The speech model is not installed".into());
@@ -253,9 +227,6 @@ impl Worker {
 
     pub(crate) fn voices(&self, engine: &str) -> Vec<Value> {
         match engine {
-            crate::vox::ENGINE if crate::vox::executable().is_some() => {
-                vec![json!({"id":crate::vox::BARITONE,"name":"Baritone"})]
-            }
             crate::zonos::ENGINE => self.zonos_voices(),
             _ => Vec::new(),
         }

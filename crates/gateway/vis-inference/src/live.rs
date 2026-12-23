@@ -352,11 +352,7 @@ fn live_voice_requires_zonos_and_detection() {
 
 impl Worker {
     pub(crate) fn live_readiness(&self) -> LiveReadiness {
-        let mut state = readiness(|id| self.assets.installed(self.assets.entry(id)));
-        if crate::vox::selected() {
-            state.tts = Some(crate::vox::ENGINE);
-        }
-        state
+        readiness(|id| self.assets.installed(self.assets.entry(id)))
     }
 
     pub(crate) fn live_asr(&self, id: String, work: LiveWork) -> Result<Vec<LiveUpdate>, String> {

@@ -67,7 +67,6 @@ struct Lease {
     receipts: RefCell<BTreeMap<u32, Value>>,
     capabilities: Value,
     limits: Value,
-    voice: Option<String>,
     /// Recognizer language; `None` detects it.
     language: Option<String>,
     /// Provider engines the client chose; `None` uses the local one.
@@ -259,7 +258,6 @@ impl VoiceMedia for Registry {
                 receipts: RefCell::default(),
                 capabilities: request.readiness.capabilities(),
                 limits: LiveReadiness::limits(),
-                voice: request.body["voice_id"].as_str().map(str::to_owned),
                 asr_engine: provider_engine(&request.body, "asr_engine"),
                 tts_engine: provider_engine(&request.body, "tts_engine"),
                 language: asr_language(

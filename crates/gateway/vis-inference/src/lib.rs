@@ -29,7 +29,6 @@ pub use live_language::DictationLanguageStore;
 mod pressure;
 mod readings;
 mod resident;
-mod vox;
 mod zonos;
 pub use resident::{Limits as SpeechLimits, ModelIdle};
 mod regions;
@@ -91,24 +90,10 @@ type Sender = tokio::sync::mpsc::Sender<Result<LiveUpdate, ApiError>>;
 type Complete = tokio::sync::oneshot::Sender<()>;
 
 /// Stream local speech in live frames. Runs on a blocking thread.
-fn speak_local(
-    worker: &speech::Worker,
-    use_vox: bool,
-    voice: Option<String>,
-    text: &str,
-    tx: Sender,
-    complete: Complete,
-) {
-    let done = worker.tts_stream(
-        use_vox,
-        voice.as_deref(),
-        text,
-        LIVE_RATE,
-        &|| tx.is_closed(),
-        &mut |samples| {
-            live_frames(samples).all(|pcm| tx.blocking_send(Ok(LiveUpdate::Pcm { pcm })).is_ok())
-        },
-    );
+fn speak_local(worker: &speech::Worker, text: &str, tx: Sender, complete: Complete) {
+    let done = worker.tts_stream(text, LIVE_RATE, &|| tx.is_closed(), &mut |samples| {
+        live_frames(samples).all(|pcm| tx.blocking_send(Ok(LiveUpdate::Pcm { pcm })).is_ok())
+    });
     let _ = complete.send(());
     let _ = tx.blocking_send(done.map(|()| LiveUpdate::Done).map_err(failure));
 }
@@ -231,7 +216,6 @@ impl NativeInference {
     pub fn start_live_speech(
         &self,
         text: String,
-        voice: Option<String>,
         engine: Option<String>,
     ) -> Result<(LiveUpdates, tokio::sync::oneshot::Receiver<()>), ApiError> {
         if text.trim().is_empty() || text.encode_utf16().count() > 600 {
@@ -240,16 +224,9 @@ impl NativeInference {
         let worker = self.work.clone();
         let (tx, rx) = tokio::sync::mpsc::channel(8);
         let (complete, completion) = tokio::sync::oneshot::channel();
-        let use_vox = match engine.as_deref() {
-            Some(vox::ENGINE) => true,
-            Some(zonos::ENGINE) => false,
-            _ => vox::selected(),
-        };
         let remote_text = text.clone();
         let local = move |worker: Arc<speech::Worker>, tx: Sender, complete: Complete| {
-            tokio::task::spawn_blocking(move || {
-                speak_local(&worker, use_vox, voice, &text, tx, complete)
-            });
+            tokio::task::spawn_blocking(move || speak_local(&worker, &text, tx, complete));
         };
         match engine.as_deref().and_then(|engine| self.remote_for(engine)) {
             Some(remote) => {
@@ -399,14 +376,6 @@ fn nonce() -> io::Result<String> {
     Ok(hex)
 }
 
-fn validate_speaker(job: &SpeechWork) -> Result<(), ApiError> {
-    if job.engine == vox::ENGINE {
-        vox::validate(job.voice.as_deref())
-            .map_err(|message| ApiError::new(400, "invalid-request", message))?;
-    }
-    Ok(())
-}
-
 fn failure(err: impl AsRef<str>) -> ApiError {
     ApiError::new(503, "engine-unavailable", err.as_ref())
 }
@@ -430,13 +399,6 @@ fn preload(worker: &Arc<speech::Worker>, request: &SpeechModel, state: &Value) {
 }
 
 fn model(worker: &speech::Worker, request: &SpeechModel, prepare: bool) -> Value {
-    if request.engine == vox::ENGINE {
-        return if vox::executable().is_some() && vox::validate(request.voice.as_deref()).is_ok() {
-            json!({"status":"ready"})
-        } else {
-            json!({"status":"failed","error":"Vox or its voice is unavailable"})
-        };
-    }
     let assets = &worker.assets;
     let needed = match worker.required(&request.engine, request.voice.as_deref()) {
         Ok(needed) => needed,
@@ -563,13 +525,6 @@ impl Inference for NativeInference {
             if let Some(remote) = self.remote.0.get() {
                 engines.extend(remote.engines(direction));
             }
-            if direction == Direction::Synthesize && vox::executable().is_some() {
-                engines.push(SpeechEngine {
-                    id: vox::ENGINE.into(),
-                    label: "VoxCPM2 (local)".into(),
-                    voice_import: false,
-                });
-            }
             let selected = std::env::var(key)
                 .ok()
                 .filter(|s| engines.iter().any(|e| &e.id == s))
@@ -611,10 +566,7 @@ impl Inference for NativeInference {
         Box::pin(async move {
             let engine = match &work {
                 SpeechBatch::Transcribe { engine, .. } => engine,
-                SpeechBatch::Synthesize(work) => {
-                    validate_speaker(work)?;
-                    &work.engine
-                }
+                SpeechBatch::Synthesize(work) => &work.engine,
             };
             match self.remote_for(engine) {
                 Some(remote) => self
@@ -628,7 +580,6 @@ impl Inference for NativeInference {
     fn synthesize(&self, request: SpeechWork) -> ApiFuture<'_, Audio> {
         let work = self.work.clone();
         Box::pin(async move {
-            validate_speaker(&request)?;
             let request = match self.remote_for(&request.engine) {
                 None => request,
                 Some(remote) => {
@@ -685,9 +636,9 @@ impl Inference for NativeInference {
         Box::pin(async move {
             let held = self.remote.1.borrow().contains_key(&id);
             let updates = match work {
-                LiveWork::Synthesize { text, voice } => {
+                LiveWork::Synthesize { text, .. } => {
                     return self
-                        .start_live_speech(text, voice, None)
+                        .start_live_speech(text, None)
                         .map(|(updates, _)| updates);
                 }
                 LiveWork::OpenAsr {
@@ -925,11 +876,7 @@ mod tests {
             }
             let finals = collect(port.live(id(), LiveWork::FinishAsr).await.unwrap()).await;
             let (speech, _done) = port
-                .start_live_speech(
-                    "Dzień dobry".into(),
-                    None,
-                    Some("openai/gpt-4o-mini-tts".into()),
-                )
+                .start_live_speech("Dzień dobry".into(), Some("openai/gpt-4o-mini-tts".into()))
                 .unwrap();
             (opened, empty_feed, finals, collect(speech).await)
         });
@@ -1036,83 +983,6 @@ mod tests {
     }
 
     #[test]
-    fn offline_vox_speech() {
-        if std::env::var("VIS_INFERENCE_TEST_VOX").as_deref() != Ok("1") {
-            return;
-        }
-        let home = env_path("VIS_INFERENCE_TEST_HOME").expect("set the test home");
-        let port = NativeInference::open(&home);
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap();
-        let audio = runtime.block_on(async {
-            let catalog = port.speech_catalog(Direction::Synthesize).await.unwrap();
-            assert!(catalog.engines.iter().any(|e| e.id == "vox-local"));
-            assert_eq!(port.work.live_readiness().tts, Some("vox-local"));
-            assert_eq!(port.work.live_tts().unwrap(), vox::BARITONE);
-            let voices = port.voices(vox::ENGINE.into()).await.unwrap();
-            assert_eq!(voices, [json!({"id":"baritone","name":"Baritone"}),]);
-            let invalid = SpeechWork {
-                engine: vox::ENGINE.into(),
-                voice: Some("missing".into()),
-                text: "Próba.".into(),
-                seed: None,
-                language: None,
-            };
-            assert_eq!(
-                port.synthesize(invalid.clone()).await.unwrap_err().status,
-                400
-            );
-            assert_eq!(
-                port.submit(SpeechBatch::Synthesize(invalid))
-                    .await
-                    .unwrap_err()
-                    .status,
-                400
-            );
-            port.synthesize(SpeechWork {
-                engine: "vox-local".into(),
-                voice: None,
-                text: "Zaraz do ciebie wrócę.".into(),
-                seed: Some(4200),
-                language: Some("pl".into()),
-            })
-            .await
-            .unwrap()
-        });
-        let (rate, channels, pcm) = speech::pcm_wave(&audio.bytes).unwrap();
-        assert_eq!((rate, channels), (48000, 1));
-        assert!(pcm.len() > 48000 && pcm.iter().any(|v| *v != 0));
-        runtime.block_on(async {
-            use futures_util::StreamExt;
-            let cases = [("Zaraz do ciebie wrócę.", vox::BARITONE)];
-            for (text, voice) in cases {
-                let (mut updates, complete) = port
-                    .start_live_speech(text.into(), Some(voice.into()), Some(vox::ENGINE.into()))
-                    .unwrap();
-                let mut samples = 0;
-                let mut done = false;
-                while let Some(update) = updates.next().await {
-                    assert!(!done);
-                    match update.unwrap() {
-                        LiveUpdate::Pcm { pcm } => samples += pcm.len(),
-                        LiveUpdate::Done => done = true,
-                        _ => panic!("Unexpected voice event"),
-                    }
-                }
-                complete.await.unwrap();
-                assert!(done && samples > 12000);
-            }
-        });
-        assert!(
-            port.work.report()["models"]
-                .as_array()
-                .unwrap()
-                .contains(&json!("vox-local"))
-        );
-    }
-
-    #[test]
     fn offline_live_zonos() {
         if std::env::var("VIS_INFERENCE_TEST_LIVE_ZONOS").as_deref() != Ok("1") {
             return;
@@ -1127,7 +997,7 @@ mod tests {
             .expect("prepare local voice");
         let mut audio = Vec::new();
         port.work
-            .tts_stream(false, None, "Hello there.", 24_000, &|| false, &mut |pcm| {
+            .tts_stream("Hello there.", 24_000, &|| false, &mut |pcm| {
                 audio.extend_from_slice(pcm);
                 true
             })

@@ -170,11 +170,7 @@ impl Output {
         };
         if self.stream.is_none() {
             let (updates, done) = port
-                .start_live_speech(
-                    segment.text.clone(),
-                    lease.voice.clone(),
-                    lease.tts_engine.clone(),
-                )
+                .start_live_speech(segment.text.clone(), lease.tts_engine.clone())
                 .map_err(|_| ENGINE_FAILED)?;
             self.stream = Some(updates);
             self.completion = Some(done);
