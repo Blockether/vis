@@ -45,8 +45,10 @@ pub async fn tests(
     let mut argv = argv(root, name, &options, &report)?;
     // Jest and Vitest run Node themselves, so the selected one goes first on PATH.
     let launch = runtime::launch(cx, root, runtime).await?;
-    if name == "node" {
-        argv[0] = launch.binary.clone();
+    if name == "node"
+        && let Some(program) = argv.first_mut()
+    {
+        program.clone_from(&launch.binary);
     }
     let mut call = run_tool(cx, argv).cwd(root).timeout(options.timeout);
     if let Some((key, value)) = launch.env() {
@@ -334,7 +336,7 @@ fn tail(text: &str, count: usize) -> &str {
         .char_indices()
         .nth(total - count)
         .map_or(0, |(at, _)| at);
-    &text[at..]
+    text.get(at..).unwrap_or(text)
 }
 
 /// The file name of `path`, or an empty string.
@@ -385,7 +387,8 @@ fn digits(text: &str) -> Option<(u32, &str)> {
     if end == 0 {
         return None;
     }
-    Some((text[..end].parse().ok()?, &text[end..]))
+    let (digits, rest) = text.split_at_checked(end)?;
+    Some((digits.parse().ok()?, rest))
 }
 
 /// A `:<line>:<column>` tail at the head of `text`, read as its line.
@@ -402,7 +405,7 @@ fn line_in(text: &str, path: &str) -> u32 {
         return 0;
     }
     text.match_indices(name.as_str())
-        .find_map(|(at, _)| frame_tail(&text[at + name.len()..]))
+        .find_map(|(at, name)| frame_tail(text.get(at + name.len()..)?))
         .unwrap_or(0)
 }
 
@@ -414,11 +417,11 @@ fn stack_location(text: &str) -> (String, u32) {
     let text = normalized.as_str();
     let mut from = 0;
     while from < text.len() {
-        let Some(offset) = text[from..].find(['f', '/']) else {
+        let Some(offset) = text.get(from..).and_then(|rest| rest.find(['f', '/'])) else {
             break;
         };
         let at = from + offset;
-        let rest = &text[at..];
+        let rest = text.get(at..).unwrap_or_default();
         let frame = rest.strip_prefix("file://").unwrap_or(rest);
         let drive = |s: &str| {
             s.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) && s.get(1..3) == Some(":/")
@@ -452,16 +455,17 @@ fn stack_location(text: &str) -> (String, u32) {
 /// A `/<path>:<line>:<column>` frame at the head of `text`, with its length.
 fn frame_at(text: &str) -> Option<(String, u32, usize)> {
     let start = if text.get(1..3) == Some(":/") { 2 } else { 0 };
-    let end = text[start..]
+    let end = text
+        .get(start..)?
         .find([' ', '\t', '\n', '\r', ':', '(', ')', '\'', '"'])
         .map_or(text.len(), |i| i + start);
-    let path = &text[..end];
+    let (path, tail) = text.split_at_checked(end)?;
     if path.len() < 2 {
         return None;
     }
-    let line = frame_tail(&text[end..])?;
+    let line = frame_tail(tail)?;
     // `:line:column` follows the path.
-    let (_, after) = digits(&text[end + 1..])?;
+    let (_, after) = digits(tail.get(1..)?)?;
     let (_, after) = digits(after.strip_prefix(':')?)?;
     Some((path.to_owned(), line, text.len() - after.len()))
 }
@@ -472,36 +476,29 @@ fn frame_at(text: &str) -> Option<(String, u32, usize)> {
 fn unloaded(output: &str, root: &Path) -> Vec<TestFailure> {
     let lines: Vec<&str> = output.lines().collect();
     let mut rows = Vec::new();
-    let mut at = 0;
-    while at + 3 < lines.len() {
-        let line = lines[at];
-        let Some(file) = unloaded_file(line) else {
-            at += 1;
-            continue;
-        };
-        if !lines[at + 1].is_empty() || lines[at + 2] != "# Unhandled error between tests" {
-            at += 1;
-            continue;
+    let mut rest = lines.as_slice();
+    while let [line, after @ ..] = rest {
+        rest = after;
+        if let [blank, title, dashes, body @ ..] = after
+            && let Some(file) = unloaded_file(line)
+            && blank.is_empty()
+            && *title == "# Unhandled error between tests"
+            && is_dashes(dashes)
+            && let Some(end) = body.iter().position(|line| is_dashes(line))
+        {
+            rows.push(TestFailure {
+                test: file_name(file),
+                path: relative(&root.join(file).to_string_lossy(), root),
+                line: 0,
+                message: body
+                    .get(..end)
+                    .unwrap_or_default()
+                    .join("\n")
+                    .trim()
+                    .to_owned(),
+            });
+            rest = body.get(end + 1..).unwrap_or_default();
         }
-        if !is_dashes(lines[at + 3]) {
-            at += 1;
-            continue;
-        }
-        let mut end = at + 4;
-        while end < lines.len() && !is_dashes(lines[end]) {
-            end += 1;
-        }
-        if end == lines.len() {
-            at += 1;
-            continue;
-        }
-        rows.push(TestFailure {
-            test: file_name(file),
-            path: relative(&root.join(file).to_string_lossy(), root),
-            line: 0,
-            message: lines[at + 4..end].join("\n").trim().to_owned(),
-        });
-        at = end + 1;
     }
     rows
 }

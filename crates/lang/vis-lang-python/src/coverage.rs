@@ -47,7 +47,10 @@ pub(crate) async fn save(cx: &CallContext, json: String) -> Result<String, Error
     REPORTS.with_borrow_mut(|reports| {
         let mut size = json.len() + reports.iter().map(|r| r.json.len()).sum::<usize>();
         while reports.len() >= 16 || size > LIMIT {
-            size -= reports.pop_front().unwrap().json.len();
+            let Some(oldest) = reports.pop_front() else {
+                break;
+            };
+            size -= oldest.json.len();
         }
         reports.push_back(Report {
             owner,
@@ -85,8 +88,10 @@ pub fn is_test_file(path: &str) -> bool {
     name == "conftest.py"
         || name.starts_with("test_")
         || name.ends_with("_test.py")
-        || parts[..parts.len().saturating_sub(1)]
+        || parts
             .iter()
+            .rev()
+            .skip(1)
             .any(|part| *part == "test" || *part == "tests")
 }
 

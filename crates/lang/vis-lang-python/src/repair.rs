@@ -167,13 +167,11 @@ impl Candidate {
         let mut previous = 0;
         for (at, delete, insert) in self.ordered() {
             let at = at.min(source.len());
-            out.extend(source[previous.min(at)..at].iter().copied());
+            out.extend(source.get(previous.min(at)..at).unwrap_or_default());
             out.extend(insert.chars());
             previous = at + delete;
         }
-        if previous < source.len() {
-            out.extend(source[previous..].iter().copied());
-        }
+        out.extend(source.get(previous..).unwrap_or_default());
         out
     }
 
@@ -198,10 +196,15 @@ impl Candidate {
 struct Triple {
     s: Vec<char>,
     start: usize,
-    quotes: [char; 2],
-    next: [usize; 2],
-    runs: [usize; 2],
-    tripled: [bool; 2],
+    quotes: [Quote; 2],
+}
+
+/// How far the search for a triple of one quote char has read.
+struct Quote {
+    char: char,
+    next: usize,
+    run: usize,
+    tripled: bool,
 }
 
 impl Triple {
@@ -209,37 +212,34 @@ impl Triple {
         Self {
             s: source.to_vec(),
             start,
-            quotes: [quote, if quote == '\'' { '"' } else { '\'' }],
-            next: [start, start],
-            runs: [0, 0],
-            tripled: [false, false],
+            quotes: [quote, if quote == '\'' { '"' } else { '\'' }].map(|char| Quote {
+                char,
+                next: start,
+                run: 0,
+                tripled: false,
+            }),
         }
     }
 
     /// The quote char that opens a fresh triple, or nothing when none is free.
     fn quote(&mut self, end: usize) -> String {
-        for index in 0..2 {
-            let quote = self.quotes[index];
-            if end > self.start && end <= self.s.len() && self.s[end - 1] == quote {
+        for quote in &mut self.quotes {
+            if end > self.start && self.s.get(end - 1) == Some(&quote.char) {
                 continue;
             }
-            let mut pos = self.next[index];
-            let mut run = self.runs[index];
-            while !self.tripled[index] && pos < end {
-                let char = self.s[pos];
+            while !quote.tripled && quote.next < end {
+                let char = self.s.get(quote.next).copied().unwrap_or('\0');
                 if char == '\\' {
-                    pos += 2;
-                    run = 0;
+                    quote.next += 2;
+                    quote.run = 0;
                 } else {
-                    run = if char == quote { run + 1 } else { 0 };
-                    self.tripled[index] = run >= 3;
-                    pos += 1;
+                    quote.run = if char == quote.char { quote.run + 1 } else { 0 };
+                    quote.tripled = quote.run >= 3;
+                    quote.next += 1;
                 }
             }
-            self.next[index] = pos;
-            self.runs[index] = run;
-            if !self.tripled[index] {
-                return quote.to_string();
+            if !quote.tripled {
+                return quote.char.to_string();
             }
         }
         String::new()
@@ -276,7 +276,21 @@ impl Issue {
 }
 
 fn starts(s: &[char], pat: &[char], at: usize) -> bool {
-    at + pat.len() <= s.len() && s[at..at + pat.len()] == *pat
+    s.get(at..at + pat.len()) == Some(pat)
+}
+
+/// Item `at` of the open brackets, or the start of the source.
+fn nth(opened: &[usize], at: usize) -> usize {
+    opened.get(at).copied().unwrap_or(0)
+}
+
+/// `a, b and c`.
+fn listed(parts: &[String]) -> String {
+    match parts {
+        [] => String::new(),
+        [one] => one.clone(),
+        [head @ .., last] => format!("{} and {last}", head.join(", ")),
+    }
 }
 
 fn triple_at(s: &[char], at: usize, quote: char) -> bool {
@@ -693,23 +707,14 @@ impl Work {
                 format!("line {}, column {}", self.line(*at), self.column(*at))
             });
         }
-        let listed = match parts.len() {
-            0 => String::new(),
-            1 => parts[0].clone(),
-            _ => {
-                let head = parts[..parts.len() - 1].join(", ");
-                format!("{head} and {}", parts[parts.len() - 1])
-            }
-        };
         if parts.len() > 1 {
             let numbers = parts
                 .iter()
                 .map(|part| part.trim_start_matches("column ").to_owned())
                 .collect::<Vec<_>>();
-            let head = numbers[..numbers.len() - 1].join(", ");
-            format!("at columns {head} and {}", numbers[numbers.len() - 1])
+            format!("at columns {}", listed(&numbers))
         } else {
-            format!("at {listed}")
+            format!("at {}", listed(&parts))
         }
     }
 }
@@ -737,7 +742,8 @@ impl Work {
         let line = self.line(at);
         let ch = |pos: usize| s.get(pos).copied().unwrap_or(' ');
         let text = |from: usize, to: usize| {
-            s[from.min(s.len())..to.min(s.len())]
+            s.get(from..to.min(s.len()))
+                .unwrap_or_default()
                 .iter()
                 .collect::<String>()
         };
@@ -908,15 +914,15 @@ impl Work {
     /// The end of the string that starts at `pos`, escapes and triples included.
     fn skip_string(&self, pos: usize) -> usize {
         let s = self.s();
-        let quote = s[pos];
+        let quote = self.ch(pos);
         let triple = triple_at(s, pos, quote);
         let mut end = pos + if triple { 3 } else { 1 };
         while end < self.n() {
-            if s[end] == '\\' {
+            if self.ch(end) == '\\' {
                 end += 1;
-            } else if s[end] == '\n' && !triple {
+            } else if self.ch(end) == '\n' && !triple {
                 return end;
-            } else if s[end] == quote && (!triple || triple_at(s, end, quote)) {
+            } else if self.ch(end) == quote && (!triple || triple_at(s, end, quote)) {
                 return end + if triple { 3 } else { 1 };
             }
             end += 1;
@@ -946,7 +952,10 @@ impl Work {
     /// The text of `from..to`.
     fn slice(&self, from: usize, to: usize) -> String {
         let s = self.s();
-        s[from.min(s.len())..to.min(s.len())].iter().collect()
+        s.get(from..to.min(s.len()))
+            .unwrap_or_default()
+            .iter()
+            .collect()
     }
 
     /// `end` without the whitespace before it.
@@ -960,8 +969,9 @@ impl Work {
 
     /// The closers for `opened[start..]`, innermost first.
     fn closers(&self, opened: &[usize], start: usize) -> String {
-        opened[start.min(opened.len())..]
+        opened
             .iter()
+            .skip(start)
             .rev()
             .map(|pos| closer_of(self.ch(*pos)))
             .collect()
@@ -987,7 +997,7 @@ impl Work {
         while end < self.n() && crate::scanner::ident_part(self.ch(end)) {
             end += 1;
         }
-        let word: String = self.s()[pos..end].iter().collect();
+        let word = self.slice(pos, end);
         matches!(
             word.as_str(),
             "if" | "else" | "for" | "in" | "is" | "and" | "or" | "not"
@@ -1273,8 +1283,8 @@ impl Work {
             if problem.kind != Kind::UnterminatedString || self.first.line_of(problem.pos) != line {
                 return false;
             }
-            text[problem.pos..]
-                .iter()
+            text.iter()
+                .skip(problem.pos)
                 .find(|found| **found == '\'' || **found == '"')
                 .is_some_and(|found| *found == quote)
         })
@@ -1368,8 +1378,11 @@ impl Work {
             return;
         }
         let insertion = insertion as usize;
-        let mut candidate =
-            Candidate::of(CLOSE_BRACKETS, opened[0]).edit(insertion, 0, self.closers(opened, 0));
+        let mut candidate = Candidate::of(CLOSE_BRACKETS, nth(opened, 0)).edit(
+            insertion,
+            0,
+            self.closers(opened, 0),
+        );
         let start = insertion + opened.len();
         for _ in opened {
             if self.budget <= 0 {
@@ -1423,19 +1436,19 @@ impl Work {
         let line = self.sc.line_of(last);
         let insertion = self.insertion_before(self.sc.lines());
         if insertion >= 0 && insertion as usize > last {
-            out.push(Candidate::of(CLOSE_BRACKETS, opened[0]).edit(
+            out.push(Candidate::of(CLOSE_BRACKETS, nth(&opened, 0)).edit(
                 insertion as usize,
                 0,
                 self.closers(&opened, 0),
             ));
         }
         let mut start = opened.len() - 1;
-        while start > 0 && self.sc.line_of(opened[start - 1]) == line {
+        while start > 0 && self.sc.line_of(nth(&opened, start - 1)) == line {
             start -= 1;
         }
         let earlier = self.insertion_before(line + 1);
         if earlier >= 0 && earlier as usize > last && earlier != insertion {
-            out.push(Candidate::of(CLOSE_BRACKETS, opened[start]).edit(
+            out.push(Candidate::of(CLOSE_BRACKETS, nth(&opened, start)).edit(
                 earlier as usize,
                 0,
                 self.closers(&opened, start),
@@ -1465,7 +1478,7 @@ impl Work {
         let last = *opened.last().unwrap_or(&0);
         self.sibling(last, pos, out);
         let insertion = self.trim_end(last + 1, pos);
-        out.push(Candidate::of(CLOSE_BRACKETS, opened[0]).edit(
+        out.push(Candidate::of(CLOSE_BRACKETS, nth(&opened, 0)).edit(
             insertion,
             0,
             self.closers(&opened, 0),
@@ -1524,7 +1537,7 @@ impl Work {
         let opened = self.problem.opened.clone();
         let ch = self.ch(pos);
         let mut j: isize = opened.len() as isize - 2;
-        while j >= 0 && closer_of(self.ch(opened[j as usize])) != ch {
+        while j >= 0 && closer_of(self.ch(nth(&opened, j as usize))) != ch {
             j -= 1;
         }
         self.string_closer(ch, out);
@@ -1534,7 +1547,7 @@ impl Work {
         self.sibling(at, pos, out);
         if j >= 0 {
             let start = j as usize + 1;
-            out.push(Candidate::of(CLOSE_BRACKETS, opened[start]).edit(
+            out.push(Candidate::of(CLOSE_BRACKETS, nth(&opened, start)).edit(
                 pos,
                 0,
                 self.closers(&opened, start),
@@ -1595,7 +1608,7 @@ impl Work {
                     {
                         let anchor = opened.get(start).copied().unwrap_or(0);
                         let end =
-                            self.closers(&opened[..(start + level + 1).min(opened.len())], start);
+                            self.closers(opened.get(..start + level + 1).unwrap_or(opened), start);
                         out.push(Candidate::of(CLOSE_BRACKETS, anchor).edit(
                             self.trim_end(anchor + 1, comma as usize),
                             0,
@@ -1914,13 +1927,16 @@ pub fn describe_problem(scanner: &Scanner, problem: &Problem) -> Diagnostic {
     let column = scanner.column(problem.pos);
     let s = scanner.text();
     let at = problem.at.unwrap_or(problem.pos);
+    let char_at = |pos: usize| s.get(pos).copied().unwrap_or(' ');
     let kind = match problem.kind {
         Kind::UnterminatedString => {
             let mut end = problem.pos;
-            while end < s.len() && s[end] != '\'' && s[end] != '"' {
+            while end < s.len() && !matches!(char_at(end), '\'' | '"') {
                 end += 1;
             }
-            let what = if s[problem.pos..end]
+            let what = if s
+                .get(problem.pos..end)
+                .unwrap_or_default()
                 .iter()
                 .any(|ch| matches!(ch, 'f' | 't' | 'F' | 'T'))
             {
@@ -1931,23 +1947,23 @@ pub fn describe_problem(scanner: &Scanner, problem: &Problem) -> Diagnostic {
             format!("the {what} is not closed on its line")
         }
         Kind::UnterminatedTriple => "the triple-quoted string is never closed".to_owned(),
-        Kind::Unclosed => format!("'{}' is never closed", s[problem.pos]),
-        Kind::Unmatched => format!("'{}' has no opening bracket", s[problem.pos]),
+        Kind::Unclosed => format!("'{}' is never closed", char_at(problem.pos)),
+        Kind::Unmatched => format!("'{}' has no opening bracket", char_at(problem.pos)),
         Kind::Mismatched => format!(
             "'{}' does not match '{}' from line {}, column {}",
-            s[problem.pos],
-            s[at],
+            char_at(problem.pos),
+            char_at(at),
             scanner.line_of(at) + 1,
             scanner.column(at)
         ),
         Kind::StrayBackslash => "backslash outside a string; there it may only end a line".to_owned(),
         Kind::TypographicQuote => format!(
             "typographic quote {}; Python needs straight quotes (' or \")",
-            s[problem.pos]
+            char_at(problem.pos)
         ),
         Kind::Semicolon => format!(
             "';' ends the statement while '{}' from line {}, column {} is still open",
-            s[at],
+            char_at(at),
             scanner.line_of(at) + 1,
             scanner.column(at)
         ),
@@ -1973,17 +1989,21 @@ pub fn describe_problem(scanner: &Scanner, problem: &Problem) -> Diagnostic {
                 scanner.column(at)
             )
         }
-        Kind::Marker => format!("'{}' is a quote marker, not Python; remove it", s[problem.pos]),
+        Kind::Marker => format!("'{}' is a quote marker, not Python; remove it", char_at(problem.pos)),
         Kind::CompoundAfterSemicolon => {
             "a compound statement cannot follow ';'; start it on its own line".to_owned()
         }
         Kind::LostNewline => {
-            let before = problem.pos.checked_sub(1).map_or(' ', |back| s[back]);
+            let before = problem.pos.checked_sub(1).map_or(' ', char_at);
             format!("'n' right after '{before}' looks like a \\n that lost its backslash")
         }
     };
     Diagnostic {
-        kind: PROBLEM_KINDS[kind_index(problem.kind) as usize].to_owned(),
+        kind: PROBLEM_KINDS
+            .get(kind_index(problem.kind) as usize)
+            .copied()
+            .unwrap_or_default()
+            .to_owned(),
         line: line + 1,
         column,
         message: format!("line {}, column {column}: {kind}", line + 1),

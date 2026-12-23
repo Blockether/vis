@@ -334,8 +334,9 @@ pub fn clip_output(output: &str) -> String {
         .filter(|line| !line.is_empty())
         .collect();
     let start = lines.len().saturating_sub(FAILURE_LINES);
-    lines[start..]
+    lines
         .iter()
+        .skip(start)
         .map(|line| crate::errors::clip(line, FAILURE_LIMIT))
         .collect::<Vec<String>>()
         .join(" ")

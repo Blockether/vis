@@ -564,8 +564,9 @@ pub fn profile(root: &Path, args: &Value) -> Result<Value> {
 fn nest_entry(root: &Path) -> Result<PathBuf> {
     let config = json(root.join("nest-cli.json"));
     let choice = |key: &str, fallback: &str| {
-        config[key]
-            .as_str()
+        config
+            .get(key)
+            .and_then(Value::as_str)
             .filter(|value| !value.is_empty())
             .unwrap_or(fallback)
             .to_owned()
@@ -657,7 +658,7 @@ fn assignment(row: &str) -> Option<(&str, String)> {
 fn dotenv_value(raw: &str) -> String {
     let raw = raw.trim();
     if let Some(quote) = raw.chars().next().filter(|ch| *ch == '"' || *ch == '\'')
-        && let Some(end) = raw[1..].find(quote)
+        && let Some(end) = raw.get(1..).and_then(|rest| rest.find(quote))
     {
         let text = raw.get(1..1 + end).unwrap_or_default();
         return if quote == '"' {
@@ -668,7 +669,11 @@ fn dotenv_value(raw: &str) -> String {
     }
     let mut end = raw.len();
     for (at, ch) in raw.char_indices() {
-        if ch == '#' && raw[..at].ends_with(char::is_whitespace) {
+        if ch == '#'
+            && raw
+                .get(..at)
+                .is_some_and(|head| head.ends_with(char::is_whitespace))
+        {
             end = at;
             break;
         }

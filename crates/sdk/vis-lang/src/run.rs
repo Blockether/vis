@@ -47,7 +47,8 @@ pub(crate) fn excerpt(text: &str) -> std::borrow::Cow<'_, str> {
     if tail <= head {
         return text.into();
     }
-    format!("{}\n…\n{}", &text[..head], &text[tail..]).into()
+    let part = |range| text.get(range).unwrap_or_default();
+    format!("{}\n…\n{}", part(0..head), part(tail..text.len())).into()
 }
 
 impl ToolRun {

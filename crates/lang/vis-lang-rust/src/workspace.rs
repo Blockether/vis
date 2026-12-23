@@ -239,12 +239,15 @@ fn roots(code: &str) -> BTreeSet<&str> {
             t.kind,
             TokenKind::Whitespace | TokenKind::LineComment { .. } | TokenKind::BlockComment { .. }
         ))
-        .then_some((t.kind, &code[start..pos], pos))
+        .then_some((t.kind, code.get(start..pos).unwrap_or_default(), pos))
     });
     for (kind, word, end) in tokens {
         if matches!(kind, TokenKind::Ident | TokenKind::RawIdent)
             && prev != ":"
-            && (prev == "use" || code[end..].trim_start().starts_with("::"))
+            && (prev == "use"
+                || code
+                    .get(end..)
+                    .is_some_and(|rest| rest.trim_start().starts_with("::")))
         {
             let name = word.trim_start_matches("r#");
             if !matches!(

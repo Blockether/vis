@@ -51,8 +51,8 @@ fn receive(mut stream: impl Read) -> io::Result<(u64, u8, Vec<String>)> {
     }
     let mut buf = vec![0; size];
     stream.read_exact(&mut buf)?;
-    let id = u64::from_le_bytes(buf[..8].try_into().unwrap());
-    let mut rest = &buf[9..];
+    let (id, rest) = buf.split_first_chunk().ok_or_else(invalid)?;
+    let (&op, mut rest) = rest.split_first().ok_or_else(invalid)?;
     let mut fields = Vec::new();
     while !rest.is_empty() {
         if fields.len() == 4 {
@@ -63,7 +63,7 @@ fn receive(mut stream: impl Read) -> io::Result<(u64, u8, Vec<String>)> {
         fields.push(String::from_utf8(field.to_vec()).map_err(|_| invalid())?);
         rest = tail;
     }
-    Ok((id, buf[8], fields))
+    Ok((u64::from_le_bytes(*id), op, fields))
 }
 
 impl Request {
@@ -78,7 +78,7 @@ impl Request {
         let (id, op, mut fields) = receive(stream)?;
         let request = match (op, fields.len()) {
             (0, 0) => Self::Ping,
-            (1, 1) => Self::Eval(fields.pop().unwrap()),
+            (1, 1) => Self::Eval(fields.pop().unwrap_or_default()),
             (2, 0) => Self::Interrupt,
             _ => return Err(invalid()),
         };

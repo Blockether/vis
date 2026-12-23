@@ -1,6 +1,10 @@
 //! Text shipped by a language worker.
 
 /// Decode the output of the language build script.
+#[expect(
+    clippy::expect_used,
+    reason = "The build script wrote these bytes, and a test unpacks them."
+)]
 pub fn unpack(data: &[u8]) -> String {
     let bytes = miniz_oxide::inflate::decompress_to_vec(data).expect("embedded deflate stream");
     String::from_utf8(bytes).expect("embedded UTF-8")

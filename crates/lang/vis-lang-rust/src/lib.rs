@@ -1,8 +1,26 @@
 //! Rust project tools and the session compiler.
+
+// A panic here would end a tool call, or a thread of the gateway. Return an error.
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice
+    )
+)]
+
 mod cargo_tools;
 mod checks;
 mod errors;
 mod ipc;
+#[expect(
+    clippy::unwrap_used,
+    clippy::string_slice,
+    reason = "The driver is a process of its own. A panic ends only that REPL."
+)]
 mod live;
 mod repl;
 mod tools;
@@ -31,6 +49,10 @@ pub fn extension() -> Extension {
         .tool(tools::ReplStopTool)
         .tool(tools::ReplEvalTool)
 }
+#[expect(
+    clippy::expect_used,
+    reason = "The text ships in the binary, and a test reads it."
+)]
 pub fn declaration() -> serde_json::Value {
     let metadata = json!({
         "contract_version": 2,

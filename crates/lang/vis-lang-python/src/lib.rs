@@ -1,5 +1,17 @@
 //! Python formatting, lint, tests and a managed project REPL.
 
+// A panic here would end a tool call, or a thread of the gateway. Return an error.
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice
+    )
+)]
+
 pub mod coverage;
 pub mod environment;
 pub mod errors;
@@ -84,6 +96,10 @@ pub fn extension() -> Extension {
 }
 
 /// Package metadata and tool declarations. The host adds `implementations`.
+#[expect(
+    clippy::expect_used,
+    reason = "The text ships in the binary, and a test reads it."
+)]
 pub fn declaration() -> Value {
     vis_extension::manifest::declaration(&extension(), metadata())
         .expect("the Python worker declaration is valid")

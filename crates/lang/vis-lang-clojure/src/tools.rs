@@ -192,8 +192,8 @@ fn format_ask(workspace: &Path, args: &Value) -> Result<(PathBuf, Ask)> {
             ));
         }
     }
-    let start = if cwd.is_empty() && !named.is_empty() {
-        named[0].clone()
+    let start = if let Some(first) = named.first().filter(|_| cwd.is_empty()) {
+        first.clone()
     } else {
         base.clone()
     };
@@ -380,11 +380,10 @@ fn at(base: &Path, path: &str) -> PathBuf {
 fn shown(path: &Path) -> String {
     let text = path.to_string_lossy();
     let home = home();
-    match home.to_str() {
-        Some(home) if !home.is_empty() && text.starts_with(home) => {
-            format!("~{}", &text[home.len()..])
-        }
-        _ => text.into_owned(),
+    let home = home.to_str().filter(|home| !home.is_empty());
+    match home.and_then(|home| text.strip_prefix(home)) {
+        Some(rest) => format!("~{rest}"),
+        None => text.into_owned(),
     }
 }
 

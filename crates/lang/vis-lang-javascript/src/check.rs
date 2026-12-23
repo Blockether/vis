@@ -186,7 +186,8 @@ fn lint_expected(root: &Path) -> bool {
 fn declares(manifest: &Value, tool: &str) -> bool {
     ["dependencies", "devDependencies", "peerDependencies"]
         .iter()
-        .any(|kind| manifest[kind][tool].is_string())
+        .filter_map(|kind| manifest.get(kind)?.get(tool))
+        .any(Value::is_string)
 }
 
 fn coverage(level: Level, message: impl Into<String>) -> Diagnostic {

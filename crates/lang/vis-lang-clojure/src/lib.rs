@@ -1,5 +1,17 @@
 //! The parts of the native Clojure extension that do not need a host.
 
+// A panic here would end a tool call, or a thread of the gateway. Return an error.
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice
+    )
+)]
+
 pub mod bridge;
 pub mod declaration;
 pub mod jvm;
@@ -24,9 +36,7 @@ impl Tool for CljTool {
     }
 
     fn id(&self) -> &'static str {
-        self.row["id"]
-            .as_str()
-            .expect("a declared tool names itself")
+        self.row["id"].as_str().unwrap_or_default()
     }
 
     fn call<'a>(&'a self, context: &'a CallContext, arguments: Value) -> HandlerFuture<'a> {
@@ -53,6 +63,10 @@ pub fn extension() -> Extension {
         .prompt(vis_lang::PROMPT)
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "The text ships in the binary, and a test reads it."
+)]
 pub fn declaration() -> Value {
     let mut metadata: Value =
         serde_json::from_str(vis_lang::language_text!("src/package.json")).expect("valid metadata");

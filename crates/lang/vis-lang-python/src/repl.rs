@@ -117,6 +117,12 @@ struct Attached<'s, 'c> {
     task: Option<ShellTask<'c>>,
 }
 
+impl<'c> Attached<'_, 'c> {
+    fn task(&mut self) -> Result<&mut ShellTask<'c>, Error> {
+        self.task.as_mut().ok_or_else(gone)
+    }
+}
+
 impl Drop for Attached<'_, '_> {
     fn drop(&mut self) {
         *self.slot = self.task.take().map(ShellTask::detach);
@@ -252,7 +258,7 @@ impl Session {
             .unwrap_or_default()
             .to_owned();
         let mut attached = attach(&mut self.handle, cx)?;
-        let task = attached.task.as_mut().unwrap();
+        let task = attached.task()?;
         let line = serde_json::to_string(request).unwrap_or_default();
         if let Err(error) = task.send(format!("{line}\n"), false).await {
             // Refresh the cached state when stdin has closed since the last call.
@@ -287,13 +293,10 @@ impl Session {
         let Ok(attached) = attach(&mut self.handle, cx) else {
             return false;
         };
-        attached
-            .task
-            .as_ref()
-            .unwrap()
-            .send("!\n", false)
-            .await
-            .is_ok()
+        match &attached.task {
+            Some(task) => task.send("!\n", false).await.is_ok(),
+            None => false,
+        }
     }
 }
 
@@ -374,9 +377,10 @@ pub async fn start(cx: &CallContext, cwd: &str, upgrade: bool) -> Result<ReplSes
         ));
     }
     let sync = crate::environment::sync(cx, &dir, can_sync, upgrade).await?;
-    lease.session = Some(launch(cx, &dir, can_sync, Some(sync)).await?);
+    let session = lease
+        .session
+        .insert(launch(cx, &dir, can_sync, Some(sync)).await?);
     STARTED.with(|seen| seen.borrow_mut().insert(lease.id.clone()));
-    let session = lease.session.as_mut().unwrap();
     await_startup(cx, session).await?;
     Ok(session_of(&dir, Some(session), "ready", "running"))
 }
@@ -390,7 +394,7 @@ async fn launch(
     let place = rendezvous(cx, dir).await?;
     let cmd = interpreter::command_with(cx, dir, can_sync).await?;
     let quiet = if LAUNCHERS.contains(
-        &Path::new(&cmd[0])
+        &Path::new(cmd.first().map_or("", String::as_str))
             .file_name()
             .unwrap_or_default()
             .to_string_lossy()
@@ -499,9 +503,7 @@ async fn probe(cx: &CallContext, session: &mut Session) -> Result<ReplSession, E
     let (state, detail) = if !session.answer.file_exists() {
         let mut attached = attach(&mut session.handle, cx)?;
         if attached
-            .task
-            .as_mut()
-            .unwrap()
+            .task()?
             .wait(Some(Duration::from_millis(5)))
             .await?
         {
@@ -541,7 +543,7 @@ pub async fn stop(cx: &CallContext, cwd: &str) -> Result<ReplSession, Error> {
     let answer = session_of(&dir, lease.session.as_ref(), "stopped", "stopped");
     if let Some(session) = lease.session.as_mut() {
         let mut attached = attach(&mut session.handle, cx)?;
-        let task = attached.task.as_mut().unwrap();
+        let task = attached.task()?;
         if task.is_running() {
             task.cancel().await?;
         }

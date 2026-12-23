@@ -187,7 +187,7 @@ impl Scanner {
             .iter()
             .take_while(|char| char.is_whitespace())
             .count();
-        if lead < self.n && self.s[lead] == '>' {
+        if lead < self.n && self.at(lead) == '>' {
             self.add(Kind::Marker, lead, None, Vec::new());
         }
         let mut i = 0;
@@ -250,8 +250,9 @@ impl Scanner {
     /// The 1-based column of `pos`, counted in UTF-16 units as the language server does.
     #[must_use]
     pub fn column(&self, pos: usize) -> usize {
-        let start = self.line_start[self.line_of(pos)];
-        let units: usize = self.s[start..pos.min(self.n)]
+        let start = self.line_start(self.line_of(pos));
+        let units: usize = self
+            .part(start, pos)
             .iter()
             .map(|char| char.len_utf16())
             .sum();
@@ -262,7 +263,7 @@ impl Scanner {
     #[must_use]
     pub fn line_end(&self, line: usize) -> usize {
         if line + 1 < self.lines {
-            self.line_start[line + 1] - 1
+            self.line_start(line + 1).saturating_sub(1)
         } else {
             self.n
         }
@@ -289,25 +290,25 @@ impl Scanner {
     /// The offset where `line` starts.
     #[must_use]
     pub fn line_start(&self, line: usize) -> usize {
-        self.line_start[line]
+        self.line_start.get(line).copied().unwrap_or(self.n)
     }
 
     /// The bracket depth that `line` starts with.
     #[must_use]
     pub fn line_depth(&self, line: usize) -> i64 {
-        self.line_depth[line]
+        self.line_depth.get(line).copied().unwrap_or(-1)
     }
 
     /// Whether `line` continues the one before it.
     #[must_use]
     pub fn line_cont(&self, line: usize) -> bool {
-        self.line_cont[line]
+        self.line_cont.get(line).copied().unwrap_or(false)
     }
 
     /// The offset of the comment that ends `line`, or -1 when it has none.
     #[must_use]
     pub fn line_comment(&self, line: usize) -> i64 {
-        self.line_comment[line]
+        self.line_comment.get(line).copied().unwrap_or(-1)
     }
 
     /// The number of lines.
@@ -328,11 +329,11 @@ impl Scanner {
     /// The last openers, so a problem can name the bracket it belongs to.
     fn window(&self) -> Vec<usize> {
         let from = self.stack.len().saturating_sub(32);
-        self.stack[from..].to_vec()
+        self.stack.iter().skip(from).copied().collect()
     }
 
     fn code(&mut self, i: usize, base: usize) -> usize {
-        let char = self.s[i];
+        let char = self.at(i);
         if matches!(char, ' ' | '\t' | '\u{c}' | '\r') {
             return i + 1;
         }
@@ -345,19 +346,22 @@ impl Scanner {
         if char == '#' {
             if self.frames.is_empty() {
                 let line = self.line_of(i);
-                self.line_comment[line] = i as i64;
+                if let Some(comment) = self.line_comment.get_mut(line) {
+                    *comment = i as i64;
+                }
             }
-            return self.s[i..]
+            return self
+                .part(i, self.n)
                 .iter()
                 .position(|char| *char == '\n')
                 .map_or(self.n, |at| i + at);
         }
         if char == '\\' {
             let mut j = i + 1;
-            if j < self.n && self.s[j] == '\r' {
+            if j < self.n && self.at(j) == '\r' {
                 j += 1;
             }
-            if j < self.n && self.s[j] == '\n' {
+            if j < self.n && self.at(j) == '\n' {
                 if self.frames.is_empty() {
                     self.line(j + 1, true);
                 }
@@ -394,8 +398,7 @@ impl Scanner {
         if char == ';' {
             if !self.frames.is_empty() {
                 self.bad_field();
-            } else if !self.stack.is_empty() {
-                let at = self.stack[self.stack.len() - 1];
+            } else if let Some(at) = self.stack.last().copied() {
                 let opened = self.window();
                 self.add(Kind::Semicolon, i, Some(at), opened);
                 self.stack.clear();
@@ -405,7 +408,7 @@ impl Scanner {
             return i + 1;
         }
         if matches!(char, '$' | '?' | '`') {
-            if !self.frames.is_empty() && (char != '$' || i == 0 || !ident_part(self.s[i - 1])) {
+            if !self.frames.is_empty() && (char != '$' || i == 0 || !ident_part(self.at(i - 1))) {
                 self.bad_field();
             }
             return i + 1;
@@ -420,20 +423,20 @@ impl Scanner {
         }
         if ident_start(char) {
             let mut j = i + 1;
-            while j < self.n && ident_part(self.s[j]) {
+            while j < self.n && ident_part(self.at(j)) {
                 j += 1;
             }
-            let word: String = self.s[i..j].iter().collect();
+            let word = self.slice_text(i, j);
             if char == 'n'
                 && self.frames.is_empty()
                 && self.stack.is_empty()
                 && i > 0
-                && matches!(self.s[i - 1], ')' | ']' | '}' | '\'' | '"')
+                && matches!(self.at(i - 1), ')' | ']' | '}' | '\'' | '"')
                 && word != "not"
             {
                 self.add(Kind::LostNewline, i, None, Vec::new());
             }
-            if j < self.n && j - i <= 2 && matches!(self.s[j], '\'' | '"') {
+            if j < self.n && j - i <= 2 && matches!(self.at(j), '\'' | '"') {
                 let flags = prefix(&word);
                 if flags >= 0 {
                     let end = self.string(i, j, flags);
@@ -448,7 +451,7 @@ impl Scanner {
         }
         if char.is_ascii_digit() {
             let mut j = i + 1;
-            while j < self.n && (ident_part(self.s[j]) || self.s[j] == '.') {
+            while j < self.n && (ident_part(self.at(j)) || self.at(j) == '.') {
                 j += 1;
             }
             return j;
@@ -456,29 +459,39 @@ impl Scanner {
         i + 1
     }
 
+    /// The character at `pos`. Past the end it is NUL, which matches no Python token.
+    fn at(&self, pos: usize) -> char {
+        self.s.get(pos).copied().unwrap_or('\0')
+    }
+
+    /// The characters of `from..to` that the source has.
+    fn part(&self, from: usize, to: usize) -> &[char] {
+        self.s.get(from..to.min(self.n)).unwrap_or_default()
+    }
+
     fn starts_with(&self, text: &str, at: usize) -> bool {
         let chars: Vec<char> = text.chars().collect();
-        at + chars.len() <= self.n && self.s[at..at + chars.len()] == chars[..]
+        self.s.get(at..at + chars.len()) == Some(chars.as_slice())
     }
 
     fn slice_text(&self, from: usize, to: usize) -> String {
-        self.s[from.min(self.n)..to.min(self.n)].iter().collect()
+        self.part(from, to).iter().collect()
     }
 
     fn compound(&self, mut pos: usize) -> bool {
-        while pos < self.n && matches!(self.s[pos], ' ' | '\t') {
+        while pos < self.n && matches!(self.at(pos), ' ' | '\t') {
             pos += 1;
         }
         COMPOUND.iter().any(|word| {
             let end = pos + word.len();
             end < self.n
-                && self.s[pos..end].iter().collect::<String>() == *word
-                && (end >= self.n || !ident_part(self.s[end]))
+                && self.slice_text(pos, end) == *word
+                && (end >= self.n || !ident_part(self.at(end)))
         })
     }
 
     fn string(&mut self, start: usize, qp: usize, flags: i32) -> usize {
-        let quote = self.s[qp];
+        let quote = self.at(qp);
         let triple = self.starts_with(&quote.to_string().repeat(3), qp);
         let mut j = qp + if triple { 3 } else { 1 };
         if flags & i32::from(FORMAT) != 0 {
@@ -495,7 +508,7 @@ impl Scanner {
         }
         let triple_quote = quote.to_string().repeat(3);
         while j < self.n {
-            let char = self.s[j];
+            let char = self.at(j);
             if char == '\\' {
                 let raw = flags & i32::from(RAW) != 0;
                 if !raw && j + 1 < self.n && self.escape_end(j, flags & i32::from(BYTES) != 0) < 0 {
@@ -536,9 +549,11 @@ impl Scanner {
     }
 
     fn literal(&mut self, i: usize) -> usize {
-        let frame = self.frames[self.frames.len() - 1];
-        let char = self.s[i];
-        let quote = self.s[frame.quote];
+        let Some(frame) = self.frames.last().copied() else {
+            return i + 1;
+        };
+        let char = self.at(i);
+        let quote = self.at(frame.quote);
         if char == '\\' {
             return self.escape(i, frame.raw);
         }
@@ -586,13 +601,14 @@ impl Scanner {
     }
 
     fn spec(&mut self, i: usize) -> usize {
-        let mut g = self.frames.len() - 1;
-        while self.frames[g].kind != F_STRING {
-            g -= 1;
-        }
-        let frame = self.frames[g];
-        let char = self.s[i];
-        let quote = self.s[frame.quote];
+        let Some(g) = self.frames.iter().rposition(|frame| frame.kind == F_STRING) else {
+            return i + 1;
+        };
+        let Some(frame) = self.frames.get(g).copied() else {
+            return i + 1;
+        };
+        let char = self.at(i);
+        let quote = self.at(frame.quote);
         if char == '{' {
             self.frames.push(Frame {
                 kind: F_FIELD,
@@ -606,7 +622,7 @@ impl Scanner {
             return i + 1;
         }
         if char == '}' {
-            self.frames.truncate(self.frames.len() - 2);
+            self.frames.truncate(self.frames.len().saturating_sub(2));
             return i + 1;
         }
         if char == '\\' {
@@ -630,7 +646,7 @@ impl Scanner {
 
     fn escape(&mut self, i: usize, raw: bool) -> usize {
         let mut j = i + 1;
-        if j < self.n && matches!(self.s[j], '{' | '}') {
+        if j < self.n && matches!(self.at(j), '{' | '}') {
             return j;
         }
         if self.starts_with("\r\n", j) {
@@ -640,7 +656,7 @@ impl Scanner {
             let end = self.escape_end(i, false);
             if end < 0 {
                 self.add(Kind::InvalidEscape, i, None, Vec::new());
-            } else if self.s[j] == 'N' {
+            } else if self.at(j) == 'N' {
                 return end as usize;
             }
         }
@@ -653,7 +669,7 @@ impl Scanner {
         if i + 1 >= self.n {
             return -1;
         }
-        let char = self.s[i + 1];
+        let char = self.at(i + 1);
         let digits = if char == 'x' {
             2
         } else if is_bytes {
@@ -684,11 +700,11 @@ impl Scanner {
         let mut k = i + 3;
         while k < self.n
             && k < i + 131
-            && (matches!(self.s[k], ' ' | '-') || self.s[k].is_ascii_alphanumeric())
+            && (matches!(self.at(k), ' ' | '-') || self.at(k).is_ascii_alphanumeric())
         {
             k += 1;
         }
-        if k < self.n && self.s[k] == '}' && k > i + 3 {
+        if k < self.n && self.at(k) == '}' && k > i + 3 {
             (k + 1) as i64
         } else {
             -1
@@ -696,18 +712,18 @@ impl Scanner {
     }
 
     fn expression_start(&self, mut pos: usize) -> bool {
-        while pos < self.n && matches!(self.s[pos], ' ' | '\t') {
+        while pos < self.n && matches!(self.at(pos), ' ' | '\t') {
             pos += 1;
         }
         if pos >= self.n {
             return true;
         }
-        if self.s[pos] == '.' {
+        if self.at(pos) == '.' {
             return pos + 1 < self.n
-                && (self.s[pos + 1].is_ascii_digit() || self.starts_with("...", pos));
+                && (self.at(pos + 1).is_ascii_digit() || self.starts_with("...", pos));
         }
         !matches!(
-            self.s[pos],
+            self.at(pos),
             '}' | ':'
                 | '!'
                 | '='
@@ -730,33 +746,30 @@ impl Scanner {
     }
 
     fn bad_field(&mut self) {
-        if self.frames.len() < 2 {
+        let [.., parent, frame] = self.frames.as_mut_slice() else {
             return;
-        }
-        let last = self.frames.len() - 1;
-        let frame = self.frames[last];
-        let parent = self.frames[last - 1];
+        };
         if frame.kind != F_FIELD || parent.kind != F_STRING || frame.bad {
             return;
         }
-        self.frames[last].bad = true;
-        self.add(
-            Kind::FStringField,
-            frame.start,
-            Some(parent.quote),
-            Vec::new(),
-        );
+        frame.bad = true;
+        let (start, quote) = (frame.start, parent.quote);
+        self.add(Kind::FStringField, start, Some(quote), Vec::new());
     }
 
     fn end(&mut self, index: usize, next_pos: usize) -> usize {
-        let frame = self.frames[index];
+        let Some(frame) = self.frames.get(index).copied() else {
+            return next_pos;
+        };
         self.stack.truncate(frame.base);
         self.frames.truncate(index);
         self.touching(frame.quote, next_pos)
     }
 
     fn abandon(&mut self, index: usize, newline: usize) {
-        let frame = self.frames[index];
+        let Some(frame) = self.frames.get(index).copied() else {
+            return;
+        };
         self.add(
             Kind::UnterminatedString,
             frame.start,
@@ -769,28 +782,27 @@ impl Scanner {
 
     fn close(&mut self, i: usize, char: char, base: usize) -> usize {
         let depth = self.stack.len();
-        if depth == base {
+        let Some(at) = self.stack.last().copied().filter(|_| depth != base) else {
             if !self.frames.is_empty() && char == '}' {
                 self.frames.pop();
             } else {
                 self.add(Kind::Unmatched, i, None, Vec::new());
             }
             return i + 1;
-        }
-        if closer(self.s[self.stack[depth - 1]]) == Some(char) {
+        };
+        if closer(self.at(at)) == Some(char) {
             self.stack.pop();
             return i + 1;
         }
-        let at = self.stack[depth - 1];
         let opened = self.window();
         self.add(Kind::Mismatched, i, Some(at), opened);
         let floor = base.max(depth.saturating_sub(33));
-        let mut j = depth as i64 - 2;
-        while j >= floor as i64 && closer(self.s[self.stack[j as usize]]) != Some(char) {
-            j -= 1;
-        }
-        if j >= floor as i64 {
-            self.stack.truncate(j as usize);
+        let matching = (floor..depth - 1).rev().find(|j| {
+            let open = self.stack.get(*j).map_or('\0', |pos| self.at(*pos));
+            closer(open) == Some(char)
+        });
+        if let Some(j) = matching {
+            self.stack.truncate(j);
         } else if !self.frames.is_empty() && char == '}' {
             self.stack.truncate(base);
             self.frames.pop();
@@ -800,22 +812,26 @@ impl Scanner {
 
     fn line(&mut self, pos: usize, continuation: bool) {
         let line = self.line_of(pos);
-        self.line_depth[line] = self.stack.len() as i64;
-        self.line_cont[line] = continuation;
+        if let Some(depth) = self.line_depth.get_mut(line) {
+            *depth = self.stack.len() as i64;
+        }
+        if let Some(cont) = self.line_cont.get_mut(line) {
+            *cont = continuation;
+        }
         if continuation {
             return;
         }
         let mut first = pos;
         let mut width = 0;
-        while first < self.n && matches!(self.s[first], ' ' | '\t' | '\u{c}') {
-            width = if self.s[first] == '\t' {
+        while first < self.n && matches!(self.at(first), ' ' | '\t' | '\u{c}') {
+            width = if self.at(first) == '\t' {
                 (width / 8 + 1) * 8
             } else {
                 width + 1
             };
             first += 1;
         }
-        if first >= self.n || matches!(self.s[first], '\n' | '\r' | '#') {
+        if first >= self.n || matches!(self.at(first), '\n' | '\r' | '#') {
             return;
         }
         if self.stack.is_empty() {
@@ -837,7 +853,7 @@ impl Scanner {
         if pos >= self.n {
             return false;
         }
-        let char = self.s[pos];
+        let char = self.at(pos);
         if char.is_ascii_digit() {
             return true;
         }
@@ -845,12 +861,12 @@ impl Scanner {
             return false;
         }
         let mut end = pos + 1;
-        while end < self.n && ident_part(self.s[end]) {
+        while end < self.n && ident_part(self.at(end)) {
             end += 1;
         }
         if end < self.n
             && end - pos <= 2
-            && matches!(self.s[end], '\'' | '"')
+            && matches!(self.at(end), '\'' | '"')
             && prefix(&self.slice_text(pos, end)) >= 0
         {
             return false;
@@ -859,17 +875,17 @@ impl Scanner {
     }
 
     fn starts_statement(&self, pos: usize) -> bool {
-        if self.s[pos] == '@' {
+        if self.at(pos) == '@' {
             return true;
         }
-        if !ident_start(self.s[pos]) {
+        if !ident_start(self.at(pos)) {
             return false;
         }
         let mut end = pos + 1;
-        while end < self.n && ident_part(self.s[end]) {
+        while end < self.n && ident_part(self.at(end)) {
             end += 1;
         }
-        if end < self.n && matches!(self.s[end], '\'' | '"') {
+        if end < self.n && matches!(self.at(end), '\'' | '"') {
             return false;
         }
         let word = self.slice_text(pos, end);
@@ -878,7 +894,7 @@ impl Scanner {
         }
         if matches!(word.as_str(), "if" | "for" | "else") {
             let mut stop = end;
-            while stop < self.n && !matches!(self.s[stop], '\n' | '#') {
+            while stop < self.n && !matches!(self.at(stop), '\n' | '#') {
                 stop += 1;
             }
             return self
@@ -889,21 +905,21 @@ impl Scanner {
         if EXPRESSIONS.contains(&word.as_str()) {
             return false;
         }
-        while end < self.n && matches!(self.s[end], ' ' | '\t') {
+        while end < self.n && matches!(self.at(end), ' ' | '\t') {
             end += 1;
         }
         if end >= self.n {
             return false;
         }
-        let char = self.s[end];
+        let char = self.at(end);
         if matches!(char, '(' | '.' | '[') {
             return true;
         }
         if char == '=' {
-            return end + 1 >= self.n || self.s[end + 1] != '=';
+            return end + 1 >= self.n || self.at(end + 1) != '=';
         }
         end + 1 < self.n
-            && self.s[end + 1] == '='
+            && self.at(end + 1) == '='
             && matches!(char, '+' | '-' | '*' | '/' | '%' | '&' | '|' | '^' | '@')
     }
 }

@@ -6,6 +6,10 @@ use serde_json::{Map, Value};
 use vis_extension::{Error, Result};
 
 /// The tools, as `vis-extension.json` declares them.
+#[expect(
+    clippy::expect_used,
+    reason = "The text ships in the binary, and a test reads it."
+)]
 pub static ROWS: LazyLock<Vec<Value>> = LazyLock::new(|| {
     serde_json::from_str(vis_lang::language_text!("src/tools.json"))
         .expect("the tool rows are valid JSON")

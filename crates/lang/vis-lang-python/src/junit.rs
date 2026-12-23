@@ -85,9 +85,9 @@ impl Totals {
         if problem.has_tag_name("error")
             && let Some(index) = self.failed_cases.remove(case)
         {
-            self.failures[index]
-                .message
-                .push_str(&format!("\n{}", failure.message));
+            if let Some(first) = self.failures.get_mut(index) {
+                first.message.push_str(&format!("\n{}", failure.message));
+            }
             self.failed = self.failed.saturating_sub(1);
         } else {
             if !problem.has_tag_name("error") {
@@ -130,8 +130,9 @@ impl Case {
             file.with_extension("").to_string_lossy().replace('/', ".")
         };
         let prefix = format!("{module}.");
-        if !module.is_empty() && self.classname.starts_with(&prefix) {
-            let classes = &self.classname[prefix.len()..];
+        if !module.is_empty()
+            && let Some(classes) = self.classname.strip_prefix(&prefix)
+        {
             let mut parts: Vec<&str> = classes.split('.').collect();
             parts.push(&self.name);
             return parts.join(" › ");

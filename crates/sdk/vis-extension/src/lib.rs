@@ -1,5 +1,17 @@
 //! Build a dedicated Vis extension worker. The host owns admission and policy.
 
+// A panic here would end a tool call, or a thread of the gateway. Return an error.
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice
+    )
+)]
+
 mod base64;
 mod error;
 pub mod frame;

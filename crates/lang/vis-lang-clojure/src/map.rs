@@ -207,10 +207,13 @@ fn brief_log(output: String, limit: usize) -> String {
         return output;
     }
     let head = limit / 4;
-    let tail = limit - head - GAP.chars().count();
-    let start = output.char_indices().nth(head).unwrap().0;
-    let end = output.char_indices().rev().nth(tail - 1).unwrap().0;
-    format!("{}{GAP}{}", &output[..start], &output[end..])
+    let tail = limit.saturating_sub(head + GAP.chars().count());
+    let place = |(at, _)| at;
+    let start = output.char_indices().nth(head).map_or(0, place);
+    let end = output.char_indices().nth_back(tail.saturating_sub(1));
+    let end = end.map_or(output.len(), place);
+    let part = |range| output.get(range).unwrap_or_default();
+    format!("{}{GAP}{}", part(0..start), part(end..output.len()))
 }
 
 /// A library test answer as a contract result, with its coverage when measured.

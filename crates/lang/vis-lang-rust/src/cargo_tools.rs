@@ -481,7 +481,7 @@ fn output_tail(stderr: &str, stdout: &str) -> String {
     const LIMIT: usize = 8 * 1024;
     let full = format!("{}\n{}", stderr.trim(), stdout.trim());
     let start = full.ceil_char_boundary(full.len().saturating_sub(LIMIT));
-    full[start..].trim().into()
+    full.get(start..).unwrap_or_default().trim().into()
 }
 
 #[cfg(test)]
