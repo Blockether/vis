@@ -127,6 +127,12 @@
 @utility pb-layout-bottom-extra { padding-bottom: calc(var(--safe-bottom, env(safe-area-inset-bottom)) + var(--layout-sm)); }
 @utility pb-layout-bottom-minimum { padding-bottom: max(var(--layout-sm), var(--safe-bottom, env(safe-area-inset-bottom))); }
 
+/* The frame supplies the top border. Keep the fold divider inside the row. */
+@utility footer-row-height {
+  box-sizing: border-box;
+  height: calc(var(--layout-header) - var(--layout-pixel));
+}
+
 @utility pane-header-height {
   /* Pane headers use content-box to add the device safe area above the row. */
   min-height: calc(var(--layout-header) - var(--layout-pixel));

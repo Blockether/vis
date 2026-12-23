@@ -5,14 +5,6 @@
   /* Team and queue stay in flow. Keep the status against the composer. */
   [data-live-phase] {
     order: 1;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    padding-block: 0;
-    min-height: calc(var(--layout-header) - var(--layout-pixel));
-  }
-  [data-live-phase] > div:first-child {
-    height: calc(var(--layout-header) - 2 * var(--layout-pixel));
   }
   [data-composer-card] { order: 2 }
 

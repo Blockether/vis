@@ -147,7 +147,7 @@ export function TeamDigest({ agents, open, body, onToggle, dock, clock, stages }
   const now = useClock(clock?.busy_started_at !== undefined);
   const time = teamClockTime(clock, now);
   return (
-    <div data-digest-row data-team-line className={`@container/team relative isolate flex ${dock ? '-mx-(--layout-md) px-(--layout-md) box-content h-[calc(var(--layout-header)-2*var(--layout-pixel))]' : 'py-(--layout-fixed-7) mouse:py-(--layout-fixed-5)'} min-w-0 items-center gap-x-(--layout-gap) ${dock && open ? 'border-b border-edge-strong' : ''}`}>
+    <div data-digest-row data-team-line className={`@container/team relative isolate flex ${dock ? '-mx-(--layout-md) px-(--layout-md) footer-row-height' : 'py-(--layout-fixed-7) mouse:py-(--layout-fixed-5)'} min-w-0 items-center gap-x-(--layout-gap) ${dock && open ? 'border-b border-edge-strong' : ''}`}>
       {!dock && open && <span aria-hidden="true" className="pointer-events-none absolute left-(--layout-indent) right-0 bottom-0 border-b border-edge-strong" />}
       <CollapsibleTrigger variant="chronology" size="lg" open={open} inlineChevron
         aria-controls={body} aria-labelledby={`${label} ${tally}`} data-step-digest
