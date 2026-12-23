@@ -389,7 +389,7 @@ impl Bench<'_> {
     }
 
     /// Run turns until the window ends.
-    fn work(&self, task: Task<'_>, window: Window) -> io::Result<Samples> {
+    fn work(&self, task: &Task<'_>, window: Window) -> io::Result<Samples> {
         let since = |at: Instant| {
             let time = at.saturating_duration_since(self.model.epoch);
             u64::try_from(time.as_micros()).unwrap_or(u64::MAX)
@@ -454,7 +454,7 @@ impl Bench<'_> {
         thread::scope(|scope| {
             let turns: Vec<_> = tasks
                 .into_iter()
-                .map(|task| scope.spawn(move || self.work(task, window)))
+                .map(|task| scope.spawn(move || self.work(&task, window)))
                 .collect();
             let probe = scope.spawn(|| self.probe(window));
             let list = scope.spawn(|| self.list(window));
