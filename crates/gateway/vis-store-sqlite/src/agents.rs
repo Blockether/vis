@@ -5,11 +5,15 @@ use rusqlite::{Connection, Row, params, types::ValueRef};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
-use vis_contract::agents::TeamCounts;
+use vis_contract::{
+    agents::{AgentRun, TeamClock, TeamCounts},
+    vocab::{AgentOutcome, AgentRole, AgentRunStatus, AgentStatus},
+};
 use vis_store::Error as StoreError;
 
-fn terminal(status: &str) -> bool {
-    matches!(status, "completed" | "failed" | "cancelled")
+/// The clock of the host. The contract has no time before 1970.
+fn now() -> u64 {
+    u64::try_from(now_ms()).unwrap_or(0)
 }
 
 const COLUMNS: &str = "session_id,parent_id,leader_id,team_id,task,role,status,iterations_used,inherited_turns,spawn_key,spawn_fingerprint,created_at,resumed_turns,resumed_at,title,result,outcome,finished_at,ordinal,after,runs,worked_ms,turn_ids,started_at";
@@ -23,6 +27,34 @@ fn read_json<T: serde::de::DeserializeOwned>(
         .map(serde_json::from_str)
         .transpose()
         .map_err(|e| column_error(r, col, e))
+}
+
+/// A status or an outcome. A word that the contract does not have is an error of the column.
+fn read_word<T>(
+    r: &Row<'_>,
+    col: &str,
+    from_wire: fn(&str) -> Option<T>,
+) -> rusqlite::Result<Option<T>> {
+    let text = r.get_ref(col)?.as_str_or_null();
+    let Some(text) = text.map_err(|error| column_error(r, col, error))? else {
+        return Ok(None);
+    };
+    from_wire(text).map(Some).ok_or_else(|| {
+        let message = format!("Unknown word {text:?} in column {col}.");
+        column_error(r, col, std::io::Error::other(message))
+    })
+}
+
+fn read_status(r: &Row<'_>) -> rusqlite::Result<AgentStatus> {
+    read_word(r, "status", AgentStatus::from_wire)?
+        .ok_or_else(|| column_error(r, "status", rusqlite::types::FromSqlError::InvalidType))
+}
+
+/// The column has no check, so an old row can hold any text. Such a row has no role.
+fn read_role(r: &Row<'_>) -> rusqlite::Result<Option<AgentRole>> {
+    let text = r.get_ref("role")?.as_str_or_null();
+    let text = text.map_err(|error| column_error(r, "role", error))?;
+    Ok(text.and_then(AgentRole::from_wire))
 }
 
 fn encode_checkpoint(value: &Value) -> Result<Vec<u8>> {
@@ -72,27 +104,27 @@ fn compact_checkpoint(
     Ok(())
 }
 
-fn busy_started_at(status: &str, start: Option<i64>, end: Option<i64>) -> Option<i64> {
-    if matches!(status, "queued" | "running") && end.is_none() {
+fn busy_started_at(status: AgentStatus, start: Option<u64>, end: Option<u64>) -> Option<u64> {
+    if status.is_active() && end.is_none() {
         start
     } else {
         None
     }
 }
 
-fn agent_row(r: &Row<'_>) -> rusqlite::Result<Agent> {
+fn agent_row(r: &Row<'_>) -> rusqlite::Result<AgentRow> {
     let started_at = r.get("started_at")?;
     let finished_at = r.get("finished_at")?;
-    let status: String = r.get("status")?;
+    let status = read_status(r)?;
     let worked_ms = r.get("worked_ms")?;
-    let busy_started_at = busy_started_at(&status, started_at, finished_at);
-    Ok(Agent {
+    let busy_started_at = busy_started_at(status, started_at, finished_at);
+    Ok(AgentRow {
         session_id: r.get("session_id")?,
         parent_id: r.get("parent_id")?,
         leader_id: r.get("leader_id")?,
         team_id: r.get("team_id")?,
         task: r.get("task")?,
-        role: r.get("role")?,
+        role: read_role(r)?,
         iterations_used: r.get("iterations_used")?,
         inherited_turns: r.get("inherited_turns")?,
         spawn_key: r.get("spawn_key")?,
@@ -102,7 +134,7 @@ fn agent_row(r: &Row<'_>) -> rusqlite::Result<Agent> {
         resumed_at: r.get("resumed_at")?,
         title: r.get("title")?,
         result: r.get("result")?,
-        outcome: r.get("outcome")?,
+        outcome: read_word(r, "outcome", AgentOutcome::from_wire)?,
         id: r.get::<_, Option<i64>>("ordinal")?.map(|n| format!("a{n}")),
         after: read_json::<Vec<i64>>(r, "after")?
             .unwrap_or_default()
@@ -115,21 +147,21 @@ fn agent_row(r: &Row<'_>) -> rusqlite::Result<Agent> {
         started_at,
         finished_at,
         busy_started_at,
-        elapsed_ms: elapsed_ms(worked_ms, busy_started_at, now_ms()),
+        elapsed_ms: elapsed_ms(worked_ms, busy_started_at, now()),
         status,
     })
 }
 
-fn agent_info(db: &Connection, sid: &str) -> Result<Option<Agent>> {
+fn agent_info(db: &Connection, sid: &str) -> Result<Option<AgentRow>> {
     one(db, sql::AGENT_INFO, [sid], agent_row)
 }
 
-pub(crate) fn agent_many(db: &Connection, ids: &str) -> Result<BTreeMap<String, Agent>> {
+pub(crate) fn agent_many(db: &Connection, ids: &str) -> Result<BTreeMap<String, AgentRow>> {
     Ok(rows(db,&format!("SELECT {COLUMNS} FROM session_agent WHERE session_id IN (SELECT value FROM json_each(?1))"),[ids],agent_row)?.into_iter().map(|a|(a.session_id.clone(),a)).collect())
 }
 
 pub(crate) fn team_counts(db: &Connection, ids: &str) -> Result<BTreeMap<String, TeamCounts>> {
-    Ok(rows(db,"SELECT leader_id,count(*),sum(status IN ('queued','running')) FROM session_agent WHERE leader_id IN (SELECT value FROM json_each(?1)) GROUP BY leader_id",[ids],|r|Ok((r.get(0)?,TeamCounts{total:r.get(1)?,active:r.get(2)?})))?.into_iter().collect())
+    Ok(rows(db,"SELECT leader_id,count(*),sum(status IN (?2,?3)) FROM session_agent WHERE leader_id IN (SELECT value FROM json_each(?1)) GROUP BY leader_id",params![ids,AgentStatus::Queued.wire(),AgentStatus::Running.wire()],|r|Ok((r.get(0)?,TeamCounts{total:r.get(1)?,active:r.get(2)?})))?.into_iter().collect())
 }
 
 impl SqliteStore {
@@ -143,11 +175,11 @@ impl SqliteStore {
 }
 
 impl SqliteStore {
-    pub fn agent_end_orphan(&self, sid: &str) -> vis_store::Result<Option<Agent>> {
+    pub fn agent_end_orphan(&self, sid: &str) -> vis_store::Result<Option<AgentRow>> {
         const START: &str = "coalesce(started_at,resumed_at,created_at)";
         self.write(|db|{
             let end=format!("max({START},coalesce(claimed_at,0))");
-            db.execute(&format!("UPDATE session_agent SET status='failed',finished_at=coalesce(finished_at,{end}),worked_ms=worked_ms+CASE WHEN finished_at IS NULL AND started_at IS NOT NULL THEN {end}-{START} ELSE 0 END WHERE session_id=?1 AND status IN ('queued','running')"),[sid])?;
+            db.execute(&format!("UPDATE session_agent SET status=?2,finished_at=coalesce(finished_at,{end}),worked_ms=worked_ms+CASE WHEN finished_at IS NULL AND started_at IS NOT NULL THEN {end}-{START} ELSE 0 END WHERE session_id=?1 AND status IN (?3,?4)"),params![sid,AgentStatus::Failed.wire(),AgentStatus::Queued.wire(),AgentStatus::Running.wire()])?;
             let agent=agent_info(db,sid)?;
             if let Some(a)=&agent {refresh_teams(db,&a.leader_id)?;}
             Ok(agent)
@@ -168,12 +200,14 @@ fn team_clocks(db: &Connection, leader: &str) -> Result<BTreeMap<String, TeamClo
         [leader],
         |r| {
             let (worked_ms, busy_started_at) = (r.get(1)?, r.get(2)?);
+            let turn: String = r.get(0)?;
             Ok((
-                r.get(0)?,
+                turn.clone(),
                 TeamClock {
+                    turn_id: turn.into(),
                     worked_ms,
                     busy_started_at,
-                    elapsed_ms: elapsed_ms(worked_ms, busy_started_at, now_ms()),
+                    elapsed_ms: Some(elapsed_ms(worked_ms, busy_started_at, now())),
                 },
             ))
         },
@@ -182,32 +216,29 @@ fn team_clocks(db: &Connection, leader: &str) -> Result<BTreeMap<String, TeamClo
     .collect())
 }
 
-type Span = (i64, Option<i64>);
-fn merge_clock(spans: &mut [Span]) -> Option<TeamClock> {
+type Span = (u64, Option<u64>);
+
+/// The ended work of `spans`, and the start of the work that runs now.
+fn merge_clock(spans: &mut [Span]) -> Option<Span> {
     spans.sort_unstable_by_key(|s| s.0);
     let (first, rest) = spans.split_first()?;
     let (mut from, mut to) = *first;
-    let mut worked_ms = 0_i64;
+    let mut worked_ms = 0_u64;
     for &(start, end) in rest {
         match to {
             None => break,
             Some(prior) if start <= prior => to = end.map(|end| end.max(prior)),
             Some(prior) => {
-                worked_ms += prior.saturating_sub(from).max(0);
+                worked_ms += prior.saturating_sub(from);
                 from = start;
                 to = end;
             }
         }
     }
     if let Some(end) = to {
-        worked_ms += end.saturating_sub(from).max(0);
+        worked_ms += end.saturating_sub(from);
     }
-    let busy_started_at = to.is_none().then_some(from);
-    Some(TeamClock {
-        worked_ms,
-        busy_started_at,
-        elapsed_ms: worked_ms,
-    })
+    Some((worked_ms, to.is_none().then_some(from)))
 }
 
 pub(crate) fn refresh_teams(db: &Connection, leader: &str) -> Result<()> {
@@ -217,15 +248,15 @@ pub(crate) fn refresh_teams(db: &Connection, leader: &str) -> Result<()> {
         "SELECT team_id,turn_ids,status,started_at,finished_at,runs FROM session_agent WHERE leader_id=?1",
         [leader],
         |r| {
-            let status: String = r.get("status")?;
-            let start: Option<i64> = r.get("started_at")?;
-            let end: Option<i64> = r.get("finished_at")?;
+            let status = read_status(r)?;
+            let start: Option<u64> = r.get("started_at")?;
+            let end: Option<u64> = r.get("finished_at")?;
             let runs: Vec<AgentRun> = read_json(r, "runs")?.unwrap_or_default();
             let mut spans = runs
                 .into_iter()
-                .filter_map(|run| Some((run.start?, Some(run.end?))))
+                .map(|run| (run.start, Some(run.end)))
                 .collect::<Vec<_>>();
-            if let Some(from) = busy_started_at(&status, start, end) {
+            if let Some(from) = busy_started_at(status, start, end) {
                 spans.push((from, None));
             } else if let (Some(from), Some(to)) = (start, end) {
                 spans.push((from, Some(to.max(from))));
@@ -247,13 +278,13 @@ pub(crate) fn refresh_teams(db: &Connection, leader: &str) -> Result<()> {
     }
     let mut stale = team_clocks(db, leader)?;
     for (team, mut spans) in teams {
-        if let Some(clock) = merge_clock(&mut spans)
+        if let Some((worked_ms, busy_started_at)) = merge_clock(&mut spans)
             && stale.remove(&team).is_none_or(|old| {
-                (old.worked_ms, old.busy_started_at) != (clock.worked_ms, clock.busy_started_at)
+                (old.worked_ms, old.busy_started_at) != (worked_ms, busy_started_at)
             })
         {
             db.execute("INSERT INTO session_team(leader_id,turn_id,worked_ms,busy_started_at) VALUES(?1,?2,?3,?4)
-                ON CONFLICT(leader_id,turn_id) DO UPDATE SET worked_ms=excluded.worked_ms,busy_started_at=excluded.busy_started_at",params![leader,team,clock.worked_ms,clock.busy_started_at])?;
+                ON CONFLICT(leader_id,turn_id) DO UPDATE SET worked_ms=excluded.worked_ms,busy_started_at=excluded.busy_started_at",params![leader,team,worked_ms,busy_started_at])?;
         }
     }
     for team in stale.keys() {
@@ -266,11 +297,11 @@ pub(crate) fn refresh_teams(db: &Connection, leader: &str) -> Result<()> {
 }
 
 impl AgentStore for SqliteStore {
-    fn agent_info(&self, sid: &str) -> vis_store::Result<Option<Agent>> {
+    fn agent_info(&self, sid: &str) -> vis_store::Result<Option<AgentRow>> {
         self.read(|db| agent_info(db, sid))
     }
 
-    fn agent_list(&self, leader: Option<&str>) -> vis_store::Result<Vec<Agent>> {
+    fn agent_list(&self, leader: Option<&str>) -> vis_store::Result<Vec<AgentRow>> {
         self.read(|db| rows(db, sql::AGENT_LIST, [leader], agent_row))
     }
 
@@ -349,27 +380,27 @@ impl AgentStore for SqliteStore {
         Ok(more)
     }
 
-    fn agent_update(&self, sid: &str, patch: &AgentPatch) -> vis_store::Result<Option<Agent>> {
+    fn agent_update(&self, sid: &str, patch: &AgentPatch) -> vis_store::Result<Option<AgentRow>> {
         if *patch == AgentPatch::default() {
             return self.agent_info(sid);
         }
         self.write(|db| {
             let Some(before)=agent_info(db,sid)? else {return Ok(None)};
-            if patch.expected_status.as_ref().is_some_and(|status| status != &before.status) {
+            if patch.expected_status.is_some_and(|status| status != before.status) {
                 return Ok(Some(before));
             }
             let runs=patch.runs.as_ref().map(|items|as_nonempty_json(items.as_slice())).transpose()?.flatten();
             let turns=patch.turn_ids.as_ref().map(|items|as_nonempty_json(items.as_slice())).transpose()?.flatten();
             let end=if patch.worked_ms.is_none() {
-                patch.finished_at.flatten().or_else(||patch.status.as_deref().filter(|s|terminal(s)).map(|_|now_ms()))
+                patch.finished_at.flatten().or_else(||patch.status.and_then(AgentRunStatus::of).map(|_|now()))
             } else {None};
-            let accrual=if let (Some(end),None,Some(start))=(end,before.finished_at,before.started_at) {end.saturating_sub(start).max(0)} else {0};
+            let accrual=if let (Some(end),None,Some(start))=(end,before.finished_at,before.started_at) {end.saturating_sub(start)} else {0};
             let finished_at=end.map(|end|before.finished_at.or(Some(end))).unwrap_or_else(||patch.finished_at.unwrap_or(before.finished_at));
             let worked_ms=patch.worked_ms.unwrap_or_else(||before.worked_ms.saturating_add(accrual));
             db.execute("UPDATE session_agent SET status=coalesce(?2,status),resumed_turns=coalesce(?3,resumed_turns),resumed_at=?4,started_at=?5,finished_at=?6,
                 result=?7,outcome=?8,runs=CASE WHEN ?9 THEN ?10 ELSE runs END,turn_ids=CASE WHEN ?11 THEN ?12 ELSE turn_ids END,worked_ms=?13
-                WHERE session_id=?1",params![sid,patch.status,patch.resumed_turns,patch.resumed_at.unwrap_or(before.resumed_at),patch.started_at.unwrap_or(before.started_at),finished_at,
-                    patch.result.as_ref().unwrap_or(&before.result),patch.outcome.as_ref().unwrap_or(&before.outcome),patch.runs.is_some(),runs,patch.turn_ids.is_some(),turns,worked_ms])?;
+                WHERE session_id=?1",params![sid,patch.status.map(AgentStatus::wire),patch.resumed_turns,patch.resumed_at.unwrap_or(before.resumed_at),patch.started_at.unwrap_or(before.started_at),finished_at,
+                    patch.result.as_ref().unwrap_or(&before.result),patch.outcome.unwrap_or(before.outcome).map(AgentOutcome::wire),patch.runs.is_some(),runs,patch.turn_ids.is_some(),turns,worked_ms])?;
             if patch.status.is_some()||patch.resumed_at.is_some()||patch.started_at.is_some()||patch.finished_at.is_some()||patch.runs.is_some()||patch.turn_ids.is_some(){refresh_teams(db,&before.leader_id)?;}
             agent_info(db,sid)
         })
@@ -377,41 +408,42 @@ impl AgentStore for SqliteStore {
 
     fn agent_claim_iteration(&self, sid: &str) -> vis_store::Result<AgentClaim> {
         self.write(|db| {
-            let before=one(db,"SELECT leader_id,started_at,status FROM session_agent WHERE session_id=?1",[sid],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<i64>>(1)?,r.get::<_,String>(2)?)))?;
+            let before=one(db,"SELECT leader_id,started_at,status FROM session_agent WHERE session_id=?1",[sid],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<u64>>(1)?,read_status(r)?)))?;
             let Some((leader, start, status))=before else{return Ok(AgentClaim::Missing)};
-            if status=="cancelled" {return Ok(AgentClaim::Cancelled)}
-            let ended=terminal(&status);
-            db.execute("UPDATE session_agent SET iterations_used=iterations_used+1,status='running',claimed_at=?2,
+            if status==AgentStatus::Cancelled {return Ok(AgentClaim::Cancelled)}
+            let ended=AgentRunStatus::of(status).is_some();
+            db.execute("UPDATE session_agent SET iterations_used=iterations_used+1,status=?4,claimed_at=?2,
                runs=CASE WHEN ?3 THEN json_insert(coalesce(runs,'[]'),'$[#]',json_object('start',coalesce(started_at,finished_at,resumed_at,created_at),'end',coalesce(finished_at,started_at,resumed_at,created_at),'status',status,'outcome',outcome)) ELSE runs END,
                started_at=CASE WHEN ?3 THEN ?2 ELSE coalesce(started_at,?2) END,
                finished_at=CASE WHEN ?3 THEN NULL ELSE finished_at END
-               WHERE session_id=?1",params![sid,now_ms(),ended])?;
+               WHERE session_id=?1",params![sid,now(),ended,AgentStatus::Running.wire()])?;
             if start.is_none() || ended { refresh_teams(db,&leader)?; }
             Ok(AgentClaim::Granted)
         })
     }
 
-    fn agent_resume(&self, sid: &str, turns: i64, now: i64) -> vis_store::Result<Option<Agent>> {
+    fn agent_resume(&self, sid: &str, turns: i64, now: i64) -> vis_store::Result<Option<AgentRow>> {
         self.write(|db|{
+            let now=u64::try_from(now).map_err(|_|crate::Error::Invalid("The time of a follow-up is before 1970."))?;
             let Some(a)=agent_info(db,sid)? else{return Ok(None)};
-            if matches!(a.status.as_str(),"queued"|"running") {return Ok(None)}
-            let marks=rows(db,&format!("{} SELECT q.id,q.created_at FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id WHERE EXISTS(SELECT 1 FROM session_turn_state s WHERE s.session_turn_soul_id=q.id) ORDER BY q.created_at,c.depth DESC,q.position",crate::turns::CHAIN),[&a.leader_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?)))?;
+            if a.status.is_active() {return Ok(None)}
+            let marks=rows(db,&format!("{} SELECT q.id,q.created_at FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id WHERE EXISTS(SELECT 1 FROM session_turn_state s WHERE s.session_turn_soul_id=q.id) ORDER BY q.created_at,c.depth DESC,q.position",crate::turns::CHAIN),[&a.leader_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,u64>(1)?)))?;
             let after=|ms|marks.iter().take_while(|(_,at)|*at<=ms).last().map(|(id,_)|id.clone());
             let mut ids=a.turn_ids.clone();
             if ids.is_empty() {
                 ids.push(a.team_id.clone());
-                let starts=a.runs.iter().filter_map(|run|run.start).chain(a.resumed_at).collect::<Vec<_>>();
+                let starts=a.runs.iter().map(|run|run.start).chain(a.resumed_at).collect::<Vec<_>>();
                 if starts.len()>1 {for time in starts {if let Some(id)=after(time) && !ids.contains(&id) { ids.push(id);}}}
             }
             if let Some(id)=after(now) && !ids.contains(&id) {ids.push(id);}
             let ids=if ids==[a.team_id.clone()] {None} else {Some(serde_json::to_string(&ids)?)};
-            db.execute("UPDATE session_agent SET runs=CASE WHEN ?5 THEN json_insert(coalesce(runs,'[]'),'$[#]',json_object('start',coalesce(started_at,finished_at,resumed_at,created_at),'end',coalesce(finished_at,started_at,resumed_at,created_at),'status',status,'outcome',outcome)) ELSE runs END, status='queued',resumed_turns=?2,resumed_at=?3,checkpoint=X'',started_at=NULL,claimed_at=NULL,result=NULL,outcome=NULL,finished_at=NULL,turn_ids=?4 WHERE session_id=?1",params![sid,turns,now,ids,terminal(&a.status)])?;
+            db.execute("UPDATE session_agent SET runs=CASE WHEN ?5 THEN json_insert(coalesce(runs,'[]'),'$[#]',json_object('start',coalesce(started_at,finished_at,resumed_at,created_at),'end',coalesce(finished_at,started_at,resumed_at,created_at),'status',status,'outcome',outcome)) ELSE runs END, status=?6,resumed_turns=?2,resumed_at=?3,checkpoint=X'',started_at=NULL,claimed_at=NULL,result=NULL,outcome=NULL,finished_at=NULL,turn_ids=?4 WHERE session_id=?1",params![sid,turns,now,ids,AgentRunStatus::of(a.status).is_some(),AgentStatus::Queued.wire()])?;
             refresh_teams(db,&a.leader_id)?;
             agent_info(db,sid)
         })
     }
 
-    fn agent_create(&self, input: &AgentCreate) -> vis_store::Result<Agent> {
+    fn agent_create(&self, input: &AgentCreate) -> vis_store::Result<AgentRow> {
         let parent = &input.parent;
         let id = &input.id;
         let at = input.created_at;
@@ -455,9 +487,9 @@ impl AgentStore for SqliteStore {
                     parent,
                     input.turn,
                     input.task,
-                    input.role,
+                    input.role.wire(),
                     input.title,
-                    input.status,
+                    input.status.wire(),
                     input.inherited_turns,
                     input.key,
                     input.fingerprint,
@@ -629,14 +661,14 @@ mod tests {
         .unwrap();
         assert_eq!(
             db.agent_end_orphan(&child).unwrap().unwrap().status,
-            "failed"
+            AgentStatus::Failed
         );
         assert_eq!(
             db.agent_claim_iteration(&child).unwrap(),
             AgentClaim::Granted
         );
         let retried = db.agent_info(&child).unwrap().unwrap();
-        assert_eq!(retried.status, "running");
+        assert_eq!(retried.status, AgentStatus::Running);
         assert_eq!(retried.resumed_at, None);
         assert_eq!(db.agent_checkpoint(&child).unwrap(), Some(checkpoint));
         assert!(db.agent_end_orphan(&child).unwrap().is_some());
@@ -731,9 +763,9 @@ mod tests {
         assert_eq!(end.worked_ms, 10);
         assert_eq!(db.agent_end_orphan(&child).unwrap(), Some(end));
         let resumed = db.agent_resume(&child, 0, i64::MAX).unwrap().unwrap();
-        assert_eq!(resumed.status, "queued");
-        assert_eq!(resumed.runs[0].start, Some(20));
-        assert_eq!(resumed.runs[0].end, Some(30));
+        assert_eq!(resumed.status, AgentStatus::Queued);
+        assert_eq!(resumed.runs[0].start, 20);
+        assert_eq!(resumed.runs[0].end, 30);
         assert_eq!(resumed.turn_ids, ["team", lead_turn.as_str()]);
         assert!(db.agent_resume(&child, 0, i64::MAX).unwrap().is_none());
         assert_eq!(
@@ -763,7 +795,7 @@ mod tests {
                 AgentClaim::Granted
             );
             let row = db.agent_info(&child).unwrap().unwrap();
-            assert_eq!((row.status.as_str(), row.iterations_used), ("running", 5));
+            assert_eq!((row.status, row.iterations_used), (AgentStatus::Running, 5));
         }
         set("cancelled");
         let before = db.agent_info(&child).unwrap();
@@ -785,7 +817,7 @@ mod tests {
             .agent_update(
                 &child,
                 &AgentPatch {
-                    status: Some("cancelled".into()),
+                    status: Some(AgentStatus::Cancelled),
                     ..Default::default()
                 },
             )
@@ -794,8 +826,8 @@ mod tests {
             .agent_update(
                 &child,
                 &AgentPatch {
-                    expected_status: Some("queued".into()),
-                    status: Some("failed".into()),
+                    expected_status: Some(AgentStatus::Queued),
+                    status: Some(AgentStatus::Failed),
                     ..Default::default()
                 },
             )
@@ -810,7 +842,7 @@ mod tests {
             db.agent_claim_iteration(&child).unwrap(),
             AgentClaim::Granted
         );
-        let started = crate::now_ms() - 5_000;
+        let started = now() - 5_000;
         db.write(|sql| {
             sql.execute(
                 "UPDATE session_agent SET started_at=?2,worked_ms=1000 WHERE session_id=?1",
@@ -825,9 +857,9 @@ mod tests {
         let wire = serde_json::to_value(&agent).unwrap();
         assert!(wire["elapsed_ms"].as_i64().unwrap() >= 6_000);
         assert!(wire.get("busy_since").is_none());
-        let clock = db.team_clocks(&leader).unwrap()["team"];
+        let clock = db.team_clocks(&leader).unwrap()["team"].clone();
         assert_eq!(clock.busy_started_at, Some(started));
-        assert!(clock.elapsed_ms >= 5_000, "{}", clock.elapsed_ms);
+        assert!(clock.elapsed_ms.unwrap() >= 5_000, "{clock:?}");
     }
 
     #[test]
@@ -839,11 +871,11 @@ mod tests {
             AgentClaim::Granted
         );
         let started = db.agent_info(&child).unwrap().unwrap().started_at.unwrap();
-        let clock = db.team_clocks(&leader).unwrap()["team"];
+        let clock = db.team_clocks(&leader).unwrap()["team"].clone();
         assert_eq!((clock.worked_ms, clock.busy_started_at), (0, Some(started)));
-        assert!(clock.elapsed_ms >= 0);
+        assert!(clock.elapsed_ms.is_some());
         let patch = AgentPatch {
-            status: Some("completed".into()),
+            status: Some(AgentStatus::Completed),
             finished_at: Some(Some(started + 30)),
             ..Default::default()
         };
@@ -853,9 +885,10 @@ mod tests {
         assert_eq!(
             db.team_clocks(&leader).unwrap()["team"],
             TeamClock {
+                turn_id: "team".into(),
                 worked_ms: 30,
                 busy_started_at: None,
-                elapsed_ms: 30,
+                elapsed_ms: Some(30),
             }
         );
         assert_eq!(
@@ -869,11 +902,113 @@ mod tests {
         );
         assert_eq!(
             merge_clock(&mut [(5, Some(14)), (7, Some(21)), (31, None)]),
-            Some(TeamClock {
-                worked_ms: 16,
-                busy_started_at: Some(31),
-                elapsed_ms: 16,
-            })
+            Some((16, Some(31)))
         );
+    }
+
+    /// The gateway core reads these rows as JSON.
+    #[test]
+    fn each_row_keeps_its_json() {
+        let (db, leader, child, _) = sessions();
+        let read = || {
+            let mut row = json!(db.agent_info(&child).unwrap().unwrap());
+            let elapsed = row.as_object_mut().unwrap().remove("elapsed_ms");
+            assert!(elapsed.unwrap().is_u64());
+            row
+        };
+        let mut row = json!({
+            "session_id":child, "parent_id":leader, "leader_id":leader, "team_id":"team",
+            "task":"check", "role":"research", "status":"queued", "iterations_used":0,
+            "inherited_turns":0, "spawn_key":"k", "spawn_fingerprint":"f", "created_at":1,
+            "resumed_turns":0, "resumed_at":null, "worked_ms":0
+        });
+        let set = |assignments: &str| {
+            db.write(|sql| {
+                sql.execute(
+                    &format!("UPDATE session_agent SET {assignments} WHERE session_id=?1"),
+                    [&child],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        };
+        set("role='research'");
+        assert_eq!(read(), row);
+        for status in ["waiting", "completed", "failed", "cancelled", "blocked"] {
+            set(&format!("status='{status}',started_at=20"));
+            row["status"] = json!(status);
+            row["started_at"] = json!(20);
+            assert_eq!(read(), row);
+        }
+        for status in ["queued", "running"] {
+            set(&format!("status='{status}'"));
+            row["status"] = json!(status);
+            row["busy_started_at"] = json!(20);
+            assert_eq!(read(), row);
+        }
+        for (role, outcome) in [("implement", "failed"), ("verify", "passed")] {
+            set(&format!(
+                "role='{role}',status='completed',iterations_used=529,resumed_turns=2,resumed_at=15,
+                 title='Title',result='Done.',outcome='{outcome}',finished_at=30,ordinal=3,
+                 after='[1,2]',worked_ms=40,turn_ids='[\"team\",\"t2\"]',
+                 runs='[{{\"start\":1,\"end\":2,\"status\":\"failed\",\"outcome\":null}},
+                        {{\"start\":3,\"end\":4,\"status\":\"completed\",\"outcome\":\"{outcome}\"}},
+                        {{\"start\":5,\"end\":6,\"status\":\"cancelled\"}}]'"
+            ));
+            assert_eq!(
+                read(),
+                json!({
+                    "session_id":child, "parent_id":leader, "leader_id":leader, "team_id":"team",
+                    "task":"check", "role":role, "status":"completed", "iterations_used":529,
+                    "inherited_turns":0, "spawn_key":"k", "spawn_fingerprint":"f", "created_at":1,
+                    "resumed_turns":2, "resumed_at":15, "title":"Title", "result":"Done.",
+                    "outcome":outcome, "started_at":20, "finished_at":30, "id":"a3",
+                    "after":["a1","a2"], "worked_ms":40, "turn_ids":["team","t2"],
+                    "runs":[
+                        {"start":1, "end":2, "status":"failed"},
+                        {"start":3, "end":4, "status":"completed", "outcome":outcome},
+                        {"start":5, "end":6, "status":"cancelled"}
+                    ]
+                })
+            );
+        }
+    }
+
+    /// Only a changed table can hold such a status or outcome: a CHECK refuses it.
+    #[test]
+    fn a_word_outside_the_contract_is_no_panic() {
+        let (db, leader, child, _) = sessions();
+        let set = |column: &str, value: &str| {
+            db.write(|sql| {
+                sql.execute_batch("PRAGMA ignore_check_constraints=ON")?;
+                sql.execute(
+                    &format!("UPDATE session_agent SET {column}=?2 WHERE session_id=?1"),
+                    params![child, value],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        };
+        set("role", "explorer");
+        assert_eq!(db.agent_info(&child).unwrap().unwrap().role, None);
+        for (column, wrong, right) in [
+            ("status", "held", "queued"),
+            ("outcome", "unknown", "passed"),
+            ("runs", r#"[{"start":1,"end":2,"status":"held"}]"#, "[]"),
+        ] {
+            set(column, wrong);
+            for error in [
+                db.agent_info(&child).unwrap_err(),
+                db.agent_list(Some(&leader)).unwrap_err(),
+            ] {
+                let error = format!("{error:?}");
+                assert!(
+                    error.contains(if column == "runs" { "held" } else { wrong }),
+                    "{error}"
+                );
+            }
+            set(column, right);
+            assert!(db.agent_info(&child).is_ok());
+        }
     }
 }

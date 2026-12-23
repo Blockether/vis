@@ -301,10 +301,13 @@ pub trait UsageStore {
 
 /// Agent sessions of a team.
 pub trait AgentStore {
-    fn agent_info(&self, sid: &str) -> Result<Option<Agent>>;
-    fn agent_list(&self, leader: Option<&str>) -> Result<Vec<Agent>>;
+    fn agent_info(&self, sid: &str) -> Result<Option<AgentRow>>;
+    fn agent_list(&self, leader: Option<&str>) -> Result<Vec<AgentRow>>;
     fn agent_latest_notes(&self, children: &[String]) -> Result<BTreeMap<String, String>>;
-    fn team_clocks(&self, leader: &str) -> Result<BTreeMap<String, TeamClock>>;
+    fn team_clocks(
+        &self,
+        leader: &str,
+    ) -> Result<BTreeMap<String, vis_contract::agents::TeamClock>>;
     fn agent_checkpoint(&self, sid: &str) -> Result<Option<Value>>;
     /// Project one bounded batch of legacy agent checkpoints. Start `cursor` at zero.
     /// A busy writer defers the batch without advancing the cursor. Returns true while work remains.
@@ -315,11 +318,11 @@ pub trait AgentStore {
     ) -> Result<bool> {
         Ok(false)
     }
-    fn agent_update(&self, sid: &str, patch: &AgentPatch) -> Result<Option<Agent>>;
+    fn agent_update(&self, sid: &str, patch: &AgentPatch) -> Result<Option<AgentRow>>;
     /// Count one more step and mark the child as running, unless its leader cancelled it.
     fn agent_claim_iteration(&self, sid: &str) -> Result<AgentClaim>;
-    fn agent_resume(&self, sid: &str, turns: i64, now: i64) -> Result<Option<Agent>>;
-    fn agent_create(&self, input: &AgentCreate) -> Result<Agent>;
+    fn agent_resume(&self, sid: &str, turns: i64, now: i64) -> Result<Option<AgentRow>>;
+    fn agent_create(&self, input: &AgentCreate) -> Result<AgentRow>;
     fn agent_timeline(&self, sid: &str, since: i64) -> Result<Vec<Value>>;
     fn agent_answer_content(&self, sid: &str, after: i64) -> Result<Option<Value>>;
 }

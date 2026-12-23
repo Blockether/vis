@@ -4,7 +4,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use vis_contract::{
-    agents::{TeamClock, TeamCounts},
+    agents::{AgentRun, TeamClock, TeamCounts},
     ids::AgentRef,
     nullable::Nullable,
     task::{Task, TaskOrigin},
@@ -137,6 +137,48 @@ fn team_rows_have_the_fields_of_the_contract() {
         &counts,
         &counts,
     );
+}
+
+#[test]
+fn a_run_has_the_fields_of_the_contract() {
+    let minimal = AgentRun {
+        start: 1,
+        end: 2,
+        status: AgentRunStatus::Failed,
+        outcome: None,
+    };
+    let full = AgentRun {
+        outcome: Some(AgentOutcome::Failed),
+        ..minimal.clone()
+    };
+    let run = "/$defs/agent/properties/runs/items";
+    let schema = Shape("agents.json", run).schema();
+    assert_eq!(keys(&json!(full)), keys(&schema["properties"]));
+    let required: BTreeSet<String> = serde_json::from_value(schema["required"].clone()).unwrap();
+    assert_eq!(keys(&json!(minimal)), required);
+    // A stored run can have an outcome of null. It is written without the key.
+    let stored = json!({"start":1, "end":2, "status":"failed", "outcome":null});
+    assert_eq!(serde_json::from_value::<AgentRun>(stored).unwrap(), minimal);
+}
+
+#[test]
+fn a_status_is_active_or_has_an_end_or_waits() {
+    let of = |keep: fn(AgentStatus) -> bool| {
+        let all = AgentStatus::ALL.iter().copied();
+        all.filter(|status| keep(*status)).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        of(AgentStatus::is_active),
+        [AgentStatus::Queued, AgentStatus::Running]
+    );
+    assert_eq!(
+        of(|status| AgentRunStatus::of(status).is_none() && !status.is_active()),
+        [AgentStatus::Waiting, AgentStatus::Blocked]
+    );
+    for end in AgentRunStatus::ALL {
+        let status = AgentStatus::from_wire(end.wire()).unwrap();
+        assert_eq!(AgentRunStatus::of(status), Some(*end));
+    }
 }
 
 #[test]

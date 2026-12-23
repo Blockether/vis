@@ -1,8 +1,9 @@
 use super::{NativeStore, db};
 use serde_json::Value;
+use vis_contract::vocab::{AgentRole, AgentStatus};
 use vis_gateway_core::{agents::NewAgent, store::StoreFuture};
 
-fn optional(agent: Option<db::Agent>) -> db::Result<Option<Value>> {
+fn optional(agent: Option<db::AgentRow>) -> db::Result<Option<Value>> {
     agent
         .map(|agent| serde_json::to_value(agent).map_err(Into::into))
         .transpose()
@@ -12,7 +13,10 @@ pub(super) fn get(store: &NativeStore, id: String) -> StoreFuture<'_, Option<Val
     store.call(move |w| optional(w.db.agent_info(&id)?))
 }
 
-pub(super) fn display_rows(db: &dyn db::Store, agents: Vec<db::Agent>) -> db::Result<Vec<Value>> {
+pub(super) fn display_rows(
+    db: &dyn db::Store,
+    agents: Vec<db::AgentRow>,
+) -> db::Result<Vec<Value>> {
     let ids = agents
         .iter()
         .map(|a| a.session_id.clone())
@@ -39,14 +43,8 @@ pub(super) fn list(store: &NativeStore, leader: String) -> StoreFuture<'_, Vec<V
 pub(super) fn clocks(store: &NativeStore, leader: String) -> StoreFuture<'_, Vec<Value>> {
     store.call(move |w| {
         w.db.team_clocks(&leader)?
-            .into_iter()
-            .map(|(turn, clock)| {
-                let mut row = serde_json::to_value(clock)?;
-                if let Some(fields) = row.as_object_mut() {
-                    fields.insert("turn_id".into(), Value::String(turn));
-                }
-                Ok(row)
-            })
+            .into_values()
+            .map(|clock| Ok(serde_json::to_value(clock)?))
             .collect()
     })
 }
@@ -61,8 +59,10 @@ pub(super) fn create(store: &NativeStore, input: NewAgent) -> StoreFuture<'_, Va
             task: input.task,
             session_title: input.session_title,
             title: input.title,
-            role: input.role,
-            status: input.status,
+            role: AgentRole::from_wire(&input.role)
+                .ok_or(db::Error::Invalid("Unknown subagent role."))?,
+            status: AgentStatus::from_wire(&input.status)
+                .ok_or(db::Error::Invalid("Unknown subagent status."))?,
             model: input.model,
             provider: input.provider,
             inherited_turns: input.inherited_turns,

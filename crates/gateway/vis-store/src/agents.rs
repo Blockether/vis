@@ -1,91 +1,77 @@
 use crate::prelude::*;
+use vis_contract::{
+    agents::AgentRun,
+    vocab::{AgentOutcome, AgentRole, AgentStatus},
+};
+
+/// One row of `session_agent`.
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct Agent {
+pub struct AgentRow {
     pub session_id: String,
     pub parent_id: String,
     pub leader_id: String,
     pub team_id: String,
     pub task: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub role: Option<String>,
-    pub status: String,
-    pub iterations_used: i64,
+    pub role: Option<AgentRole>,
+    pub status: AgentStatus,
+    pub iterations_used: u64,
     pub inherited_turns: i64,
     pub spawn_key: String,
     pub spawn_fingerprint: String,
-    pub created_at: i64,
+    pub created_at: u64,
     pub resumed_turns: i64,
-    pub resumed_at: Option<i64>,
+    pub resumed_at: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub result: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub outcome: Option<String>,
+    pub outcome: Option<AgentOutcome>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub finished_at: Option<i64>,
+    pub finished_at: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub after: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub runs: Vec<AgentRun>,
-    pub worked_ms: i64,
+    pub worked_ms: u64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub turn_ids: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub started_at: Option<i64>,
+    pub started_at: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub busy_started_at: Option<i64>,
+    pub busy_started_at: Option<u64>,
     /// `worked_ms` plus the time of the work that runs now, read when the row was read.
     #[serde(default)]
-    pub elapsed_ms: i64,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct AgentRun {
-    pub start: Option<i64>,
-    pub end: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub status: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub outcome: Option<String>,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct TeamClock {
-    pub worked_ms: i64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub busy_started_at: Option<i64>,
-    /// `worked_ms` plus the time of the work that runs now, read when the clock was read.
-    #[serde(default)]
-    pub elapsed_ms: i64,
+    pub elapsed_ms: u64,
 }
 
 /// The work time at `now`: the ended work plus the work that started at `busy_started_at`.
-pub fn elapsed_ms(worked_ms: i64, busy_started_at: Option<i64>, now: i64) -> i64 {
-    worked_ms.saturating_add(busy_started_at.map_or(0, |from| now.saturating_sub(from).max(0)))
+pub fn elapsed_ms(worked_ms: u64, busy_started_at: Option<u64>, now: u64) -> u64 {
+    worked_ms.saturating_add(busy_started_at.map_or(0, |from| now.saturating_sub(from)))
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct AgentPatch {
-    pub expected_status: Option<String>,
-    pub status: Option<String>,
+    pub expected_status: Option<AgentStatus>,
+    pub status: Option<AgentStatus>,
     pub resumed_turns: Option<i64>,
     #[serde(default, deserialize_with = "nullable", skip_serializing_if = "none")]
-    pub resumed_at: Option<Option<i64>>,
+    pub resumed_at: Option<Option<u64>>,
     #[serde(default, deserialize_with = "nullable", skip_serializing_if = "none")]
-    pub started_at: Option<Option<i64>>,
+    pub started_at: Option<Option<u64>>,
     #[serde(default, deserialize_with = "nullable", skip_serializing_if = "none")]
-    pub finished_at: Option<Option<i64>>,
+    pub finished_at: Option<Option<u64>>,
     #[serde(default, deserialize_with = "nullable", skip_serializing_if = "none")]
     pub result: Option<Option<String>>,
     #[serde(default, deserialize_with = "nullable", skip_serializing_if = "none")]
-    pub outcome: Option<Option<String>>,
+    pub outcome: Option<Option<AgentOutcome>>,
     pub runs: Option<Vec<AgentRun>>,
     pub turn_ids: Option<Vec<String>>,
-    pub worked_ms: Option<i64>,
+    pub worked_ms: Option<u64>,
 }
 
 /// The answer to a child that wants to start its next step.
@@ -107,8 +93,8 @@ pub struct AgentCreate {
     pub task: String,
     pub session_title: String,
     pub title: Option<String>,
-    pub role: String,
-    pub status: String,
+    pub role: AgentRole,
+    pub status: AgentStatus,
     pub model: String,
     pub provider: String,
     pub inherited_turns: i64,

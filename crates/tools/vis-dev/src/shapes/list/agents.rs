@@ -2,6 +2,15 @@ use crate::shapes::Shape;
 
 pub(in crate::shapes) const AGENTS: &[Shape] = &[
     Shape {
+        name: "AgentRun",
+        module: "agents",
+        file: "agents",
+        pointer: "/$defs/agent/properties/runs/items",
+        derives: &["Eq"],
+        ids: &[],
+        is_open: false,
+    },
+    Shape {
         name: "TeamClock",
         module: "agents",
         file: "agents",

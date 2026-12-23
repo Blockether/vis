@@ -20,7 +20,7 @@ pub(super) fn run(
     };
     let info = store.agent_info(id).map_err(map_err)?;
     let leader = info.as_ref().map_or(id, |a| a.leader_id.as_str());
-    let mut relations = BTreeMap::<String, Vec<db::Agent>>::new();
+    let mut relations = BTreeMap::<String, Vec<db::AgentRow>>::new();
     for agent in store.agent_list(Some(leader)).map_err(map_err)? {
         relations
             .entry(agent.parent_id.clone())
@@ -47,7 +47,7 @@ struct Builder<'a> {
     store: &'a dyn db::Store,
     home: &'a Path,
     version: &'a str,
-    relations: BTreeMap<String, Vec<db::Agent>>,
+    relations: BTreeMap<String, Vec<db::AgentRow>>,
     done: &'a mut BTreeSet<String>,
     scrub: &'a mut redact::Redact,
     budget: Budget,
@@ -57,7 +57,7 @@ impl Builder<'_> {
     fn document(
         &mut self,
         facts: &SessionFacts,
-        info: Option<&db::Agent>,
+        info: Option<&db::AgentRow>,
         depth: usize,
     ) -> Result<Value, ApiError> {
         let s = &facts.session;
