@@ -14,6 +14,8 @@ import { PAKE_VERSION, RFD_DEPENDENCY } from './desktop-package.mjs';
 //   node ../scripts/license-check.mjs android "$RUNNER_TEMP/android.json" ANDROID_EVIDENCE_JSON
 // Android evidence is keyed by component ID and artifact name, with {sha256,
 // license, embedded: { [memberPath]: {sha256, license} }} from archive review.
+// Capacitor projects are built from npm packages. Their evidence is keyed by
+// project path, with {package, integrity, license} from the npm lock.
 // iOS: use the App workspace's Package.resolved and the checkouts from its locked
 // package resolution. Evidence is keyed by pin identity: {location, revision,
 // file, sha256, license, binaries?}. Binary evidence is keyed by target name
@@ -252,19 +254,46 @@ export function checkWeb(root, out, packages, records) {
 
 // Maven calls the same license by several names. Do not infer terms from free text.
 const mavenNames = {
+  'Apache 2.0': 'Apache-2.0',
   'Apache License, Version 2.0': 'Apache-2.0',
   'Apache License 2.0': 'Apache-2.0',
   'The Apache License, Version 2.0': 'Apache-2.0',
+  'The Apache Software License, Version 2.0': 'Apache-2.0',
   'MIT License': 'MIT',
   'The MIT License': 'MIT',
 };
+
+// Some POMs name their terms vaguely. Read these only for the exact group, name and URL.
+const pomTerms = new Map([
+  ['io.ionic.libs', 'License', 'https://github.com/OutSystems/OSBarcodeLib-Android/blob/main/LICENSE', 'MIT'],
+  ['io.ionic.libs', 'License', 'https://github.com/ionic-team/ion-android-camera/blob/main/docs/LICENSE', 'MIT'],
+  ['io.ionic.libs', 'License', 'https://github.com/ionic-team/ion-android-filesystem/blob/main/LICENSE', 'MIT'],
+  ['androidx.camera', 'BSD License', 'https://chromium.googlesource.com/libyuv/libyuv/+/refs/heads/main/README.chromium', 'BSD-3-Clause'],
+].map(([group, name, url, license]) => [JSON.stringify([group, name, url]), license]));
+
+/** The SPDX expression of a module's POM licenses, or their raw names when unknown. */
+export function pomLicense(id, licenses) {
+  // POMs do not state whether multiple licenses are alternatives.
+  return licenses?.map(({ name, url }) => pomTerms.get(JSON.stringify([id.split(':')[0], name, url]))
+    ?? (own(mavenNames, name) ? mavenNames[name] : name)).join(' AND ');
+}
+
+/** The npm package that supplies the sources of a Capacitor Android project. */
+export function projectPackage(root, { id, dir }) {
+  const path = posix(relative(root, dir));
+  // The Capacitor CLI writes this project from its template.
+  if (id === ':capacitor-cordova-android-plugins' && path === 'android/capacitor-cordova-android-plugins') return 'node_modules/@capacitor/cli';
+  const name = path.replace(/\/(android|capacitor)$/, '').replace(/^(node_modules\/@capacitor\/android)\/capacitor$/, '$1');
+  return packagePath.test(name) ? name : undefined;
+}
+
+const nativeLibrary = /\.(aar|jar|zip|apk|so(\.[\w.-]+)?|dex|a|o|dll|dylib|wasm)$/i;
 
 export function checkAndroid(graph, root, packages, evidence = {}) {
   const issues = [];
   if (!Array.isArray(graph.modules) || !graph.modules.length || !Array.isArray(graph.projects) || !Array.isArray(graph.artifacts)) throw new Error('Expected a nonempty Android release runtime graph');
   for (const { id, licenses } of graph.modules) {
-    // POMs do not state whether multiple licenses are alternatives.
-    product(issues, id, licenses?.length ? licenses.map((name) => own(mavenNames, name) ? mavenNames[name] : name).join(' AND ') : undefined);
+    product(issues, id, pomLicense(id, licenses));
   }
   const components = new Set([...graph.modules, ...graph.projects].map(({ id }) => id));
   const artifacts = new Map();
@@ -286,17 +315,31 @@ export function checkAndroid(graph, root, packages, evidence = {}) {
       binary(`${id}/${name}!/${member}`, hash, own(item?.embedded ?? {}, member) ? item.embedded[member] : undefined);
     }
   }
-  // POM-only nodes may be BOMs. The collector distinguishes them explicitly.
-  for (const { id, platform } of graph.modules) {
-    if (!artifacts.has(id) && platform !== true) issues.push(`${id}: missing resolved Android artifact`);
+  // Only metadata can show that a module has no file of its own: it is a BOM, its
+  // POM says so, or each selected variant points at another module that has the file.
+  for (const { id, platform, pomOnly, redirects } of graph.modules) {
+    const redirected = redirects?.length > 0 && redirects.every((target) => target !== id && artifacts.has(target));
+    if (!artifacts.has(id) && platform !== true && pomOnly !== true && !redirected) issues.push(`${id}: missing resolved Android artifact`);
   }
-  for (const { id, dir } of graph.projects) {
-    if (!artifacts.has(id)) issues.push(`${id}: missing resolved Android project artifact`);
-    const path = posix(relative(root, dir));
-    if (packagePath.test(path)) installed(issues, root, packages, path);
-    else if (packagePath.test(path.replace(/\/(android|capacitor)$/, ''))) installed(issues, root, packages, path.replace(/\/(android|capacitor)$/, ''));
-    else if (id !== ':capacitor-cordova-android-plugins' || path !== 'android/capacitor-cordova-android-plugins') issues.push(`${id}: unknown Android project ${dir}`);
-    else if (existsSync(join(dir, 'src/main')) && files(join(dir, 'src/main')).some((name) => name !== 'AndroidManifest.xml' && !name.endsWith('/.gitkeep'))) issues.push(`${id}: generated Cordova payload needs separate license evidence`);
+  // Gradle builds these projects from npm sources, so there is no published file to
+  // compare. npm ci verifies the integrity; this binds the reviewed license to it.
+  for (const project of graph.projects) {
+    const { id, dir } = project;
+    const path = projectPackage(root, project);
+    if (!path) {
+      issues.push(`${id}: unknown Android project ${dir}`);
+      continue;
+    }
+    const lock = own(packages, path) ? packages[path] : undefined;
+    const item = own(evidence, id) ? evidence[id] : undefined;
+    if (!lock || !source(lock) || !item || item.package !== path || item.integrity !== lock.integrity || item.license !== lock.license) {
+      issues.push(`${id}: missing npm-integrity-bound Android license evidence`);
+    }
+    installed(issues, root, packages, path);
+    // Gradle writes its own output to build/.
+    const libraries = files(dir).filter((name) => !name.startsWith('build/') && nativeLibrary.test(name));
+    for (const name of libraries) issues.push(`${id}/${name}: prebuilt library needs separate license evidence`);
+    if (path === 'node_modules/@capacitor/cli' && existsSync(join(dir, 'src/main')) && files(join(dir, 'src/main')).some((name) => name !== 'AndroidManifest.xml' && !name.endsWith('/.gitkeep'))) issues.push(`${id}: generated Cordova payload needs separate license evidence`);
   }
   return issues;
 }

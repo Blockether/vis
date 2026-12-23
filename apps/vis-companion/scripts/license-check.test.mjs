@@ -5,7 +5,7 @@ import { readFileSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { onTestFinished, test } from 'vitest';
-import { checkAndroid, checkCargo, checkNpm, checkPake, checkSwift, checkWeb, digest, permitted } from './license-check.mjs';
+import { checkAndroid, checkCargo, checkNpm, checkPake, checkSwift, checkWeb, digest, permitted, pomLicense } from './license-check.mjs';
 import { PAKE_VERSION } from './desktop-package.mjs';
 
 const pkg = (license, fields = {}) => ({ version: '1.0.0', license, resolved: 'https://registry.npmjs.org/pkg/-/pkg-1.0.0.tgz', integrity: 'sha512-YQ==', ...fields });
@@ -99,8 +99,61 @@ test('web checks bytes and the license of dev-marked modules actually shipped', 
 });
 
 test('Android graph never ignores a missing license on a transitive component', () => {
-  const issues = checkAndroid({ modules: [{ id: 'vendor:plugin:1', licenses: ['Apache-2.0'] }, { id: 'vendor:child:1', licenses: [] }], projects: [], artifacts: [] }, '', {});
+  const issues = checkAndroid({ modules: [{ id: 'vendor:plugin:1', licenses: [{ name: 'Apache-2.0' }] }, { id: 'vendor:child:1', licenses: [] }], projects: [], artifacts: [] }, '', {});
   assert.match(issues.join('\n'), /vendor:child:1.*missing/);
+});
+
+test('Android reads a vague POM license only for the exact group, name and URL', () => {
+  const known = [
+    ['io.ionic.libs:ioncamera-android:1', 'License', 'https://github.com/ionic-team/ion-android-camera/blob/main/docs/LICENSE', 'MIT'],
+    ['androidx.camera:camera-core:1', 'BSD License', 'https://chromium.googlesource.com/libyuv/libyuv/+/refs/heads/main/README.chromium', 'BSD-3-Clause'],
+  ];
+  for (const [id, name, url, license] of known) {
+    assert.equal(pomLicense(id, [{ name, url }]), license);
+    assert.equal(permitted(pomLicense(id.replace(':', '.other:'), [{ name, url }])), false);
+    assert.equal(permitted(pomLicense(id, [{ name: `${name} 2`, url }])), false);
+    assert.equal(permitted(pomLicense(id, [{ name, url: `${url}2` }])), false);
+    assert.equal(permitted(pomLicense(id, [{ name }])), false);
+  }
+});
+
+test('Android accepts a module without a file only when its metadata explains it', () => {
+  const { root, write } = fixture();
+  write('real.jar', 'fixture artifact');
+  const path = join(root, 'real.jar');
+  const sha256 = digest(path);
+  const licenses = [{ name: 'Apache-2.0' }];
+  const check = (fields) => checkAndroid({
+    modules: [{ id: 'g:real:1', licenses }, { id: 'g:empty:1', licenses }, { id: 'g:root:1', licenses, ...fields }],
+    projects: [], artifacts: [{ id: 'g:real:1', name: 'real.jar', path, sha256, embedded: {} }],
+  }, root, {}, { 'g:real:1': { 'real.jar': { sha256, license: 'Apache-2.0' } } }).filter((issue) => issue.startsWith('g:root:1'));
+  for (const fields of [{ redirects: ['g:real:1'] }, { pomOnly: true }, { platform: true }]) assert.deepEqual(check(fields), []);
+  for (const fields of [{}, { redirects: [] }, { redirects: ['g:root:1'] }, { redirects: ['g:absent:1'] }, { redirects: ['g:real:1', 'g:empty:1'] }, { pomOnly: false }]) {
+    assert.deepEqual(check(fields), ['g:root:1: missing resolved Android artifact']);
+  }
+});
+
+test('Android binds each Capacitor project to the npm lock', () => {
+  const { root, write } = fixture();
+  const name = 'node_modules/@capacitor/app';
+  write(`${name}/package.json`, pkg('MIT', { name: '@capacitor/app' }));
+  write(`${name}/android/build.gradle`, '');
+  write(`${name}/android/build/output.jar`, 'Gradle output');
+  const project = { id: ':capacitor-app', dir: join(root, name, 'android') };
+  const lock = pkg('MIT');
+  const item = { package: name, integrity: lock.integrity, license: 'MIT' };
+  const check = (evidence = item, entry = lock, projects = [project]) => checkAndroid(
+    { modules: [{ id: 'g:bom:1', platform: true, licenses: [{ name: 'MIT' }] }], projects, artifacts: [] },
+    root, { [name]: entry }, evidence ? { ':capacitor-app': evidence } : {},
+  ).join('\n');
+  assert.equal(check(), '');
+  for (const evidence of [null, { ...item, integrity: 'sha512-Yg==' }, { ...item, license: 'ISC' }, { ...item, package: 'node_modules/@capacitor/share' }]) {
+    assert.match(check(evidence), /missing npm-integrity-bound/);
+  }
+  assert.match(check(item, { ...lock, integrity: 'sha512-Yg==' }), /missing npm-integrity-bound/);
+  assert.match(check(item, lock, [{ ...project, dir: join(root, 'android/other') }]), /unknown Android project/);
+  write(`${name}/android/libs/vendor.jar`, 'prebuilt');
+  assert.match(check(), /libs\/vendor\.jar: prebuilt library/);
 });
 
 test('Swift checks all resolved pins, not just direct plugins', () => {
@@ -203,7 +256,7 @@ test('Android needs separate digest-bound licenses for embedded libraries, not j
   write(name, 'fixture artifact');
   const sha256 = digest(path);
   const hashes = { 'libs/vendor.jar': 'a'.repeat(64), 'jni/arm64-v8a/libvendor.so': 'b'.repeat(64) };
-  const graph = { modules: [{ id, licenses: ['Apache-2.0'] }], projects: [], artifacts: [{ id, name, path, sha256, embedded: hashes }] };
+  const graph = { modules: [{ id, licenses: [{ name: 'Apache-2.0' }] }], projects: [], artifacts: [{ id, name, path, sha256, embedded: hashes }] };
   const evidence = { [id]: { [name]: { sha256, license: 'Apache-2.0', embedded: {} } } };
   const check = () => checkAndroid(graph, root, {}, evidence);
   assert.equal(check().filter((issue) => issue.includes('missing digest-bound')).length, 2);

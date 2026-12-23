@@ -52,6 +52,7 @@ import { prepareAndroidOAuth } from './oauth-native.mjs';
 import { prepareAndroidLiveVoice } from '../native/android/prepare.mjs';
 import { brandLaunchTheme, prepareAndroidSplash } from './android-splash.mjs';
 import { secret } from './keychain.mjs';
+import { excludeTestLibraries } from './android-test-libraries.mjs';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = resolve(root, '..', '..');
 const args = process.argv.slice(2);
@@ -342,6 +343,8 @@ if (!gradle.includes('androidx.webkit:webkit')) {
     'dependencies {\n    implementation "androidx.webkit:webkit:$androidxWebkitVersion"\n',
   );
 }
+
+gradle = excludeTestLibraries(gradle);
 
 if (gradle !== before) writeFileSync(gradlePath, gradle);
 console.log(

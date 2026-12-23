@@ -4,7 +4,6 @@ import java.util.zip.ZipInputStream
 import groovy.json.JsonOutput
 import groovy.xml.XmlSlurper
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
-import org.gradle.api.attributes.Attribute
 import org.gradle.api.attributes.Category
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.artifacts.result.UnresolvedDependencyResult
@@ -56,22 +55,32 @@ Map inspectArtifact(File file) {
     [name: file.name, path: file.canonicalPath, sha256: file.withInputStream { sha256(it) }, embedded: entries]
 }
 
-def artifactViews(runtime) {
-    def external = runtime.incoming.artifactView {
+// Capacitor projects publish no AAR here. license-check.mjs binds them to the npm lock.
+def externalArtifacts(runtime) {
+    runtime.incoming.artifactView {
         componentFilter { !(it instanceof ProjectComponentIdentifier) }
     }.artifacts
-    // Android projects publish other runtime variants (classes, resources, lint).
-    // Request the AAR rather than resolving an ambiguous, untyped artifact view.
-    def android = runtime.incoming.artifactView {
-        componentFilter { it instanceof ProjectComponentIdentifier }
-        attributes.attribute(Attribute.of('artifactType', String), 'aar')
-    }.artifacts
-    [external, android]
+}
+
+// Maven inherits licenses from the nearest parent POM that states them.
+List pomLicenses(project, poms, int depth) {
+    if (depth > 8) throw new GradleException('Too many parent POMs')
+    poms.collectMany { pom ->
+        if (!pom.hasProperty('file')) return []
+        // XmlSlurper disallows DOCTYPE by default.
+        def xml = new XmlSlurper().parse(pom.file)
+        def licenses = xml.licenses.license.collect { [name: it.name.text().trim(), url: it.url.text().trim()] }
+        if (licenses || xml.parent.isEmpty()) return licenses
+        def parent = project.dependencies.createArtifactResolutionQuery()
+            .forModule(xml.parent.groupId.text().trim(), xml.parent.artifactId.text().trim(), xml.parent.version.text().trim())
+            .withArtifacts(MavenModule, MavenPomArtifact).execute().resolvedComponents
+        pomLicenses(project, parent.collectMany { it.getArtifacts(MavenPomArtifact) }, depth + 1)
+    }.unique()
 }
 
 def registerGraph(project, String taskName, String classpath) {
     project.tasks.register(taskName) {
-        dependsOn { artifactViews(project.configurations.getByName(classpath))*.artifactFiles }
+        dependsOn { externalArtifacts(project.configurations.getByName(classpath)).artifactFiles }
         doLast {
             def output = project.providers.gradleProperty('visLicenseOutput').get()
             def runtime = project.configurations.getByName(classpath)
@@ -86,7 +95,8 @@ def registerGraph(project, String taskName, String classpath) {
                 if (id instanceof ModuleComponentIdentifier) {
                     modules.add([id: id, platform: !component.variants.empty && component.variants.every { variant ->
                         variant.attributes.getAttribute(Category.CATEGORY_ATTRIBUTE)?.name in [Category.REGULAR_PLATFORM, Category.ENFORCED_PLATFORM]
-                    }])
+                    }, redirects: component.variants.every { it.externalVariant.present } ?
+                        component.variants.collect { it.externalVariant.get().owner.displayName }.unique() : []])
                 } else if (id instanceof ProjectComponentIdentifier && id != result.root.id) {
                     if (!id.build.currentBuild) throw new GradleException("Unreviewed included build: ${id}")
                     projects.add([id: id.projectPath, dir: project.rootProject.project(id.projectPath).projectDir.canonicalPath])
@@ -96,27 +106,30 @@ def registerGraph(project, String taskName, String classpath) {
             }
             // File dependencies do not appear in the component graph. Refuse them.
             def artifacts = []
-            artifactViews(runtime).collectMany { it.artifacts }.each { artifact ->
+            externalArtifacts(runtime).artifacts.each { artifact ->
                 def id = artifact.id.componentIdentifier
-                if (!(id instanceof ModuleComponentIdentifier || id instanceof ProjectComponentIdentifier)) {
+                if (!(id instanceof ModuleComponentIdentifier)) {
                     throw new GradleException("Unaccounted Android artifact: ${artifact.file.name}")
                 }
                 if (!artifact.file.isFile()) throw new GradleException("Android artifact is not a regular file: ${artifact.file}")
-                artifacts.add([id: id instanceof ProjectComponentIdentifier ? id.projectPath : id.displayName] + inspectArtifact(artifact.file))
+                artifacts.add([id: id.displayName] + inspectArtifact(artifact.file))
             }
             def poms = project.dependencies.createArtifactResolutionQuery()
                 .forComponents(modules*.id).withArtifacts(MavenModule, MavenPomArtifact).execute()
                 .resolvedComponents.collectEntries { component ->
-                    def licenses = component.getArtifacts(MavenPomArtifact).findResults { pom ->
-                        if (!pom.hasProperty('file')) return null
-                        // XmlSlurper disallows DOCTYPE by default.
-                        new XmlSlurper().parse(pom.file).licenses.license.name*.text()
-                    }.flatten().unique()
-                    [(component.id): licenses]
+                    def files = component.getArtifacts(MavenPomArtifact)
+                    [(component.id): [
+                        licenses: pomLicenses(project, files, 0),
+                        pomOnly: !files.empty && files.every { it.hasProperty('file') && new XmlSlurper().parse(it.file).packaging.text().trim() == 'pom' },
+                    ]]
                 }
             new File(output).text = JsonOutput.toJson([
-                artifacts: artifacts,
-                modules: modules.collect { module -> [id: module.id.displayName, platform: module.platform, licenses: poms[module.id] ?: []] },
+                // A POM and Gradle metadata can both select the same file.
+                artifacts: artifacts.unique { [it.id, it.path] },
+                modules: modules.collect { module -> [
+                    id: module.id.displayName, platform: module.platform, redirects: module.redirects,
+                    pomOnly: poms[module.id]?.pomOnly ?: false, licenses: poms[module.id]?.licenses ?: [],
+                ] },
                 projects: projects,
             ])
         }
