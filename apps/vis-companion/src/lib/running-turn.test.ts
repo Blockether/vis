@@ -614,6 +614,23 @@ it('takes each earlier stored step once and leaves the attached step in place', 
   expect(mergeStoredPrefix(merged, [{ position: 2, thinking: 'Duplicate' }], 3)).toBe(merged);
 });
 
+it('reads a step again when its block ended while the stream was away', () => {
+  const start = event({ type: 'turn.started', turn_id: 'gw-thinking' });
+  const block = (type: string, iteration: number, rest = {}) =>
+    event({ type, turn_id: 'gw-thinking', iteration, form_index: 0, code: 'await tests()', ...rest });
+  const held = [
+    start,
+    block('block.started', 1), block('block.output', 1, { duration_ms: 20 }),
+    block('block.started', 2),
+  ].reduce<RunningTurn | null>(reduceRunningTurnEvent, null);
+  const attached = foldAttachedTurn(held, {
+    turn_id: 'gw-thinking', iteration: 3, is_truncated: false, frames: [start, block('block.started', 3)],
+  })!;
+  expect(attached.iterations.map((step) => [step.position, step.partial ?? false])).toEqual([
+    [1, false], [2, true], [3, false],
+  ]);
+});
+
 const compactions = fixture.compactions as unknown as { name: string; log: SseEvent[]; state: AttachedTurn | null }[];
 const foldSteps = (frames: SseEvent[], first: number) => frames.reduce<RunningTurn | null>(reduceRunningTurnEvent, null)
   ?.iterations.filter((step) => (step.position ?? 0) >= first) ?? [];

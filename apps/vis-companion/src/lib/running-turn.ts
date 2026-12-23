@@ -637,7 +637,16 @@ export function markPartialStep(turn: RunningTurn, position: number): RunningTur
   return updateRunningIteration(turn, position, (step) => step.partial ? step : { ...step, partial: true });
 }
 
-/** The snapshot replaces the open step; it does not dispatch live effects. */
+/** A block without a duration or an error did not report its end. */
+function hasOpenBlock(step: TranscriptIteration): boolean {
+  return (step.forms ?? []).some((form) => form.duration_ms == null && form.error == null);
+}
+
+/**
+ * The snapshot replaces the open step; it does not dispatch live effects.
+ * Blocks run one at a time, so an earlier step with an open block lost its end while the
+ * stream was away. Mark it partial: the stored step then replaces it.
+ */
 export function foldAttachedTurn(
   held: RunningTurn | null, snapshot: AttachedTurn, serverTime?: number,
 ): RunningTurn | null {
@@ -647,7 +656,9 @@ export function foldAttachedTurn(
   ), null);
   const turn = folded && snapshot.is_truncated && snapshot.iteration > 0 ? markPartialStep(folded, snapshot.iteration) : folded;
   if (!turn || turn.id !== snapshot.turn_id) return null;
-  const earlier = own?.iterations.filter((step) => (step.position ?? 0) < snapshot.iteration) ?? [];
+  const earlier = own?.iterations
+    .filter((step) => (step.position ?? 0) < snapshot.iteration)
+    .map((step) => !step.partial && hasOpenBlock(step) ? { ...step, partial: true } : step) ?? [];
   const start = own?.startedAt ?? (serverTime === undefined ? turn.startedAt
     : Date.now() - Math.max(0, serverTime - turn.startedAt));
   return {
