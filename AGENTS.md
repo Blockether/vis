@@ -20,8 +20,19 @@
   values, bind tools and interrupt. Gateway owns supervision, tasks, shells, checkpoints and validation.
 - Generate project tool signatures from declarations in each runtime's system prompt.
   Keep shared rules there and tool descriptions execution-specific.
+- Shared types live in `crates/wire/vis-contract`, generated from `contract/schema/`. No other types crate.
+  Known shapes are structs and enums. Never read them as `row["status"]`. Translate a database row in one place.
 - One interface. Drop the old one at cutover. No version names or compatibility shims.
 - Manual: `resources/vis-docs/`. Read `.agents/skills/vis-docs/SKILL.md` first.
+
+## Agents and prompts
+- One set of communication rules for every session: leader, subagent, API, CLI and automation
+  (`contract/engine/prompts/common.txt`). Never make prose depend on whether a session is interactive.
+- The prose beside tool calls is the note of a subagent. There is no separate note call.
+- Team rows show prose, notes and results. Never show the questions of a subagent.
+- Subagents have no step limits, file rules or permission requests. They cannot start subagents.
+- Prompts put the language tools of a project before the shell. Name only tools that exist.
+- When unsure how an agent should behave, compare with Pi.
 
 ## Companion UI
 - Controls: `apps/vis-companion/src/components/ui/` (shadcn/ui style, one family per file).
@@ -44,11 +55,14 @@
 - One dev instance: gateway on `127.0.0.1:17890`, Companion (Vite) on `127.0.0.1:15273`. Home: `~/.local/share/vis-dev-main/`.
 - Try changes on this instance and its real database. Never copy the database or home, and never start a second gateway to test.
 - Companion follows the checkout. The gateway keeps its old build until a restart. After gateway or contract changes,
-  run `cargo build --bin vis`, stop the gateway on 17890 and run `~/.local/share/vis-dev-main/start gateway` in the background.
+  run `cargo build --bin vis` and stop the gateway on 17890. launchd (`local.vis.dev.gateway`) starts it again
+  from `target/debug/vis`. Never start it by hand or from a copy of the binary.
+- Changed runtime package or SDK: run its `build-package macos-arm64 <dir>` and put the result in
+  `home/.vis/runtimes/<id>/<version>` of the dev home before the restart. The gateway does not do this in dev.
 - Restart without asking. Then check that `/healthz` shows the current protocol, and report any turns that stopped.
 
 ## Checks
-Use named arguments for `check` and `run_tests`.
+Use these tools, not `cargo test` or `npm test` in the shell. Use named arguments for `check` and `run_tests`.
 
 | Target | Tools | Arguments |
 | --- | --- | --- |
@@ -58,6 +72,8 @@ Use named arguments for `check` and `run_tests`.
 
 - Run `rs.format(paths=...)` on changed `.rs` files. For a test target, pass a root from
   `rs.workspace()` (`test_paths`) as `paths`.
+- Companion: also run `npm run lint` in `apps/vis-companion`. CI runs it too.
+- Push only after the checks pass.
 - Changed `vis-gen` inputs (including `contract/schema/` or `contract/engine/`): run
   `cargo run --bin vis-gen` in `bash`. Commit outputs with inputs.
 - Leave workspace checks and `.github/scripts/` to CI. Each `main` run finishes.
