@@ -1,7 +1,8 @@
 //! The step builder against `contract/fixtures/transcript-steps.json`.
 
 use serde_json::{Value, json};
-use vis_engine::step_view::{Change, StepViews, revision_of};
+use vis_engine::step_view::{Change, StepViews, form_block, revision_of};
+use vis_engine::transcript::Form;
 use vis_testkit::{assert_schema, load_fixture};
 
 /// The fixture has no clock: drop the times that the builder gives a step.
@@ -225,4 +226,28 @@ fn activity_reaches_only_the_block_that_runs() {
     assert!(views.activity(1, 0, activity.clone()).is_none());
     views.close("done", 1);
     assert!(views.activity(1, 0, activity).is_none());
+}
+
+// User report: a block that failed before it printed was missing, but the model got its error.
+#[test]
+fn only_a_finished_block_with_nothing_to_show_is_silent() {
+    let silent = |result: Value| {
+        let mut full =
+            json!({"stdout":null,"error":null,"fatal":false,"attachments":[],"model_text":null});
+        for (key, value) in result.as_object().unwrap() {
+            full[key] = value.clone();
+        }
+        let form: Form = serde_json::from_value(json!({
+            "call":{"id":"call","name":"py3","input":{"code":"run()"}},
+            "code":"run()","finished_at":1,"result":full
+        }))
+        .unwrap();
+        form_block(&form, None, None)["silent"].clone()
+    };
+    assert_eq!(silent(json!({})), true);
+    assert_eq!(silent(json!({"stdout":"text"})), false);
+    assert_eq!(silent(json!({"error":"PermissionError"})), false);
+    assert_eq!(silent(json!({"unfinished":"not_run"})), false);
+    assert_eq!(silent(json!({"unfinished":"interrupted"})), false);
+    assert_eq!(silent(json!({"activity":load_fixture("activity")})), false);
 }

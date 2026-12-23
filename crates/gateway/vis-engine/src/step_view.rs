@@ -402,7 +402,13 @@ pub fn form_block(form: &Form, scope: Option<String>, model: Option<&str>) -> Va
         crate::reducer::form_payload(&form.call.id, &form.code, form.display_language.as_deref());
     form.result.display_fields(&mut block);
     let stdout = form.result.display_stdout();
-    block["silent"] = json!(stdout.is_none());
+    // Clients hide a silent block. An error, a stop or Activity is something to show.
+    block["silent"] = json!(
+        stdout.is_none()
+            && form.result.error.is_none()
+            && form.result.unfinished.is_none()
+            && form.result.activity.is_none()
+    );
     if let Some(stdout) = stdout {
         block["stdout"] = json!(stdout);
     }
