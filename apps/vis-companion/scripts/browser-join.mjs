@@ -1,7 +1,7 @@
 // Build the browser_join example for wasm32-unknown-unknown in release mode.
 // This is an offline signer test, not a gateway or transport test.
 import assert from 'node:assert/strict';
-import { createHash, verify } from 'node:crypto';
+import { createHash, createHmac, verify } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { chromium, webkit } from 'playwright';
 import ts from 'typescript';
@@ -112,6 +112,29 @@ async function exerciseOwner(change) {
   return { ok, sent, human, client, document };
 }
 
+// The browser derives the challenge itself. A module without the owner view must refuse.
+async function exerciseClaim(human, view) {
+  const [{ signOwnerClaim }, response] = await Promise.all([import('/browser-join'), fetch('/join.wasm')]);
+  const module = await WebAssembly.compile(await response.arrayBuffer());
+  if (!view) {
+    const { Instance } = WebAssembly;
+    WebAssembly.Instance = function (...args) {
+      const { exports } = new Instance(...args);
+      return { exports: { ...exports, installation_owner: undefined } };
+    };
+  }
+  const secret = new Uint8Array(32).fill(9);
+  return signOwnerClaim(module, new TextEncoder().encode(human), new Uint8Array(32).fill(5), secret)
+    .then(proof => new TextDecoder().decode(proof), () => null);
+}
+
+function ownerChallenge() {
+  const hmac = (key, data) => createHmac('sha256', key).update(data).digest();
+  const gateway = Buffer.alloc(32, 5);
+  const challenge = hmac(hmac(Buffer.alloc(32, 9), gateway), 'vis:owner:proof');
+  return JSON.stringify({ challenge: [...challenge], gateway: [...gateway] });
+}
+
 for (const engine of [chromium, webkit]) {
   const browser = await engine.launch();
   try {
@@ -152,6 +175,9 @@ for (const engine of [chromium, webkit]) {
       assert.equal(result.ok, false, change);
       assert.equal(Boolean(result.sent), change === 'refuse', change);
     }
+    const claim = await page.evaluate(({ run, human }) => (0, eval)(`(${run})`)(human, true), { run: exerciseClaim.toString(), human: owner.human });
+    check(owner.human, claim, ownerChallenge(), 'vis-installation-owner+jws');
+    assert.equal(await page.evaluate(({ run, human }) => (0, eval)(`(${run})`)(human, false), { run: exerciseClaim.toString(), human: owner.human }), null);
     assert.deepEqual(unexpected, []);
     console.log(`${engine.name()}: both hybrid signatures, reload and refusal checks passed`);
   } finally {

@@ -13,7 +13,9 @@ export interface PersonChannel extends Omit<VerifiedOffer, 'begin'> {
   submit(proofs: Signed): Promise<void>;
 }
 
-function signer(module: WebAssembly.Module, human: boolean, profile = false): LocalSigner {
+type LocalView = 'application_profile' | 'installation_owner';
+
+function signer(module: WebAssembly.Module, human: boolean, view?: LocalView): LocalSigner {
   function call(seeds: Uint8Array, evidence: Uint8Array, document = new Uint8Array()) {
     let output: Uint8Array<ArrayBuffer> | undefined;
     function bytes(ptr: number, size: number) {
@@ -37,8 +39,13 @@ function signer(module: WebAssembly.Module, human: boolean, profile = false): Lo
     } });
     try {
       const apply = instance.exports.enrollment as (human: boolean, len: number, size: number) => number;
-      const signView = instance.exports.application_profile as (len: number, size: number) => number;
-      const valid = profile && document.length ? signView(evidence.length, document.length) : apply(human, evidence.length, document.length);
+      if (view && document.length) {
+        // Never fall back to another purpose when this module lacks the view.
+        const signView = instance.exports[view] as ((len: number, size: number) => number) | undefined;
+        if (!signView?.(evidence.length, document.length)) throw new Error('Local identity mismatch');
+        return output;
+      }
+      const valid = apply(human, evidence.length, document.length);
       if (!valid) throw new Error('Local identity mismatch');
       return output;
     } finally {
@@ -58,7 +65,20 @@ export function signApplicationProfile(module: WebAssembly.Module, human: Uint8A
   const input = new Uint8Array(32 + label.length);
   input.set(request);
   input.set(label, 32);
-  return signLocalView(signer(module, true, true), human, input);
+  return signLocalView(signer(module, true, 'application_profile'), human, input);
+}
+
+// Same derivation and bytes as Startup::owner_challenge. The gateway never
+// chooses what this proof covers.
+export async function signOwnerClaim(module: WebAssembly.Module, human: Uint8Array, gatewayId: Uint8Array, secret: Uint8Array) {
+  if (secret.length !== 32 || gatewayId.length !== 32) throw new Error('Invalid owner invitation');
+  async function hmac(key: Uint8Array, data: Uint8Array) {
+    const imported = await crypto.subtle.importKey('raw', new Uint8Array(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    return new Uint8Array(await crypto.subtle.sign('HMAC', imported, new Uint8Array(data)));
+  }
+  const challenge = await hmac(await hmac(secret, gatewayId), new TextEncoder().encode('vis:owner:proof'));
+  const document = new TextEncoder().encode(JSON.stringify({ challenge: Array.from(challenge), gateway: Array.from(gatewayId) }));
+  return signLocalView(signer(module, true, 'installation_owner'), human, document);
 }
 
 async function identity(evidence: Uint8Array) {

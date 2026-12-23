@@ -64,6 +64,57 @@ mod browser {
         sign_view(len, size).is_ok()
     }
 
+    /// Exactly the bytes of `Startup::owner_challenge`, so this purpose cannot
+    /// sign any other text.
+    fn owner_challenge(document: &[u8]) -> Result<(), Invalid> {
+        let text = std::str::from_utf8(document).map_err(|_| Invalid)?;
+        let (challenge, gateway) = text
+            .strip_prefix("{\"challenge\":[")
+            .and_then(|rest| rest.strip_suffix("]}"))
+            .and_then(|rest| rest.split_once("],\"gateway\":["))
+            .ok_or(Invalid)?;
+        for list in [challenge, gateway] {
+            let bytes = list
+                .split(',')
+                .map(|n| n.parse::<u8>().ok().filter(|b| b.to_string() == n))
+                .collect::<Option<Vec<_>>>()
+                .ok_or(Invalid)?;
+            if bytes.len() != 32 {
+                return Err(Invalid);
+            }
+        }
+        Ok(())
+    }
+
+    fn sign_owner(len: usize, size: usize) -> Result<(), Invalid> {
+        if len == 0 || size > 512 {
+            return Err(Invalid);
+        }
+        let (genesis, pair) = keys::identity(Kind::Human, false, len)?;
+        let mut document = vec![0; size];
+        // SAFETY: the synchronous adapter writes only to this mutable slice.
+        if unsafe { read_document(document.as_mut_ptr(), size) } != 1 {
+            return Err(Invalid);
+        }
+        owner_challenge(&document)?;
+        let context = Context {
+            signer: genesis.id(),
+            epoch: 0,
+            purpose: Purpose::InstallationOwner,
+        };
+        let proof = pair.sign(context, &document)?;
+        // SAFETY: only the public proof is copied synchronously.
+        unsafe {
+            write_proof(proof.as_ptr(), proof.len());
+        }
+        Ok(())
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn installation_owner(len: usize, size: usize) -> bool {
+        sign_owner(len, size).is_ok()
+    }
+
     fn apply(human: bool, len: usize, size: usize) -> Result<(), Invalid> {
         if size > 4096 || (len == 0 && size != 0) {
             return Err(Invalid);
