@@ -239,7 +239,10 @@ fn launch_unix(
     let mut command = shell::command(request, cwd, env)?;
     pass_fds(&mut command, passed);
     if request.tty {
-        return pty::spawn(command, output.log).map_err(failed);
+        launch_ops(&mut command, &request.launch_ops);
+        let child = pty::spawn(command, output.log).map_err(failed)?;
+        lower_priority(child.child.id());
+        return Ok(child);
     }
     command.stdin(if request.stdin_open || request.stdin.is_some() {
         Stdio::piped()
@@ -254,8 +257,22 @@ fn launch_unix(
     }
     launch_ops(&mut command, &request.launch_ops);
     crate::native::spawn_copied(&mut command, output, |command| {
-        ShellChild::from_group(command.spawn().map_err(failed)?)
+        let child = ShellChild::from_group(command.spawn().map_err(failed)?)?;
+        lower_priority(child.child.id());
+        Ok(child)
     })
+}
+
+/// Lower the whole group of a new command. A step in the child would need a slow fork
+/// of the gateway for each command. A command that already ended has no priority.
+#[cfg(unix)]
+fn lower_priority(group: u32) {
+    use rustix::process::{Pid, getpriority_pgrp, setpriority_pgrp};
+    let group = i32::try_from(group).ok().and_then(Pid::from_raw);
+    if let Ok(now) = getpriority_pgrp(group) {
+        let nice = now.saturating_add(shell::COMMAND_NICE).min(19);
+        setpriority_pgrp(group, nice).unwrap_or_default();
+    }
 }
 
 #[cfg(unix)]
@@ -622,6 +639,61 @@ mod tests {
         let _ = fs::remove_dir_all(&temp);
     }
 
+    /// macOS has no process group for a child that ended and is not reaped.
+    #[test]
+    fn a_command_that_ends_at_once_still_starts() {
+        use std::os::unix::process::CommandExt;
+        let mut child = std::process::Command::new("/usr/bin/true")
+            .process_group(0)
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        // The output closes when the command ends.
+        std::io::Read::read_to_end(&mut child.stdout.take().unwrap(), &mut Vec::new()).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let mut child = ShellChild::from_group(child).unwrap();
+        assert!(child.child.wait().unwrap().success());
+    }
+
+    /// Builds and tests that an agent starts must not slow down the gateway.
+    #[test]
+    fn commands_run_below_the_priority_of_the_gateway() {
+        let temp = std::env::temp_dir().join(format!("vis-host-nice-{}", std::process::id()));
+        let (shell, caller, root) = host(&temp);
+        // SAFETY: getpriority takes no pointers.
+        let nice = |pid: u32| unsafe { libc::getpriority(libc::PRIO_PROCESS, pid) };
+        for tty in [false, true] {
+            let request = ShellRequest {
+                mode: crate::ShellMode::Program,
+                door: ShellDoor::Sandbox,
+                id: "1".into(),
+                command: "/bin/cat".into(),
+                cwd: PathGrant {
+                    path: root.to_string_lossy().into_owned(),
+                    display: String::new(),
+                },
+                environment: crate::ShellEnvironment::Inherit,
+                env: Map::new(),
+                jail_requests: Map::new(),
+                tty,
+                session: crate::ShellSession::Default,
+                stdin: None,
+                stdin_open: true,
+                args: Vec::new(),
+                timeout_ms: None,
+                launch_ops: vec![crate::ShellLaunchOp::Nice(2)],
+                pass_fds: Vec::new(),
+            };
+            let output = crate::native::Output::create(&temp.join("out.log")).unwrap();
+            let mut child = shell.launch(&caller, &request, output).unwrap();
+            let lowered = nice(child.child.id());
+            child.child.signal_tree(true).unwrap();
+            child.child.wait().unwrap();
+            assert_eq!(lowered, (nice(0) + 12).min(19), "tty {tty}");
+        }
+        fs::remove_dir_all(temp).unwrap();
+    }
+
     #[test]
     fn bash_reads_outside_the_session_root_without_the_jail() {
         let temp = std::env::temp_dir().join(format!("vis-host-shell-{}", std::process::id()));
@@ -821,7 +893,7 @@ mod tests {
             mode: crate::ShellMode::Script,
             door: ShellDoor::Sandbox,
             id: "1".into(),
-            command: "printf passed >&7".into(),
+            command: "printf passed >&7; exec 7>&-; sleep 0.2".into(),
             cwd: PathGrant {
                 path: root_dir.to_string_lossy().into_owned(),
                 display: String::new(),
@@ -860,6 +932,13 @@ mod tests {
         let mut child = shell(Some(Arc::new(channel)))
             .launch(&caller, &request, output())
             .unwrap();
+        // On Linux the process ID is that of the jail, which keeps its priority.
+        #[cfg(target_os = "macos")]
+        {
+            // SAFETY: getpriority takes no pointers.
+            let nice = |pid: u32| unsafe { libc::getpriority(libc::PRIO_PROCESS, pid) };
+            assert_eq!(nice(child.child.id()), (nice(0) + 10).min(19));
+        }
         assert!(child.child.wait().unwrap().success());
         let mut text = String::new();
         reader.read_to_string(&mut text).unwrap();

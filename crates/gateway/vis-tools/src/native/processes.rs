@@ -253,9 +253,11 @@ impl ShellChild {
     /// For a host launcher that can return a standard child. Check the group
     /// before accepting it; the standard child does not own detached children.
     pub fn from_group(mut child: Child) -> Result<Self, Error> {
-        let Some(group) =
-            Pid::from_raw(child.id() as i32).filter(|id| getpgid(Some(*id)) == Ok(*id))
-        else {
+        let Some(group) = Pid::from_raw(child.id() as i32).filter(|id| match getpgid(Some(*id)) {
+            Ok(group) => group == *id,
+            // macOS: the child already ended and waits for its reap.
+            Err(error) => error == rustix::io::Errno::SRCH,
+        }) else {
             let _ = child.kill();
             let _ = child.wait();
             return Err(Error::tool(

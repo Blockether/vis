@@ -27,6 +27,10 @@ pub(crate) fn launch_error(error: &std::io::Error) -> Error {
     }
 }
 
+/// Added niceness of each command, so builds and tests of agents yield to the gateway.
+#[cfg(unix)]
+pub(crate) const COMMAND_NICE: i32 = 10;
+
 /// The jail requires an absolute executable. Search only the child PATH.
 #[cfg(unix)]
 fn program(

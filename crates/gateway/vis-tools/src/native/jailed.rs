@@ -180,6 +180,9 @@ impl crate::native::Launcher for JailedShell {
         profile.explicit_env = request.environment == crate::ShellEnvironment::Replace;
         profile.landlock_shell = request.door == ShellDoor::Sandbox;
         profile.launch_ops = jail_launch_ops(&request.launch_ops)?;
+        profile
+            .launch_ops
+            .push(vis_policy::LaunchOp::Nice(shell::COMMAND_NICE));
         // Keep the received descriptors open until the spawn returns.
         let passed = if request.pass_fds.is_empty() {
             Vec::new()

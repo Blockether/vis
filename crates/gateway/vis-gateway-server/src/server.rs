@@ -101,16 +101,60 @@ const STALL_LIMIT: Duration = Duration::from_millis(250);
 /// Log each time the shared gateway thread could not run tasks for too long.
 async fn watch_stalls() {
     loop {
-        let start = Instant::now();
+        let (start, cpu) = (Instant::now(), thread_cpu());
         tokio::time::sleep(STALL_CHECK).await;
-        let late = start.elapsed().saturating_sub(STALL_CHECK);
-        if late >= STALL_LIMIT {
-            glog!(
-                "The gateway thread was blocked for {} ms.",
-                late.as_millis()
-            );
+        let used = thread_cpu()
+            .zip(cpu)
+            .map(|(now, then)| now.saturating_sub(then));
+        if let Some(text) = stall(start.elapsed(), used) {
+            glog!("{text}");
         }
     }
+}
+
+/// The log line of a check that ended late. `used` is the CPU time of the thread: near the
+/// delay when one task held the thread, near zero when the computer was too busy to run it.
+fn stall(elapsed: Duration, used: Option<Duration>) -> Option<String> {
+    let late = elapsed.saturating_sub(STALL_CHECK);
+    (late >= STALL_LIMIT).then(|| {
+        let cpu = used.map_or_else(String::new, |used| {
+            format!(" It used {} ms of CPU time.", used.as_millis())
+        });
+        format!(
+            "The gateway thread was blocked for {} ms.{cpu}",
+            late.as_millis()
+        )
+    })
+}
+
+#[cfg(unix)]
+fn thread_cpu() -> Option<Duration> {
+    let mut time = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: `time` is a valid timespec for this call.
+    let code = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &raw mut time) };
+    let (secs, nanos) = (time.tv_sec.try_into().ok()?, time.tv_nsec.try_into().ok()?);
+    (code == 0).then(|| Duration::new(secs, nanos))
+}
+
+#[cfg(not(unix))]
+fn thread_cpu() -> Option<Duration> {
+    None
+}
+
+#[cfg(test)]
+#[test]
+fn a_stall_says_if_the_thread_computed_or_waited() {
+    let ms = Duration::from_millis;
+    assert_eq!(stall(ms(349), Some(ms(300))), None);
+    let text = |used| stall(ms(500), used).unwrap();
+    assert_eq!(
+        text(Some(ms(7))),
+        "The gateway thread was blocked for 400 ms. It used 7 ms of CPU time."
+    );
+    assert_eq!(text(None), "The gateway thread was blocked for 400 ms.");
 }
 
 /// Stop each detached host task of this thread and wait until it is dropped.
