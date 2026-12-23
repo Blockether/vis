@@ -87,15 +87,15 @@ fn council_get<'a>(
                 "entry_id".into(),
                 integer(&crate::http::decode(entry, false).unwrap_or_else(|| entry.into()))?,
             );
-            council::fields(&opts, &["entry_id", "group_id"])?;
+            council::fields(&opts, &["entry_id", "space_id"])?;
             let id = council::bound(&opts, "entry_id", 1, i64::MAX)?.unwrap_or_default();
-            let asked = opts.get("group_id").and_then(Value::as_str);
-            let gid = council::group(gw, &sid, asked, Some(id)).await?;
+            let asked = opts.get("space_id").and_then(Value::as_str);
+            let gid = council::space(gw, &sid, asked, Some(id)).await?;
             return Ok(Response::json(200, &council::get(gw, &gid, id).await?));
         }
         let value = match kind {
             "entries" | "threads" => {
-                council::fields(&opts, &["after", "group_id", "limit", "thread_id"])?;
+                council::fields(&opts, &["after", "space_id", "limit", "thread_id"])?;
                 let thread = council::bound(&opts, "thread_id", 1, i64::MAX)?;
                 let after = council::bound(&opts, "after", 0, i64::MAX)?.unwrap_or_default();
                 let limit = council::bound(&opts, "limit", 1, 50)?.unwrap_or(50);
@@ -103,22 +103,22 @@ fn council_get<'a>(
                 if roots && thread.is_some() {
                     return Err(council::invalid("threads does not accept thread_id"));
                 }
-                let asked = opts.get("group_id").and_then(Value::as_str);
-                let gid = council::group(gw, &sid, asked, thread).await?;
+                let asked = opts.get("space_id").and_then(Value::as_str);
+                let gid = council::space(gw, &sid, asked, thread).await?;
                 council::page(gw, gid, thread, roots, after, limit).await?
             }
             _ => {
-                council::fields(&opts, &["group_id"])?;
-                let asked = opts.get("group_id").and_then(Value::as_str);
+                council::fields(&opts, &["space_id"])?;
+                let asked = opts.get("space_id").and_then(Value::as_str);
                 if kind == "members" {
-                    let gid = council::group(gw, &sid, asked, None).await?;
+                    let gid = council::space(gw, &sid, asked, None).await?;
                     Value::Array(council::members(gw, &gid).await?.into_iter().map(|(m, facts)| json!({"session_id":m.session_id,"title":facts.session.title.unwrap_or_default(),"state":m.state})).collect())
                 } else {
                     let activation = council::snapshot(gw)
                         .into_iter()
                         .find(|m| m.session_id == sid)
                         .map(|m| m.activation_id);
-                    json!({"group_ids":council::scopes(gw, &sid).await?.spaces,"activation_id":activation})
+                    json!({"space_ids":council::scopes(gw, &sid).await?.spaces,"activation_id":activation})
                 }
             }
         };

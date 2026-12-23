@@ -12,7 +12,7 @@ use crate::{
     },
 };
 use std::time::{Duration, Instant};
-use vis_codec::id::SpaceId;
+use vis_codec::id::SharedSpaceId;
 use vis_crypto::genesis::{Genesis, HumanId};
 use vis_gateway_core::{
     council::artifact::{Descriptor, Snapshot},
@@ -34,7 +34,7 @@ pub(crate) mod tests;
 /// One host-selected direct conversation per review. Changing either
 /// participant, the destination or the publication grant discards the review.
 pub(crate) struct Conversation {
-    pub space: SpaceId,
+    pub space: SharedSpaceId,
     pub author: String,
     pub recipient: String,
     pub destinations: Vec<(String, u64)>,
@@ -179,7 +179,7 @@ impl Pending {
         client: Client<'_, impl Approved>,
         project: &str,
         ticket: &str,
-        council: Council<'_, impl Fn(&SpaceId, &str) -> Option<Assigned<'a>>>,
+        council: Council<'_, impl Fn(&SharedSpaceId, &str) -> Option<Assigned<'a>>>,
     ) -> Result<Delivery> {
         if self.ticket != ticket || self.source != project || !self.current() {
             return Err(Error::Closed);
@@ -284,7 +284,7 @@ impl Pending {
         );
         let delivery_id = nonce()?;
         let entry = NewCouncilEntry {
-            group_id: Some(scope.into()),
+            space_id: Some(scope.into()),
             author_session_id: route.author.clone(),
             activation_id: nonce()?,
             source: "host".into(),
@@ -338,7 +338,7 @@ impl Delivery {
         requests: &mut Requests<'_>,
         client: Client<'_, impl Approved>,
         destination: Option<&str>,
-        council: Council<'_, impl Fn(&SpaceId, &str) -> Option<Assigned<'a>>>,
+        council: Council<'_, impl Fn(&SharedSpaceId, &str) -> Option<Assigned<'a>>>,
         deliver: impl FnOnce(Vec<u8>, Vec<String>),
     ) -> Result<()> {
         let Council {

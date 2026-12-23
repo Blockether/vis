@@ -38,7 +38,7 @@ facts!(Environment {
     project: Project,
     extensions: Fields
 });
-facts!(Council { group_ids: Vec<String>, pending_replies: Vec<Value> });
+facts!(Council { space_ids: Vec<String>, pending_replies: Vec<Value> });
 facts!(Goal {
     status: String,
     objective: String
@@ -193,8 +193,8 @@ impl SessionContext {
         if !self.symbols.is_empty() {
             out.insert("symbols".into(), json!(self.symbols));
         }
-        if let Some(spaces) = self.council.as_ref().and_then(|c| c.group_ids.as_ref()) {
-            out.insert("council".into(), json!({"group_ids":spaces}));
+        if let Some(spaces) = self.council.as_ref().and_then(|c| c.space_ids.as_ref()) {
+            out.insert("council".into(), json!({"space_ids":spaces}));
         }
         if let Some(agent) = &self.agent {
             out.insert("agent".into(), json!(agent));

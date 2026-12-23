@@ -643,13 +643,13 @@ export interface ProjectEnsure {
   owner_id?: string;
 }
 
-export interface SessionGroupCreate {
+export interface SpaceCreate {
   name: string;
   color?: string;
   owner_id?: string;
 }
 
-export interface SessionGroupEdit {
+export interface SpaceEdit {
   name?: string;
   color?: string;
   archived?: boolean;
@@ -1211,7 +1211,7 @@ export interface Session {
   project_name: string | null;
   project_position: number;
   /** The IDs of the Spaces that hold the session, in the order they were joined. */
-  group_ids: string[];
+  space_ids: string[];
   /** A rank to compare, never to show. */
   favorite_rank: number | null;
   archived_at: number | null;
@@ -1318,12 +1318,12 @@ export interface TeamChange {
   note?: string | null;
 }
 
-/** Closed palette token a session group is painted with. */
-export type SessionGroupColor = 'slate' | 'blue' | 'green' | 'amber' | 'red' | 'violet' | 'cyan' | 'pink';
+/** Closed palette token a Space is painted with. */
+export type SpaceColor = 'slate' | 'blue' | 'green' | 'amber' | 'red' | 'violet' | 'cyan' | 'pink';
 
-/** The sessions of one group that a session list with `shelf_limit` does not send. */
+/** The sessions of one Space that a session list with `shelf_limit` does not send. */
 export interface SessionShelfRest {
-  group_id: string;
+  space_id: string;
   /** The number of sessions that are not sent. */
   sessions: number;
   /** The sessions with a running turn that do not wait for input. */
@@ -1341,13 +1341,13 @@ export interface SessionList {
   order?: 'recent' | 'created' | 'name';
   sessions: Session[];
   /** Head of an uncut, active list only: the live Spaces. */
-  session_groups?: SessionGroup[];
-  /** Head of a grouped=aside list: its page of Spaces in the same archive view and group window. */
-  session_group_page?: SessionGroupPage;
-  /** The sessions filed in a Space, outside the page, on the head of a grouped=aside list. */
-  grouped?: Session[] | null;
-  /** Head of a grouped=aside list with `shelf_limit` only: for each group with more sessions than `shelf_limit`, the counts of the sessions that are not in `grouped`. */
-  grouped_rest?: SessionShelfRest[];
+  spaces?: Space[];
+  /** Head of a spaces=aside list: its page of Spaces in the same archive view and Space window. */
+  space_page?: SpacePage;
+  /** The sessions filed in a Space, outside the page, on the head of a spaces=aside list. */
+  space_sessions?: Session[] | null;
+  /** Head of a spaces=aside list with `shelf_limit` only: for each Space with more sessions than `shelf_limit`, the counts of the sessions that are not in `space_sessions`. */
+  space_sessions_rest?: SessionShelfRest[];
   total?: number;
   /** The page size. */
   limit?: number | null;
@@ -2419,7 +2419,7 @@ export type SessionCreateRequest = {
   /** The kind of client that requests the session. */
   channel?: string;
   /** The IDs of the Spaces to add the session to. */
-  group_ids?: string[] | null;
+  space_ids?: string[] | null;
   /** Read configuration from these tiers. */
   sources?: ('global' | 'project')[] | null;
   /** List optional extensions to keep, or prefix each name with '-' to turn off those extensions. */
@@ -2658,8 +2658,8 @@ export interface Project {
 
 export interface ProjectList {
   projects: Project[];
-  /** With include=groups only: every Space, archived ones included. */
-  session_groups?: SessionGroup[];
+  /** With include=spaces only: every Space, archived ones included. */
+  spaces?: Space[];
 }
 
 export interface ProjectOverview {
@@ -2705,19 +2705,19 @@ export interface ProjectSessionsMoved {
 }
 
 /** A Space. */
-export interface SessionGroup {
+export interface Space {
   id: string;
   owner_id: string;
   name: string;
-  color: SessionGroupColor;
+  color: SpaceColor;
   active_at: number;
   session_count: number;
   created_at: number;
   archived_at: number | null;
 }
 
-export interface SessionGroupPage {
-  groups: SessionGroup[];
+export interface SpacePage {
+  spaces: Space[];
   total: number;
   session_total: number;
   limit: number | null;
@@ -2725,8 +2725,8 @@ export interface SessionGroupPage {
   has_more: boolean;
 }
 
-export interface SessionGroupDeleted {
-  group_id: string;
+export interface SpaceDeleted {
+  space_id: string;
   scattered_session_ids: string[];
   deleted_session_ids: string[];
   session_count: number;
@@ -3577,7 +3577,7 @@ export interface SessionCreatedPayload {
   root?: string;
   project_id?: string;
   /** The IDs of the Spaces that hold the session, in the order they were joined. */
-  group_ids?: string[];
+  space_ids?: string[];
 }
 
 /** The payload of session.deleted. */
@@ -4503,7 +4503,7 @@ export interface SessionCreatedMinimal {
   goal: SessionGoal | null;
   external_id: string | null;
   /** The IDs of the Spaces that hold the session, in the order they were joined. */
-  group_ids: string[];
+  space_ids: string[];
   origin: SessionOrigin;
   project_id?: string | null;
 }
@@ -5064,7 +5064,7 @@ export interface AutomationsSessionTarget {
 export interface AutomationsNewTarget {
   mode: 'new';
   root?: string;
-  group_id?: string;
+  space_id?: string;
 }
 
 /** Run in one session that Vis starts at the first run and keeps for the next runs. */
@@ -5883,8 +5883,8 @@ export interface ContentMessage {
 /** The Council runtime enforces UTF-8 byte budgets and lookup deadlines; JSON Schema validates portable payload shapes. */
 export type Council = CouncilEntry;
 
-export interface CouncilGroupRequest {
-  group_id?: string;
+export interface CouncilSpaceRequest {
+  space_id?: string;
 }
 
 export interface CouncilPublish {
@@ -5892,7 +5892,7 @@ export interface CouncilPublish {
   title?: string;
   ping?: 'all' | string[];
   idempotency_key?: string;
-  group_id?: string;
+  space_id?: string;
   thread_id?: CouncilEntryId;
   activation_id?: string | null;
   reply_required?: boolean;
@@ -5901,14 +5901,14 @@ export interface CouncilPublish {
 
 export interface CouncilWake {
   content: string;
-  group_id?: string;
+  space_id?: string;
   thread_id?: CouncilEntryId;
   title?: string;
   idempotency_key?: string;
 }
 
 export interface CouncilPageRequest {
-  group_id?: string;
+  space_id?: string;
   thread_id?: CouncilEntryId;
   after?: CouncilCursor;
   limit?: number;
@@ -5916,7 +5916,7 @@ export interface CouncilPageRequest {
 
 export interface CouncilGetRequest {
   entry_id: CouncilEntryId;
-  group_id?: string;
+  space_id?: string;
 }
 
 export interface CouncilMember {
@@ -5926,12 +5926,12 @@ export interface CouncilMember {
 }
 
 export interface CouncilSessionContext {
-  group_ids: string[];
+  space_ids: string[];
   pending_replies: CouncilPendingReply[];
 }
 
 export interface CouncilBinding {
-  group_ids: string[];
+  space_ids: string[];
   activation_id: string | null;
 }
 
@@ -5954,7 +5954,7 @@ export interface CouncilSourceRef {
 
 export interface CouncilEntry {
   thread_id: CouncilEntryId;
-  group_id: string | null;
+  space_id: string | null;
   content: string;
   author_session_id: string;
   created_at: number;
@@ -5989,7 +5989,7 @@ export interface CouncilThread {
 
 export type CouncilPreview = {
   thread_id: CouncilEntryId;
-  group_id: string;
+  space_id: string;
   content?: string;
   author_session_id: string;
   created_at: number;
@@ -6013,13 +6013,13 @@ export type CouncilPreview = {
 
 export interface CouncilPublicationRef {
   thread_id: CouncilEntryId;
-  group_id: string;
+  space_id: string;
   source_ref?: CouncilSourceRef;
   entry_id: CouncilEntryId;
 }
 
 export interface CouncilActivityResource {
-  type: 'council-group' | 'council-thread' | 'council-entry';
+  type: 'council-space' | 'council-thread' | 'council-entry';
   id: string;
 }
 

@@ -2,17 +2,17 @@ use super::{common::*, sessions};
 use crate::{
     ApiError, Gateway, Method, Params, Request, Response,
     services::ApiFuture,
-    store::{Archive, GroupPatch},
+    store::{Archive, SpacePatch},
 };
 use serde_json::{Value, json};
 
 pub(super) const ROUTES: super::Area = &[
-    (Method::Get, "/v1/session-groups", list),
-    (Method::Post, "/v1/session-groups", create),
-    (Method::Patch, "/v1/session-groups/:gid", patch),
-    (Method::Delete, "/v1/session-groups/:gid", delete),
-    (Method::Put, "/v1/sessions/:sid/groups/:gid", join),
-    (Method::Delete, "/v1/sessions/:sid/groups/:gid", leave),
+    (Method::Get, "/v1/spaces", list),
+    (Method::Post, "/v1/spaces", create),
+    (Method::Patch, "/v1/spaces/:gid", patch),
+    (Method::Delete, "/v1/spaces/:gid", delete),
+    (Method::Put, "/v1/sessions/:sid/spaces/:gid", join),
+    (Method::Delete, "/v1/sessions/:sid/spaces/:gid", leave),
 ];
 
 const COLORS: &[&str] = &[
@@ -25,7 +25,7 @@ fn color(value: &Value) -> Result<String, ApiError> {
         .filter(|s| COLORS.contains(s))
         .map(str::to_owned)
         .ok_or_else(|| {
-            invalid("color must be one of the closed group palette tokens")
+            invalid("color must be one of the closed Space palette tokens")
                 .extra("colors", json!(COLORS))
         })
 }
@@ -37,7 +37,7 @@ pub(super) async fn page(
     limit: Option<i64>,
     offset: Option<i64>,
 ) -> Result<Value, ApiError> {
-    let rows = g.services().store.group_list(owner, archive).await?;
+    let rows = g.services().store.space_list(owner, archive).await?;
     let total = rows.len();
     let session_total: i64 = rows.iter().map(|row| row.session_count).sum();
     let offset = offset.unwrap_or(0).max(0) as usize;
@@ -48,7 +48,7 @@ pub(super) async fn page(
         .take(limit.map_or(usize::MAX, |n| n as usize))
         .collect();
     Ok(
-        json!({"groups":rows,"total":total,"session_total":session_total,"limit":limit,"offset":offset,"has_more":offset.saturating_add(rows.len()) < total}),
+        json!({"spaces":rows,"total":total,"session_total":session_total,"limit":limit,"offset":offset,"has_more":offset.saturating_add(rows.len()) < total}),
     )
 }
 
@@ -63,7 +63,7 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
         )
         .await?;
         let parts = json!([
-            payload["groups"],
+            payload["spaces"],
             payload["total"],
             payload["session_total"],
             payload["limit"],
@@ -81,12 +81,12 @@ fn create<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
         let color = (!b["color"].is_null())
             .then(|| color(&b["color"]))
             .transpose()?;
-        let group = g
+        let space = g
             .services()
             .store
-            .group_create(text(&b["owner_id"]), name, color)
+            .space_create(text(&b["owner_id"]), name, color)
             .await?;
-        answer(201, group)
+        answer(201, space)
     })
 }
 
@@ -95,13 +95,13 @@ pub(super) async fn existing(g: &Gateway, id: &str) -> Result<String, ApiError> 
     if valid_uuid(id)
         && g.services()
             .store
-            .group_get(normalized.clone())
+            .space_get(normalized.clone())
             .await?
             .is_some()
     {
         Ok(normalized)
     } else {
-        Err(not_found("group", id))
+        Err(not_found("space", id))
     }
 }
 
@@ -117,30 +117,30 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
         let color = b.get("color").map(color).transpose()?;
         let archived = b.get("archived").map(truthy);
         if name.is_none() && color.is_none() && archived.is_none() {
-            return Err(invalid("no group fields to update"));
+            return Err(invalid("no Space fields to update"));
         }
         let members = if archived == Some(true) {
             idle_members(g, &id).await?
         } else {
             Vec::new()
         };
-        let group = g
+        let space = g
             .services()
             .store
-            .group_patch(
+            .space_patch(
                 id,
-                GroupPatch {
+                SpacePatch {
                     name,
                     color,
                     archived,
                 },
             )
             .await?
-            .ok_or_else(|| not_found("group", &raw))?;
+            .ok_or_else(|| not_found("space", &raw))?;
         for sid in members {
             sessions::release_held(g, sid).await;
         }
-        answer(200, group)
+        answer(200, space)
     })
 }
 
@@ -148,14 +148,14 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
 /// A working member refuses the archive.
 async fn idle_members(g: &Gateway, id: &str) -> Result<Vec<String>, ApiError> {
     let store = &g.services().store;
-    let mut closed = sessions::archive_groups(g).await?;
+    let mut closed = sessions::archive_spaces(g).await?;
     closed.insert(id.to_owned());
     let mut members = Vec::new();
-    for sid in store.group_members(id.to_owned()).await? {
+    for sid in store.space_members(id.to_owned()).await? {
         if let Some(facts) = store.session_scope(sid.clone()).await?
             && facts
                 .session
-                .group_ids
+                .space_ids
                 .iter()
                 .all(|gid| closed.contains(gid))
         {
@@ -179,9 +179,9 @@ fn delete<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
         let store = &g.services().store;
         let (_fence, departing) = if delete {
             let mut roots = Vec::new();
-            for sid in store.group_members(id.clone()).await? {
+            for sid in store.space_members(id.clone()).await? {
                 if let Some(facts) = store.session_scope(sid.clone()).await?
-                    && facts.session.group_ids.len() == 1
+                    && facts.session.space_ids.len() == 1
                 {
                     roots.push(sid);
                 }
@@ -192,7 +192,7 @@ fn delete<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
         } else {
             (None, Vec::new())
         };
-        let removed = store.group_delete(id, delete).await?;
+        let removed = store.space_delete(id, delete).await?;
         g.services()
             .events
             .deleted(&removed.deleted_session_ids)
@@ -220,12 +220,12 @@ async fn member(g: &Gateway, p: Params<'_>, joins: bool) -> Result<Response, Api
     let s = sessions::lookup(g, &id)
         .await?
         .ok_or_else(|| not_found("session", &id))?;
-    let group = existing(g, &gid).await?;
+    let space = existing(g, &gid).await?;
     let store = &g.services().store;
     if joins {
-        store.group_add_session(group, s.session.id).await?;
+        store.space_add_session(space, s.session.id).await?;
     } else {
-        store.group_remove_session(group, s.session.id).await?;
+        store.space_remove_session(space, s.session.id).await?;
     }
     let updated = sessions::lookup(g, &id)
         .await?

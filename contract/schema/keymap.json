@@ -17,9 +17,9 @@
           "x-vis-key": "s"
         },
         {
-          "const": "group",
-          "title": "Group",
-          "description": "Rename, colour, archive and delete groups",
+          "const": "space",
+          "title": "Space",
+          "description": "Rename, colour, archive and delete Spaces",
           "x-vis-key": "g"
         },
         {
@@ -129,12 +129,12 @@
           "x-vis-show-when": "has-turns"
         },
         {
-          "const": "session-group",
-          "title": "move to group",
-          "description": "File this session under a project group",
+          "const": "session-space",
+          "title": "add to Space",
+          "description": "Add this session to a Space, or take it out",
           "x-vis-key": "m",
           "x-vis-group": "session",
-          "$comment": "BLO-167: file the session under one of its project's groups."
+          "$comment": "BLO-167: a session can be in many Spaces."
         },
         {
           "const": "session-metrics",
@@ -159,52 +159,44 @@
           "x-vis-group": "session"
         },
         {
-          "const": "group-new",
-          "title": "new group",
-          "description": "Create a group in this session's project",
+          "const": "space-new",
+          "title": "new Space",
+          "description": "Create a Space",
           "x-vis-key": "n",
-          "x-vis-group": "group",
-          "$comment": "The Group verbs act on the group that holds the current session."
+          "x-vis-group": "space",
+          "$comment": "The Space verbs act on a Space that holds the current session."
         },
         {
-          "const": "group-rename",
-          "title": "rename group",
-          "description": "Rename this session's group",
+          "const": "space-rename",
+          "title": "rename Space",
+          "description": "Rename this session's Space",
           "x-vis-key": "r",
-          "x-vis-group": "group",
-          "x-vis-show-when": "has-group"
+          "x-vis-group": "space",
+          "x-vis-show-when": "has-space"
         },
         {
-          "const": "group-recolour",
-          "title": "group colour",
-          "description": "Change the colour of this session's group",
+          "const": "space-recolour",
+          "title": "Space colour",
+          "description": "Change the colour of this session's Space",
           "x-vis-key": "c",
-          "x-vis-group": "group",
-          "x-vis-show-when": "has-group"
+          "x-vis-group": "space",
+          "x-vis-show-when": "has-space"
         },
         {
-          "const": "group-settings",
-          "title": "group settings",
-          "description": "Open the settings of this session's group",
-          "x-vis-key": "s",
-          "x-vis-group": "group",
-          "x-vis-show-when": "has-group"
-        },
-        {
-          "const": "group-archive",
-          "title": "archive group",
-          "description": "Archive this session's group, or restore it",
+          "const": "space-archive",
+          "title": "archive Space",
+          "description": "Archive this session's Space, or restore it",
           "x-vis-key": "a",
-          "x-vis-group": "group",
-          "x-vis-show-when": "has-group"
+          "x-vis-group": "space",
+          "x-vis-show-when": "has-space"
         },
         {
-          "const": "group-delete",
-          "title": "delete group",
-          "description": "Delete this session's group after you confirm",
+          "const": "space-delete",
+          "title": "delete Space",
+          "description": "Delete this session's Space after you confirm",
           "x-vis-key": "d",
-          "x-vis-group": "group",
-          "x-vis-show-when": "has-group"
+          "x-vis-group": "space",
+          "x-vis-show-when": "has-space"
         },
         {
           "const": "cycle-model",
@@ -440,8 +432,8 @@
           "description": "The session has at least one turn."
         },
         {
-          "const": "has-group",
-          "description": "The session is filed under a group."
+          "const": "has-space",
+          "description": "The session is in at least one Space."
         },
         {
           "const": "codex",

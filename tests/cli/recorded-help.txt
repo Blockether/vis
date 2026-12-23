@@ -320,7 +320,7 @@ EXAMPLES
 
 @@ sessions import
 USAGE
-  vis-agent sessions import <FILE> [--root DIR] [--group ID] [--key KEY]
+  vis-agent sessions import <FILE> [--root DIR] [--space ID] [--key KEY]
 
 DESCRIPTION
   Import a .vissnap snapshot or ATIF JSON as a new session.
@@ -330,7 +330,7 @@ ARGUMENTS
 
 FLAGS
   --root ROOT         Project folder of the restored session. Default: the current folder.
-  --group GROUP       Session group of the restored session. Without --root, its project folder.
+  --space SPACE       Private Space of the restored session.
   --key KEY           Restore once: a second import with the same KEY returns the first session.
 
 EXAMPLES
@@ -1041,14 +1041,14 @@ ARGUMENTS
   [args]          Arguments of the command, after --.
 
 FLAGS
-  --scope SCOPE                  -s. local (default): private .vis/config.yml of this directory; project: shared .mcp.json; user: all your projects. Also group or session with --target-id.
+  --scope SCOPE                  -s. local (default): private .vis/config.yml of this directory; project: shared .mcp.json; user: all your projects. Also session with --target-id.
   --transport TRANSPORT          -t. stdio (default), http or sse.
   --env ENV                      -e KEY=value. Environment of a stdio server; repeat it.
   --header HEADER                -H "Name: value". Request header of an http or sse server; repeat it.
   --client-id CLIENT-ID          OAuth client id of an http or sse server.
   --client-secret                Ask for the OAuth client secret, or read MCP_CLIENT_SECRET. Vis keeps it in its token store.
   --callback-port CALLBACK-PORT  Fixed port of the OAuth callback, http://localhost:PORT/callback.
-  --target-id TARGET-ID          Group id or session id for --scope group or session.
+  --target-id TARGET-ID          Session id for --scope session.
   --db DB                        SQLite DB path whose gateway should be used.
 
 EXAMPLES
@@ -1070,9 +1070,9 @@ ARGUMENTS
   [json]          The server entry as JSON.
 
 FLAGS
-  --scope SCOPE          -s. local (default): private .vis/config.yml of this directory; project: shared .mcp.json; user: all your projects. Also group or session with --target-id.
+  --scope SCOPE          -s. local (default): private .vis/config.yml of this directory; project: shared .mcp.json; user: all your projects. Also session with --target-id.
   --client-secret        Ask for the OAuth client secret of oauth.clientId, or read MCP_CLIENT_SECRET.
-  --target-id TARGET-ID  Group id or session id for --scope group or session.
+  --target-id TARGET-ID  Session id for --scope session.
   --db DB                SQLite DB path whose gateway should be used.
 
 EXAMPLES
@@ -1087,8 +1087,8 @@ DESCRIPTION
   Import the MCP servers of Claude Desktop. In a terminal, you select the servers; a name that the scope has gets the suffix _1.
 
 FLAGS
-  --scope SCOPE          -s. local (default): private .vis/config.yml of this directory; project: shared .mcp.json; user: all your projects. Also group or session with --target-id.
-  --target-id TARGET-ID  Group id or session id for --scope group or session.
+  --scope SCOPE          -s. local (default): private .vis/config.yml of this directory; project: shared .mcp.json; user: all your projects. Also session with --target-id.
+  --target-id TARGET-ID  Session id for --scope session.
   --db DB                SQLite DB path whose gateway should be used.
 
 EXAMPLES
@@ -1119,8 +1119,8 @@ DESCRIPTION
   List the MCP servers of the user, project and local scopes, and check that each one connects.
 
 FLAGS
-  --scope SCOPE          -s group or session, with --target-id.
-  --target-id TARGET-ID  Group id or session id for --scope group or session.
+  --scope SCOPE          -s session, with --target-id.
+  --target-id TARGET-ID  Session id for --scope session.
   --db DB                SQLite DB path whose gateway should be used.
 
 EXAMPLES
@@ -1138,8 +1138,8 @@ ARGUMENTS
   [name]          Server name.
 
 FLAGS
-  --scope SCOPE          -s. local (default): private .vis/config.yml of this directory; project: shared .mcp.json; user: all your projects. Also group or session with --target-id.
-  --target-id TARGET-ID  Group id or session id for --scope group or session.
+  --scope SCOPE          -s. local (default): private .vis/config.yml of this directory; project: shared .mcp.json; user: all your projects. Also session with --target-id.
+  --target-id TARGET-ID  Session id for --scope session.
   --db DB                SQLite DB path whose gateway should be used.
 
 EXAMPLES
@@ -1189,8 +1189,8 @@ ARGUMENTS
 
 FLAGS
   --db DB                SQLite DB path.
-  --scope SCOPE          Settings scope: global, project, group or session.
-  --target-id TARGET-ID  Project id/root, group id or session id; required outside global.
+  --scope SCOPE          Settings scope: global, project or session.
+  --target-id TARGET-ID  Project id/root or session id; required outside global.
 
 @@ mcp disable
 USAGE
@@ -1204,8 +1204,8 @@ ARGUMENTS
 
 FLAGS
   --db DB                SQLite DB path.
-  --scope SCOPE          Settings scope: global, project, group or session.
-  --target-id TARGET-ID  Project id/root, group id or session id; required outside global.
+  --scope SCOPE          Settings scope: global, project or session.
+  --target-id TARGET-ID  Project id/root or session id; required outside global.
 
 @@ mcp kill
 USAGE

@@ -64,9 +64,9 @@ async fn a_ping_ends_the_watch_of_a_session_without_children() {
     let members = ids.clone();
     store
         .call(move |w| {
-            let space = w.db.group_create(None, "Peers", None)?.id;
+            let space = w.db.space_create(None, "Peers", None)?.id;
             for sid in &members {
-                w.db.group_add_session(&space, sid)?;
+                w.db.space_add_session(&space, sid)?;
             }
             Ok(())
         })
@@ -101,7 +101,7 @@ async fn a_ping_ends_the_watch_of_a_session_without_children() {
     );
     assert_eq!(done["value"]["requests"], json!([]), "{done}");
     // Taken by the watch: the next model call does not show it again.
-    let group = entry["group_id"].as_str().unwrap().to_owned();
+    let group = entry["space_id"].as_str().unwrap().to_owned();
     assert!(
         store
             .council_input(reader.clone(), vec![group.clone()])

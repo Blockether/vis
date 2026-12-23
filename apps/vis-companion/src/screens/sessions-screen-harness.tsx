@@ -10,11 +10,11 @@ import { render } from '@testing-library/react';
 
 import { projectPath, sessionIsArchived, sessionIsLive, sessionWasStopped } from '../lib/fleet';
 import { SessionsScreen } from './SessionsScreen';
-import type { ProjectOverview, Session, SessionGroup } from '../lib/wire.generated';
+import type { ProjectOverview, Session, Space } from '../lib/wire.generated';
 import type { GatewayConn } from '../lib/types';
 import type { SessionSubscriptionHub } from '../lib/subscriptions';
 import type { SharedPayload } from '../lib/share-intake';
-import { projectTally, sessionGroup, sessionRow } from '../test-wire';
+import { projectTally, spaceRow, sessionRow } from '../test-wire';
 
 export interface MachineFixture {
   /** Shown as the machine's name; the URL is assigned by the harness. */
@@ -63,7 +63,7 @@ export interface MachineFixture {
   /** Persisted projects, including roots that do not have a session yet. */
   projects?: ProjectOverview['projects'][number][];
   /** Gateway-owned bands, whose rows ride beside a project page. */
-  groups?: SessionGroup[];
+  spaces?: Space[];
   routes?: Record<string, unknown>;
 }
 
@@ -201,7 +201,7 @@ export function sessionsWindow(
   rows: Session[],
   url: URL,
   projects: ProjectOverview['projects'][number][] = [],
-  groups: SessionGroup[] = [],
+  spaces: Space[] = [],
 ) {
   // The device sends the ONE fact this gateway cannot know: which of its sessions
   // are holding words typed here. Everything else about the order is answered.
@@ -223,14 +223,14 @@ export function sessionsWindow(
     : rankSessions(standing, dirty);
   const root = url.searchParams.get('root');
   const inProject = root ? ranked.filter((row) => projectPath(row) === root) : ranked;
-  const aside = url.searchParams.get('grouped') === 'aside';
-  const offset = Number(url.searchParams.get('group_offset') ?? 0);
-  const count = Number(url.searchParams.get('group_limit') ?? groups.length);
-  const bandIds = new Set(groups.slice(offset, offset + count).map((group) => group.id));
-  const listed = aside ? inProject.filter((row) => !row.group_ids?.length) : inProject;
+  const aside = url.searchParams.get('spaces') === 'aside';
+  const offset = Number(url.searchParams.get('space_offset') ?? 0);
+  const count = Number(url.searchParams.get('space_limit') ?? spaces.length);
+  const bandIds = new Set(spaces.slice(offset, offset + count).map((group) => group.id));
+  const listed = aside ? inProject.filter((row) => !row.space_ids?.length) : inProject;
   // A project asks for no shelf rows: only the Spaces of the machine paint them.
-  const grouped = aside && url.searchParams.get('shelf_limit') !== '0'
-    ? inProject.filter((row) => row.group_ids?.some((id) => bandIds.has(id))) : [];
+  const spaceSessions = aside && url.searchParams.get('shelf_limit') !== '0'
+    ? inProject.filter((row) => row.space_ids?.some((id) => bandIds.has(id))) : [];
   // A real gateway answers a WINDOW, and a machine with more history than one page
   // makes the client come back for the rest — which is what paints a second
   // machine's rows a beat after the first machine's. The window is a KEYSET:
@@ -251,11 +251,11 @@ export function sessionsWindow(
     // however deep they sit and narrowed to the same project as the listing; the
     // stable project totals ride only beside the head.
     awaiting: inProject.filter((session) => session.is_awaiting_input === true),
-    ...(aside ? { grouped } : {}),
+    ...(aside ? { space_sessions: spaceSessions } : {}),
     ...(after || root || aside ? {} : { overview: overviewFor(ranked, projects) }),
     // The head of the fleet carries the live Spaces, as the gateway's does.
     ...(after || root || aside || view !== 'exclude' ? {} : {
-      session_groups: groups.filter((group) => group.archived_at == null),
+      spaces: spaces.filter((group) => group.archived_at == null),
     }),
   };
 }
@@ -272,12 +272,12 @@ export function searchAnswer(rows: Session[], url: URL) {
   const needle = query.toLowerCase();
   const projectId = url.searchParams.get('project_id');
   const root = url.searchParams.get('root');
-  const groupIds = url.searchParams.has('group_ids')
-    ? new Set((url.searchParams.get('group_ids') ?? '').split(',').filter(Boolean)) : null;
+  const spaceIds = url.searchParams.has('space_ids')
+    ? new Set((url.searchParams.get('space_ids') ?? '').split(',').filter(Boolean)) : null;
   const scoped = rows.filter((row) =>
     (projectId === null || row.project_id === projectId) &&
     (root === null || (root === '' ? !row.project_id && !projectPath(row) : projectPath(row) === root)) &&
-    (groupIds === null || row.group_ids?.some((id) => groupIds.has(id))));
+    (spaceIds === null || row.space_ids?.some((id) => spaceIds.has(id))));
   const matched = needle
     ? scoped.filter((row) => (row.title ?? '').toLowerCase().includes(needle))
       .map((row) => ({ ...row, match: { rank: 0, is_in_title: true } }))
@@ -456,7 +456,7 @@ export function renderSessionsScreen({
         (row) =>
           row.archived_at == null &&
           (ids ? ids.has(row.id) : row.root === body.root) &&
-          !(body.loose && row.group_ids?.length),
+          !(body.loose && row.space_ids?.length),
       );
       const working = named.filter((row) => row.status === 'running').map((row) => row.id);
       const archived = named.filter((row) => row.status !== 'running').map((row) => row.id);
@@ -487,26 +487,26 @@ export function renderSessionsScreen({
       rows[index] = row;
       return answer(row);
     }
-    if (url.pathname === '/v1/session-groups' && init?.method === 'POST') {
+    if (url.pathname === '/v1/spaces' && init?.method === 'POST') {
       const body = (sent ? JSON.parse(sent) : {}) as { name?: string };
-      const group = sessionGroup({ id: `space-${++created}`, name: body.name ?? '' });
-      machine.groups = [...(machine.groups ?? []), group];
+      const group = spaceRow({ id: `space-${++created}`, name: body.name ?? '' });
+      machine.spaces = [...(machine.spaces ?? []), group];
       return answer(group);
     }
-    if (url.pathname === '/v1/session-groups' && machine.groups) {
+    if (url.pathname === '/v1/spaces' && machine.spaces) {
       const offset = Number(url.searchParams.get('offset') ?? 0);
-      const limit = Number(url.searchParams.get('limit') ?? machine.groups.length);
-      const groups = machine.groups.map((group) => ({
+      const limit = Number(url.searchParams.get('limit') ?? machine.spaces.length);
+      const spaces = machine.spaces.map((group) => ({
         ...group,
-        session_count: (machine.sessions ?? []).filter((row) => row.group_ids?.includes(group.id)).length,
+        session_count: (machine.sessions ?? []).filter((row) => row.space_ids?.includes(group.id)).length,
       }));
       return answer({
-        groups: groups.slice(offset, offset + limit),
-        total: groups.length,
-        session_total: groups.reduce((total, group) => total + group.session_count, 0),
+        spaces: spaces.slice(offset, offset + limit),
+        total: spaces.length,
+        session_total: spaces.reduce((total, group) => total + group.session_count, 0),
         limit,
         offset,
-        has_more: offset + limit < groups.length,
+        has_more: offset + limit < spaces.length,
       });
     }
     if (url.pathname === '/v1/sessions') {
@@ -537,7 +537,7 @@ export function renderSessionsScreen({
           });
         await heldPages;
       }
-      return answer(sessionsWindow(machine.sessions ?? [], url, machine.projects, machine.groups));
+      return answer(sessionsWindow(machine.sessions ?? [], url, machine.projects, machine.spaces));
     }
     if (url.pathname === '/v1/sessions/actions/search')
       return answer(searchAnswer(machine.sessions ?? [], url));
@@ -599,10 +599,10 @@ export function renderSessionsScreen({
       const machine = byOrigin.get(new URL(conns[index].url).origin);
       if (machine) machine.sessions = rows.map((row) => ({ ...row }));
     },
-    /** Gateway-owned groups change without changing the session head window. */
-    setGroups(index: number, groups: SessionGroup[]) {
+    /** Gateway-owned spaces change without changing the session head window. */
+    setSpaces(index: number, spaces: Space[]) {
       const machine = byOrigin.get(new URL(conns[index].url).origin);
-      if (machine) machine.groups = groups.map((group) => ({ ...group }));
+      if (machine) machine.spaces = spaces.map((group) => ({ ...group }));
     },
     /**
      * The PAIRED LIST changes under the screen: the app learns a machine's durable

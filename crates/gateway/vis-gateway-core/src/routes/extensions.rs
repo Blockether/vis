@@ -281,7 +281,7 @@ fn reload<'a>(g: &'a Gateway, r: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
         } else {
             b["target_id"].as_str().is_some_and(|id| !id.is_empty())
         };
-        if !matches!(scope, "global" | "project" | "group" | "session") || !valid_target {
+        if !matches!(scope, "global" | "project" | "session") || !valid_target {
             return Err(invalid());
         }
         let t = settings::request_target(g, r, &b).await?;

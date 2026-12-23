@@ -22,7 +22,7 @@ function mount(selected: readonly string[] = []) {
         <SessionRow
           key={session.id}
           session={session}
-          group={null}
+          space={null}
           draft={EMPTY_DRAFT_MESSAGE}
           conn={STORY_GATEWAYS[0]}
           needle=""

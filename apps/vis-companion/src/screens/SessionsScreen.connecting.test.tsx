@@ -30,8 +30,8 @@ const projectReads = (requests: FleetRequest[]) =>
   ).length;
 
 /** The wall of bands inside a project, which no fleet frame announces. */
-const groupReads = (requests: FleetRequest[]) =>
-  requests.filter((request) => request.path.startsWith('/v1/session-groups')).length;
+const spaceReads = (requests: FleetRequest[]) =>
+  requests.filter((request) => request.path.startsWith('/v1/spaces')).length;
 
 /** The machine switch over the list: the only place a machine's own state is spoken. */
 const strip = () => within(screen.getByLabelText('Machines'));
@@ -156,13 +156,13 @@ describe('session list during the first read', () => {
     expect(screen.getByText('First')).toBeVisible();
     const windows = windowReads(view.requests);
     const pages = projectReads(view.requests);
-    const walls = groupReads(view.requests);
+    const walls = spaceReads(view.requests);
     expect(pages).toBeGreaterThan(0);
 
     // Thirty seconds of the safety-net poll, every tick answering with the list on screen.
     await settle(30_000);
     expect(windowReads(view.requests)).toBeGreaterThan(windows);
     expect(projectReads(view.requests)).toBe(pages);
-    expect(groupReads(view.requests)).toBe(walls);
+    expect(spaceReads(view.requests)).toBe(walls);
   });
 });

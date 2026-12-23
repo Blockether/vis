@@ -23,7 +23,7 @@ describe('reaching for a session row', () => {
     const view = render(
       <SessionRow
         session={STORY_SESSION_ROW}
-        group={null}
+        space={null}
         draft={EMPTY_DRAFT_MESSAGE}
         conn={STORY_GATEWAYS[0]}
         needle=""

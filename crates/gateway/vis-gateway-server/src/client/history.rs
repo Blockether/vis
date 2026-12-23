@@ -462,7 +462,7 @@ fn import(globals: &Globals, args: &Arguments) -> io::Result<Output> {
     if !path.is_file() {
         return Err(argument(&format!("No session file at {}", path.display())));
     }
-    let group = args.value("group");
+    let space = args.value("space");
     let folder = if let Some(root) = args.value("root") {
         let path = PathBuf::from(root);
         if !path.is_dir() {
@@ -475,7 +475,7 @@ fn import(globals: &Globals, args: &Arguments) -> io::Result<Output> {
     let mut query = vec![];
     for (key, value) in [
         ("root", folder.as_deref().and_then(Path::to_str)),
-        ("group_id", group),
+        ("space_id", space),
         ("key", args.value("key")),
     ] {
         if let Some(v) = value {

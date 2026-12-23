@@ -510,7 +510,7 @@ fn host_council_source_names_the_committed_iteration() {
             "scope":{"turn":1,"iter":1,"next_form":1}});
         db.council_insert(
             &NewCouncilEntry {
-                group_id: Some("fixture".into()),
+                space_id: Some("fixture".into()),
                 author_session_id: sid.clone(),
                 activation_id: id.clone(),
                 source: "host".into(),
@@ -530,7 +530,7 @@ fn host_council_source_names_the_committed_iteration() {
     let entry = insert("host-operation", &attempt);
     let old = insert("previous-attempt", "other-attempt");
     let references = json!([{"entry_id":entry.entry_id,"thread_id":entry.thread_id,
-        "group_id":entry.group_id,"source_ref":entry.source_ref}, {"entry_id":old.entry_id}]);
+        "space_id":entry.space_id,"source_ref":entry.source_ref}, {"entry_id":old.entry_id}]);
     let iteration = db
         .iteration_append(&NewIteration {
             turn_id: id.clone(),
@@ -923,7 +923,7 @@ fn council_turn_names_the_author_session_title() {
     let entry = db
         .council_insert(
             &NewCouncilEntry {
-                group_id: Some("fixture".into()),
+                space_id: Some("fixture".into()),
                 author_session_id: author.clone(),
                 activation_id: "active".into(),
                 source: "host".into(),
@@ -964,7 +964,7 @@ fn council_turn_names_the_author_session_title() {
             &tree,
             &RestoreSnapshot {
                 root: "/restored".into(),
-                group_id: None,
+                space_id: None,
                 key: None,
                 sha256: "fixture".into(),
                 is_atif: false,

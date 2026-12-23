@@ -6,7 +6,7 @@ import { STORY_GOAL } from '../dev/story-data';
 import { onSpaceChange } from '../lib/space-changes';
 import { SessionHeader } from './SessionHeader';
 import type { SessionGoal } from '../lib/wire.generated';
-import { sessionGroup, sessionRow } from '../test-wire';
+import { spaceRow, sessionRow } from '../test-wire';
 
 const model = {
   title: 'Investigate stalled stream',
@@ -329,19 +329,19 @@ describe('SessionHeader', () => {
 });
 
 describe('Spaces in the open session menu', () => {
-  function mount(group_ids: string[] = [], show?: () => void) {
-    const session = sessionRow({ id: model.sessionId, root: '/work', project_id: 'p', group_ids, favorite_rank: 1, server_time_ms: 1 });
-    const space = sessionGroup({ id: 'notes', name: 'Notes', color: 'blue' });
+  function mount(space_ids: string[] = [], show?: () => void) {
+    const session = sessionRow({ id: model.sessionId, root: '/work', project_id: 'p', space_ids, favorite_rank: 1, server_time_ms: 1 });
+    const space = spaceRow({ id: 'notes', name: 'Notes', color: 'blue' });
     const client = {
       base: 'https://local.test',
       session: vi.fn(async () => session),
-      listSessionGroups: vi.fn(async () => ({
+      listSpaces: vi.fn(async () => ({
         total: 2, limit: null, offset: 0, has_more: false, session_total: 1,
-        groups: [space, { ...space, id: 'old', name: 'Old' }],
+        spaces: [space, { ...space, id: 'old', name: 'Old' }],
       })),
-      setSessionInGroup: vi.fn(async (_id: string, gid: string, isMember: boolean) => ({
+      setSessionInSpace: vi.fn(async (_id: string, gid: string, isMember: boolean) => ({
         ...session,
-        group_ids: isMember ? [...group_ids, gid] : group_ids.filter((id) => id !== gid),
+        space_ids: isMember ? [...space_ids, gid] : space_ids.filter((id) => id !== gid),
       })),
     };
     const update = vi.fn();
@@ -353,22 +353,22 @@ describe('Spaces in the open session menu', () => {
 
   it('adds a session to a second Space and keeps the first', async () => {
     const { client, update, session } = mount(['old']);
-    expect(client.listSessionGroups).not.toHaveBeenCalled();
+    expect(client.listSpaces).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText('Spaces…'));
     const choice = await screen.findByRole('menuitemcheckbox', { name: /Notes/ });
     expect(choice.getAttribute('aria-checked')).toBe('false');
     expect(screen.getByRole('menuitemcheckbox', { name: /Old/ }).getAttribute('aria-checked')).toBe('true');
     fireEvent.click(choice);
-    await waitFor(() => expect(update).toHaveBeenCalledWith({ ...session, group_ids: ['old', 'notes'] }));
-    expect(client.setSessionInGroup).toHaveBeenCalledExactlyOnceWith(session.id, 'notes', true);
+    await waitFor(() => expect(update).toHaveBeenCalledWith({ ...session, space_ids: ['old', 'notes'] }));
+    expect(client.setSessionInSpace).toHaveBeenCalledExactlyOnceWith(session.id, 'notes', true);
   });
 
   it('takes a session out of one Space and keeps the others', async () => {
     const { client, session, update } = mount(['old', 'notes']);
     fireEvent.click(screen.getByText('Spaces…'));
     fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: /Old/ }));
-    await waitFor(() => expect(update).toHaveBeenCalledWith({ ...session, group_ids: ['notes'] }));
-    expect(client.setSessionInGroup).toHaveBeenCalledExactlyOnceWith(session.id, 'old', false);
+    await waitFor(() => expect(update).toHaveBeenCalledWith({ ...session, space_ids: ['notes'] }));
+    expect(client.setSessionInSpace).toHaveBeenCalledExactlyOnceWith(session.id, 'old', false);
   });
 
   it('offers a way from a linked session to its Space', () => {
@@ -387,15 +387,15 @@ describe('Spaces in the open session menu', () => {
   it('tells the list but not a closed session about a late answer', async () => {
     const { client, session, update, view } = mount(['old']);
     let finish!: (row: typeof session) => void;
-    client.setSessionInGroup.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    client.setSessionInSpace.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
     const receive = vi.fn();
     const unsubscribe = onSpaceChange(receive);
     try {
       fireEvent.click(screen.getByText('Spaces…'));
       fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: /Old/ }));
-      await waitFor(() => expect(client.setSessionInGroup).toHaveBeenCalled());
+      await waitFor(() => expect(client.setSessionInSpace).toHaveBeenCalled());
       view.unmount();
-      const row = { ...session, group_ids: [] };
+      const row = { ...session, space_ids: [] };
       await act(async () => { finish(row); });
       expect(receive).toHaveBeenCalledExactlyOnceWith(client.base, row);
       expect(update).not.toHaveBeenCalled();

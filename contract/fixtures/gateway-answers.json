@@ -67,8 +67,8 @@
         "line 2"
       ]
     },
-    "DELETE /v1/session-groups/:gid": {
-      "group_id": "e9428c64-2fef-4f76-a4bc-7a2d893f535e",
+    "DELETE /v1/spaces/:gid": {
+      "space_id": "e9428c64-2fef-4f76-a4bc-7a2d893f535e",
       "scattered_session_ids": [
         "ec50190a-1dfc-4bd3-a9a0-bcf71fafab1d"
       ],
@@ -1281,7 +1281,7 @@
       }
     },
     "GET /v1/sessions/:sid/council": {
-      "group_ids": [
+      "space_ids": [
         "e9428c64-2fef-4f76-a4bc-7a2d893f535e"
       ],
       "activation_id": null
@@ -1748,7 +1748,7 @@
           "is_unread": false,
           "unread_answers": 0,
           "project_position": 0,
-          "group_ids": [],
+          "space_ids": [],
           "turn_count": 1,
           "id": "ec50190a-1dfc-4bd3-a9a0-bcf71fafab1d",
           "was_interrupted": false,
@@ -2114,7 +2114,7 @@
       "project_id": "3aeb63a5-c1c4-4ec8-b960-83ab009f3558",
       "count": 1
     },
-    "PATCH /v1/session-groups/:gid": {
+    "PATCH /v1/spaces/:gid": {
       "id": "e9428c64-2fef-4f76-a4bc-7a2d893f535e",
       "owner_id": "local",
       "name": "G2",
@@ -2204,7 +2204,7 @@
       "created_at": 1794928591468,
       "color": null
     },
-    "POST /v1/session-groups": {
+    "POST /v1/spaces": {
       "id": "e9428c64-2fef-4f76-a4bc-7a2d893f535e",
       "owner_id": "local",
       "name": "G",
@@ -2246,7 +2246,7 @@
         "model": "",
         "project_name": null,
         "project_position": 0,
-        "group_ids": [],
+        "space_ids": [],
         "turn_count": 1,
         "id": "910a4112-6617-43c5-8489-7febed0e69d2",
         "was_interrupted": false,
@@ -3129,7 +3129,7 @@
       "code": "[redacted]",
       "gateway_id": "e7ac0786668e0ff0"
     },
-    "PUT /v1/sessions/:sid/groups/:gid": {
+    "PUT /v1/sessions/:sid/spaces/:gid": {
       "origin": null,
       "agent": {
         "role": "leader",
@@ -3140,7 +3140,7 @@
       "model": "",
       "project_name": "Probe2",
       "project_position": 0,
-      "group_ids": [
+      "space_ids": [
         "e9428c64-2fef-4f76-a4bc-7a2d893f535e"
       ],
       "turn_count": 1,
@@ -3168,7 +3168,7 @@
       "was_failed": false,
       "goal": null
     },
-    "DELETE /v1/sessions/:sid/groups/:gid": {
+    "DELETE /v1/sessions/:sid/spaces/:gid": {
       "origin": null,
       "agent": {
         "role": "leader",
@@ -3179,7 +3179,7 @@
       "model": "",
       "project_name": "Probe2",
       "project_position": 0,
-      "group_ids": [],
+      "space_ids": [],
       "turn_count": 1,
       "id": "ec50190a-1dfc-4bd3-a9a0-bcf71fafab1d",
       "was_interrupted": false,
@@ -3205,7 +3205,7 @@
       "was_failed": false,
       "goal": null
     },
-    "GET /v1/session-groups": {
+    "GET /v1/spaces": {
       "groups": [
         {
           "id": "e9428c64-2fef-4f76-a4bc-7a2d893f535e",

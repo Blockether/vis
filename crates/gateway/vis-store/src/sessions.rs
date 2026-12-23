@@ -74,7 +74,7 @@ pub struct Session {
     pub project_id: Option<String>,
     pub project_position: i64,
     /// The Spaces of the session, oldest membership first.
-    pub group_ids: Vec<String>,
+    pub space_ids: Vec<String>,
     pub favorite_rank: Option<i64>,
     pub archived_at: Option<i64>,
     pub origin: Option<Value>,
@@ -105,7 +105,7 @@ pub struct SessionListRow {
     pub project_id: Option<String>,
     pub project_position: i64,
     pub project_name: Option<String>,
-    pub group_ids: Vec<String>,
+    pub space_ids: Vec<String>,
     pub favorite_rank: Option<i64>,
     pub archived_at: Option<i64>,
 }
@@ -114,7 +114,7 @@ pub struct SessionListRow {
 pub struct SessionListFilter {
     pub channel: Option<String>,
     pub project_id: Option<String>,
-    pub group_id: Option<String>,
+    pub space_id: Option<String>,
     pub archived: Option<bool>,
     pub limit: Option<u32>,
     pub offset: u32,

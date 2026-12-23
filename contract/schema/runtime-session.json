@@ -109,7 +109,7 @@
           "input": {"$ref": "#/$defs/count"}, "limit": {"$ref": "#/$defs/count"}, "compress_at": {"$ref": "#/$defs/count"}
         }},
         "council": {"type": "object", "additionalProperties": false, "properties": {
-          "group_ids": {"type": "array", "items": {"type": "string"}}, "pending": {"type": "array", "items": {
+          "space_ids": {"type": "array", "items": {"type": "string"}}, "pending": {"type": "array", "items": {
             "type": "object", "additionalProperties": false, "properties": {
               "entry_id": {"$ref": "#/$defs/id"}, "thread_id": {"$ref": "#/$defs/id"},
               "author_session_id": {"type": "string"}, "due_iteration": {"$ref": "#/$defs/count"}

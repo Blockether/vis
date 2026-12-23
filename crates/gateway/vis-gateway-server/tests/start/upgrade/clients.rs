@@ -434,7 +434,7 @@ fn exercise(root: &Path, host: &Trial<'_>, activation: Activation, phase: Phase<
             if i == 0 {
                 let saved = result.unwrap();
                 assert_eq!(saved.owner, t.human);
-                assert!(saved.project.is_some() && saved.groups.len() == 1);
+                assert!(saved.project.is_some() && saved.spaces.len() == 1);
                 assert_eq!(saved.title.as_deref(), Some("Kept"));
             } else {
                 assert!(result.is_err());

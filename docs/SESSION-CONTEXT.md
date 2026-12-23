@@ -31,7 +31,7 @@ schema into each SDK. Keep one public spelling, no fallback reads or dual writes
 | `session.access.filesystem` | `access.filesystem[id]` is `read-only` or `read-write` |
 | `session.utilization` | `budget.{input,limit,compress_at}` in tokens |
 | `session.shells`, `session.apps` | `shells[id]`, `apps[id]`; key by ID, not array position |
-| `session.council` | `council.{group,pending}`; the queue owns acknowledgements |
+| `session.council` | `council.{space_ids,pending}`; the queue owns acknowledgements |
 | `session.goal_status`, `session.goal_objective` | `goal.{status,objective}`; no goal means no key |
 | Free extension keys, `session.env.extensions` | `extensions[extension_id]` for declared facts; derive counts from the registry |
 

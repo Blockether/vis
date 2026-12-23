@@ -110,7 +110,7 @@ impl Snapshots for NativeStore {
                             &tree,
                             &db::RestoreSnapshot {
                                 root,
-                                group_id: options.group_id,
+                                space_id: options.space_id,
                                 key: options.key.filter(|s| !s.is_empty()),
                                 sha256: sha256_hex(&bytes),
                                 is_atif,
@@ -146,7 +146,7 @@ mod tests {
         opened.await.unwrap().unwrap();
         let opts = || SnapshotImport {
             root: Some(home.0.to_string_lossy().into_owned()),
-            group_id: None,
+            space_id: None,
             key: Some("atif-fixture".into()),
         };
         let limit = 1024 * 1024;
@@ -244,7 +244,7 @@ mod tests {
         );
         let opts = || SnapshotImport {
             root: Some(root.clone()),
-            group_id: None,
+            space_id: None,
             key: Some("fixture".into()),
         };
         let (facts, created) = store.import(encoded.clone(), limit, opts()).await.unwrap();

@@ -97,7 +97,7 @@ impl Spaces {
     /// the provisional join. Even another pending invite cannot undo a removal.
     pub fn accept_invitation(
         &mut self,
-        space: &SpaceId,
+        space: &SharedSpaceId,
         recipient: &Address,
         invitation: Invitation,
         clock: impl FnOnce() -> Option<i64>,
@@ -111,7 +111,7 @@ impl Spaces {
     /// Return the person’s generation, then session generations in request order.
     pub fn accept_invitation_with_sessions(
         &mut self,
-        space: &SpaceId,
+        space: &SharedSpaceId,
         recipient: &Address,
         sessions: &[Address],
         invitation: Invitation,
@@ -126,7 +126,7 @@ impl Spaces {
 
     fn accept(
         &mut self,
-        space: &SpaceId,
+        space: &SharedSpaceId,
         recipient: &Address,
         sessions: Option<&[Address]>,
         invitation: Invitation,

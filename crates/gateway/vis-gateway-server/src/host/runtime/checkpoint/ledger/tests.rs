@@ -559,7 +559,7 @@ fn snapshot_cannot_export_or_import_checkpoint_state() {
             &RestoreSnapshot {
                 root: "/new".into(),
                 sha256: "b".repeat(64),
-                group_id: None,
+                space_id: None,
                 key: None,
                 is_atif: false,
             },

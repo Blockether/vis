@@ -1379,7 +1379,7 @@ fn check_clients<const N: usize>(
         change(&mut spaces, Change::Join(&sender, Role::Member));
         change(&mut spaces, Change::Join(&target, Role::Member));
         let n = |value| NonZeroU64::new(value).unwrap();
-        let assigned = |_: &vis_codec::id::SpaceId, id: &str| {
+        let assigned = |_: &vis_codec::id::SharedSpaceId, id: &str| {
             Some(Assigned {
                 owner: if id == from {
                     owner
@@ -1528,7 +1528,7 @@ fn check_clients<const N: usize>(
             );
         }
         let message = |key: &str| NewCouncilEntry {
-            group_id: Some(scope.into()),
+            space_id: Some(scope.into()),
             author_session_id: from.clone(),
             activation_id: "active".into(),
             source: "host".into(),
@@ -1832,7 +1832,7 @@ fn check_clients<const N: usize>(
             let hosted = address(session);
             change(&mut spaces, Change::Join(&person, Role::Member));
             change(&mut spaces, Change::Join(&hosted, Role::Member));
-            let all = |space: &vis_codec::id::SpaceId, sid: &str| {
+            let all = |space: &vis_codec::id::SharedSpaceId, sid: &str| {
                 if sid == third {
                     Some(Assigned {
                         owner: outsider,

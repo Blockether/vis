@@ -6,7 +6,7 @@ fn ping(sid: &str) -> String {
 }
 fn entry(author: &str, key: &str) -> NewCouncilEntry {
     NewCouncilEntry {
-        group_id: Some("g".into()),
+        space_id: Some("g".into()),
         author_session_id: author.into(),
         activation_id: "active".into(),
         source: "host".into(),

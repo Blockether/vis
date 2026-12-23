@@ -2,7 +2,7 @@ mod alert;
 pub(super) mod snapshot;
 mod working_tree;
 
-use super::{common::*, groups, projects};
+use super::{common::*, projects, spaces};
 use crate::{
     ApiError, Gateway, Method, Params, Request, Response,
     extensions::{Names, client},
@@ -70,7 +70,7 @@ pub(super) fn soul(g: &Gateway, facts: &SessionFacts) -> Value {
     let mut payload = json!({"id":sid, "runtime_id":s.runtime_id, "channel":s.channel,
         "agent_name":"Vis", "title":s.title, "goal":s.goal, "model":s.model, "created_at":s.created_at,
         "project_id":s.project_id, "project_name":s.project_name, "project_position":s.project_position,
-        "group_ids":s.group_ids, "favorite_rank":s.favorite_rank, "archived_at":s.archived_at, "origin":s.origin,
+        "space_ids":s.space_ids, "favorite_rank":s.favorite_rank, "archived_at":s.archived_at, "origin":s.origin,
         "status":if current.is_some() { "running" } else { "idle" }, "live": current.is_some(),
         "is_awaiting_input":awaiting > 0, "awaiting_input_count":awaiting, "current_turn_id":current,
         "turn_count":facts.turn_count, "answer_count":facts.answer_count, "was_interrupted":facts.was_interrupted,
@@ -557,7 +557,7 @@ fn create<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
             ));
         }
         let mut spaces =
-            list_of(&b["group_ids"], "group_ids must be a list of Space ids")?.unwrap_or_default();
+            list_of(&b["space_ids"], "space_ids must be a list of Space ids")?.unwrap_or_default();
         let project = match &b["project_id"] {
             Value::Null => None,
             Value::String(id) if valid_uuid(id) => Some(id.to_ascii_lowercase()),
@@ -573,7 +573,7 @@ fn create<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
             return Err(not_found("project", id));
         }
         for id in &mut spaces {
-            *id = groups::existing(g, id).await?;
+            *id = spaces::existing(g, id).await?;
         }
         let sources = list_of(
             &b["sources"],
@@ -693,7 +693,7 @@ fn create<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
                     model_pref: pin.clone(),
                     root,
                     project_id: project,
-                    group_ids: spaces,
+                    space_ids: spaces,
                     channel: Some(b["channel"].as_str().unwrap_or("api").to_owned()),
                     title: b["title"].as_str().map(str::to_owned),
                     runtime_id,
@@ -743,7 +743,7 @@ fn create<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
         let payload = if include.0.is_empty() {
             json!({"id":session.id, "channel":session.channel, "runtime_id":session.runtime_id,
                 "title":session.title,"goal":session.goal,"external_id":session.external_id,
-                "project_id":session.project_id,"group_ids":session.group_ids,"origin":session.origin})
+                "project_id":session.project_id,"space_ids":session.space_ids,"origin":session.origin})
         } else {
             let attach = snapshot_cursor(g, None, &include).await?;
             let mut payload = open_session(g, req, &s, &include, attach).await?;
@@ -1111,14 +1111,14 @@ fn shelf_counts(
     g: &Gateway,
     facts: &[&SessionFacts],
     marks: &BTreeMap<String, i64>,
-    archived_groups: &BTreeSet<String>,
+    archived_spaces: &BTreeSet<String>,
 ) -> Vec<Value> {
     let mut order = Vec::new();
-    let mut groups = BTreeMap::<&str, [usize; 5]>::new();
+    let mut spaces = BTreeMap::<&str, [usize; 5]>::new();
     for s in facts {
         let live = g.services().events.current_turn(&s.session.id).is_some();
         let mut own = [1, 0, 0, 0, 0];
-        if !is_archived(s, archived_groups) {
+        if !is_archived(s, archived_spaces) {
             if g.services().events.awaiting(&s.session.id) {
                 own[2] = 1;
             } else if live {
@@ -1132,8 +1132,8 @@ fn shelf_counts(
                 }
             }
         }
-        for id in &s.session.group_ids {
-            let counts = groups.entry(id).or_insert_with(|| {
+        for id in &s.session.space_ids {
+            let counts = spaces.entry(id).or_insert_with(|| {
                 order.push(id.as_str());
                 [0; 5]
             });
@@ -1143,8 +1143,8 @@ fn shelf_counts(
         }
     }
     order.into_iter().map(|id| {
-        let [sessions, live, awaiting, unread, stopped] = groups.get(id).copied().unwrap_or_default();
-        json!({"group_id":id,"sessions":sessions,"live":live,"awaiting":awaiting,"unread":unread,"stopped":stopped})
+        let [sessions, live, awaiting, unread, stopped] = spaces.get(id).copied().unwrap_or_default();
+        json!({"space_id":id,"sessions":sessions,"live":live,"awaiting":awaiting,"unread":unread,"stopped":stopped})
     }).collect()
 }
 
@@ -1185,10 +1185,10 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
         let wanted = ids(req, "ids");
         let root = req.query_raw("root");
         let project = req.query_str("project_id");
-        let group = req.query_str("group_id");
+        let space = req.query_str("space_id");
         let prefix = req.query_str("id_prefix");
-        let grouped = req.query_str("grouped");
-        let aside = grouped.as_deref() == Some("aside");
+        let beside = req.query_str("spaces");
+        let aside = beside.as_deref() == Some("aside");
         let project_cut = root.is_some() || project.is_some();
         let pid = if let Some(p) = &project {
             Some(p.clone())
@@ -1209,21 +1209,21 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
         } else {
             None
         };
-        let group_limit = req.query_str("group_limit").and_then(|s| s.parse().ok());
-        let group_offset = req.query_str("group_offset").and_then(|s| s.parse().ok());
-        let wall = if aside && (group_limit.is_some() || after.is_none()) {
-            Some(groups::page(g, None, archive, group_limit, group_offset).await?)
+        let space_limit = req.query_str("space_limit").and_then(|s| s.parse().ok());
+        let space_offset = req.query_str("space_offset").and_then(|s| s.parse().ok());
+        let wall = if aside && (space_limit.is_some() || after.is_none()) {
+            Some(spaces::page(g, None, archive, space_limit, space_offset).await?)
         } else {
             None
         };
         let mut limit = limit.or_else(|| {
-            (!(project_cut || group.is_some() || prefix.is_some() || !wanted.is_empty()))
+            (!(project_cut || space.is_some() || prefix.is_some() || !wanted.is_empty()))
                 .then_some(20)
         });
         limit = limit.map(|n| n.max(0));
         let all = g.services().store.session_list(Default::default()).await?;
-        let archived_groups: BTreeSet<_> = if archive != Archive::Include || shelf.is_some() {
-            archive_groups(g).await?
+        let archived_spaces: BTreeSet<_> = if archive != Archive::Include || shelf.is_some() {
+            archive_spaces(g).await?
         } else {
             BTreeSet::new()
         };
@@ -1231,10 +1231,10 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
             .iter()
             .filter(|s| {
                 let r = &s.session;
-                let is_archived = is_archived(s, &archived_groups);
+                let is_archived = is_archived(s, &archived_spaces);
                 (empty.as_deref() == Some("true") || listed(g, s, &dirty))
                     && (!project_cut || r.project_id == pid)
-                    && group.as_ref().is_none_or(|id| r.group_ids.contains(id))
+                    && space.as_ref().is_none_or(|id| r.space_ids.contains(id))
                     && prefix
                         .as_ref()
                         .is_none_or(|prefix| r.id.starts_with(prefix))
@@ -1259,16 +1259,16 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
             let mut shown = BTreeMap::<&str, usize>::new();
             for s in &candidates {
                 let on_page = |id: &str| {
-                    group_limit.is_none()
+                    space_limit.is_none()
                         || wall.as_ref().is_none_or(|w| {
-                            w["groups"]
+                            w["spaces"]
                                 .as_array()
                                 .is_some_and(|rows| rows.iter().any(|r| r["id"] == id))
                         })
                 };
                 let ids: Vec<&str> = s
                     .session
-                    .group_ids
+                    .space_ids
                     .iter()
                     .map(String::as_str)
                     .filter(|id| on_page(id))
@@ -1290,7 +1290,7 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
                     unshelved.push(*s);
                 }
             }
-            candidates.retain(|s| s.session.group_ids.is_empty());
+            candidates.retain(|s| s.session.space_ids.is_empty());
         }
         let total = candidates.len();
         if let Some(at) = at {
@@ -1314,29 +1314,29 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
             .await?;
         let mut payload = json!({"sessions":rows(g,&candidates,&marks),"awaiting":rows(g,&awaiting,&marks),"root":root,"total":total,"limit":limit,"after":after,"next_cursor":next,"has_more":more,"order":order.name()});
         if aside && after.is_none() {
-            payload["grouped"] = json!(rows(g, &shelved, &marks));
+            payload["space_sessions"] = json!(rows(g, &shelved, &marks));
             if !unshelved.is_empty() {
-                payload["grouped_rest"] =
-                    json!(shelf_counts(g, &unshelved, &marks, &archived_groups));
+                payload["space_sessions_rest"] =
+                    json!(shelf_counts(g, &unshelved, &marks, &archived_spaces));
             }
         }
         if after.is_none() {
             payload["overview"] = projects::overview(g, &all, &dirty).await?;
             if !project_cut
-                && group.is_none()
+                && space.is_none()
                 && wanted.is_empty()
                 && prefix.is_none()
                 && archive == Archive::Exclude
             {
-                payload["session_groups"] = json!(
+                payload["spaces"] = json!(
                     g.services()
                         .store
-                        .group_list(None, Archive::Exclude)
+                        .space_list(None, Archive::Exclude)
                         .await?
                 );
             }
             if let Some(wall) = wall {
-                payload["session_group_page"] = wall;
+                payload["space_page"] = wall;
             }
         }
         let visible = candidates
@@ -1371,11 +1371,11 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
             after,
             stable("sessions"),
             stable("awaiting"),
-            stable("grouped"),
-            payload["grouped_rest"],
+            stable("space_sessions"),
+            payload["space_sessions_rest"],
             overview,
-            payload["session_groups"],
-            payload["session_group_page"]
+            payload["spaces"],
+            payload["space_page"]
         ]);
         Ok(validated(req, &payload, &parts))
     })
@@ -1422,28 +1422,28 @@ fn matches_root(
     }
 }
 
-pub(super) async fn archive_groups(g: &Gateway) -> Result<BTreeSet<String>, ApiError> {
+pub(super) async fn archive_spaces(g: &Gateway) -> Result<BTreeSet<String>, ApiError> {
     Ok(g.services()
         .store
-        .group_list(None, Archive::Only)
+        .space_list(None, Archive::Only)
         .await?
         .into_iter()
-        .map(|group| group.id)
+        .map(|space| space.id)
         .collect())
 }
 
 /// A session leaves with its Spaces only when all of them are archived.
-pub(super) fn is_archived(s: &SessionFacts, groups: &BTreeSet<String>) -> bool {
-    let ids = &s.session.group_ids;
-    s.session.archived_at.is_some() || (!ids.is_empty() && ids.iter().all(|id| groups.contains(id)))
+pub(super) fn is_archived(s: &SessionFacts, spaces: &BTreeSet<String>) -> bool {
+    let ids = &s.session.space_ids;
+    s.session.archived_at.is_some() || (!ids.is_empty() && ids.iter().all(|id| spaces.contains(id)))
 }
 
 /// `is_archived` for one session.
 pub(super) async fn is_shelved(g: &Gateway, s: &SessionFacts) -> Result<bool, ApiError> {
-    if s.session.archived_at.is_some() || s.session.group_ids.is_empty() {
+    if s.session.archived_at.is_some() || s.session.space_ids.is_empty() {
         return Ok(s.session.archived_at.is_some());
     }
-    Ok(is_archived(s, &archive_groups(g).await?))
+    Ok(is_archived(s, &archive_spaces(g).await?))
 }
 
 fn recent(s: &SessionFacts, order: Order) -> Rank<'_> {
@@ -1475,7 +1475,7 @@ fn search<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
         let root = req.query_raw("root");
         let roots = project_roots(g, root.as_deref()).await?;
         let project = req.query_raw("project_id").filter(|s| !s.is_empty());
-        let groups = req.query_raw("group_ids").map(|_| ids(req, "group_ids"));
+        let spaces = req.query_raw("space_ids").map(|_| ids(req, "space_ids"));
         let dirty = ids(req, "dirty");
         let query = req.query_raw("q").unwrap_or_default();
         let channel = req.query_raw("channel").filter(|s| s != "all");
@@ -1486,10 +1486,10 @@ fn search<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
                 channel: channel.clone(),
             })
             .await?;
-        let archived_groups = if archive == Archive::Include {
+        let archived_spaces = if archive == Archive::Include {
             BTreeSet::new()
         } else {
-            archive_groups(g).await?
+            archive_spaces(g).await?
         };
         let mut candidates: Vec<_> = all
             .iter()
@@ -1498,15 +1498,15 @@ fn search<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
                     && project
                         .as_ref()
                         .is_none_or(|id| s.session.project_id.as_ref() == Some(id))
-                    && groups
+                    && spaces
                         .as_ref()
-                        .is_none_or(|ids| s.session.group_ids.iter().any(|id| ids.contains(id)))
+                        .is_none_or(|ids| s.session.space_ids.iter().any(|id| ids.contains(id)))
             })
             .collect();
         let mut hits = if query.trim().is_empty() {
             None
         } else {
-            let scope = (root.is_some() || project.is_some() || groups.is_some())
+            let scope = (root.is_some() || project.is_some() || spaces.is_some())
                 .then(|| candidates.iter().map(|s| s.session.id.clone()).collect());
             Some(
                 g.services()
@@ -1519,8 +1519,8 @@ fn search<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
             listed(g, s, &dirty)
                 && match archive {
                     Archive::Include => true,
-                    Archive::Only => is_archived(s, &archived_groups),
-                    Archive::Exclude => !is_archived(s, &archived_groups),
+                    Archive::Only => is_archived(s, &archived_spaces),
+                    Archive::Exclude => !is_archived(s, &archived_spaces),
                 }
                 && hits
                     .as_ref()
@@ -1583,17 +1583,17 @@ fn bulk_archive<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFutur
         let dry = body["dry_run"].as_bool() == Some(true);
         let loose = body["loose"].as_bool() == Some(true);
         let roots = project_roots(g, root).await?;
-        let archived_groups = archive_groups(g).await?;
+        let archived_spaces = archive_spaces(g).await?;
         let all = g.services().store.session_list(Default::default()).await?;
         let dirty = BTreeSet::new();
         let mut active: Vec<_> = all
             .iter()
             .filter(|s| {
                 listed(g, s, &dirty)
-                    && !is_archived(s, &archived_groups)
+                    && !is_archived(s, &archived_spaces)
                     && matches_root(s, root, &roots)
                     && project.is_none_or(|p| s.session.project_id.as_deref() == Some(p))
-                    && (!loose || s.session.group_ids.is_empty())
+                    && (!loose || s.session.space_ids.is_empty())
                     && ids.as_ref().is_none_or(|ids| ids.contains(&s.session.id))
             })
             .collect();

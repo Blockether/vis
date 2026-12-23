@@ -10,13 +10,13 @@ use vis_codec::{etag::sha256_hex, wire::canonical_json_str};
 #[derive(Clone, Debug, Serialize)]
 pub struct Recipient {
     pub session_id: String,
-    /// The recipient has an active turn in this group now.
+    /// The recipient has an active turn in this Space now.
     pub active: bool,
 }
 
 #[derive(Clone, Debug)]
 pub struct Publication {
-    pub group_id: String,
+    pub space_id: String,
     pub author_session_id: String,
     pub activation_id: String,
     pub source: &'static str,
@@ -110,8 +110,8 @@ pub(crate) fn fields(opts: &Map<String, Value>, names: &[&str]) -> Result<(), Ap
     if opts.keys().any(|name| !names.contains(&name.as_str())) {
         return Err(field_error(names, "request", "additionalProperties"));
     }
-    if let Some(id) = opts.get("group_id") {
-        nonempty(id, "group_id")?;
+    if let Some(id) = opts.get("space_id") {
+        nonempty(id, "space_id")?;
     }
     Ok(())
 }
@@ -147,8 +147,8 @@ pub(crate) fn bound(
     Ok(Some(value))
 }
 
-fn local_group(id: &str) -> Option<String> {
-    vis_codec::id::SpaceId::parse(id)
+fn local_space(id: &str) -> Option<String> {
+    vis_codec::id::SharedSpaceId::parse(id)
         .is_none()
         .then(|| id.to_owned())
 }
@@ -205,9 +205,9 @@ async fn scopes_of(gw: &Gateway, facts: &SessionFacts) -> Result<Scopes, ApiErro
         ]));
         legacy.push(format!("workspace:{}", sha256_hex(key.as_bytes())));
     }
-    let local = |ids: Vec<String>| ids.iter().filter_map(|id| local_group(id)).collect();
+    let local = |ids: Vec<String>| ids.iter().filter_map(|id| local_space(id)).collect();
     Ok(Scopes {
-        spaces: local(session.group_ids.clone()),
+        spaces: local(session.space_ids.clone()),
         team: team_scope(&session.id),
         is_child: false,
         legacy: local(legacy),
@@ -220,14 +220,14 @@ pub async fn scopes(gw: &Gateway, sid: &str) -> Result<Scopes, ApiError> {
         .store
         .session_scope(sid.into())
         .await?
-        .ok_or_else(|| error(404, "group-not-found", "Council requires a saved session"))?;
+        .ok_or_else(|| error(404, "space-not-found", "Council requires a saved session"))?;
     scopes_of(gw, &facts).await
 }
 
 fn unavailable() -> ApiError {
     error(
         404,
-        "group-not-found",
+        "space-not-found",
         "This Space is not available to the session",
     )
 }
@@ -247,7 +247,7 @@ async fn only_space(gw: &Gateway, scopes: &Scopes) -> Result<String, ApiError> {
         many => {
             let mut names = Vec::with_capacity(many.len());
             for id in many {
-                let space = gw.services().store.group_get(id.clone()).await?;
+                let space = gw.services().store.space_get(id.clone()).await?;
                 names.push(format!(
                     "{} ({id})",
                     space.map(|g| g.name).unwrap_or_default()
@@ -257,7 +257,7 @@ async fn only_space(gw: &Gateway, scopes: &Scopes) -> Result<String, ApiError> {
                 409,
                 "space-required",
                 format!(
-                    "This session is in several Spaces. Pass group_id with one of: {}.",
+                    "This session is in several Spaces. Pass space_id with one of: {}.",
                     names.join(", ")
                 ),
             ))
@@ -266,7 +266,7 @@ async fn only_space(gw: &Gateway, scopes: &Scopes) -> Result<String, ApiError> {
 }
 
 /// The log to read: the named one, the one of the entry, or the only Space.
-pub async fn group(
+pub async fn space(
     gw: &Gateway,
     sid: &str,
     requested: Option<&str>,
@@ -279,7 +279,7 @@ pub async fn group(
             .then(|| gid.to_owned())
             .ok_or_else(unavailable);
     }
-    if let Some(gid) = entry_group(gw, entry).await?
+    if let Some(gid) = entry_space(gw, entry).await?
         && scopes.reads(&gid)
     {
         return Ok(gid);
@@ -287,15 +287,15 @@ pub async fn group(
     only_space(gw, &scopes).await
 }
 
-async fn entry_group(gw: &Gateway, entry: Option<i64>) -> Result<Option<String>, ApiError> {
+async fn entry_space(gw: &Gateway, entry: Option<i64>) -> Result<Option<String>, ApiError> {
     let Some(id) = entry else { return Ok(None) };
     let row = gw.services().store.council_get(id).await?;
-    Ok(row.and_then(|e| e["group_id"].as_str().map(str::to_owned)))
+    Ok(row.and_then(|e| e["space_id"].as_str().map(str::to_owned)))
 }
 
 /// The log of a new entry. A thread keeps its log. A message only to own
 /// subagents goes to the team log.
-async fn publish_group(
+async fn publish_space(
     gw: &Gateway,
     sid: &str,
     requested: Option<&str>,
@@ -303,7 +303,7 @@ async fn publish_group(
     targets: &[String],
 ) -> Result<String, ApiError> {
     let scopes = scopes(gw, sid).await?;
-    let gid = entry_group(gw, entry)
+    let gid = entry_space(gw, entry)
         .await?
         .or_else(|| requested.map(str::to_owned));
     if let Some(gid) = gid {
@@ -359,12 +359,12 @@ pub async fn get(gw: &Gateway, gid: &str, id: i64) -> Result<Value, ApiError> {
         .store
         .council_get(id)
         .await?
-        .filter(|e| e["group_id"] == gid)
+        .filter(|e| e["space_id"] == gid)
         .ok_or_else(|| {
             error(
                 404,
                 "entry-not-found",
-                "Council entry not found in this group",
+                "Council entry not found in this Space",
             )
         })
 }
@@ -376,12 +376,12 @@ async fn root(gw: &Gateway, gid: &str, thread: Option<i64>) -> Result<(), ApiErr
             .store
             .council_get(id)
             .await?
-            .filter(|e| e["group_id"] == gid)
+            .filter(|e| e["space_id"] == gid)
             .ok_or_else(|| {
                 error(
                     400,
                     "invalid-thread",
-                    "Council thread must identify a root in this group",
+                    "Council thread must identify a root in this Space",
                 )
             })?;
         if entry["thread_id"] != id {
@@ -739,7 +739,7 @@ async fn publish_inner(
 ) -> Result<Value, ApiError> {
     const WAKE: &[&str] = &[
         "content",
-        "group_id",
+        "space_id",
         "idempotency_key",
         "thread_id",
         "title",
@@ -747,7 +747,7 @@ async fn publish_inner(
     const PUBLISH: &[&str] = &[
         "activation_id",
         "content",
-        "group_id",
+        "space_id",
         "idempotency_key",
         "ping",
         "reply_required",
@@ -805,10 +805,10 @@ async fn publish_inner(
         const ALL: &str = "ping=\"all\" cannot require a reply. Name the sessions that must answer: ping=[session_id, ...].";
         return Err(invalid(ALL).public(ALL));
     }
-    let gid = publish_group(
+    let gid = publish_space(
         gw,
         sid,
-        opts.get("group_id").and_then(Value::as_str),
+        opts.get("space_id").and_then(Value::as_str),
         reply_to.or(explicit_thread),
         &targets,
     )
@@ -823,7 +823,7 @@ async fn publish_inner(
             .store
             .council_get(id)
             .await?
-            .filter(|e| e["group_id"] == gid);
+            .filter(|e| e["space_id"] == gid);
         let from = request
             .as_ref()
             .and_then(|e| e["author_session_id"].as_str())
@@ -914,14 +914,14 @@ async fn publish_inner(
             return Err(error(
                 409,
                 "invalid-recipient",
-                "A ping cannot name its own session. Ping another session in this group.",
+                "A ping cannot name its own session. Ping another session in this Space.",
             ));
         }
         let member = members.iter().find(|(row, _)| row.session_id == session_id);
         let active = if member.is_some() {
             true
         } else {
-            let facts = store.session_get(session_id.clone()).await?.ok_or_else(|| error(409, "invalid-recipient", format!("Ping recipient {session_id} is not a known session. Use council.members() to get the session ids of this group.")))?;
+            let facts = store.session_get(session_id.clone()).await?.ok_or_else(|| error(409, "invalid-recipient", format!("Ping recipient {session_id} is not a known session. Use council.members() to get the session ids of this Space.")))?;
             let own = store.agent_get(session_id.clone()).await?.filter(|row| {
                 reply_to.is_none() && (row["parent_id"] == sid || row["leader_id"] == sid)
             });
@@ -968,7 +968,7 @@ async fn publish_inner(
     };
     let record = store
         .council_insert(Publication {
-            group_id: gid,
+            space_id: gid,
             author_session_id: sid.into(),
             activation_id: activation.unwrap_or_default().into(),
             source,

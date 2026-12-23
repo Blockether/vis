@@ -60,7 +60,7 @@ export function useSessionSpaces(
   useEffect(() => onSpaceChange((base, row) => {
     if (client.base === base && row.id === sid) {
       setSession(held => held && held.id === sid && held.project_id === row.project_id
-        ? { ...held, group_ids: row.group_ids } : held);
+        ? { ...held, space_ids: row.space_ids } : held);
     }
   }), [client, sid, setSession]);
   return session?.id === sid && !disabled

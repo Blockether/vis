@@ -29,7 +29,7 @@ fn replace(db: &mut Archive, grants: Vec<Grant>) {
 
 fn entry() -> NewCouncilEntry {
     NewCouncilEntry {
-        group_id: Some("space:a".into()),
+        space_id: Some("space:a".into()),
         author_session_id: "sending".into(),
         activation_id: "active".into(),
         source: "host".into(),
@@ -363,7 +363,7 @@ fn publication_requires_both_grants_and_cannot_rebind_an_existing_message() {
         assert!(send(&db, entry(), "receiving", d).is_err());
         replace(&mut db, grants(d));
         let wrong = NewCouncilEntry {
-            group_id: Some("space:b".into()),
+            space_id: Some("space:b".into()),
             ..entry()
         };
         assert!(send(&db, wrong, "receiving", d).is_err());

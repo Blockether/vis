@@ -101,9 +101,9 @@ async function gateway(binary, port, run, state = home) {
 
 async function seed(_, request) {
   const { id: project_id } = await request('/v1/projects/actions/ensure', { root: project, name: 'Existing' });
-  const { id: group_id } = await request('/v1/session-groups', { project_id, name: 'Original', color: 'blue' });
-  const { id } = await request('/v1/sessions', { root: project, project_id, group_id, runtime_id: 'toy', title: 'Kept' });
-  return { project_id, group_id, id };
+  const { id: space_id } = await request('/v1/spaces', { project_id, name: 'Original', color: 'blue' });
+  const { id } = await request('/v1/sessions', { root: project, project_id, space_id, runtime_id: 'toy', title: 'Kept' });
+  return { project_id, space_id, id };
 }
 
 async function visit(context, origin, request, first, saved) {

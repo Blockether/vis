@@ -52,7 +52,7 @@ const DURABLE_KINDS = new Set([
   // the first page of that project's bands, so the rows filed under them paint named.
   'projects-overview',
   'project-head',
-  'project-groups',
+  'spaces-wall',
   'session',
   'transcript',
   // The last team of each session, so a cold start paints the dock before the stream answers.

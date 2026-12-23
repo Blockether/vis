@@ -31,7 +31,7 @@ describe('an archived session row', () => {
     render(
       <SessionRow
         session={{ ...STORY_SESSION_ROW, ...session }}
-        group={null}
+        space={null}
         draft={EMPTY_DRAFT_MESSAGE}
         conn={STORY_GATEWAYS[0]}
         needle=""
@@ -76,7 +76,7 @@ describe('the archive verb on a session row', () => {
     const view = render(
       <SessionRow
         session={{ ...STORY_SESSION_ROW, ...session }}
-        group={null}
+        space={null}
         draft={EMPTY_DRAFT_MESSAGE}
         conn={STORY_GATEWAYS[0]}
         needle=""
@@ -88,7 +88,7 @@ describe('the archive verb on a session row', () => {
       view.rerender(
         <SessionRow
           session={{ ...STORY_SESSION_ROW, ...next }}
-          group={null}
+          space={null}
           draft={EMPTY_DRAFT_MESSAGE}
           conn={STORY_GATEWAYS[0]}
           needle=""
@@ -176,7 +176,7 @@ describe('the status dot of a session row', () => {
     render(
       <SessionRow
         session={{ ...STORY_SESSION_ROW, ...idle, favorite_rank: null, ...session }}
-        group={null}
+        space={null}
         draft={EMPTY_DRAFT_MESSAGE}
         conn={STORY_GATEWAYS[0]}
         needle=""

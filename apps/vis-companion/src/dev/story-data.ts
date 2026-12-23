@@ -37,12 +37,12 @@ import STORY_DOC_HTML from './story-coverage.html?raw';
 import liveViewWire from '../lib/live-view.fixture.json';
 import livePrimitivesWire from '../../../../contract/fixtures/live-primitives.json';
 import { createComposerPaste, type ComposerPaste } from '../lib/paste';
-import type { ActivityProjection, ContentBlock, FilePreview, QueuePausedMarker, Session, SessionGroup, Step } from '../lib/wire.generated';
+import type { ActivityProjection, ContentBlock, FilePreview, QueuePausedMarker, Session, Space, Step } from '../lib/wire.generated';
 import type { FileSuggestion, GatewayConn, QueuedTurn, RouterProvider, SessionUsage, SlashCommand, HeldTurn, SessionHealthData } from '../lib/types';
 import type { GwHealth } from '../components/fleet-health';
 import type { ProviderAuth } from '../components/provider-auth';
-import { sessionGroup, sessionRow } from '../test-wire';
-import { groupColor } from '../lib/group-colors';
+import { spaceRow, sessionRow } from '../test-wire';
+import { spaceColor } from '../lib/space-colors';
 
 /**
  * The fleet every story shares. Three machines, because two never show that the
@@ -2094,7 +2094,7 @@ interface StoryProject {
    * THE GROUPS THIS PROJECT HAS, the gateway's own. A row only names the group it is
    * filed under; the name and the colour live HERE, the one place a recolour lands.
    */
-  groups?: SessionGroup[];
+  spaces?: Space[];
 }
 
 /**
@@ -2280,24 +2280,24 @@ export function storyFleetFetch(projects: StoryProject[] = STORY_FLEET_PROJECTS)
     server_time_ms: STORY_FLEET_NOW,
   };
   // SPACES ARE THE GATEWAY'S, not this device's, so the adapter keeps them the way
-  // `/v1/session-groups` does: they belong to no project, and a session can be in many.
+  // `/v1/spaces` does: they belong to no project, and a session can be in many.
   // A Space a story MAKES, renames or drops stays made for the rest of that story, and so
   // does a session it files.
-  const made: SessionGroup[] = [];
+  const made: Space[] = [];
   const dropped = new Set<string>();
   // Sessions a story deleted ALONG WITH their Space: gone from every listing after that.
   const gone = new Set<string>();
   const filed = new Map<string, string[]>();
   const spacesOf = (row: Session) =>
-    (filed.get(row.id) ?? row.group_ids ?? []).filter((id) => !dropped.has(id));
-  const bands = (): SessionGroup[] => {
-    const named = new Map<string, SessionGroup>();
-    for (const project of projects) for (const group of project.groups ?? []) named.set(group.id, group);
+    (filed.get(row.id) ?? row.space_ids ?? []).filter((id) => !dropped.has(id));
+  const bands = (): Space[] => {
+    const named = new Map<string, Space>();
+    for (const project of projects) for (const group of project.spaces ?? []) named.set(group.id, group);
     for (const group of made) named.set(group.id, group);
     // A row in a Space nothing here has read yet. The SPACE owns its name and its colour,
     // so the fixture stands the same placeholder the screen does until it is read.
     for (const id of all.flatMap(spacesOf))
-      if (!named.has(id)) named.set(id, sessionGroup({ id, name: 'Space', color: 'slate' }));
+      if (!named.has(id)) named.set(id, spaceRow({ id, name: 'Space', color: 'slate' }));
     return [...named.values()]
       .filter((group) => !dropped.has(group.id))
       .map((group) => ({
@@ -2321,7 +2321,7 @@ export function storyFleetFetch(projects: StoryProject[] = STORY_FLEET_PROJECTS)
     const away = awayBands();
     return (row: Session) => (view === 'only') === isAway(row, away);
   };
-  const groupPage = (url: URL, asked: string | null, skipped: string | null) => {
+  const spacePage = (url: URL, asked: string | null, skipped: string | null) => {
     const view = url.searchParams.get('archived') ?? 'exclude';
     const wall = bands().filter(
       (band) => view === 'include' || (view === 'only') === (band.archived_at != null),
@@ -2329,14 +2329,14 @@ export function storyFleetFetch(projects: StoryProject[] = STORY_FLEET_PROJECTS)
     // THE PAGE OF THE WALL a reader is standing on: no limit at all is the whole wall.
     const limit = asked == null ? null : Math.max(0, Number(asked));
     const offset = Math.max(0, Number(skipped ?? 0));
-    const groups = limit == null ? wall.slice(offset) : wall.slice(offset, offset + limit);
+    const spaces = limit == null ? wall.slice(offset) : wall.slice(offset, offset + limit);
     return {
-      groups,
+      spaces,
       total: wall.length,
       session_total: wall.reduce((sum, band) => sum + band.session_count, 0),
       limit,
       offset,
-      has_more: limit != null && offset + groups.length < wall.length,
+      has_more: limit != null && offset + spaces.length < wall.length,
     };
   };
   const sent = (init?: RequestInit) =>
@@ -2355,8 +2355,8 @@ export function storyFleetFetch(projects: StoryProject[] = STORY_FLEET_PROJECTS)
         projects: projects.map((project) => ({
           id: project.projectId, name: project.name, root: project.root,
         })),
-        ...(url.searchParams.get('include') === 'groups'
-          ? { session_groups: bands() }
+        ...(url.searchParams.get('include') === 'spaces'
+          ? { spaces: bands() }
           : {}),
       });
     if (url.pathname === '/v1/sessions' && (init?.method ?? 'GET') === 'GET') {
@@ -2365,21 +2365,21 @@ export function storyFleetFetch(projects: StoryProject[] = STORY_FLEET_PROJECTS)
       const found = (
         root ? (projects.find((project) => project.root === root)?.rows ?? []) : all
       ).filter((row) => !gone.has(row.id) && keeps(row));
-      // `?grouped=aside` CUTS THE FILED SESSIONS OUT OF THE WINDOW and answers them whole
+      // `?spaces=aside` CUTS THE FILED SESSIONS OUT OF THE WINDOW and answers them whole
       // beside it, the way `state/list-sessions-page` does: a group is a shelf a reader
       // reads complete, never the slice of it that fell on the page they are standing on.
-      const aside = url.searchParams.get('grouped') === 'aside';
-      // THE WALL IS PAGED TOO, so `group_limit`/`group_offset` name the bands the reader is
+      const aside = url.searchParams.get('spaces') === 'aside';
+      // THE WALL IS PAGED TOO, so `space_limit`/`space_offset` name the bands the reader is
       // standing on and only the sessions filed under THOSE come back beside the window —
       // the way `:group-ids` cuts `state/list-sessions-page`.
-      const asked = url.searchParams.get('group_limit');
+      const asked = url.searchParams.get('space_limit');
       const after = url.searchParams.get('after');
       const wall = aside && !after
-        ? groupPage(url, asked, url.searchParams.get('group_offset')) : null;
-      const painted = asked != null && wall ? new Set(wall.groups.map((band) => band.id)) : null;
+        ? spacePage(url, asked, url.searchParams.get('space_offset')) : null;
+      const painted = asked != null && wall ? new Set(wall.spaces.map((band) => band.id)) : null;
       const shelved = aside && !after && url.searchParams.get('shelf_limit') !== '0'
         ? found.filter((row) => spacesOf(row).some((id) => !painted || painted.has(id)))
-          .map((row) => ({ ...row, group_ids: spacesOf(row) }))
+          .map((row) => ({ ...row, space_ids: spacesOf(row) }))
         : [];
       const listed = aside ? found.filter((row) => spacesOf(row).length === 0) : found;
       const limit = Number(url.searchParams.get('limit') ?? listed.length) || listed.length;
@@ -2389,23 +2389,23 @@ export function storyFleetFetch(projects: StoryProject[] = STORY_FLEET_PROJECTS)
       const hasMore = from + window.length < listed.length;
       return answer({
         sessions: window,
-        grouped: shelved,
+        space_sessions: shelved,
         total: listed.length,
         has_more: hasMore,
         next_cursor: hasMore && last ? fleetCursor(last) : null,
         ...(after || root ? {} : { overview }),
-        ...(wall ? { session_group_page: wall } : {}),
+        ...(wall ? { space_page: wall } : {}),
       });
     }
-    if (url.pathname === '/v1/session-groups') {
+    if (url.pathname === '/v1/spaces') {
       if ((init?.method ?? 'GET') === 'GET')
-        return answer(groupPage(url, url.searchParams.get('limit'), url.searchParams.get('offset')));
+        return answer(spacePage(url, url.searchParams.get('limit'), url.searchParams.get('offset')));
       const body = sent(init);
-      const group: SessionGroup = {
+      const group: Space = {
         id: `story-group-${made.length + 1}`,
         owner_id: 'local',
         name: typeof body.name === 'string' ? body.name : 'Space',
-        color: groupColor(typeof body.color === 'string' ? body.color : null),
+        color: spaceColor(typeof body.color === 'string' ? body.color : null),
         created_at: Date.now(),
         active_at: Date.now(),
         archived_at: null,
@@ -2415,8 +2415,8 @@ export function storyFleetFetch(projects: StoryProject[] = STORY_FLEET_PROJECTS)
       made.unshift(group);
       return answer(group);
     }
-    if (url.pathname.startsWith('/v1/session-groups/')) {
-      const gid = decodeURIComponent(url.pathname.slice('/v1/session-groups/'.length));
+    if (url.pathname.startsWith('/v1/spaces/')) {
+      const gid = decodeURIComponent(url.pathname.slice('/v1/spaces/'.length));
       const band = bands().find((one) => one.id === gid);
       if (init?.method === 'DELETE') {
         const members = all.filter((row) => !gone.has(row.id) && spacesOf(row).some((id) => id === gid));
@@ -2427,7 +2427,7 @@ export function storyFleetFetch(projects: StoryProject[] = STORY_FLEET_PROJECTS)
         const deleted = members.filter((row) => withSessions && spacesOf(row).length === 0);
         for (const row of deleted) gone.add(row.id);
         return answer({
-          group_id: gid,
+          space_id: gid,
           scattered_session_ids: members.filter((row) => !gone.has(row.id)).map((row) => row.id),
           deleted_session_ids: deleted.map((row) => row.id),
           session_count: members.length,
@@ -2435,7 +2435,7 @@ export function storyFleetFetch(projects: StoryProject[] = STORY_FLEET_PROJECTS)
       }
       const body = sent(init);
       // A band the fixture's own rows named is overridden by a made one with its id.
-      const next: SessionGroup = {
+      const next: Space = {
         ...(band ?? {
           id: gid,
           owner_id: 'local',
@@ -2447,22 +2447,22 @@ export function storyFleetFetch(projects: StoryProject[] = STORY_FLEET_PROJECTS)
         }),
         session_count: band?.session_count ?? 0,
         ...(typeof body.name === 'string' ? { name: body.name } : {}),
-        ...(typeof body.color === 'string' ? { color: groupColor(body.color) } : {}),
+        ...(typeof body.color === 'string' ? { color: spaceColor(body.color) } : {}),
       };
       const held = made.findIndex((one) => one.id === gid);
       if (held === -1) made.push(next);
       else made[held] = next;
       return answer(next);
     }
-    const filing = url.pathname.match(/^\/v1\/sessions\/([^/]+)\/groups\/([^/]+)$/);
+    const filing = url.pathname.match(/^\/v1\/sessions\/([^/]+)\/spaces\/([^/]+)$/);
     if (filing) {
       const [sid, gid] = filing.slice(1).map(decodeURIComponent);
       const row = all.find((one) => one.id === sid);
       const others = (row ? spacesOf(row) : []).filter((id) => id !== gid);
-      const group_ids = init?.method === 'DELETE' ? others : [...others, gid];
-      filed.set(sid, group_ids);
+      const space_ids = init?.method === 'DELETE' ? others : [...others, gid];
+      filed.set(sid, space_ids);
       // Only the ids come back: the name and colour of a Space are read from the Space.
-      return answer({ ...row, group_ids });
+      return answer({ ...row, space_ids });
     }
     return answer({});
   }) as typeof fetch;

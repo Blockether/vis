@@ -6,18 +6,18 @@ import { GatewayError } from '../../lib/gateway';
 import { isIosAppOnMac } from '../../lib/host';
 import { hasHardwarePointer } from '../../lib/pointer';
 import { isKeyboardInputElement } from '../../lib/viewport';
-import type { useProjectSource, useGroupPages } from './project-pages';
+import type { useProjectSource, useSpacePages } from './project-pages';
 import type { useProjectRows, useVisibleRows } from './project-rows';
 import type { useSelectionScope, getRowSelection, SelectionSection } from './project-selection';
 import type { ProjectGroupProps } from './SessionProjectGroups';
 
-/** Where inside the group sheet the reader is standing (`ProjectGroup`). */
+/** Where inside the Space sheet the reader is standing (`ProjectGroup`). */
 export type MenuStep =
   | { kind: 'root' }
   | { kind: 'bulk'; section: SelectionSection }
   | { kind: 'bulk-move'; section: SelectionSection }
   | { kind: 'new' }
-  | { kind: 'group'; id: string }
+  | { kind: 'space'; id: string }
   | { kind: 'delete'; id: string }
   | { kind: 'pick-project'; id: string; to: 'create' | 'import' }
   | { kind: 'colour'; id: string }
@@ -46,15 +46,15 @@ function placeMenu(step: MenuStep, anchor: AnchorBox, point?: { x: number; y: nu
   return { step, anchor, point, at: compact ? { ...at, width } : at };
 }
 
-export function useGroupMenu(
-  { setGroupsRead }: ReturnType<typeof useGroupPages>,
+export function useSpaceActionsMenu(
+  { setSpacesRead }: ReturnType<typeof useSpacePages>,
   {
     selectionScope, clearAnchor, setSelection,
   }: ReturnType<typeof useSelectionScope>,
   { selectedIds, selecting, clearPicks, exitSelectMode }: ReturnType<typeof getRowSelection>,
 ) {
   // Space names edit in their bands; the sheet holds only actions that need a choice.
-  const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null);
+  const [renamingSpaceId, setRenamingSpaceId] = useState<string | null>(null);
   const [settingsTarget, setSettingsTarget] = useState<SettingsTarget | null>(null);
   const [menu, setMenu] = useState<ReturnType<typeof placeMenu>>(null);
   const bulkMenu = menu?.step.kind === 'bulk' || menu?.step.kind === 'bulk-move' ? menu.step : null;
@@ -106,7 +106,7 @@ export function useGroupMenu(
     setFailure(null);
     try {
       await act();
-      setGroupsRead((count) => count + 1);
+      setSpacesRead((count) => count + 1);
       if (next === 'close') setMenu(null);
       else goTo(next);
     } catch (failed) {
@@ -123,23 +123,23 @@ export function useGroupMenu(
     setIsBusy(false);
   };
   return {
-    renamingGroupId, setRenamingGroupId, settingsTarget, setSettingsTarget, menu, setMenu, bulkMenu,
+    renamingSpaceId, setRenamingSpaceId, settingsTarget, setSettingsTarget, menu, setMenu, bulkMenu,
     startSelectMode, runBulk, typed, setTyped, failure, setFailure, isBusy, setIsBusy, isRenamingProject,
     setIsRenamingProject, openMenu, goTo, attempt,
   };
 }
 
-export function getGroupActions(
+export function getSpaceActions(
   { root, sessions, conn, getClient }: ReturnType<typeof useProjectSource>,
-  { setGroupsRead }: ReturnType<typeof useGroupPages>,
+  { setSpacesRead }: ReturnType<typeof useSpacePages>,
   { setRefiled, setPendingBulk }: ReturnType<typeof useProjectRows>,
   { painted }: ReturnType<typeof useVisibleRows>,
-  { setMenu, setFailure, setIsBusy, goTo, attempt }: ReturnType<typeof useGroupMenu>,
+  { setMenu, setFailure, setIsBusy, goTo, attempt }: ReturnType<typeof useSpaceActionsMenu>,
 ) {
-  // Deleting a group answers what becomes of its sessions; the menu returns to its root.
-  const deleteGroup = (id: string, sessions: 'detach' | 'with-sessions') =>
+  // Deleting a Space answers what becomes of its sessions; the menu returns to its root.
+  const deleteSpace = (id: string, sessions: 'detach' | 'with-sessions') =>
     void attempt(async () => {
-      const { detached, deleted } = await getClient(conn).deleteSessionGroup(id, sessions);
+      const { detached, deleted } = await getClient(conn).deleteSpace(id, sessions);
       setRefiled((kept) => {
         const next = new Map(kept);
         for (const sid of [...detached, ...deleted]) next.delete(sid);
@@ -147,7 +147,7 @@ export function getGroupActions(
       });
     }, { kind: 'root' });
   // ARCHIVE ALL ASKS FIRST (#387). A dry run of the same scope gives the count: under a query
-  // the rows that it matched, otherwise this project's sessions outside a group. The gateway
+  // the rows that it matched, otherwise this project's sessions outside a Space. The gateway
   // never archives a working session; the sheet says how many stay.
   const archiveAll = async (ids?: string[], preview?: string[]) => {
     const dryRun = preview === undefined;
@@ -172,7 +172,7 @@ export function getGroupActions(
           }
           return next;
         });
-        setGroupsRead((read) => read + 1);
+        setSpacesRead((read) => read + 1);
         if (done.working.length > 0) {
           goTo({ kind: 'archived-all', archived: done.archived.length, working: done.working.length });
         } else {
@@ -186,14 +186,14 @@ export function getGroupActions(
       setIsBusy(false);
     });
   };
-  return { deleteGroup, archiveAll };
+  return { deleteSpace, archiveAll };
 }
 
 export function useProjectPicks(
   { group, projectActions, picking }: ProjectGroupProps,
   { root, conn }: ReturnType<typeof useProjectSource>,
   { pickedRoots, clearPicks }: ReturnType<typeof getRowSelection>,
-  { openMenu, setMenu }: ReturnType<typeof useGroupMenu>,
+  { openMenu, setMenu }: ReturnType<typeof useSpaceActionsMenu>,
 ) {
   // SELECTING PROJECTS. Shift or Command (Control off Apple) on the header selects it like a
   // session row; a plain click folds it and ends the selection. Delete asks once, on the

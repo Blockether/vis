@@ -255,11 +255,19 @@ fn rehearse(prior: Option<&Path>) {
     let (daemon, port) = super::start_command(original(), &test.root, &project);
     test.daemon = Some(daemon);
     let pid = ensure(port)["id"].as_str().unwrap().to_owned();
+    // The old gateway says group, the new one says Space.
+    let route = |is_old| {
+        if is_old {
+            "/v1/session-groups"
+        } else {
+            "/v1/spaces"
+        }
+    };
     let create = |name, color| {
         send_json(
             port,
             "POST",
-            "/v1/session-groups",
+            route(prior.is_some()),
             json!({"project_id":pid,"name":name,"color":color}),
             201,
         )["id"]
@@ -273,7 +281,7 @@ fn rehearse(prior: Option<&Path>) {
     send_json(
         port,
         "PATCH",
-        &format!("/v1/session-groups/{archived}"),
+        &format!("{}/{archived}", route(prior.is_some())),
         json!({"archived":true}),
         200,
     );
@@ -284,7 +292,7 @@ fn rehearse(prior: Option<&Path>) {
         if prior.is_some() {
             json!({"root":project,"project_id":pid,"group_id":gid,"runtime_id":"toy","title":"Kept"})
         } else {
-            json!({"root":project,"project_id":pid,"group_ids":[gid],"runtime_id":"toy","title":"Kept"})
+            json!({"root":project,"project_id":pid,"space_ids":[gid],"runtime_id":"toy","title":"Kept"})
         },
         201,
     );
@@ -317,7 +325,7 @@ fn rehearse(prior: Option<&Path>) {
         ] {
             assert_eq!(row["entry_id"], id);
             assert_eq!(row["thread_id"], thread);
-            assert_eq!(row["group_id"], gid);
+            assert_eq!(row[if is_old { "group_id" } else { "space_id" }], gid);
             assert_eq!(row["author_session_id"], sid);
             assert_eq!(row["content"], text);
         }
@@ -341,18 +349,18 @@ fn rehearse(prior: Option<&Path>) {
         if is_old {
             assert_eq!(saved["group_id"], gid);
         } else {
-            assert_eq!(saved["group_ids"], json!([gid]));
+            assert_eq!(saved["space_ids"], json!([gid]));
         }
         assert_eq!(saved["title"], "Kept");
         let list = |filter: &str| {
             let page = send_json(
                 port,
                 "GET",
-                &format!("/v1/session-groups?project={pid}{filter}"),
+                &format!("{}?project={pid}{filter}", route(is_old)),
                 Value::Null,
                 200,
             );
-            page["groups"]
+            page[if is_old { "groups" } else { "spaces" }]
                 .as_array()
                 .unwrap()
                 .iter()
@@ -407,11 +415,11 @@ fn rehearse(prior: Option<&Path>) {
         let denied = send_json(
             port,
             "GET",
-            &format!("{entries}?group_id={empty}"),
+            &format!("{entries}?space_id={empty}"),
             Value::Null,
             404,
         );
-        assert_eq!(denied["error"]["type"], "group-not-found");
+        assert_eq!(denied["error"]["type"], "space-not-found");
         stop(&mut test);
     }
     for path in unavailable {
@@ -438,11 +446,11 @@ fn rehearse(prior: Option<&Path>) {
     let private_data = || {
         use vis_store::{ArchiveFilter, CouncilStore, NavigationStore};
         let store = vis_store_sqlite::SqliteStore::open(home.join("vis.mdb")).unwrap();
-        let mut groups = store.group_list(None, ArchiveFilter::Include).unwrap();
-        groups.sort_by(|a, b| a.id.cmp(&b.id));
+        let mut spaces = store.space_list(None, ArchiveFilter::Include).unwrap();
+        spaces.sort_by(|a, b| a.id.cmp(&b.id));
         let pages = [&gid, &empty, &archived]
-            .map(|group| store.council_page(group, None, false, 0, 3).unwrap());
-        (groups, pages)
+            .map(|space| store.council_page(space, None, false, 0, 3).unwrap());
+        (spaces, pages)
     };
     let original_data = private_data();
     let mut ids = [&gid, &empty, &archived];

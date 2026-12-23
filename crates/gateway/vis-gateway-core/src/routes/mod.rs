@@ -12,7 +12,6 @@ mod extensions;
 mod files;
 mod gateway;
 mod generation;
-mod groups;
 mod health;
 mod inference_media;
 mod manual;
@@ -26,6 +25,7 @@ mod review;
 mod routing;
 mod secrets;
 pub(crate) mod sessions;
+mod spaces;
 pub use sessions::VerifiedBlock;
 
 pub(crate) use sessions::session_usage;
@@ -62,7 +62,7 @@ pub(super) const AREAS: &[Area] = &[
     health::ROUTES,
     manual::ROUTES,
     mcp::ROUTES,
-    groups::ROUTES,
+    spaces::ROUTES,
     projects::ROUTES,
     prompt_audit::ROUTES,
     review::ROUTES,

@@ -54,8 +54,8 @@ pub(super) const VISIBLE: &str = "WITH visible AS (
     WHERE st.parent_state_id IS NULL AND s.owner_id=?1 AND s.claimed_at IS NOT NULL AND s.parent_state_id IS NULL
       AND s.forked_from_session_id IS NULL AND s.imported_from IS NULL AND s.external_id IS NULL
       AND (s.project_id IS NULL OR EXISTS (SELECT 1 FROM project p WHERE p.id=s.project_id AND p.owner_id=?1))
-      AND NOT EXISTS (SELECT 1 FROM session_group_member m JOIN session_group g ON g.id=m.group_id WHERE m.session_id=s.id AND g.owner_id<>?1)
-      AND (?2 IS NULL OR s.project_id=?2) AND (?3 IS NULL OR EXISTS (SELECT 1 FROM session_group_member m WHERE m.session_id=s.id AND m.group_id=?3))
+      AND NOT EXISTS (SELECT 1 FROM space_member m JOIN space g ON g.id=m.space_id WHERE m.session_id=s.id AND g.owner_id<>?1)
+      AND (?2 IS NULL OR s.project_id=?2) AND (?3 IS NULL OR EXISTS (SELECT 1 FROM space_member m WHERE m.session_id=s.id AND m.space_id=?3))
       AND (?4 IS NULL OR s.id=?4))";
 
 #[cfg(test)]
@@ -74,8 +74,8 @@ impl Binding {
             ),
             View::Groups => (
                 "SELECT g.id,g.name,count(*) AS sessions FROM visible v
-                 JOIN session_group_member m ON m.session_id=v.id
-                 JOIN session_group g ON g.id=m.group_id
+                 JOIN space_member m ON m.session_id=v.id
+                 JOIN space g ON g.id=m.space_id
                  WHERE ?5='' OR instr(lower(g.name),lower(?5))>0 GROUP BY g.id,g.name",
                 "lower(name),id",
             ),

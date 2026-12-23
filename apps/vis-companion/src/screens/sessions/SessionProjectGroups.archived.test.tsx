@@ -6,11 +6,11 @@ import userEvent from '@testing-library/user-event';
 import type { SessionRowCommands } from '../../components/SessionList';
 import { STORY_FLEET_CONNS, STORY_NEWER_PROJECT } from '../../dev/story-data';
 import { ALL_SPACES, GatewayError, type GatewayClient } from '../../lib/gateway';
-import type { Session, SessionGroup } from '../../lib/wire.generated';
+import type { Session, Space } from '../../lib/wire.generated';
 import type { ArchiveView, BandWindow, GatewayConn } from '../../lib/types';
 import { SHELF_ROWS } from './agent-nesting';
 import { MachineSpaces, ProjectGroup, type ProjectCreation } from './SessionProjectGroups';
-import { sessionGroup } from '../../test-wire';
+import { spaceRow } from '../../test-wire';
 
 const conn = STORY_FLEET_CONNS[0];
 const ROOT = STORY_NEWER_PROJECT.root;
@@ -23,8 +23,8 @@ const MENU = 'Spaces';
 const ARCHIVED_BANDS: BandWindow = { limit: 15, offset: 0 };
 
 /** Still active, and it holds one active session and one a reader archived inside it. */
-const WALLET: SessionGroup = sessionGroup({
-  id: 'group-wallet',
+const WALLET: Space = spaceRow({
+  id: 'space-wallet',
   owner_id: 'local',
   name: 'Wallet work',
   color: 'blue',
@@ -32,8 +32,8 @@ const WALLET: SessionGroup = sessionGroup({
 });
 
 /** Archived whole, with its one session: a band the project only paints while revealing. */
-const RECEIPTS: SessionGroup = sessionGroup({
-  id: 'group-receipts',
+const RECEIPTS: Space = spaceRow({
+  id: 'space-receipts',
   owner_id: 'local',
   name: 'Receipts',
   color: 'amber',
@@ -42,17 +42,17 @@ const RECEIPTS: SessionGroup = sessionGroup({
 });
 
 const [FIRST, SECOND, THIRD, FOURTH] = STORY_NEWER_PROJECT.rows;
-const ACTIVE: Session = { ...FIRST, group_ids: [WALLET.id] };
+const ACTIVE: Session = { ...FIRST, space_ids: [WALLET.id] };
 /** Archived inside a group that is STILL ACTIVE: the group's own business, not this list's. */
-const AWAY_IN_ACTIVE: Session = { ...SECOND, group_ids: [WALLET.id], archived_at: 1730000100 };
-const AWAY_FILED: Session = { ...THIRD, group_ids: [RECEIPTS.id], archived_at: 1730000200 };
+const AWAY_IN_ACTIVE: Session = { ...SECOND, space_ids: [WALLET.id], archived_at: 1730000100 };
+const AWAY_FILED: Session = { ...THIRD, space_ids: [RECEIPTS.id], archived_at: 1730000200 };
 const AWAY_LOOSE: Session = { ...FOURTH, archived_at: 1730000300 };
 
 type Page = {
   rows: Session[];
   total: number;
   awaiting: Session[];
-  grouped: Session[];
+  spaceSessions: Session[];
   nextCursor: string;
 };
 
@@ -61,23 +61,23 @@ const ACTIVE_PAGE: Page = {
   rows: [],
   total: 0,
   awaiting: [],
-  grouped: [ACTIVE],
+  spaceSessions: [ACTIVE],
   nextCursor: '',
 };
 
 /**
- * What `?archived=only&grouped=aside` answers: the loose archived rows in the window, every
+ * What `?archived=only&spaces=aside` answers: the loose archived rows in the window, every
  * filed archived row beside it — including the one filed under a group that is still active.
  */
 const ARCHIVE_PAGE: Page = {
   rows: [AWAY_LOOSE],
   total: 1,
   awaiting: [],
-  grouped: [AWAY_FILED, AWAY_IN_ACTIVE],
+  spaceSessions: [AWAY_FILED, AWAY_IN_ACTIVE],
   nextCursor: '',
 };
 
-const EMPTY_PAGE: Page = { rows: [], total: 0, awaiting: [], grouped: [], nextCursor: '' };
+const EMPTY_PAGE: Page = { rows: [], total: 0, awaiting: [], spaceSessions: [], nextCursor: '' };
 
 type Machine = Record<string, unknown>;
 
@@ -85,7 +85,7 @@ type Machine = Record<string, unknown>;
  * A machine that answers each view with its own page, and holds NOTHING of the archive:
  * this device has only ever read the active list, so a reveal has to go and ask.
  */
-function machine(archive: Page = ARCHIVE_PAGE, archivedBands: SessionGroup[] = [RECEIPTS]) {
+function machine(archive: Page = ARCHIVE_PAGE, archivedBands: Space[] = [RECEIPTS]) {
   return {
     base: 'https://story.example.com',
     heldProjectPage: (
@@ -107,11 +107,11 @@ function machine(archive: Page = ARCHIVE_PAGE, archivedBands: SessionGroup[] = [
       ) => (view === 'only' ? archive : ACTIVE_PAGE),
     ),
     isSessionDeleted: () => false,
-    heldSessionGroups: () => null,
-    headSessionGroups: () => null,
+    heldSpaces: () => null,
+    headSpaces: () => null,
     // THE WALL ANSWERS FOR ITSELF: one page of bands carries the whole wall's own tally, and
     // that is what the reveal counts beside the rows it painted.
-    listSessionGroups: vi.fn(
+    listSpaces: vi.fn(
       async (
         _signal?: AbortSignal,
         view: ArchiveView = 'exclude',
@@ -119,7 +119,7 @@ function machine(archive: Page = ARCHIVE_PAGE, archivedBands: SessionGroup[] = [
       ) => {
         const groups = view === 'only' ? archivedBands : [WALLET];
         return {
-          groups,
+          spaces: groups,
           total: groups.length,
           session_total: groups.reduce((sum, group) => sum + group.session_count, 0),
           limit: bands?.limit ?? null,
@@ -128,7 +128,7 @@ function machine(archive: Page = ARCHIVE_PAGE, archivedBands: SessionGroup[] = [
         };
       },
     ),
-    setSessionInGroup: vi.fn(async () => ACTIVE),
+    setSessionInSpace: vi.fn(async () => ACTIVE),
   };
 }
 
@@ -138,7 +138,7 @@ function archivableMachine() {
   let archived = false;
   return {
     ...client,
-    updateSessionGroup: vi.fn(async (_gid: string, fields: { archived: boolean }) => {
+    updateSpace: vi.fn(async (_gid: string, fields: { archived: boolean }) => {
       archived = fields.archived;
       return { ...WALLET, archived_at: archived ? 1730000400 : null };
     }),
@@ -151,9 +151,9 @@ function archivableMachine() {
       _persistHead?: boolean,
       view: ArchiveView = 'exclude',
     ) => (view === 'only'
-      ? { ...EMPTY_PAGE, grouped: archived ? [ACTIVE] : [] }
+      ? { ...EMPTY_PAGE, spaceSessions: archived ? [ACTIVE] : [] }
       : archived ? EMPTY_PAGE : ACTIVE_PAGE)),
-    listSessionGroups: vi.fn(async (
+    listSpaces: vi.fn(async (
       _signal?: AbortSignal,
       view: ArchiveView = 'exclude',
       bands?: BandWindow,
@@ -162,7 +162,7 @@ function archivableMachine() {
         ? [{ ...WALLET, session_count: 1, archived_at: archived ? 1730000400 : null }]
         : [];
       return {
-        groups,
+        spaces: groups,
         total: groups.length,
         session_total: groups.length,
         limit: bands?.limit ?? null,
@@ -289,9 +289,9 @@ function painted(scope: HTMLElement = document.body): (string | null)[] {
 async function press(
   user: ReturnType<typeof userEvent.setup>,
   verb: string,
-  set: 'groups' | 'sessions' = 'groups',
+  set: 'spaces' | 'sessions' = 'spaces',
 ): Promise<void> {
-  const name = set === 'groups' ? MENU : STORY_NEWER_PROJECT.name;
+  const name = set === 'spaces' ? MENU : STORY_NEWER_PROJECT.name;
   await user.click(await screen.findByRole('button', { name: `Actions for ${name}` }));
   await user.click(within(screen.getByRole('dialog', { name })).getByText(verb));
 }
@@ -313,7 +313,7 @@ describe('a project shows the sessions it archived', () => {
     await press(user, 'Show archived Spaces');
     expect(painted(await band('Receipts'))).toEqual([AWAY_FILED.id]);
     expect(painted()).toEqual([AWAY_FILED.id]);
-    expect(client.listSessionGroups).toHaveBeenLastCalledWith(
+    expect(client.listSpaces).toHaveBeenLastCalledWith(
       expect.any(AbortSignal),
       'only',
       ARCHIVED_BANDS,
@@ -329,9 +329,9 @@ describe('a project shows the sessions it archived', () => {
 
   it('takes the archive wall from the matching project page without a separate read', async () => {
     const client = machine();
-    const page = (groups: SessionGroup[], bands?: BandWindow) => ({
-      groups, total: groups.length,
-      session_total: groups.reduce((sum, group) => sum + group.session_count, 0),
+    const page = (spaces: Space[], bands?: BandWindow) => ({
+      spaces, total: spaces.length,
+      session_total: spaces.reduce((sum, group) => sum + group.session_count, 0),
       limit: bands?.limit ?? null, offset: bands?.offset ?? 0, has_more: false,
     });
     const bundled = vi.fn(async (
@@ -339,8 +339,8 @@ describe('a project shows the sessions it archived', () => {
       _signal?: AbortSignal, _persistHead?: boolean, view: ArchiveView = 'exclude',
       bands?: BandWindow,
     ) => view === 'only'
-      ? { ...ARCHIVE_PAGE, groupPage: page([RECEIPTS], bands) }
-      : { ...ACTIVE_PAGE, groupPage: page([WALLET], bands) });
+      ? { ...ARCHIVE_PAGE, spacePage: page([RECEIPTS], bands) }
+      : { ...ACTIVE_PAGE, spacePage: page([WALLET], bands) });
     const { user } = mount({ ...client, listProjectPage: bundled });
     await band('Wallet work');
 
@@ -348,7 +348,7 @@ describe('a project shows the sessions it archived', () => {
     expect(painted(await band('Receipts'))).toEqual([AWAY_FILED.id]);
     await press(user, 'Show archived sessions', 'sessions');
     await waitFor(() => expect(painted()).toEqual([AWAY_FILED.id, AWAY_LOOSE.id]));
-    expect(client.listSessionGroups).not.toHaveBeenCalled();
+    expect(client.listSpaces).not.toHaveBeenCalled();
   });
 
   it('remembers an archived group view without archiving loose sessions', async () => {
@@ -399,7 +399,7 @@ describe('a project shows the sessions it archived', () => {
       ...machine(EMPTY_PAGE, []),
       heldProjectPage: () => EMPTY_PAGE,
       listProjectPage: async () => EMPTY_PAGE,
-      listSessionGroups: async () => ({ groups: [], total: 0 }),
+      listSpaces: async () => ({ spaces: [], total: 0 }),
     }, [], vi.fn());
     await user.click(await screen.findByRole('button', { name: `Actions for ${STORY_NEWER_PROJECT.name}` }));
     await settle();
@@ -430,7 +430,7 @@ describe('a project shows the sessions it archived', () => {
     expect(client.listProjectPage).toHaveBeenCalledWith(
       ROOT, 10, '', expect.any(Map), expect.any(AbortSignal), true, 'only', undefined, true, 0,
     );
-    expect(client.listSessionGroups).toHaveBeenLastCalledWith(
+    expect(client.listSpaces).toHaveBeenLastCalledWith(
       expect.any(AbortSignal),
       'only',
       ARCHIVED_BANDS,
@@ -444,7 +444,7 @@ describe('a project shows the sessions it archived', () => {
 
     await user.click(screen.getByRole('button', { name: 'Actions for Wallet work' }));
     await user.click(within(screen.getByRole('dialog', { name: MENU })).getByText('Archive Space'));
-    await waitFor(() => expect(client.updateSessionGroup).toHaveBeenCalledWith(WALLET.id, { archived: true }));
+    await waitFor(() => expect(client.updateSpace).toHaveBeenCalledWith(WALLET.id, { archived: true }));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Space Wallet work' })).toBeNull());
     expect(painted()).toEqual([]);
 
@@ -456,7 +456,7 @@ describe('a project shows the sessions it archived', () => {
     expect(within(wallet).queryByRole('button', { name: 'Unarchive' })).toBeNull();
     await user.click(within(wallet).getByRole('button', { name: 'Actions for Wallet work' }));
     await user.click(within(screen.getByRole('dialog', { name: MENU })).getByText('Unarchive Space'));
-    await waitFor(() => expect(client.updateSessionGroup).toHaveBeenCalledWith(WALLET.id, { archived: false }));
+    await waitFor(() => expect(client.updateSpace).toHaveBeenCalledWith(WALLET.id, { archived: false }));
     await waitFor(() => expect(screen.queryByText('ARCHIVED')).toBeNull());
     expect(painted(await band('Wallet work'))).toEqual([ACTIVE.id]);
   });
@@ -466,16 +466,16 @@ describe('a project shows the sessions it archived', () => {
     const { user } = mount(client);
     await band('Wallet work');
     const pageReads = client.listProjectPage.mock.calls.length;
-    const groupReads = client.listSessionGroups.mock.calls.length;
+    const spaceReads = client.listSpaces.mock.calls.length;
 
     await user.click(screen.getByRole('button', { name: 'Actions for Wallet work' }));
     await user.click(within(screen.getByRole('dialog', { name: MENU })).getByText('Archive Space'));
     await waitFor(() => expect(client.listProjectPage.mock.calls.length).toBeGreaterThan(pageReads));
-    await waitFor(() => expect(client.listSessionGroups.mock.calls.length).toBeGreaterThan(groupReads));
+    await waitFor(() => expect(client.listSpaces.mock.calls.length).toBeGreaterThan(spaceReads));
     await press(user, 'Show archived Spaces');
     await band('Wallet work');
     // Another client restores the group without notifying this view.
-    await client.updateSessionGroup(WALLET.id, { archived: false });
+    await client.updateSpace(WALLET.id, { archived: false });
 
     await press(user, 'Hide archived Spaces');
     await waitFor(() => expect(painted()).toEqual([ACTIVE.id]));
@@ -493,7 +493,7 @@ describe('a project shows the sessions it archived', () => {
   });
   it('keeps a busy group visible and explains why archiving was refused', async () => {
     const client = archivableMachine();
-    client.updateSessionGroup.mockRejectedValueOnce(
+    client.updateSpace.mockRejectedValueOnce(
       new GatewayError(409, 'session-busy', { error: { type: 'session-busy', session_id: ACTIVE.id } }),
     );
     const { user } = mount(client);

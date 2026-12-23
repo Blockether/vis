@@ -36,7 +36,7 @@ if _TYPE_CHECKING:
     from blockether.vis._declare import Extension, Setting
     from blockether.vis._entities.attachment import Attachment
     from blockether.vis._entities.council import Council
-    from blockether.vis._entities.group import Group
+    from blockether.vis._entities.space import Space
     from blockether.vis._entities.inputrequest import InputRequest
     from blockether.vis._entities.model import Model
     from blockether.vis._entities.session import Session
@@ -47,7 +47,7 @@ if _TYPE_CHECKING:
 _ENTITIES = {
     "Attachment": "attachment",
     "Council": "council",
-    "Group": "group",
+    "Space": "space",
     "InputRequest": "inputrequest",
     "Model": "model",
     "Session": "session",
@@ -98,7 +98,7 @@ __all__ = [
     "Client",
     "Council",
     "Extension",
-    "Group",
+    "Space",
     "InputRequest",
     "Model",
     "Session",

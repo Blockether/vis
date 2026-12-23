@@ -112,7 +112,7 @@ def test_council_pages_and_messages_keep_the_handle_binding(is_async):
     entry = {
         "entry_id": 2,
         "thread_id": 1,
-        "group_id": "team",
+        "space_id": "team",
         "content": "ping",
         "author_session_id": "agent",
         "created_at": 1,
@@ -144,7 +144,7 @@ def test_council_pages_and_messages_keep_the_handle_binding(is_async):
             )
         )
         if suffix == "":
-            return 200, {"group_ids": ["team"], "activation_id": None}
+            return 200, {"space_ids": ["team"], "activation_id": None}
         if suffix == "/entries/2" or method == "POST":
             return 200, entry
         return 200, {
@@ -193,7 +193,7 @@ def test_council_pages_and_messages_keep_the_handle_binding(is_async):
         (
             "GET",
             "/threads",
-            {"group_id": ["team"], "after": ["0"], "limit": ["50"]},
+            {"space_id": ["team"], "after": ["0"], "limit": ["50"]},
             None,
         ),
         (
@@ -201,7 +201,7 @@ def test_council_pages_and_messages_keep_the_handle_binding(is_async):
             "/entries",
             {},
             {
-                "group_id": "team",
+                "space_id": "team",
                 "activation_id": None,
                 "content": "ping",
                 "idempotency_key": "message",
@@ -211,7 +211,7 @@ def test_council_pages_and_messages_keep_the_handle_binding(is_async):
             "POST",
             "/wake",
             {},
-            {"group_id": "team", "content": "ping", "idempotency_key": "once"},
+            {"space_id": "team", "content": "ping", "idempotency_key": "once"},
         ),
     ]
 

@@ -353,7 +353,7 @@ impl Registry {
         }
     }
 
-    /// Store group and session overrides in the shared scoped-setting rows.
+    /// Store session overrides in the shared scoped-setting rows.
     /// Global and project definitions still use the host.
     pub fn with_scoped_store(mut self, store: Rc<dyn crate::store::Store>) -> Self {
         self.scoped_store = Some(store);

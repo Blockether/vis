@@ -47,7 +47,7 @@ function row(rename = vi.fn(async () => {})) {
   render(
     <SessionRow
       session={STORY_SESSION_ROW}
-      group={null}
+      space={null}
       draft={EMPTY_DRAFT_MESSAGE}
       conn={conn}
       needle=""
@@ -67,7 +67,7 @@ it.each([
   render(
     <SessionRow
       session={{ ...STORY_SESSION_ROW, title }}
-      group={null}
+      space={null}
       draft={{ ...EMPTY_DRAFT_MESSAGE, text }}
       conn={conn}
       needle=""

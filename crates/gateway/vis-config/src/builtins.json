@@ -65,7 +65,6 @@
     "scopes": [
       "global",
       "project",
-      "group",
       "session"
     ],
     "type": "boolean",
@@ -111,7 +110,6 @@
     "scopes": [
       "global",
       "project",
-      "group",
       "session"
     ],
     "type": "boolean",
@@ -136,7 +134,6 @@
     "scopes": [
       "global",
       "project",
-      "group",
       "session"
     ],
     "type": "boolean",
@@ -150,7 +147,6 @@
     "scopes": [
       "global",
       "project",
-      "group",
       "session"
     ],
     "type": "boolean",
@@ -345,7 +341,6 @@
     "scopes": [
       "global",
       "project",
-      "group",
       "session"
     ],
     "type": "boolean",
@@ -394,7 +389,6 @@
     "scopes": [
       "global",
       "project",
-      "group",
       "session"
     ],
     "type": "enum",
@@ -432,7 +426,6 @@
     "scopes": [
       "global",
       "project",
-      "group",
       "session"
     ],
     "type": "boolean",

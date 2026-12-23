@@ -5,9 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { STORY_FLEET_CONNS, STORY_NEWER_PROJECT } from '../../dev/story-data';
 import type { GatewayClient } from '../../lib/gateway';
-import type { Session, SessionGroup } from '../../lib/wire.generated';
+import type { Session, Space } from '../../lib/wire.generated';
 import { MachineSpaces, ProjectGroup, type SessionRowsContext } from './SessionProjectGroups';
-import { sessionGroup } from '../../test-wire';
+import { spaceRow } from '../../test-wire';
 
 const renders = vi.hoisted(() => new Map<string, number>());
 
@@ -23,38 +23,38 @@ vi.mock('../../components/SessionList', async (importOriginal) => {
 
 const conn = STORY_FLEET_CONNS[0];
 const ROOT = STORY_NEWER_PROJECT.root;
-const GROUP = 'busy-group';
+const GROUP = 'busy-space';
 
 function row(id: string): Session {
   return {
     ...STORY_NEWER_PROJECT.rows[0],
-    id, title: id, group_ids: [GROUP], live: false, is_awaiting_input: false,
+    id, title: id, space_ids: [GROUP], live: false, is_awaiting_input: false,
     awaiting_input_count: 0, is_unread: false, unread_answers: 0, archived_at: null,
   };
 }
 
 function mount({ carried = false } = {}) {
   const server = { rows: Array.from({ length: 12 }, (_, index) => row(`filed-${index}`)) };
-  const group: SessionGroup = sessionGroup({
+  const group: Space = spaceRow({
     id: GROUP, name: 'Busy work', color: 'blue',
     session_count: server.rows.length,
   });
   const wall = () => ({
-    groups: [structuredClone(group)], total: 1,
+    spaces: [structuredClone(group)], total: 1,
     session_total: server.rows.length, offset: 0, limit: null, has_more: false,
   });
   // Each read answers with fresh copies, as the gateway does.
   const client = {
     base: conn.url,
     heldProjectPage: () => null,
-    heldSessionGroups: () => null,
+    heldSpaces: () => null,
     // The wall the last fleet head carried, or none, as from an older gateway.
-    headSessionGroups: vi.fn(() => (carried ? wall() : null)),
+    headSpaces: vi.fn(() => (carried ? wall() : null)),
     isSessionDeleted: () => false,
     listProjectPage: vi.fn(async () => ({
-      rows: [], total: 0, awaiting: [], grouped: structuredClone(server.rows), nextCursor: '',
+      rows: [], total: 0, awaiting: [], spaceSessions: structuredClone(server.rows), nextCursor: '',
     })),
-    listSessionGroups: vi.fn(async () => wall()),
+    listSpaces: vi.fn(async () => wall()),
     prefetchTranscript: vi.fn(),
   };
   const context: SessionRowsContext = {
@@ -101,12 +101,12 @@ function mount({ carried = false } = {}) {
     /** A fleet read moved this machine: the page and the groups are read again. */
     async refresh() {
       const pages = client.listProjectPage.mock.calls.length;
-      const walls = client.listSessionGroups.mock.calls.length;
+      const walls = client.listSpaces.mock.calls.length;
       revision += 1;
       view.rerender(project());
       await waitFor(() => {
         expect(client.listProjectPage.mock.calls.length).toBeGreaterThan(pages);
-        expect(client.listSessionGroups.mock.calls.length).toBeGreaterThan(walls);
+        expect(client.listSpaces.mock.calls.length).toBeGreaterThan(walls);
       });
       await act(async () => {});
     },
@@ -160,14 +160,14 @@ describe('session group revalidation', () => {
   // wall twice. The fleet read on show moves `reads`, and that alone reads the wall.
   it('reads the wall for a new fleet read, not for showing again', async () => {
     const { client, show, refresh } = mount();
-    await waitFor(() => expect(client.listSessionGroups).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(client.listSpaces).toHaveBeenCalledTimes(1));
 
     await show(false);
     await show(true);
-    expect(client.listSessionGroups).toHaveBeenCalledTimes(1);
+    expect(client.listSpaces).toHaveBeenCalledTimes(1);
 
     await refresh();
-    expect(client.listSessionGroups).toHaveBeenCalledTimes(2);
+    expect(client.listSpaces).toHaveBeenCalledTimes(2);
   });
 
   // Regression, user report in this Vis session: each fleet read made every project on
@@ -175,10 +175,10 @@ describe('session group revalidation', () => {
   it('takes the live wall from the fleet head, without a read of its own', async () => {
     const { client, move } = mount({ carried: true });
     await waitFor(() => expect(document.querySelectorAll('[data-session-id]')).toHaveLength(12));
-    const asked = client.headSessionGroups.mock.calls.length;
+    const asked = client.headSpaces.mock.calls.length;
 
     await move();
-    expect(client.headSessionGroups.mock.calls.length).toBeGreaterThan(asked);
-    expect(client.listSessionGroups).not.toHaveBeenCalled();
+    expect(client.headSpaces.mock.calls.length).toBeGreaterThan(asked);
+    expect(client.listSpaces).not.toHaveBeenCalled();
   });
 });

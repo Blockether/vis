@@ -13,7 +13,7 @@ and Capacitor 8. Native push uses the [notification relay](../../crates/relay/RE
 | Voice dictation | Upload WAV and follow `GET /v1/sessions/:sid/voice/jobs/:id/events`. Match events by the `voice.job` name. The job stream is separate from session events and shows upload and transcription progress separately. |
 | Settings | Read `GET /v1/settings?channel=all`. The gateway saves toggles for both Companion and TUI. |
 | Themes | The app saves the choice locally. The catalog is in `src/lib/themes.generated.{css,ts}`. |
-| Group colours | The gateway saves each group's palette token. `src/lib/group-colors.generated.ts` and `src/lib/themes.generated.css` keep hues consistent across themes and devices. |
+| Space colours | The gateway saves each Space's palette token. `src/lib/space-colors.generated.ts` and `src/lib/themes.generated.css` keep hues consistent across themes and devices. |
 | Multiple gateways | Save and switch between gateways over LAN, Tailscale or cloudflared. |
 
 ## Connect from anywhere: Tailscale or cloudflared

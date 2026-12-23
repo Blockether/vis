@@ -6,7 +6,7 @@ import type { SseEvent } from '../lib/types';
 import { STORY_GOAL } from '../dev/story-data';
 import { GatewayClient } from '../lib/gateway';
 import { listSession, renderSessionsScreen, sessionsWindow } from './sessions-screen-harness';
-import { sessionGroup } from '../test-wire';
+import { spaceRow } from '../test-wire';
 
 /** Let every poll, repaint and effect that fits inside `ms` happen. */
 const settle = async (ms = 0) => {
@@ -404,7 +404,7 @@ describe('a session list carried by the fleet stream', () => {
     const parked = listSession({
       id: 'p1',
       title: 'Parked',
-      group_ids: ['g1'],
+      space_ids: ['g1'],
       live: true,
       status: 'running',
       current_turn_id: 't1',
@@ -415,8 +415,8 @@ describe('a session list carried by the fleet stream', () => {
       machines: [
         {
           sessions: [parked],
-          groups: [
-            sessionGroup({ id: 'g1', name: 'Waiting work', color: 'blue', session_count: 1 }),
+          spaces: [
+            spaceRow({ id: 'g1', name: 'Waiting work', color: 'blue', session_count: 1 }),
           ],
         },
       ],
@@ -550,7 +550,7 @@ describe('a session list carried by the fleet stream', () => {
     const view = renderSessionsScreen({
       machines: [{
         sessions: [listSession({ id: 's1', title: 'First' })],
-        groups: [],
+        spaces: [],
       }],
       subscriptions: fleet.hub as never,
     });
@@ -558,17 +558,17 @@ describe('a session list carried by the fleet stream', () => {
     fleet.hub.gatewayUrl = view.conns[0]!.url;
     await settle(200);
 
-    view.setGroups(0, [sessionGroup({ ...original, name: 'Arriving group' })]);
+    view.setSpaces(0, [spaceRow({ ...original, name: 'Arriving group' })]);
     await settle(30_000);
     expect(screen.getByText('Arriving group')).toBeVisible();
     expect(screen.getByText('First')).toBeVisible();
 
-    view.setGroups(0, [sessionGroup({ ...original, name: 'Renamed group' })]);
+    view.setSpaces(0, [spaceRow({ ...original, name: 'Renamed group' })]);
     await settle(30_000);
     expect(screen.getByText('Renamed group')).toBeVisible();
     expect(screen.queryByText('Arriving group')).not.toBeInTheDocument();
 
-    view.setGroups(0, []);
+    view.setSpaces(0, []);
     await settle(30_000);
     expect(screen.queryByText('Renamed group')).not.toBeInTheDocument();
     expect(screen.getByText('First')).toBeVisible();

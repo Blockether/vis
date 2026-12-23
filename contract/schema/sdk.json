@@ -124,7 +124,7 @@
         "kind": "constructor",
         "scope": "session",
         "params": [
-          "group",
+          "space",
           "session"
         ],
         "returns": "Council",
@@ -134,11 +134,11 @@
           "sid": "session"
         },
         "query": [
-          "group_id"
+          "space_id"
         ],
         "body": null,
         "derived": {
-          "group_id": []
+          "space_id": []
         },
         "host_mode": "background"
       },
@@ -197,11 +197,11 @@
           "entry-id": "entry_id"
         },
         "query": [
-          "group_id"
+          "space_id"
         ],
         "body": null,
         "derived": {
-          "group_id": []
+          "space_id": []
         },
         "host_mode": "background"
       },
@@ -217,11 +217,11 @@
           "sid": "self.session_id"
         },
         "query": [
-          "group_id"
+          "space_id"
         ],
         "body": null,
         "derived": {
-          "group_id": []
+          "space_id": []
         },
         "host_mode": "background"
       },
@@ -253,14 +253,14 @@
           "idempotency_key",
           "reply_required",
           "reply_to",
-          "group_id",
+          "space_id",
           "activation_id"
         ],
         "keep_null": [
           "activation_id"
         ],
         "derived": {
-          "group_id": [],
+          "space_id": [],
           "activation_id": []
         },
         "host_mode": "callback"
@@ -284,11 +284,11 @@
           "thread_id",
           "after",
           "limit",
-          "group_id"
+          "space_id"
         ],
         "body": null,
         "derived": {
-          "group_id": []
+          "space_id": []
         },
         "host_mode": "background"
       },
@@ -353,11 +353,11 @@
         "query": [
           "after",
           "limit",
-          "group_id"
+          "space_id"
         ],
         "body": null,
         "derived": {
-          "group_id": []
+          "space_id": []
         },
         "host_mode": "background"
       },
@@ -401,10 +401,10 @@
           "thread_id",
           "title",
           "idempotency_key",
-          "group_id"
+          "space_id"
         ],
         "derived": {
-          "group_id": []
+          "space_id": []
         },
         "host_mode": "background"
       },
@@ -430,7 +430,7 @@
         "host_mode": "background"
       },
       {
-        "id": "Group.council",
+        "id": "Space.council",
         "kind": "method",
         "scope": "local",
         "params": [],
@@ -442,16 +442,16 @@
         "body": null
       },
       {
-        "id": "Group.create",
+        "id": "Space.create",
         "kind": "classmethod",
         "scope": "global",
         "params": [
           "name",
           "color"
         ],
-        "returns": "Group",
+        "returns": "Space",
         "stream": false,
-        "route": "POST /v1/session-groups",
+        "route": "POST /v1/spaces",
         "path": {},
         "query": [],
         "body": [
@@ -460,15 +460,15 @@
         ]
       },
       {
-        "id": "Group.delete",
+        "id": "Space.delete",
         "kind": "method",
         "scope": "global",
         "params": [
           "delete_sessions"
         ],
-        "returns": "SessionGroupDeleted",
+        "returns": "SpaceDeleted",
         "stream": false,
-        "route": "DELETE /v1/session-groups/:gid",
+        "route": "DELETE /v1/spaces/:gid",
         "path": {
           "gid": "self.id"
         },
@@ -483,16 +483,16 @@
         }
       },
       {
-        "id": "Group.ensure",
+        "id": "Space.ensure",
         "kind": "classmethod",
         "scope": "global",
         "params": [
           "name",
           "color"
         ],
-        "returns": "Group",
+        "returns": "Space",
         "stream": false,
-        "route": "POST /v1/session-groups",
+        "route": "POST /v1/spaces",
         "path": {},
         "query": [],
         "body": [
@@ -500,33 +500,33 @@
           "color"
         ],
         "related_routes": [
-          "GET /v1/session-groups"
+          "GET /v1/spaces"
         ]
       },
       {
-        "id": "Group.get",
+        "id": "Space.get",
         "kind": "classmethod",
         "scope": "global",
         "params": [
           "id"
         ],
-        "returns": "Group",
+        "returns": "Space",
         "stream": false,
-        "route": "GET /v1/session-groups",
+        "route": "GET /v1/spaces",
         "path": {},
         "query": [],
         "body": null
       },
       {
-        "id": "Group.list",
+        "id": "Space.list",
         "kind": "classmethod",
         "scope": "global",
         "params": [
           "archived"
         ],
-        "returns": "list[Group]",
+        "returns": "list[Space]",
         "stream": false,
-        "route": "GET /v1/session-groups",
+        "route": "GET /v1/spaces",
         "path": {},
         "query": [
           "archived"
@@ -534,7 +534,7 @@
         "body": null
       },
       {
-        "id": "Group.update",
+        "id": "Space.update",
         "kind": "method",
         "scope": "global",
         "params": [
@@ -542,9 +542,9 @@
           "color",
           "archived"
         ],
-        "returns": "Group",
+        "returns": "Space",
         "stream": false,
-        "route": "PATCH /v1/session-groups/:gid",
+        "route": "PATCH /v1/spaces/:gid",
         "path": {
           "gid": "self.id"
         },
@@ -654,18 +654,18 @@
         "host_mode": "background"
       },
       {
-        "id": "Session.add_group",
+        "id": "Session.add_space",
         "kind": "method",
         "scope": "session",
         "params": [
-          "group"
+          "space"
         ],
         "returns": "Session",
         "stream": false,
-        "route": "PUT /v1/sessions/:sid/groups/:gid",
+        "route": "PUT /v1/sessions/:sid/spaces/:gid",
         "path": {
           "sid": "self.id",
-          "gid": "group"
+          "gid": "space"
         },
         "query": [],
         "body": null
@@ -695,7 +695,7 @@
         "params": [
           "provider",
           "model",
-          "groups",
+          "spaces",
           "root",
           "channel",
           "title",
@@ -712,7 +712,7 @@
         "body": [
           "provider",
           "model",
-          "groups",
+          "spaces",
           "root",
           "channel",
           "title",
@@ -721,7 +721,7 @@
           "runtime_id"
         ],
         "rename": {
-          "groups": "group_ids"
+          "spaces": "space_ids"
         },
         "host_mode": "callback"
       },
@@ -862,11 +862,11 @@
         "host_mode": "created"
       },
       {
-        "id": "Session.groups",
+        "id": "Session.spaces",
         "kind": "method",
         "scope": "session",
         "params": [],
-        "returns": "list[Group]",
+        "returns": "list[Space]",
         "stream": false,
         "route": "GET /v1/sessions/:sid/council",
         "path": {
@@ -1016,18 +1016,18 @@
         "host_mode": "callback"
       },
       {
-        "id": "Session.remove_group",
+        "id": "Session.remove_space",
         "kind": "method",
         "scope": "session",
         "params": [
-          "group"
+          "space"
         ],
         "returns": "Session",
         "stream": false,
-        "route": "DELETE /v1/sessions/:sid/groups/:gid",
+        "route": "DELETE /v1/sessions/:sid/spaces/:gid",
         "path": {
           "sid": "self.id",
-          "gid": "group"
+          "gid": "space"
         },
         "query": [],
         "body": null
@@ -1039,7 +1039,7 @@
         "params": [
           "data",
           "root",
-          "group_id",
+          "space_id",
           "key",
           "timeout"
         ],
@@ -1049,7 +1049,7 @@
         "path": {},
         "query": [
           "root",
-          "group_id",
+          "space_id",
           "key"
         ],
         "body": null,
@@ -3639,19 +3639,19 @@
       "Client.*",
       "Client.proxy",
       "AsyncClient.proxy",
-      "Council.group_id",
+      "Council.space_id",
       "Council.id",
       "Extension*",
-      "Group",
-      "Group.active_at",
-      "Group.archived_at",
-      "Group.color",
-      "Group.created_at",
-      "Group.id",
-      "Group.is_archived",
-      "Group.name",
-      "Group.project_id",
-      "Group.session_count",
+      "Space",
+      "Space.active_at",
+      "Space.archived_at",
+      "Space.color",
+      "Space.created_at",
+      "Space.id",
+      "Space.is_archived",
+      "Space.name",
+      "Space.project_id",
+      "Space.session_count",
       "InputRequest",
       "InputRequest.*_id",
       "InputRequest.id",
@@ -3851,16 +3851,16 @@
       "PUT /v1/sessions/:sid/read"
     ],
     "host_denied": [
-      "Group.create",
-      "Group.delete",
-      "Group.ensure",
-      "Group.get",
-      "Group.list",
-      "Group.update",
+      "Space.create",
+      "Space.delete",
+      "Space.ensure",
+      "Space.get",
+      "Space.list",
+      "Space.update",
       "InputRequest.reply",
       "Model.limits",
-      "Session.add_group",
-      "Session.remove_group",
+      "Session.add_space",
+      "Session.remove_space",
       "Session.cancel",
       "View.action",
       "View.get",
@@ -3946,7 +3946,7 @@
       "engine.ensure_installed": {"to": "machine.ensure_installed"},
       "engine.Event": {"to": "types.Event"},
       "engine.Events": {"to": "Session.events"},
-      "engine.ExtensionGroupChoice": {"to": "Session.groups"},
+      "engine.ExtensionGroupChoice": {"to": "Session.spaces"},
       "engine.ExtensionModels": {"to": "Model.list"},
       "engine.ExtensionSession": {"to": "Session"},
       "engine.ExtensionSessions": {"to": "Session"},
@@ -3954,7 +3954,7 @@
       "engine.GatewayClient": {"to": "Client.gateway"},
       "engine.GatewayError": {"to": "errors.GatewayError"},
       "engine.GatewayProxy": {"to": "types.GatewayProxy"},
-      "engine.Groups": {"to": "Group"},
+      "engine.Groups": {"to": "Space"},
       "engine.HostFuture": {"removed": "The backend owns this internal type. Entity methods return results or awaitables."},
       "engine.HttpLocalEngineClient": {"to": "Client.local"},
       "engine.InputResult": {"to": "types.InputResult"},
@@ -3990,8 +3990,8 @@
       "engine.Routes": {"to": "context.routes"},
       "engine.Session": {"to": "Session"},
       "engine.SessionAttachments": {"to": "Attachment"},
-      "engine.SessionGroup": {"to": "Group"},
-      "engine.SessionGroupChoice": {"to": "Session.add_group"},
+      "engine.Space": {"to": "Space"},
+      "engine.SessionGroupChoice": {"to": "Session.add_space"},
       "engine.SessionKeybindings": {"to": "keybindings"},
       "engine.SessionModelChoice": {"to": "Session.select_model"},
       "engine.SessionPollingEvents": {"to": "Session.events"},

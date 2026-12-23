@@ -1283,7 +1283,7 @@ pub(super) const SPECS: &[Spec] = &[
     Spec {
         path: &["sessions", "import"],
         doc: "Import a .vissnap snapshot or ATIF JSON as a new session.",
-        usage: Some("vis-agent sessions import <FILE> [--root DIR] [--group ID] [--key KEY]"),
+        usage: Some("vis-agent sessions import <FILE> [--root DIR] [--space ID] [--key KEY]"),
         raw: false,
         runnable: true,
         args: &[
@@ -1304,8 +1304,8 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
             Arg {
-                name: "group",
-                doc: "Session group of the restored session. Without --root, its project folder.",
+                name: "space",
+                doc: "Space of the restored session.",
                 kind: Kind::Text,
                 flag: true,
                 required: false,
@@ -1548,7 +1548,7 @@ pub(super) const SPECS: &[Spec] = &[
             },
             Arg {
                 name: "scope",
-                doc: "-s. local (default): private .vis/config.yml of this directory; project: shared .mcp.json; user: all your projects. Also group or session with --target-id.",
+                doc: "-s. local (default): private .vis/config.yml of this directory; project: shared .mcp.json; user: all your projects. Also session with --target-id.",
                 kind: Kind::Text,
                 flag: true,
                 required: false,
@@ -1604,7 +1604,7 @@ pub(super) const SPECS: &[Spec] = &[
             },
             Arg {
                 name: "target-id",
-                doc: "Group id or session id for --scope group or session.",
+                doc: "Session id for --scope session.",
                 kind: Kind::Text,
                 flag: true,
                 required: false,
@@ -1652,7 +1652,7 @@ pub(super) const SPECS: &[Spec] = &[
             },
             Arg {
                 name: "scope",
-                doc: "-s. local (default): private .vis/config.yml of this directory; project: shared .mcp.json; user: all your projects. Also group or session with --target-id.",
+                doc: "-s. local (default): private .vis/config.yml of this directory; project: shared .mcp.json; user: all your projects. Also session with --target-id.",
                 kind: Kind::Text,
                 flag: true,
                 required: false,
@@ -1668,7 +1668,7 @@ pub(super) const SPECS: &[Spec] = &[
             },
             Arg {
                 name: "target-id",
-                doc: "Group id or session id for --scope group or session.",
+                doc: "Session id for --scope session.",
                 kind: Kind::Text,
                 flag: true,
                 required: false,
@@ -1697,7 +1697,7 @@ pub(super) const SPECS: &[Spec] = &[
         args: &[
             Arg {
                 name: "scope",
-                doc: "-s. local (default): private .vis/config.yml of this directory; project: shared .mcp.json; user: all your projects. Also group or session with --target-id.",
+                doc: "-s. local (default): private .vis/config.yml of this directory; project: shared .mcp.json; user: all your projects. Also session with --target-id.",
                 kind: Kind::Text,
                 flag: true,
                 required: false,
@@ -1705,7 +1705,7 @@ pub(super) const SPECS: &[Spec] = &[
             },
             Arg {
                 name: "target-id",
-                doc: "Group id or session id for --scope group or session.",
+                doc: "Session id for --scope session.",
                 kind: Kind::Text,
                 flag: true,
                 required: false,
@@ -1760,7 +1760,7 @@ pub(super) const SPECS: &[Spec] = &[
         args: &[
             Arg {
                 name: "scope",
-                doc: "-s group or session, with --target-id.",
+                doc: "-s session, with --target-id.",
                 kind: Kind::Text,
                 flag: true,
                 required: false,
@@ -1768,7 +1768,7 @@ pub(super) const SPECS: &[Spec] = &[
             },
             Arg {
                 name: "target-id",
-                doc: "Group id or session id for --scope group or session.",
+                doc: "Session id for --scope session.",
                 kind: Kind::Text,
                 flag: true,
                 required: false,
@@ -1805,7 +1805,7 @@ pub(super) const SPECS: &[Spec] = &[
             },
             Arg {
                 name: "scope",
-                doc: "-s. local (default): private .vis/config.yml of this directory; project: shared .mcp.json; user: all your projects. Also group or session with --target-id.",
+                doc: "-s. local (default): private .vis/config.yml of this directory; project: shared .mcp.json; user: all your projects. Also session with --target-id.",
                 kind: Kind::Text,
                 flag: true,
                 required: false,
@@ -1813,7 +1813,7 @@ pub(super) const SPECS: &[Spec] = &[
             },
             Arg {
                 name: "target-id",
-                doc: "Group id or session id for --scope group or session.",
+                doc: "Session id for --scope session.",
                 kind: Kind::Text,
                 flag: true,
                 required: false,
@@ -1934,7 +1934,7 @@ pub(super) const SPECS: &[Spec] = &[
             },
             Arg {
                 name: "scope",
-                doc: "Settings scope: global, project, group or session.",
+                doc: "Settings scope: global, project or session.",
                 kind: Kind::Text,
                 flag: true,
                 required: false,
@@ -1942,7 +1942,7 @@ pub(super) const SPECS: &[Spec] = &[
             },
             Arg {
                 name: "target-id",
-                doc: "Project id/root, group id or session id; required outside global.",
+                doc: "Project id/root or session id; required outside global.",
                 kind: Kind::Text,
                 flag: true,
                 required: false,
@@ -1976,7 +1976,7 @@ pub(super) const SPECS: &[Spec] = &[
             },
             Arg {
                 name: "scope",
-                doc: "Settings scope: global, project, group or session.",
+                doc: "Settings scope: global, project or session.",
                 kind: Kind::Text,
                 flag: true,
                 required: false,
@@ -1984,7 +1984,7 @@ pub(super) const SPECS: &[Spec] = &[
             },
             Arg {
                 name: "target-id",
-                doc: "Project id/root, group id or session id; required outside global.",
+                doc: "Project id/root or session id; required outside global.",
                 kind: Kind::Text,
                 flag: true,
                 required: false,

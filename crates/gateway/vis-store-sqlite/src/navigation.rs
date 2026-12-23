@@ -1,4 +1,4 @@
-use crate::sql::{self, GROUP_MEMBERS, READ_MARKS};
+use crate::sql::{self, READ_MARKS, SPACE_MEMBERS};
 use crate::types::*;
 use crate::{Error, Result, SqliteStore, new_id, now_ms, one, rows};
 use rusqlite::{Connection, Row, params};
@@ -18,8 +18,8 @@ fn project(r: &Row<'_>) -> rusqlite::Result<Project> {
     })
 }
 
-fn group(r: &Row<'_>) -> rusqlite::Result<SessionGroup> {
-    Ok(SessionGroup {
+fn group(r: &Row<'_>) -> rusqlite::Result<Space> {
+    Ok(Space {
         id: r.get("id")?,
         owner_id: r.get("owner_id")?,
         name: r.get("name")?,
@@ -34,8 +34,8 @@ fn group(r: &Row<'_>) -> rusqlite::Result<SessionGroup> {
 fn get_project(db: &Connection, id: &str) -> Result<Option<Project>> {
     one(db, &sql::project_get(), [id], project)
 }
-fn get_group(db: &Connection, id: &str) -> Result<Option<SessionGroup>> {
-    one(db, &sql::group_get(), [id], group)
+fn get_group(db: &Connection, id: &str) -> Result<Option<Space>> {
+    one(db, &sql::space_get(), [id], group)
 }
 fn valid<'a>(v: &'a str, error: &'static str) -> Result<&'a str> {
     if v.trim().is_empty() {
@@ -72,7 +72,7 @@ pub(crate) fn assign_project(db: &Connection, sid: &str, pid: Option<&str>) -> R
 pub(crate) fn add_to_group(db: &Connection, id: &str, sid: &str) -> Result<bool> {
     let same = one(
         db,
-        "SELECT g.owner_id=coalesce(s.owner_id,'local') FROM session_group g, session_soul s
+        "SELECT g.owner_id=coalesce(s.owner_id,'local') FROM space g, session_soul s
          WHERE g.id=?1 AND s.id=?2",
         params![id, sid],
         |r| r.get::<_, bool>(0),
@@ -81,7 +81,7 @@ pub(crate) fn add_to_group(db: &Connection, id: &str, sid: &str) -> Result<bool>
         return Err(Error::Invalid("Session and Space owners differ."));
     }
     Ok(db.execute(
-        "INSERT INTO session_group_member(group_id,session_id,added_at) VALUES(?1,?2,?3)
+        "INSERT INTO space_member(space_id,session_id,added_at) VALUES(?1,?2,?3)
          ON CONFLICT DO NOTHING",
         params![id, sid, now_ms()],
     )? != 0)
@@ -214,31 +214,31 @@ impl NavigationStore for SqliteStore {
         })
     }
 
-    fn group_get(&self, id: &str) -> vis_store::Result<Option<SessionGroup>> {
+    fn space_get(&self, id: &str) -> vis_store::Result<Option<Space>> {
         self.read(|db| get_group(db, id))
     }
 
-    fn group_list(
+    fn space_list(
         &self,
         owner: Option<&str>,
         archive: ArchiveFilter,
-    ) -> vis_store::Result<Vec<SessionGroup>> {
+    ) -> vis_store::Result<Vec<Space>> {
         self.read(|db| {
             rows(
                 db,
-                &sql::group_list(),
+                &sql::space_list(),
                 params![owner, archive.condition()],
                 group,
             )
         })
     }
 
-    fn group_create(
+    fn space_create(
         &self,
         owner: Option<&str>,
         name: &str,
         color: Option<&str>,
-    ) -> vis_store::Result<SessionGroup> {
+    ) -> vis_store::Result<Space> {
         let name = valid(name, "persistance/invalid-group-name")?.trim();
         let color = color
             .map(str::trim)
@@ -246,17 +246,13 @@ impl NavigationStore for SqliteStore {
             .unwrap_or("slate");
         self.write(|db| {
             let id=new_id(db)?;
-            db.execute("INSERT INTO session_group(id,owner_id,name,color,created_at) VALUES(?1,coalesce(?2,'local'),?3,?4,?5)",params![id,owner,name,color,now_ms()])?;
+            db.execute("INSERT INTO space(id,owner_id,name,color,created_at) VALUES(?1,coalesce(?2,'local'),?3,?4,?5)",params![id,owner,name,color,now_ms()])?;
             get_group(db,&id)?.ok_or(Error::Invalid("Missing new group."))
         })
     }
 
-    fn group_update(
-        &self,
-        id: &str,
-        input: &GroupPatch,
-    ) -> vis_store::Result<Option<SessionGroup>> {
-        if input == &GroupPatch::default() {
+    fn space_update(&self, id: &str, input: &SpacePatch) -> vis_store::Result<Option<Space>> {
+        if input == &SpacePatch::default() {
             return Ok(None);
         }
         let name = input
@@ -273,7 +269,7 @@ impl NavigationStore for SqliteStore {
             .map(str::trim);
         self.write(|db| {
             db.execute(
-                "UPDATE session_group SET name=coalesce(?2,name),color=coalesce(?3,color),
+                "UPDATE space SET name=coalesce(?2,name),color=coalesce(?3,color),
                 archived_at=CASE WHEN ?4 IS NULL THEN archived_at WHEN ?4 THEN ?5 END WHERE id=?1",
                 params![id, name, color, input.archived, now_ms()],
             )?;
@@ -281,25 +277,25 @@ impl NavigationStore for SqliteStore {
         })
     }
 
-    fn group_delete(&self, id: &str) -> vis_store::Result<bool> {
-        self.write(|db| Ok(db.execute("DELETE FROM session_group WHERE id=?1", [id])? != 0))
+    fn space_delete(&self, id: &str) -> vis_store::Result<bool> {
+        self.write(|db| Ok(db.execute("DELETE FROM space WHERE id=?1", [id])? != 0))
     }
 
-    fn group_add_session(&self, id: &str, sid: &str) -> vis_store::Result<bool> {
+    fn space_add_session(&self, id: &str, sid: &str) -> vis_store::Result<bool> {
         self.write(|db| add_to_group(db, id, sid))
     }
 
-    fn group_remove_session(&self, id: &str, sid: &str) -> vis_store::Result<bool> {
+    fn space_remove_session(&self, id: &str, sid: &str) -> vis_store::Result<bool> {
         self.write(|db| {
             Ok(db.execute(
-                "DELETE FROM session_group_member WHERE group_id=?1 AND session_id=?2",
+                "DELETE FROM space_member WHERE space_id=?1 AND session_id=?2",
                 params![id, sid],
             )? != 0)
         })
     }
 
-    fn group_session_ids(&self, id: &str) -> vis_store::Result<Vec<String>> {
-        self.read(|db| rows(db, GROUP_MEMBERS, [id], |r| r.get(0)))
+    fn space_session_ids(&self, id: &str) -> vis_store::Result<Vec<String>> {
+        self.read(|db| rows(db, SPACE_MEMBERS, [id], |r| r.get(0)))
     }
 
     fn project_session_ids(&self, id: &str) -> vis_store::Result<Vec<String>> {

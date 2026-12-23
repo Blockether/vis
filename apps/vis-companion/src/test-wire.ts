@@ -4,7 +4,7 @@ import type {
   ProjectOverview,
   Session,
   SessionAgent,
-  SessionGroup,
+  Space,
 } from './lib/wire.generated';
 
 /**
@@ -24,7 +24,7 @@ export function sessionRow(fields: Partial<Session> = {}): Session {
     project_id: null,
     project_name: null,
     project_position: 0,
-    group_ids: [],
+    space_ids: [],
     favorite_rank: null,
     archived_at: null,
     origin: null,
@@ -48,7 +48,7 @@ export function sessionAgent(fields: Partial<SessionAgent> = {}): SessionAgent {
   return { role: 'leader', session_id: 's1', leader_id: 's1', interactive: true, ...fields };
 }
 
-export function sessionGroup(fields: Partial<SessionGroup> = {}): SessionGroup {
+export function spaceRow(fields: Partial<Space> = {}): Space {
   return {
     id: 'g1',
     owner_id: 'local',

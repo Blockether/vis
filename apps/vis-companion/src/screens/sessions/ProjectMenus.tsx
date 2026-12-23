@@ -11,7 +11,7 @@ import { COMPACT_MENU, PANEL_SIZES } from '@/components/ui/menu-sizes';
 import {
   ArchiveIcon,
   FolderPlusIcon,
-  NewGroupIcon,
+  NewSpaceIcon,
   NewSessionIcon,
   PaletteIcon,
   PencilIcon,
@@ -26,7 +26,7 @@ import { Input } from '@/components/ui/input';
 import { menuPosition, pointerAnchor } from '../../lib/anchored-menu';
 import { sessionTitle } from '../../lib/draft-messages';
 import { sessionIsArchived } from '../../lib/fleet';
-import { GROUP_COLORS, groupColor, groupSwatch } from '../../lib/group-colors';
+import { SPACE_COLORS, spaceColor, spaceSwatch } from '../../lib/space-colors';
 import { ProjectList } from '../../components/ProjectList';
 import { SpaceChoices, SpaceList } from '../../components/SessionSpaceActions';
 import { creationKey, isCreatingInSpace } from './creation-key';
@@ -41,7 +41,7 @@ function rowTitle(session: Session): string {
   return sessionTitle(session.title);
 }
 
-/** The one field a group action needs, committed by Enter or by the cell beside it. */
+/** The one field a Space action needs, committed by Enter or by the cell beside it. */
 function NameForm({
   label,
   value,
@@ -104,7 +104,7 @@ function SelectionMenu({ view, step }: { view: ProjectView; step: Extract<MenuSt
   const { painted } = view.visibleRows;
   const { selectedIds, selecting, selectedSet } = view.rowSelection;
   const { requestBatchDelete } = view.selectionEvents;
-  const { runBulk, goTo } = view.groupMenu;
+  const { runBulk, goTo } = view.spaceActionsMenu;
   const { putAwaySession } = view.sessionFiling;
   const { archiveBulk, fileSessions } = view.bulkDrop;
   if (step.section !== selecting) return null;
@@ -150,27 +150,27 @@ function SelectionMenu({ view, step }: { view: ProjectView; step: Extract<MenuSt
   );
 }
 
-function GroupListMenu({ view, step }: { view: ProjectView; step: Extract<MenuStep, { kind: 'root' | 'new' }> }) {
+function SpaceListMenu({ view, step }: { view: ProjectView; step: Extract<MenuStep, { kind: 'root' | 'new' }> }) {
   const { conn, getClient } = view.projectSource;
-  const { isGroupRevealed } = view.pageWindow;
-  const { revealGroups } = view.groupPages;
-  const { setMenu, typed, setTyped, failure, isBusy, goTo, attempt } = view.groupMenu;
+  const { isSpaceRevealed } = view.pageWindow;
+  const { revealSpaces } = view.spacePages;
+  const { setMenu, typed, setTyped, failure, isBusy, goTo, attempt } = view.spaceActionsMenu;
   if (step.kind === 'root')
     return (
       <>
         <DropdownMenuItem
           title="New Space"
-          icon={<NewGroupIcon className="size-3.5" />}
+          icon={<NewSpaceIcon className="size-3.5" />}
           onSelect={() => {
             setTyped('');
             goTo({ kind: 'new' });
           }}
         />
         <DropdownMenuItem
-          title={isGroupRevealed ? 'Hide archived Spaces' : 'Show archived Spaces'}
+          title={isSpaceRevealed ? 'Hide archived Spaces' : 'Show archived Spaces'}
           icon={<ArchiveIcon className="size-3.5" />}
           onSelect={() => {
-            revealGroups(!isGroupRevealed);
+            revealSpaces(!isSpaceRevealed);
             setMenu(null);
           }}
         />
@@ -188,7 +188,7 @@ function GroupListMenu({ view, step }: { view: ProjectView; step: Extract<MenuSt
         onChange={setTyped}
         onCommit={() =>
           void attempt(
-            () => getClient(conn).createSessionGroup(typed.trim()),
+            () => getClient(conn).createSpace(typed.trim()),
             'close',
           )
         }
@@ -203,8 +203,8 @@ function workingSessions(count: number) {
 }
 
 function ArchiveMenu({ view, step }: { view: ProjectView; step: Extract<MenuStep, { kind: 'archive-all' | 'archived-all' }> }) {
-  const { failure, isBusy, goTo } = view.groupMenu;
-  const { archiveAll } = view.groupActions;
+  const { failure, isBusy, goTo } = view.spaceActionsMenu;
+  const { archiveAll } = view.spaceActions;
   if (step.kind === 'archived-all') {
     return (
       <DropdownMenuNote>
@@ -248,7 +248,7 @@ function ArchiveMenu({ view, step }: { view: ProjectView; step: Extract<MenuStep
 function ManageProjectMenu({ view }: { view: ProjectView }) {
   const { group, projectActions } = view.props;
   const { project, root, conn } = view.projectSource;
-  const { setSettingsTarget, menu, setMenu, setIsRenamingProject, goTo } = view.groupMenu;
+  const { setSettingsTarget, menu, setMenu, setIsRenamingProject, goTo } = view.spaceActionsMenu;
   if (!menu) return null;
   return (
     <>
@@ -311,8 +311,8 @@ function useHasArchive(view: ProjectView) {
 
 function ArchivedItems({ view }: { view: ProjectView }) {
   const { isSessionRevealed } = view.pageWindow;
-  const { revealSessions } = view.groupPages;
-  const { setMenu } = view.groupMenu;
+  const { revealSessions } = view.spacePages;
+  const { setMenu } = view.spaceActionsMenu;
   const hasArchive = useHasArchive(view);
   if (!isSessionRevealed && !hasArchive) return null;
   return (
@@ -336,8 +336,8 @@ function ProjectMenu({ view }: { view: ProjectView }) {
   const { isSessionRevealing } = view.pageWindow;
   const { searching } = view.disclosure;
   const { listed } = view.selectionScope;
-  const { setMenu, startSelectMode, failure, isBusy, goTo } = view.groupMenu;
-  const { archiveAll } = view.groupActions;
+  const { setMenu, startSelectMode, failure, isBusy, goTo } = view.spaceActionsMenu;
+  const { archiveAll } = view.spaceActions;
   const { batch } = view.projectPicks;
   const canArchive = rowActions.commands.archive && !isSessionRevealing &&
     (searching ? sessions.length : view.projectSource.tally.count) > 0;
@@ -390,7 +390,7 @@ function ProjectMenu({ view }: { view: ProjectView }) {
 
 function RemoveProjectMenu({ view }: { view: ProjectView }) {
   const { projectActions } = view.props;
-  const { goTo } = view.groupMenu;
+  const { goTo } = view.spaceActionsMenu;
   const { batch, removePicked } = view.projectPicks;
   return (
     <>
@@ -411,29 +411,29 @@ function RemoveProjectMenu({ view }: { view: ProjectView }) {
   );
 }
 
-function GroupActionsMenu({ view, step }: { view: ProjectView; step: Extract<MenuStep, { kind: 'group' | 'delete' | 'colour' | 'pick-project' }> }) {
+function SpaceActionsMenu({ view, step }: { view: ProjectView; step: Extract<MenuStep, { kind: 'space' | 'delete' | 'colour' | 'pick-project' }> }) {
   const { conn, getClient, creating, onNewSession, importSnapshot, base } = view.projectSource;
-  const { groupsRead, setGroupArchive } = view.groupPages;
-  const { setGroups } = view.groupPages;
-  const { bands } = view.groupBands;
+  const { spacesRead, setSpaceArchive } = view.spacePages;
+  const { setSpaces } = view.spacePages;
+  const { bands } = view.spaceBands;
   const { filed } = view.filedRows;
   const {
-    setRenamingGroupId, setMenu, startSelectMode, failure, isBusy, goTo, attempt,
-  } = view.groupMenu;
-  const { deleteGroup } = view.groupActions;
+    setRenamingSpaceId, setMenu, startSelectMode, failure, isBusy, goTo, attempt,
+  } = view.spaceActionsMenu;
+  const { deleteSpace } = view.spaceActions;
   const band = bands.find((one) => one.id === step.id);
-  // The group was deleted under the sheet, or by another client of the
+  // The Space was deleted under the sheet, or by another client of the
   // machine: the step says so instead of offering verbs with nothing behind them.
   if (!band) return <DropdownMenuNote>That Space is gone.</DropdownMenuNote>;
-  const here: MenuStep = { kind: 'group', id: band.id };
+  const here: MenuStep = { kind: 'space', id: band.id };
   const bandArchived = band.archived;
-  // DELETING ASKS. A group is a folder to some people and a batch of work to
+  // DELETING ASKS. A Space is a folder to some people and a batch of work to
   // others, so both answers are offered and the destructive one is second, in
   // the app's red behind the bin. Like the verbs this step was chosen from, it
   // wears no band spelling the name the reader just pressed, and no sentence
   // under a title that already says what the row does.
   if (step.kind === 'delete') {
-    const drop = (sessions: 'detach' | 'with-sessions') => deleteGroup(band.id, sessions);
+    const drop = (sessions: 'detach' | 'with-sessions') => deleteSpace(band.id, sessions);
     return (
       <>
         <DropdownMenuItem
@@ -476,7 +476,7 @@ function GroupActionsMenu({ view, step }: { view: ProjectView; step: Extract<Men
           aria-label={`Colour for ${band.name}`}
           className="grid grid-cols-4 justify-items-center gap-(--layout-xs) p-(--layout-sm)"
         >
-          {GROUP_COLORS.map((color) => (
+          {SPACE_COLORS.map((color) => (
             <Button
               key={color}
               variant="plain"
@@ -485,17 +485,17 @@ function GroupActionsMenu({ view, step }: { view: ProjectView; step: Extract<Men
               className="flex min-h-11 min-w-11 shrink-0 items-center justify-center mouse:min-h-9 mouse:min-w-9"
               type="button"
               aria-label={`${color[0].toUpperCase()}${color.slice(1)}`}
-              aria-pressed={color === groupColor(band.color)}
+              aria-pressed={color === spaceColor(band.color)}
               onClick={() =>
                 void attempt(
-                  () => getClient(conn).updateSessionGroup(band.id, { color }),
+                  () => getClient(conn).updateSpace(band.id, { color }),
                   here,
                 )
               }
             >
               <span
-                className={`size-7 rounded-none border border-field-edge ${groupSwatch(color)} ${
-                  color === groupColor(band.color) ? 'ring-2 ring-inset ring-accent' : ''
+                className={`size-7 rounded-none border border-field-edge ${spaceSwatch(color)} ${
+                  color === spaceColor(band.color) ? 'ring-2 ring-inset ring-accent' : ''
                 }`}
               />
             </Button>
@@ -517,7 +517,7 @@ function GroupActionsMenu({ view, step }: { view: ProjectView; step: Extract<Men
       <DropdownMenuItem
         title="Select sessions"
         icon={<SelectIcon className="size-3.5" />}
-        disabled={!filed.byGroup.get(band.id)?.length}
+        disabled={!filed.bySpace.get(band.id)?.length}
         onSelect={() => startSelectMode(band.id)}
       />
       {!bandArchived && (
@@ -532,7 +532,7 @@ function GroupActionsMenu({ view, step }: { view: ProjectView; step: Extract<Men
         icon={<PencilIcon className="size-3.5" />}
         onSelect={() => {
           setMenu(null);
-          setRenamingGroupId(band.id);
+          setRenamingSpaceId(band.id);
         }}
       />
       <DropdownMenuItem
@@ -545,16 +545,16 @@ function GroupActionsMenu({ view, step }: { view: ProjectView; step: Extract<Men
         icon={<ArchiveIcon className="size-3.5" />}
         onSelect={() =>
           void attempt(async () => {
-            const changed = await getClient(conn).updateSessionGroup(band.id, {
+            const changed = await getClient(conn).updateSpace(band.id, {
               archived: !bandArchived,
             });
-            setGroups((current) =>
-              current.map((group) => (group.id === changed.id ? changed : group)),
+            setSpaces((current) =>
+              current.map((space) => (space.id === changed.id ? changed : space)),
             );
-            setGroupArchive({
+            setSpaceArchive({
               id: band.id,
               archived: !bandArchived,
-              refresh: groupsRead + 1,
+              refresh: spacesRead + 1,
             });
           }, 'close')
         }
@@ -563,10 +563,10 @@ function GroupActionsMenu({ view, step }: { view: ProjectView; step: Extract<Men
         title="Delete Space"
         variant="destructive"
         icon={<TrashIcon className="size-3.5" />}
-        // An empty group, archived sessions included, has nothing to ask about (#361).
+        // An empty Space, archived sessions included, has nothing to ask about (#361).
         onSelect={() =>
           band.count === 0
-            ? deleteGroup(band.id, 'detach')
+            ? deleteSpace(band.id, 'detach')
             : goTo({ kind: 'delete', id: band.id })
         }
       />
@@ -582,7 +582,7 @@ function ProjectMenuItems({ view, step }: { view: ProjectView; step: MenuStep })
       return <SelectionMenu view={view} step={step} />;
     case 'root':
     case 'new':
-      return <GroupListMenu view={view} step={step} />;
+      return <SpaceListMenu view={view} step={step} />;
     case 'archive-all':
     case 'archived-all':
       return <ArchiveMenu view={view} step={step} />;
@@ -593,14 +593,14 @@ function ProjectMenuItems({ view, step }: { view: ProjectView; step: MenuStep })
     case 'drop-project':
       return <RemoveProjectMenu view={view} />;
     default:
-      return <GroupActionsMenu view={view} step={step} />;
+      return <SpaceActionsMenu view={view} step={step} />;
   }
 }
 
 export function ProjectActionsMenu({ view }: { view: ProjectView }) {
   const { project } = view.projectSource;
-  const { bands } = view.groupBands;
-  const { menu, setMenu, bulkMenu } = view.groupMenu;
+  const { bands } = view.spaceBands;
+  const { menu, setMenu, bulkMenu } = view.spaceActionsMenu;
   if (!menu) return null;
   return (
     <DropdownMenu open onOpenChange={() => setMenu(null)}>

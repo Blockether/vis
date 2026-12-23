@@ -5,7 +5,7 @@ use super::invitation::{Approval, Connection, Participants, Projects};
 use super::*;
 use crate::client_proof::session::Members;
 use std::collections::BTreeMap;
-use vis_codec::id::SpaceId;
+use vis_codec::id::SharedSpaceId;
 use vis_crypto::{IdentityId, jws::Invalid};
 use vis_store::{ArchiveFilter, NavigationStore, SessionStore};
 use vis_store_sqlite::ownership::session::{MAIN_OWNER, PersonalPin};
@@ -258,7 +258,7 @@ impl Desk {
             host: &self.host,
             spaces: &mut self.spaces,
             messages: &self.messages,
-            assigned: |space: &SpaceId, id: &str| table.assigned(space, id),
+            assigned: |space: &SharedSpaceId, id: &str| table.assigned(space, id),
         };
         let sent = pending.send(requests, copy(client), &seat.project, ticket, council)?;
         self.links.get_mut(session).ok_or(Error::Closed)?.delivery = Some(sent);
@@ -304,7 +304,7 @@ impl Desk {
             host: &self.host,
             spaces: &mut self.spaces,
             messages: &self.messages,
-            assigned: |space: &SpaceId, id: &str| table.assigned(space, id),
+            assigned: |space: &SharedSpaceId, id: &str| table.assigned(space, id),
         };
         delivery.open(
             requests,
@@ -417,7 +417,7 @@ impl<'a> Table<'a> {
 
     /// Only the link that owns the Space decides. The same session can be in two
     /// links, and the approval of one never counts for the other.
-    fn assigned(&self, space: &SpaceId, id: &str) -> Option<Assigned<'_>> {
+    fn assigned(&self, space: &SharedSpaceId, id: &str) -> Option<Assigned<'_>> {
         let (own, link, from, to) = self.links.iter().find(|(_, link, ..)| {
             let connection = link.connection.as_ref();
             connection.is_some_and(|connection| connection.space() == space)
@@ -449,7 +449,7 @@ impl<'a> Table<'a> {
 }
 
 /// The sessions that a link still holds, with their Space.
-fn live(links: &BTreeMap<String, Link>) -> Vec<(SpaceId, String)> {
+fn live(links: &BTreeMap<String, Link>) -> Vec<(SharedSpaceId, String)> {
     links
         .iter()
         .filter_map(|(id, link)| Some((id, link.connection.as_ref()?)))

@@ -17,7 +17,7 @@ export function useSessionSearchScope(machineScope: string | null) {
       key: JSON.stringify([machineScope]),
       machine: machineScope,
       accepts,
-      request: (_key: string): { projectId?: string; groupIds?: string[] } => ({}),
+      request: (_key: string): { projectId?: string; spaceIds?: string[] } => ({}),
       includes: (conn: GatewayConn, _session: Session) => accepts(machineKey(conn)),
     };
   }, [machineScope]);

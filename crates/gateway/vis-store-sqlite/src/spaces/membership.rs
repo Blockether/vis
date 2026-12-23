@@ -7,7 +7,7 @@ mod links;
 pub mod questions;
 pub use invitations::Invitation;
 
-use super::{Connection, Error, Result, SpaceId, Spaces};
+use super::{Connection, Error, Result, SharedSpaceId, Spaces};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use vis_crypto::genesis::{Genesis, HumanId, Participant};
 
@@ -144,7 +144,7 @@ pub enum Change<'a> {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Membership {
-    space: SpaceId,
+    space: SharedSpaceId,
     actor: Address,
     role: Role,
     generation: i64,
@@ -163,7 +163,7 @@ impl Membership {
 fn lookup(
     db: &Connection,
     gateway: &str,
-    space: &SpaceId,
+    space: &SharedSpaceId,
     actor: &Address,
 ) -> Result<Option<Membership>> {
     let row = db.query_row(
@@ -186,7 +186,11 @@ fn lookup(
     }))
 }
 
-fn sessions(db: &Connection, gateway: &str, host: &Genesis) -> Result<Vec<(SpaceId, String)>> {
+fn sessions(
+    db: &Connection,
+    gateway: &str,
+    host: &Genesis,
+) -> Result<Vec<(SharedSpaceId, String)>> {
     let prefix = Address::session_prefix(host);
     let mut query = db.prepare(
         "SELECT m.space, substr(m.participant,length(?2)+1)
@@ -199,14 +203,14 @@ fn sessions(db: &Connection, gateway: &str, host: &Genesis) -> Result<Vec<(Space
     while let Some(row) = rows.next()? {
         let id = String::from_utf8(row.get(1)?).map_err(|_| denied())?;
         host.session(&id).map_err(|_| denied())?;
-        sessions.push((SpaceId::from_bytes(row.get(0)?), id));
+        sessions.push((SharedSpaceId::from_bytes(row.get(0)?), id));
     }
     Ok(sessions)
 }
 
 impl Spaces {
     /// A new space and its sole owner commit together. Existing IDs cannot be claimed.
-    pub fn create_owned(&mut self, owner: HumanId) -> Result<SpaceId> {
+    pub fn create_owned(&mut self, owner: HumanId) -> Result<SharedSpaceId> {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -220,12 +224,16 @@ impl Spaces {
     }
 
     /// Check the exact space, address and generation before using a resource grant.
-    pub fn membership(&self, space: &SpaceId, actor: &Address) -> Result<Option<Membership>> {
+    pub fn membership(&self, space: &SharedSpaceId, actor: &Address) -> Result<Option<Membership>> {
         lookup(&self.db, &self.gateway, space, actor)
     }
 
     /// Host inventory only. Revalidate under the write lock before use.
-    pub fn local_sessions(&self, gateway: &str, host: &Genesis) -> Result<Vec<(SpaceId, String)>> {
+    pub fn local_sessions(
+        &self,
+        gateway: &str,
+        host: &Genesis,
+    ) -> Result<Vec<(SharedSpaceId, String)>> {
         if gateway != self.gateway || host.kind() != vis_crypto::genesis::Kind::Gateway {
             return Err(denied());
         }
@@ -234,7 +242,11 @@ impl Spaces {
 
     /// Retire every hosted session outside `live`. A link ends with the gateway
     /// or its person, but its rows stay and would block the roster check.
-    pub fn retire_sessions(&mut self, host: &Genesis, live: &[(SpaceId, String)]) -> Result<()> {
+    pub fn retire_sessions(
+        &mut self,
+        host: &Genesis,
+        live: &[(SharedSpaceId, String)],
+    ) -> Result<()> {
         let gateway = self.gateway.clone();
         let tx = self
             .db

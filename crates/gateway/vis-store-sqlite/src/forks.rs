@@ -347,7 +347,7 @@ impl SqliteStore {
                 SELECT s.project_id,coalesce((SELECT max(member.project_position)+1
                 FROM session_soul member WHERE member.project_id=s.project_id),0) FROM session_soul s WHERE s.id=?1)
                 WHERE dest.id=?2",params![sid,id])?;
-            db.execute("INSERT INTO session_group_member(group_id,session_id,added_at) SELECT group_id,?2,?3 FROM session_group_member WHERE session_id=?1",params![sid,id,now])?;
+            db.execute("INSERT INTO space_member(space_id,session_id,added_at) SELECT space_id,?2,?3 FROM space_member WHERE session_id=?1",params![sid,id,now])?;
             let mut ids = ForkIds::default();
             let mut remap = Vec::with_capacity(last + 1);
             for (position, turn) in (1_i64..).zip(turns.iter().take(last + 1)) {

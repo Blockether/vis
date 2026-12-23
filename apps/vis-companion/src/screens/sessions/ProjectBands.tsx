@@ -25,7 +25,7 @@ import { ChevronIcon, DotsIcon, LoadingIcon, FolderIcon, NewSessionIcon } from '
 import { Button, LoadMore } from '@/components/ui/button';
 import { ALL_SPACES } from '../../lib/gateway';
 import { machineKey } from '../../lib/fleet';
-import { groupSwatch } from '../../lib/group-colors';
+import { spaceSwatch } from '../../lib/space-colors';
 import { MOTION_KEY } from '../../lib/list-motion';
 import { hasHardwarePointer } from '../../lib/pointer';
 import { projectFoldKey, readProjectFold, writeProjectFold } from '../../lib/project-fold';
@@ -35,12 +35,12 @@ import { SHELF_ROWS, nestAgentSessions } from './agent-nesting';
 import { creationKey, isCreatingInSpace } from './creation-key';
 import { cn } from '@/lib/utils';
 import { fromProjectMenu } from './project-actions';
-import type { SessionGroup } from '@/lib/wire.generated';
-import type { GroupStatusCounts } from './project-rows';
+import type { Space } from '@/lib/wire.generated';
+import type { SpaceStatusCounts } from './project-rows';
 import type { SectionSelection } from './project-selection';
 import type { ProjectView } from './SessionProjectGroups';
 
-// Put the focus ring inside the group band.
+// Put the focus ring inside the Space band.
 const SPACE_LABEL_CLASS =
   'flex min-w-0 items-center gap-0 py-(--layout-compact) pl-(--layout-md) text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-white';
 
@@ -106,7 +106,7 @@ function SessionDropArea({
   label?: string;
   areaRef?: Ref<HTMLDivElement>;
   minHeight?: number;
-  /** Names this area to `useListMotion`, so it slides when the groups above it change. */
+  /** Names this area to `useListMotion`, so it slides when the Spaces above it change. */
   motionKey?: string;
   children: ReactNode;
 }) {
@@ -126,7 +126,7 @@ function SessionDropArea({
 }
 
 /**
- * The name of ONE SET inside a project: the groups a reader filed, and the sessions
+ * The name of ONE SET inside a project: the Spaces a reader filed, and the sessions
  * that are in none of them. A filed session stands under its band and NOWHERE else, so
  * without these two words the shelves and the page under them read as a single list
  * that happens to wear a coloured stripe on some of its rows.
@@ -161,14 +161,14 @@ function SetHeader({
     const header = headerRef.current;
     const set = header?.parentElement;
     if (label !== 'Spaces' || !header || !set) return;
-    // Archived labels and page controls can change the height of the Groups header.
-    const measure = () => set.style.setProperty('--groups-header-height', `${header.offsetHeight}px`);
+    // Archived labels and page controls can change the height of the Spaces header.
+    const measure = () => set.style.setProperty('--spaces-header-height', `${header.offsetHeight}px`);
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(header);
     return () => {
       observer.disconnect();
-      set.style.removeProperty('--groups-header-height');
+      set.style.removeProperty('--spaces-header-height');
     };
   }, [label]);
 
@@ -183,7 +183,7 @@ function SetHeader({
       }}
       className="sticky top-[var(--project-header-height,3.5rem)] z-5 flex min-h-9 flex-wrap items-center gap-x-(--layout-gap) gap-y-0 bg-panel pl-(--layout-button) mouse:static mouse:min-h-7"
     >
-      {/* Sessions is drawn as a group band without a colour: the loose rows are the set
+      {/* Sessions is drawn as a Space band without a colour: the loose rows are the set
           that belongs to no group. A 1px strong rule cuts it from the last group. */}
       <span className="flex items-center face-app type-caption emphasis-label text-dialog-hint">
         {label}
@@ -264,7 +264,7 @@ function SelectAll({ name, selection }: { name: string; selection: SectionSelect
   );
 }
 
-/** A group's or a project's name becomes a field in its own band, without another sheet. */
+/** A Space's or a project's name becomes a field in its own band, without another sheet. */
 function NameField({
   name,
   noun = 'Space',
@@ -368,7 +368,7 @@ function NameField({
   );
 }
 
-function GroupBand({
+function SpaceBand({
   name,
   isOpen,
   onToggle,
@@ -385,7 +385,7 @@ function GroupBand({
   isOpen: boolean;
   onToggle: () => void;
   color: string | null;
-  status: GroupStatusCounts;
+  status: SpaceStatusCounts;
   create?: ReactNode;
   isRenaming: boolean;
   selection?: SectionSelection;
@@ -416,21 +416,21 @@ function GroupBand({
       description: `${status.unread} ${status.unread === 1 ? 'session' : 'sessions'} with new answers.`,
     },
   ].filter((item) => item.count > 0);
-  // The set header supplies the first top edge. A group with visible rows closes
-  // its own heading; otherwise the next group or set supplies that boundary.
+  // The set header supplies the first top edge. A Space with visible rows closes
+  // its own heading; otherwise the next Space or set supplies that boundary.
   return (
     <div
-      className="group/header sticky top-[calc(var(--project-header-height,3.5rem)+var(--groups-header-height,0px))] z-1 flex items-stretch bg-panel mouse:static"
+      className="group/header sticky top-[calc(var(--project-header-height,3.5rem)+var(--spaces-header-height,0px))] z-1 flex items-stretch bg-panel mouse:static"
       onContextMenu={(event) => {
         if (!hasHardwarePointer() || event.target instanceof HTMLInputElement) return;
         event.preventDefault();
         onActions(event.currentTarget, { x: event.clientX, y: event.clientY });
       }}
     >
-      {/* The band and its rows share one coloured edge, so a group reads as a place
+      {/* The band and its rows share one coloured edge, so a Space reads as a place
           rather than as a caption. That rail is the ONLY place this colour is painted
           in the list: a dot beside the name repeated what the edge already says. */}
-      <span aria-hidden className={`w-1 shrink-0 ${groupSwatch(color)}`} />
+      <span aria-hidden className={`w-1 shrink-0 ${spaceSwatch(color)}`} />
       <Button
         variant="plain"
         nativeClick
@@ -492,7 +492,7 @@ export function ProjectHeader({ view }: { view: ProjectView }) {
   const { group, projectActions } = view.props;
   const { project, root, conn, creating, onNewSession, base } = view.projectSource;
   const { fold, isShowing } = view.disclosure;
-  const { menu, isRenamingProject, setIsRenamingProject, openMenu } = view.groupMenu;
+  const { menu, isRenamingProject, setIsRenamingProject, openMenu } = view.spaceActionsMenu;
   const { isPicked, onPickClick } = view.projectPicks;
   const { hasNews } = view.projectLayout;
   return (
@@ -562,16 +562,16 @@ export function ProjectHeader({ view }: { view: ProjectView }) {
 
 export function ProjectBands({ view }: { view: ProjectView }) {
   const { conn, getClient, creating, base } = view.projectSource;
-  const { isGroupRevealing, setShelfLimits } = view.pageWindow;
-  const { setGroupsRead, setPresentedGroups, setGroups } = view.groupPages;
-  const { bands } = view.groupBands;
+  const { isSpaceRevealing, setShelfLimits } = view.pageWindow;
+  const { setSpacesRead, setPresentedSpaces, setSpaces } = view.spacePages;
+  const { bands } = view.spaceBands;
   const { filed } = view.filedRows;
-  const { groupShelf } = view.selectionScope;
+  const { spaceShelf } = view.selectionScope;
   const { selecting, sectionSelection } = view.rowSelection;
-  const { renamingGroupId, setRenamingGroupId, menu, openMenu } = view.groupMenu;
+  const { renamingSpaceId, setRenamingSpaceId, menu, openMenu } = view.spaceActionsMenu;
   const { fileSessions } = view.bulkDrop;
   const { nestedRow } = view.sessionRows;
-  const { groupPager, groupView, emptyGroups } = view.projectLayout;
+  const { spacePager, spaceView, emptySpaces } = view.projectLayout;
   // Each Space folds on its own, and the fold is kept with the project folds.
   const foldKey = projectFoldKey(machineKey(conn), ALL_SPACES);
   const [folds, setFolds] = useState<Readonly<Record<string, boolean>>>({});
@@ -585,13 +585,13 @@ export function ProjectBands({ view }: { view: ProjectView }) {
     if (bands.some((band) => band.id === id)) foldSpace(id, true);
     return false;
   }), [bands, foldSpace]);
-  if (!groupView.isPainted || emptyGroups) return null;
+  if (!spaceView.isPainted || emptySpaces) return null;
   return (
     <div role="group" aria-label="Spaces">
-      {groupView.hasHeader && <SetHeader
+      {spaceView.hasHeader && <SetHeader
         label="Spaces"
-        isArchived={isGroupRevealing}
-        navigation={groupPager}
+        isArchived={isSpaceRevealing}
+        navigation={spacePager}
         action={{
           label: 'Actions for archived Spaces',
           expanded: menu?.step.kind === 'root',
@@ -599,17 +599,17 @@ export function ProjectBands({ view }: { view: ProjectView }) {
         }}
       />}
       {bands.map((band) => {
-        const shelf = groupShelf(band.id);
+        const shelf = spaceShelf(band.id);
         const hidden = shelf.hidden + (filed.rest.get(band.id)?.sessions ?? 0);
         const busy = isCreatingInSpace(creating?.at, base, band.id);
         const isOpen = isSpaceOpen(band.id);
         return (
           <SessionDropArea
             key={band.id}
-            motionKey={`group:${band.id}`}
-            onDropSession={isGroupRevealing ? undefined : (ids) => void fileSessions(ids, band.id, true)}
+            motionKey={`space:${band.id}`}
+            onDropSession={isSpaceRevealing ? undefined : (ids) => void fileSessions(ids, band.id, true)}
           >
-            <GroupBand
+            <SpaceBand
               name={band.name}
               isOpen={isOpen}
               onToggle={() => foldSpace(band.id, !isOpen)}
@@ -622,20 +622,20 @@ export function ProjectBands({ view }: { view: ProjectView }) {
                   {busy ? <LoadingIcon className="size-3.5" /> : <NewSessionIcon className="size-3.5" />}
                 </Button>
               )}
-              isRenaming={renamingGroupId === band.id}
+              isRenaming={renamingSpaceId === band.id}
               selection={selecting === band.id ? sectionSelection : undefined}
               onActions={(anchor, point) => openMenu(anchor, selecting === band.id
                 ? { kind: 'bulk', section: band.id }
-                : { kind: 'group', id: band.id }, point)}
+                : { kind: 'space', id: band.id }, point)}
               onRename={async (name) => {
-                const changed = await getClient(conn).updateSessionGroup(band.id, { name });
-                const rename = (rows: SessionGroup[]) =>
+                const changed = await getClient(conn).updateSpace(band.id, { name });
+                const rename = (rows: Space[]) =>
                   rows.map((row) => row.id === changed.id ? changed : row);
-                setGroups(rename);
-                setPresentedGroups((current) => current && { ...current, groups: rename(current.groups) });
-                setGroupsRead((read) => read + 1);
+                setSpaces(rename);
+                setPresentedSpaces((current) => current && { ...current, spaces: rename(current.spaces) });
+                setSpacesRead((read) => read + 1);
               }}
-              onCancelRename={() => setRenamingGroupId(null)}
+              onCancelRename={() => setRenamingSpaceId(null)}
             />
             {isOpen && shelf.shown.map(nestedRow(band.id))}
             {isOpen && hidden > 0 && (
@@ -665,7 +665,7 @@ export function LooseSessions({ view }: { view: ProjectView }) {
   const { hasMore } = view.pageBounds;
   const { listed } = view.selectionScope;
   const { selecting, sectionSelection } = view.rowSelection;
-  const { bulkMenu, openMenu } = view.groupMenu;
+  const { bulkMenu, openMenu } = view.spaceActionsMenu;
   const { nestedRow } = view.sessionRows;
   const { emptySessions } = view.projectLayout;
   return (

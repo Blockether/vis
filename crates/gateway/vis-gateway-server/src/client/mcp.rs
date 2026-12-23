@@ -86,7 +86,7 @@ fn manage(globals: &Globals, op: &str, args: &Arguments) -> io::Result<Output> {
         }
     } else if matches!(scope, "local" | "project") {
         return Err(argument(
-            "List and get show the servers of the gateway. Select --scope user, group or session.",
+            "List and get show the servers of the gateway. Select --scope user or session.",
         ));
     }
     let endpoint = attached(globals, &resolved)?;
@@ -293,16 +293,16 @@ fn target<'a>(parsed: &Words<'a>, op: &str) -> io::Result<(&'a str, Option<&'a s
         });
     let target = parsed.get("target-id");
     match scope {
-        "group" | "session" if target.is_none_or(|id| id.trim().is_empty()) => Err(argument(
-            &format!("Scope {scope} needs --target-id with the {scope} id."),
-        )),
-        "group" | "session" => Ok((scope, target)),
-        "user" | "local" | "project" if target.is_some() => Err(argument(
-            "--target-id applies only to --scope group or session.",
-        )),
+        "session" if target.is_none_or(|id| id.trim().is_empty()) => Err(argument(&format!(
+            "Scope {scope} needs --target-id with the {scope} id."
+        ))),
+        "session" => Ok((scope, target)),
+        "user" | "local" | "project" if target.is_some() => {
+            Err(argument("--target-id applies only to --scope session."))
+        }
         "user" | "local" | "project" => Ok((scope, None)),
         _ => Err(argument(&format!(
-            "Invalid scope: {scope}. Must be one of: local, user, project, group, session"
+            "Invalid scope: {scope}. Must be one of: local, user, project, session"
         ))),
     }
 }

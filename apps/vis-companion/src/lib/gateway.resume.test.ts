@@ -52,7 +52,7 @@ afterEach(() => {
 // Regression, duplicate project header: `GET /v1/sessions/:sid` answers a LEAN row
 // — against a live gateway it omits `root`, `is_unread` and `unread_answers`
 // — and the reconcile took it wholesale, so opening a session DELETED the
-// root the list had established. The row then grouped under the empty path
+// root the list had established. The row then spaceSessions under the empty path
 // and its project grew a second, nameless header beside the real one.
 describe('a lean single-session payload', () => {
   const root = '/repo/a';
@@ -99,7 +99,7 @@ describe('a lean single-session payload', () => {
 
     expect(merged.root).toEqual(root);
     expect(client.cachedSession('s1')?.root).toEqual(root);
-    // The list snapshot is what the project headers are grouped from.
+    // The list snapshot is what the project headers are spaceSessions from.
     expect(client.cachedSessions()?.[0]?.root).toEqual(root);
     expect(merged.is_unread).toBe(true);
     expect(merged.unread_answers).toBe(2);

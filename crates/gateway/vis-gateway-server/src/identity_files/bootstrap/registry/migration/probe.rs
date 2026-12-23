@@ -15,7 +15,7 @@ pub struct MigratedSession {
     pub owner: vis_crypto::IdentityId,
     pub project: Option<String>,
     /// The Spaces of the session.
-    pub groups: Vec<String>,
+    pub spaces: Vec<String>,
     pub title: Option<String>,
 }
 
@@ -58,7 +58,7 @@ impl ActivationHost for Probe<'_> {
             return Err(Conflict);
         }
         let spaces: Vec<_> = data
-            .groups
+            .spaces
             .iter()
             .filter(|space| space.sessions.contains(&row.id))
             .collect();
@@ -69,7 +69,7 @@ impl ActivationHost for Probe<'_> {
             .set(MigratedSession {
                 owner: self.target.human,
                 project: row.project.clone(),
-                groups: spaces.iter().map(|space| space.id.clone()).collect(),
+                spaces: spaces.iter().map(|space| space.id.clone()).collect(),
                 title: snapshot.title,
             })
             .map_err(|_| Conflict)

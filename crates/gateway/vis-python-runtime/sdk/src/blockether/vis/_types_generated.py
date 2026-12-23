@@ -2389,7 +2389,7 @@ class Project(TypedDict):
     root: str | None
 
 
-SessionGroupColor: TypeAlias = Literal[
+SpaceColor: TypeAlias = Literal[
     "slate",
     "blue",
     "green",
@@ -2401,13 +2401,13 @@ SessionGroupColor: TypeAlias = Literal[
 ]
 
 
-class SessionGroupRecord(TypedDict):
+class SpaceRecord(TypedDict):
     """A Space. It has its own Council log and holds sessions of any project."""
 
     id: str
     owner_id: str
     name: str
-    color: SessionGroupColor
+    color: SpaceColor
     active_at: int
     session_count: int
     created_at: int
@@ -2416,7 +2416,7 @@ class SessionGroupRecord(TypedDict):
 
 class ProjectList(TypedDict):
     projects: list[Project]
-    session_groups: NotRequired[list[SessionGroupRecord]]
+    spaces: NotRequired[list[SpaceRecord]]
 
 
 class ProjectDeleteResult(TypedDict):
@@ -2430,8 +2430,8 @@ class ProjectSessionsMoved(TypedDict):
     count: int
 
 
-class SessionGroupPage(TypedDict):
-    groups: list[SessionGroupRecord]
+class SpacePage(TypedDict):
+    spaces: list[SpaceRecord]
     total: int
     session_total: int
     limit: int | None
@@ -2439,8 +2439,8 @@ class SessionGroupPage(TypedDict):
     has_more: bool
 
 
-class SessionGroupDeleted(TypedDict):
-    group_id: str
+class SpaceDeleted(TypedDict):
+    space_id: str
     scattered_session_ids: list[str]
     deleted_session_ids: list[str]
     session_count: int
@@ -3599,7 +3599,7 @@ class SessionRecord(TypedDict):
     project_id: str | None
     project_name: str | None
     project_position: int
-    group_ids: list[str]
+    space_ids: list[str]
     favorite_rank: float | None
     archived_at: int | None
     origin: SessionOrigin
@@ -3856,11 +3856,11 @@ class Proxy(TypedDict):
 
 
 class SessionShelfRest(TypedDict):
-    """The sessions of one group that a session list with `shelf_limit` does not send.
+    """The sessions of one Space that a session list with `shelf_limit` does not send.
     An archived session counts only in `sessions`.
     """
 
-    group_id: str
+    space_id: str
     sessions: int
     live: int
     awaiting: int
@@ -3871,10 +3871,10 @@ class SessionShelfRest(TypedDict):
 class SessionList(TypedDict):
     order: NotRequired[Literal["recent", "created", "name"]]
     sessions: list[SessionRecord]
-    session_groups: NotRequired[list[SessionGroupRecord]]
-    session_group_page: NotRequired[SessionGroupPage]
-    grouped: NotRequired[list[SessionRecord] | None]
-    grouped_rest: NotRequired[list[SessionShelfRest]]
+    spaces: NotRequired[list[SpaceRecord]]
+    space_page: NotRequired[SpacePage]
+    space_sessions: NotRequired[list[SessionRecord] | None]
+    space_sessions_rest: NotRequired[list[SessionShelfRest]]
     total: NotRequired[int]
     limit: NotRequired[int | None]
     has_more: NotRequired[bool]
@@ -3890,7 +3890,7 @@ class SessionCreatedMinimal(TypedDict):
     title: str | None
     goal: None | SessionGoal
     external_id: str | None
-    group_ids: list[str]
+    space_ids: list[str]
     origin: SessionOrigin
     project_id: NotRequired[str | None]
 
@@ -4115,7 +4115,7 @@ class HistoryText(TypedDict):
 
 
 class CouncilBinding(TypedDict):
-    group_ids: list[str]
+    space_ids: list[str]
     activation_id: str | None
 
 
@@ -4341,7 +4341,7 @@ class CouncilEntryTasksItem2(TypedDict):
 
 class CouncilEntryRecord(TypedDict):
     thread_id: CouncilEntryId
-    group_id: str | None
+    space_id: str | None
     content: str
     author_session_id: str
     created_at: int
@@ -5567,7 +5567,7 @@ class AutomationsNewTarget(TypedDict):
 
     mode: Literal["new"]
     root: NotRequired[str]
-    group_id: NotRequired[str]
+    space_id: NotRequired[str]
 
 
 class AutomationsTemporaryTarget(TypedDict):
@@ -6085,7 +6085,7 @@ class SessionCreatedData(TypedDict):
 
     root: NotRequired[str]
     project_id: NotRequired[str]
-    group_ids: NotRequired[list[str]]
+    space_ids: NotRequired[list[str]]
     schema: int
     ts: int
 
@@ -6658,15 +6658,15 @@ RESPONSE_TYPES: dict[str, str] = {
     "DELETE /v1/mcp/servers/:name": "McpDeleted",
     "DELETE /v1/providers/:provider-id": "RouterFleet",
     "DELETE /v1/secrets/:name/cache": "SdkFsBoolean",
-    "DELETE /v1/session-groups/:gid": "SessionGroupDeleted",
     "DELETE /v1/sessions/:sid/client-extensions": "EmptyObject",
-    "DELETE /v1/sessions/:sid/groups/:gid": "SessionRecord",
     "DELETE /v1/sessions/:sid/secrets/:name": "SdkFsBoolean",
+    "DELETE /v1/sessions/:sid/spaces/:gid": "SessionRecord",
     "DELETE /v1/sessions/:sid/turns/:tid": "TurnCancel",
     "DELETE /v1/sessions/:sid/views/input/:view-id": "EmptyObject",
     "DELETE /v1/sessions/:sid/views/live/:view-id": "SdkViewStatus",
     "DELETE /v1/sessions/:sid/views/live/:view-id/watch/:watch-id": "SdkViewWatchReply",
     "DELETE /v1/sessions/:sid/voice/live/:vid": "VoiceLiveClosed",
+    "DELETE /v1/spaces/:gid": "SpaceDeleted",
     "DELETE /v1/speech/jobs/:job-id": "Forgotten",
     "DELETE /v1/speech/voices/:voice-id": "Forgotten",
     "DELETE /v1/state/:owner/:key": "SdkNullValue",
@@ -6702,7 +6702,6 @@ RESPONSE_TYPES: dict[str, str] = {
     "GET /v1/resources": "RunningProcesses",
     "GET /v1/router": "RouterFleet",
     "GET /v1/runtimes": "RuntimeList",
-    "GET /v1/session-groups": "SessionGroupPage",
     "GET /v1/sessions": "SessionList",
     "GET /v1/sessions/:sid": "SessionRecord",
     "GET /v1/sessions/:sid/activity/:aid": "ActivityPage",
@@ -6755,6 +6754,7 @@ RESPONSE_TYPES: dict[str, str] = {
     "GET /v1/sessions/:sid/voice/live/:vid": "VoiceLiveSnapshot",
     "GET /v1/sessions/actions/search": "SessionSearch",
     "GET /v1/settings": "SettingsRead",
+    "GET /v1/spaces": "SpacePage",
     "GET /v1/speech/jobs/:job-id": "VoiceJob",
     "GET /v1/speech/jobs/:job-id/events": "JobEventPayload",
     "GET /v1/speech/model": "VoiceModel",
@@ -6771,12 +6771,12 @@ RESPONSE_TYPES: dict[str, str] = {
     "PATCH /v1/projects/:pid": "Project",
     "PATCH /v1/projects/:pid/sessions": "ProjectSessionsMoved",
     "PATCH /v1/router": "RouterFleet",
-    "PATCH /v1/session-groups/:gid": "SessionGroupRecord",
     "PATCH /v1/sessions/:sid": "SessionRecord",
     "PATCH /v1/sessions/:sid/model": "SessionModelRecord",
     "PATCH /v1/sessions/:sid/turns/:tid": "TurnRecord",
     "PATCH /v1/sessions/:sid/views/live/:view-id": "SdkViewStatus",
     "PATCH /v1/settings": "Settings",
+    "PATCH /v1/spaces/:gid": "SpaceRecord",
     "PATCH /v1/speech/voices/:voice-id": "SpeechVoice",
     "POST /v1/admin/drain": "GatewayDrain",
     "POST /v1/admin/stop": "GatewayStop",
@@ -6829,7 +6829,6 @@ RESPONSE_TYPES: dict[str, str] = {
     "POST /v1/providers/:provider-id/logout": "ProviderAuth",
     "POST /v1/providers/:provider-id/reset-credits/consume": "ProviderResetOutcome",
     "POST /v1/secrets/:name/reveal": "SdkSecretValue",
-    "POST /v1/session-groups": "SessionGroupRecord",
     "POST /v1/sessions": "SessionCreated",
     "POST /v1/sessions/:sid/agents": "AgentSpawned",
     "POST /v1/sessions/:sid/agents/answer": "AgentRecords",
@@ -6892,6 +6891,7 @@ RESPONSE_TYPES: dict[str, str] = {
     "POST /v1/sessions/actions/import": "SessionRecord",
     "POST /v1/settings": "Setting",
     "POST /v1/settings/:id/preview": "SettingPreviewResult",
+    "POST /v1/spaces": "SpaceRecord",
     "POST /v1/speech": "VoiceJob",
     "POST /v1/speech/model": "VoiceModel",
     "POST /v1/speech/voices": "SpeechVoice",
@@ -6904,11 +6904,11 @@ RESPONSE_TYPES: dict[str, str] = {
     "POST /v1/web/launches": "WebLaunch",
     "POST /v1/web/launches/redeem": "WebLaunchGrant",
     "PUT /v1/sessions/:sid/client-extensions": "EmptyObject",
-    "PUT /v1/sessions/:sid/groups/:gid": "SessionRecord",
     "PUT /v1/sessions/:sid/iterations/:iid/attachments/:idx/agent-note": "AgentNote",
     "PUT /v1/sessions/:sid/iterations/:iid/attachments/:idx/visualization": "VisualizationState",
     "PUT /v1/sessions/:sid/read": "SessionRead",
     "PUT /v1/sessions/:sid/secrets/:name": "SecretInfo",
+    "PUT /v1/sessions/:sid/spaces/:gid": "SessionRecord",
     "PUT /v1/state/:owner/:key": "SdkNullValue",
     "PUT /v1/web/brand": "WebBrand",
 }

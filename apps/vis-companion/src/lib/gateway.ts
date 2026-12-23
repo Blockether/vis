@@ -68,8 +68,8 @@ import type {
   SessionCreated,
   SessionForkTurns,
   SessionGoal,
-  SessionGroup,
-  SessionGroupPage,
+  Space,
+  SpacePage,
   SessionModel,
   SessionModelPair,
   SessionModelUpdatedPayload,
@@ -1307,13 +1307,13 @@ const SCOPED_SNAPSHOT_LIMITS = new Map<string, number>([
 const SETTINGS_SNAPSHOT_KINDS = new Set(['setting', 'settings', 'mcp-servers']);
 
 // Validated pages of walls of bands that the static map of `GatewayClient` holds.
-const GROUP_WALL_VALIDATOR_LIMIT = 64;
+const SPACE_WALL_VALIDATOR_LIMIT = 64;
 
 /** The place of `listProjectPage` that holds every Space of the machine. No path equals it. */
 export const ALL_SPACES = '\u0000spaces';
 
-/** The saved live Spaces (`listSessionGroups`). */
-type SavedGroupWall = { key: string; etag?: string; page: SessionGroupPage };
+/** The saved live Spaces (`listSpaces`). */
+type SavedSpaceWall = { key: string; etag?: string; page: SpacePage };
 
 export function filterProjects(
   overview: ProjectOverview,
@@ -1580,7 +1580,7 @@ type SessionsWindow = {
   /** Stable project and fleet totals, present on the head window only. */
   overview: ProjectOverview | null;
   /** The live Spaces, on the head window only; `null` when not known. */
-  sessionGroups: SessionGroup[] | null;
+  spaces: Space[] | null;
 };
 
 /**
@@ -1605,9 +1605,9 @@ export interface ProjectPage {
    */
   awaiting: Session[];
   /**
-   * The project's sessions FILED in a group, complete and outside the window
-   * (`?grouped=aside`). A group is a shelf the reader paints whole: painting it
-   * from the current page instead showed a filed session as ungrouped until the
+   * The project's sessions FILED in a Space, complete and outside the window
+   * (`?spaces=aside`). A Space is a shelf the reader paints whole: painting it
+   * from the current page instead showed a filed session as outside every Space until the
    * reader happened to page down to it, and `total`/`nextCursor` above therefore
    * count the LOOSE sessions only.
    *
@@ -1615,21 +1615,21 @@ export interface ProjectPage {
    * window paints and no others: a shelf off the page is nobody's to render
    * (`listProjectPage`).
    */
-  grouped: Session[];
+  spaceSessions: Session[];
   /**
    * The counts of the shelf rows a read with a shelf limit did NOT carry, one entry
    * for each band that holds more than the limit (`?shelf_limit=`). A band paints its
    * held rows and adds these counts to its status and to its `hidden` count. Empty
    * on a read without a shelf limit, and absent from pins written by older clients.
    */
-  groupedRest?: ShelfRest[];
+  spaceSessionsRest?: ShelfRest[];
   /** The matching wall on a head read; absent from pins written by older clients. */
-  groupPage?: SessionGroupPage | null;
+  spacePage?: SpacePage | null;
 }
 
-/** The facts of the shelf rows one band did not receive (`grouped_rest`). */
+/** The facts of the shelf rows one band did not receive (`space_sessions_rest`). */
 export interface ShelfRest {
-  group_id: string;
+  space_id: string;
   sessions: number;
   live: number;
   awaiting: number;
@@ -2260,19 +2260,19 @@ export class GatewayClient {
     string,
     { full: Session[]; windows: Map<string, SessionsWindow> }
   >();
-  // The page that each wall of bands was answered with last, keyed by `groupWallKey`.
+  // The page that each wall of bands was answered with last, keyed by `spaceWallKey`.
   // Static for the same reason. The ETag of the gateway covers the whole answer, so a
   // 304 can only confirm the exact page that came with it.
-  private static readonly groupWallValidators = new Map<
+  private static readonly spaceWallValidators = new Map<
     string,
-    { etag: string; page: SessionGroupPage }
+    { etag: string; page: SpacePage }
   >();
   /** Backing store refreshed by the head of every list read. */
   private overview: ProjectOverview | null;
-  /** The live groups of every project from the last head read, or `null`. */
-  private headGroups: SessionGroup[] | null = null;
-  /** The walls cut from `headGroups`, by root, so one head answers one page object. */
-  private headWall: SessionGroupPage | null = null;
+  /** The live Spaces of every project from the last head read, or `null`. */
+  private headSpaceRows: Space[] | null = null;
+  /** The walls cut from `headSpaceRows`, by root, so one head answers one page object. */
+  private headWall: SpacePage | null = null;
   constructor(conn: GatewayConn) {
     this.base = normalizeBase(conn.url);
     this.token = conn.token;
@@ -5076,7 +5076,7 @@ export class GatewayClient {
         etag?: unknown;
         total?: unknown;
         digest?: unknown;
-        groups?: unknown;
+        spaces?: unknown;
       }>(durablePin);
       // The rows on disk have to BE the window that validator was issued for: the
       // head of a list of `total`, which is the whole of a short list and
@@ -5101,8 +5101,8 @@ export class GatewayClient {
                 total: persisted.total,
                 overview: this.overview,
                 // The validator covers the walls too, so a 304 confirms the saved ones.
-                sessionGroups: Array.isArray(persisted.groups)
-                  ? (persisted.groups as SessionGroup[])
+                spaces: Array.isArray(persisted.spaces)
+                  ? (persisted.spaces as Space[])
                   : null,
               },
             ],
@@ -5122,7 +5122,7 @@ export class GatewayClient {
         sessions?: Session[];
         total?: number;
         overview?: ProjectOverview;
-        session_groups?: SessionGroup[];
+        spaces?: Space[];
       }>(
         'GET',
         `/v1/sessions?order=recent&limit=${SESSIONS_PAGE}${
@@ -5148,9 +5148,9 @@ export class GatewayClient {
         rows,
         total: res.data?.total ?? rows.length,
         overview,
-        sessionGroups:
-          after === HEAD_CURSOR && Array.isArray(res.data?.session_groups)
-            ? res.data.session_groups
+        spaces:
+          after === HEAD_CURSOR && Array.isArray(res.data?.spaces)
+            ? res.data.spaces
             : null,
       };
     };
@@ -5160,8 +5160,8 @@ export class GatewayClient {
     // The stable project totals ride BESIDE the window and are complete there,
     // whatever depth this device is holding.
     this.overview = this.withoutDeletedProjects(head.overview);
-    if (head.sessionGroups !== this.headGroups) {
-      this.headGroups = head.sessionGroups;
+    if (head.spaces !== this.headSpaceRows) {
+      this.headSpaceRows = head.spaces;
       this.headWall = null;
     }
     // Active work warms in the background. A row that FINISHED while this run watched
@@ -5194,7 +5194,7 @@ export class GatewayClient {
         etag: head.etag,
         total: head.total,
         digest: listDigest(rows, this.overview),
-        groups: head.sessionGroups,
+        spaces: head.spaces,
       });
     } else {
       GatewayClient.sessionsValidators.delete(pinKey);
@@ -5240,7 +5240,7 @@ export class GatewayClient {
    * project's active first page.
    *
    * `bands` is the window over the project's GROUPS this read paints, the same one
-   * `listSessionGroups` cut: `grouped` then holds those bands' rows alone. It belongs to
+   * `listSpaces` cut: `spaceSessions` then holds those bands' rows alone. It belongs to
    * the question a window answered, so a page held for another page of bands is not an
    * answer to this one.
    *
@@ -5249,7 +5249,7 @@ export class GatewayClient {
    *
    * `shelfLimit` is the number of rows ONE band paints. The gateway then sends the
    * first `shelfLimit` rows of each shelf and only the counts of the rest
-   * (`groupedRest`). Without it each shelf is whole: one band of 615 sessions made
+   * (`spaceSessionsRest`). Without it each shelf is whole: one band of 615 sessions made
    * each poll of its project about 560 KB, for a band that paints 60 rows.
    */
   async listProjectPage(
@@ -5276,9 +5276,9 @@ export class GatewayClient {
     const res = await this.requestFull<{
       sessions?: Session[];
       awaiting?: Session[];
-      grouped?: Session[];
-      session_group_page?: SessionGroupPage;
-      grouped_rest?: ShelfRest[];
+      space_sessions?: Session[] | null;
+      space_page?: SpacePage;
+      space_sessions_rest?: ShelfRest[];
       total?: number;
       next_cursor?: string | null;
     }>(
@@ -5287,7 +5287,7 @@ export class GatewayClient {
         after ? `&after=${encodeURIComponent(after)}` : ''
       }${overlay ? `&dirty=${encodeURIComponent(overlay)}` : ''}${
         archived === 'exclude' ? '' : `&archived=${archived}`
-      }&grouped=aside${bands ? `&group_limit=${bands.limit}&group_offset=${bands.offset}` : ''}${
+      }&spaces=aside${bands ? `&space_limit=${bands.limit}&space_offset=${bands.offset}` : ''}${
         shelfLimit === undefined ? '' : `&shelf_limit=${shelfLimit}`
       }`,
       undefined,
@@ -5297,10 +5297,10 @@ export class GatewayClient {
     const remember = async (window: { etag: string; page: ProjectPage }): Promise<ProjectPage> => {
       window = { ...window, page: this.withoutDeletedProjectSessions(window.page) };
       if (warmTranscripts) {
-        const visible = [...window.page.rows, ...window.page.awaiting, ...window.page.grouped];
+        const visible = [...window.page.rows, ...window.page.awaiting, ...window.page.spaceSessions];
         // Only a row that settled in front of this reader waits for its answer. A first
         // read, also one answered from the saved head of a cold start, publishes at once.
-        const previous = seen ? [...seen.page.rows, ...seen.page.awaiting, ...seen.page.grouped] : null;
+        const previous = seen ? [...seen.page.rows, ...seen.page.awaiting, ...seen.page.spaceSessions] : null;
         this.prefetchActiveTranscripts(visible);
         if (!(await this.prefetchSettledTranscripts(previous, visible)) && seen)
           return this.withoutDeletedProjectSessions(seen.page);
@@ -5309,8 +5309,8 @@ export class GatewayClient {
       // list, and a cold start must not paint the archive in its place.
       if (persistHead && !after && archived === 'exclude' && limit <= MAX_PROJECT_HEAD_ROWS) {
         writeSnapshot(this.snapshotKey('project-head', root), { key, ...window });
-        if (root === ALL_SPACES && window.page.groupPage && !bands)
-          this.saveOpeningWall(this.groupWallKey(archived), window.page.groupPage);
+        if (root === ALL_SPACES && window.page.spacePage && !bands)
+          this.saveOpeningWall(this.spaceWallKey(archived), window.page.spacePage);
       }
       if (window.etag) pins.set(key, window);
       else pins.delete(key);
@@ -5324,24 +5324,24 @@ export class GatewayClient {
     // The shelves ride with the HEAD window alone, so a tail answer OMITS the key.
     // Absent means "unchanged here"; an empty array means the project really has no
     // bands. Collapsing the two wiped the shelves as soon as a reader paged.
-    const shelved = res.data?.grouped;
-    const grouped = shelved
-      ? reconcileRows(pin?.page.grouped ?? null, shelved)
-      : (pin?.page.grouped ?? []);
+    const shelved = res.data?.space_sessions;
+    const spaceSessions = shelved
+      ? reconcileRows(pin?.page.spaceSessions ?? null, shelved)
+      : (pin?.page.spaceSessions ?? []);
     // Every row names the model it runs on, so opening any of them paints the right
     // chip on the FIRST frame instead of after a per-session round trip.
     this.seedSessionModels(rows);
     this.seedSessionModels(awaiting);
-    this.seedSessionModels(grouped);
+    this.seedSessionModels(spaceSessions);
     const page: ProjectPage = {
       rows,
       total: res.data?.total ?? rows.length,
       nextCursor: res.data?.next_cursor ?? '',
       awaiting,
-      grouped,
+      spaceSessions,
       // Like the shelves, the counts ride with the HEAD window alone.
-      groupedRest: shelved ? (res.data?.grouped_rest ?? []) : (pin?.page.groupedRest ?? []),
-      groupPage: !after ? (res.data?.session_group_page ?? null) : null,
+      spaceSessionsRest: shelved ? (res.data?.space_sessions_rest ?? []) : (pin?.page.spaceSessionsRest ?? []),
+      spacePage: !after ? (res.data?.space_page ?? null) : null,
     };
     return remember({ etag: res.etag ?? '', page });
   }
@@ -5396,7 +5396,7 @@ export class GatewayClient {
         (root && key === this.snapshotKey('project-head', root)) ||
         page.rows.some((row) => row.id === sid) ||
         page.awaiting.some((row) => row.id === sid) ||
-        (page.grouped ?? []).some((row) => row.id === sid)
+        (page.spaceSessions ?? []).some((row) => row.id === sid)
       )
         snapshots.delete(key);
     }
@@ -5439,14 +5439,14 @@ export class GatewayClient {
   async searchSessions(
     query: string,
     signal?: AbortSignal,
-    scope: { projectId?: string; root?: string; groupIds?: readonly string[]; limit?: number; after?: string } = {},
+    scope: { projectId?: string; root?: string; spaceIds?: readonly string[]; limit?: number; after?: string } = {},
   ): Promise<SessionSearch> {
     await hydrateDraftMessages();
     const overlay = dirtySessionIds(this.base).join(',');
     const filters = new URLSearchParams();
     if (scope.projectId !== undefined) filters.set('project_id', scope.projectId);
     if (scope.root !== undefined) filters.set('root', scope.root);
-    if (scope.groupIds !== undefined) filters.set('group_ids', scope.groupIds.join(','));
+    if (scope.spaceIds !== undefined) filters.set('space_ids', scope.spaceIds.join(','));
     if (scope.limit !== undefined) filters.set('limit', String(scope.limit));
     if (scope.after) filters.set('after', scope.after);
     const res = await this.request<{
@@ -5481,20 +5481,20 @@ export class GatewayClient {
     return this.request('GET', `/v1/sessions/${encodeURIComponent(sid)}/transcript/search?${params}`, undefined, signal);
   }
 
-  /** The search catalog, including archived and empty projects and groups. */
+  /** The search catalog, including archived and empty projects and Spaces. */
   async listProjectCatalog(signal?: AbortSignal): Promise<{
     projects: Project[];
-    groups: SessionGroup[] | null;
+    spaces: Space[] | null;
   }> {
-    const answer = await this.request<{ projects?: Project[]; session_groups?: SessionGroup[] }>(
-      'GET', '/v1/projects?archived=include&include=groups', undefined, signal,
+    const answer = await this.request<{ projects?: Project[]; spaces?: Space[] }>(
+      'GET', '/v1/projects?archived=include&include=spaces', undefined, signal,
     );
-    return { projects: answer.projects ?? [], groups: answer.session_groups ?? null };
+    return { projects: answer.projects ?? [], spaces: answer.spaces ?? null };
   }
 
   /**
-   * Start a session. `groupId` starts it INSIDE that session group, so a reader who
-   * asked for it on a group's band sees the new row there and not loose in the
+   * Start a session. `spaceId` starts it INSIDE that Space, so a reader who
+   * asked for it on a Space's band sees the new row there and not loose in the
    * project (the gateway files it as it mints the soul).
    *
    * `idempotencyKey` makes a retry safe: the gateway answers a repeated key with the
@@ -5504,7 +5504,7 @@ export class GatewayClient {
     title?: string;
     channel?: string;
     root?: string;
-    groupId?: string;
+    spaceId?: string;
     sources?: readonly SessionSource[];
     extensions?: readonly string[];
     tools?: readonly string[];
@@ -5518,7 +5518,7 @@ export class GatewayClient {
       title: opts.title,
       channel: opts.channel ?? 'web',
       root: opts.root,
-      group_ids: opts.groupId ? [opts.groupId] : undefined,
+      space_ids: opts.spaceId ? [opts.spaceId] : undefined,
       sources: opts.sources,
       extensions: opts.extensions,
       tools: opts.tools,
@@ -5779,10 +5779,10 @@ export class GatewayClient {
   private withoutDeletedProjectSessions(page: ProjectPage): ProjectPage {
     const rows = this.withoutDeletedSessions(page.rows);
     const awaiting = this.withoutDeletedSessions(page.awaiting);
-    // A head snapshot written before group shelves existed carries no `grouped`,
+    // A head snapshot written before Space shelves existed carries no `spaceSessions`,
     // and a restored page is handed straight to the list.
-    const grouped = this.withoutDeletedSessions(page.grouped ?? []);
-    if (rows === page.rows && awaiting === page.awaiting && grouped === page.grouped) return page;
+    const spaceSessions = this.withoutDeletedSessions(page.spaceSessions ?? []);
+    if (rows === page.rows && awaiting === page.awaiting && spaceSessions === page.spaceSessions) return page;
     // `total` counts the WINDOW's own rows - the parked strip and the group
     // shelves stand beside it - so only a deleted row of this page moves it.
     const deleted = new Set(
@@ -5792,7 +5792,7 @@ export class GatewayClient {
       ...page,
       rows,
       awaiting,
-      grouped,
+      spaceSessions,
       total: Math.max(0, page.total - deleted.size),
     };
   }
@@ -5936,7 +5936,7 @@ export class GatewayClient {
 
   /**
    * Put many sessions away in one request (#387). `scope` names them as the gateway counts
-   * them: a project `root` (blank is `No project`), with `loose` only the rows outside a group,
+   * them: a project `root` (blank is `No project`), with `loose` only the rows outside a Space,
    * or the `ids` a search answered. The gateway never archives a session that is still
    * working; it answers it under `working`. With `dryRun` nothing changes, and `archived`
    * lists what a real call would archive.
@@ -5958,133 +5958,133 @@ export class GatewayClient {
    * `archived` picks the view: `'only'` answers the Spaces that were put away.
    * `bands` cuts one page, and the answer then carries `total` and `has_more`.
    */
-  async listSessionGroups(
+  async listSpaces(
     signal?: AbortSignal,
     archived: ArchiveView = 'exclude',
     bands?: BandWindow,
-  ): Promise<SessionGroupPage> {
+  ): Promise<SpacePage> {
     const query = new URLSearchParams();
     if (archived !== 'exclude') query.set('archived', archived);
     if (bands) {
       query.set('limit', String(bands.limit));
       query.set('offset', String(bands.offset));
     }
-    const wall = this.groupWallKey(archived, bands);
+    const wall = this.spaceWallKey(archived, bands);
     const opens = archived === 'exclude' && (bands?.offset ?? 0) === 0;
-    const durable = this.snapshotKey('project-groups', ALL_SPACES);
-    const saved = opens ? (snapshots.get(durable) as SavedGroupWall | undefined) : undefined;
+    const durable = this.snapshotKey('spaces-wall', ALL_SPACES);
+    const saved = opens ? (snapshots.get(durable) as SavedSpaceWall | undefined) : undefined;
     // Each reader polls every wall that it paints (see the gateway handler). Ask with the
     // validator of the page held for this question, so a poll with no change is a 304.
     // A cold start takes the validator from the saved wall.
     const pin =
-      GatewayClient.groupWallValidators.get(wall) ??
+      GatewayClient.spaceWallValidators.get(wall) ??
       (saved?.key === wall && saved.etag ? { etag: saved.etag, page: saved.page } : undefined);
-    const res = await this.requestFull<SessionGroupPage>(
+    const res = await this.requestFull<SpacePage>(
       'GET',
-      `/v1/session-groups${query.size > 0 ? `?${query.toString()}` : ''}`,
+      `/v1/spaces${query.size > 0 ? `?${query.toString()}` : ''}`,
       undefined,
       signal,
       pin ? { 'If-None-Match': pin.etag } : undefined,
     );
     const held = res.status === 304 && pin ? pin : null;
-    const page = held ? held.page : (res.data as SessionGroupPage);
+    const page = held ? held.page : (res.data as SpacePage);
     const etag = held ? held.etag : res.etag;
-    const validators = GatewayClient.groupWallValidators;
+    const validators = GatewayClient.spaceWallValidators;
     validators.delete(wall);
-    if (etag && Array.isArray(page?.groups)) {
+    if (etag && Array.isArray(page?.spaces)) {
       validators.set(wall, { etag, page });
-      if (validators.size > GROUP_WALL_VALIDATOR_LIMIT)
+      if (validators.size > SPACE_WALL_VALIDATOR_LIMIT)
         validators.delete(validators.keys().next().value!);
     }
-    if (opens && Array.isArray(page?.groups)) this.saveOpeningWall(wall, page, etag);
+    if (opens && Array.isArray(page?.spaces)) this.saveOpeningWall(wall, page, etag);
     return page;
   }
 
   /**
    * The live Spaces as the last head of the session list carried them, or `null` when that
-   * head carried none (a head held from disk). It is the page `listSessionGroups()` answers,
-   * so a fleet read needs no `/v1/session-groups` read of its own.
+   * head carried none (a head held from disk). It is the page `listSpaces()` answers,
+   * so a fleet read needs no `/v1/spaces` read of its own.
    */
-  headSessionGroups(): SessionGroupPage | null {
+  headSpaces(): SpacePage | null {
     if (this.headWall) return this.headWall;
-    const groups = this.headGroups;
-    if (!groups) return null;
-    const page: SessionGroupPage = {
-      groups,
-      total: groups.length,
-      session_total: groups.reduce((sum, group) => sum + (group.session_count ?? 0), 0),
+    const spaces = this.headSpaceRows;
+    if (!spaces) return null;
+    const page: SpacePage = {
+      spaces,
+      total: spaces.length,
+      session_total: spaces.reduce((sum, space) => sum + (space.session_count ?? 0), 0),
       limit: null,
       offset: 0,
       has_more: false,
     };
     this.headWall = page;
-    this.saveOpeningWall(this.groupWallKey('exclude'), page);
+    this.saveOpeningWall(this.spaceWallKey('exclude'), page);
     return page;
   }
 
   /**
    * Save the live Spaces, so the next cold start names their bands before a read comes
-   * back (`heldSessionGroups`). The same page is not written again.
+   * back (`heldSpaces`). The same page is not written again.
    */
-  private saveOpeningWall(wall: string, page: SessionGroupPage, etag?: string | null): void {
-    const durable = this.snapshotKey('project-groups', ALL_SPACES);
-    const current = snapshots.get(durable) as SavedGroupWall | undefined;
+  private saveOpeningWall(wall: string, page: SpacePage, etag?: string | null): void {
+    const durable = this.snapshotKey('spaces-wall', ALL_SPACES);
+    const current = snapshots.get(durable) as SavedSpaceWall | undefined;
     if (current?.key !== wall || current.page !== page || current.etag !== (etag ?? undefined))
       writeSnapshot(durable, etag ? { key: wall, etag, page } : { key: wall, page });
   }
 
   /** The Spaces this reader was answered last time, or `null`. Only the live page is kept. */
-  heldSessionGroups(archived: ArchiveView = 'exclude', bands?: BandWindow): SessionGroupPage | null {
-    const saved = readSnapshot<{ key: string; page: SessionGroupPage }>(
-      this.snapshotKey('project-groups', ALL_SPACES),
+  heldSpaces(archived: ArchiveView = 'exclude', bands?: BandWindow): SpacePage | null {
+    const saved = readSnapshot<{ key: string; page: SpacePage }>(
+      this.snapshotKey('spaces-wall', ALL_SPACES),
     );
-    return saved?.key === this.groupWallKey(archived, bands) ? saved.page : null;
+    return saved?.key === this.spaceWallKey(archived, bands) ? saved.page : null;
   }
 
   /** The question a page of the Spaces answered, as one string. */
-  private groupWallKey(archived: ArchiveView, bands?: BandWindow): string {
+  private spaceWallKey(archived: ArchiveView, bands?: BandWindow): string {
     return [this.base, archived, bands ? `${bands.limit}:${bands.offset}` : ''].join('\u0000');
   }
 
   /** A Space changed on this device must not be painted from a page saved before the change. */
-  private forgetGroupWalls(): void {
-    snapshots.delete(this.snapshotKey('project-groups', ALL_SPACES));
+  private forgetSpaceWalls(): void {
+    snapshots.delete(this.snapshotKey('spaces-wall', ALL_SPACES));
     snapshots.delete(this.snapshotKey('project-head', ALL_SPACES));
   }
 
   /** Create a Space. It belongs to no project, and two Spaces can have one name. */
-  async createSessionGroup(name: string, color?: string): Promise<SessionGroup> {
-    const group = await this.request<SessionGroup>(
+  async createSpace(name: string, color?: string): Promise<Space> {
+    const space = await this.request<Space>(
       'POST',
-      '/v1/session-groups',
+      '/v1/spaces',
       color ? { name, color } : { name },
     );
-    this.forgetGroupWalls();
-    return group;
+    this.forgetSpaceWalls();
+    return space;
   }
 
-  /** Rename, recolour, archive or restore a group. */
-  async updateSessionGroup(
+  /** Rename, recolour, archive or restore a Space. */
+  async updateSpace(
     gid: string,
     fields: { name?: string; color?: string; archived?: boolean },
-  ): Promise<SessionGroup> {
-    const group = await this.request<SessionGroup>(
+  ): Promise<Space> {
+    const space = await this.request<Space>(
       'PATCH',
-      `/v1/session-groups/${encodeURIComponent(gid)}`,
+      `/v1/spaces/${encodeURIComponent(gid)}`,
       fields,
     );
-    this.forgetGroupWalls();
-    return group;
+    this.forgetSpaceWalls();
+    return space;
   }
 
   /**
-   * Drop a group and say what becomes of its members. `'detach'` (the default) leaves
+   * Drop a Space and say what becomes of its members. `'detach'` (the default) leaves
    * every session where it is; `'with-sessions'` also deletes the sessions that are in no
    * other Space — the second answer the delete dialog offers. The gateway names both
-   * lists, so the rows this device holds lose the group they were filed under, or
+   * lists, so the rows this device holds lose the Space they were filed under, or
    * disappear, without racing a re-read.
    */
-  async deleteSessionGroup(
+  async deleteSpace(
     gid: string,
     sessions: 'detach' | 'with-sessions' = 'detach',
   ): Promise<{ detached: string[]; deleted: string[] }> {
@@ -6093,16 +6093,16 @@ export class GatewayClient {
       deleted_session_ids?: string[];
     }>(
       'DELETE',
-      `/v1/session-groups/${encodeURIComponent(gid)}${
+      `/v1/spaces/${encodeURIComponent(gid)}${
         sessions === 'with-sessions' ? '?sessions=delete' : ''
       }`,
     );
-    this.forgetGroupWalls();
+    this.forgetSpaceWalls();
     const detached = res?.scattered_session_ids ?? [];
     const deleted = res?.deleted_session_ids ?? [];
     for (const sid of detached) {
       const row = this.cachedSession(sid);
-      if (row) this.absorbSessionRow(sid, { ...row, group_ids: row.group_ids?.filter((id) => id !== gid) });
+      if (row) this.absorbSessionRow(sid, { ...row, space_ids: row.space_ids?.filter((id) => id !== gid) });
     }
     for (const sid of deleted) this.forgetDeletedSession(sid);
     return { detached, deleted };
@@ -6112,12 +6112,12 @@ export class GatewayClient {
    * Add a session to a Space, or take it out. Its project and its other Spaces stay. The
    * gateway echoes the refreshed row, so the bands paint its answer and not a guess.
    */
-  async setSessionInGroup(sid: string, gid: string, isMember: boolean): Promise<Session> {
+  async setSessionInSpace(sid: string, gid: string, isMember: boolean): Promise<Session> {
     const row = await this.request<Session>(
       isMember ? 'PUT' : 'DELETE',
-      `/v1/sessions/${encodeURIComponent(sid)}/groups/${encodeURIComponent(gid)}`,
+      `/v1/sessions/${encodeURIComponent(sid)}/spaces/${encodeURIComponent(gid)}`,
     );
-    this.forgetGroupWalls();
+    this.forgetSpaceWalls();
     return this.absorbSessionRow(sid, row);
   }
 
@@ -6324,12 +6324,12 @@ export class GatewayClient {
 
   /**
    * Import a snapshot or an ATIF file as a new session and answer its row. `root` is the
-   * project folder of the new session, and `groupId` puts it in that session group.
+   * project folder of the new session, and `spaceId` puts it in that Space.
    */
-  async importSession(file: Blob, to: { root?: string; groupId?: string } = {}): Promise<Session> {
+  async importSession(file: Blob, to: { root?: string; spaceId?: string } = {}): Promise<Session> {
     const query = new URLSearchParams();
     if (to.root) query.set('root', to.root);
-    if (to.groupId) query.set('group_id', to.groupId);
+    if (to.spaceId) query.set('space_id', to.spaceId);
     const response = await this.sessionFile(`/v1/sessions/actions/import?${query}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/octet-stream' },

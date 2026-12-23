@@ -439,7 +439,7 @@ const NO_SPACES: readonly string[] = [];
 
 /** The Spaces of a session. A row saved by an older app names none. */
 export function sessionSpaces(session: Session): readonly string[] {
-  return session.group_ids ?? NO_SPACES;
+  return session.space_ids ?? NO_SPACES;
 }
 
 /**

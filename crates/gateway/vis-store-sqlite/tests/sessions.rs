@@ -226,28 +226,28 @@ fn a_session_is_in_many_spaces_and_keeps_its_project() {
     let b = session(&store, "tui", true);
     store.session_set_project(&a, Some(&p)).unwrap();
     store.session_set_project(&b, Some(&q)).unwrap();
-    assert!(store.group_create(None, "  ", None).is_err());
-    let first = store.group_create(None, "Same", None).unwrap();
-    let second = store.group_create(None, "Same", None).unwrap();
+    assert!(store.space_create(None, "  ", None).is_err());
+    let first = store.space_create(None, "Same", None).unwrap();
+    let second = store.space_create(None, "Same", None).unwrap();
     assert_ne!(first.id, second.id);
 
-    assert!(store.group_add_session(&first.id, &a).unwrap());
-    assert!(!store.group_add_session(&first.id, &a).unwrap());
-    assert!(store.group_add_session(&second.id, &a).unwrap());
-    assert!(store.group_add_session(&first.id, &b).unwrap());
-    assert!(store.group_add_session("missing", &a).is_err());
+    assert!(store.space_add_session(&first.id, &a).unwrap());
+    assert!(!store.space_add_session(&first.id, &a).unwrap());
+    assert!(store.space_add_session(&second.id, &a).unwrap());
+    assert!(store.space_add_session(&first.id, &b).unwrap());
+    assert!(store.space_add_session("missing", &a).is_err());
     let spaces = |sid: &str| {
-        let mut ids = store.session_get(sid).unwrap().unwrap().group_ids;
+        let mut ids = store.session_get(sid).unwrap().unwrap().space_ids;
         ids.sort();
         ids
     };
     let mut both = [first.id.clone(), second.id.clone()];
     both.sort();
     assert_eq!(spaces(&a), both);
-    assert_eq!(store.group_session_ids(&first.id).unwrap().len(), 2);
+    assert_eq!(store.space_session_ids(&first.id).unwrap().len(), 2);
     let listed = store
         .session_list_filtered(&SessionListFilter {
-            group_id: Some(second.id.clone()),
+            space_id: Some(second.id.clone()),
             ..Default::default()
         })
         .unwrap();
@@ -260,10 +260,10 @@ fn a_session_is_in_many_spaces_and_keeps_its_project() {
     assert_eq!(spaces(&a), both);
     assert!(store.project_delete(&q).unwrap());
     assert_eq!(spaces(&a), both);
-    assert!(store.group_delete(&second.id).unwrap());
+    assert!(store.space_delete(&second.id).unwrap());
     assert_eq!(spaces(&a), std::slice::from_ref(&first.id));
-    assert!(store.group_remove_session(&first.id, &a).unwrap());
-    assert!(!store.group_remove_session(&first.id, &a).unwrap());
+    assert!(store.space_remove_session(&first.id, &a).unwrap());
+    assert!(!store.space_remove_session(&first.id, &a).unwrap());
     assert!(spaces(&a).is_empty());
     assert_eq!(spaces(&b), [first.id]);
 }

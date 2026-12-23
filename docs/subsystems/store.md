@@ -110,14 +110,14 @@ The host reads them as steps with revision 1 and the status of the row.
 | set session archived | `session_set_archived` |
 | reorder project sessions | `project_reorder_sessions` — Pass `adopt = false`. |
 | adopt and reorder project sessions | `project_reorder_sessions` — Pass `adopt = true`. |
-| get session group | `group_get` |
-| list session groups | `group_list` |
-| archived session group ids | `archived_group_ids` |
-| create session group | `group_create` |
-| update session group | `group_update` |
-| delete session group | `group_delete` |
-| set session group | `session_set_group` |
-| session group session ids | `group_session_ids` |
+| get Space | `space_get` |
+| list Spaces | `space_list` |
+| create Space | `space_create` |
+| update Space | `space_update` |
+| delete Space | `space_delete` |
+| add session to Space | `space_add_session` |
+| remove session from Space | `space_remove_session` |
+| Space session ids | `space_session_ids` |
 | project session ids | `project_session_ids` |
 | session read marks | `session_read_marks` |
 | seed session read marks | `session_seed_read_marks` |
@@ -173,7 +173,7 @@ The host reads them as steps with revision 1 and the status of the row.
 | council replay | `council_replay` |
 | council insert | `council_insert` — Pings belong to recipient sessions, not turns; compare replay fingerprints at the caller. |
 | council page | `council_page` |
-| council pending | `council_pending` — Every `pending` ping of the recipient in the group. State, not a cursor, stops a second delivery. |
+| council pending | `council_pending` — Every `pending` ping of the recipient in the Space. State, not a cursor, stops a second delivery. |
 | council unanswered | `council_unanswered` |
 | council delivered | `council_delivered` — Records `delivered_turn_id` and `delivered_at`. |
 | council interrupt | `council_interrupt` — Reply-required pings the turn saw, and its own task entry. |

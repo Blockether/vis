@@ -394,8 +394,8 @@ class HostBackend(LiveViewRoutes):
             return {"root": str(path), "channel": "app"}
         if op == "Session.snapshot_manifest":
             return snapshot_manifest(args["data"])
-        if op == "Group.council":
-            return {"group_id": args["self"]["id"], "session_id": binding.session_id}
+        if op == "Space.council":
+            return {"space_id": args["self"]["id"], "session_id": binding.session_id}
         if op == "Attachment.publish":
             attach, *_ = _attachments._attachment_verbs(lambda: self.door)
             return attach(**args)

@@ -195,7 +195,7 @@ vis-agent -p "List the available tools" --resume --tools '*'                # ev
 Programs can change tools anytime. A busy session picks up the list at its next step.
 [Change tools by API](sessions-api.md#change-the-tools-of-a-session).
 
-### Turn tools off for a project, group or session
+### Turn tools off for a project or session
 
 Add `tools` to global or project YAML.
 
@@ -215,7 +215,7 @@ tools:
 | `deny` | Turn off matching tools. |
 
 Both lists take `--tools` names and `*` patterns. **Allowed tools** and **Turned-off tools**
-in global, project, group, and session settings suggest tools from the session's extensions
+in global, project, and session settings suggest tools from the session's extensions
 and reject unmatched names.
 
 Vis combines file, scope, and `--tools` lists. Any denial wins. A session inherits its
@@ -850,7 +850,7 @@ Choose where to save with `--scope` or `-s`.
 | `user` | `~/.vis/state.yml` | You, in all your projects |
 
 For the same name, `local` wins over `project` over `user`. Within project scope,
-`vis.yml` wins over `.mcp.json`. With `--scope group` or `--scope session`, add `--target-id`.
+`vis.yml` wins over `.mcp.json`. With `--scope session`, add `--target-id`.
 [Scoped MCP servers](#scoped-mcp-servers).
 
 For a registered OAuth client, use its fixed callback port.
@@ -882,7 +882,7 @@ exit with code 2 in Vis and 1 in Claude Code.
 | `vis://workspace/changes` | `computed_at` of the last file scan. A hint to check changed paths. |
 | `vis://council/changes` | `session_id`, `after` and `pings`: the [Council](council.md) entries that ping this session since the last read. The first read starts at the newest entry. Answer with `council.publish(..., reply_to=entry_id)` in the tool. |
 
-Other sessions reach the client by its `session_id`, when Council is on and the folder is in their group.
+Other sessions reach the client by its `session_id`, when Council is on and the sessions share a Private Space.
 
 ### Connections and transports
 
@@ -1172,9 +1172,9 @@ The CLI accepts scopes and targets for `list`, `add`, `remove`, `enable`, and `d
 
 ```bash
 vis-agent mcp list --scope session --target-id <session-id>
-vis-agent mcp add --transport http docs https://gateway.example.com/mcp --scope group --target-id <group-id>
+vis-agent mcp add --transport http docs https://gateway.example.com/mcp --scope session --target-id <session-id>
 vis-agent mcp disable docs --scope session --target-id <session-id>
-vis-agent mcp remove docs --scope group --target-id <group-id>
+vis-agent mcp remove docs --scope session --target-id <session-id>
 ```
 
 `enable` and `disable` default to global without a target. Use a project ID or canonical
@@ -1193,7 +1193,7 @@ header or the round arrows in Companion. Reload reruns files and rereads setting
 | Reload scope or result | Behavior |
 | --- | --- |
 | Global | Machine extensions only. Use Project settings or `/reload` for project extensions. |
-| Project, group, session | Also reloads that project's extensions. |
+| Project, session | Also reloads that project's extensions. |
 | Report | Lists each scope, directory, and loaded and failed counts, or says no extensions were found. |
 | Failure | The group shows the error and whether Vis kept the last loaded version. Saved settings survive failure, removal, and reload. |
 

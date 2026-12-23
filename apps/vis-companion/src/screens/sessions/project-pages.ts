@@ -2,14 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { machineKey } from '../../lib/fleet';
 import { ALL_SPACES, type ProjectWindows, type ShelfRest } from '../../lib/gateway';
 import { projectFoldKey, projectRevealKey, readProjectFold, writeProjectFold } from '../../lib/project-fold';
-import type { Session, SessionGroup, SessionGroupPage } from '../../lib/wire.generated';
+import type { Session, Space, SpacePage } from '../../lib/wire.generated';
 import type { BandWindow, ArchiveView } from '../../lib/types';
 import { SHELF_ROWS } from './agent-nesting';
 import type { ProjectGroupProps } from './SessionProjectGroups';
 
 /**
  * Keep the objects that a read did not change, and the list when no item changed.
- * Each revalidation answers with fresh copies of the same groups and rows. Those
+ * Each revalidation answers with fresh copies of the same Spaces and rows. Those
  * copies re-rendered every row of a band, and that blocked a fast scroll.
  */
 function keepUnchanged<T extends { id: string }>(current: T[], incoming: T[]): T[] {
@@ -31,11 +31,11 @@ export const NO_REST: ShelfRest[] = [];
 /**
  * How many ARCHIVED Spaces stand on one page of them.
  *
- * Live groups are never paged: a group gathers sessions, and a band off the page hides
- * them, so the live wall is read whole. The archive keeps growing as groups are put away,
- * so it alone is cut into pages, at the TUI's step (`state/archived-groups-page-size`).
+ * Live Spaces are never paged: a Space gathers sessions, and a band off the page hides
+ * them, so the live wall is read whole. The archive keeps growing as Spaces are put away,
+ * so it alone is cut into pages, at the TUI's step (`state/archived-spaces-page-size`).
  */
-const ARCHIVED_GROUPS_PAGE = 15;
+const ARCHIVED_SPACES_PAGE = 15;
 
 export function useProjectSource(
   { group, machine, context, reading, creation }: ProjectGroupProps,
@@ -92,31 +92,31 @@ export function usePageWindow(
   const depth = isSpaces ? 0 : steps * pageSize;
   // Each set remembers its own archive view. A search shows every matching row without
   // changing either saved choice; clearing it restores both views.
-  const groupRevealKey = projectRevealKey(machineKey(conn), root, 'groups');
+  const spaceRevealKey = projectRevealKey(machineKey(conn), root, 'spaces');
   const sessionRevealKey = projectRevealKey(machineKey(conn), root, 'sessions');
-  const [isGroupRevealed, setIsGroupRevealed] = useState(
-    () => readProjectFold(groupRevealKey) ?? false,
+  const [isSpaceRevealed, setIsSpaceRevealed] = useState(
+    () => readProjectFold(spaceRevealKey) ?? false,
   );
   const [isSessionRevealed, setIsSessionRevealed] = useState(
     () => readProjectFold(sessionRevealKey) ?? false,
   );
-  const isGroupRevealing = isGroupRevealed && needle === '';
+  const isSpaceRevealing = isSpaceRevealed && needle === '';
   const isSessionRevealing = isSessionRevealed && needle === '';
-  const groupArchived: ArchiveView = isGroupRevealing ? 'only' : 'exclude';
+  const spacesArchived: ArchiveView = isSpaceRevealing ? 'only' : 'exclude';
   // One page carries the Spaces and their rows, so both follow one archive view.
-  const archived: ArchiveView = isSpaces ? groupArchived : isSessionRevealing ? 'only' : 'exclude';
+  const archived: ArchiveView = isSpaces ? spacesArchived : isSessionRevealing ? 'only' : 'exclude';
   // ONLY THE ARCHIVED WALL OF BANDS IS PAGED, and by a NUMBER rather than a cursor: the
-  // gateway orders groups by name, so the third page of them names the same shelves
-  // tomorrow (`state/list-session-groups-page`).
-  // The live wall is never paged: every live group is read, with every session filed under it.
-  const [groupPage, setGroupPage] = useState(1);
-  // One window cuts both the group names and their rows. The live wall is not paged.
+  // gateway orders Spaces by name, so the third page of them names the same shelves
+  // tomorrow (`state/list-spaces-page`).
+  // The live wall is never paged: every live Space is read, with every session filed under it.
+  const [spacePage, setSpacePage] = useState(1);
+  // One window cuts both the Space names and their rows. The live wall is not paged.
   const bandWindow = useMemo<BandWindow | undefined>(
     () =>
-      groupArchived === 'only'
-        ? { limit: ARCHIVED_GROUPS_PAGE, offset: (groupPage - 1) * ARCHIVED_GROUPS_PAGE }
+      spacesArchived === 'only'
+        ? { limit: ARCHIVED_SPACES_PAGE, offset: (spacePage - 1) * ARCHIVED_SPACES_PAGE }
         : undefined,
-    [groupArchived, groupPage],
+    [spacesArchived, spacePage],
   );
   // Where that window starts: `0` for the live wall, which no window cuts.
   const bandOffset = bandWindow?.offset ?? 0;
@@ -130,7 +130,7 @@ export function usePageWindow(
   const [shelfLimits, setShelfLimits] = useState<Record<string, number>>({});
   // THE GATEWAY SENDS A SHELF AS DEEP AS IT IS PAINTED. One read serves every band, so it
   // asks for the deepest shelf the reader opened; the rest of each band arrives as counts
-  // (`groupedRest`). A band of 615 sessions made each poll of its project about 560 KB.
+  // (`spaceSessionsRest`). A band of 615 sessions made each poll of its project about 560 KB.
   // A project paints no filed session, so it asks for none.
   const shelfLimit = isSpaces ? Math.max(SHELF_ROWS, ...Object.values(shelfLimits)) : 0;
   // The page LAST ANSWERED, whichever it is: its place, rows, and the project's own
@@ -139,14 +139,14 @@ export function usePageWindow(
     rows: Session[];
     total: number;
     awaiting: Session[];
-    grouped: Session[];
-    groupedRest: ShelfRest[];
+    spaceSessions: Session[];
+    spaceSessionsRest: ShelfRest[];
     bandOffset: number;
     view: ArchiveView;
     read: number;
   } | null>(() => {
     // Only the active session page is available in the held window.
-    if (readProjectFold(isSpaces ? groupRevealKey : sessionRevealKey)) return null;
+    if (readProjectFold(isSpaces ? spaceRevealKey : sessionRevealKey)) return null;
     const held = getClient(conn).heldProjectPage(
       root, isSpaces ? 0 : pageSize, '', new Map(), 'exclude', bandWindow, shelfLimit,
     );
@@ -155,8 +155,8 @@ export function usePageWindow(
           rows: held.rows,
           total: held.total,
           awaiting: held.awaiting,
-          grouped: held.grouped ?? NO_ROWS,
-          groupedRest: held.groupedRest ?? NO_REST,
+          spaceSessions: held.spaceSessions ?? NO_ROWS,
+          spaceSessionsRest: held.spaceSessionsRest ?? NO_REST,
           bandOffset,
           view: 'exclude',
           read: 0,
@@ -168,7 +168,7 @@ export function usePageWindow(
     setPaged(null);
     setSteps(1);
   };
-  const showHeldPage = useCallback((limit: number, groupsRead: number) => {
+  const showHeldPage = useCallback((limit: number, spacesRead: number) => {
     const api = getClient(conn);
     const question = `${limit}\u0000${bandWindow ? bandOffset : ''}\u0000${shelfLimit}`;
     if (question !== asked.current) {
@@ -179,18 +179,18 @@ export function usePageWindow(
           rows: held.rows,
           total: held.total,
           awaiting: held.awaiting,
-          grouped: held.grouped ?? NO_ROWS,
-          groupedRest: held.groupedRest ?? NO_REST,
+          spaceSessions: held.spaceSessions ?? NO_ROWS,
+          spaceSessionsRest: held.spaceSessionsRest ?? NO_REST,
           bandOffset,
           view: archived,
-          read: groupsRead,
+          read: spacesRead,
         });
     }
   }, [getClient, conn, bandWindow, bandOffset, shelfLimit, root, archived]);
   return {
-    resetPage, showHeldPage, setSteps, depth, groupRevealKey, sessionRevealKey, isGroupRevealed, setIsGroupRevealed, isSessionRevealed,
-    setIsSessionRevealed, isGroupRevealing, isSessionRevealing, archived, groupArchived, groupPage,
-    setGroupPage, bandWindow, bandOffset, pins, shelfLimits, setShelfLimits, shelfLimit, paged,
+    resetPage, showHeldPage, setSteps, depth, spaceRevealKey, sessionRevealKey, isSpaceRevealed, setIsSpaceRevealed, isSessionRevealed,
+    setIsSessionRevealed, isSpaceRevealing, isSessionRevealing, archived, spacesArchived, spacePage,
+    setSpacePage, bandWindow, bandOffset, pins, shelfLimits, setShelfLimits, shelfLimit, paged,
     setPaged,
   };
 }
@@ -230,28 +230,28 @@ export function useDisclosure(
   };
 }
 
-export function useGroupPages(
+export function useSpacePages(
   { isSpaces, conn, getClient }: ReturnType<typeof useProjectSource>,
   {
-    resetPage, groupRevealKey, sessionRevealKey, setIsGroupRevealed, setIsSessionRevealed, archived,
-    groupArchived, setGroupPage, bandWindow, bandOffset, paged,
+    resetPage, spaceRevealKey, sessionRevealKey, setIsSpaceRevealed, setIsSessionRevealed, archived,
+    spacesArchived, setSpacePage, bandWindow, bandOffset, paged,
   }: ReturnType<typeof usePageWindow>,
   { fold }: ReturnType<typeof useDisclosure>,
 ) {
   // THE WALL THIS READER WAS SHOWN LAST TIME, held by the client beside the project's head:
   // a cold start names its bands from it on the first frame instead of after a round trip,
-  // and the read below confirms or replaces it (`heldSessionGroups`).
+  // and the read below confirms or replaces it (`heldSpaces`).
   const [heldWall] = useState(() =>
-    isSpaces ? getClient(conn).heldSessionGroups(groupArchived, bandWindow) : null,
+    isSpaces ? getClient(conn).heldSpaces(spacesArchived, bandWindow) : null,
   );
   // THE WALL'S OWN TALLIES, as the gateway counted them: how many bands this project
   // holds, and how many sessions are filed across ALL of them. Both count the wall and
   // not the page of it on screen, so the steps over the bands and the counts beside them
   // do not move while the reader walks it.
-  const [groupTotal, setGroupTotal] = useState(heldWall?.total ?? 0);
-  const [groups, setGroups] = useState<SessionGroup[]>([]);
-  const [groupsRead, setGroupsRead] = useState(0);
-  const [groupsReady, setGroupsReady] = useState<{
+  const [spaceTotal, setSpaceTotal] = useState(heldWall?.total ?? 0);
+  const [spaces, setSpaces] = useState<Space[]>([]);
+  const [spacesRead, setSpacesRead] = useState(0);
+  const [spacesReady, setSpacesReady] = useState<{
     view: ArchiveView;
     offset: number;
     read: number;
@@ -259,50 +259,50 @@ export function useGroupPages(
   // A page of bands and its shelves are one picture. Keep the last complete picture
   // until both independent reads answer for the same window and refresh. A cold start
   // opens on the picture held from the last run: the saved wall over the saved head.
-  const [presentedGroups, setPresentedGroups] = useState<{
+  const [presentedSpaces, setPresentedSpaces] = useState<{
     view: ArchiveView;
     offset: number;
-    groups: SessionGroup[];
+    spaces: Space[];
     rows: Session[];
     rest: ShelfRest[];
   } | null>(() =>
     heldWall
       ? {
-          view: groupArchived,
+          view: spacesArchived,
           offset: bandOffset,
-          groups: heldWall.groups,
+          spaces: heldWall.spaces,
           rows:
-            paged?.view === groupArchived && paged.bandOffset === bandOffset
-              ? paged.grouped
+            paged?.view === spacesArchived && paged.bandOffset === bandOffset
+              ? paged.spaceSessions
               : NO_ROWS,
           rest:
-            paged?.view === groupArchived && paged.bandOffset === bandOffset
-              ? paged.groupedRest
+            paged?.view === spacesArchived && paged.bandOffset === bandOffset
+              ? paged.spaceSessionsRest
               : NO_REST,
         }
       : null,
   );
-  // The gateway leaves the sessions unstamped when it archives their group. Hold its
-  // answer until both the next page and group reads arrive, then defer to fresh reads.
-  const [groupArchive, setGroupArchive] = useState<{
+  // The gateway leaves the sessions unstamped when it archives their Space. Hold its
+  // answer until both the next page and Space reads arrive, then defer to fresh reads.
+  const [spaceArchive, setSpaceArchive] = useState<{
     id: string;
     archived: boolean;
     refresh: number;
   } | null>(null);
-  const refreshed = useRef({ page: -1, groups: -1 });
-  const noteRefresh = useCallback((part: 'page' | 'groups', read: number) => {
+  const refreshed = useRef({ page: -1, spaces: -1 });
+  const noteRefresh = useCallback((part: 'page' | 'spaces', read: number) => {
     refreshed.current[part] = read;
-    if (refreshed.current.page === read && refreshed.current.groups === read)
-      setGroupArchive((held) => (held && held.refresh <= read ? null : held));
+    if (refreshed.current.page === read && refreshed.current.spaces === read)
+      setSpaceArchive((held) => (held && held.refresh <= read ? null : held));
   }, []);
-  const revealGroups = (on: boolean) => {
-    writeProjectFold(groupRevealKey, on);
-    setIsGroupRevealed(on);
-    // The group wall owns its page; leave the loose session cursor and page alone.
-    setGroupPage(1);
-    // If the main page now supplies the grouped sidecar, revalidate it: a group
+  const revealSpaces = (on: boolean) => {
+    writeProjectFold(spaceRevealKey, on);
+    setIsSpaceRevealed(on);
+    // The Space wall owns its page; leave the loose session cursor and page alone.
+    setSpacePage(1);
+    // If the main page now supplies the spaceSessions sidecar, revalidate it: a Space
     // may have moved between views since that loose-session page was last read.
-    if ((on ? 'only' : 'exclude') === archived) setGroupsRead((read) => read + 1);
+    if ((on ? 'only' : 'exclude') === archived) setSpacesRead((read) => read + 1);
     fold(true);
   };
   const revealSessions = (on: boolean) => {
@@ -319,20 +319,20 @@ export function useGroupPages(
     }
   }, [archived, paged, sessionRevealKey, setIsSessionRevealed]);
 
-  const acceptGroups = useCallback((answer: SessionGroupPage | null) => {
-    if (groupArchived === 'only' && answer?.total === 0) {
-      writeProjectFold(groupRevealKey, false);
-      setIsGroupRevealed(false);
-      setGroupPage(1);
+  const acceptSpaces = useCallback((answer: SpacePage | null) => {
+    if (spacesArchived === 'only' && answer?.total === 0) {
+      writeProjectFold(spaceRevealKey, false);
+      setIsSpaceRevealed(false);
+      setSpacePage(1);
     }
-    setGroups((current) => keepUnchanged(current, answer?.groups ?? []));
-    setGroupTotal(answer?.total ?? 0);
-    setGroupsReady({ view: groupArchived, offset: bandOffset, read: groupsRead });
-    noteRefresh('groups', groupsRead);
-  }, [groupArchived, bandOffset, groupsRead, noteRefresh, groupRevealKey, setIsGroupRevealed, setGroupPage]);
+    setSpaces((current) => keepUnchanged(current, answer?.spaces ?? []));
+    setSpaceTotal(answer?.total ?? 0);
+    setSpacesReady({ view: spacesArchived, offset: bandOffset, read: spacesRead });
+    noteRefresh('spaces', spacesRead);
+  }, [spacesArchived, bandOffset, spacesRead, noteRefresh, spaceRevealKey, setIsSpaceRevealed, setSpacePage]);
   return {
-    groupTotal, groups, setGroups, acceptGroups, groupsRead, setGroupsRead, groupsReady,
-    presentedGroups, setPresentedGroups, groupArchive, setGroupArchive, noteRefresh, revealGroups,
+    spaceTotal, spaces, setSpaces, acceptSpaces, spacesRead, setSpacesRead, spacesReady,
+    presentedSpaces, setPresentedSpaces, spaceArchive, setSpaceArchive, noteRefresh, revealSpaces,
     revealSessions,
   };
 }
@@ -342,12 +342,12 @@ export function useProjectPage(
   {
     depth, archived, bandWindow, bandOffset, pins, showHeldPage, shelfLimit, setPaged,
   }: ReturnType<typeof usePageWindow>,
-  { groupsRead, noteRefresh }: ReturnType<typeof useGroupPages>,
+  { spacesRead, noteRefresh }: ReturnType<typeof useSpacePages>,
   { isShowing, searching }: ReturnType<typeof useDisclosure>,
 ) {
   // THE PAGE IS ASKED FOR, NOT SLICED.
   //
-  // A folded group asks for nothing — the read IS the paint, and a project nobody
+  // A folded Space asks for nothing — the read IS the paint, and a project nobody
   // opened has no page to be wrong. A query is the one answer this device holds
   // COMPLETE (the search fanout narrows a list it was given), so its pages are cut
   // below instead of read here.
@@ -361,14 +361,14 @@ export function useProjectPage(
   // The head of the fleet carries the live Spaces. A machine without one has no page to
   // read, until a later head names the first Space. After a change on this device that head
   // is old, so the page is read.
-  const hasNoSpaces = isSpaces && groupsRead === 0 && archived === 'exclude' && getClient(conn).headSessionGroups()?.total === 0;
+  const hasNoSpaces = isSpaces && spacesRead === 0 && archived === 'exclude' && getClient(conn).headSpaces()?.total === 0;
   const [answeredWall, setAnsweredWall] = useState<{
-    page: SessionGroupPage | null;
+    page: SpacePage | null;
     view: ArchiveView;
     offset: number;
     read: number;
   } | null>(null);
-  const answerWall = useCallback((page: SessionGroupPage | null, view: ArchiveView, offset: number, read: number) => {
+  const answerWall = useCallback((page: SpacePage | null, view: ArchiveView, offset: number, read: number) => {
     setAnsweredWall((held) => held?.page === page && held.view === view && held.offset === offset && held.read === read
       ? held : { page, view, offset, read });
   }, []);
@@ -381,15 +381,15 @@ export function useProjectPage(
     // Every read asks from the top of the project, as deep as the list has grown.
     const limit = depth;
     const api = getClient(conn);
-    // A page this group already HOLDS paints in the frame of the tap that asked for
+    // A page this Space already HOLDS paints in the frame of the tap that asked for
     // it. Only when the question changed: a poll that moved the list under an unchanged
     // page must not repaint it from a validator that is about to be revalidated anyway.
     // The window over the BANDS is part of that question: the shelves are the other half
     // of this answer, so turning their page repaints from the page held for it.
-    showHeldPage(limit, groupsRead);
-    const noteWall = (page: SessionGroupPage | null | undefined) => {
-      answerWall(page ?? null, archived, bandOffset, groupsRead);
-      noteRefresh('page', groupsRead);
+    showHeldPage(limit, spacesRead);
+    const noteWall = (page: SpacePage | null | undefined) => {
+      answerWall(page ?? null, archived, bandOffset, spacesRead);
+      noteRefresh('page', spacesRead);
     };
     void (async () => {
       try {
@@ -411,13 +411,13 @@ export function useProjectPage(
           rows: keepUnchanged(held?.rows ?? NO_ROWS, answer.rows),
           total: answer.total,
           awaiting: answer.awaiting,
-          grouped: keepUnchanged(held?.grouped ?? NO_ROWS, answer.grouped),
-          groupedRest: answer.groupedRest ?? NO_REST,
+          spaceSessions: keepUnchanged(held?.spaceSessions ?? NO_ROWS, answer.spaceSessions),
+          spaceSessionsRest: answer.spaceSessionsRest ?? NO_REST,
           bandOffset,
           view: archived,
-          read: groupsRead,
+          read: spacesRead,
         }));
-        noteWall(answer.groupPage);
+        noteWall(answer.spacePage);
       } catch {
         // A read that failed, or one this effect replaced, leaves the page already
         // on screen standing: an unreachable machine is said once, by its own band.
@@ -429,7 +429,7 @@ export function useProjectPage(
     };
   }, [
     hasNoSpaces, conn, root, depth, isVisible, isShowing, searching, archived, bandWindow,
-    bandOffset, getClient, groupsRead, revision, pageCheck, noteRefresh, answerWall,
+    bandOffset, getClient, spacesRead, revision, pageCheck, noteRefresh, answerWall,
     shelfLimit, showHeldPage, pins, setPaged,
   ]);
   return {
@@ -440,32 +440,32 @@ export function useProjectPage(
 export function getPageBounds(
   { sessions, tally, pageSize }: ReturnType<typeof useProjectSource>,
   {
-    depth, isSessionRevealing, groupArchived, groupPage, setGroupPage, bandWindow, paged,
+    depth, isSessionRevealing, spacesArchived, spacePage, setSpacePage, bandWindow, paged,
   }: ReturnType<typeof usePageWindow>,
-  { groupTotal, presentedGroups }: ReturnType<typeof useGroupPages>,
+  { spaceTotal, presentedSpaces }: ReturnType<typeof useSpacePages>,
   { searching }: ReturnType<typeof useDisclosure>,
 ) {
   // The project's own total, as the gateway counted it. Under a query the complete
   // answer is on this device, and then what is on screen is the honest count.
   const total = searching ? sessions.length : (paged?.total ?? tally.count);
   // The archived bands are paged out of the archive's own total, the same way: the steps
-  // over them print how many pages of ARCHIVED GROUPS this project has, not how many are
+  // over them print how many pages of ARCHIVED SPACES this project has, not how many are
   // on screen. The live wall is never paged, so it is always one page.
-  const groupPageCount = bandWindow
-    ? Math.max(1, Math.ceil(Math.max(groupTotal, 1) / ARCHIVED_GROUPS_PAGE))
+  const spacePageCount = bandWindow
+    ? Math.max(1, Math.ceil(Math.max(spaceTotal, 1) / ARCHIVED_SPACES_PAGE))
     : 1;
-  const shownGroupPage = Math.min(
-    presentedGroups?.view === groupArchived
-      ? Math.floor(presentedGroups.offset / ARCHIVED_GROUPS_PAGE) + 1
+  const shownSpacePage = Math.min(
+    presentedSpaces?.view === spacesArchived
+      ? Math.floor(presentedSpaces.offset / ARCHIVED_SPACES_PAGE) + 1
       : 1,
-    groupPageCount,
+    spacePageCount,
   );
   // A DEEPER READ ARRIVES OVER THE ROWS BEFORE IT, NEVER OVER A HOLE. The rows last
   // answered stay on the glass until the next answer lands. Before the first answer the
   // list opens on what this device holds of this project, out of the machine's window.
   const pageRows = paged?.rows ?? null;
   // Those held rows are a HEAD, so they are only painted when they can fill the first
-  // step. A group that would paint three rows and swap them for twelve waits the read out.
+  // step. A Space that would paint three rows and swap them for twelve waits the read out.
   const held = sessions.slice(0, pageSize);
   // AND THE MACHINE'S HEAD WINDOW IS THE ACTIVE LIST. A reveal has only its own read to
   // paint from, so it waits that read out rather than opening on the rows it is not about.
@@ -476,8 +476,8 @@ export function getPageBounds(
   // The end of the list asks for one more step once the last one has landed.
   const hasMore = painting.length >= depth && depth < total;
   // Reset the page when removing a band shrinks the wall.
-  if (groupPage > groupPageCount) setGroupPage(1);
+  if (spacePage > spacePageCount) setSpacePage(1);
   return {
-    groupPageCount, shownGroupPage, painting, hasMore,
+    spacePageCount, shownSpacePage, painting, hasMore,
   };
 }

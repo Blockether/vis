@@ -10,7 +10,7 @@ import { useNotices } from '../lib/use-notices';
 import { NoticeToast } from './NoticeToast';
 import { useSessionImport } from './use-session-import';
 
-const target = { root: '/Users/dev/shop', groupId: 'group-1' };
+const target = { root: '/Users/dev/shop', spaceId: 'group-1' };
 const snapshot = new File([new Uint8Array([86, 73, 83, 83, 78, 65, 80])], 'shop.vissnap');
 
 /** One screen that offers the import: a control, the file field and the toast. */
@@ -63,7 +63,7 @@ describe('the session import of a screen', () => {
     expect(fetch).toHaveBeenCalledOnce();
     const [url, init] = fetch.mock.calls[0]!;
     expect(new URL(url).pathname).toBe('/v1/sessions/actions/import');
-    expect(Object.fromEntries(new URL(url).searchParams)).toEqual({ root: target.root, group_id: target.groupId });
+    expect(Object.fromEntries(new URL(url).searchParams)).toEqual({ root: target.root, space_id: target.spaceId });
     expect(init.method).toBe('POST');
     expect(init.body).toBe(atif);
   });

@@ -93,7 +93,7 @@ pub trait SessionStore {
     fn next_task_number(&self, sid: &str) -> Result<i64>;
 }
 
-/// Projects, session groups and read marks.
+/// Projects, Spaces and read marks.
 pub trait NavigationStore {
     fn project_get(&self, id: &str) -> Result<Option<Project>>;
     fn project_list(&self, owner: Option<&str>, archive: ArchiveFilter) -> Result<Vec<Project>>;
@@ -103,21 +103,16 @@ pub trait NavigationStore {
     fn project_delete(&self, id: &str) -> Result<bool>;
     fn session_set_project(&self, sid: &str, pid: Option<&str>) -> Result<String>;
     fn project_reorder_sessions(&self, pid: &str, ids: &[String], adopt: bool) -> Result<usize>;
-    fn group_get(&self, id: &str) -> Result<Option<SessionGroup>>;
-    fn group_list(&self, owner: Option<&str>, archive: ArchiveFilter) -> Result<Vec<SessionGroup>>;
+    fn space_get(&self, id: &str) -> Result<Option<Space>>;
+    fn space_list(&self, owner: Option<&str>, archive: ArchiveFilter) -> Result<Vec<Space>>;
     /// No owner means the local owner.
-    fn group_create(
-        &self,
-        owner: Option<&str>,
-        name: &str,
-        color: Option<&str>,
-    ) -> Result<SessionGroup>;
-    fn group_update(&self, id: &str, input: &GroupPatch) -> Result<Option<SessionGroup>>;
-    fn group_delete(&self, id: &str) -> Result<bool>;
+    fn space_create(&self, owner: Option<&str>, name: &str, color: Option<&str>) -> Result<Space>;
+    fn space_update(&self, id: &str, input: &SpacePatch) -> Result<Option<Space>>;
+    fn space_delete(&self, id: &str) -> Result<bool>;
     /// Add a session to a Space of the same owner. False means it was already there.
-    fn group_add_session(&self, id: &str, sid: &str) -> Result<bool>;
-    fn group_remove_session(&self, id: &str, sid: &str) -> Result<bool>;
-    fn group_session_ids(&self, id: &str) -> Result<Vec<String>>;
+    fn space_add_session(&self, id: &str, sid: &str) -> Result<bool>;
+    fn space_remove_session(&self, id: &str, sid: &str) -> Result<bool>;
+    fn space_session_ids(&self, id: &str) -> Result<Vec<String>>;
     fn project_session_ids(&self, id: &str) -> Result<Vec<String>>;
     fn session_read_marks(&self, reader: &str) -> Result<BTreeMap<String, i64>>;
     fn session_seed_read_marks(
@@ -369,7 +364,7 @@ pub trait CouncilStore {
     /// Pending pings belong to the recipient, not to one of its turns.
     fn council_pending(&self, sid: &str, gid: &str, limit: i64) -> Result<Vec<CouncilPending>>;
     /// Read only the obligations already delivered to this active session.
-    fn council_guest_replies(&self, sid: &str, turn: &str, group: &str) -> Result<Vec<Value>>;
+    fn council_guest_replies(&self, sid: &str, turn: &str, space: &str) -> Result<Vec<Value>>;
     fn council_unanswered(&self, sid: &str, ids: &[i64]) -> Result<Vec<i64>>;
     /// `turn` is the recipient turn that showed the pings, if any.
     fn council_delivered(
@@ -488,7 +483,7 @@ pub trait AggregateStore {
     fn extension_aggregate_delete(&self, f: &AggregateFilter) -> Result<usize>;
 }
 
-/// Scoped settings of a session or a group.
+/// Scoped settings of a session.
 pub trait SettingStore {
     fn session_settings(&self, id: &str) -> Result<Settings>;
     fn set_session_setting(

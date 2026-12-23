@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use crate::schema::schema;
 use crate::sql::{EMPTY, GENERATION_READ, GENERATION_TABLE, GENERATION_WRITE};
+/// Generation 54 calls a group a Space in table and column names.
 /// Generation 53 stores the length of a recording in milliseconds.
 /// Generation 52 gives a Space an owner and lets a session be in many Spaces.
 /// Generation 51 drops the step limit and the file grant of agents.
@@ -27,7 +28,7 @@ use crate::sql::{EMPTY, GENERATION_READ, GENERATION_TABLE, GENERATION_WRITE};
 /// generation 40 adds a key and an expiry to each sealed secret; generation 39
 /// drops the subagent model columns; generation 38 adds the sealed `secret`
 /// table; generation 37 lets sessions select a runtime by name.
-pub const GENERATION: i64 = 53;
+pub const GENERATION: i64 = 54;
 // The vendored `schema.sql` must be the generation that this store writes.
 const _: () = assert!(crate::sql::GENERATION == GENERATION);
 const WRITE_BUSY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -643,9 +644,10 @@ fn upgrade(db: &Connection, stored: i64) -> Result<()> {
         crate::sql::DISPLAY_REQUEST_FROM => {
             db.execute_batch(crate::sql::DISPLAY_REQUEST_UPGRADE)?
         }
-        32..=52 => (),
+        32..=53 => (),
         _ => return Err(SchemaError::mismatch(Some(stored))),
     }
+    name_spaces(db)?;
     if stored < 43 {
         let schema = schema()?;
         if stored < 42 {
@@ -687,6 +689,19 @@ fn add_step_table(db: &Connection) -> Result<()> {
         .and_then(|(_, tail)| tail.split_once("-- END TURN STEPS"))
         .ok_or(Error::Invalid("Missing turn steps schema."))?;
     db.execute_batch(ddl)?;
+    Ok(())
+}
+
+/// Generation 54: a group is a Space. Run it first: the later steps and the vendored
+/// schema use the new names. A store before generation 52 keeps `session_group` until
+/// `migrate_spaces` reads it.
+fn name_spaces(db: &Connection) -> Result<()> {
+    if db.column_exists(None, "council_entry", "group_id")? {
+        db.execute_batch(crate::sql::COUNCIL_SPACE_NAMES)?;
+    }
+    if db.table_exists(None, "session_group_member")? {
+        db.execute_batch(crate::sql::SPACE_NAMES)?;
+    }
     Ok(())
 }
 
@@ -1205,8 +1220,8 @@ fn migrate_council_pings(db: &Connection) -> Result<()> {
     )?;
     db.execute_batch(table.0)?;
     db.execute_batch(
-        "INSERT OR IGNORE INTO council_ping(recipient_sid,group_id,entry_id,state,reply_entry_id)
-        SELECT p.recipient_sid,p.group_id,p.entry_id,
+        "INSERT OR IGNORE INTO council_ping(recipient_sid,space_id,entry_id,state,reply_entry_id)
+        SELECT p.recipient_sid,p.space_id,p.entry_id,
                CASE WHEN p.state='pending' AND e.reply_to IS NULL THEN 'unavailable' ELSE p.state END,
                p.reply_entry_id
         FROM old_council_ping p JOIN council_entry e ON e.id=p.entry_id

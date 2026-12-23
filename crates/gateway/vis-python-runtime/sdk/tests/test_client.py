@@ -17,7 +17,7 @@ from blockether.vis import (
     Attachment,
     Client,
     Council,
-    Group,
+    Space,
     Session,
     Shell,
     View,
@@ -1568,7 +1568,7 @@ def test_dedicated_methods_cover_every_public_nonstreaming_operation():
     entry = {
         "entry_id": 1,
         "thread_id": 1,
-        "group_id": "G",
+        "space_id": "G",
         "content": "Entry",
         "author_session_id": "example",
         "created_at": 1,
@@ -1597,7 +1597,7 @@ def test_dedicated_methods_cover_every_public_nonstreaming_operation():
             return setup
         route = path.split("?")[0]
         if route.endswith("/council"):
-            return 200, {"group_ids": ["G"], "activation_id": "active"}
+            return 200, {"space_ids": ["G"], "activation_id": "active"}
         if route.endswith("/timeline"):
             return 200, {
                 "session_id": "child",
@@ -2043,11 +2043,11 @@ def test_session_snapshot_export_and_restore_round_trip():
     ):
         assert _session(client, "S1").export() == data
         assert calls[-1][:2] == ("GET", "/v1/sessions/S1/snapshot")
-        restored = Session.restore(data, group_id="G", key="k-1")
+        restored = Session.restore(data, space_id="G", key="k-1")
         assert restored.id == "S2"
         method, path, headers, body = calls[-1]
         assert (method, urlsplit(path).path) == ("POST", "/v1/sessions/actions/import")
-        assert parse_qs(urlsplit(path).query) == {"group_id": ["G"], "key": ["k-1"]}
+        assert parse_qs(urlsplit(path).query) == {"space_id": ["G"], "key": ["k-1"]}
         assert body == data
 
 
@@ -2231,87 +2231,87 @@ def test_group_is_get_or_create_and_a_session_joins_several():
 
     def respond(method, path, body):
         route = urlsplit(path).path
-        if route == "/v1/session-groups" and method == "GET":
-            return 200, {"groups": held}
-        if route == "/v1/session-groups":
+        if route == "/v1/spaces" and method == "GET":
+            return 200, {"spaces": held}
+        if route == "/v1/spaces":
             request = json.loads(body)
             held.append({"id": f"G{len(held) + 1}", "archived_at": None, **request})
             return 201, held[-1]
         if route == "/v1/sessions":
-            joined.extend(json.loads(body)["group_ids"])
-            return 201, {"id": "S1", "group_ids": joined}
-        group = route.rsplit("/", 1)[1]
-        joined.append(group) if method == "PUT" else joined.remove(group)
-        return 200, {"id": "S1", "group_ids": joined}
+            joined.extend(json.loads(body)["space_ids"])
+            return 201, {"id": "S1", "space_ids": joined}
+        space = route.rsplit("/", 1)[1]
+        joined.append(space) if method == "PUT" else joined.remove(space)
+        return 200, {"id": "S1", "space_ids": joined}
 
     with (
         endpoint(respond, handshake=True) as (url, calls),
         Client.gateway(url) as client,
         client.bind(),
     ):
-        group = Group.ensure("Workflows", color="blue")
-        assert (group.id, group.name, group.color) == ("G1", "Workflows", "blue")
+        space = Space.ensure("Workflows", color="blue")
+        assert (space.id, space.name, space.color) == ("G1", "Workflows", "blue")
         assert json.loads(calls[-1][3]) == {"name": "Workflows", "color": "blue"}
-        assert Group.ensure("Workflows") == group
-        assert calls[-1][:2] == ("GET", "/v1/session-groups?archived=include")
-        session = _create(client, groups=[group], root="/srv/run-1", channel="app")
+        assert Space.ensure("Workflows") == space
+        assert calls[-1][:2] == ("GET", "/v1/spaces?archived=include")
+        session = _create(client, spaces=[space], root="/srv/run-1", channel="app")
         assert json.loads(calls[-1][3]) == {
-            "group_ids": ["G1"],
+            "space_ids": ["G1"],
             "root": "/srv/run-1",
             "channel": "app",
         }
-        assert session.add_group("G2").group_ids == ["G1", "G2"]
-        assert calls[-1][:2] == ("PUT", "/v1/sessions/S1/groups/G2")
-        assert session.remove_group(group).group_ids == ["G2"]
-        assert calls[-1][:2] == ("DELETE", "/v1/sessions/S1/groups/G1")
-        with pytest.raises(TypeError, match="groups must be a list"):
-            _create(client, groups="G1")
+        assert session.add_space("G2").space_ids == ["G1", "G2"]
+        assert calls[-1][:2] == ("PUT", "/v1/sessions/S1/spaces/G2")
+        assert session.remove_space(space).space_ids == ["G2"]
+        assert calls[-1][:2] == ("DELETE", "/v1/sessions/S1/spaces/G1")
+        with pytest.raises(TypeError, match="spaces must be a list"):
+            _create(client, spaces="G1")
 
 
-def test_group_ensure_async_reads_archived_groups():
+def test_space_ensure_async_reads_archived_spaces():
     row = {"id": "G1", "name": "Workflows", "archived_at": 1}
 
     async def check(url):
         async with AsyncClient.gateway(url):
-            group = await aio.Group.ensure("Workflows")
-            assert group.id == "G1" and group.is_archived
+            space = await aio.Space.ensure("Workflows")
+            assert space.id == "G1" and space.is_archived
 
     def respond(method, path, body):
-        return 200, {"groups": [row]}
+        return 200, {"spaces": [row]}
 
     with endpoint(respond, handshake=True) as (url, calls):
         asyncio.run(check(url))
     assert [call[:2] for call in calls] == [
-        ("GET", "/v1/session-groups?archived=include")
+        ("GET", "/v1/spaces?archived=include")
     ]
 
 
 @pytest.mark.parametrize("asynchronous", [False, True])
-@pytest.mark.parametrize("group_ids", [[], ["G2", "G1"]])
-def test_session_groups_reads_live_membership_without_council(asynchronous, group_ids):
+@pytest.mark.parametrize("space_ids", [[], ["G2", "G1"]])
+def test_session_groups_reads_live_membership_without_council(asynchronous, space_ids):
     rows = [{"id": id, "name": id, "archived_at": 1} for id in ("G1", "other", "G2")]
 
     def respond(method, path, body):
         parts = urlsplit(path)
         if method == "GET" and parts.path == "/v1/sessions/S1":
-            return 200, {"id": "S1", "group_ids": group_ids}
-        if method == "GET" and parts.path == "/v1/session-groups":
-            return 200, {"groups": rows}
+            return 200, {"id": "S1", "space_ids": space_ids}
+        if method == "GET" and parts.path == "/v1/spaces":
+            return 200, {"spaces": rows}
         return 409, {"error": {"type": "disabled"}}
 
     async def aread(url):
         async with AsyncClient.gateway(url) as client, client.bind(session="S1"):
             session = await aio.Session.current()
-            return await session.groups()
+            return await session.spaces()
 
     with endpoint(respond, handshake=True) as (url, _):
         if asynchronous:
-            groups = asyncio.run(aread(url))
+            spaces = asyncio.run(aread(url))
         else:
             with Client.gateway(url) as client:
-                groups = _session(client, "S1").groups()
-    assert [group.id for group in groups] == group_ids
-    assert all(group.is_archived for group in groups)
+                spaces = _session(client, "S1").spaces()
+    assert [space.id for space in spaces] == space_ids
+    assert all(space.is_archived for space in spaces)
 
 
 def test_agent_name_is_saved_locked_and_unlocked():

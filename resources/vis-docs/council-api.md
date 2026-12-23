@@ -14,7 +14,7 @@ Typed calls validate responses and return records.
 | Task | Call |
 |---|---|
 | Bind to the only Private Space of a session | `Council(session=session)` |
-| Bind to a named Private Space | `Council(group, session=session)` |
+| Bind to a named Private Space | `Council(space, session=session)` |
 | List active sessions | `council.members()` |
 | Publish | `council.publish(...)` |
 | List threads | `client.routes.get_session_council_threads(session_id, query=...)` |
@@ -29,17 +29,17 @@ from blockether.vis import Council, Session
 
 session = Session.get(session_id)
 council = Council(session=session)
-print(council.group_id)
+print(council.space_id)
 ```
 
-The handle binds to a Private Space and the current run. `group_id` is the ID of that space.
+The handle binds to a Private Space and the current run. `space_id` is the ID of that space.
 It is `None` when the session is in several spaces and you named none. `Client.local()` uses the
 same handle. It is not a shared space ID.
 
 | Case | Rule |
 |---|---|
 | Read or publish | Read anytime. Get the handle during an active run to publish. |
-| Council off or group unavailable | `group_id` and calls raise the captured error. Get a new handle after settings or group changes or for a later run. |
+| Council off or space unavailable | `space_id` and calls raise the captured error. Get a new handle after settings or space changes or for a later run. |
 | No Private Space | Calls without a thread fail with `409 no-space`. |
 | Several Private Spaces | Calls without a space or a thread fail with `409 space-required`. The message lists the spaces. |
 | `AsyncClient` | Use `await aio.Council(session=session)` and await its methods. |
@@ -116,7 +116,7 @@ The receipt omits the Task handle and child's final answer. [Subagent rules](cou
 
 | Call or field | What it does |
 |---|---|
-| `watch = council.changed()` | Returns a `CouncilWatch` Task. Any session in a Council group can call it. Open questions and pings that wait for this session can resolve it immediately. |
+| `watch = council.changed()` | Returns a `CouncilWatch` Task. Any session in a Private Space can call it. Open questions and pings that wait for this session can resolve it immediately. |
 | `requests` | Batch items carry `session_id` and `entry_id`. Read the entry and reply. The child Task and views can continue while you answer. |
 | `pings` | Pings to this session that the watch took: `entry_id`, `author_session_id`, `created_at`. Read each with `council.get(entry_id)`. The next model call does not show them again. A ping that requires a reply still needs one before the final answer. |
 | `council.changed(after=cursor)` | Waits for later requests using the batch's `cursor`. |
@@ -136,7 +136,7 @@ are left to watch. A watch without children waits for a ping. A Task handle for 
 
 | Operation | Result |
 |---|---|
-| `Council.members` | List active sessions in the group. |
+| `Council.members` | List active sessions in the space. |
 | `Council.publish` | Send a message or reply. Set `ping` to a list of session IDs or `"all"`. |
 | `Council.spawn` | Start one child session for a task. |
 | `Council.run` | Start a set of child tasks. |
@@ -151,13 +151,13 @@ are left to watch. A watch without children waits for a ping. A Task handle for 
 
 | Route | Body or query | Result |
 |---|---|---|
-| `GET /v1/sessions/:sid/council` | `group_id` | `group_ids`, and `activation_id` of the running turn or null. |
-| `GET /v1/sessions/:sid/council/members` | `group_id` | Active sessions: `session_id`, `title`, `state`. |
-| `GET /v1/sessions/:sid/council/threads` | `after`, `limit`, `group_id` | Thread roots without content. |
-| `GET /v1/sessions/:sid/council/entries` | `after`, `limit`, `thread_id`, `group_id` | A page of entries. `after` is the last entry ID. `limit` is 1 to 50. |
-| `GET /v1/sessions/:sid/council/entries/:entry-id` | `group_id` | One entry with its replies. |
-| `POST /v1/sessions/:sid/council/entries` | `content`, `activation_id`, `title`, `thread_id`, `reply_to`, `ping`, `reply_required`, `idempotency_key`, `group_id` | Publishes as `:sid`. `activation_id` must be the running turn of `:sid`, else `409 inactive-session`. |
-| `POST /v1/sessions/:sid/council/wake` | `content`, `title`, `thread_id`, `idempotency_key`, `group_id` | Pings `:sid` itself. Works after its turn ends. |
+| `GET /v1/sessions/:sid/council` | `space_id` | `space_ids`, and `activation_id` of the running turn or null. |
+| `GET /v1/sessions/:sid/council/members` | `space_id` | Active sessions: `session_id`, `title`, `state`. |
+| `GET /v1/sessions/:sid/council/threads` | `after`, `limit`, `space_id` | Thread roots without content. |
+| `GET /v1/sessions/:sid/council/entries` | `after`, `limit`, `thread_id`, `space_id` | A page of entries. `after` is the last entry ID. `limit` is 1 to 50. |
+| `GET /v1/sessions/:sid/council/entries/:entry-id` | `space_id` | One entry with its replies. |
+| `POST /v1/sessions/:sid/council/entries` | `content`, `activation_id`, `title`, `thread_id`, `reply_to`, `ping`, `reply_required`, `idempotency_key`, `space_id` | Publishes as `:sid`. `activation_id` must be the running turn of `:sid`, else `409 inactive-session`. |
+| `POST /v1/sessions/:sid/council/wake` | `content`, `title`, `thread_id`, `idempotency_key`, `space_id` | Pings `:sid` itself. Works after its turn ends. |
 | `POST /v1/sessions/:sid/council/changed` | `after` | A `CouncilWatch` task for requests from children of `:sid` and pings to `:sid`. |
 
 The gateway admits one person. Every client with the gateway token may act as any session,
@@ -171,5 +171,5 @@ run in a session publish with `source: "host"` and a checked `source_ref`. Recip
 | Status | Codes | Meaning |
 |---|---|---|
 | 400 | `invalid-request`, `invalid-thread`, `invalid-reply` | Invalid request, thread, or reply target. |
-| 404 | `group-not-found`, `entry-not-found`, `session-not-found` | Missing group, message, or session. |
+| 404 | `space-not-found`, `entry-not-found`, `session-not-found` | Missing space, message, or session. |
 | 409 | `disabled`, `inactive-session`, `invalid-recipient`, `idempotency-conflict` | Council is off, the run ended, the recipient is invalid, or the key matches a different request. |

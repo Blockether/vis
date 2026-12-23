@@ -102,13 +102,13 @@ class ClientsTest(unittest.TestCase):
             other.mkdir()
             outsider = client.prompt(TEXT, cwd=other)["session_id"]
             with self.connect(client, a) as sender, self.connect(client, b) as reader:
-                denied = sender.request("council.publish", content="Wrong group", ping=[outsider])
+                denied = sender.request("council.publish", content="Wrong Space", ping=[outsider])
                 self.assertIn('status: 409, kind: "invalid-recipient"', denied)
                 sent, answer, cursor = self.exchange(sender, reader, a, b)
                 pending = sender.call("council.publish", content="Before restart")
             with self.connect(client, outsider) as stranger:
-                denied = stranger.request("council.read", group_id=sent["group_id"])
-                self.assertIn('status: 404, kind: "group-not-found"', denied)
+                denied = stranger.request("council.read", space_id=sent["space_id"])
+                self.assertIn('status: 404, kind: "space-not-found"', denied)
                 self.assertEqual(stranger.call("council.read")["entries"], [])
             client.close()
             client.start()

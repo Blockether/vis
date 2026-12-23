@@ -68,7 +68,7 @@ import {
 import { digestCaption } from '../lib/digest-caption';
 import { useLiveText } from '../lib/use-live-text';
 import { LiveText } from './LiveText';
-import { AlertIcon, CircleCheckIcon, CircleXIcon, AppIcon, NewGroupIcon, OutputIcon, ThinkingLevelIcon, PencilIcon, ArrowOutIcon, LoadingIcon, CheckIcon, ChevronIcon, ImageIcon, MoreIcon, PasteIcon, PauseIcon, PlayIcon, ReplyIcon } from './icons';
+import { AlertIcon, CircleCheckIcon, CircleXIcon, AppIcon, NewSpaceIcon, OutputIcon, ThinkingLevelIcon, PencilIcon, ArrowOutIcon, LoadingIcon, CheckIcon, ChevronIcon, ImageIcon, MoreIcon, PasteIcon, PauseIcon, PlayIcon, ReplyIcon } from './icons';
 import { archiveOpenVerb, keepArchive } from '../lib/artifact-open';
 import { artifactShareVerb, shareArtifact } from '../lib/artifact-share';
 import {
@@ -3078,7 +3078,7 @@ function digestContent(chunks: Chunk[], hasRun: boolean, thinking: boolean, live
     }
   }
   const choices = [
-    { id: 'activity', label: 'Activity', available: activity, icon: <NewGroupIcon /> },
+    { id: 'activity', label: 'Activity', available: activity, icon: <NewSpaceIcon /> },
     { id: 'thinking', label: 'Thinking', available: thinking, icon: <ThinkingLevelIcon /> },
     { id: 'results', label: 'Output', available: code || results, icon: <OutputIcon /> },
     { id: 'failures', label: 'Failures', available: failures.length, icon: <CircleXIcon /> },

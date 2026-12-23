@@ -126,7 +126,7 @@ describe('gateway-backed project pages', () => {
       expect(first).toHaveLength(1);
       // Spaces stand over the projects, so a project asks for no rows filed in them.
       expect(first[0]).toBe(
-        '/v1/sessions?order=recent&root=/Users/dev/alpha&limit=15&grouped=aside&shelf_limit=0',
+        '/v1/sessions?order=recent&root=/Users/dev/alpha&limit=15&spaces=aside&shelf_limit=0',
       );
       expect(shown(view)[0]).toBe('alpha 00');
 

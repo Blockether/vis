@@ -8,10 +8,10 @@ import { MOTION_KEY } from '../../lib/list-motion';
 import { NO_ROWS, type useProjectSource, type usePageWindow, type useDisclosure } from './project-pages';
 import type { Session } from '../../lib/wire.generated';
 import type { GatewayConn } from '../../lib/types';
-import type { useVisibleRows, useGroupBands, useFiledRows, GroupBandView } from './project-rows';
+import type { useVisibleRows, useSpaceBands, useFiledRows, SpaceBandView } from './project-rows';
 import type { ProjectGroupProps } from './SessionProjectGroups';
 
-// null names the loose Sessions set; group ids name their own bands.
+// null names the loose Sessions set; Space ids name their own bands.
 export type SelectionSection = string | null;
 
 export type SectionSelection = {
@@ -26,24 +26,24 @@ function selectedSectionIds(
   section: SelectionSection | undefined,
   listed: Session[],
   searching: boolean,
-  bands: GroupBandView[],
-  groupShelf: (id: string) => ReturnType<typeof shelfRows>,
+  bands: SpaceBandView[],
+  spaceShelf: (id: string) => ReturnType<typeof shelfRows>,
 ) {
   if (section === null) return nestAgentSessions(listed).map(({ session }) => session.id);
   if (section === undefined || searching || !bands.some((band) => band.id === section)) return [];
-  return groupShelf(section).shown.map(({ session }) => session.id);
+  return spaceShelf(section).shown.map(({ session }) => session.id);
 }
 
 export function useSelectionScope(
   { needle }: ReturnType<typeof useProjectSource>,
-  { isSessionRevealing, archived, groupArchived, groupPage, shelfLimits }: ReturnType<typeof usePageWindow>,
+  { isSessionRevealing, archived, spacesArchived, spacePage, shelfLimits }: ReturnType<typeof usePageWindow>,
   { isShowing, searching }: ReturnType<typeof useDisclosure>,
   { painted }: ReturnType<typeof useVisibleRows>,
-  { bands }: ReturnType<typeof useGroupBands>,
+  { bands }: ReturnType<typeof useSpaceBands>,
   { filed }: ReturnType<typeof useFiledRows>,
 ) {
   const selectionScope = JSON.stringify([
-    groupPage, needle, archived, groupArchived, isShowing,
+    spacePage, needle, archived, spacesArchived, isShowing,
   ]);
   const anchor = useRef<{ id: string; scope: string } | null>(null);
   const clearAnchor = useCallback(() => { anchor.current = null; }, []);
@@ -52,13 +52,13 @@ export function useSelectionScope(
   const listed = searching || isSessionRevealing
     ? (searching ? painted : filed.loose)
     : filed.loose.filter((session) => !isFavorite(session));
-  const groupShelf = (id: string) =>
-    shelfRows(nestAgentSessions(filed.byGroup.get(id) ?? NO_ROWS), shelfLimits[id] ?? SHELF_ROWS);
+  const spaceShelf = (id: string) =>
+    shelfRows(nestAgentSessions(filed.bySpace.get(id) ?? NO_ROWS), shelfLimits[id] ?? SHELF_ROWS);
   // Subagent sessions stand under the session that started them, in shift-selection order too.
   const visibleIds = searching
     ? nestAgentSessions(listed).map(({ session }) => session.id)
     : [
-        ...bands.flatMap((band) => groupShelf(band.id).shown.map(({ session }) => session.id)),
+        ...bands.flatMap((band) => spaceShelf(band.id).shown.map(({ session }) => session.id)),
         ...nestAgentSessions(listed).map(({ session }) => session.id),
       ];
   const [selection, setSelection] = useState<{
@@ -69,7 +69,7 @@ export function useSelectionScope(
   // Keep the source selection until the batch settles, even if every row has left it.
   const [movingSelection, setMovingSelection] = useState<typeof selection>(null);
   const section = selection?.section;
-  const sectionIds = selectedSectionIds(section, listed, searching, bands, groupShelf);
+  const sectionIds = selectedSectionIds(section, listed, searching, bands, spaceShelf);
   const requestedIds = new Set(selection?.ids);
   const selectedIds = selection?.scope === selectionScope
     ? (section === undefined ? visibleIds : sectionIds).filter((id) => requestedIds.has(id))
@@ -80,7 +80,7 @@ export function useSelectionScope(
   if (section !== undefined && selecting === undefined && selection !== movingSelection) setSelection(null);
 
   return {
-    listed, groupShelf, selectionScope, anchor, markAnchor, clearAnchor, selection,
+    listed, spaceShelf, selectionScope, anchor, markAnchor, clearAnchor, selection,
     sectionIds, selectedIds, selecting, selectedSet, setSelection, setMovingSelection,
   };
 }
@@ -89,9 +89,9 @@ export function getRowSelection(
   { picking }: ProjectGroupProps,
   { previewId, preview }: ReturnType<typeof useProjectSource>,
   { searching }: ReturnType<typeof useDisclosure>,
-  { bands }: ReturnType<typeof useGroupBands>,
+  { bands }: ReturnType<typeof useSpaceBands>,
   {
-    listed, groupShelf, sectionIds, selectedIds, selecting, selectedSet, selectionScope, markAnchor, clearAnchor, setSelection,
+    listed, spaceShelf, sectionIds, selectedIds, selecting, selectedSet, selectionScope, markAnchor, clearAnchor, setSelection,
   }: ReturnType<typeof useSelectionScope>,
 ) {
   // A project selection and a session selection never stand together, so one Delete key
@@ -136,13 +136,13 @@ export function getRowSelection(
   };
   // Rows of one selectable section, in the order a range runs.
   const sectionIdsOf = (target: SelectionSection): string[] =>
-    (target === null ? nestAgentSessions(listed) : groupShelf(target).shown).map(({ session }) => session.id);
+    (target === null ? nestAgentSessions(listed) : spaceShelf(target).shown).map(({ session }) => session.id);
   // A session can stand in several Spaces, so the pressed row names its own band.
   const sectionOf = (id: string, row: Element): SelectionSection | undefined => {
     if (new Set(sectionIdsOf(null)).has(id)) return null;
     if (searching) return undefined;
-    const place = row.closest(`[${MOTION_KEY}^="group:"]`)?.getAttribute(MOTION_KEY);
-    return bands.find((band) => place === `group:${band.id}`)?.id;
+    const place = row.closest(`[${MOTION_KEY}^="space:"]`)?.getAttribute(MOTION_KEY);
+    return bands.find((band) => place === `space:${band.id}`)?.id;
   };
   return {
     sectionIds, selectedIds, selecting, selectedSet, pickedRoots, hasPicks, clearPicks,
@@ -161,7 +161,7 @@ export function useSelectionEvents(
 ) {
   const latestDeleteSelection = useRef<() => boolean>(() => false);
   // Command (Control off Apple) or Shift on a row starts the same select mode as the
-  // menu, in that row's own group or in the loose sessions.
+  // menu, in that row's own Space or in the loose sessions.
   const onSelectionClick = (id: string, event: MouseEvent<HTMLButtonElement>): boolean => {
     // On Apple hardware Command selects; Control is the row's context-menu gesture.
     const isApple = isIosAppOnMac() || /Mac|iP(ad|hone|od)/.test(navigator.platform || navigator.userAgent);

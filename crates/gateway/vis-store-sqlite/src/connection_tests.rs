@@ -305,9 +305,9 @@ fn upgrade_preserves_local_and_explicit_ownership_and_history() {
         "INSERT INTO owner(id,name,created_at) VALUES('explicit','Existing',1);
          INSERT INTO project(id,owner_id,name,created_at) VALUES
              ('original','local','Original',1),('separate','explicit','Separate',2);
-         INSERT INTO session_group(id,owner_id,name,color,created_at)
+         INSERT INTO space(id,owner_id,name,color,created_at)
              VALUES('group','local','Original','blue',1);
-         INSERT INTO session_group_member(group_id,session_id,added_at) VALUES('group','session',1);
+         INSERT INTO space_member(space_id,session_id,added_at) VALUES('group','session',1);
          UPDATE session_soul SET owner_id='local',project_id='original'
              WHERE id='session';
          INSERT INTO session_soul(id,owner_id,project_id,created_at)
@@ -324,8 +324,8 @@ fn upgrade_preserves_local_and_explicit_ownership_and_history() {
                     r.root,st.id,st.parent_state_id,t.id)
              FROM owner o LEFT JOIN project p ON p.owner_id=o.id
              LEFT JOIN session_soul s ON s.project_id=p.id
-             LEFT JOIN session_group_member m ON m.session_id=s.id
-              LEFT JOIN session_group g ON g.id=m.group_id
+             LEFT JOIN space_member m ON m.session_id=s.id
+              LEFT JOIN space g ON g.id=m.space_id
              LEFT JOIN session_state st ON st.session_soul_id=s.id
              LEFT JOIN session_root r ON r.id=st.root_id
              LEFT JOIN session_turn_soul t ON t.session_state_id=st.id
@@ -340,7 +340,7 @@ fn upgrade_preserves_local_and_explicit_ownership_and_history() {
     for _ in 0..2 {
         let store = SqliteStore::open(&temp.0).unwrap();
         assert_eq!(store.read(snapshot).unwrap(), before);
-        assert!(store.group_add_session("group", "other").is_err());
+        assert!(store.space_add_session("group", "other").is_err());
         assert!(
             store
                 .session_set_project("session", Some("separate"))
@@ -371,12 +371,12 @@ fn private_space_history_stays_with_its_original_space_after_restart() {
     let db = legacy_turn_store(&temp);
     db.execute_batch(
         "INSERT INTO project(id,owner_id,name,created_at) VALUES('p','local','Project',1);
-         INSERT INTO session_group(id,owner_id,name,color,created_at,archived_at) VALUES
+         INSERT INTO space(id,owner_id,name,color,created_at,archived_at) VALUES
              ('a','local','Original','blue',1,NULL),('b','local','Empty','amber',2,NULL),
              ('c','local','Archive','blue',3,4);
          UPDATE session_soul SET project_id='p' WHERE id='session';
-          INSERT INTO session_group_member(group_id,session_id,added_at) VALUES('a','session',1);
-         INSERT INTO council_entry(id,group_id,author_sid,activation_id,title,content,created_at,idempotency_key,fingerprint)
+          INSERT INTO space_member(space_id,session_id,added_at) VALUES('a','session',1);
+         INSERT INTO council_entry(id,space_id,author_sid,activation_id,title,content,created_at,idempotency_key,fingerprint)
              VALUES(7,'a','session','active','Topic','Question',1,'root','root');",
     )
     .unwrap();
@@ -386,7 +386,7 @@ fn private_space_history_stays_with_its_original_space_after_restart() {
         let root = store.council_get(7).unwrap().unwrap();
         assert_eq!(root.content, "Question");
         assert_eq!(root.thread_id, 7);
-        assert_eq!(root.group_id.as_deref(), Some("a"));
+        assert_eq!(root.space_id.as_deref(), Some("a"));
         (store, root)
     };
     let (store, root) = std::thread::scope(|s| {
@@ -396,7 +396,7 @@ fn private_space_history_stays_with_its_original_space_after_restart() {
         opened
     });
     let entry = NewCouncilEntry {
-        group_id: Some("a".into()),
+        space_id: Some("a".into()),
         author_session_id: "session".into(),
         activation_id: "active".into(),
         source: "host".into(),
@@ -407,13 +407,13 @@ fn private_space_history_stays_with_its_original_space_after_restart() {
         ..Default::default()
     };
     let reply = store.council_insert(&entry, &[], false).unwrap().entry;
-    assert!(store.group_remove_session("a", "session").unwrap());
-    assert!(store.group_add_session("b", "session").unwrap());
+    assert!(store.space_remove_session("a", "session").unwrap());
+    assert!(store.space_add_session("b", "session").unwrap());
     drop(store);
     let verify = || {
         use vis_store::ArchiveFilter;
         let store = SqliteStore::open(&temp.0).unwrap();
-        let groups = |filter| store.group_list(Some("local"), filter).unwrap();
+        let groups = |filter| store.space_list(Some("local"), filter).unwrap();
         let live = groups(ArchiveFilter::Exclude);
         assert_eq!(live.len(), 2);
         assert!(live.iter().any(|g| g.id == "a" && g.session_count == 0));
@@ -434,8 +434,12 @@ fn private_space_history_stays_with_its_original_space_after_restart() {
 
 /// Undo generation 52 in a new store: a Space of a project, and one Space for each session.
 const OLD_SPACES: &str = "PRAGMA foreign_keys=OFF;
-         DROP TABLE session_group_member;
-         DROP TABLE session_group;
+         DROP TABLE space_member;
+         DROP TABLE space;
+         ALTER TABLE council_entry RENAME COLUMN space_id TO group_id;
+         ALTER TABLE council_ping RENAME COLUMN space_id TO group_id;
+         DROP INDEX idx_council_space;
+         CREATE INDEX idx_council_group ON council_entry(group_id, id);
          CREATE TABLE session_group (
            id TEXT PRIMARY KEY NOT NULL,
            project_id TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
@@ -453,6 +457,74 @@ const OLD_SPACES: &str = "PRAGMA foreign_keys=OFF;
            owner_id TEXT NOT NULL REFERENCES session_group(id) ON DELETE CASCADE,
            setting_id TEXT NOT NULL, value TEXT NOT NULL,
            PRIMARY KEY (owner_id, setting_id));";
+
+/// Generation 54: only the names change, from group to Space.
+#[test]
+fn upgrades_generation_53_groups_to_space_names() {
+    let temp = Temp::new();
+    SqliteStore::open(&temp.0).unwrap().close();
+    let db = Connection::open(temp.0.join("store.db")).unwrap();
+    let ddl =
+        "SELECT count(*) FROM sqlite_schema WHERE sql LIKE '%group_id%' OR name LIKE '%_group%'";
+    let old_names = |db: &Connection| db.query_row(ddl, [], |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(old_names(&db), 0);
+    db.execute_batch(
+        "ALTER TABLE space RENAME TO session_group;
+         ALTER TABLE space_member RENAME TO session_group_member;
+         ALTER TABLE session_group_member RENAME COLUMN space_id TO group_id;
+         ALTER TABLE council_entry RENAME COLUMN space_id TO group_id;
+         ALTER TABLE council_ping RENAME COLUMN space_id TO group_id;
+         DROP INDEX idx_space_owner;
+         DROP INDEX idx_space_member_session;
+         DROP INDEX idx_council_space;
+         CREATE INDEX idx_session_group_owner ON session_group(owner_id, position, created_at);
+         CREATE INDEX idx_session_group_member_session
+           ON session_group_member(session_id, added_at, group_id);
+         CREATE INDEX idx_council_group ON council_entry(group_id, id);
+         INSERT INTO session_soul(id,owner_id,created_at,claimed_at) VALUES('one','local',1,1);
+         INSERT INTO session_group(id,owner_id,name,color,position,created_at,archived_at) VALUES
+           ('a','local','A','blue',0,1,NULL),('b','local','B','amber',1,2,3);
+         INSERT INTO session_group_member VALUES('a','one',5),('b','one',6);
+         INSERT INTO council_entry(id,group_id,author_sid,activation_id,title,content,created_at,idempotency_key,fingerprint)
+           VALUES(7,'a','one','x','Topic','Question',1,'k','f'),
+           (8,'space:00000000000000000000000000000001','one','x','Shared','Question',1,'k2','f');
+         INSERT INTO council_ping(recipient_sid,group_id,entry_id) VALUES('one','a',7);
+         UPDATE vis_schema SET generation=53 WHERE id=1;",
+    )
+    .unwrap();
+    drop(db);
+    for _ in 0..2 {
+        let mut store = SqliteStore::open(&temp.0).unwrap();
+        let read = |sql: &'static str| {
+            store
+                .read(|db| crate::rows(db, sql, [], |r| r.get::<_, String>(0)))
+                .unwrap()
+        };
+        assert_eq!(
+            read("SELECT id||':'||color||':'||coalesce(archived_at,'') FROM space ORDER BY id"),
+            ["a:blue:", "b:amber:3"]
+        );
+        assert_eq!(
+            read("SELECT space_id||':'||session_id||':'||added_at FROM space_member ORDER BY 1"),
+            ["a:one:5", "b:one:6"]
+        );
+        // A shared address keeps its value too.
+        assert_eq!(
+            read("SELECT space_id FROM council_entry ORDER BY id"),
+            ["a", "space:00000000000000000000000000000001"]
+        );
+        assert_eq!(
+            read("SELECT space_id||':'||entry_id FROM council_ping"),
+            ["a:7"]
+        );
+        assert!(read("SELECT \"table\" FROM pragma_foreign_key_check").is_empty());
+        store.close();
+        let db = Connection::open(temp.0.join("store.db")).unwrap();
+        assert_eq!(old_names(&db), 0);
+        let generation: i64 = db.query_row(GENERATION_READ, [], |r| r.get(0)).unwrap();
+        assert_eq!(generation, GENERATION);
+    }
+}
 
 /// Generation 52: a Space belongs to its owner and a session can be in many Spaces.
 #[test]
@@ -487,7 +559,7 @@ fn upgrades_generation_51_spaces_to_memberships() {
         };
         assert_eq!(
             read(
-                "SELECT json_array(id,owner_id,name,color,position,created_at,archived_at) FROM session_group ORDER BY id"
+                "SELECT json_array(id,owner_id,name,color,position,created_at,archived_at) FROM space ORDER BY id"
             ),
             [
                 r#"["a","local","Same","blue",4,10,null]"#,
@@ -496,7 +568,7 @@ fn upgrades_generation_51_spaces_to_memberships() {
             ]
         );
         assert_eq!(
-            read("SELECT group_id||':'||session_id FROM session_group_member ORDER BY 1"),
+            read("SELECT space_id||':'||session_id FROM space_member ORDER BY 1"),
             ["a:one", "a:two", "c:three"]
         );
         // The own value of a session wins. The rest of the Space settings move to it.
@@ -513,10 +585,10 @@ fn upgrades_generation_51_spaces_to_memberships() {
             read("SELECT id||':'||project_id FROM session_soul ORDER BY 1"),
             ["loose:p", "one:p", "three:r", "two:p"]
         );
-        assert_eq!(read("SELECT group_id FROM council_entry WHERE id=7"), ["a"]);
+        assert_eq!(read("SELECT space_id FROM council_entry WHERE id=7"), ["a"]);
         assert!(
             read(
-                "SELECT name FROM sqlite_schema WHERE name IN ('group_setting','old_session_group')"
+                "SELECT name FROM sqlite_schema WHERE name IN ('group_setting','session_group','old_space')"
             )
             .is_empty()
         );
@@ -917,12 +989,12 @@ INSERT INTO session_agent VALUES
   20,NULL,29,12),
  ('nulls','leader','leader','team','check',NULL,NULL,'waiting',1,64,0,0,
   NULL,'k5','f5','',10,0,NULL,NULL,NULL,NULL,NULL,NULL,NULL,0,NULL,NULL,NULL);
-INSERT INTO council_entry(id,group_id,author_sid,activation_id,reply_required,title,content,created_at,idempotency_key,fingerprint) VALUES
+INSERT INTO council_entry(id,space_id,author_sid,activation_id,reply_required,title,content,created_at,idempotency_key,fingerprint) VALUES
  (1,'g','stopped','t',1,'a','Request for 20 more iterations: tests remain',1,'a','a'),
  (2,'g','stopped','t',1,'b','Request for file access: src/b.rs',2,'b','b'),
  (3,'g','ended','t',1,'c','Request for 5 more iterations: one more file',3,'c','c'),
  (4,'g','busy','t',1,'d','Which name do you want?',4,'d','d');
-INSERT INTO council_entry(id,group_id,author_sid,activation_id,thread_id,reply_to,content,created_at,idempotency_key,fingerprint)
+INSERT INTO council_entry(id,space_id,author_sid,activation_id,thread_id,reply_to,content,created_at,idempotency_key,fingerprint)
  VALUES(5,'g','leader','t',3,3,'Yes.',5,'e','e');
 INSERT INTO council_ping VALUES
  ('leader','g',1,'pending',NULL,NULL,NULL),
@@ -1509,7 +1581,7 @@ fn large_iteration_forms_are_packed_but_export_as_plain_json() {
             &tree,
             &vis_store::RestoreSnapshot {
                 root: "/restored".into(),
-                group_id: None,
+                space_id: None,
                 key: None,
                 sha256: "fixture".into(),
                 is_atif: false,
@@ -2654,16 +2726,16 @@ fn upgrades_generation_45_council_pings_to_the_recipient() {
         "DROP INDEX idx_council_ping_pending;
          DROP TABLE council_ping;
          CREATE TABLE council_ping (
-           recipient_sid TEXT NOT NULL, activation_id TEXT NOT NULL, group_id TEXT NOT NULL,
+           recipient_sid TEXT NOT NULL, activation_id TEXT NOT NULL, space_id TEXT NOT NULL,
            entry_id INTEGER NOT NULL REFERENCES council_entry(id) ON DELETE CASCADE,
            state TEXT NOT NULL DEFAULT 'pending', reply_entry_id INTEGER REFERENCES council_entry(id),
-           PRIMARY KEY (recipient_sid, activation_id, group_id, entry_id));
+           PRIMARY KEY (recipient_sid, activation_id, space_id, entry_id));
          CREATE INDEX idx_council_ping_entry ON council_ping(entry_id, recipient_sid);
-         INSERT INTO council_entry(id,group_id,author_sid,activation_id,title,content,created_at,idempotency_key,fingerprint)
+         INSERT INTO council_entry(id,space_id,author_sid,activation_id,title,content,created_at,idempotency_key,fingerprint)
            VALUES (1,'g','lead','run','t','root',1,'a','a');
-         INSERT INTO council_entry(id,group_id,author_sid,activation_id,thread_id,reply_to,content,created_at,idempotency_key,fingerprint)
+         INSERT INTO council_entry(id,space_id,author_sid,activation_id,thread_id,reply_to,content,created_at,idempotency_key,fingerprint)
            VALUES (2,'g','kid','run',1,1,'reply',2,'b','b');
-         INSERT INTO council_entry(id,group_id,author_sid,activation_id,title,content,created_at,idempotency_key,fingerprint)
+         INSERT INTO council_entry(id,space_id,author_sid,activation_id,title,content,created_at,idempotency_key,fingerprint)
            VALUES (3,'g','lead','run','u','lost',3,'c','c');
          INSERT INTO council_ping VALUES ('kid','council-dispatch','g',1,'pending',NULL),
            ('kid','turn-a','g',1,'delivered',NULL), ('lead','turn-x','g',2,'pending',NULL),
@@ -2885,7 +2957,7 @@ fn audio_metadata_migrates_and_survives_transcription_and_forks() {
                 assert!(!db.column_exists(None, "session_soul", "group_id")?);
                 crate::rows(
                     db,
-                    "SELECT group_id||':'||session_id FROM session_group_member",
+                    "SELECT space_id||':'||session_id FROM space_member",
                     [],
                     |r| r.get::<_, String>(0),
                 )
@@ -3062,7 +3134,7 @@ fn generation_48_preserves_attachment_fields_in_metadata() {
             &tree,
             &vis_store::RestoreSnapshot {
                 root: "/restored".into(),
-                group_id: None,
+                space_id: None,
                 key: None,
                 sha256: "test".into(),
                 is_atif: false,

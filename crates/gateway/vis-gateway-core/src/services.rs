@@ -1234,7 +1234,7 @@ pub trait SiteHost {
 #[derive(Clone, Debug, Default)]
 pub struct SnapshotImport {
     pub root: Option<String>,
-    pub group_id: Option<String>,
+    pub space_id: Option<String>,
     pub key: Option<String>,
 }
 

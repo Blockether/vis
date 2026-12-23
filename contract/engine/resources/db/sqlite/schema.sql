@@ -45,10 +45,10 @@ CREATE UNIQUE INDEX idx_project_owner_root
 
 -- BEGIN SPACES
 -- =============================================================================
--- session_group: a Space. It belongs to its owner, not to a project, and it is
+-- space: a Space. It belongs to its owner, not to a project, and it is
 -- also the Council boundary of its members. Two Spaces can have the same name.
 -- =============================================================================
-CREATE TABLE session_group (
+CREATE TABLE space (
   id          TEXT PRIMARY KEY NOT NULL,
   owner_id    TEXT NOT NULL REFERENCES owner(id),
   name        TEXT NOT NULL CHECK (trim(name) <> ''),
@@ -63,20 +63,20 @@ CREATE TABLE session_group (
   archived_at INTEGER
 );
 
-CREATE INDEX idx_session_group_owner
-  ON session_group(owner_id, position, created_at);
+CREATE INDEX idx_space_owner
+  ON space(owner_id, position, created_at);
 
 -- A session can be in many Spaces. A membership does not change the project of
 -- the session. Deleting a Space or a session deletes only its memberships.
-CREATE TABLE session_group_member (
-  group_id   TEXT NOT NULL REFERENCES session_group(id) ON DELETE CASCADE,
+CREATE TABLE space_member (
+  space_id   TEXT NOT NULL REFERENCES space(id) ON DELETE CASCADE,
   session_id TEXT NOT NULL REFERENCES session_soul(id) ON DELETE CASCADE,
   added_at   INTEGER NOT NULL,
-  PRIMARY KEY (group_id, session_id)
+  PRIMARY KEY (space_id, session_id)
 ) WITHOUT ROWID;
 
-CREATE INDEX idx_session_group_member_session
-  ON session_group_member(session_id, added_at, group_id);
+CREATE INDEX idx_space_member_session
+  ON space_member(session_id, added_at, space_id);
 -- END SPACES
 
 -- =============================================================================
@@ -1288,7 +1288,7 @@ END;
 -- Council is an append-only log of one Space. Activation identities are process-local targets.
 CREATE TABLE council_entry (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  group_id TEXT,
+  space_id TEXT,
   author_sid TEXT NOT NULL,
   activation_id TEXT NOT NULL,
   source TEXT NOT NULL DEFAULT 'host' CHECK (source IN ('host', 'sdk')),
@@ -1305,25 +1305,25 @@ CREATE TABLE council_entry (
   CHECK ((thread_id IS NULL AND title IS NOT NULL) OR (thread_id IS NOT NULL AND title IS NULL)),
   UNIQUE (author_sid, idempotency_key)
 );
-CREATE INDEX idx_council_group ON council_entry(group_id, id);
-CREATE INDEX idx_council_thread ON council_entry(group_id, thread_id, id);
+CREATE INDEX idx_council_space ON council_entry(space_id, id);
+CREATE INDEX idx_council_thread ON council_entry(space_id, thread_id, id);
 
 -- A ping belongs to its recipient session, not to one of its turns. Any later
 -- turn of the recipient shows a pending ping once, then marks it delivered.
 CREATE TABLE council_ping (
   recipient_sid TEXT NOT NULL,
-  group_id TEXT NOT NULL,
+  space_id TEXT NOT NULL,
   entry_id INTEGER NOT NULL REFERENCES council_entry(id) ON DELETE CASCADE,
   state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'delivered', 'replied', 'unavailable', 'interrupted')),
   reply_entry_id INTEGER REFERENCES council_entry(id),
   -- The recipient turn whose model call first showed the ping, and when (epoch ms).
   delivered_turn_id TEXT,
   delivered_at INTEGER,
-  PRIMARY KEY (recipient_sid, group_id, entry_id)
+  PRIMARY KEY (recipient_sid, space_id, entry_id)
 );
 
 CREATE INDEX idx_council_ping_entry ON council_ping(entry_id, recipient_sid);
-CREATE INDEX idx_council_ping_pending ON council_ping(recipient_sid, group_id, entry_id) WHERE state = 'pending';
+CREATE INDEX idx_council_ping_pending ON council_ping(recipient_sid, space_id, entry_id) WHERE state = 'pending';
 -- END COUNCIL PING
 
 -- Keep the last Task row until its terminal event reaches the gateway journal.

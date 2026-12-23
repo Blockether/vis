@@ -1,4 +1,4 @@
-"""Local session groups, shown as Spaces."""
+"""Local Spaces of sessions."""
 
 from __future__ import annotations
 
@@ -8,11 +8,11 @@ import blockether.vis as _vis
 from blockether.vis._backend._transport import _field
 from blockether.vis._entities._data import field
 from blockether.vis._ops import Entity, Maker, operation
-from blockether.vis.types import SessionGroupDeleted
+from blockether.vis.types import SpaceDeleted
 
 
-def _groups(raw: object, maker: Maker) -> list[Group]:
-    return maker.many(Group, _field(raw, "groups", list))
+def _spaces(raw: object, maker: Maker) -> list[Space]:
+    return maker.many(Space, _field(raw, "spaces", list))
 
 
 def _council(raw: dict, maker: Maker) -> _vis.Council:
@@ -21,21 +21,21 @@ def _council(raw: dict, maker: Maker) -> _vis.Council:
     return maker.make(Council, raw)
 
 
-class Group(Entity):
+class Space(Entity):
     """A Space. It has its own Council log and holds sessions of any project."""
 
-    name: str = field("name", "The group name.")
-    color: str | None = field("color", "The color of the group.", None)
+    name: str = field("name", "The name of the Space.")
+    color: str | None = field("color", "The color of the space.", None)
     owner_id: str | None = field("owner_id", "The id of the owner.", None)
     session_count: int = field(
-        "session_count", "The number of sessions in the group.", 0
+        "session_count", "The number of sessions in the space.", 0
     )
     active_at: int | None = field("active_at", "The time of the last activity.", None)
     created_at: int | None = field(
-        "created_at", "The time when Vis made the group.", None
+        "created_at", "The time when Vis made the space.", None
     )
     archived_at: int | None = field(
-        "archived_at", "The time when Vis archived the group.", None
+        "archived_at", "The time when Vis archived the space.", None
     )
 
     @property
@@ -44,57 +44,57 @@ class Group(Entity):
         return self.archived_at is not None
 
     @classmethod
-    @operation("Group.list", kind="classmethod", result=_groups)
+    @operation("Space.list", kind="classmethod", result=_spaces)
     def list(
         cls,
         *,
         archived: str = "exclude",
-    ) -> builtins.list[Group]:
+    ) -> builtins.list[Space]:
         """List Spaces by name."""
         ...
 
     @classmethod
     @operation(
-        "Group.get",
+        "Space.get",
         kind="classmethod",
-        result=lambda raw, maker: maker.make(Group, raw),
+        result=lambda raw, maker: maker.make(Space, raw),
     )
-    def get(cls, id: str) -> Group:
-        """Get the Space with this local group ID."""
+    def get(cls, id: str) -> Space:
+        """Get the Space with this ID."""
         ...
 
     @classmethod
     @operation(
-        "Group.create",
+        "Space.create",
         kind="classmethod",
-        result=lambda raw, maker: maker.make(Group, raw),
+        result=lambda raw, maker: maker.make(Space, raw),
     )
     def create(
         cls,
         name: str,
         *,
         color: str | None = None,
-    ) -> Group:
+    ) -> Space:
         """Create a Space."""
         ...
 
     @classmethod
     @operation(
-        "Group.ensure",
+        "Space.ensure",
         kind="classmethod",
-        result=lambda raw, maker: maker.make(Group, raw),
+        result=lambda raw, maker: maker.make(Space, raw),
     )
     def ensure(
         cls,
         name: str,
         *,
         color: str | None = None,
-    ) -> Group:
+    ) -> Space:
         """Get the first Space with this name, or create it."""
         ...
 
     @operation(
-        "Group.update", kind="method", result=lambda raw, maker: maker.make(Group, raw)
+        "Space.update", kind="method", result=lambda raw, maker: maker.make(Space, raw)
     )
     def update(
         self,
@@ -102,16 +102,16 @@ class Group(Entity):
         name: str | None = None,
         color: str | None = None,
         archived: bool | None = None,
-    ) -> Group:
+    ) -> Space:
         """Change this Space and return its new data."""
         ...
 
-    @operation("Group.delete", kind="method")
-    def delete(self, *, delete_sessions: bool = False) -> SessionGroupDeleted:
+    @operation("Space.delete", kind="method")
+    def delete(self, *, delete_sessions: bool = False) -> SpaceDeleted:
         """Delete this Space and, if requested, the sessions that are in no other Space."""
         ...
 
-    @operation("Group.council", kind="method", result=_council)
+    @operation("Space.council", kind="method", result=_council)
     def council(self) -> _vis.Council:
         """Get the Council for this Space."""
         ...

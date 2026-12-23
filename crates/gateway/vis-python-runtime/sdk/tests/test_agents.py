@@ -34,13 +34,13 @@ def council_compatible(method, path, body):
     if result := compatible(method, path, body):
         return result
     if path.split("?")[0].endswith("/council"):
-        return 200, {"group_ids": ["G"], "activation_id": "active"}
+        return 200, {"space_ids": ["G"], "activation_id": "active"}
     return None
 
 
-def _team(client, group=None, *, sid="leader"):
+def _team(client, space=None, *, sid="leader"):
     with client.bind(session=sid):
-        return Council(group)
+        return Council(space)
 
 
 def _spawn(row):
@@ -637,7 +637,7 @@ def test_extension_task_polls_on_the_background_host_door():
         frame = json.loads(message)
         route = frame["route"]
         if route.endswith("/council"):
-            value = {"group_ids": ["G"], "activation_id": "active"}
+            value = {"space_ids": ["G"], "activation_id": "active"}
         elif route.endswith("/agents/run"):
             assert caller == threading.get_ident()
             value = [{"id": "a1", "session_id": "child"}]
@@ -776,7 +776,7 @@ def test_rate_limited_child_record_names_no_route():
     assert not hasattr(record, "alternatives") and not hasattr(record, "provider")
 
 
-@pytest.mark.parametrize("code", ["disabled", "group-not-found"])
+@pytest.mark.parametrize("code", ["disabled", "space-not-found"])
 def test_unavailable_council_binding_does_not_block_team_controls(code):
 
     def respond(method, path, body):
@@ -792,7 +792,7 @@ def test_unavailable_council_binding_does_not_block_team_controls(code):
         team = _team(client)
         team.spawn("Check the contract")
         for communicate in (
-            lambda: team.group_id,
+            lambda: team.space_id,
             team.members,
             team.threads,
             team.read,
@@ -825,8 +825,8 @@ def test_group_members_are_not_the_managed_team():
             for method, path, _, _ in calls
             if path.startswith("/v1/sessions/")
         ] == [
-            ("GET", "/v1/sessions/leader/council?group_id=G"),
-            ("GET", "/v1/sessions/leader/council/members?group_id=G"),
+            ("GET", "/v1/sessions/leader/council?space_id=G"),
+            ("GET", "/v1/sessions/leader/council/members?space_id=G"),
         ]
 
 

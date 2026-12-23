@@ -100,7 +100,7 @@ impl Access {
 
 fn publish(db: &SqliteStore, n: usize) -> i64 {
     let entry = NewCouncilEntry {
-        group_id: Some("g".into()),
+        space_id: Some("g".into()),
         author_session_id: "publisher".into(),
         activation_id: "active".into(),
         source: "host".into(),
@@ -123,7 +123,7 @@ fn thread_pages_respect_group_and_history_floor() {
     let db = SqliteStore::memory().unwrap();
     let before_join = publish(&db, 0);
     let question = NewCouncilEntry {
-        group_id: Some("g".into()),
+        space_id: Some("g".into()),
         author_session_id: "publisher".into(),
         activation_id: "active".into(),
         source: "host".into(),
@@ -141,7 +141,7 @@ fn thread_pages_respect_group_and_history_floor() {
         .entry_id;
     let other = publish(&db, 1);
     let separate = NewCouncilEntry {
-        group_id: Some("other".into()),
+        space_id: Some("other".into()),
         idempotency_key: "separate".into(),
         fingerprint: "separate".into(),
         ..question.clone()

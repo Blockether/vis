@@ -55,7 +55,7 @@ fn session_row(r: &Row<'_>) -> rusqlite::Result<Session> {
         owner_id: r.get("owner_id")?,
         project_id: r.get("project_id")?,
         project_position: r.get("project_position")?,
-        group_ids: id_list(r, "group_ids")?,
+        space_ids: id_list(r, "space_ids")?,
         favorite_rank: r.get("favorite_rank")?,
         archived_at: r.get("archived_at")?,
         origin: json_col(r, "origin")?,
@@ -86,7 +86,7 @@ impl SqliteStore {
                 params![
                     f.channel,
                     f.project_id,
-                    f.group_id,
+                    f.space_id,
                     f.archived,
                     f.limit.map_or(-1, i64::from),
                     f.offset
@@ -107,7 +107,7 @@ impl SqliteStore {
                         project_id: r.get("project_id")?,
                         project_position: r.get("project_position")?,
                         project_name: r.get("project_name")?,
-                        group_ids: id_list(r, "group_ids")?,
+                        space_ids: id_list(r, "space_ids")?,
                         favorite_rank: r.get("favorite_rank")?,
                         archived_at: r.get("archived_at")?,
                     })

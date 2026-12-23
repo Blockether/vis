@@ -4,7 +4,7 @@ use crate::client_proof::{
     session::{Members, label},
 };
 use std::num::NonZeroU64;
-use vis_codec::id::SpaceId;
+use vis_codec::id::SharedSpaceId;
 use vis_crypto::{
     IdentityId,
     genesis::{Genesis, HostedSession, HumanId, Kind, Participant},
@@ -23,7 +23,7 @@ pub(in crate::store) struct Assigned<'a> {
     pub expires_at: u64,
 }
 
-pub(in crate::store) struct Roster(Vec<(SpaceId, String)>);
+pub(in crate::store) struct Roster(Vec<(SharedSpaceId, String)>);
 
 impl Roster {
     pub(in crate::store) fn load(host: &Genesis, spaces: &Spaces) -> Result<Self> {
@@ -34,7 +34,7 @@ impl Roster {
         &'a self,
         host: &Genesis,
         spaces: &Spaces,
-        assigned: impl Fn(&SpaceId, &str) -> Option<Assigned<'host>>,
+        assigned: impl Fn(&SharedSpaceId, &str) -> Option<Assigned<'host>>,
     ) -> Result<Vec<Ownership<'a>>> {
         self.0
             .iter()
@@ -71,7 +71,7 @@ impl Roster {
 /// requires removing and re-admitting the session, not editing its owner in place.
 #[derive(Clone, Copy)]
 pub(in crate::store) struct Ownership<'a> {
-    pub space: &'a SpaceId,
+    pub space: &'a SharedSpaceId,
     pub owner: HumanId,
     pub members: &'a dyn Members,
     pub store: &'a vis_store_sqlite::SqliteStore,

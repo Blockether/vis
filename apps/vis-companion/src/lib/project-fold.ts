@@ -17,7 +17,7 @@ export function projectFoldKey(machine: string, root: string): string {
 }
 
 /** Each list chooses its archive independently. Keep the key outside the group-id namespace. */
-export function projectRevealKey(machine: string, root: string, set: 'groups' | 'sessions'): string {
+export function projectRevealKey(machine: string, root: string, set: 'spaces' | 'sessions'): string {
   return `${projectFoldKey(machine, root)}\u0000\u0000archived\u0000${set}`;
 }
 

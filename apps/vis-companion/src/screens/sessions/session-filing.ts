@@ -7,13 +7,13 @@ import { notifySpaceChange, onSpaceChange } from '../../lib/space-changes';
 import { sessionIsArchived, sessionSpaces } from '../../lib/fleet';
 import type { Session } from '../../lib/wire.generated';
 import type { GatewayConn } from '../../lib/types';
-import type { useProjectSource, useDisclosure, useGroupPages } from './project-pages';
+import type { useProjectSource, useDisclosure, useSpacePages } from './project-pages';
 import type { useProjectRows, useVisibleRows } from './project-rows';
 import type { useSelectionScope, useSelectionEvents } from './project-selection';
 
 export function useSessionFiling(
   { isSpaces, base, root, conn, getClient, rowActions }: ReturnType<typeof useProjectSource>,
-  { setGroupsRead }: ReturnType<typeof useGroupPages>,
+  { setSpacesRead }: ReturnType<typeof useSpacePages>,
   { searching }: ReturnType<typeof useDisclosure>,
   { setRefiled, setPendingArchives }: ReturnType<typeof useProjectRows>,
   { setPendingMoves }: ReturnType<typeof useVisibleRows>,
@@ -29,8 +29,8 @@ export function useSessionFiling(
   useEffect(() => onSpaceChange((source, changed) => {
     if (source !== base) return;
     setRefiled(held => new Map(held).set(changed.id, changed));
-    if ((isSpaces || changed.root === root) && !filing.current.has(changed.id)) setGroupsRead(read => read + 1);
-  }), [isSpaces, base, root, setRefiled, setGroupsRead]);
+    if ((isSpaces || changed.root === root) && !filing.current.has(changed.id)) setSpacesRead(read => read + 1);
+  }), [isSpaces, base, root, setRefiled, setSpacesRead]);
   // Overlay only the new memberships. On refusal the latest row (including live updates) wins.
   const fileSession = useCallback(
     async (session: Session, gid: string, isMember: boolean) => {
@@ -40,7 +40,7 @@ export function useSessionFiling(
       const others = sessionSpaces(session).filter((space) => space !== gid);
       setPendingMoves((held) => new Map(held).set(id, isMember ? [...others, gid] : others));
       return (async () => {
-        const changed = await getClient(conn).setSessionInGroup(id, gid, isMember);
+        const changed = await getClient(conn).setSessionInSpace(id, gid, isMember);
         if (activeConnection.current === conn) notifySpaceChange(base, changed);
       })().finally(() => {
         filing.current.delete(id);
@@ -97,7 +97,7 @@ export function useSessionFiling(
       if (first.status === 'rejected') throw first.reason;
       return first.value;
     })().finally(() => {
-      setGroupsRead((read) => read + 1);
+      setSpacesRead((read) => read + 1);
     });
   } : undefined;
   const [dropFailure, setDropFailure] = useState<string | null>(null);
@@ -120,7 +120,7 @@ export function useSpaceMenu(
 
 export function useBulkDrop(
   { conn, getClient }: ReturnType<typeof useProjectSource>,
-  { setGroupsRead }: ReturnType<typeof useGroupPages>,
+  { setSpacesRead }: ReturnType<typeof useSpacePages>,
   { painted }: ReturnType<typeof useVisibleRows>,
   {
     selectionScope, selection, setSelection, setMovingSelection,
@@ -135,7 +135,7 @@ export function useBulkDrop(
     setDropFailure(null);
     const results = await Promise.allSettled(rows.map((row) => putAwaySession(row, conn, true)));
     const failed = results.filter((result) => result.status === 'rejected').length;
-    if (rows.length > 0) setGroupsRead((read) => read + 1);
+    if (rows.length > 0) setSpacesRead((read) => read + 1);
     if (failed > 0) setDropFailure(`${failed} of ${rows.length} sessions could not be archived. Try again.`);
   };
   /** Add sessions to a Space, or take them out of it. */
@@ -170,7 +170,7 @@ export function useBulkDrop(
           return remaining.length > 0 ? { ...held, ids: remaining } : null;
         });
       }
-      if (completed.size > unique.length - moving.length) setGroupsRead((read) => read + 1);
+      if (completed.size > unique.length - moving.length) setSpacesRead((read) => read + 1);
       if (failed > 0)
         setDropFailure(`${failed} of ${moving.length} sessions could not be ${isMember ? 'added to' : 'removed from'} the Space. Try again.`);
     })().finally(() => {

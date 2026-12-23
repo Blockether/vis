@@ -95,7 +95,7 @@ fn private_settings_never_grant_access() {
             .unwrap()
             .id;
         let space = store
-            .group_create(Some(&rows[0].1), "space", None)
+            .space_create(Some(&rows[0].1), "space", None)
             .unwrap()
             .id;
         let sid = Sessions {
@@ -114,7 +114,7 @@ fn private_settings_never_grant_access() {
         )
         .unwrap();
         store.session_set_project(&sid, Some(&project)).unwrap();
-        store.group_add_session(&space, &sid).unwrap();
+        store.space_add_session(&space, &sid).unwrap();
         let host = Host::default();
         let call = |i, resource, request: Request<'_>, members: &Pins| {
             let c = clients.client(i);

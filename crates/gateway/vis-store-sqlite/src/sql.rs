@@ -1,7 +1,7 @@
 //! SQL statements of the SQLite store.
 
 /// The generation of the vendored `schema.sql`.
-pub(crate) const GENERATION: i64 = 53;
+pub(crate) const GENERATION: i64 = 54;
 
 // Older stores keep these nullable columns. Dropping them would rewrite each row.
 pub(crate) const RETIRED_ITERATION_FIELDS: &[&str] = &[
@@ -55,6 +55,19 @@ pub const EMPTY: &str = "SELECT NOT EXISTS(SELECT 1 FROM sqlite_schema)";
 pub const GENERATION_READ: &str = "SELECT generation FROM vis_schema WHERE id=1";
 pub const GENERATION_TABLE: &str = "SELECT 1 FROM sqlite_schema WHERE name='vis_schema'";
 pub const GENERATION_WRITE: &str = "INSERT INTO vis_schema VALUES (1,?1,?2)";
+/// Only names change: IDs, memberships and Council logs stay.
+pub const COUNCIL_SPACE_NAMES: &str =
+    "ALTER TABLE council_entry RENAME COLUMN group_id TO space_id;
+ALTER TABLE council_ping RENAME COLUMN group_id TO space_id;
+DROP INDEX IF EXISTS idx_council_group;
+CREATE INDEX idx_council_space ON council_entry(space_id, id);";
+pub const SPACE_NAMES: &str = "ALTER TABLE session_group RENAME TO space;
+ALTER TABLE session_group_member RENAME TO space_member;
+ALTER TABLE space_member RENAME COLUMN group_id TO space_id;
+DROP INDEX idx_session_group_owner;
+DROP INDEX idx_session_group_member_session;
+CREATE INDEX idx_space_owner ON space(owner_id, position, created_at);
+CREATE INDEX idx_space_member_session ON space_member(session_id, added_at, space_id);";
 /// Read the old links before the column and the old table go away.
 pub const SPACES_OPEN: &str = "INSERT OR IGNORE INTO session_setting(owner_id,setting_id,value)
   SELECT s.id,g.setting_id,g.value FROM group_setting g JOIN session_soul s ON s.group_id=g.owner_id;
@@ -68,30 +81,30 @@ DROP INDEX IF EXISTS idx_session_soul_group;
 ALTER TABLE session_soul DROP COLUMN group_id;
 DROP TABLE session_group;";
 pub const SPACES_CLOSE: &str =
-    "INSERT INTO session_group(id,owner_id,name,color,position,created_at,archived_at)
+    "INSERT INTO space(id,owner_id,name,color,position,created_at,archived_at)
   SELECT id,owner_id,name,color,position,created_at,archived_at FROM old_space;
-INSERT INTO session_group_member(group_id,session_id,added_at)
+INSERT INTO space_member(space_id,session_id,added_at)
   SELECT group_id,session_id,created_at FROM old_space_member;
 DROP TABLE old_space_member;
 DROP TABLE old_space;";
 /// The Spaces of session `s`, oldest membership first, as a JSON array.
-pub const GROUP_IDS: &str =
-    "(SELECT json_group_array(group_id) FROM (SELECT group_id FROM session_group_member
-    WHERE session_id=s.id ORDER BY added_at,group_id)) group_ids";
-pub const GROUP: &str = "SELECT g.*,(SELECT count(*) FROM session_group_member m WHERE m.group_id=g.id) session_count,
-    max(g.created_at,coalesce((SELECT max(coalesce(t.created_at,s.created_at)) FROM session_group_member m
+pub const SPACE_IDS: &str =
+    "(SELECT json_group_array(space_id) FROM (SELECT space_id FROM space_member
+    WHERE session_id=s.id ORDER BY added_at,space_id)) space_ids";
+pub const SPACE: &str = "SELECT g.*,(SELECT count(*) FROM space_member m WHERE m.space_id=g.id) session_count,
+    max(g.created_at,coalesce((SELECT max(coalesce(t.created_at,s.created_at)) FROM space_member m
     JOIN session_soul s ON s.id=m.session_id
-    LEFT JOIN session_state st ON st.session_soul_id=s.id LEFT JOIN session_turn_soul t ON t.session_state_id=st.id WHERE m.group_id=g.id),0)) active_at FROM session_group g";
-pub fn group_get() -> String {
-    format!("{GROUP} WHERE g.id=?1")
+    LEFT JOIN session_state st ON st.session_soul_id=s.id LEFT JOIN session_turn_soul t ON t.session_state_id=st.id WHERE m.space_id=g.id),0)) active_at FROM space g";
+pub fn space_get() -> String {
+    format!("{SPACE} WHERE g.id=?1")
 }
-pub fn group_list() -> String {
+pub fn space_list() -> String {
     format!(
-        "{GROUP} WHERE (?1 IS NULL OR g.owner_id=?1) AND (?2 IS NULL OR (g.archived_at IS NOT NULL)=?2) ORDER BY lower(g.name),g.name,g.created_at,g.id"
+        "{SPACE} WHERE (?1 IS NULL OR g.owner_id=?1) AND (?2 IS NULL OR (g.archived_at IS NOT NULL)=?2) ORDER BY lower(g.name),g.name,g.created_at,g.id"
     )
 }
-pub const GROUP_MEMBERS: &str = "SELECT m.session_id FROM session_group_member m
-    JOIN session_soul s ON s.id=m.session_id WHERE m.group_id=?1 ORDER BY s.created_at DESC";
+pub const SPACE_MEMBERS: &str = "SELECT m.session_id FROM space_member m
+    JOIN session_soul s ON s.id=m.session_id WHERE m.space_id=?1 ORDER BY s.created_at DESC";
 pub const LATEST_STATE: &str =
     "SELECT id FROM session_state WHERE session_soul_id=?1 ORDER BY version DESC LIMIT 1";
 pub const META: &str = "q.id,q.position,q.created_at,q.request_kind,ts.status";
@@ -121,14 +134,14 @@ pub fn session_by_id() -> String {
     format!("{} WHERE s.id=?1", session_select())
 }
 pub fn session_list() -> String {
-    format!("SELECT {GROUP_IDS},s.id,s.channel,s.external_id,st.title,s.goal,st.version,
+    format!("SELECT {SPACE_IDS},s.id,s.channel,s.external_id,st.title,s.goal,st.version,
             (SELECT count(*) FROM session_state child WHERE child.session_soul_id=s.id AND child.parent_state_id IS NOT NULL) fork_count,
             s.created_at,s.runtime_id,s.claimed_at,s.owner_id,s.project_id,s.project_position,p.name project_name,s.favorite_rank,s.archived_at
             FROM session_soul s JOIN session_state st ON st.id=(SELECT id FROM session_state WHERE session_soul_id=s.id ORDER BY version DESC LIMIT 1)
             LEFT JOIN project p ON p.id=s.project_id
             WHERE s.parent_state_id IS NULL AND s.claimed_at IS NOT NULL
             AND (?1 IS NULL OR ?1='all' OR s.channel=?1) AND (?2 IS NULL OR s.project_id=?2)
-            AND (?3 IS NULL OR EXISTS(SELECT 1 FROM session_group_member m WHERE m.session_id=s.id AND m.group_id=?3)) AND (?4 IS NULL OR (s.archived_at IS NOT NULL)=?4)
+            AND (?3 IS NULL OR EXISTS(SELECT 1 FROM space_member m WHERE m.session_id=s.id AND m.space_id=?3)) AND (?4 IS NULL OR (s.archived_at IS NOT NULL)=?4)
             ORDER BY s.project_position ASC,s.created_at DESC LIMIT ?5 OFFSET ?6")
 }
 pub fn session_page() -> String {
@@ -138,7 +151,7 @@ pub fn session_page() -> String {
     )
 }
 pub fn session_select() -> String {
-    format!("SELECT s.*,{GROUP_IDS},st.id state_id,st.root_id,st.title,st.version,st.llm_root_provider,st.llm_root_model,p.name project_name
+    format!("SELECT s.*,{SPACE_IDS},st.id state_id,st.root_id,st.title,st.version,st.llm_root_provider,st.llm_root_model,p.name project_name
         FROM session_soul s LEFT JOIN session_state st ON st.id=(SELECT id FROM session_state
         WHERE session_soul_id=s.id ORDER BY version DESC LIMIT 1)
         LEFT JOIN project p ON p.id=s.project_id")
@@ -177,22 +190,22 @@ pub const AUTO_DELIVERY_DUE: &str = "SELECT d.*,json_extract(a.definition,'$.del
 pub(crate) const COUNCIL_GET: &str = "SELECT * FROM council_entry WHERE id=?1";
 pub(crate) const COUNCIL_REPLAY: &str =
     "SELECT * FROM council_entry WHERE author_sid=?1 AND idempotency_key=?2";
-pub(crate) const COUNCIL_ROOTS: &str = "SELECT id AS thread_id,title,author_sid AS author_session_id,created_at FROM council_entry WHERE group_id=?1 AND id>?2 AND thread_id IS NULL AND (?4 IS NULL OR id=?4) ORDER BY id LIMIT ?3";
-pub(crate) const COUNCIL_PAGE: &str = "SELECT * FROM council_entry WHERE group_id=?1 AND id>?2 AND (?4 IS NULL OR thread_id=?4 OR id=?4) ORDER BY id LIMIT ?3";
-pub(crate) const COUNCIL_ADD: &str = "INSERT INTO council_entry(group_id,author_sid,activation_id,source,source_ref,thread_id,reply_required,reply_to,title,content,created_at,idempotency_key,fingerprint) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13) RETURNING id";
-pub(crate) const COUNCIL_INFER: &str = "SELECT e.id,e.author_sid,e.reply_to,p.reply_entry_id,p.state,e.reply_required FROM council_entry e JOIN council_ping p ON p.entry_id=e.id AND p.recipient_sid=?1 WHERE e.group_id=?2 AND e.author_sid<>?1 AND (e.thread_id=?3 OR e.id=?3) ORDER BY e.id DESC LIMIT 1";
+pub(crate) const COUNCIL_ROOTS: &str = "SELECT id AS thread_id,title,author_sid AS author_session_id,created_at FROM council_entry WHERE space_id=?1 AND id>?2 AND thread_id IS NULL AND (?4 IS NULL OR id=?4) ORDER BY id LIMIT ?3";
+pub(crate) const COUNCIL_PAGE: &str = "SELECT * FROM council_entry WHERE space_id=?1 AND id>?2 AND (?4 IS NULL OR thread_id=?4 OR id=?4) ORDER BY id LIMIT ?3";
+pub(crate) const COUNCIL_ADD: &str = "INSERT INTO council_entry(space_id,author_sid,activation_id,source,source_ref,thread_id,reply_required,reply_to,title,content,created_at,idempotency_key,fingerprint) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13) RETURNING id";
+pub(crate) const COUNCIL_INFER: &str = "SELECT e.id,e.author_sid,e.reply_to,p.reply_entry_id,p.state,e.reply_required FROM council_entry e JOIN council_ping p ON p.entry_id=e.id AND p.recipient_sid=?1 WHERE e.space_id=?2 AND e.author_sid<>?1 AND (e.thread_id=?3 OR e.id=?3) ORDER BY e.id DESC LIMIT 1";
 pub(crate) const COUNCIL_REPLY: &str =
     "SELECT reply_entry_id FROM council_ping WHERE entry_id=?1 AND recipient_sid=?2";
 pub(crate) const COUNCIL_PING_ADD: &str =
-    "INSERT INTO council_ping(entry_id,group_id,recipient_sid) VALUES(?1,?2,?3)";
+    "INSERT INTO council_ping(entry_id,space_id,recipient_sid) VALUES(?1,?2,?3)";
 pub(crate) const COUNCIL_REPLIED: &str = "UPDATE council_ping SET state='replied',reply_entry_id=?3 WHERE entry_id=?1 AND recipient_sid=?2 AND reply_entry_id IS NULL";
 pub(crate) const COUNCIL_PINGS: &str = "SELECT entry_id,recipient_sid,state,reply_entry_id,delivered_turn_id,delivered_at FROM council_ping";
 pub(crate) const COUNCIL_DELIVER_ONE: &str = "UPDATE council_ping SET state='delivered',delivered_turn_id=?3,delivered_at=?4 WHERE recipient_sid=?1 AND entry_id=?2 AND state='pending'";
 pub(crate) const COUNCIL_UNAVAILABLE: &str = "UPDATE council_ping SET state='unavailable' WHERE entry_id=?1 AND recipient_sid=?2 AND state='pending'";
 /// A ping waits for any turn of its recipient. State, not a cursor, stops a second delivery.
-pub(crate) const COUNCIL_PENDING: &str = "SELECT e.id,coalesce(e.thread_id,e.id),e.group_id,e.author_sid,e.created_at,e.source,e.source_ref,e.reply_required,e.reply_to,substr(e.content,1,1025),length(CAST(e.content AS BLOB)) FROM council_ping p JOIN council_entry e ON e.id=p.entry_id WHERE p.recipient_sid=?1 AND p.group_id=?2 AND p.state='pending' ORDER BY p.entry_id LIMIT ?3";
+pub(crate) const COUNCIL_PENDING: &str = "SELECT e.id,coalesce(e.thread_id,e.id),e.space_id,e.author_sid,e.created_at,e.source,e.source_ref,e.reply_required,e.reply_to,substr(e.content,1,1025),length(CAST(e.content AS BLOB)) FROM council_ping p JOIN council_entry e ON e.id=p.entry_id WHERE p.recipient_sid=?1 AND p.space_id=?2 AND p.state='pending' ORDER BY p.entry_id LIMIT ?3";
 /// Requests a turn ends without an answer: those it saw, and its own task entry.
-pub(crate) const COUNCIL_INTERRUPTED: &str = "SELECT e.id,e.author_sid,e.group_id,coalesce(e.thread_id,e.id) FROM council_ping p JOIN council_entry e ON e.id=p.entry_id WHERE p.recipient_sid=?1 AND ((p.state='delivered' AND p.delivered_turn_id=?2) OR (p.state='pending' AND p.entry_id=?3)) AND e.reply_required=1 ORDER BY e.id";
+pub(crate) const COUNCIL_INTERRUPTED: &str = "SELECT e.id,e.author_sid,e.space_id,coalesce(e.thread_id,e.id) FROM council_ping p JOIN council_entry e ON e.id=p.entry_id WHERE p.recipient_sid=?1 AND ((p.state='delivered' AND p.delivered_turn_id=?2) OR (p.state='pending' AND p.entry_id=?3)) AND e.reply_required=1 ORDER BY e.id";
 pub(crate) const COUNCIL_INTERRUPT: &str = "UPDATE council_ping SET state='interrupted' WHERE entry_id=?1 AND recipient_sid=?2 AND state IN ('pending','delivered')";
 
 pub const COUNCIL_SOURCE_TURN: &str = "SELECT t.id AS session_turn_soul_id,t.session_state_id,(SELECT s.id FROM session_turn_state s WHERE s.session_turn_soul_id=t.id ORDER BY s.version DESC LIMIT 1) AS session_turn_state_id FROM session_turn_soul t JOIN session_state ss ON ss.id=t.session_state_id WHERE ss.session_soul_id=?1 AND (t.id=?2 OR (?2 IS NULL AND t.session_state_id=?3 AND t.position=?4))";

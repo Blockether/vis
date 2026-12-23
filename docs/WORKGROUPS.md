@@ -42,10 +42,10 @@ on its machine. A project link follows the project when its folder changes.
 
 ## Data and cutover
 
-Today a session has one local `group_id`. Group creation resolves a project
-and group deletion can delete sessions. See the [gateway group routes](../crates/gateway/vis-gateway-core/src/routes/groups.rs)
+Today a session has a list of local `space_ids`. A Space belongs to no project,
+and its deletion can delete sessions. See the [gateway Space routes](../crates/gateway/vis-gateway-core/src/routes/spaces.rs)
 and [Companion types](../apps/vis-companion/src/lib/types.ts). Reusing that
-single field cannot express overlapping views.
+field cannot express overlapping views.
 
 Use one workgroup model with a name, color, order, archive state and a set of
 typed links. Each link needs a stable machine identity, owner scope, target
@@ -61,7 +61,7 @@ unavailable, keep machine browsing usable and disable membership edits.
 Confirm the storage choice and stable machine identity before implementation.
 No new storage or credentials on the relay.
 
-Import each existing group once, preserving its name, color, archive state and
+Import each existing Space once, preserving its name, color, archive state and
 all member sessions, including those outside the first page. Keep equal names
 separate. Import existing favorites as direct links in one ordinary, editable
 workgroup called Saved, only if favorites exist. Preserve rank within each

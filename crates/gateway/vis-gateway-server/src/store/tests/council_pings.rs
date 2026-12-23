@@ -55,10 +55,10 @@ async fn review_stays_offline_and_council_only_accepts_direct_pings_and_broadcas
         },
     );
     let body = json!({"name":"Leads"});
-    let space = call(&g, "POST", "/v1/session-groups", body, 201, None).await;
+    let space = call(&g, "POST", "/v1/spaces", body, 201, None).await;
     let mut ids = Vec::new();
     for number in 0..2 {
-        let body = json!({"title":format!("Lead {number}"),"root":root,"channel":"tui","runtime_id":"guest","group_ids":[space["id"]]});
+        let body = json!({"title":format!("Lead {number}"),"root":root,"channel":"tui","runtime_id":"guest","space_ids":[space["id"]]});
         let session = call(&g, "POST", "/v1/sessions", body, 201, None).await;
         let id = session["id"].as_str().unwrap().to_owned();
         host.0.borrow_mut().push(Member {

@@ -166,7 +166,7 @@ fn delivered_rows(change_key: bool) -> usize {
     fs::create_dir(&path).unwrap();
     let dir = Scratch(path);
     let mut entry = NewCouncilEntry {
-        group_id: Some("group".into()),
+        space_id: Some("group".into()),
         author_session_id: "sender".into(),
         activation_id: "active".into(),
         source: "host".into(),

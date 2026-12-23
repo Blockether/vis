@@ -138,7 +138,7 @@ describe('automation form', () => {
     const filtered: Automation = {
       ...review,
       triggers: [{ kind: 'webhook', signature: 'github', events: ['pull_request'], filters }],
-      target: { mode: 'new', group_id: 'group-1' },
+      target: { mode: 'new', space_id: 'group-1' },
     };
     const draft = automationDraft(filtered, NOW, 'UTC');
     expect(automationPatch({ ...draft, prompt: 'Review it.' }, filtered)).toEqual({
@@ -155,7 +155,7 @@ describe('automation form', () => {
       ],
     });
     expect(automationPatch({ ...draft, root: '/srv/app' }, filtered)).toEqual({
-      target: { mode: 'new', root: '/srv/app', group_id: 'group-1' },
+      target: { mode: 'new', root: '/srv/app', space_id: 'group-1' },
     });
     const standupDraft = automationDraft(standup, NOW, 'UTC');
     expect(automationPatch({ ...standupDraft, answer: 'prompt' }, standup)).toEqual({

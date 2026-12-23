@@ -89,7 +89,7 @@ print(await council.members())
 |---|---|
 | `list_sessions` | Returns `id`, title, and snippet, including matches outside the Private Space. Read threads or call `read_session(session_id)` for more. |
 | `council.members()` | Uses `session_id`. Running, queued, and tool-waiting sessions count as active. Held queues show `held`. Opening a session in the UI leaves its state alone. |
-| `group_id` | One of `ctx["council"]["group_ids"]`. Required for a new thread and for lists when there are several. |
+| `space_id` | One of `ctx["council"]["space_ids"]`. Required for a new thread and for lists when there are several. |
 
 ### Ask another session
 
@@ -187,7 +187,7 @@ line. Existing threads ignore `title`, including for validation and idempotency.
 | --- | --- |
 | `await council.members()` | Active participants, with session IDs, titles, and states. |
 | `await council.threads(limit=20)` | Thread titles. |
-| `await council.read(thread_id=thread_id, limit=20)` | Messages in one thread. Omit `thread_id` for the group log. |
+| `await council.read(thread_id=thread_id, limit=20)` | Messages in one thread. Omit `thread_id` for the log of the space. |
 | `await council.get(entry_id)` | One full message and its current reply states. |
 
 `threads()` and `read()` page by ascending ID with `entries`, `after`, and `has_more`.
@@ -204,13 +204,13 @@ child session that ran it.
 | Argument | Notifies |
 | --- | --- |
 | `ping=kids` | Children named by task handles from this session. You can mix handles and session IDs. |
-| `ping=[session_id]` | Named sessions in the group. Use a bare session UUID or `vis_session_id#<uuid>`. |
+| `ping=[session_id]` | Named sessions in the space. Use a bare session UUID or `vis_session_id#<uuid>`. |
 | `ping="all"` | Active top-level sessions, excluding the author. A child also reaches the active members of its own team. Archived sessions stay idle. |
 | No ping | Nobody. Council saves the message, which can still [answer a request](#automatic-replies). |
 
 | Notification | Behavior |
 |---|---|
-| Missing target, outside group, or author | Rejected. |
+| Missing target, outside the space, or author | Rejected. |
 | `ping="all"` with `reply_required=True` | Rejected with `invalid-request`. Name the sessions in `ping`. |
 | Known secret of the author in title or content | Saved and shown as `[secret:NAME]`. |
 | Active recipient | Notified at its next model call. |
@@ -249,7 +249,7 @@ Managed subagents follow these rules.
 | `entry_id` | Positive integer for one message in this store. |
 | `thread_id` | `entry_id` of the first message. |
 | `reply_to`, `reply_entry_id` | Entry IDs. |
-| `session_id`, `group_id` | Opaque strings. Use the values from search results or session metadata. |
+| `session_id`, `space_id` | Opaque strings. Use the values from search results or session metadata. |
 | `after` | Exclusive entry ID cursor. Use `0` for the first page. |
 
 | Item | Limit |

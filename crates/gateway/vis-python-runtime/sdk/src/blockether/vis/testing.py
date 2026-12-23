@@ -1020,8 +1020,8 @@ class LocalBackend:
                 _binding.call(binding)
                 self.activities.append(_json(args["activity"].to_wire()))
                 return True
-            if op == "Group.council":
-                return {"id": args["self"]["id"], "group_id": args["self"]["id"]}
+            if op == "Space.council":
+                return {"id": args["self"]["id"], "space_id": args["self"]["id"]}
             if op == "Setting.get":
                 return args["self"].get("default")
             return self._local(op, args, binding)

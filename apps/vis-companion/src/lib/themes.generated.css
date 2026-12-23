@@ -1033,15 +1033,15 @@
   --warning-border: #8e701e;
 }
 
-/* Session-group hues, one per token of the gateway's closed palette. They sit
+/* Space hues, one per token of the gateway's closed palette. They sit
    outside the themes above: a group keeps its colour when the theme changes. */
 @theme {
-  --color-group-slate: #7c8798;
-  --color-group-blue: #1b88e8;
-  --color-group-green: #109c56;
-  --color-group-amber: #ba7402;
-  --color-group-red: #d95445;
-  --color-group-violet: #886fe3;
-  --color-group-cyan: #1196aa;
-  --color-group-pink: #cd5395;
+  --color-space-slate: #7c8798;
+  --color-space-blue: #1b88e8;
+  --color-space-green: #109c56;
+  --color-space-amber: #ba7402;
+  --color-space-red: #d95445;
+  --color-space-violet: #886fe3;
+  --color-space-cyan: #1196aa;
+  --color-space-pink: #cd5395;
 }

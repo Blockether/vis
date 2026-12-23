@@ -119,17 +119,17 @@ class Council(Entity):
     """A Council scope in which sessions can exchange messages and work."""
 
     @property
-    def group_id(self) -> str | None:
+    def space_id(self) -> str | None:
         """Return the Space of this Council. It is None when Vis must pick the Space."""
         if (failure := self._data.get("_binding_error")) is not None:
             raise errors.GatewayError(*failure)
-        return self._data.get("group_id")
+        return self._data.get("space_id")
 
     @property
     def id(self) -> str:
-        """Return the id of the group, or of the session for a private council."""
-        if self._data.get("_binding_error") is None and self.group_id is not None:
-            return self.group_id
+        """Return the id of the Space, or of the session for a private council."""
+        if self._data.get("_binding_error") is None and self.space_id is not None:
+            return self.space_id
         return self._data.get("session_id") or _binding.session_id(self._binding)
 
     def __hash__(self) -> int:
@@ -138,7 +138,7 @@ class Council(Entity):
     @operation("Council", kind="constructor")
     def __init__(
         self,
-        group: _vis.Group | str | None = None,
+        space: _vis.Space | str | None = None,
         *,
         session: _vis.Session | None = None,
     ) -> None:

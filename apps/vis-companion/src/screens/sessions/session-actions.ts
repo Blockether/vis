@@ -85,7 +85,7 @@ export function useProjectUpdates(
     project?: ProjectGroupView;
     fromHome?: boolean;
   } | null>(null);
-  // The create key of a new session whose request failed, by machine, project and group.
+  // The create key of a new session whose request failed, by machine, project and Space.
   // A retry reuses it, so a create that reached the gateway is not made twice.
   const createKeysRef = useRef(new Map<string, string>());
   const nudgeProject = useCallback((key: string, root: string) => {
@@ -106,16 +106,16 @@ export function useProjectUpdates(
   }, []);
 
   const createSession = useCallback(
-    // `groupId`: the reader asked on a GROUP's band, so the session is minted inside
-    // that group and the new row appears at the top of the band they started it in.
-    async (on: GatewayConn, root: string, groupId?: string) => {
+    // `spaceId`: the reader asked on a SPACE's band, so the session is minted inside
+    // that Space and the new row appears at the top of the band they started it in.
+    async (on: GatewayConn, root: string, spaceId?: string) => {
       const client = clientFor(on);
-      const at = creationKey(client.base, root, groupId);
+      const at = creationKey(client.base, root, spaceId);
       setCreateError(null);
       try {
         const idempotencyKey = createAttempt(createKeysRef.current, at);
         setCreating({ at, label: 'Creating...' });
-        const session = await client.createSession({ root, groupId, idempotencyKey });
+        const session = await client.createSession({ root, spaceId, idempotencyKey });
         createKeysRef.current.delete(at);
         // Open before refreshing the fleet. The full list walk is background work,
         // while the session the reader just requested is their immediate destination.
@@ -355,8 +355,8 @@ export function useSessionCommands(
   const sessionImport = useSessionImport(notices);
   const openImport = sessionImport.open;
   const importSnapshot = useCallback(
-    (conn: GatewayConn, root: string, groupId?: string) =>
-      openImport(clientFor(conn), { root, groupId }, (session) => {
+    (conn: GatewayConn, root: string, spaceId?: string) =>
+      openImport(clientFor(conn), { root, spaceId }, (session) => {
         if (session.id) void onOpen(conn, session.id, true);
         void load();
       }),

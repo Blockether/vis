@@ -24,7 +24,7 @@ from blockether.vis import (
     AsyncClient,
     Client,
     Council,
-    Group,
+    Space,
     Session,
     View,
     aio,
@@ -707,8 +707,8 @@ def test_real_headless_restart_preserves_private_space(tmp_path, monkeypatch):
     ]
     with sdk_fixture(tmp_path, monkeypatch) as (client, work, _):
         session = Session.create(title="Headless", root=str(work))
-        space = Group.create("Release", color="blue")
-        session.add_group(space)
+        space = Space.create("Release", color="blue")
+        session.add_space(space)
         space.update(archived=True)
         session_id, space_id = session.id, space.id
 
@@ -719,8 +719,8 @@ def test_real_headless_restart_preserves_private_space(tmp_path, monkeypatch):
     for _ in range(2):
         with real_client(command, work):
             restored = Session.get(session_id)
-            [group] = restored.groups()
-            assert group.id == space_id and group.is_archived
+            [space] = restored.spaces()
+            assert space.id == space_id and space.is_archived
         for slot in slots:
             assert not list(slot.iterdir())
 
@@ -728,16 +728,16 @@ def test_real_headless_restart_preserves_private_space(tmp_path, monkeypatch):
 def test_real_session_joins_several_spaces(tmp_path, monkeypatch, engines):
     with sdk_fixture(tmp_path, monkeypatch, engines=engines) as (_, work, _):
         session = Session.create(title="Space SDK", root=str(work))
-        assert session.groups() == []
-        release = Group.create("Release", color="blue")
-        design = Group.create("Design")
-        session.add_group(release)
-        assert session.add_group(design).project_id == session.read().project_id
-        assert session.groups() == [release, design]
+        assert session.spaces() == []
+        release = Space.create("Release", color="blue")
+        design = Space.create("Design")
+        session.add_space(release)
+        assert session.add_space(design).project_id == session.read().project_id
+        assert session.spaces() == [release, design]
         release.update(archived=True)
-        assert [group.is_archived for group in session.groups()] == [True, False]
-        session.remove_group(release)
-        assert session.groups() == [design]
+        assert [space.is_archived for space in session.spaces()] == [True, False]
+        session.remove_space(release)
+        assert session.spaces() == [design]
 
 
 def test_real_council_roundtrip(tmp_path, monkeypatch, engines):
@@ -762,7 +762,7 @@ def test_real_council_roundtrip(tmp_path, monkeypatch, engines):
         engines=engines,
     ) as (client, work, requests):
         session = Session.create(title="Council SDK", root=str(work))
-        session.add_group(Group.create("Council SDK"))
+        session.add_space(Space.create("Council SDK"))
         readonly = Council(session=session)
         assert readonly.members() == []
         assert readonly.threads().entries == ()
@@ -872,7 +872,7 @@ def test_real_council_roundtrip(tmp_path, monkeypatch, engines):
                 if message["role"] == "system"
             )
         transcript = json.loads(session.transcript().content)
-        assert f"'group_ids': ['{bound.group_id}']" in str(transcript)
+        assert f"'space_ids': ['{bound.space_id}']" in str(transcript)
         assert "council_publications" in str(transcript)
         host_entries = [
             row
@@ -938,7 +938,7 @@ def test_real_council_explicit_ping_wakes_an_idle_peer(tmp_path, monkeypatch, en
             )
             assert entry.ping == (peer.id,)
             assert Council(session=peer).get(entry.entry_id) == entry
-            # An explicit ping resumes the idle peer of this group with its own context.
+            # An explicit ping resumes the idle peer of this Space with its own context.
             turns = settled_turns(peer, 1)
             assert turns[-1]["council"]["entry_id"] == entry.entry_id
             # The repeated publication IS that entry, so it wakes nothing a second time.

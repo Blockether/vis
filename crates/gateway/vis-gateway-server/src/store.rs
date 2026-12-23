@@ -528,8 +528,8 @@ fn project(p: db::Project) -> Project {
     }
 }
 
-fn group(g: db::SessionGroup) -> Group {
-    copy_record!(g => Group {id,owner_id,name,color,active_at,created_at,archived_at,session_count})
+fn space(g: db::Space) -> Space {
+    copy_record!(g => Space {id,owner_id,name,color,active_at,created_at,archived_at,session_count})
 }
 
 fn scope(page: db::SessionPageFacts, is_claimed: bool) -> db::Result<SessionFacts> {
@@ -548,7 +548,7 @@ fn scope(page: db::SessionPageFacts, is_claimed: bool) -> db::Result<SessionFact
         owner_id: s.owner_id,
         project_id: s.project_id,
         project_position: s.project_position,
-        group_ids: s.group_ids,
+        space_ids: s.space_ids,
         favorite_rank: s.favorite_rank,
         archived_at: s.archived_at,
         origin: s.origin,
@@ -879,12 +879,12 @@ impl Store for NativeStore {
     fn council_take_pings(
         &self,
         sid: String,
-        group: String,
+        space: String,
         turn: Option<String>,
         at: i64,
     ) -> StoreFuture<'_, Vec<Value>> {
         self.call(move |w| {
-            let rows = w.db.council_pending(&sid, &group, 64)?;
+            let rows = w.db.council_pending(&sid, &space, 64)?;
             let ids: Vec<i64> = rows.iter().map(|row| row.entry_id).collect();
             w.db.council_delivered(&sid, turn.as_deref(), &ids, at)?;
             Ok(rows
@@ -902,13 +902,13 @@ impl Store for NativeStore {
     }
     fn council_page(
         &self,
-        group: String,
+        space: String,
         thread: Option<i64>,
         roots: bool,
         after: i64,
         limit: i64,
     ) -> StoreFuture<'_, Vec<Value>> {
-        council::page(self, group, thread, roots, after, limit)
+        council::page(self, space, thread, roots, after, limit)
     }
     fn council_replay(
         &self,
@@ -1026,56 +1026,56 @@ impl Store for NativeStore {
     fn project_reorder(&self, id: String, order: Vec<String>) -> StoreFuture<'_, usize> {
         self.call(move |w| w.db.project_reorder_sessions(&id, &order, true))
     }
-    fn group_get(&self, id: String) -> StoreFuture<'_, Option<Group>> {
-        self.read(move |r| Ok(r.db.group_get(&id)?.map(group)))
+    fn space_get(&self, id: String) -> StoreFuture<'_, Option<Space>> {
+        self.read(move |r| Ok(r.db.space_get(&id)?.map(space)))
     }
-    fn group_list(&self, owner: Option<String>, a: Archive) -> StoreFuture<'_, Vec<Group>> {
+    fn space_list(&self, owner: Option<String>, a: Archive) -> StoreFuture<'_, Vec<Space>> {
         self.read(move |r| {
             Ok(r.db
-                .group_list(owner.as_deref(), archive(a))?
+                .space_list(owner.as_deref(), archive(a))?
                 .into_iter()
-                .map(group)
+                .map(space)
                 .collect())
         })
     }
-    fn group_create(
+    fn space_create(
         &self,
         owner: Option<String>,
         name: String,
         color: Option<String>,
-    ) -> StoreFuture<'_, Group> {
+    ) -> StoreFuture<'_, Space> {
         self.call(move |w| {
-            Ok(group(w.db.group_create(
+            Ok(space(w.db.space_create(
                 owner.as_deref(),
                 &name,
                 color.as_deref(),
             )?))
         })
     }
-    fn group_patch(&self, id: String, patch: GroupPatch) -> StoreFuture<'_, Option<Group>> {
+    fn space_patch(&self, id: String, patch: SpacePatch) -> StoreFuture<'_, Option<Space>> {
         changed(self.call(move |w| {
-            let patch = db::GroupPatch {
+            let patch = db::SpacePatch {
                 name: patch.name,
                 color: patch.color,
                 archived: patch.archived,
             };
-            Ok(w.db.group_update(&id, &patch)?.map(group))
+            Ok(w.db.space_update(&id, &patch)?.map(space))
         }))
     }
-    fn group_members(&self, id: String) -> StoreFuture<'_, Vec<String>> {
-        self.read(move |r| r.db.group_session_ids(&id))
+    fn space_members(&self, id: String) -> StoreFuture<'_, Vec<String>> {
+        self.read(move |r| r.db.space_session_ids(&id))
     }
-    fn group_add_session(&self, id: String, session: String) -> StoreFuture<'_, bool> {
-        changed(self.call(move |w| w.db.group_add_session(&id, &session)))
+    fn space_add_session(&self, id: String, session: String) -> StoreFuture<'_, bool> {
+        changed(self.call(move |w| w.db.space_add_session(&id, &session)))
     }
-    fn group_remove_session(&self, id: String, session: String) -> StoreFuture<'_, bool> {
-        changed(self.call(move |w| w.db.group_remove_session(&id, &session)))
+    fn space_remove_session(&self, id: String, session: String) -> StoreFuture<'_, bool> {
+        changed(self.call(move |w| w.db.space_remove_session(&id, &session)))
     }
-    fn group_delete(&self, id: String, delete_sessions: bool) -> StoreFuture<'_, GroupDeletion> {
+    fn space_delete(&self, id: String, delete_sessions: bool) -> StoreFuture<'_, SpaceDeletion> {
         changed(self.call(move |w| {
-            let members = w.db.group_session_ids(&id)?;
-            let mut deletion = GroupDeletion {
-                group_id: id.clone(),
+            let members = w.db.space_session_ids(&id)?;
+            let mut deletion = SpaceDeletion {
+                space_id: id.clone(),
                 session_count: members.len(),
                 ..Default::default()
             };
@@ -1083,7 +1083,7 @@ impl Store for NativeStore {
                 // A session of another Space only leaves this one.
                 let is_shared = w
                     .session_page(&session)?
-                    .is_some_and(|page| page.session.group_ids.len() > 1);
+                    .is_some_and(|page| page.session.space_ids.len() > 1);
                 if delete_sessions && !is_shared {
                     deletion
                         .deleted_session_ids
@@ -1092,7 +1092,7 @@ impl Store for NativeStore {
                     deletion.scattered_session_ids.push(session);
                 }
             }
-            w.db.group_delete(&id)?;
+            w.db.space_delete(&id)?;
             Ok(deletion)
         }))
     }
@@ -1309,8 +1309,8 @@ impl Store for NativeStore {
                     )?;
                 }
             }
-            for gid in &input.group_ids {
-                w.db.group_add_session(gid, &id)?;
+            for gid in &input.space_ids {
+                w.db.space_add_session(gid, &id)?;
             }
             if let Some(project) = input.project_id {
                 w.db.session_set_project(&id, Some(&project))?;

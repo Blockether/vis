@@ -63,7 +63,7 @@ class CouncilEntry:
 
     entry_id: int
     thread_id: int
-    group_id: str | None
+    space_id: str | None
     content: str
     author_session_id: str
     created_at: int
@@ -95,7 +95,7 @@ class CouncilEntry:
 
 @dataclass(frozen=True, slots=True)
 class CouncilMember:
-    """One session of a Council group, with its title and state."""
+    """One session of a Council, with its title and state."""
 
     session_id: str
     title: str

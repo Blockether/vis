@@ -244,7 +244,7 @@ def token():
             limit,
             SnapshotImport {
                 root: Some(project.to_string_lossy().into_owned()),
-                group_id: None,
+                space_id: None,
                 key: None,
             },
         )

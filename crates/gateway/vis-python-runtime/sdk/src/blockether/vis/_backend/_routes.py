@@ -99,8 +99,8 @@ class RouteDispatch:
         method, path = route.split(" ", 1)
         values = {**op.get("defaults", {}), **args}
         if op_id == "Council":
-            group = args["group"]
-            values["group_id"] = None if group is None else _group_id(group, binding)
+            space = args["space"]
+            values["space_id"] = None if space is None else _space_id(space, binding)
         if op_id in {
             "Council.get",
             "Council.members",
@@ -118,7 +118,7 @@ class RouteDispatch:
             )
             # A thread keeps its log, so the gateway finds the log from the entry.
             is_open = council.get("_is_implied") and names_entry
-            values["group_id"] = None if is_open else council.get("group_id")
+            values["space_id"] = None if is_open else council.get("space_id")
             if op_id == "Council.publish":
                 values["activation_id"] = council.get("activation_id")
                 if args["reply_required"] is False:
@@ -227,12 +227,12 @@ class RouteDispatch:
                 raise TypeError("use iteration_budget, not token_budget")
             budget_flag = f"--budget {budget} " if budget is not None else ""
             values["request"] = f"/goal {budget_flag}-- {objective}"
-        if op_id in {"Session.add_group", "Session.remove_group"}:
-            values["group"] = _group_id(values["group"], binding)
-        if op_id == "Session.create" and values.get("groups") is not None:
-            if isinstance(values["groups"], str):
-                raise TypeError("groups must be a list of Groups or group IDs")
-            values["groups"] = [_group_id(item, binding) for item in values["groups"]]
+        if op_id in {"Session.add_space", "Session.remove_space"}:
+            values["space"] = _space_id(values["space"], binding)
+        if op_id == "Session.create" and values.get("spaces") is not None:
+            if isinstance(values["spaces"], str):
+                raise TypeError("spaces must be a list of Spaces or space IDs")
+            values["spaces"] = [_space_id(item, binding) for item in values["spaces"]]
         if op_id in {"machine.set_name", "machine.set_agent_name"}:
             name = values["name"]
             if op_id == "machine.set_name":
@@ -246,7 +246,7 @@ class RouteDispatch:
                 if values["locked"] is not None and type(values["locked"]) is not bool:
                     raise TypeError("locked must be True, False or None")
             values["name"] = name.strip()
-        if op_id == "Group.delete":
+        if op_id == "Space.delete":
             values["sessions"] = args["delete_sessions"]
         if op_id == "Shell.wait":
             values["wait_ms"] = None
@@ -377,16 +377,16 @@ def _response_field(op: str, raw: Any, key: str) -> Any:
     return raw[key]
 
 
-def _group_id(group: Any, binding: Binding) -> str:
-    if isinstance(group, str):
-        return group
-    if group._backend is not binding.backend:
-        raise errors.WrongClient("this Group belongs to another client")
-    return group.id
+def _space_id(space: Any, binding: Binding) -> str:
+    if isinstance(space, str):
+        return space
+    if space._backend is not binding.backend:
+        raise errors.WrongClient("this Space belongs to another client")
+    return space.id
 
 
-def _find_group(raw: Any, name: str) -> Any:
-    rows = _field(raw, "groups", list)
+def _find_space(raw: Any, name: str) -> Any:
+    rows = _field(raw, "spaces", list)
     return next((row for row in rows if row.get("name") == name), None)
 
 
@@ -470,13 +470,13 @@ def _result(
         session_id = route.path_params["sid"]
         if "_binding_error" in raw:
             return {"session_id": session_id, **raw}
-        spaces = _response_field(op, raw, "group_ids")
-        named = route.query.get("group_id")
+        spaces = _response_field(op, raw, "space_ids")
+        named = route.query.get("space_id")
         only = spaces[0] if len(spaces) == 1 else None
         return {
             "session_id": session_id,
             "activation_id": raw.get("activation_id"),
-            "group_id": named or only,
+            "space_id": named or only,
             "_is_implied": named is None,
         }
     if op == "Shell.poll":
@@ -509,12 +509,12 @@ def _result(
     if op in {"Voice.create", "Voice.update"}:
         row = _response_field(op, raw, "voice")
         return {"engine": args["engine"], **row}
-    if op == "Group.get":
-        groups = raw.get("groups", raw) if isinstance(raw, dict) else raw
-        for group in groups:
-            if group.get("id") == args["id"]:
-                return group
-        raise errors.GatewayError(404, "group-not-found")
+    if op == "Space.get":
+        spaces = raw.get("spaces", raw) if isinstance(raw, dict) else raw
+        for space in spaces:
+            if space.get("id") == args["id"]:
+                return space
+        raise errors.GatewayError(404, "space-not-found")
     if op == "View.list":
         return [
             _view_data(route, _view_record(view, "live_view"))
@@ -1186,7 +1186,7 @@ class RouteBackend:
         if op != "Council":
             raise error
         status, code = getattr(error, "status", None), getattr(error, "code", None)
-        if code in {"disabled", "group-not-found"}:
+        if code in {"disabled", "space-not-found"}:
             return {"_binding_error": (status, code)}
         raise error
 
@@ -1427,24 +1427,24 @@ class RouteBackend:
                     return done.value
 
     @staticmethod
-    def _session_groups(session: Any, raw: Any) -> list[Any]:
-        rows = {row["id"]: row for row in _field(raw, "groups", list)}
-        ids = _field(session, "group_ids", list)
-        return [rows[group_id] for group_id in ids if group_id in rows]
+    def _session_spaces(session: Any, raw: Any) -> list[Any]:
+        rows = {row["id"]: row for row in _field(raw, "spaces", list)}
+        ids = _field(session, "space_ids", list)
+        return [rows[space_id] for space_id in ids if space_id in rows]
 
-    def _group_lookup(self, binding: Binding) -> RouteRequest:
-        return self._dispatch.require("Group.list", {"archived": "include"}, binding)
+    def _space_lookup(self, binding: Binding) -> RouteRequest:
+        return self._dispatch.require("Space.list", {"archived": "include"}, binding)
 
-    def _ensure_group(self, route: RouteRequest, args: Args, binding: Binding) -> Any:
-        rows = self._request(*self._group_lookup(binding), None)
-        found = _find_group(rows, args["name"])
+    def _ensure_space(self, route: RouteRequest, args: Args, binding: Binding) -> Any:
+        rows = self._request(*self._space_lookup(binding), None)
+        found = _find_space(rows, args["name"])
         return self._request(*route, None) if found is None else found
 
-    async def _aensure_group(
+    async def _aensure_space(
         self, route: RouteRequest, args: Args, binding: Binding
     ) -> Any:
-        rows = await self._arequest(*self._group_lookup(binding), None)
-        found = _find_group(rows, args["name"])
+        rows = await self._arequest(*self._space_lookup(binding), None)
+        found = _find_space(rows, args["name"])
         return await self._arequest(*route, None) if found is None else found
 
     def session_timeout(self, timeout: float | None) -> float | None:
@@ -1494,16 +1494,16 @@ class RouteBackend:
             return self._request(*self._view_verdict_route(args), None)
         if op == "Session._history_text":
             return self._request(*self._history_text_route(args), None)
-        if op == "Session.groups":
+        if op == "Session.spaces":
             read = self._dispatch.require("Session.read", args, binding)
             session = self._request(*read, None)
-            rows = self._request(*self._group_lookup(binding), None)
-            return self._session_groups(session, rows)
+            rows = self._request(*self._space_lookup(binding), None)
+            return self._session_spaces(session, rows)
         route = self._dispatch.resolve(op, args, binding)
         if route is None:
             return self._local(op, args, binding)
-        if op == "Group.ensure":
-            return self._ensure_group(route, args, binding)
+        if op == "Space.ensure":
+            return self._ensure_space(route, args, binding)
         timeout = args.get("timeout")
         if op == "Session.create":
             timeout = self.session_timeout(timeout)
@@ -1594,16 +1594,16 @@ class RouteBackend:
             return await self._arequest(*self._view_verdict_route(args), None)
         if op == "Session._history_text":
             return await self._arequest(*self._history_text_route(args), None)
-        if op == "Session.groups":
+        if op == "Session.spaces":
             read = self._dispatch.require("Session.read", args, binding)
             session = await self._arequest(*read, None)
-            rows = await self._arequest(*self._group_lookup(binding), None)
-            return self._session_groups(session, rows)
+            rows = await self._arequest(*self._space_lookup(binding), None)
+            return self._session_spaces(session, rows)
         route = self._dispatch.resolve(op, args, binding)
         if route is None:
             return await self._alocal(op, args, binding)
-        if op == "Group.ensure":
-            return await self._aensure_group(route, args, binding)
+        if op == "Space.ensure":
+            return await self._aensure_space(route, args, binding)
         timeout = args.get("timeout")
         if op == "Session.create":
             timeout = self.session_timeout(timeout)
@@ -2144,8 +2144,8 @@ class RouteBackend:
             return {"id": _binding.session_id(binding)}
         if op_id == "Session.options":
             return self.session_options(args["project"])
-        if op_id == "Group.council":
-            return {"group_id": args["self"]["id"], "session_id": binding.session_id}
+        if op_id == "Space.council":
+            return {"space_id": args["self"]["id"], "session_id": binding.session_id}
         if op_id == "context.env":
             return os.environ.get(args["name"], args.get("default"))
         if op_id == "context.provider":

@@ -21,10 +21,10 @@ class Backend:
                 "artifacts": [{"attachment_id": "file", "filename": "file.txt"}]
             },
             "Attachment.read": b"data",
-            "Council": {"group_id": "group", "session_id": "session"},
+            "Council": {"space_id": "space", "session_id": "session"},
             "Council.timeline": {"session_id": "child", "items": []},
-            "Group.get": {"id": "group", "name": "A group"},
-            "Group.council": {"group_id": "group", "session_id": "session"},
+            "Space.get": {"id": "space", "name": "A Space"},
+            "Space.council": {"space_id": "space", "session_id": "session"},
             "hitl.pending": [
                 {"id": "input", "session_id": "session", "title": "Input", "nodes": []}
             ],
@@ -77,8 +77,8 @@ print(json.dumps([name for name in sys.modules if name == 'httpx' or name.starts
 def test_entities_have_the_same_results_and_binding_in_both_flavors():
     sync = Backend()
     with bind(Binding(sync, "sync", session_id="session")):
-        group = vis.Group.get("group")
-        council = group.council()
+        space = vis.Space.get("space")
+        council = space.council()
         assert vis.Council().id == council.id
         session = vis.Session.list()["sessions"][0]
         attachment = vis.Attachment.list(session=session)[0]
@@ -101,8 +101,8 @@ def test_entities_have_the_same_results_and_binding_in_both_flavors():
     async def run():
         backend = Backend()
         with bind(Binding(backend, "async", session_id="session")):
-            group = await aio.Group.get("group")
-            council = await group.council()
+            space = await aio.Space.get("space")
+            council = await space.council()
             assert (await aio.Council()).id == council.id
             session = (await aio.Session.list())["sessions"][0]
             attachment = (await aio.Attachment.list(session=session))[0]

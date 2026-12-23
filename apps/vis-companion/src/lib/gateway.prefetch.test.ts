@@ -50,7 +50,7 @@ afterEach(async () => {
 // Waiting for those reads then held every list back, so project bands painted two or
 // three rows on app open and filled seconds later. The warm now runs behind the list.
 describe('preparing NEW sessions before opening', () => {
-  it.each(['fleet', 'project', 'grouped'] as const)(
+  it.each(['fleet', 'project', 'space'] as const)(
     'publishes a first-seen %s row at once and warms its answer behind it',
     async (surface) => {
       let release!: (response: Response) => void;
@@ -60,8 +60,8 @@ describe('preparing NEW sessions before opening', () => {
         const path = new URL(String(input)).pathname;
         reads.push(path);
         return path.endsWith('/transcript') ? body : new Response(JSON.stringify({
-          sessions: surface === 'grouped' ? [] : [row],
-          grouped: surface === 'grouped' ? [row] : [],
+          sessions: surface === 'space' ? [] : [row],
+          space_sessions: surface === 'space' ? [row] : [],
           total: 1,
         }));
       }));
@@ -192,7 +192,7 @@ describe('preparing NEW sessions before opening', () => {
     expect(client.cachedTranscript(row.id)).toEqual(turns);
   });
 
-  it('bounds warming to ten unique sessions, including grouped rows', async () => {
+  it('bounds warming to ten unique sessions, including rows in a Space', async () => {
     const rows = Array.from({ length: 12 }, (_, index) => ({ ...row, id: `session-${index}` }));
     const bodies: string[] = [];
     vi.stubGlobal('fetch', vi.fn(async (input: string) => {
@@ -201,7 +201,7 @@ describe('preparing NEW sessions before opening', () => {
         bodies.push(path);
         return page();
       }
-      return new Response(JSON.stringify({ sessions: rows.slice(0, 2), grouped: rows, total: 2 }));
+      return new Response(JSON.stringify({ sessions: rows.slice(0, 2), space_sessions: rows, total: 2 }));
     }));
     const { GatewayClient } = await import('./gateway');
     const client = new GatewayClient(conn);
@@ -256,7 +256,7 @@ describe('preparing NEW sessions before opening', () => {
         }
         return page();
       }
-      return new Response(JSON.stringify({ sessions: rows.slice(0, 10), grouped: rows.slice(10), total: 10 }));
+      return new Response(JSON.stringify({ sessions: rows.slice(0, 10), space_sessions: rows.slice(10), total: 10 }));
     }));
     const stop = client.retainTranscript(visible);
     try {

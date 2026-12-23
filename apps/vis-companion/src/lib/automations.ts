@@ -27,7 +27,7 @@ export interface AutomationTarget {
   mode: string;
   session_id?: string;
   root?: string;
-  group_id?: string;
+  space_id?: string;
 }
 
 /** The extension that declares an automation: `automations.json#/$defs/automation_owner`. */
@@ -376,7 +376,7 @@ export interface AutomationDraft {
   root: string;
   sessionId: string;
   /** The group of a saved new-session target. The form keeps it but does not show it. */
-  groupId: string;
+  spaceId: string;
   push: boolean;
   callbackUrl: string;
   callbackEvents: string[];
@@ -532,7 +532,7 @@ export function automationDraft(
     target: target?.mode ?? 'new',
     root: target?.root ?? '',
     sessionId: target?.session_id ?? '',
-    groupId: target?.group_id ?? '',
+    spaceId: target?.space_id ?? '',
     push: automation?.delivery.push !== false,
     callbackUrl: callback?.url ?? '',
     callbackEvents: callback?.events ?? [],
@@ -584,7 +584,7 @@ function targetInput(draft: AutomationDraft): AutomationTarget {
   return {
     mode: draft.target,
     ...(root ? { root } : {}),
-    ...(draft.target === 'new' && draft.groupId ? { group_id: draft.groupId } : {}),
+    ...(draft.target === 'new' && draft.spaceId ? { space_id: draft.spaceId } : {}),
   };
 }
 

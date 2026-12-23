@@ -65,7 +65,7 @@ pub(super) fn not_found(what: &'static str, id: &str) -> ApiError {
     let (kind, message, key) = match what {
         "session" => ("session-not-found", "unknown session", "session_id"),
         "project" => ("project-not-found", "unknown project", "project_id"),
-        _ => ("group-not-found", "unknown session group", "group_id"),
+        _ => ("space-not-found", "unknown Space", "space_id"),
     };
     let error = ApiError::new(404, kind, message).extra(key, id);
     if what == "project" {

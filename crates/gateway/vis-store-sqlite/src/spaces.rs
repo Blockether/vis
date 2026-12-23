@@ -7,7 +7,7 @@ use crate::{Error, Result};
 use ring::rand::{SecureRandom, SystemRandom};
 use rusqlite::Connection;
 use std::path::Path;
-use vis_codec::id::SpaceId;
+use vis_codec::id::SharedSpaceId;
 
 #[derive(Debug)]
 pub struct Spaces {
@@ -51,11 +51,11 @@ impl Spaces {
     }
 
     /// Only return the address after the insert commits. Never adopt an existing ID.
-    pub fn create(&self) -> Result<SpaceId> {
+    pub fn create(&self) -> Result<SharedSpaceId> {
         Self::insert(&self.db, &self.gateway)
     }
 
-    fn insert(db: &Connection, gateway: &str) -> Result<SpaceId> {
+    fn insert(db: &Connection, gateway: &str) -> Result<SharedSpaceId> {
         let mut bytes = [0; 16];
         SystemRandom::new()
             .fill(&mut bytes)
@@ -64,14 +64,16 @@ impl Spaces {
             "INSERT INTO space(id,gateway) VALUES (?1,?2)",
             rusqlite::params![bytes, gateway],
         )?;
-        Ok(SpaceId::from_bytes(bytes))
+        Ok(SharedSpaceId::from_bytes(bytes))
     }
 
-    pub fn ids(&self) -> Result<Vec<SpaceId>> {
+    pub fn ids(&self) -> Result<Vec<SharedSpaceId>> {
         let mut query = self
             .db
             .prepare("SELECT id FROM space WHERE gateway=?1 ORDER BY id")?;
-        let rows = query.query_map([&self.gateway], |row| Ok(SpaceId::from_bytes(row.get(0)?)))?;
+        let rows = query.query_map([&self.gateway], |row| {
+            Ok(SharedSpaceId::from_bytes(row.get(0)?))
+        })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 }
@@ -92,7 +94,7 @@ mod tests {
         assert_ne!(expected[0], expected[1]);
         expected.sort();
         for id in &expected {
-            assert_eq!(SpaceId::parse(id.as_str()).as_ref(), Some(id));
+            assert_eq!(SharedSpaceId::parse(id.as_str()).as_ref(), Some(id));
         }
         let other = open("other");
         assert!(other.ids().unwrap().is_empty());

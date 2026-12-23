@@ -109,7 +109,7 @@ fn free_name(name: &str, mut taken: impl FnMut(&str) -> io::Result<bool>) -> io:
     Err(argument(&format!("No free name for MCP server {name}.")))
 }
 
-/// The canonical names that a group or session scope itself defines.
+/// The canonical names that a session scope itself defines.
 fn remote_names(
     endpoint: &super::Endpoint,
     scope: &str,

@@ -5,10 +5,10 @@
   "x-vis-lookup-timeout-ms": 100,
   "$comment": "The Council runtime enforces UTF-8 byte budgets and lookup deadlines; JSON Schema validates portable payload shapes.",
   "$defs": {
-    "group_request": {
+    "space_request": {
       "type": "object",
       "properties": {
-        "group_id": {
+        "space_id": {
           "type": "string",
           "minLength": 1
         }
@@ -48,7 +48,7 @@
           "minLength": 1,
           "x-vis-max-utf8-bytes": 256
         },
-        "group_id": {
+        "space_id": {
           "type": "string",
           "minLength": 1
         },
@@ -80,8 +80,8 @@
         "content": {
           "$ref": "#/$defs/publish/properties/content"
         },
-        "group_id": {
-          "$ref": "#/$defs/publish/properties/group_id"
+        "space_id": {
+          "$ref": "#/$defs/publish/properties/space_id"
         },
         "thread_id": {
           "$ref": "#/$defs/publish/properties/thread_id"
@@ -101,7 +101,7 @@
     "page_request": {
       "type": "object",
       "properties": {
-        "group_id": {
+        "space_id": {
           "type": "string",
           "minLength": 1
         },
@@ -127,7 +127,7 @@
         "entry_id": {
           "$ref": "#/$defs/entry_id"
         },
-        "group_id": {
+        "space_id": {
           "type": "string",
           "minLength": 1
         }
@@ -165,7 +165,7 @@
     "session_context": {
       "type": "object",
       "properties": {
-        "group_ids": {
+        "space_ids": {
           "type": "array",
           "items": {
             "type": "string",
@@ -181,7 +181,7 @@
         }
       },
       "required": [
-        "group_ids",
+        "space_ids",
         "pending_replies"
       ],
       "additionalProperties": false
@@ -189,7 +189,7 @@
     "binding": {
       "type": "object",
       "properties": {
-        "group_ids": {
+        "space_ids": {
           "type": "array",
           "items": {
             "type": "string",
@@ -205,7 +205,7 @@
         }
       },
       "required": [
-        "group_ids",
+        "space_ids",
         "activation_id"
       ],
       "additionalProperties": false
@@ -280,7 +280,7 @@
         "thread_id": {
           "$ref": "#/$defs/entry_id"
         },
-        "group_id": {
+        "space_id": {
           "type": [
             "string",
             "null"
@@ -394,7 +394,7 @@
       "required": [
         "entry_id",
         "thread_id",
-        "group_id",
+        "space_id",
         "content",
         "author_session_id",
         "created_at",
@@ -436,7 +436,7 @@
         "thread_id": {
           "$ref": "#/$defs/entry_id"
         },
-        "group_id": {
+        "space_id": {
           "type": "string",
           "minLength": 1
         },
@@ -481,7 +481,7 @@
       "required": [
         "entry_id",
         "thread_id",
-        "group_id",
+        "space_id",
         "author_session_id",
         "created_at",
         "truncated"
@@ -498,7 +498,7 @@
         "thread_id": {
           "$ref": "#/$defs/entry_id"
         },
-        "group_id": {
+        "space_id": {
           "type": "string",
           "minLength": 1
         },
@@ -512,7 +512,7 @@
       "required": [
         "entry_id",
         "thread_id",
-        "group_id"
+        "space_id"
       ],
       "additionalProperties": false
     },
@@ -521,7 +521,7 @@
       "properties": {
         "type": {
           "enum": [
-            "council-group",
+            "council-space",
             "council-thread",
             "council-entry"
           ]

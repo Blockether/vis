@@ -31,7 +31,7 @@ from blockether.vis.types import (
     TurnRecord,
 )
 
-from .group import Group
+from .space import Space
 
 if TYPE_CHECKING:
     from .. import _models
@@ -80,10 +80,10 @@ def _history(raw: Any, maker: Maker) -> Any:
     return history.convert(raw, maker.binding.backend, maker.binding, maker.flavor)
 
 
-def _groups(raw: Any, maker: Maker) -> list[Group]:
-    from .group import Group
+def _spaces(raw: Any, maker: Maker) -> list[Space]:
+    from .space import Space
 
-    return maker.many(Group, raw)
+    return maker.many(Space, raw)
 
 
 def _event_stream(source: Any, args: dict[str, Any]) -> Any:
@@ -117,8 +117,8 @@ class Session(Entity):
     project_position: int | None = field(
         "project_position", "The session project position.", None
     )
-    group_ids: builtins.list[str] | None = field(
-        "group_ids", "The IDs of the Spaces that hold the session.", None
+    space_ids: builtins.list[str] | None = field(
+        "space_ids", "The IDs of the Spaces that hold the session.", None
     )
     favorite_rank: float | None = field(
         "favorite_rank", "The session favorite rank.", None
@@ -229,7 +229,7 @@ class Session(Entity):
         *,
         provider: str | None = None,
         model: str | None = None,
-        groups: builtins.list[Group | str] | None = None,
+        spaces: builtins.list[Space | str] | None = None,
         root: str | None = None,
         channel: str | None = None,
         title: str | None = None,
@@ -240,7 +240,7 @@ class Session(Entity):
     ) -> Session:
         """Make a session with the specified model and root.
 
-        Pass each Space in `groups` as a `Group` or a group ID.
+        Pass each Space in `spaces` as a `Space` or its ID.
         Omit `runtime_id` to use the runtime configured on the gateway.
         The runtime does not change after creation.
         A retry with the same `idempotency_key` returns the same session.
@@ -255,7 +255,7 @@ class Session(Entity):
         data: bytes,
         *,
         root: str | None = None,
-        group_id: str | None = None,
+        space_id: str | None = None,
         key: str | None = None,
         timeout: float | None = None,
     ) -> Session:
@@ -418,17 +418,17 @@ class Session(Entity):
         """Use the default model for the next turn."""
         ...
 
-    @operation("Session.groups", kind="method", result=_groups)
-    def groups(self) -> builtins.list[Group]:
+    @operation("Session.spaces", kind="method", result=_spaces)
+    def spaces(self) -> builtins.list[Space]:
         """Read the Spaces that hold this session."""
         ...
 
-    @operation("Session.add_group", kind="method", result=_session)
-    def add_group(self, group: Group | str) -> Session:
+    @operation("Session.add_space", kind="method", result=_session)
+    def add_space(self, space: Space | str) -> Session:
         """Add this session to a Space. Its other Spaces do not change."""
         ...
 
-    @operation("Session.remove_group", kind="method", result=_session)
-    def remove_group(self, group: Group | str) -> Session:
+    @operation("Session.remove_space", kind="method", result=_session)
+    def remove_space(self, space: Space | str) -> Session:
         """Take this session out of a Space."""
         ...

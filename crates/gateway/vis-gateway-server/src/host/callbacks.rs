@@ -76,9 +76,9 @@ const CALLS: &[(&str, &[&str], &str)] = &[
     (
         "council.read",
         &[],
-        "Read the messages of the group, or of one thread.",
+        "Read the messages of the Space, or of one thread.",
     ),
-    ("council.threads", &[], "List the threads of the group."),
+    ("council.threads", &[], "List the threads of the Space."),
     (
         "council.get",
         &["entry_id"],
@@ -87,7 +87,7 @@ const CALLS: &[(&str, &[&str], &str)] = &[
     (
         "council.members",
         &[],
-        "List the active sessions of the group.",
+        "List the active sessions of the Space.",
     ),
 ];
 
@@ -160,7 +160,7 @@ fn council_options(tool: &str) -> &'static [&'static str] {
         "council.result" => &["outcome"],
         "council.changed" => &["after"],
         "council.publish" => &[
-            "group_id",
+            "space_id",
             "thread_id",
             "title",
             "ping",

@@ -84,7 +84,7 @@ pub struct ProjectPatch {
 }
 
 #[derive(Clone, Debug, Serialize)]
-pub struct Group {
+pub struct Space {
     pub id: String,
     pub owner_id: String,
     pub name: String,
@@ -96,15 +96,15 @@ pub struct Group {
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct GroupPatch {
+pub struct SpacePatch {
     pub name: Option<String>,
     pub color: Option<String>,
     pub archived: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
-pub struct GroupDeletion {
-    pub group_id: String,
+pub struct SpaceDeletion {
+    pub space_id: String,
     pub scattered_session_ids: Vec<String>,
     pub deleted_session_ids: Vec<String>,
     pub session_count: usize,
@@ -133,7 +133,7 @@ pub struct Session {
     pub project_id: Option<String>,
     pub project_position: i64,
     /// Every Space that holds the session.
-    pub group_ids: Vec<String>,
+    pub space_ids: Vec<String>,
     pub favorite_rank: Option<i64>,
     pub archived_at: Option<i64>,
     pub origin: Option<Value>,
@@ -172,7 +172,7 @@ pub struct SessionCreation {
 pub struct NewSession {
     pub root: Option<String>,
     pub project_id: Option<String>,
-    pub group_ids: Vec<String>,
+    pub space_ids: Vec<String>,
     pub channel: Option<String>,
     pub runtime_id: Option<String>,
     pub external_id: Option<String>,
@@ -332,14 +332,14 @@ pub trait Store {
         project_delete(id: String) -> ();
         project_members(id: String) -> Vec<String>;
         project_reorder(id: String, order: Vec<String>) -> usize;
-        group_get(id: String) -> Option<Group>;
-        group_list(owner: Option<String>, archive: Archive) -> Vec<Group>;
-        group_create(owner: Option<String>, name: String, color: Option<String>) -> Group;
-        group_patch(id: String, patch: GroupPatch) -> Option<Group>;
-        group_members(id: String) -> Vec<String>;
-        group_add_session(id: String, session: String) -> bool;
-        group_remove_session(id: String, session: String) -> bool;
-        group_delete(id: String, delete_sessions: bool) -> GroupDeletion;
+        space_get(id: String) -> Option<Space>;
+        space_list(owner: Option<String>, archive: Archive) -> Vec<Space>;
+        space_create(owner: Option<String>, name: String, color: Option<String>) -> Space;
+        space_patch(id: String, patch: SpacePatch) -> Option<Space>;
+        space_members(id: String) -> Vec<String>;
+        space_add_session(id: String, session: String) -> bool;
+        space_remove_session(id: String, session: String) -> bool;
+        space_delete(id: String, delete_sessions: bool) -> SpaceDeletion;
         session_get(id: String) -> Option<SessionFacts>;
         session_list(filter: SessionLookup) -> Vec<SessionFacts>;
         session_search(channel: Option<String>, query: String, scope: Option<Vec<String>>) -> BTreeMap<String, Value>;
@@ -379,9 +379,9 @@ pub trait Store {
         agent_checkpoint(id: String) -> Option<Value>;
         council_unavailable(id: i64, session: String) -> ();
         council_deliver_reply(session: String, id: i64) -> ();
-        council_take_pings(session: String, group: String, turn: Option<String>, at: i64) -> Vec<Value>;
+        council_take_pings(session: String, space: String, turn: Option<String>, at: i64) -> Vec<Value>;
         council_get(id: i64) -> Option<Value>;
-        council_page(group: String, thread: Option<i64>, roots: bool, after: i64, limit: i64) -> Vec<Value>;
+        council_page(space: String, thread: Option<i64>, roots: bool, after: i64, limit: i64) -> Vec<Value>;
         council_replay(session: String, key: String) -> Option<crate::council::Replay>;
         council_insert(input: crate::council::Publication) -> crate::council::Replay;
         settings_read(owner: SettingOwner) -> Settings;

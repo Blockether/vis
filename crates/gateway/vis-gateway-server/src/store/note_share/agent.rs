@@ -6,7 +6,7 @@ impl Delivery {
         &self,
         requests: &mut Requests<'_>,
         client: Client<'_, impl Approved>,
-        council: Council<'_, impl Fn(&SpaceId, &str) -> Option<Assigned<'a>>>,
+        council: Council<'_, impl Fn(&SharedSpaceId, &str) -> Option<Assigned<'a>>>,
         deliver: impl FnOnce(Vec<u8>, Vec<String>, &str, &str, &Descriptor),
     ) -> Result<()> {
         let id = nonce()?;

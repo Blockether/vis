@@ -3,7 +3,7 @@ import { act, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { listSession, renderSessionsScreen } from './sessions-screen-harness';
-import { sessionGroup } from '../test-wire';
+import { spaceRow } from '../test-wire';
 
 // Regression: the list must follow recency and liveness while it remains open.
 // Opening a session does not change its content clock or move project headers.
@@ -128,14 +128,14 @@ describe('the order the reader is looking at', () => {
   // Regression, user report (forking in the app left its new title hidden behind
   // "1 new" in its group until the reader tapped that count).
   it('shows a fork and its later title in its group without accepting newer rows', async () => {
-    const groupId = 'group-forks';
-    const source = { ...row('source', 12), group_ids: [groupId] };
+    const spaceId = 'space-forks';
+    const source = { ...row('source', 12), space_ids: [spaceId] };
     const view = renderSessionsScreen({
       machines: [
         {
           sessions: [source],
-          groups: [
-            sessionGroup({ id: groupId, name: 'Forks', color: 'blue', session_count: 1 }),
+          spaces: [
+            spaceRow({ id: spaceId, name: 'Forks', color: 'blue', session_count: 1 }),
           ],
         },
       ],
@@ -145,7 +145,7 @@ describe('the order the reader is looking at', () => {
     expect(rowOrder()).toEqual(['source']);
     expect(screen.getByRole('button', { name: 'Space Forks' })).toBeVisible();
 
-    const fork = { ...row('fork', 20), group_ids: [groupId], title: 'Session source (fork)' };
+    const fork = { ...row('fork', 20), space_ids: [spaceId], title: 'Session source (fork)' };
     view.setOpenSession({ conn: view.conns[0]!, sid: fork.id, fresh: true });
     view.setRows(0, [fork, source]);
     await settle(10_000);

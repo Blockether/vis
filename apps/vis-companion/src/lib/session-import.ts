@@ -12,7 +12,7 @@
 export const SESSION_IMPORT_ACCEPT = '.vissnap,.json,application/octet-stream,application/json';
 
 /** Where an import goes: a project folder, and optionally one session group of it. */
-export type ImportTarget = { root: string; groupId?: string };
+export type ImportTarget = { root: string; spaceId?: string };
 
 /** The words of a failed import, for a toast. The gateway says why it refused a file. */
 export function importFailure(cause: unknown): string {

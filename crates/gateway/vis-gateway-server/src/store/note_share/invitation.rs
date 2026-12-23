@@ -70,7 +70,7 @@ struct Edit {
 pub(in crate::store) struct Connection {
     projects: Projects,
     edit: Option<Edit>,
-    space: SpaceId,
+    space: SharedSpaceId,
     author: (HumanId, String),
     reader: HumanId,
     selected: Vec<(String, u64)>,
@@ -152,10 +152,10 @@ impl Connection {
             self.edit = None;
         }
     }
-    pub fn space(&self) -> &SpaceId {
+    pub fn space(&self) -> &SharedSpaceId {
         &self.space
     }
-    pub fn joined(&self) -> Result<(&SpaceId, [u64; 4])> {
+    pub fn joined(&self) -> Result<(&SharedSpaceId, [u64; 4])> {
         (!self.selected.is_empty())
             .then_some((&self.space, self.generations))
             .ok_or(Error::Closed)

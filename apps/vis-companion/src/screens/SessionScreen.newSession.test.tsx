@@ -8,7 +8,7 @@ import { renderSessionScreen, sessionFixture } from './session-screen-harness';
 /** A session of the `notes` project, filed in a Space. */
 const inNotes = () =>
   sessionFixture({
-    group_ids: ['g-receipts'],
+    space_ids: ['g-receipts'],
     root: '/Users/dev/notes',
   });
 

@@ -1003,8 +1003,8 @@ impl Events for NativeEvents {
         if let Some(id) = &facts.session.project_id {
             fields.insert("project_id".into(), json!(id));
         }
-        if !facts.session.group_ids.is_empty() {
-            fields.insert("group_ids".into(), json!(facts.session.group_ids));
+        if !facts.session.space_ids.is_empty() {
+            fields.insert("space_ids".into(), json!(facts.session.space_ids));
         }
         let _ = self.hub.publish_fleet(
             Kind::SessionCreated,

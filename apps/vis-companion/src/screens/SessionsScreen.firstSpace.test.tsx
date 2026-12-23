@@ -8,7 +8,7 @@ import { renderSessionsScreen } from './sessions-screen-harness';
 // but the list never showed it.
 it('shows the first Space of a machine without projects', async () => {
   const user = userEvent.setup();
-  renderSessionsScreen({ machines: [{ label: 'mac', sessions: [], groups: [], projects: [] }] });
+  renderSessionsScreen({ machines: [{ label: 'mac', sessions: [], spaces: [], projects: [] }] });
   await user.click(await screen.findByRole('button', { name: 'Actions for Spaces' }));
   await user.click(within(screen.getByRole('dialog', { name: 'Spaces' })).getByText('New Space'));
   await user.type(screen.getByLabelText('Space name'), 'MySpace');

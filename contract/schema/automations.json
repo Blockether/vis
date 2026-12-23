@@ -231,7 +231,7 @@
           "minLength": 1,
           "maxLength": 4096
         },
-        "group_id": {
+        "space_id": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128

@@ -99,7 +99,7 @@ pub(super) fn import<'a>(
                 limit,
                 SnapshotImport {
                     root,
-                    group_id: req.query_str("group_id"),
+                    space_id: req.query_str("space_id"),
                     key: req.query_str("key"),
                 },
             )

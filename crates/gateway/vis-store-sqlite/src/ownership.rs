@@ -34,7 +34,9 @@ pub struct Session {
 #[derive(Debug, Serialize)]
 pub struct Inventory {
     pub projects: Vec<Project>,
-    pub groups: Vec<Space>,
+    /// The key in the saved manifest. Its digest must not change.
+    #[serde(rename = "groups")]
+    pub spaces: Vec<Space>,
     pub sessions: Vec<Session>,
     pub states: Vec<State>,
 }
@@ -89,7 +91,7 @@ pub fn inventory(file: &Path, verified_owner: [u8; 32], session: Option<&str>) -
              WHERE (leader.id IS NOT NULL AND coalesce(leader.owner_id,'local')<>coalesce(s.owner_id,'local'))
                 OR (origin.id IS NOT NULL AND coalesce(origin.owner_id,'local')<>coalesce(s.owner_id,'local'))
                 OR (p.id IS NOT NULL AND p.owner_id<>coalesce(s.owner_id,'local')))
-         OR EXISTS(SELECT 1 FROM session_group_member m JOIN session_group g ON g.id=m.group_id
+         OR EXISTS(SELECT 1 FROM space_member m JOIN space g ON g.id=m.space_id
              JOIN session_soul s ON s.id=m.session_id WHERE g.owner_id<>coalesce(s.owner_id,'local'))",
             [],
             |r| r.get::<_, bool>(0),
@@ -117,11 +119,11 @@ pub fn inventory(file: &Path, verified_owner: [u8; 32], session: Option<&str>) -
                 })
             },
         )?,
-        groups: rows(
+        spaces: rows(
             &db,
             "SELECT g.id,g.owner_id,(SELECT json_group_array(session_id) FROM (SELECT session_id
-                FROM session_group_member m WHERE m.group_id=g.id ORDER BY session_id)) sessions
-             FROM session_group g ORDER BY g.id",
+                FROM space_member m WHERE m.space_id=g.id ORDER BY session_id)) sessions
+             FROM space g ORDER BY g.id",
             [],
             |r| {
                 Ok(Space {
@@ -198,7 +200,7 @@ mod tests {
         };
         write("INSERT INTO owner VALUES('external','Existing',1);
           INSERT INTO project(id,owner_id,name,created_at) VALUES('a','local','A',1),('b','external','B',2);
-          INSERT INTO session_group(id,owner_id,name,color,created_at) VALUES('group','local','G','blue',1);
+          INSERT INTO space(id,owner_id,name,color,created_at) VALUES('group','local','G','blue',1);
           INSERT INTO session_soul(id,owner_id,project_id,created_at) VALUES('first',NULL,'a',1),('second','external','b',2);");
         let read = || inventory(&file, [1; 32], None).map(|s| s.inventory);
         let snapshot = read().unwrap();
@@ -229,12 +231,10 @@ mod tests {
         assert_eq!(local("first").unwrap().title.as_deref(), Some("Kept"));
         assert!(local("second").is_err());
         assert!(local("absent").is_err());
-        write(
-            "INSERT INTO session_group_member(group_id,session_id,added_at) VALUES('group','second',3)",
-        );
+        write("INSERT INTO space_member(space_id,session_id,added_at) VALUES('group','second',3)");
         assert!(read().is_err());
         write(
-            "DELETE FROM session_group_member; UPDATE session_soul SET owner_id='local' WHERE id='second'",
+            "DELETE FROM space_member; UPDATE session_soul SET owner_id='local' WHERE id='second'",
         );
         assert!(read().is_err());
     }

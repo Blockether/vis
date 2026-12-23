@@ -70,12 +70,12 @@ from blockether.vis import Session
 from blockether.vis.types import TurnRecord
 
 
-def start(project: str, group: str) -> Session:
+def start(project: str, space: str) -> Session:
     options = Session.options(project)
     assert_type(options["root"], str)
     session = Session.create(**options)
     session.update(title="Run")
-    return Session.create(groups=[group], timeout=30.0, **options)
+    return Session.create(spaces=[space], timeout=30.0, **options)
 
 
 def answer(session: Session) -> str | None:

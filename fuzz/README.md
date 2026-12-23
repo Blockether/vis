@@ -11,7 +11,7 @@ Coverage-guided fuzzing of the `vis-codec` decoders (FUZZ-01), the `vis-crypto` 
 | `zstd_frame` | `compression::decompress` on raw frames and a compress, decompress round trip for inputs up to 1 KiB |
 | `attachment_unpack` | `attachment::unpack` with codec and stored presence taken from the first byte |
 | `base64_text` | `base64_decode` and a round trip through `base64_encode` |
-| `space_id` | `is_uuid`, `SpaceId::parse` and a round trip over `to_bytes` |
+| `space_id` | `is_uuid`, `SharedSpaceId::parse` and a round trip over `to_bytes` |
 | `crypto_jws` | `canonicalize`, JWS sign and verify round trip, mutated envelopes against a pinned signer (FUZZ-02) |
 | `crypto_genesis` | `genesis::body`, `Genesis::verify` with mutated documents and proof envelopes (FUZZ-02) |
 | `crypto_delegation` | `Grant::verify` and `ChainPolicy::verify` on length-prefixed wire segments against pinned parties, a parent and a clock (FUZZ-02) |

@@ -2,7 +2,7 @@ use crate::prelude::*;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NewCouncilEntry {
-    pub group_id: Option<String>,
+    pub space_id: Option<String>,
     pub author_session_id: String,
     pub activation_id: String,
     pub source: String,
@@ -34,7 +34,7 @@ pub struct CouncilReply {
 pub struct CouncilEntry {
     pub entry_id: i64,
     pub thread_id: i64,
-    pub group_id: Option<String>,
+    pub space_id: Option<String>,
     pub author_session_id: String,
     pub content: String,
     pub created_at: i64,
@@ -77,7 +77,7 @@ pub enum CouncilPage {
 pub struct CouncilPending {
     pub entry_id: i64,
     pub thread_id: i64,
-    pub group_id: String,
+    pub space_id: String,
     pub author_session_id: String,
     pub created_at: i64,
     pub source: String,
@@ -92,7 +92,7 @@ pub struct CouncilPending {
 pub struct CouncilObligation {
     pub entry_id: i64,
     pub thread_id: i64,
-    pub group_id: Option<String>,
+    pub space_id: Option<String>,
     pub created_at: i64,
     pub reply_required: bool,
     pub state: Option<String>,

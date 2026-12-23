@@ -8,7 +8,7 @@ use crate::client_proof::{
 };
 use crate::store::backend::council::{Assigned, Locked, Ownership, Roster, identity, with_roster};
 pub(in crate::store) use policy::Policy;
-use vis_codec::id::SpaceId;
+use vis_codec::id::SharedSpaceId;
 use vis_crypto::genesis::Genesis;
 use vis_store_sqlite::spaces::Spaces;
 
@@ -241,7 +241,7 @@ impl Archive {
         (client, caller): (Client<'_, impl Approved>, Caller<'_>),
         host: &Genesis,
         spaces: &mut Spaces,
-        assigned: impl Fn(&SpaceId, &str) -> Option<Assigned<'a>>,
+        assigned: impl Fn(&SharedSpaceId, &str) -> Option<Assigned<'a>>,
         load_policy: impl FnOnce() -> Result<&'p Policy>,
         operation: impl FnOnce(Attachments<'_>) -> Result<T>,
     ) -> Result<T> {

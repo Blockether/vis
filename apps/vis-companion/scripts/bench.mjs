@@ -122,7 +122,7 @@ function makeGateway(protocol, answers, frameTemplates, files, { turns, title, p
   const row = {
     id: SESSION, title, root, status: 'idle', live: false,
     channel: 'web', agent_name: 'Vis', goal: null, model: null, created_at: TS,
-    project_id: null, project_name: null, project_position: null, group_id: null,
+    project_id: null, project_name: null, project_position: null, space_id: null,
     favorite_rank: null, archived_at: null, origin: null, is_awaiting_input: false,
     awaiting_input_count: 0, current_turn_id: null, was_interrupted: false, was_failed: false,
     team: { active: 0, total: 0 },
@@ -217,8 +217,8 @@ function makeGateway(protocol, answers, frameTemplates, files, { turns, title, p
     if (path === '/v1/router') return json({ providers: [] });
     if (path === '/v1/apps') return json({ views: [] });
     if (path === `${API}/app-launchers`) return json({ apps: [] });
-    if (path === '/v1/session-groups') return json({
-      project_id: null, groups: [], total: 0, session_total: 0, has_more: false,
+    if (path === '/v1/spaces') return json({
+      spaces: [], total: 0, session_total: 0, has_more: false,
       limit: url.searchParams.has('limit') ? Number(url.searchParams.get('limit')) : null,
       offset: Number(url.searchParams.get('offset') ?? 0),
     });
@@ -236,7 +236,7 @@ function makeGateway(protocol, answers, frameTemplates, files, { turns, title, p
       const matches = !url.searchParams.has('after') && url.searchParams.get('archived') !== 'only' &&
         (!url.searchParams.has('root') || url.searchParams.get('root') === root);
       return json({ sessions: matches ? [row] : [], total: Number(matches), has_more: false, next_cursor: null,
-        awaiting: [], grouped: [], overview: { projects: [project], project_count: 1, ...counts } });
+        awaiting: [], space_sessions: [], overview: { projects: [project], project_count: 1, ...counts } });
     }
     if (path === API) return json({
       ...row, attach: { epoch: EPOCH, cursor: 0 }, queued_turns: [], queue_paused: null,

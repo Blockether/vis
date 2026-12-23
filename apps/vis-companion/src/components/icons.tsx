@@ -674,7 +674,7 @@ export function OutputIcon({ className }: { className?: string }) {
 }
 
 /** Make a group: rows under one heading, because a group is a band in the list, not a folder. */
-export function NewGroupIcon({ className }: { className?: string }) {
+export function NewSpaceIcon({ className }: { className?: string }) {
   return <Mark icon={LayoutList} className={className} />;
 }
 

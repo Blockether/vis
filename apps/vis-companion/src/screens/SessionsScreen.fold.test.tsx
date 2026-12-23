@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { forgetListScroll, parkedListScroll, rememberListScroll } from '../lib/list-scroll';
 import { revealSpace } from '../lib/space-changes';
 import { listSession, renderSessionsScreen } from './sessions-screen-harness';
-import { projectTally, sessionGroup } from '../test-wire';
+import { projectTally, spaceRow } from '../test-wire';
 
 // One machine, two projects: `alpha` moved last, so the list's own order puts it on
 // top; `beta` is the history under it.
@@ -169,8 +169,8 @@ it('keeps a colored Space above Projects when its project is folded', async () =
   const view = renderSessionsScreen({
     onOpen: (_, id) => { opened.push(id); },
     machines: [{
-      sessions: [{ ...rows[0]!, group_ids: ['brief'] }],
-      groups: [sessionGroup({ id: 'brief', name: 'Brief', color: 'blue', session_count: 1 })],
+      sessions: [{ ...rows[0]!, space_ids: ['brief'] }],
+      spaces: [spaceRow({ id: 'brief', name: 'Brief', color: 'blue', session_count: 1 })],
     }],
   });
   try {
@@ -179,7 +179,7 @@ it('keeps a colored Space above Projects when its project is folded', async () =
     const project = view.getByLabelText('Collapse alpha');
     expect(spaces.contains(space)).toBe(true);
     expect(spaces.compareDocumentPosition(project) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(spaces.querySelector('.bg-group-blue')).toBeVisible();
+    expect(spaces.querySelector('.bg-space-blue')).toBeVisible();
     fireEvent.click(project);
     expect(space).toHaveAttribute('aria-expanded', 'true');
     fireEvent.click(view.getByText('alpha 0'));
@@ -198,8 +198,8 @@ it('keeps a colored Space above Projects when its project is folded', async () =
 it('opens folded Spaces and scrolls to the Space a session asks for', async () => {
   const view = renderSessionsScreen({
     machines: [{
-      sessions: [{ ...rows[0]!, group_ids: ['brief'] }],
-      groups: [sessionGroup({ id: 'brief', name: 'Brief', color: 'blue', session_count: 1 })],
+      sessions: [{ ...rows[0]!, space_ids: ['brief'] }],
+      spaces: [spaceRow({ id: 'brief', name: 'Brief', color: 'blue', session_count: 1 })],
     }],
   });
   const scroll = vi.spyOn(Element.prototype, 'scrollIntoView');
@@ -237,10 +237,10 @@ it('opens folded Spaces and scrolls to the Space a session asks for', async () =
 
 it('loads linked sessions and empty Spaces on a cold start with a folded project', async () => {
   const machine = {
-    sessions: [{ ...rows[0]!, group_ids: ['brief'] }],
-    groups: [
-      sessionGroup({ id: 'brief', name: 'Brief', color: 'blue', session_count: 1 }),
-      sessionGroup({ id: 'ideas', name: 'Ideas', color: 'green' }),
+    sessions: [{ ...rows[0]!, space_ids: ['brief'] }],
+    spaces: [
+      spaceRow({ id: 'brief', name: 'Brief', color: 'blue', session_count: 1 }),
+      spaceRow({ id: 'ideas', name: 'Ideas', color: 'green' }),
     ],
   };
   const first = renderSessionsScreen({ machines: [machine] });

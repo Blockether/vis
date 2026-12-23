@@ -10,7 +10,7 @@ fn entry(r: &Row<'_>) -> rusqlite::Result<CouncilEntry> {
     Ok(CouncilEntry {
         entry_id: id,
         thread_id: r.get::<_, Option<i64>>("thread_id")?.unwrap_or(id),
-        group_id: r.get("group_id")?,
+        space_id: r.get("space_id")?,
         author_session_id: r.get("author_sid")?,
         content: blob_text(r, "content")?.unwrap_or_default(),
         created_at: r.get("created_at")?,
@@ -86,8 +86,8 @@ impl SqliteStore {
     ) -> vis_store::Result<BTreeMap<i64, CouncilObligation>> {
         self.read(|db|{
             let mut out=BTreeMap::new();for ids in unique_ids(ids).chunks(500){
-                let sql=format!("SELECT e.id,coalesce(e.thread_id,e.id),e.group_id,e.created_at,e.reply_required,p.state,p.reply_entry_id,EXISTS(SELECT 1 FROM council_ping r WHERE r.entry_id=e.id AND r.reply_entry_id IS NOT NULL) FROM council_entry e LEFT JOIN council_ping p ON p.entry_id=e.id AND p.recipient_sid=? WHERE e.id IN ({})",marks(ids.len()));
-                for r in rows(db,&sql,id_args(sid,ids),|r|Ok(CouncilObligation{entry_id:r.get(0)?,thread_id:r.get(1)?,group_id:r.get(2)?,created_at:r.get(3)?,reply_required:r.get(4)?,state:r.get(5)?,reply_entry_id:r.get(6)?,has_reply:r.get(7)?}))?{out.insert(r.entry_id,r);}
+                let sql=format!("SELECT e.id,coalesce(e.thread_id,e.id),e.space_id,e.created_at,e.reply_required,p.state,p.reply_entry_id,EXISTS(SELECT 1 FROM council_ping r WHERE r.entry_id=e.id AND r.reply_entry_id IS NOT NULL) FROM council_entry e LEFT JOIN council_ping p ON p.entry_id=e.id AND p.recipient_sid=? WHERE e.id IN ({})",marks(ids.len()));
+                for r in rows(db,&sql,id_args(sid,ids),|r|Ok(CouncilObligation{entry_id:r.get(0)?,thread_id:r.get(1)?,space_id:r.get(2)?,created_at:r.get(3)?,reply_required:r.get(4)?,state:r.get(5)?,reply_entry_id:r.get(6)?,has_reply:r.get(7)?}))?{out.insert(r.entry_id,r);}
             }Ok(out)
         })
     }
@@ -156,15 +156,15 @@ impl SqliteStore {
         recipient: &str,
     ) -> vis_store::Result<Option<NewCouncilEntry>> {
         self.read(|db| one(db, "SELECT e.* FROM council_entry e
-            JOIN council_ping p ON p.entry_id=e.id AND p.group_id=e.group_id
-            WHERE e.id=?1 AND e.group_id=?2 AND p.recipient_sid=?3
+            JOIN council_ping p ON p.entry_id=e.id AND p.space_id=e.space_id
+            WHERE e.id=?1 AND e.space_id=?2 AND p.recipient_sid=?3
             AND e.source='host' AND e.source_ref IS NULL
             AND e.thread_id IS NULL AND e.reply_to IS NULL
             AND NOT EXISTS (SELECT 1 FROM council_ping q WHERE q.entry_id=e.id AND q.recipient_sid<>?3)",
             params![id,group,recipient], |r| {
                 let root = entry(r)?;
                 Ok(NewCouncilEntry {
-                    group_id: root.group_id,
+                    space_id: root.space_id,
                     author_session_id: root.author_session_id,
                     activation_id: r.get("activation_id")?,
                     source: root.source,
@@ -210,7 +210,7 @@ impl SqliteStore {
                 let request = one(
                     db,
                     sql::COUNCIL_INFER,
-                    params![e.author_session_id, e.group_id, thread],
+                    params![e.author_session_id, e.space_id, thread],
                     |r| {
                         Ok((
                             r.get::<_, i64>(0)?,
@@ -245,7 +245,7 @@ impl SqliteStore {
             let id = db.query_row(
                 sql::COUNCIL_ADD,
                 params![
-                    e.group_id,
+                    e.space_id,
                     e.author_session_id,
                     e.activation_id,
                     e.source,
@@ -266,7 +266,7 @@ impl SqliteStore {
                 .map(|a| a.as_slice())
                 .unwrap_or(recipients)
             {
-                db.execute(sql::COUNCIL_PING_ADD, params![id, e.group_id, ping])?;
+                db.execute(sql::COUNCIL_PING_ADD, params![id, e.space_id, ping])?;
             }
             if let Some(reply) = reply {
                 db.execute(
@@ -352,7 +352,7 @@ impl CouncilStore for SqliteStore {
                 Ok(CouncilPending {
                     entry_id: r.get(0)?,
                     thread_id: r.get(1)?,
-                    group_id: r.get(2)?,
+                    space_id: r.get(2)?,
                     author_session_id: r.get(3)?,
                     created_at: r.get(4)?,
                     source: r.get(5)?,
@@ -378,7 +378,7 @@ impl CouncilStore for SqliteStore {
                 db,
                 "SELECT e.id,coalesce(e.thread_id,e.id),e.author_sid FROM council_ping p
              JOIN council_entry e ON e.id=p.entry_id
-             WHERE p.recipient_sid=?1 AND p.delivered_turn_id=?2 AND p.group_id=?3
+             WHERE p.recipient_sid=?1 AND p.delivered_turn_id=?2 AND p.space_id=?3
              AND p.state='delivered' AND p.reply_entry_id IS NULL AND e.reply_required=1
              ORDER BY p.entry_id LIMIT 256",
                 params![sid, turn, group],

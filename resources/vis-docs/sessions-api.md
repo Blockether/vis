@@ -127,12 +127,12 @@ Interactive requests to `POST /v1/sessions/:sid/review` return HTTP 503
 | Read the history of a session | `Session.get(session_id).history(...)` | `client.routes.get_session_history(session_id, query=...)` |
 | List the turns that a fork can keep | No typed call | `client.routes.get_session_forks(session_id)` |
 | Fork a session | `session.fork(...)` | `client.routes.post_session_forks(session_id, body=...)` |
-| List Private Spaces | `Group.list(...)` | `client.routes.get_session_groups(query=...)` |
-| Create a Private Space | `Group.ensure(...)`, `Group.create(...)` | `client.routes.post_session_groups(body=...)` |
-| Change or archive a Private Space | `group.update(...)` | `client.routes.patch_session_group(group_id, body=...)` |
-| Delete a Private Space | `group.delete(...)` | `client.routes.delete_session_group(group_id, query=...)` |
-| Add a session to a Private Space | `session.add_group(...)`, `Session.create(groups=[...])` | `client.routes.put_session_group(session_id, group_id)` |
-| Take a session out of a Private Space | `session.remove_group(...)` | `client.routes.delete_session_group_member(session_id, group_id)` |
+| List Private Spaces | `Space.list(...)` | `client.routes.get_spaces(query=...)` |
+| Create a Private Space | `Space.ensure(...)`, `Space.create(...)` | `client.routes.post_spaces(body=...)` |
+| Change or archive a Private Space | `space.update(...)` | `client.routes.patch_space(space_id, body=...)` |
+| Delete a Private Space | `space.delete(...)` | `client.routes.delete_space(space_id, query=...)` |
+| Add a session to a Private Space | `session.add_space(...)`, `Session.create(spaces=[...])` | `client.routes.put_session_space(session_id, space_id)` |
+| Take a session out of a Private Space | `session.remove_space(...)` | `client.routes.delete_session_space(session_id, space_id)` |
 | Rename, star, or archive a session | `session.update(...)` | `client.routes.patch_session(session_id, body=...)` |
 | Archive many sessions | No typed call | `client.routes.post_sessions_archive(body=...)` |
 | Delete a session | `session.delete()` | `client.routes.delete_session(session_id)` |
@@ -171,7 +171,7 @@ row = client.routes.post_sessions(body={**options, "sources": ["project"], "exte
 | `sources` | The configuration tiers that the session reads: `global`, `project`, both, or none. [Leave out global or project configuration](configuration.md#leave-out-global-or-project-configuration) describes each tier |
 | `extensions` | Keeps the named extensions, or turns off each `-name` entry. An empty list turns off every optional extension |
 | `tools` | Keeps only the named tools of the extensions that they name, or turns off each `-name` entry. A `*` matches any part of a name, as in `py.repl_*`. [Choose single tools](configuration.md#choose-single-tools) describes the rules |
-| `project_id`, `group_ids` | File the new session at creation. `group_ids` lists its Private Spaces. |
+| `project_id`, `space_ids` | File the new session at creation. `space_ids` lists its Private Spaces. |
 | `idempotency_key` | For 10 minutes, the same key returns the session that the first request made, also while that request still runs. A key has 1 to 200 characters |
 
 Use a fresh key for each new session. Failed requests release their keys for retry. Send `?include=resume` to `POST /v1/sessions` for the root, queue and replay cursor in the same reply.
@@ -613,12 +613,12 @@ while True:
 | `q` | Words matching title or conversation. Empty lists recent sessions. |
 | `project_id` | Restricts the results to one saved project |
 | `root` | Restricts the results to one project directory. An empty `root` selects sessions without a project |
-| `group_ids` | Selects any Private Space in a comma-separated list of local group IDs. An empty value selects no spaces |
+| `space_ids` | Selects any Private Space in a comma-separated list of space IDs. An empty value selects no spaces |
 | `archived` | `exclude` lists active sessions, `include` lists all sessions, and `only` lists archived sessions. The default is `exclude` |
 | `limit` | The page size, from 1 to 1000. The default is 50 |
 | `after` | The `next_cursor` value of the previous page |
 
-Most recently active sessions come first. `match` adds locations and excerpts to normal list fields. Omit `project_id`, `root`, and `group_ids` for all projects and Private Spaces. Filters apply before counting and setting page boundaries and cursors. `total` spans all pages and `has_more` is false on the last.
+Most recently active sessions come first. `match` adds locations and excerpts to normal list fields. Omit `project_id`, `root`, and `space_ids` for all projects and Private Spaces. Filters apply before counting and setting page boundaries and cursors. `total` spans all pages and `has_more` is false on the last.
 
 ### List recent sessions
 
@@ -691,29 +691,29 @@ print(fork.id)
 ## Organize sessions into Private Spaces
 
 In the SDK and HTTP API, a [Private Space](sessions.md#organize-sessions-into-private-spaces)
-is a local session group. Use `Group`, `group_ids`, and the `/v1/session-groups` routes. A local
-group ID is not a shared space ID. A space does not belong to a project. A session can be in
+is local. Use `Space`, `space_ids`, and the `/v1/spaces` routes. Its ID is not a shared
+space ID. A space does not belong to a project. A session can be in
 several spaces.
 
 ```python
-from blockether.vis import Group, Session
+from blockether.vis import Session, Space
 
-group = Group.ensure("Release apps")
-session.add_group(group)
-new_session = Session.create(groups=[group])
+space = Space.ensure("Release apps")
+session.add_space(space)
+new_session = Session.create(spaces=[space])
 ```
 
 | Call | Behavior |
 |---|---|
-| `Group.ensure` | Find the first space with this name or create one. |
-| `Group.create` | Always create. Two spaces can have the same name. |
-| `Group.get`, `Group.list` | Read by ID or list most recently active first. New spaces count as active. `archived` accepts `exclude`, `include`, or `only`. |
-| `Group.update` | Change name, color, or archive state. |
-| `Group.delete` | Keep sessions unless `delete_sessions=True`. Sessions in another space are always kept. |
-| `Group.council` | Read the Private Space’s Council. |
-| `Session.groups()` | Read the Private Spaces of the session. Use `Session.read().group_ids` to read just their IDs. |
-| `Session.add_group` | Add the session to a space. Its project and other spaces do not change. |
-| `Session.remove_group` | Take the session out of a space. |
+| `Space.ensure` | Find the first space with this name or create one. |
+| `Space.create` | Always create. Two spaces can have the same name. |
+| `Space.get`, `Space.list` | Read by ID or list most recently active first. New spaces count as active. `archived` accepts `exclude`, `include`, or `only`. |
+| `Space.update` | Change name, color, or archive state. |
+| `Space.delete` | Keep sessions unless `delete_sessions=True`. Sessions in another space are always kept. |
+| `Space.council` | Read the Private Space’s Council. |
+| `Session.spaces()` | Read the Private Spaces of the session. Use `Session.read().space_ids` to read just their IDs. |
+| `Session.add_space` | Add the session to a space. Its project and other spaces do not change. |
+| `Session.remove_space` | Take the session out of a space. |
 
 ## Rename, star, archive, or delete a session
 
@@ -772,7 +772,7 @@ print(restored.id)
 |---|---|
 | `client.routes.get_session_snapshot(session.id)` | Snapshot file bytes in `.content`. |
 | `Session.snapshot_manifest(data)` | Offline read of `vis_version`, `created_at`, `root_session_id`, `sessions`, `counts`, and `sizes`. Invalid bytes raise `ValueError`. |
-| `Session.restore()` | New session tree and root handle. `root` sets the project folder and `group_id` sets the Private Space. Reusing a `key` returns the first restore. Without one, each call creates a tree. |
+| `Session.restore()` | New session tree and root handle. `root` sets the project folder and `space_id` sets the Private Space. Reusing a `key` returns the first restore. Without one, each call creates a tree. |
 
 | On restore | Result |
 |---|---|

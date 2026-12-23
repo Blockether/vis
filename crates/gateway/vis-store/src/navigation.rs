@@ -53,7 +53,7 @@ pub struct ProjectPatch {
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct SessionGroup {
+pub struct Space {
     pub id: String,
     pub owner_id: String,
     pub name: String,
@@ -65,7 +65,7 @@ pub struct SessionGroup {
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-pub struct GroupPatch {
+pub struct SpacePatch {
     pub name: Option<String>,
     pub color: Option<String>,
     pub archived: Option<bool>,

@@ -102,7 +102,7 @@ pub(super) fn disclose(
 
 #[derive(Clone, Eq, PartialEq)]
 pub struct Cursor {
-    space: SpaceId,
+    space: SharedSpaceId,
     generation: i64,
     participant: Address,
     after: i64,

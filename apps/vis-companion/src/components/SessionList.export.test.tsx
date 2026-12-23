@@ -16,7 +16,7 @@ describe('the export action of a session row', () => {
     render(
       <SessionRow
         session={{ ...STORY_SESSION_ROW, ...session }}
-        group={null}
+        space={null}
         draft={EMPTY_DRAFT_MESSAGE}
         conn={STORY_GATEWAYS[0]}
         needle=""

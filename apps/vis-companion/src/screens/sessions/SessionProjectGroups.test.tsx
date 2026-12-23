@@ -13,17 +13,17 @@ import {
   dropTargetAt,
   releaseLift,
 } from '../../lib/session-drag';
-import type { Session, SessionGroup } from '../../lib/wire.generated';
+import type { Session, Space } from '../../lib/wire.generated';
 import type { ArchiveView, BandWindow, SettingsTarget } from '../../lib/types';
 import { SHELF_ROWS } from './agent-nesting';
 import { MachineSpaces, ProjectGroup, type ProjectActions, type ProjectCreation } from './SessionProjectGroups';
-import { sessionGroup } from '../../test-wire';
+import { spaceRow } from '../../test-wire';
 
 const conn = STORY_FLEET_CONNS[0];
 const ROOT = STORY_NEWER_PROJECT.root;
-const WALLET = 'group-wallet';
+const WALLET = 'space-wallet';
 
-const WALLET_GROUP: SessionGroup = sessionGroup({
+const WALLET_SPACE: Space = spaceRow({
   id: WALLET,
   owner_id: 'local',
   name: 'Wallet work',
@@ -32,36 +32,36 @@ const WALLET_GROUP: SessionGroup = sessionGroup({
 });
 
 /** The steps over a project's ARCHIVED bands move this many at a time. Live bands have none. */
-const ARCHIVED_GROUPS_PAGE = 15;
+const ARCHIVED_SPACES_PAGE = 15;
 /** The window the archive stands on when it opens: its first page. The live wall has none. */
-const ARCHIVED_BANDS: BandWindow = { limit: ARCHIVED_GROUPS_PAGE, offset: 0 };
+const ARCHIVED_BANDS: BandWindow = { limit: ARCHIVED_SPACES_PAGE, offset: 0 };
 /** When the bands of `shelves` were put away: the archive view answers them archived. */
 const PUT_AWAY = 1730000000;
 
 /**
- * What `GET /v1/session-groups` answers: ONE PAGE of the wall, and the WHOLE wall's own
+ * What `GET /v1/spaces` answers: ONE PAGE of the wall, and the WHOLE wall's own
  * tallies beside it — how many bands the project has, and how many sessions are filed
  * across all of them.
  */
 function wall(
-  groups: SessionGroup[],
-  total = groups.length,
+  spaces: Space[],
+  total = spaces.length,
   offset = 0,
   limit: number | null = null,
 ) {
   return {
-    groups,
+    spaces,
     total,
-    session_total: groups.reduce((sum, group) => sum + group.session_count, 0),
+    session_total: spaces.reduce((sum, group) => sum + group.session_count, 0),
     limit,
     offset,
-    has_more: offset + groups.length < total,
+    has_more: offset + spaces.length < total,
   };
 }
 
 /** 24 bands, deeper than one page of the archive, and no session filed under any of them. */
-const WIDE_WALL: SessionGroup[] = Array.from({ length: 24 }, (_, index) => ({
-  ...WALLET_GROUP,
+const WIDE_WALL: Space[] = Array.from({ length: 24 }, (_, index) => ({
+  ...WALLET_SPACE,
   id: `group-${String(index).padStart(2, '0')}`,
   name: `Band ${String(index).padStart(2, '0')}`,
   session_count: 0,
@@ -76,13 +76,13 @@ function shelves() {
     rows: STORY_NEWER_PROJECT.rows,
     total: STORY_NEWER_PROJECT.rows.length,
     awaiting: [],
-    grouped: [],
+    spaceSessions: [],
     nextCursor: '',
   };
   return machine({
     heldProjectPage: () => loose,
     listProjectPage: vi.fn(async () => loose),
-    listSessionGroups: vi.fn(
+    listSpaces: vi.fn(
       async (_signal?: AbortSignal, view?: ArchiveView, bands?: BandWindow) => {
         const offset = bands?.offset ?? 0;
         const limit = bands?.limit ?? WIDE_WALL.length;
@@ -97,7 +97,7 @@ function shelves() {
 /** Two of this project's sessions are filed under one group; the rest are not. */
 const ROWS: Session[] = STORY_NEWER_PROJECT.rows.map((row, index) =>
   index < 2
-    ? { ...row, group_ids: [WALLET] }
+    ? { ...row, space_ids: [WALLET] }
     : row,
 );
 const LOOSE = ROWS[2];
@@ -105,35 +105,35 @@ const LOOSE = ROWS[2];
 type Machine = Record<string, unknown>;
 
 function machine(overrides: Machine = {}) {
-  const page = { rows: ROWS, total: ROWS.length, awaiting: [], grouped: [], nextCursor: '' };
+  const page = { rows: ROWS, total: ROWS.length, awaiting: [], spaceSessions: [], nextCursor: '' };
   return {
     base: 'https://story.example.com',
     heldProjectPage: () => page,
-    heldSessionGroups: () => null,
-    headSessionGroups: () => null,
+    heldSpaces: () => null,
+    headSpaces: () => null,
     listProjectPage: vi.fn(async () => page),
     isSessionDeleted: () => false,
     cachedSession: (sid: string) => ROWS.find((row) => row.id === sid) ?? null,
-    listSessionGroups: vi.fn(async () => wall([WALLET_GROUP])),
-    createSessionGroup: vi.fn(async (name: string) => ({
-      ...WALLET_GROUP,
-      id: 'group-new',
+    listSpaces: vi.fn(async () => wall([WALLET_SPACE])),
+    createSpace: vi.fn(async (name: string) => ({
+      ...WALLET_SPACE,
+      id: 'space-new',
       name,
       session_count: 0,
     })),
-    updateSessionGroup: vi.fn(async () => WALLET_GROUP),
+    updateSpace: vi.fn(async () => WALLET_SPACE),
     listProjectCatalog: vi.fn(async () => ({
       projects: [
         { id: STORY_NEWER_PROJECT.projectId, name: STORY_NEWER_PROJECT.name, root: ROOT },
         { id: 'project-bridge', name: 'bridge', root: '/work/bridge' },
       ],
-      groups: null,
+      spaces: null,
     })),
-    deleteSessionGroup: vi.fn(async () => ({ detached: [ROWS[0].id, ROWS[1].id], deleted: [] })),
-    setSessionInGroup: vi.fn(async (sid: string, gid: string, isMember: boolean) => {
+    deleteSpace: vi.fn(async () => ({ detached: [ROWS[0].id, ROWS[1].id], deleted: [] })),
+    setSessionInSpace: vi.fn(async (sid: string, gid: string, isMember: boolean) => {
       const row = ROWS.find((held) => held.id === sid) ?? ROWS[0];
-      const others = (row.group_ids ?? []).filter((id) => id !== gid);
-      return { ...row, group_ids: isMember ? [...others, gid] : others };
+      const others = (row.space_ids ?? []).filter((id) => id !== gid);
+      return { ...row, space_ids: isMember ? [...others, gid] : others };
     }),
     ...overrides,
   };
@@ -331,15 +331,15 @@ describe('ProjectGroup groups', () => {
       const header = (await screen.findByRole('button', { name: 'Actions for archived Spaces' })).closest('[class*="sticky"]') as HTMLElement;
       const set = header.parentElement!;
       const observer = observed.get(header)!;
-      expect(set.style.getPropertyValue('--groups-header-height')).toBe('44px');
+      expect(set.style.getPropertyValue('--spaces-header-height')).toBe('44px');
       height.mockReturnValue(72);
       observer.resize();
-      expect(set.style.getPropertyValue('--groups-header-height')).toBe('72px');
+      expect(set.style.getPropertyValue('--spaces-header-height')).toBe('72px');
       await user.click(screen.getByRole('button', { name: 'Collapse Spaces' }));
       expect(observer.disconnect).not.toHaveBeenCalled();
       unmount();
       expect(observer.disconnect).toHaveBeenCalledOnce();
-      expect(set.style.getPropertyValue('--groups-header-height')).toBe('');
+      expect(set.style.getPropertyValue('--spaces-header-height')).toBe('');
     } finally {
       height.mockRestore();
       vi.unstubAllGlobals();
@@ -355,7 +355,7 @@ describe('ProjectGroup groups', () => {
       rows: [ROWS[2], ROWS[3]],
       total: 2,
       awaiting: [],
-      grouped: [ROWS[0], ROWS[1]],
+      spaceSessions: [ROWS[0], ROWS[1]],
       nextCursor: '',
     };
     const listProjectPage = vi.fn(async () => page);
@@ -403,13 +403,13 @@ describe('ProjectGroup groups', () => {
       ...ROWS[3],
       id: 'off-page-session',
       title: 'Filed forty pages down',
-      group_ids: [WALLET],
+      space_ids: [WALLET],
     };
     const page = {
       rows: [ROWS[2], ROWS[3]],
       total: 2,
       awaiting: [],
-      grouped: [ROWS[0], ROWS[1], offPage],
+      spaceSessions: [ROWS[0], ROWS[1], offPage],
       nextCursor: '',
     };
     mount(machine({ heldProjectPage: () => page, listProjectPage: vi.fn(async () => page) }));
@@ -431,7 +431,7 @@ describe('ProjectGroup groups', () => {
   // Regression, user report: a session filed in a group never reported a new answer.
   // Read marks used to be a per-device watermark seeded from the FLEET WINDOW — the
   // newest twenty rows across every machine — while a group shelf is answered COMPLETE
-  // however deep its sessions sit (`?grouped=aside`). A filed row below that window
+  // however deep its sessions sit (`?spaces=aside`). A filed row below that window
   // therefore carried no watermark at all and read as already seen. The gateway owns
   // the mark now, so a shelved row arrives carrying its own answer.
   it('raises NEW on a filed session the fleet window never held', async () => {
@@ -439,14 +439,14 @@ describe('ProjectGroup groups', () => {
       ...ROWS[0],
       id: 'filed-below-the-window',
       title: 'Filed forty pages down',
-      group_ids: [WALLET],
+      space_ids: [WALLET],
       answer_count: 3,
     };
     const page = {
       rows: [LOOSE],
       total: 1,
       awaiting: [],
-      grouped: [shelved],
+      spaceSessions: [shelved],
       nextCursor: '',
     };
     // This machine holds the loose row alone; the filed one sits below its window.
@@ -674,12 +674,12 @@ describe('ProjectGroup groups', () => {
   });
 
   it('creates a Space on a machine without one, outside every project', async () => {
-    const empty = { rows: [], total: 0, awaiting: [], grouped: [], nextCursor: '' };
+    const empty = { rows: [], total: 0, awaiting: [], spaceSessions: [], nextCursor: '' };
     const { client, user } = mount(
       machine({
         heldProjectPage: () => empty,
         listProjectPage: vi.fn(async () => empty),
-        listSessionGroups: vi.fn(async () => wall([])),
+        listSpaces: vi.fn(async () => wall([])),
       }),
       undefined, '', [],
     );
@@ -687,30 +687,30 @@ describe('ProjectGroup groups', () => {
     await user.click(within(sheet('Spaces')).getByText('New Space'));
     await user.type(screen.getByLabelText('Space name'), 'Receipts');
     await user.click(screen.getByRole('button', { name: 'Create' }));
-    await waitFor(() => expect(client.createSessionGroup).toHaveBeenCalledWith('Receipts'));
+    await waitFor(() => expect(client.createSpace).toHaveBeenCalledWith('Receipts'));
   });
 
   it('shows a session in each of its Spaces and takes it out of one only', async () => {
-    const NOTES: SessionGroup = { ...WALLET_GROUP, id: 'group-notes', name: 'Notes' };
-    const both = { ...ROWS[0], group_ids: [WALLET, NOTES.id] };
+    const NOTES: Space = { ...WALLET_SPACE, id: 'space-notes', name: 'Notes' };
+    const both = { ...ROWS[0], space_ids: [WALLET, NOTES.id] };
     const rows = [both, ...ROWS.slice(1)];
-    const page = { rows, total: rows.length, awaiting: [], grouped: [], nextCursor: '' };
-    const setSessionInGroup = vi.fn(async () => ({ ...both, group_ids: [NOTES.id] }));
+    const page = { rows, total: rows.length, awaiting: [], spaceSessions: [], nextCursor: '' };
+    const setSessionInSpace = vi.fn(async () => ({ ...both, space_ids: [NOTES.id] }));
     const { user } = mount(machine({
       heldProjectPage: () => page, listProjectPage: vi.fn(async () => page),
-      listSessionGroups: vi.fn(async () => wall([WALLET_GROUP, NOTES])), setSessionInGroup,
+      listSpaces: vi.fn(async () => wall([WALLET_SPACE, NOTES])), setSessionInSpace,
     }), undefined, '', rows);
     const [wallet, notes] = [await band('Wallet work'), await band('Notes')];
     expect(document.querySelectorAll(`[data-session-id="${both.id}"]`)).toHaveLength(2);
     await user.click(within(strip(wallet, both.id)).getByText('Remove from Space'));
-    expect(setSessionInGroup).toHaveBeenCalledExactlyOnceWith(both.id, WALLET, false);
+    expect(setSessionInSpace).toHaveBeenCalledExactlyOnceWith(both.id, WALLET, false);
     await waitFor(() => expect(wallet.querySelector(`[data-session-id="${both.id}"]`)).toBeNull());
     expect(notes.querySelector(`[data-session-id="${both.id}"]`)).toBeVisible();
   });
 
   it('starts a linked session from an empty Space', async () => {
-    const empty = { ...WALLET_GROUP, id: 'group-empty', name: 'Notes', session_count: 0 };
-    const { user, creation } = mount(machine({ listSessionGroups: vi.fn(async () => wall([WALLET_GROUP, empty])) }));
+    const empty = { ...WALLET_SPACE, id: 'space-empty', name: 'Notes', session_count: 0 };
+    const { user, creation } = mount(machine({ listSpaces: vi.fn(async () => wall([WALLET_SPACE, empty])) }));
     await user.click(await screen.findByRole('button', { name: 'New session in Notes' }));
     // A Space has no project, so nothing starts before the reader picks one.
     expect(creation.start).not.toHaveBeenCalled();
@@ -743,7 +743,7 @@ describe('ProjectGroup groups', () => {
   it('names the folder of a session in a Space when it has no project name', async () => {
     const rows = ROWS.map((row, index) => index === 0
       ? { ...row, project_name: null, root: '/Users/dev/billing' } : row);
-    const page = { rows, total: rows.length, awaiting: [], grouped: [], nextCursor: '' };
+    const page = { rows, total: rows.length, awaiting: [], spaceSessions: [], nextCursor: '' };
     mount(machine({ heldProjectPage: () => page, listProjectPage: vi.fn(async () => page) }), undefined, '', rows);
     const row = strip(await band('Wallet work'), ROWS[0].id);
     expect(within(row).getByText('billing')).toBeInTheDocument();
@@ -752,7 +752,7 @@ describe('ProjectGroup groups', () => {
 
   it('names the project on each session in a Space, not on the Space', async () => {
     const rows = ROWS.map((row, index) => index === 1 ? { ...row, project_name: 'bridge' } : { ...row, project_name: 'vis' });
-    const page = { rows, total: rows.length, awaiting: [], grouped: [], nextCursor: '' };
+    const page = { rows, total: rows.length, awaiting: [], spaceSessions: [], nextCursor: '' };
     mount(machine({ heldProjectPage: () => page, listProjectPage: vi.fn(async () => page) }), undefined, '', rows);
     const title = within(await band('Wallet work')).getByRole('button', { name: 'Space Wallet work' });
     expect(title).not.toHaveTextContent(STORY_NEWER_PROJECT.name);
@@ -777,10 +777,10 @@ describe('ProjectGroup groups', () => {
   // Regression, user report: renaming a group opened a second question over the list
   // instead of letting its band be edited like a session title.
   it('renames the group in its band without a second dialog', async () => {
-    let current = WALLET_GROUP;
+    let current = WALLET_SPACE;
     const client = machine({
-      listSessionGroups: vi.fn(async () => wall([current])),
-      updateSessionGroup: vi.fn(async (_id: string, change: { name: string }) => {
+      listSpaces: vi.fn(async () => wall([current])),
+      updateSpace: vi.fn(async (_id: string, change: { name: string }) => {
         current = { ...current, ...change };
         return current;
       }),
@@ -798,16 +798,16 @@ describe('ProjectGroup groups', () => {
     await user.clear(field);
     await user.type(field, '  Payments  {Enter}');
     await waitFor(() =>
-      expect(client.updateSessionGroup).toHaveBeenCalledWith(WALLET, { name: 'Payments' }),
+      expect(client.updateSpace).toHaveBeenCalledWith(WALLET, { name: 'Payments' }),
     );
     expect(await screen.findByRole('button', { name: 'Space Payments' })).toBeVisible();
   });
 
   it('saves an inline group rename when the field loses focus', async () => {
-    let current = WALLET_GROUP;
+    let current = WALLET_SPACE;
     const client = machine({
-      listSessionGroups: vi.fn(async () => wall([current])),
-      updateSessionGroup: vi.fn(async (_id: string, change: { name: string }) => {
+      listSpaces: vi.fn(async () => wall([current])),
+      updateSpace: vi.fn(async (_id: string, change: { name: string }) => {
         current = { ...current, ...change };
         return current;
       }),
@@ -821,7 +821,7 @@ describe('ProjectGroup groups', () => {
     await user.type(field, 'Invoices');
     await user.tab();
     await waitFor(() =>
-      expect(client.updateSessionGroup).toHaveBeenCalledWith(WALLET, { name: 'Invoices' }),
+      expect(client.updateSpace).toHaveBeenCalledWith(WALLET, { name: 'Invoices' }),
     );
     expect(await screen.findByRole('button', { name: 'Space Invoices' })).toBeVisible();
   });
@@ -830,7 +830,7 @@ describe('ProjectGroup groups', () => {
     let finish!: () => void;
     const pending = new Promise<void>((resolve) => { finish = resolve; });
     const client = machine({
-      updateSessionGroup: vi.fn(async () => {
+      updateSpace: vi.fn(async () => {
         await pending;
         throw new GatewayError(503, 'unavailable');
       }),
@@ -846,12 +846,12 @@ describe('ProjectGroup groups', () => {
     await user.clear(field);
     await user.type(field, 'Keep me{Escape}');
     expect(screen.queryByRole('textbox', { name: 'Rename Wallet work' })).toBeNull();
-    expect(client.updateSessionGroup).not.toHaveBeenCalled();
+    expect(client.updateSpace).not.toHaveBeenCalled();
 
     field = await start();
     await user.clear(field);
     await user.type(field, '  {Enter}');
-    expect(client.updateSessionGroup).not.toHaveBeenCalled();
+    expect(client.updateSpace).not.toHaveBeenCalled();
     expect(screen.getByRole('textbox', { name: 'Rename Wallet work' })).toHaveFocus();
     await user.clear(field);
     await user.type(field, 'Existing{Enter}');
@@ -930,7 +930,7 @@ describe('ProjectGroup groups', () => {
       expect(fireEvent.contextMenu(field, { clientX: 40, clientY: 40 })).toBe(true);
       expect(screen.queryByRole('dialog')).toBeNull();
       expect(field).toHaveFocus();
-      expect(client.updateSessionGroup).not.toHaveBeenCalled();
+      expect(client.updateSpace).not.toHaveBeenCalled();
     });
   });
   it('asks what becomes of the sessions before it deletes a group', async () => {
@@ -942,20 +942,20 @@ describe('ProjectGroup groups', () => {
     // repeating the name the reader just pressed, and no sentence under either title.
     // Nothing has reached the machine yet.
     expect(
-      within(sheet('Spaces')).queryByText(`Delete ${WALLET_GROUP.name}`),
+      within(sheet('Spaces')).queryByText(`Delete ${WALLET_SPACE.name}`),
     ).toBeNull();
     const keep = screen.getByText('Keep its sessions').closest('button') as HTMLElement;
-    expect(client.deleteSessionGroup).not.toHaveBeenCalled();
+    expect(client.deleteSpace).not.toHaveBeenCalled();
     await user.click(keep);
     await waitFor(() =>
-      expect(client.deleteSessionGroup).toHaveBeenCalledWith(WALLET, 'detach'),
+      expect(client.deleteSpace).toHaveBeenCalledWith(WALLET, 'detach'),
     );
   });
 
   it('deletes the sessions with the group when that is the answer', async () => {
     const { client, user } = mount(
       machine({
-        deleteSessionGroup: vi.fn(async () => ({
+        deleteSpace: vi.fn(async () => ({
           detached: [],
           deleted: [ROWS[0].id, ROWS[1].id],
         })),
@@ -966,17 +966,17 @@ describe('ProjectGroup groups', () => {
     await user.click(within(sheet('Spaces')).getByText('Delete Space'));
     await user.click(screen.getByText('Delete its sessions too'));
     await waitFor(() =>
-      expect(client.deleteSessionGroup).toHaveBeenCalledWith(WALLET, 'with-sessions'),
+      expect(client.deleteSpace).toHaveBeenCalledWith(WALLET, 'with-sessions'),
     );
   });
   // Regression #361: a group with no sessions, archived or not, has nothing to ask about.
   it('deletes an empty group without asking about its sessions', async () => {
     const { client, user } = mount(
       machine({
-        listSessionGroups: vi.fn(async () =>
+        listSpaces: vi.fn(async () =>
           wall([
-            WALLET_GROUP,
-            { ...WALLET_GROUP, id: 'group-notes', name: 'Notes', session_count: 0 },
+            WALLET_SPACE,
+            { ...WALLET_SPACE, id: 'space-notes', name: 'Notes', session_count: 0 },
           ]),
         ),
       }),
@@ -985,7 +985,7 @@ describe('ProjectGroup groups', () => {
     await user.click(screen.getByRole('button', { name: 'Actions for Notes' }));
     await user.click(within(sheet('Spaces')).getByText('Delete Space'));
     await waitFor(() =>
-      expect(client.deleteSessionGroup).toHaveBeenCalledWith('group-notes', 'detach'),
+      expect(client.deleteSpace).toHaveBeenCalledWith('space-notes', 'detach'),
     );
     expect(screen.queryByText('Delete its sessions too')).toBeNull();
   });
@@ -994,7 +994,7 @@ describe('ProjectGroup groups', () => {
     const { client, user } = mount();
     const wallet = await band('Wallet work');
     await user.click(within(strip(wallet, ROWS[0].id)).getByText('Remove from Space'));
-    await waitFor(() => expect(client.setSessionInGroup).toHaveBeenCalledWith(ROWS[0].id, WALLET, false));
+    await waitFor(() => expect(client.setSessionInSpace).toHaveBeenCalledWith(ROWS[0].id, WALLET, false));
     await waitFor(() => expect(wallet.querySelector(`[data-session-id="${ROWS[0].id}"]`)).toBeNull());
   });
 
@@ -1019,10 +1019,10 @@ describe('ProjectGroup groups', () => {
   });
 
   it('keeps the Space choices open and retryable after a refused change', async () => {
-    const setSessionInGroup = vi.fn()
+    const setSessionInSpace = vi.fn()
       .mockRejectedValueOnce(new Error('Offline'))
-      .mockImplementation(async (sid: string, gid: string) => ({ ...LOOSE, id: sid, group_ids: [gid] }));
-    const { user } = mount(machine({ setSessionInGroup }));
+      .mockImplementation(async (sid: string, gid: string) => ({ ...LOOSE, id: sid, space_ids: [gid] }));
+    const { user } = mount(machine({ setSessionInSpace }));
     await band('Wallet work');
     const list = screen.getByRole('region', { name: `${STORY_NEWER_PROJECT.name} sessions` });
     await user.click(within(strip(list, LOOSE.id)).getByText('Spaces…'));
@@ -1030,29 +1030,29 @@ describe('ProjectGroup groups', () => {
     await user.click(await choices.findByRole('menuitemcheckbox', { name: /Wallet work/ }));
     expect(await choices.findByRole('status')).toHaveTextContent('Try again.');
     await user.click(choices.getByRole('menuitemcheckbox', { name: /Wallet work/ }));
-    await waitFor(() => expect(setSessionInGroup).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(setSessionInSpace).toHaveBeenCalledTimes(2));
   });
 
   // Regression, user report: a press on a Space for a filed session did nothing in the app.
   // The press blurred the focused choice, which closed the popup before its click.
   it('adds a filed session to a second Space under a WebKit press', async () => {
     const { client, user } = mount(machine({
-      listSessionGroups: vi.fn(async () =>
-        wall([WALLET_GROUP, { ...WALLET_GROUP, id: 'group-notes', name: 'Notes', session_count: 0 }])),
+      listSpaces: vi.fn(async () =>
+        wall([WALLET_SPACE, { ...WALLET_SPACE, id: 'space-notes', name: 'Notes', session_count: 0 }])),
     }));
     const wallet = await band('Wallet work');
     const filed = ROWS[0];
     await user.click(within(strip(wallet, filed.id)).getByText('Spaces…'));
     const choices = sheet(`Spaces of ${filed.title}`);
     pressInWebKit(await within(choices).findByRole('menuitemcheckbox', { name: /Notes/ }));
-    await waitFor(() => expect(client.setSessionInGroup).toHaveBeenCalledWith(filed.id, 'group-notes', true));
+    await waitFor(() => expect(client.setSessionInSpace).toHaveBeenCalledWith(filed.id, 'space-notes', true));
     const notes = await band('Notes');
     await waitFor(() => expect(notes.querySelector(`[data-session-id="${filed.id}"]`)).toBeInTheDocument());
     expect(wallet.querySelector(`[data-session-id="${filed.id}"]`)).toBeInTheDocument();
   });
 
   describe('section select mode', () => {
-    const groupActions = 'Actions for Wallet work';
+    const spaceActions = 'Actions for Wallet work';
     const sessionsActions = `Actions for sessions in ${ROOT}`;
     const checkbox = (row: Session) => screen.getByRole('checkbox', { name: `Select ${row.title}` });
     const selectAll = (name = 'Wallet work') => screen.getByRole('checkbox', { name: `Select all in ${name}` });
@@ -1060,7 +1060,7 @@ describe('ProjectGroup groups', () => {
       fireEvent.click(await screen.findByRole('button', { name: label }));
       return within(await screen.findByRole('dialog'));
     };
-    const enter = async (label = groupActions) => {
+    const enter = async (label = spaceActions) => {
       const menu = await openActions(label);
       fireEvent.click(menu.getByRole('button', { name: 'Select sessions' }));
     };
@@ -1094,7 +1094,7 @@ describe('ProjectGroup groups', () => {
       const header = selectAll();
       expect(header).not.toBeChecked();
       // Select all stands after the menu, in the column of the row checkboxes.
-      expect(header.compareDocumentPosition(screen.getByRole('button', { name: groupActions })))
+      expect(header.compareDocumentPosition(screen.getByRole('button', { name: spaceActions })))
         .toBe(Node.DOCUMENT_POSITION_PRECEDING);
       fireEvent.click(header);
       expect(header).toBeChecked();
@@ -1113,7 +1113,7 @@ describe('ProjectGroup groups', () => {
     it('disables empty bulk actions and exits on Escape', async () => {
       mount();
       await enter();
-      const menu = await openActions(groupActions);
+      const menu = await openActions(spaceActions);
       for (const name of ['Add to Space…', 'Remove from Space', 'Archive', 'Delete']) {
         expect(menu.getByRole('button', { name })).toBeDisabled();
       }
@@ -1147,18 +1147,18 @@ describe('ProjectGroup groups', () => {
       fireEvent.click(back);
       fireEvent.click(menu.getByRole('button', { name: 'Add to Space…' }));
       fireEvent.click(await menu.findByRole('menuitemcheckbox', { name: /Wallet work/ }));
-      await waitFor(() => expect(client.setSessionInGroup).toHaveBeenCalledTimes(ROWS.length - 2));
-      for (const row of ROWS.slice(2)) expect(client.setSessionInGroup).toHaveBeenCalledWith(row.id, WALLET, true);
+      await waitFor(() => expect(client.setSessionInSpace).toHaveBeenCalledTimes(ROWS.length - 2));
+      for (const row of ROWS.slice(2)) expect(client.setSessionInSpace).toHaveBeenCalledWith(row.id, WALLET, true);
     });
 
     it('takes the selected rows out of their Space', async () => {
       const { client } = mount();
       await enter();
       fireEvent.click(selectAll());
-      const menu = await openActions(groupActions);
+      const menu = await openActions(spaceActions);
       fireEvent.click(menu.getByRole('button', { name: 'Remove from Space' }));
-      await waitFor(() => expect(client.setSessionInGroup).toHaveBeenCalledTimes(2));
-      for (const row of ROWS.slice(0, 2)) expect(client.setSessionInGroup).toHaveBeenCalledWith(row.id, WALLET, false);
+      await waitFor(() => expect(client.setSessionInSpace).toHaveBeenCalledTimes(2));
+      for (const row of ROWS.slice(0, 2)) expect(client.setSessionInSpace).toHaveBeenCalledWith(row.id, WALLET, false);
       expect(screen.queryByRole('checkbox')).toBeNull();
     });
 
@@ -1168,7 +1168,7 @@ describe('ProjectGroup groups', () => {
       mount(undefined, undefined, '', ROWS, undefined, () => pending);
       await enter();
       fireEvent.click(checkbox(ROWS[0]));
-      const menu = await openActions(groupActions);
+      const menu = await openActions(spaceActions);
       fireEvent.click(menu.getByRole('button', { name: 'Archive' }));
       expect(surface(ROWS[0].id)).toBeNull();
       await act(async () => refuse(new Error('offline')));
@@ -1250,9 +1250,9 @@ describe('ProjectGroup groups', () => {
     const picture = carrier.setDragImage.mock.calls[0][0] as HTMLElement;
     expect(picture).toHaveTextContent('2 sessions');
     fireEvent.drop(wallet, { dataTransfer: carrier });
-    await waitFor(() => expect(client.setSessionInGroup).toHaveBeenCalledTimes(2));
-    expect(client.setSessionInGroup).toHaveBeenNthCalledWith(1, ROWS[2].id, WALLET, true);
-    expect(client.setSessionInGroup).toHaveBeenNthCalledWith(2, ROWS[3].id, WALLET, true);
+    await waitFor(() => expect(client.setSessionInSpace).toHaveBeenCalledTimes(2));
+    expect(client.setSessionInSpace).toHaveBeenNthCalledWith(1, ROWS[2].id, WALLET, true);
+    expect(client.setSessionInSpace).toHaveBeenNthCalledWith(2, ROWS[3].id, WALLET, true);
     expect(open).not.toHaveBeenCalled();
     fireEvent.keyDown(window, { key: 'Escape' });
     fireEvent.click(surface(ROWS[1].id), { metaKey: true });
@@ -1334,9 +1334,9 @@ describe('ProjectGroup groups', () => {
     const picture = carrier.setDragImage.mock.calls[0][0] as HTMLElement;
     expect(picture).toHaveTextContent('2 sessions');
     fireEvent.drop(wallet, { dataTransfer: carrier });
-    await waitFor(() => expect(client.setSessionInGroup).toHaveBeenCalledTimes(2));
-    expect(client.setSessionInGroup).toHaveBeenNthCalledWith(1, ROWS[2].id, WALLET, true);
-    expect(client.setSessionInGroup).toHaveBeenNthCalledWith(2, ROWS[3].id, WALLET, true);
+    await waitFor(() => expect(client.setSessionInSpace).toHaveBeenCalledTimes(2));
+    expect(client.setSessionInSpace).toHaveBeenNthCalledWith(1, ROWS[2].id, WALLET, true);
+    expect(client.setSessionInSpace).toHaveBeenNthCalledWith(2, ROWS[3].id, WALLET, true);
     await waitFor(() => expect(wallet.querySelectorAll('[data-session-row]')).toHaveLength(4));
   });
 
@@ -1346,10 +1346,10 @@ describe('ProjectGroup groups', () => {
   // came back.
   it('keeps a dropped row on its band while the groups read is still out', async () => {
     const loose = ROWS.slice(2);
-    const before = { rows: loose, total: loose.length, awaiting: [], grouped: ROWS.slice(0, 2), nextCursor: '' };
+    const before = { rows: loose, total: loose.length, awaiting: [], spaceSessions: ROWS.slice(0, 2), nextCursor: '' };
     let page = before;
     let answerPage: () => void = () => {};
-    let answerGroups: () => void = () => {};
+    let answerSpaces: () => void = () => {};
     const client = machine({
       heldProjectPage: () => page,
       listProjectPage: vi.fn(async () => {
@@ -1360,21 +1360,21 @@ describe('ProjectGroup groups', () => {
         }
         return page;
       }),
-      listSessionGroups: vi.fn(async () => {
+      listSpaces: vi.fn(async () => {
         if (page !== before) {
           await new Promise<void>((resolve) => {
-            answerGroups = resolve;
+            answerSpaces = resolve;
           });
         }
-        return wall([{ ...WALLET_GROUP, session_count: page.grouped.length }]);
+        return wall([{ ...WALLET_SPACE, session_count: page.spaceSessions.length }]);
       }),
-      setSessionInGroup: vi.fn(async (sid: string, gid: string) => {
-        const moved = { ...ROWS.find((row) => row.id === sid)!, group_ids: [gid] };
+      setSessionInSpace: vi.fn(async (sid: string, gid: string) => {
+        const moved = { ...ROWS.find((row) => row.id === sid)!, space_ids: [gid] };
         page = {
           ...before,
           rows: loose.filter((row) => row.id !== sid),
           total: loose.length - 1,
-          grouped: [...before.grouped, moved],
+          spaceSessions: [...before.spaceSessions, moved],
         };
         return moved;
       }),
@@ -1384,13 +1384,13 @@ describe('ProjectGroup groups', () => {
     const carrier = dragCarrier();
     fireEvent.dragStart(strip(document.body, ROWS[3].id), { dataTransfer: carrier });
     fireEvent.drop(wallet, { dataTransfer: carrier });
-    await waitFor(() => expect(client.listSessionGroups).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(client.listSpaces).toHaveBeenCalledTimes(2));
     expect(wallet).toContainElement(surface(ROWS[3].id));
     // The page lands first: the row has left it, and the band still paints it.
     await act(async () => answerPage());
     expect(wallet).toContainElement(surface(ROWS[3].id));
     expect(wallet.querySelectorAll('[data-session-row]')).toHaveLength(3);
-    await act(async () => answerGroups());
+    await act(async () => answerSpaces());
     expect(wallet).toContainElement(surface(ROWS[3].id));
     expect(wallet.querySelectorAll('[data-session-row]')).toHaveLength(3);
   });
@@ -1400,10 +1400,10 @@ describe('ProjectGroup groups', () => {
     let finish!: () => void;
     const pending = new Promise<void>((resolve) => { finish = resolve; });
     const client = machine({
-      setSessionInGroup: vi.fn(async (sid: string, gid: string) => {
+      setSessionInSpace: vi.fn(async (sid: string, gid: string) => {
         await pending;
         if (sid === ROWS[3].id) throw new Error('unreachable');
-        return { ...ROWS.find((row) => row.id === sid)!, group_ids: [gid] };
+        return { ...ROWS.find((row) => row.id === sid)!, space_ids: [gid] };
       }),
     });
     mount(client);
@@ -1413,13 +1413,13 @@ describe('ProjectGroup groups', () => {
     const batch = dragCarrier();
     fireEvent.dragStart(strip(document.body, ROWS[2].id), { dataTransfer: batch });
     fireEvent.drop(wallet, { dataTransfer: batch });
-    expect(client.setSessionInGroup).toHaveBeenCalledTimes(2);
+    expect(client.setSessionInSpace).toHaveBeenCalledTimes(2);
     expect(wallet).toContainElement(surface(ROWS[2].id));
     expect(wallet).toContainElement(surface(ROWS[3].id));
     await act(async () => finish());
     expect(await screen.findByRole('alert')).toHaveTextContent('1 of 2 sessions could not be added to');
     expect(wallet).not.toContainElement(surface(ROWS[3].id));
-    expect(client.setSessionInGroup).toHaveBeenCalledTimes(2);
+    expect(client.setSessionInSpace).toHaveBeenCalledTimes(2);
     expect(surface(ROWS[3].id)).toHaveAttribute('aria-pressed', 'true');
   });
 
@@ -1434,7 +1434,7 @@ describe('ProjectGroup groups', () => {
     invalid.setData('application/vnd.vis.sessions+json', '{broken');
     invalid.setData('text/plain', ROWS[2].id);
     fireEvent.drop(wallet, { dataTransfer: invalid });
-    expect(client.setSessionInGroup).not.toHaveBeenCalled();
+    expect(client.setSessionInSpace).not.toHaveBeenCalled();
   });
 
   it('files a session dropped onto any row in a group', async () => {
@@ -1449,7 +1449,7 @@ describe('ProjectGroup groups', () => {
     Object.defineProperty(leave, 'relatedTarget', { value: strip(wallet, ROWS[1].id) });
     fireEvent(row, leave);
     fireEvent.drop(row, { dataTransfer });
-    await waitFor(() => expect(client.setSessionInGroup).toHaveBeenCalledWith(LOOSE.id, WALLET, true));
+    await waitFor(() => expect(client.setSessionInSpace).toHaveBeenCalledWith(LOOSE.id, WALLET, true));
     await waitFor(() =>
       expect(wallet.querySelectorAll(`[data-session-id="${LOOSE.id}"]`)).toHaveLength(1),
     );
@@ -1471,7 +1471,7 @@ describe('ProjectGroup groups', () => {
       carryOver(at(260));
       releaseLift();
     });
-    await waitFor(() => expect(client.setSessionInGroup).toHaveBeenCalledWith(LOOSE.id, WALLET, true));
+    await waitFor(() => expect(client.setSessionInSpace).toHaveBeenCalledWith(LOOSE.id, WALLET, true));
   });
 
   // Regression, user report: only archived Spaces can be paged.
@@ -1483,8 +1483,8 @@ describe('ProjectGroup groups', () => {
       rows: [LOOSE],
       total: 1,
       awaiting: [],
-      grouped: [ROWS[0], ROWS[1]],
-      groupedRest: [{ group_id: WALLET, sessions: 40, live: 2, awaiting: 1, unread: 3, stopped: 1 }],
+      spaceSessions: [ROWS[0], ROWS[1]],
+      spaceSessionsRest: [{ space_id: WALLET, sessions: 40, live: 2, awaiting: 1, unread: 3, stopped: 1 }],
       nextCursor: '',
     };
     const client = machine({ heldProjectPage: () => page, listProjectPage: vi.fn(async () => page) });
@@ -1511,7 +1511,7 @@ describe('ProjectGroup groups', () => {
     expect(await screen.findByRole('button', { name: 'Space Band 23' })).toBeInTheDocument();
     expect(screen.queryByRole('navigation', { name: 'Pages of Archived Spaces' })).toBeNull();
     // Neither read carries a window of bands: the gateway answers the whole live wall.
-    expect(client.listSessionGroups).toHaveBeenLastCalledWith(
+    expect(client.listSpaces).toHaveBeenLastCalledWith(
       expect.any(AbortSignal),
       'exclude',
       undefined,
@@ -1525,7 +1525,7 @@ describe('ProjectGroup groups', () => {
   });
 
   // THE ARCHIVE IS THE WALL THAT GROWS. Put-away bands pile up, so that wall alone is paged,
-  // ARCHIVED_GROUPS_PAGE bands at a time, from the `Groups` header over the set it moves. Both
+  // ARCHIVED_SPACES_PAGE bands at a time, from the `Groups` header over the set it moves. Both
   // reads carry the window that cut the bands, so the sessions under this page of shelves are
   // the ones the gateway files there.
   it('pages the archived wall of bands from the header over it', async () => {
@@ -1541,7 +1541,7 @@ describe('ProjectGroup groups', () => {
     await waitFor(() => expect(screen.queryByText('Band 15')).toBeNull());
     expect(screen.getByText('Band 14')).toBeInTheDocument();
     expect(within(steps).getByText('Page 1 of 2')).toBeInTheDocument();
-    expect(client.listSessionGroups).toHaveBeenLastCalledWith(
+    expect(client.listSpaces).toHaveBeenLastCalledWith(
       expect.any(AbortSignal),
       'only',
       ARCHIVED_BANDS,
@@ -1552,8 +1552,8 @@ describe('ProjectGroup groups', () => {
     await screen.findByText('Band 15');
     expect(screen.queryByText('Band 00')).toBeNull();
     expect(within(steps).getByText('Page 2 of 2')).toBeInTheDocument();
-    const turned = { limit: ARCHIVED_GROUPS_PAGE, offset: ARCHIVED_GROUPS_PAGE };
-    expect(client.listSessionGroups).toHaveBeenLastCalledWith(
+    const turned = { limit: ARCHIVED_SPACES_PAGE, offset: ARCHIVED_SPACES_PAGE };
+    expect(client.listSpaces).toHaveBeenLastCalledWith(
       expect.any(AbortSignal),
       'only',
       turned,
@@ -1573,21 +1573,21 @@ describe('ProjectGroup groups', () => {
   it.each(['bands', 'sessions'] as const)(
     'keeps the current archived group shelves while %s arrive last',
     async (last) => {
-      const names = WIDE_WALL.slice(0, ARCHIVED_GROUPS_PAGE + 1).map((group, index) => ({
+      const names = WIDE_WALL.slice(0, ARCHIVED_SPACES_PAGE + 1).map((group, index) => ({
         ...group,
         archived_at: PUT_AWAY,
-        session_count: index === 0 || index === ARCHIVED_GROUPS_PAGE ? 1 : 0,
+        session_count: index === 0 || index === ARCHIVED_SPACES_PAGE ? 1 : 0,
       }));
-      const firstRow = { ...ROWS[0], group_ids: [names[0].id] };
-      const nextRow = { ...ROWS[1], group_ids: [names[ARCHIVED_GROUPS_PAGE].id] };
-      const page = (grouped: Session[]) => ({
+      const firstRow = { ...ROWS[0], space_ids: [names[0].id] };
+      const nextRow = { ...ROWS[1], space_ids: [names[ARCHIVED_SPACES_PAGE].id] };
+      const page = (spaceSessions: Session[]) => ({
         rows: [],
         total: 0,
         awaiting: [],
-        grouped,
+        spaceSessions,
         nextCursor: '',
       });
-      const turned = { limit: ARCHIVED_GROUPS_PAGE, offset: ARCHIVED_GROUPS_PAGE };
+      const turned = { limit: ARCHIVED_SPACES_PAGE, offset: ARCHIVED_SPACES_PAGE };
       let release!: () => void;
       const held = new Promise<void>((resolve) => {
         release = resolve;
@@ -1605,16 +1605,16 @@ describe('ProjectGroup groups', () => {
             return page(bands?.offset === turned.offset ? [nextRow] : [firstRow]);
           },
         ),
-        listSessionGroups: vi.fn(
+        listSpaces: vi.fn(
           async (_signal?: AbortSignal, view?: ArchiveView, bands?: BandWindow) => {
             if (view !== 'only') return wall([]);
             if (bands?.offset === turned.offset && last === 'bands') await held;
             const offset = bands?.offset ?? 0;
             return wall(
-              names.slice(offset, offset + ARCHIVED_GROUPS_PAGE),
+              names.slice(offset, offset + ARCHIVED_SPACES_PAGE),
               names.length,
               offset,
-              ARCHIVED_GROUPS_PAGE,
+              ARCHIVED_SPACES_PAGE,
             );
           },
         ),
@@ -1631,7 +1631,7 @@ describe('ProjectGroup groups', () => {
       });
       await user.click(within(steps).getByRole('button', { name: 'Next page' }));
       await waitFor(() => {
-        expect(client.listSessionGroups).toHaveBeenCalledWith(
+        expect(client.listSpaces).toHaveBeenCalledWith(
           expect.any(AbortSignal),
           'only',
           turned,
@@ -1640,7 +1640,7 @@ describe('ProjectGroup groups', () => {
           ALL_SPACES, 0, '', expect.any(Map), expect.any(AbortSignal), true, 'only', turned, true, SHELF_ROWS,
         );
       });
-      const nextName = names[ARCHIVED_GROUPS_PAGE].name;
+      const nextName = names[ARCHIVED_SPACES_PAGE].name;
       expect(screen.getByRole('button', { name: `Space ${names[0].name}` })).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: `Space ${nextName}` })).toBeNull();
       expect(screen.queryByRole('button', { name: 'Space Group' })).toBeNull();
@@ -1667,7 +1667,7 @@ describe('ProjectGroup groups', () => {
 
   it('reads deeper from the top at the end of the list, and keeps that depth when the Groups archive opens', async () => {
     const rows = Array.from({ length: 10 }, (_, index) => ({ ...LOOSE, id: `deep-${index}`, title: `Deep ${index}` }));
-    const deep = { rows, total: 24, awaiting: [], grouped: [], nextCursor: '' };
+    const deep = { rows, total: 24, awaiting: [], spaceSessions: [], nextCursor: '' };
     const listProjectPage = vi.fn(async (_root: string, _limit: number) => deep);
     const client = machine({ heldProjectPage: () => deep, listProjectPage });
     const { user } = mount(client, undefined, '', rows);
@@ -1679,7 +1679,7 @@ describe('ProjectGroup groups', () => {
     await user.click(screen.getByRole('button', { name: 'Actions for Spaces' }));
     await user.click(within(sheet('Spaces')).getByText('Show archived Spaces'));
     await waitFor(() =>
-      expect(client.listSessionGroups).toHaveBeenLastCalledWith(
+      expect(client.listSpaces).toHaveBeenLastCalledWith(
         expect.any(AbortSignal), 'only', ARCHIVED_BANDS,
       ),
     );
@@ -1701,18 +1701,18 @@ describe('ProjectGroup groups', () => {
     await user.click(screen.getByRole('button', { name: `Actions for ${STORY_NEWER_PROJECT.name}` }));
     await user.click(within(sheet(STORY_NEWER_PROJECT.name)).getByText('Show archived sessions'));
     await waitFor(() => expect(within(steps).getByText('Page 2 of 2')).toBeInTheDocument());
-    expect(client.listSessionGroups).toHaveBeenLastCalledWith(
+    expect(client.listSpaces).toHaveBeenLastCalledWith(
       expect.any(AbortSignal),
       'only',
-      { limit: ARCHIVED_GROUPS_PAGE, offset: ARCHIVED_GROUPS_PAGE },
+      { limit: ARCHIVED_SPACES_PAGE, offset: ARCHIVED_SPACES_PAGE },
     );
   });
 
   it('names the bands it read last time on the first frame of a cold start', async () => {
     const client = machine({
-      heldSessionGroups: vi.fn(() => wall([WALLET_GROUP])),
+      heldSpaces: vi.fn(() => wall([WALLET_SPACE])),
       listProjectPage: vi.fn(() => new Promise(() => {})),
-      listSessionGroups: vi.fn(() => new Promise(() => {})),
+      listSpaces: vi.fn(() => new Promise(() => {})),
     });
     mount(client);
 
@@ -1720,47 +1720,47 @@ describe('ProjectGroup groups', () => {
     expect([...wallet.querySelectorAll('[data-session-id]')].map((row) =>
       row.getAttribute('data-session-id'),
     )).toEqual([ROWS[0].id, ROWS[1].id]);
-    expect(client.heldSessionGroups).toHaveBeenCalledWith('exclude', undefined);
+    expect(client.heldSpaces).toHaveBeenCalledWith('exclude', undefined);
   });
 
   it('asks again once for a group the wall it read does not hold', async () => {
-    const other: SessionGroup = {
-      ...WALLET_GROUP,
-      id: 'group-other',
+    const other: Space = {
+      ...WALLET_SPACE,
+      id: 'space-other',
       name: 'Other work',
       session_count: 1,
     };
-    const rows = ROWS.map((row) => (row.id === LOOSE.id ? { ...row, group_ids: [other.id] } : row));
-    const page = { rows, total: rows.length, awaiting: [], grouped: [], nextCursor: '' };
+    const rows = ROWS.map((row) => (row.id === LOOSE.id ? { ...row, space_ids: [other.id] } : row));
+    const page = { rows, total: rows.length, awaiting: [], spaceSessions: [], nextCursor: '' };
     let answer!: (value: ReturnType<typeof wall>) => void;
     const client = machine({
       heldProjectPage: () => page,
       listProjectPage: vi.fn(async () => page),
-      listSessionGroups: vi
+      listSpaces: vi
         .fn()
-        .mockResolvedValueOnce(wall([WALLET_GROUP]))
+        .mockResolvedValueOnce(wall([WALLET_SPACE]))
         .mockReturnValueOnce(new Promise((resolve) => (answer = resolve))),
     });
     mount(client, undefined, '', rows);
 
     await band('Wallet work');
-    await waitFor(() => expect(client.listSessionGroups).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(client.listSpaces).toHaveBeenCalledTimes(2));
     expect(surface(LOOSE.id)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Space Group' })).toBeNull();
 
-    await act(async () => answer(wall([WALLET_GROUP, other])));
+    await act(async () => answer(wall([WALLET_SPACE, other])));
     const shelf = await band('Other work');
     expect(shelf.querySelector(`[data-session-id="${LOOSE.id}"]`)).toBeInTheDocument();
-    expect(client.listSessionGroups).toHaveBeenCalledTimes(2);
+    expect(client.listSpaces).toHaveBeenCalledTimes(2);
   });
 
   // A RUN PARKED ON THE READER IS NEVER HELD BACK: filed under a band this page of the wall
   // does not paint, it stays in sight among the loose sessions instead.
   it('keeps a session waiting for input in sight while its band is not painted', async () => {
     const rows = ROWS.map((row) =>
-      row.id === LOOSE.id ? { ...row, group_ids: ['group-elsewhere'], is_awaiting_input: true } : row,
+      row.id === LOOSE.id ? { ...row, space_ids: ['space-elsewhere'], is_awaiting_input: true } : row,
     );
-    const page = { rows, total: rows.length, awaiting: [], grouped: [], nextCursor: '' };
+    const page = { rows, total: rows.length, awaiting: [], spaceSessions: [], nextCursor: '' };
     mount(machine({ heldProjectPage: () => page, listProjectPage: vi.fn(async () => page) }), undefined, '', rows);
 
     await band('Wallet work');

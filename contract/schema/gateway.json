@@ -3214,9 +3214,9 @@
               "in": "query",
               "schema": {
                 "type": "string",
-                "const": "groups"
+                "const": "spaces"
               },
-              "description": "Set to `groups` to add every Space."
+              "description": "Set to `spaces` to add every Space."
             },
             {
               "name": "archived",
@@ -3235,11 +3235,11 @@
           ],
           "tag": "observation",
           "summary": "List projects",
-          "description": "Returns every project the gateway holds, each with its live session count. `owner` limits the answer to one owner and `archived` selects live projects, archived projects, or both. `include=groups` adds every Space, archived Spaces included, from one read.",
+          "description": "Returns every project the gateway holds, each with its live session count. `owner` limits the answer to one owner and `archived` selects live projects, archived projects, or both. `include=spaces` adds every Space, archived Spaces included, from one read.",
           "section": "Projects",
           "statuses": {
             "200": {
-              "description": "The projects, each with its session count, and with `include=groups` every Space."
+              "description": "The projects, each with its session count, and with `include=spaces` every Space."
             }
           }
         },
@@ -3342,20 +3342,20 @@
         "get": {
           "request": "none",
           "response": "json",
-          "response_schema": "session_group_page",
+          "response_schema": "space_page",
           "statuses": {
             "200": {
               "headers": [
                 "ETag"
               ],
-              "description": "One page of groups with their tallies."
+              "description": "One page of Spaces with their tallies."
             },
             "304": {
               "transport": "empty",
               "headers": [
                 "ETag"
               ],
-              "description": "No group has changed since the ETag was issued."
+              "description": "No Space has changed since the ETag was issued."
             }
           },
           "parameters": [
@@ -3387,7 +3387,7 @@
                 ],
                 "default": "exclude"
               },
-              "description": "Which groups to return: `exclude` for live groups, `include` for live and archived, `only` for archived."
+              "description": "Which Spaces to return: `exclude` for live Spaces, `include` for live and archived, `only` for archived."
             },
             {
               "name": "limit",
@@ -3395,7 +3395,7 @@
               "schema": {
                 "type": "integer"
               },
-              "description": "The largest number of groups to return. Absent returns every group."
+              "description": "The largest number of Spaces to return. Absent returns every Space."
             },
             {
               "name": "offset",
@@ -3403,31 +3403,31 @@
               "schema": {
                 "type": "integer"
               },
-              "description": "The number of groups to skip before the page."
+              "description": "The number of Spaces to skip before the page."
             }
           ],
           "tag": "observation",
           "summary": "List Spaces",
           "description": "Returns the Spaces by name, with the number of Spaces, the sum of their session counts, and whether another page follows. A session in several Spaces counts in each of them. A Space does not belong to a project. `archived` selects live Spaces, archived Spaces, or both. The response includes a weak ETag. Send it in `If-None-Match`; if it still matches, the gateway returns 304 with no body.",
-          "section": "Groups"
+          "section": "Spaces"
         },
         "post": {
           "request": "json",
           "response": "json",
-          "response_schema": "session_group",
+          "response_schema": "space",
           "statuses": {
             "201": {
-              "description": "The group that was created."
+              "description": "The Space that was created."
             }
           },
-          "request_schema": "session_group_create",
+          "request_schema": "space_create",
           "tag": "mutation",
           "summary": "Create a Space",
           "description": "Creates a Space from a name and an optional colour from the closed palette. Two Spaces can have the same name. Answers 400 when the colour is not a palette token.",
-          "section": "Groups"
+          "section": "Spaces"
         }
       },
-      "path": "/v1/session-groups"
+      "path": "/v1/spaces"
     },
     {
       "audience": "sdk",
@@ -3435,7 +3435,7 @@
         "delete": {
           "request": "none",
           "response": "json",
-          "response_schema": "session_group_deleted",
+          "response_schema": "space_deleted",
           "parameters": [
             {
               "name": "sessions",
@@ -3452,31 +3452,31 @@
           ],
           "tag": "mutation",
           "summary": "Delete a Space",
-          "description": "Deletes the Space and its Council log. `sessions=detach` keeps its sessions. `sessions=delete` deletes the sessions that are in no other Space; the others only leave. The body carries the group id, the sessions scattered, the sessions deleted and their count, so a client prunes local state without a re-read.",
-          "section": "Groups",
+          "description": "Deletes the Space and its Council log. `sessions=detach` keeps its sessions. `sessions=delete` deletes the sessions that are in no other Space; the others only leave. The body carries the Space id, the sessions scattered, the sessions deleted and their count, so a client prunes local state without a re-read.",
+          "section": "Spaces",
           "statuses": {
             "200": {
-              "description": "The group id, the sessions scattered, the sessions deleted and the count."
+              "description": "The Space id, the sessions scattered, the sessions deleted and the count."
             }
           }
         },
         "patch": {
           "request": "json",
           "response": "json",
-          "response_schema": "session_group",
-          "request_schema": "session_group_edit",
+          "response_schema": "space",
+          "request_schema": "space_edit",
           "tag": "mutation",
           "summary": "Edit a Space",
           "description": "Renames, recolours or archives the Space. A session is hidden only when all its Spaces are archived. The sessions are not stamped, so unarchiving brings back the same rows. Answers 409 when the call archives the last open Space of a busy session.",
-          "section": "Groups",
+          "section": "Spaces",
           "statuses": {
             "200": {
-              "description": "The group after the change."
+              "description": "The Space after the change."
             }
           }
         }
       },
-      "path": "/v1/session-groups/:gid"
+      "path": "/v1/spaces/:gid"
     },
     {
       "audience": "sdk",
@@ -3488,7 +3488,7 @@
           "tag": "mutation",
           "summary": "Add a session to a Space",
           "description": "Adds the session to the Space. Its project and its other Spaces do not change. A repeat has no effect. An unknown session or Space returns 404.",
-          "section": "Groups",
+          "section": "Spaces",
           "statuses": {
             "200": {
               "description": "The session with its Spaces."
@@ -3502,7 +3502,7 @@
           "tag": "mutation",
           "summary": "Take a session out of a Space",
           "description": "Takes the session out of the Space. The entries it wrote stay in the Council log. A repeat has no effect. An unknown session or Space returns 404.",
-          "section": "Groups",
+          "section": "Spaces",
           "statuses": {
             "200": {
               "description": "The session with its Spaces."
@@ -3510,7 +3510,7 @@
           }
         }
       },
-      "path": "/v1/sessions/:sid/groups/:gid"
+      "path": "/v1/sessions/:sid/spaces/:gid"
     },
     {
       "audience": "sdk",
@@ -4461,12 +4461,12 @@
               "description": "The initial characters of the session IDs to include."
             },
             {
-              "name": "group_id",
+              "name": "space_id",
               "in": "query",
               "schema": {
                 "type": "string"
               },
-              "description": "The ID of the session group to filter by."
+              "description": "The ID of the Space to filter by."
             },
             {
               "name": "dirty",
@@ -4485,29 +4485,29 @@
               "description": "A comma-separated list of session IDs to include."
             },
             {
-              "name": "grouped",
+              "name": "spaces",
               "in": "query",
               "schema": {
                 "type": "string",
-                "description": "Use aside to list the groups beside the page."
+                "description": "Use aside to list the Spaces beside the page."
               },
-              "description": "Set to `aside` to put grouped sessions outside the loose session page."
+              "description": "Set to `aside` to put sessions of a Space outside the loose session page."
             },
             {
-              "name": "group_limit",
+              "name": "space_limit",
               "in": "query",
               "schema": {
                 "type": "integer"
               },
-              "description": "The maximum number of session groups to include with `grouped=aside`."
+              "description": "The maximum number of Spaces to include with `spaces=aside`."
             },
             {
-              "name": "group_offset",
+              "name": "space_offset",
               "in": "query",
               "schema": {
                 "type": "integer"
               },
-              "description": "The number of session groups to skip with `grouped=aside`."
+              "description": "The number of Spaces to skip with `spaces=aside`."
             },
             {
               "name": "shelf_limit",
@@ -4516,7 +4516,7 @@
                 "type": "integer",
                 "minimum": 0
               },
-              "description": "The maximum number of sessions of one group in `grouped`. The other sessions of the group are counted in `grouped_rest`."
+              "description": "The maximum number of sessions of one Space in `space_sessions`. The other sessions of the Space are counted in `space_sessions_rest`."
             },
             {
               "name": "include_empty",
@@ -5331,7 +5331,7 @@
           },
           "parameters": [
             {
-              "name": "group_id",
+              "name": "space_id",
               "in": "query",
               "schema": {
                 "type": "string",
@@ -5614,7 +5614,7 @@
               "description": "The maximum number of entries to return."
             },
             {
-              "name": "group_id",
+              "name": "space_id",
               "in": "query",
               "schema": {
                 "type": "string",
@@ -5671,7 +5671,7 @@
           },
           "parameters": [
             {
-              "name": "group_id",
+              "name": "space_id",
               "in": "query",
               "schema": {
                 "type": "string",
@@ -5703,7 +5703,7 @@
           },
           "parameters": [
             {
-              "name": "group_id",
+              "name": "space_id",
               "in": "query",
               "schema": {
                 "type": "string",
@@ -5742,7 +5742,7 @@
               "description": "The maximum number of thread roots to return."
             },
             {
-              "name": "group_id",
+              "name": "space_id",
               "in": "query",
               "schema": {
                 "type": "string",
@@ -7653,7 +7653,7 @@
           "request_schema": "session_archive_request",
           "tag": "mutation",
           "summary": "Archive a set of sessions",
-          "description": "Archive active sessions selected by root, project ID, or session IDs. Use `loose` to select sessions outside groups. Sessions that are still working stay active. Set `dry_run` to preview without making changes.",
+          "description": "Archive active sessions selected by root, project ID, or session IDs. Use `loose` to select sessions outside Spaces. Sessions that are still working stay active. Set `dry_run` to preview without making changes.",
           "section": "Sessions",
           "statuses": {
             "200": {
@@ -7692,12 +7692,12 @@
               "description": "The destination root directory. It defaults to the directory of the client or to the gateway directory."
             },
             {
-              "name": "group_id",
+              "name": "space_id",
               "in": "query",
               "schema": {
                 "type": "string"
               },
-              "description": "The ID of the destination session group."
+              "description": "The ID of the destination Space."
             },
             {
               "name": "key",
@@ -7749,12 +7749,12 @@
               "description": "The ID of the project to search."
             },
             {
-              "name": "group_ids",
+              "name": "space_ids",
               "in": "query",
               "schema": {
                 "type": "string"
               },
-              "description": "A comma-separated list of session group IDs to search."
+              "description": "A comma-separated list of Space IDs to search."
             },
             {
               "name": "dirty",
@@ -9349,7 +9349,7 @@
       "description": "Projects and their sessions."
     },
     {
-      "name": "Groups",
+      "name": "Spaces",
       "description": "Spaces, which hold sessions of any project."
     },
     {
@@ -11202,7 +11202,7 @@
         "root"
       ]
     },
-    "session_group_create": {
+    "space_create": {
       "type": "object",
       "properties": {
         "name": {
@@ -11219,7 +11219,7 @@
         "name"
       ]
     },
-    "session_group_edit": {
+    "space_edit": {
       "type": "object",
       "properties": {
         "name": {
@@ -12946,7 +12946,7 @@
         "project_position": {
           "type": "integer"
         },
-        "group_ids": {
+        "space_ids": {
           "type": "array",
           "items": {
             "type": "string",
@@ -13297,7 +13297,7 @@
         "project_id",
         "project_name",
         "project_position",
-        "group_ids",
+        "space_ids",
         "favorite_rank",
         "archived_at",
         "origin",
@@ -13412,9 +13412,9 @@
       ],
       "additionalProperties": false
     },
-    "session_group_color": {
+    "space_color": {
       "type": "string",
-      "description": "Closed palette token a session group is painted with. Every channel maps a token to its own theme, so a group keeps its identity across the TUI, the companion app and the web UI. Never a hex string.",
+      "description": "Closed palette token a Space is painted with. Every channel maps a token to its own theme, so a Space keeps its identity across the TUI, the companion app and the web UI. Never a hex string.",
       "enum": [
         "slate",
         "blue",
@@ -13427,10 +13427,10 @@
       ]
     },
     "session_shelf_rest": {
-      "description": "The sessions of one group that a session list with `shelf_limit` does not send. An archived session counts only in `sessions`.",
+      "description": "The sessions of one Space that a session list with `shelf_limit` does not send. An archived session counts only in `sessions`.",
       "type": "object",
       "properties": {
-        "group_id": {
+        "space_id": {
           "type": "string"
         },
         "sessions": {
@@ -13460,7 +13460,7 @@
         }
       },
       "required": [
-        "group_id",
+        "space_id",
         "sessions",
         "live",
         "awaiting",
@@ -13486,19 +13486,19 @@
             "$ref": "#/$defs/session"
           }
         },
-        "session_groups": {
+        "spaces": {
           "description": "Head of an uncut, active list only: the live Spaces.",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/session_group"
+            "$ref": "#/$defs/space"
           }
         },
-        "session_group_page": {
-          "description": "Head of a grouped=aside list: its page of Spaces in the same archive view and group window.",
-          "$ref": "#/$defs/session_group_page"
+        "space_page": {
+          "description": "Head of a spaces=aside list: its page of Spaces in the same archive view and Space window.",
+          "$ref": "#/$defs/space_page"
         },
-        "grouped": {
-          "description": "The sessions filed in a Space, outside the page, on the head of a grouped=aside list. A session in several Spaces is here once. It is null on a later page. With `shelf_limit`, each Space has its first `shelf_limit` sessions here.",
+        "space_sessions": {
+          "description": "The sessions filed in a Space, outside the page, on the head of a spaces=aside list. A session in several Spaces is here once. It is null on a later page. With `shelf_limit`, each Space has its first `shelf_limit` sessions here.",
           "type": [
             "array",
             "null"
@@ -13507,8 +13507,8 @@
             "$ref": "#/$defs/session"
           }
         },
-        "grouped_rest": {
-          "description": "Head of a grouped=aside list with `shelf_limit` only: for each group with more sessions than `shelf_limit`, the counts of the sessions that are not in `grouped`.",
+        "space_sessions_rest": {
+          "description": "Head of a spaces=aside list with `shelf_limit` only: for each Space with more sessions than `shelf_limit`, the counts of the sessions that are not in `space_sessions`.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/session_shelf_rest"
@@ -17616,7 +17616,7 @@
           "type": "string",
           "description": "The kind of client that requests the session."
         },
-        "group_ids": {
+        "space_ids": {
           "type": [
             "array",
             "null"
@@ -18578,11 +18578,11 @@
             "$ref": "#/$defs/project"
           }
         },
-        "session_groups": {
-          "description": "With include=groups only: every Space, archived ones included.",
+        "spaces": {
+          "description": "With include=spaces only: every Space, archived ones included.",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/session_group"
+            "$ref": "#/$defs/space"
           }
         }
       },
@@ -18757,7 +18757,7 @@
         "count"
       ]
     },
-    "session_group": {
+    "space": {
       "type": "object",
       "properties": {
         "id": {
@@ -18771,7 +18771,7 @@
           "type": "string"
         },
         "color": {
-          "$ref": "#/$defs/session_group_color"
+          "$ref": "#/$defs/space_color"
         },
         "active_at": {
           "type": "integer"
@@ -18805,13 +18805,13 @@
       ],
       "description": "A Space. It has its own Council log and holds sessions of any project."
     },
-    "session_group_page": {
+    "space_page": {
       "type": "object",
       "properties": {
-        "groups": {
+        "spaces": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/session_group"
+            "$ref": "#/$defs/space"
           }
         },
         "total": {
@@ -18838,7 +18838,7 @@
         }
       },
       "required": [
-        "groups",
+        "spaces",
         "total",
         "session_total",
         "limit",
@@ -18846,10 +18846,10 @@
         "has_more"
       ]
     },
-    "session_group_deleted": {
+    "space_deleted": {
       "type": "object",
       "properties": {
-        "group_id": {
+        "space_id": {
           "type": "string",
           "minLength": 1
         },
@@ -18872,7 +18872,7 @@
         }
       },
       "required": [
-        "group_id",
+        "space_id",
         "scattered_session_ids",
         "deleted_session_ids",
         "session_count"
@@ -21968,7 +21968,7 @@
         "project_id": {
           "type": "string"
         },
-        "group_ids": {
+        "space_ids": {
           "type": "array",
           "items": {
             "type": "string",
@@ -25174,7 +25174,7 @@
             "null"
           ]
         },
-        "group_ids": {
+        "space_ids": {
           "type": "array",
           "items": {
             "type": "string",
@@ -25199,7 +25199,7 @@
         "title",
         "goal",
         "external_id",
-        "group_ids",
+        "space_ids",
         "origin"
       ]
     },

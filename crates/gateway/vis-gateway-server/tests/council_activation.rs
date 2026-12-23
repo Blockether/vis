@@ -20,7 +20,7 @@ const WITNESS: [Step; 5] = [Dispatch, Handoff, Dispatch, Deliver, Cancel];
 
 fn replay(db: &SqliteStore, sid: &str, trace: &[Step], required: bool) -> Vec<String> {
     let ping = NewCouncilEntry {
-        group_id: Some("group".into()),
+        space_id: Some("group".into()),
         author_session_id: "lead".into(),
         activation_id: "lead-run".into(),
         source: "host".into(),

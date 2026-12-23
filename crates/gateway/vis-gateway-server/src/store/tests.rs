@@ -736,10 +736,10 @@ async fn m1_schema_answers_and_store_writes() {
     let group = call(
         &g,
         "POST",
-        "/v1/session-groups",
+        "/v1/spaces",
         json!({"project_id":pid,"name":"Shelf"}),
         201,
-        Some("session_group"),
+        Some("space"),
     )
     .await;
     let gid = group["id"].as_str().unwrap();
@@ -780,7 +780,7 @@ async fn m1_schema_answers_and_store_writes() {
     .await;
     assert_eq!(secret["error"]["type"], "invalid-runtime");
     assert!(!secret.to_string().contains("not-for-display"));
-    let input = json!({"root":"/project","project_id":pid,"group_ids":[gid],"title":"First",
+    let input = json!({"root":"/project","project_id":pid,"space_ids":[gid],"title":"First",
         "idempotency_key":"m1-test-key","runtime_id":"alt-guest7"});
     let created = call(
         &g,
@@ -834,9 +834,9 @@ async fn m1_schema_answers_and_store_writes() {
     )
     .await;
     assert_eq!(resumed["resume"]["cursor"], 0);
-    assert_eq!(resumed["group_ids"], json!([gid]));
+    assert_eq!(resumed["space_ids"], json!([gid]));
     assert_eq!(resumed["runtime_id"], "alt-guest7");
-    let projects = format!("/v1/sessions?project_id={pid}&grouped=aside");
+    let projects = format!("/v1/sessions?project_id={pid}&spaces=aside");
     let scoped = format!("{projects}&shelf_limit=0");
     let seed_id = sid.to_owned();
     let seed = |status| {
@@ -851,12 +851,12 @@ async fn m1_schema_answers_and_store_writes() {
     };
     store.call(seed(db::TurnStatus::Done)).await.unwrap();
     let first = call(&g, "GET", &scoped, Value::Null, 200, Some("session_list")).await;
-    assert_eq!(first["grouped"], json!([]));
+    assert_eq!(first["space_sessions"], json!([]));
     // Spaces belong to no project, so their list needs none.
-    let spaces = "/v1/sessions?grouped=aside&limit=0";
+    let spaces = "/v1/sessions?spaces=aside&limit=0";
     let spaces = call(&g, "GET", spaces, Value::Null, 200, Some("session_list")).await;
-    assert_eq!(spaces["session_group_page"]["groups"][0]["id"], gid);
-    assert_eq!(spaces["grouped"][0]["id"], sid);
+    assert_eq!(spaces["space_page"]["spaces"][0]["id"], gid);
+    assert_eq!(spaces["space_sessions"][0]["id"], sid);
     assert_eq!(
         store
             .session_read_marks("local".into())
@@ -867,9 +867,9 @@ async fn m1_schema_answers_and_store_writes() {
     );
     store.call(seed(db::TurnStatus::Error)).await.unwrap();
     let next = call(&g, "GET", &projects, Value::Null, 200, Some("session_list")).await;
-    assert_eq!(next["grouped"][0]["was_failed"], true);
-    assert_eq!(next["grouped"][0]["unread_answers"], 1);
-    assert_eq!(next["grouped"][0]["is_unread"], true);
+    assert_eq!(next["space_sessions"][0]["was_failed"], true);
+    assert_eq!(next["space_sessions"][0]["unread_answers"], 1);
+    assert_eq!(next["space_sessions"][0]["is_unread"], true);
     let marked = call(
         &g,
         "PUT",
@@ -1045,7 +1045,7 @@ async fn m1_schema_answers_and_store_writes() {
     )
     .await;
     let fork_id = fork["session"]["id"].as_str().unwrap();
-    assert_eq!(fork["session"]["group_ids"], json!([gid]));
+    assert_eq!(fork["session"]["space_ids"], json!([gid]));
     let fork_turns = call(
         &g,
         "GET",
@@ -1133,21 +1133,21 @@ async fn m1_schema_answers_and_store_writes() {
     .await;
     let listed = call(&g, "GET", &projects, Value::Null, 200, Some("session_list")).await;
     assert_eq!(listed["total"], 0);
-    assert_eq!(listed["grouped"][0]["id"], sid);
+    assert_eq!(listed["space_sessions"][0]["id"], sid);
     let response = g.handle(request("GET", &projects, Value::Null)).await;
     let mut revalidate = request("GET", &projects, Value::Null);
     revalidate
         .headers
         .insert("if-none-match", response.headers.get("etag").unwrap());
     assert_eq!(g.handle(revalidate).await.status, 304);
-    let group_path = format!("/v1/session-groups/{gid}");
+    let group_path = format!("/v1/spaces/{gid}");
     let absent = call(
         &g,
         "DELETE",
         &group_path,
         Value::Null,
         200,
-        Some("session_group_deleted"),
+        Some("space_deleted"),
     )
     .await;
     assert_eq!(absent["scattered_session_ids"], json!([sid]));
@@ -1212,10 +1212,10 @@ async fn m1_schema_answers_and_store_writes() {
     let purge = call(
         &g,
         "POST",
-        "/v1/session-groups",
+        "/v1/spaces",
         json!({"project_id":pid,"name":"Delete this group"}),
         201,
-        Some("session_group"),
+        Some("space"),
     )
     .await;
     let purge_id = purge["id"].as_str().unwrap();
@@ -1223,7 +1223,7 @@ async fn m1_schema_answers_and_store_writes() {
         &g,
         "POST",
         "/v1/sessions",
-        json!({"root":"/project","group_ids":[purge_id]}),
+        json!({"root":"/project","space_ids":[purge_id]}),
         201,
         Some("session_created"),
     )
@@ -1234,10 +1234,10 @@ async fn m1_schema_answers_and_store_writes() {
     let removed = call(
         &g,
         "DELETE",
-        &format!("/v1/session-groups/{purge_id}?sessions=delete"),
+        &format!("/v1/spaces/{purge_id}?sessions=delete"),
         Value::Null,
         200,
-        Some("session_group_deleted"),
+        Some("space_deleted"),
     )
     .await;
     assert_eq!(removed["deleted_session_ids"], json!([member_id]));
@@ -1456,7 +1456,7 @@ async fn archived_and_deleted_sessions_give_back_their_host_resources() {
         let g = &g;
         let root = root.clone();
         async move {
-            let body = json!({"root": root, "group_ids": group.as_slice(), "title": "Work"});
+            let body = json!({"root": root, "space_ids": group.as_slice(), "title": "Work"});
             let created = call(g, "POST", "/v1/sessions", body, 201, None).await;
             created["id"].as_str().unwrap().to_owned()
         }
@@ -1486,7 +1486,7 @@ async fn archived_and_deleted_sessions_give_back_their_host_resources() {
         let body = json!({"name": name});
         let g = &g;
         async move {
-            call(g, "POST", "/v1/session-groups", body, 201, None).await["id"]
+            call(g, "POST", "/v1/spaces", body, 201, None).await["id"]
                 .as_str()
                 .unwrap()
                 .to_owned()
@@ -1494,12 +1494,12 @@ async fn archived_and_deleted_sessions_give_back_their_host_resources() {
     };
     let shelf = group("Shelf").await;
     let member = create(Some(shelf.clone())).await;
-    let shelf = format!("/v1/session-groups/{shelf}");
+    let shelf = format!("/v1/spaces/{shelf}");
     call(&g, "PATCH", &shelf, json!({"archived": true}), 200, None).await;
     assert_eq!(taken(), [member]);
     let purge = group("Purge").await;
     let member = create(Some(purge.clone())).await;
-    let purge = format!("/v1/session-groups/{purge}?sessions=delete");
+    let purge = format!("/v1/spaces/{purge}?sessions=delete");
     call(&g, "DELETE", &purge, Value::Null, 200, None).await;
     assert_eq!(taken(), [member]);
     drop(g);
@@ -2779,10 +2779,10 @@ async fn settings_preserve_scope_lineage_and_session_sources() {
     let group = call(
         &g,
         "POST",
-        "/v1/session-groups",
+        "/v1/spaces",
         json!({"name":"Space"}),
         201,
-        Some("session_group"),
+        Some("space"),
     )
     .await;
     let gid = group["id"].as_str().unwrap();
@@ -2790,7 +2790,7 @@ async fn settings_preserve_scope_lineage_and_session_sources() {
         &g,
         "POST",
         "/v1/sessions",
-        json!({"root":root,"project_id":pid,"group_ids":[gid]}),
+        json!({"root":root,"project_id":pid,"space_ids":[gid]}),
         201,
         Some("session_created"),
     )
@@ -2799,7 +2799,7 @@ async fn settings_preserve_scope_lineage_and_session_sources() {
         &g,
         "POST",
         "/v1/sessions",
-        json!({"root":root,"project_id":pid,"group_ids":[gid],"sources":[]}),
+        json!({"root":root,"project_id":pid,"space_ids":[gid],"sources":[]}),
         201,
         Some("session_created"),
     )
@@ -2979,12 +2979,12 @@ async fn council_ignores_saved_off_switches() {
         },
     );
     let body = json!({"name":"Council"});
-    let group = call(&g, "POST", "/v1/session-groups", body, 201, None).await;
+    let group = call(&g, "POST", "/v1/spaces", body, 201, None).await;
     let session = call(
         &g,
         "POST",
         "/v1/sessions",
-        json!({"root":home.0,"group_ids":[group["id"]]}),
+        json!({"root":home.0,"space_ids":[group["id"]]}),
         201,
         None,
     )
@@ -3172,9 +3172,9 @@ async fn council_scopes_ping_reply_and_replay_to_its_group() {
         ids.push(id);
     }
     let body = json!({"name":"Shared"});
-    let space = call(&g, "POST", "/v1/session-groups", body, 201, None).await;
+    let space = call(&g, "POST", "/v1/spaces", body, 201, None).await;
     for id in &ids[..2] {
-        let path = format!("/v1/sessions/{id}/groups/{}", space["id"].as_str().unwrap());
+        let path = format!("/v1/sessions/{id}/spaces/{}", space["id"].as_str().unwrap());
         call(&g, "PUT", &path, Value::Null, 200, Some("session")).await;
     }
     let council = |index: usize| format!("/v1/sessions/{}/council", ids[index]);

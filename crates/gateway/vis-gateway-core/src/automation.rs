@@ -296,7 +296,7 @@ pub(crate) fn definition(mut v: Value, now: i64) -> Result<Value, ApiError> {
             shape(t, "/target", &["mode", "session_id"], &[])?;
             text(&t["session_id"], "/target/session_id", 128)?;
         }
-        Some("new") => shape(t, "/target", &["mode"], &["root", "group_id"])?,
+        Some("new") => shape(t, "/target", &["mode"], &["root", "space_id"])?,
         Some("persistent" | "temporary") => shape(t, "/target", &["mode"], &["root"])?,
         _ => {
             return Err(at(
@@ -305,7 +305,7 @@ pub(crate) fn definition(mut v: Value, now: i64) -> Result<Value, ApiError> {
             ));
         }
     }
-    for key in ["root", "group_id"] {
+    for key in ["root", "space_id"] {
         if let Some(x) = t.get(key) {
             text(x, &format!("/target/{key}"), 4096)?;
         }

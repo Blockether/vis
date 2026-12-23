@@ -23,14 +23,14 @@ pub(super) fn get(store: &NativeStore, id: i64) -> StoreFuture<'_, Option<Value>
 
 pub(super) fn page(
     store: &NativeStore,
-    group: String,
+    space: String,
     thread: Option<i64>,
     roots: bool,
     after: i64,
     limit: i64,
 ) -> StoreFuture<'_, Vec<Value>> {
     store.call(
-        move |w| match w.db.council_page(&group, thread, roots, after, limit)? {
+        move |w| match w.db.council_page(&space, thread, roots, after, limit)? {
             db::CouncilPage::Entries(rows) => rows
                 .into_iter()
                 .map(|r| Ok(serde_json::to_value(r)?))
@@ -82,7 +82,7 @@ pub(super) fn insert(store: &NativeStore, entry: Publication) -> StoreFuture<'_,
             }
         }
         let value = db::NewCouncilEntry {
-            group_id: Some(entry.group_id),
+            space_id: Some(entry.space_id),
             author_session_id: entry.author_session_id,
             activation_id: entry.activation_id,
             source: entry.source.into(),
@@ -113,7 +113,7 @@ pub(super) fn insert(store: &NativeStore, entry: Publication) -> StoreFuture<'_,
                 .or_default()
                 .push(json!({
                     "entry_id":record.entry.entry_id,"thread_id":record.entry.thread_id,
-                    "group_id":record.entry.group_id,"source_ref":source
+                    "space_id":record.entry.space_id,"source_ref":source
                 }));
         }
         wire(record)

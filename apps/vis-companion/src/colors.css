@@ -1,4 +1,4 @@
-/* Every theme and the session-group hues. The gateway serves no colours; this file
+/* Every theme and the Space hues. The gateway serves no colours; this file
    IS the app's colour catalog. */
 @import './lib/themes.generated.css';
 
@@ -201,9 +201,9 @@
   --color-standing: var(--standing, color-mix(in oklab, var(--primary) 14%, var(--surface)));
   /* Both set surfaces stay opaque when their headers stick over scrolling rows.
      Tinted upper rules distinguish the sets; a shared neutral lower rule closes them. */
-  --color-set-groups: var(--set-groups, color-mix(in oklab, var(--primary) 8%, var(--surface)));
+  --color-set-spaces: var(--set-spaces, color-mix(in oklab, var(--primary) 8%, var(--surface)));
   --color-set-sessions: var(--set-sessions, color-mix(in oklab, var(--fg) 6%, var(--surface)));
-  --color-set-groups-border: color-mix(in oklab, var(--primary) 32%, var(--line2));
+  --color-set-spaces-border: color-mix(in oklab, var(--primary) 32%, var(--line2));
   --color-set-sessions-border: color-mix(in oklab, var(--fg) 24%, var(--line2));
   --color-project-live: color-mix(in oklab, var(--ok) 50%, var(--fg));
   /* THE PAGE UNDER THE SHEETS, derived the same way and for the same reason. A desk
@@ -259,7 +259,7 @@
 :root:not([data-theme]),
 [data-theme='blockether-light'] {
   --level-machine: var(--surface);
-  --set-groups: color-mix(in oklab, var(--primary) 5%, var(--surface));
+  --set-spaces: color-mix(in oklab, var(--primary) 5%, var(--surface));
   --set-sessions: color-mix(in oklab, var(--fg) 3%, var(--surface));
   --project-header: var(--surface);
   --project-header-active: var(--surface);
@@ -272,7 +272,7 @@
 [data-theme='blockether-dark'] {
   --project-header-active: color-mix(in oklab, var(--code-syntax-number) 12%, var(--surface));
   --standing: color-mix(in oklab, var(--code-syntax-number) 10%, var(--surface));
-  --set-groups: color-mix(in oklab, var(--fg) 6%, var(--surface));
+  --set-spaces: color-mix(in oklab, var(--fg) 6%, var(--surface));
 }
 
 /* Stable categorical hues still used by artifact chips (`src/components/ArtifactsSheet.tsx`).

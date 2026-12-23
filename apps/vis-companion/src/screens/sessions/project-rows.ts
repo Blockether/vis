@@ -12,7 +12,7 @@ import {
 } from '../../lib/fleet';
 import type { ShelfRest } from '../../lib/gateway';
 import { useListMotion } from '../../lib/list-motion';
-import type { Session, SessionGroup, SessionGroupPage } from '../../lib/wire.generated';
+import type { Session, Space, SpacePage } from '../../lib/wire.generated';
 import { unreadAfterVisit } from '../../lib/unread';
 import {
   NO_ROWS,
@@ -20,13 +20,13 @@ import {
   type useProjectSource,
   type usePageWindow,
   type useDisclosure,
-  type useGroupPages,
+  type useSpacePages,
   type useProjectPage,
   type getPageBounds,
 } from './project-pages';
 
-/** One group as a band paints it: the gateway's row, or what a row itself said. */
-export type GroupBandView = {
+/** One Space as a band paints it: the gateway's row, or what a row itself said. */
+export type SpaceBandView = {
   id: string;
   name: string;
   color: string | null;
@@ -34,7 +34,7 @@ export type GroupBandView = {
   archived: boolean;
 };
 
-export type GroupStatusCounts = {
+export type SpaceStatusCounts = {
   awaiting: number;
   live: number;
   /** Unread rows whose newest turn stopped. They do not also count as NEW. */
@@ -70,12 +70,12 @@ function settled(
   return name && row.title === name.from ? { ...row, title: name.to } : row;
 }
 
-const NO_GROUPS: SessionGroup[] = [];
+const NO_SPACES: Space[] = [];
 
 export function useProjectRows(
   { isSpaces, sessions, conn, ownRows, getClient }: ReturnType<typeof useProjectSource>,
-  { isGroupRevealing, isSessionRevealing, groupArchived, paged }: ReturnType<typeof usePageWindow>,
-  { presentedGroups, groupArchive }: ReturnType<typeof useGroupPages>,
+  { isSpaceRevealing, isSessionRevealing, spacesArchived, paged }: ReturnType<typeof usePageWindow>,
+  { presentedSpaces, spaceArchive }: ReturnType<typeof useSpacePages>,
   { searching }: ReturnType<typeof useDisclosure>,
   { painting }: ReturnType<typeof getPageBounds>,
 ) {
@@ -98,10 +98,10 @@ export function useProjectRows(
   // window only, and a filed row is rarely in it, so the shelf painted the old name until
   // the next read. The name is held here over that stale copy.
   const [retitled, setRetitled] = useState<ReadonlyMap<string, Retitle>>(() => new Map());
-  const shownGroups = presentedGroups?.view === groupArchived ? presentedGroups.groups : NO_GROUPS;
-  const archivedGroupIds = useMemo(
-    () => new Set(shownGroups.filter((group) => group.archived_at != null).map((group) => group.id)),
-    [shownGroups],
+  const shownSpaces = presentedSpaces?.view === spacesArchived ? presentedSpaces.spaces : NO_SPACES;
+  const archivedSpaceIds = useMemo(
+    () => new Set(shownSpaces.filter((space) => space.archived_at != null).map((space) => space.id)),
+    [shownSpaces],
   );
   const [pendingBulk, setPendingBulk] = useState<ReadonlySet<string> | null>(null);
   const [pendingArchives, setPendingArchives] = useState<ReadonlySet<string>>(() => new Set());
@@ -115,12 +115,12 @@ export function useProjectRows(
       // A session goes away with its Spaces only when all of them are archived. Each band
       // paints its own view, so one archived Space is enough for the archive.
       const archivedSpaces = sessionSpaces(session).filter((gid) =>
-        groupArchive?.id === gid ? groupArchive.archived : archivedGroupIds.has(gid)).length;
-      return isGroupRevealing
+        spaceArchive?.id === gid ? spaceArchive.archived : archivedSpaceIds.has(gid)).length;
+      return isSpaceRevealing
         ? sessionIsArchived(session) || archivedSpaces > 0
         : !sessionIsArchived(session) && archivedSpaces < Math.max(1, sessionSpaces(session).length);
     },
-    [isSpaces, removals, getClient, conn, searching, pendingArchives, pendingBulk, groupArchive, archivedGroupIds, isGroupRevealing, isSessionRevealing],
+    [isSpaces, removals, getClient, conn, searching, pendingArchives, pendingBulk, spaceArchive, archivedSpaceIds, isSpaceRevealing, isSessionRevealing],
   );
   // Keep the gateway order as liveness and content recency change on this page.
   const rows = useMemo(() => {
@@ -144,23 +144,23 @@ export function useProjectRows(
     return parked.length === 0 ? shown : [...parked, ...shown];
   }, [searching, painting, local, refiled, retitled, paints, paged, getClient, conn, ownRows]);
   return {
-    local, refiled, setRefiled, retitled, setRetitled, shownGroups, setPendingBulk,
+    local, refiled, setRefiled, retitled, setRetitled, shownSpaces, setPendingBulk,
     setPendingArchives, paints, rows,
   };
 }
 
 export function getMatchingShelves(
-  { groupArchived, bandOffset, paged }: ReturnType<typeof usePageWindow>,
-  { groupsRead }: ReturnType<typeof useGroupPages>,
+  { spacesArchived, bandOffset, paged }: ReturnType<typeof usePageWindow>,
+  { spacesRead }: ReturnType<typeof useSpacePages>,
 ) {
   // Each response can land first: never put a new band's name over the previous page's
   // sessions, or create an unnamed band from rows whose own page has not arrived yet.
   const matchedRows =
-    paged?.view === groupArchived && paged.bandOffset === bandOffset && paged.read === groupsRead
-      ? paged.grouped
+    paged?.view === spacesArchived && paged.bandOffset === bandOffset && paged.read === spacesRead
+      ? paged.spaceSessions
       : null;
   // The counts of the shelf rows the same answer did not carry.
-  const matchedRest = matchedRows === null ? NO_REST : (paged?.groupedRest ?? NO_REST);
+  const matchedRest = matchedRows === null ? NO_REST : (paged?.spaceSessionsRest ?? NO_REST);
   return {
     matchedRows, matchedRest,
   };
@@ -168,42 +168,42 @@ export function getMatchingShelves(
 
 export function useVisibleRows(
   { conn, getClient }: ReturnType<typeof useProjectSource>,
-  { groupArchived, bandOffset }: ReturnType<typeof usePageWindow>,
-  { presentedGroups }: ReturnType<typeof useGroupPages>,
+  { spacesArchived, bandOffset }: ReturnType<typeof usePageWindow>,
+  { presentedSpaces }: ReturnType<typeof useSpacePages>,
   { searching }: ReturnType<typeof useDisclosure>,
   { local, refiled, retitled, paints, rows }: ReturnType<typeof useProjectRows>,
   { matchedRows }: ReturnType<typeof getMatchingShelves>,
 ) {
   // A BAND IS NEVER CUT BY THE SESSION PAGE. The gateway answers the FILED sessions of
-  // the bands on this page complete and beside the window (`?grouped=aside`), because a
-  // group is a shelf a reader reads whole: bands cut from the current page printed a name
+  // the bands on this page complete and beside the window (`?spaces=aside`), because a
+  // Space is a shelf a reader reads whole: bands cut from the current page printed a name
   // with `none on this page` under it while its sessions sat four pages down, and a
   // session filed from the sheet left the very band that had just taken it. What IS paged
   // is the ARCHIVED wall of bands, and a shelf off that page is not painted here at all
-  // (`&group_limit=`). The live wall is never paged, so every live shelf is painted. A
+  // (`&space_limit=`). The live wall is never paged, so every live shelf is painted. A
   // shelf shows its first `SHELF_ROWS` rows and a `Show more` rule under them.
   //
   // AND A FILED ROW NEVER FALLS BETWEEN TWO READS. The page and its shelves are one answer,
-  // but the shelves are painted only once the groups read that names them has landed too:
+  // but the shelves are painted only once the Spaces read that names them has landed too:
   // a row that answer has just filed has already left the page, so it stands on its shelf
   // from that answer meanwhile. A row dropped onto a band painted there, vanished from the
-  // whole project for the groups roundtrip, then came back.
+  // whole project for the Spaces roundtrip, then came back.
   const shelved = useMemo(() => {
     const api = getClient(conn);
     // A query is answered over the whole project already; its hits are the list.
     if (searching) return NO_ROWS;
-    if (presentedGroups?.view !== groupArchived) return NO_ROWS;
-    const shown = new Set(presentedGroups.rows.map((session) => session.id));
+    if (presentedSpaces?.view !== spacesArchived) return NO_ROWS;
+    const shown = new Set(presentedSpaces.rows.map((session) => session.id));
     const landed =
-      matchedRows !== null && presentedGroups.offset === bandOffset
+      matchedRows !== null && presentedSpaces.offset === bandOffset
         ? matchedRows.filter((session) => !shown.has(session.id))
         : NO_ROWS;
-    return [...presentedGroups.rows, ...landed]
+    return [...presentedSpaces.rows, ...landed]
       .filter((session) => !api.isSessionDeleted(session.id))
       .map((session) => settled(session, local, refiled, retitled))
       .filter(paints);
   }, [
-    searching, presentedGroups, groupArchived, matchedRows, bandOffset, local, refiled, retitled,
+    searching, presentedSpaces, spacesArchived, matchedRows, bandOffset, local, refiled, retitled,
     paints, getClient, conn,
   ]);
   // Every row this project is painting: the shelves, and the page under them. A verb
@@ -214,7 +214,7 @@ export function useVisibleRows(
     if (!pendingMoves.size) return all;
     return all.map((row) => {
       const ids = pendingMoves.get(row.id);
-      return ids === undefined ? row : { ...row, group_ids: ids };
+      return ids === undefined ? row : { ...row, space_ids: ids };
     });
   }, [shelved, rows, pendingMoves]);
   return {
@@ -266,23 +266,23 @@ export function useFollowStar(
   };
 }
 
-export function useGroupCatalog(
+export function useSpaceCatalog(
   { isSpaces, root, conn, getClient, isVisible, reads }: ReturnType<typeof useProjectSource>,
-  { groupArchived, bandWindow, bandOffset }: ReturnType<typeof usePageWindow>,
+  { spacesArchived, bandWindow, bandOffset }: ReturnType<typeof usePageWindow>,
   {
-    groupsRead, acceptGroups,
-  }: ReturnType<typeof useGroupPages>,
+    spacesRead, acceptSpaces,
+  }: ReturnType<typeof useSpacePages>,
   { isShowing, searching }: ReturnType<typeof useDisclosure>,
   { answeredWall }: ReturnType<typeof useProjectPage>,
 ) {
   // THE SPACES OF THIS MACHINE are the GATEWAY's rather than this device's: a band that
   // exists here is a band every client of the machine paints. A project has none.
-  // The gateway owns the groups and their archive stamps, not this device.
+  // The gateway owns the Spaces and their archive stamps, not this device.
   // A matching project head carries the wall with its rows. The fleet head can
-  // update live group names without reading the project. Older gateways may need
+  // update live Space names without reading the project. Older gateways may need
   // a separate read. Showing the list again does not ask for that read by itself.
-  const matching = answeredWall?.page && answeredWall.view === groupArchived &&
-    answeredWall.offset === bandOffset && answeredWall.read === groupsRead ? answeredWall : null;
+  const matching = answeredWall?.page && answeredWall.view === spacesArchived &&
+    answeredWall.offset === bandOffset && answeredWall.read === spacesRead ? answeredWall : null;
   const needsLegacyWall = answeredWall?.page === null;
   const wallAsked = useRef('');
   const wallRead = useRef(0);
@@ -292,14 +292,14 @@ export function useGroupCatalog(
     const isBack = isVisible && !wasVisible.current;
     wasVisible.current = isVisible;
     if (!isSpaces || !isVisible) return;
-    const question = `${machineKey(conn)}\u0000${root}\u0000${groupArchived}\u0000${bandOffset}\u0000${groupsRead}\u0000${reads}`;
+    const question = `${machineKey(conn)}\u0000${root}\u0000${spacesArchived}\u0000${bandOffset}\u0000${spacesRead}\u0000${reads}`;
     const newPage = matching?.page && matching !== wallAnswer.current ? matching : null;
     if (!newPage && (question === wallAsked.current || (isBack && wallAsked.current !== ''))) return;
     const api = getClient(conn);
-    const take = (answer: SessionGroupPage | null) => {
+    const take = (answer: SpacePage | null) => {
       wallAsked.current = question;
-      wallRead.current = groupsRead;
-      acceptGroups(answer);
+      wallRead.current = spacesRead;
+      acceptSpaces(answer);
     };
     if (newPage) {
       wallAnswer.current = newPage;
@@ -307,8 +307,8 @@ export function useGroupCatalog(
       return;
     }
     const carried =
-      groupArchived === 'exclude' && !bandWindow && wallRead.current === groupsRead
-        ? api.headSessionGroups()
+      spacesArchived === 'exclude' && !bandWindow && wallRead.current === spacesRead
+        ? api.headSpaces()
         : null;
     if (carried || matching?.page) {
       take(carried ?? matching?.page ?? null);
@@ -321,10 +321,10 @@ export function useGroupCatalog(
     let live = true;
     void (async () => {
       try {
-        const answer = await api.listSessionGroups(control.signal, groupArchived, bandWindow);
+        const answer = await api.listSpaces(control.signal, spacesArchived, bandWindow);
         if (live) take(answer);
       } catch {
-        // A project whose groups cannot be read paints as an ungrouped one. Nothing
+        // A project whose Spaces cannot be read paints as an outside every Space one. Nothing
         // else in this band depends on them, and an unreachable machine is said once,
         // by its own band.
       }
@@ -334,95 +334,95 @@ export function useGroupCatalog(
       control.abort();
     };
   }, [
-    isSpaces, conn, root, isVisible, groupArchived, bandWindow, bandOffset, getClient, groupsRead, reads,
-    acceptGroups, isShowing, searching, matching, needsLegacyWall,
+    isSpaces, conn, root, isVisible, spacesArchived, bandWindow, bandOffset, getClient, spacesRead, reads,
+    acceptSpaces, isShowing, searching, matching, needsLegacyWall,
   ]);
 }
 
-export function useMatchedGroups(
-  { groupArchived, bandOffset }: ReturnType<typeof usePageWindow>,
-  { groupsRead, groupsReady, groups, setPresentedGroups }: ReturnType<typeof useGroupPages>,
+export function useMatchedSpaces(
+  { spacesArchived, bandOffset }: ReturnType<typeof usePageWindow>,
+  { spacesRead, spacesReady, spaces, setPresentedSpaces }: ReturnType<typeof useSpacePages>,
   { matchedRows, matchedRest }: ReturnType<typeof getMatchingShelves>,
 ) {
   useEffect(() => {
     if (
-      groupsReady?.view !== groupArchived ||
-      groupsReady.offset !== bandOffset ||
-      groupsReady.read !== groupsRead ||
+      spacesReady?.view !== spacesArchived ||
+      spacesReady.offset !== bandOffset ||
+      spacesReady.read !== spacesRead ||
       matchedRows === null
     ) return;
-    setPresentedGroups((current) =>
-      current?.view === groupArchived &&
+    setPresentedSpaces((current) =>
+      current?.view === spacesArchived &&
       current.offset === bandOffset &&
-      current.groups === groups &&
+      current.spaces === spaces &&
       current.rows === matchedRows &&
       current.rest === matchedRest
         ? current
-        : { view: groupArchived, offset: bandOffset, groups, rows: matchedRows, rest: matchedRest },
+        : { view: spacesArchived, offset: bandOffset, spaces, rows: matchedRows, rest: matchedRest },
     );
-  }, [groupsReady, groupsRead, groupArchived, bandOffset, groups, matchedRows, matchedRest, setPresentedGroups]);
+  }, [spacesReady, spacesRead, spacesArchived, bandOffset, spaces, matchedRows, matchedRest, setPresentedSpaces]);
 }
 
-export function useGroupBands(
-  { isGroupRevealing }: ReturnType<typeof usePageWindow>,
-  { groupArchive }: ReturnType<typeof useGroupPages>,
-  { shownGroups }: ReturnType<typeof useProjectRows>,
+export function useSpaceBands(
+  { isSpaceRevealing }: ReturnType<typeof usePageWindow>,
+  { spaceArchive }: ReturnType<typeof useSpacePages>,
+  { shownSpaces }: ReturnType<typeof useProjectRows>,
   { rowsRef }: ReturnType<typeof useFollowStar>,
 ) {
-  // A band for every group on this page of the wall. A group only a ROW names is not
+  // A band for every Space on this page of the wall. A Space only a ROW names is not
   // painted under a stand-in name while this device reads it: the row waits for the
-  // band that names it (`askedForGroup` below).
-  const bands = useMemo<GroupBandView[]>(
+  // band that names it (`askedForSpace` below).
+  const bands = useMemo<SpaceBandView[]>(
     () =>
-      shownGroups
-        .map((group) => ({
-          id: group.id,
-          name: group.name,
-          color: group.color,
-          count: group.session_count,
-          archived: groupArchive?.id === group.id ? groupArchive.archived : group.archived_at != null,
+      shownSpaces
+        .map((space) => ({
+          id: space.id,
+          name: space.name,
+          color: space.color,
+          count: space.session_count,
+          archived: spaceArchive?.id === space.id ? spaceArchive.archived : space.archived_at != null,
         }))
         // A REVEAL PAINTS THE ARCHIVE'S OWN BANDS AND NOTHING ELSE. A session archived inside
-        // a group that is still active belongs to THAT group's reveal, not to a band here.
-        .filter((group) => group.archived === isGroupRevealing),
-    [shownGroups, isGroupRevealing, groupArchive],
+        // a Space that is still active belongs to THAT Space's reveal, not to a band here.
+        .filter((space) => space.archived === isSpaceRevealing),
+    [shownSpaces, isSpaceRevealing, spaceArchive],
   );
-  // A deleted, archived or new group moves the bands and sessions below it. They slide to
+  // A deleted, archived or new Space moves the bands and sessions below it. They slide to
   // their new places instead of jumping there.
   useListMotion(rowsRef, bands.map((band) => band.id));
-  // A ROW WEARS ITS GROUP'S COLOUR, NEVER A COPY OF IT. The rail down a row and the band
-  // over it read the SAME group, so a recolour lands on both in the same paint.
+  // A ROW WEARS ITS SPACE'S COLOUR, NEVER A COPY OF IT. The rail down a row and the band
+  // over it read the SAME Space, so a recolour lands on both in the same paint.
   // Reported in this Vis session with a screenshot (paraphrased: choosing a colour changed
   // some of the rows and left the others alone) — the rows were painting a copy stamped on
   // them when the gateway read them, which a later recolour could not reach.
-  const groupById = useMemo(
-    () => new Map(shownGroups.map((group) => [group.id, group])),
-    [shownGroups],
+  const spaceById = useMemo(
+    () => new Map(shownSpaces.map((space) => [space.id, space])),
+    [shownSpaces],
   );
   return {
-    bands, groupById,
+    bands, spaceById,
   };
 }
 
 export function useFiledRows(
   { isSpaces, conn, openRow, readFloors }: ReturnType<typeof useProjectSource>,
-  { groupArchived }: ReturnType<typeof usePageWindow>,
-  { presentedGroups }: ReturnType<typeof useGroupPages>,
+  { spacesArchived }: ReturnType<typeof usePageWindow>,
+  { presentedSpaces }: ReturnType<typeof useSpacePages>,
   { searching }: ReturnType<typeof useDisclosure>,
   { painted }: ReturnType<typeof useVisibleRows>,
-  { bands, groupById }: ReturnType<typeof useGroupBands>,
+  { bands, spaceById }: ReturnType<typeof useSpaceBands>,
 ) {
-  // WHERE EACH ROW IS FILED, AND WHICH OF THE TWO SETS IT IS IN. A group's rows stay
-  // CONTIGUOUS under its own name, and a session in several groups stands in each of them.
+  // WHERE EACH ROW IS FILED, AND WHICH OF THE TWO SETS IT IS IN. A Space's rows stay
+  // CONTIGUOUS under its own name, and a session in several Spaces stands in each of them.
   // A filed row is NOT in the list of its project, which keeps the project's own order.
   const filed = useMemo(() => {
     const banded = new Set(bands.map((band) => band.id));
-    const byGroup = new Map<string, Session[]>();
-    const statuses = new Map<string, GroupStatusCounts>(
+    const bySpace = new Map<string, Session[]>();
+    const statuses = new Map<string, SpaceStatusCounts>(
       bands.map((band) => [band.id, { awaiting: 0, live: 0, stopped: 0, unread: 0 }]),
     );
     const loose: Session[] = [];
-    // The groups rows name that this page of the wall does not hold.
+    // The Spaces rows name that this page of the wall does not hold.
     const unread = new Set<string>();
     const seen = new Set<string>();
     // The shelves first, then the page: a row the reader just filed is on both until
@@ -436,16 +436,16 @@ export function useFiledRows(
         continue;
       }
       for (const gid of sessionSpaces(session)) {
-        // Only the live wall can miss a group: a group is made live. On the archived wall a
-        // row filed under a live group is expected, and asking again finds no band for it.
-        if (!groupById.has(gid) && groupArchived === 'exclude') unread.add(gid);
+        // Only the live wall can miss a Space: a Space is made live. On the archived wall a
+        // row filed under a live Space is expected, and asking again finds no band for it.
+        if (!spaceById.has(gid) && spacesArchived === 'exclude') unread.add(gid);
         if (!banded.has(gid)) continue;
-        const held = byGroup.get(gid);
+        const held = bySpace.get(gid);
         if (held) held.push(session);
-        else byGroup.set(gid, [session]);
-        // Count complete, deduplicated group rows, not the loose page or expanded rows.
+        else bySpace.set(gid, [session]);
+        // Count complete, deduplicated Space rows, not the loose page or expanded rows.
         const counts = statuses.get(gid)!;
-        if (!sessionIsArchived(session) && groupById.get(gid)?.archived_at == null) {
+        if (!sessionIsArchived(session) && spaceById.get(gid)?.archived_at == null) {
           if (sessionNeedsInput(session)) counts.awaiting += 1;
           else if (sessionIsLive(session)) counts.live += 1;
           const key = sessionRowKey(conn, session.id);
@@ -458,50 +458,50 @@ export function useFiledRows(
     }
     // The rows a shelf limit kept on the gateway count with the rows this band holds.
     const rest = new Map<string, ShelfRest>();
-    if (!searching && presentedGroups?.view === groupArchived) {
-      for (const part of presentedGroups.rest) {
-        if (!banded.has(part.group_id)) continue;
-        rest.set(part.group_id, part);
-        if (groupById.get(part.group_id)?.archived_at != null) continue;
-        const counts = statuses.get(part.group_id)!;
+    if (!searching && presentedSpaces?.view === spacesArchived) {
+      for (const part of presentedSpaces.rest) {
+        if (!banded.has(part.space_id)) continue;
+        rest.set(part.space_id, part);
+        if (spaceById.get(part.space_id)?.archived_at != null) continue;
+        const counts = statuses.get(part.space_id)!;
         counts.awaiting += part.awaiting;
         counts.live += part.live;
         counts.stopped += part.stopped;
         counts.unread += part.unread;
       }
     }
-    return { byGroup, statuses, loose, unread, rest };
-  }, [isSpaces, painted, bands, groupById, conn, openRow, readFloors, searching, presentedGroups, groupArchived]);
+    return { bySpace, statuses, loose, unread, rest };
+  }, [isSpaces, painted, bands, spaceById, conn, openRow, readFloors, searching, presentedSpaces, spacesArchived]);
   return {
     filed,
   };
 }
 
-export function useMissingGroups(
-  { groupArchived, bandOffset }: ReturnType<typeof usePageWindow>,
-  { groupsRead, setGroupsRead, groupsReady, groups, presentedGroups }: ReturnType<typeof useGroupPages>,
+export function useMissingSpaces(
+  { spacesArchived, bandOffset }: ReturnType<typeof usePageWindow>,
+  { spacesRead, setSpacesRead, spacesReady, spaces, presentedSpaces }: ReturnType<typeof useSpacePages>,
   { matchedRows }: ReturnType<typeof getMatchingShelves>,
   { filed }: ReturnType<typeof useFiledRows>,
 ) {
-  // A ROW CAN NAME A GROUP THIS DEVICE HAS NOT READ: it was made on another client after
-  // this page of the wall was read. Ask for the groups again ONCE per such id, and only
+  // A ROW CAN NAME A SPACE THIS DEVICE HAS NOT READ: it was made on another client after
+  // this page of the wall was read. Ask for the Spaces again ONCE per such id, and only
   // after the reads under way have answered: asking while they were still out cancelled
   // the very reads that were bringing the names.
-  const askedForGroup = useRef(new Set<string>());
+  const askedForSpace = useRef(new Set<string>());
   const isPictured =
-    groupsReady?.view === groupArchived &&
-    groupsReady.offset === bandOffset &&
-    groupsReady.read === groupsRead &&
-    presentedGroups?.groups === groups &&
-    presentedGroups.rows === matchedRows;
+    spacesReady?.view === spacesArchived &&
+    spacesReady.offset === bandOffset &&
+    spacesReady.read === spacesRead &&
+    presentedSpaces?.spaces === spaces &&
+    presentedSpaces.rows === matchedRows;
   useEffect(() => {
     if (!isPictured) return;
     let missing = false;
     for (const gid of filed.unread) {
-      if (askedForGroup.current.has(gid)) continue;
-      askedForGroup.current.add(gid);
+      if (askedForSpace.current.has(gid)) continue;
+      askedForSpace.current.add(gid);
       missing = true;
     }
-    if (missing) setGroupsRead((read) => read + 1);
-  }, [filed, isPictured, setGroupsRead]);
+    if (missing) setSpacesRead((read) => read + 1);
+  }, [filed, isPictured, setSpacesRead]);
 }

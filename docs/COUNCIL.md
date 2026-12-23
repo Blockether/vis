@@ -1,6 +1,6 @@
 # Council and subagents
 
-Council saves entries and pings before dispatch. It derives the group from the session group, project, project with the same root, or session root, in that order. The caller cannot claim a group for authorization. Replies attach to their request in one transaction.
+Council saves entries and pings before dispatch. A new thread names a Space of the session, or uses its only one. Subagent traffic uses a private log of the parent session. The caller cannot claim a Space it is not in. Replies attach to their request in one transaction.
 
 ## Host API
 

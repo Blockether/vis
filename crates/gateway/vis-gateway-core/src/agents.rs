@@ -1873,7 +1873,7 @@ async fn settle_promotion(gw: &Gateway, next: Value) -> Result<Value, ApiError> 
     Ok(next)
 }
 
-/// Read Council data for the group of an admitted session worker.
+/// Read Council data for the Space of an admitted session worker.
 pub async fn host_council_read(
     gw: &Gateway,
     sid: &str,
@@ -1889,26 +1889,26 @@ pub async fn host_council_read(
     let opts = args
         .as_object()
         .ok_or_else(|| invalid("Expected a Council argument object"))?;
-    let asked = opts.get("group_id").and_then(Value::as_str);
+    let asked = opts.get("space_id").and_then(Value::as_str);
     let entry = council::bound(opts, "entry_id", 1, i64::MAX)?;
     let thread = council::bound(opts, "thread_id", 1, i64::MAX)?;
-    let gid = council::group(gw, sid, asked, entry.or(thread)).await?;
+    let gid = council::space(gw, sid, asked, entry.or(thread)).await?;
     if name == "council.get" {
-        council::fields(opts, &["entry_id", "group_id"])?;
+        council::fields(opts, &["entry_id", "space_id"])?;
         let id = entry.ok_or_else(|| invalid("Missing entry_id"))?;
         return council::get(gw, &gid, id).await;
     }
     if name == "council.members" {
-        council::fields(opts, &["group_id"])?;
+        council::fields(opts, &["space_id"])?;
         return Ok(json!(council::members(gw,&gid).await?.into_iter().map(|(m,f)| json!({"session_id":m.session_id,"title":f.session.title.unwrap_or_default(),"state":m.state})).collect::<Vec<_>>()));
     }
     let roots = name == "council.threads";
     council::fields(
         opts,
         if roots {
-            &["after", "group_id", "limit"]
+            &["after", "space_id", "limit"]
         } else {
-            &["after", "thread_id", "group_id", "limit"]
+            &["after", "thread_id", "space_id", "limit"]
         },
     )?;
     let after = council::bound(opts, "after", 0, i64::MAX)?.unwrap_or(0);

@@ -1101,27 +1101,27 @@ class Routes:
         return response.json()
 
     @_sync_route
-    def get_session_groups(
+    def get_spaces(
         self, *, query: Query = _EMPTY_QUERY, timeout: float | None = None
-    ) -> _Exchange[_types.SessionGroupPage]:
-        """GET /v1/session-groups — the Spaces, by name."""
+    ) -> _Exchange[_types.SpacePage]:
+        """GET /v1/spaces — the Spaces, by name."""
         response = yield _request(
-            "GET", "/v1/session-groups", path={}, query=query, timeout=timeout
+            "GET", "/v1/spaces", path={}, query=query, timeout=timeout
         )
         return response.json()
 
     @_sync_route
-    def post_session_groups(
+    def post_spaces(
         self,
         *,
         query: Query = _EMPTY_QUERY,
         timeout: float | None = None,
         body: JSONValue = None,
-    ) -> _Exchange[_types.SessionGroupRecord]:
-        """POST /v1/session-groups — create one Space."""
+    ) -> _Exchange[_types.SpaceRecord]:
+        """POST /v1/spaces — create one Space."""
         response = yield _request(
             "POST",
-            "/v1/session-groups",
+            "/v1/spaces",
             path={},
             query=query,
             timeout=timeout,
@@ -1130,37 +1130,37 @@ class Routes:
         return response.json()
 
     @_sync_route
-    def delete_session_group(
+    def delete_space(
         self,
-        group_id: str,
+        space_id: str,
         *,
         query: Query = _EMPTY_QUERY,
         timeout: float | None = None,
-    ) -> _Exchange[_types.SessionGroupDeleted]:
-        """DELETE /v1/session-groups/:gid — delete a Space and say what becomes of its sessions."""
+    ) -> _Exchange[_types.SpaceDeleted]:
+        """DELETE /v1/spaces/:gid — delete a Space and say what becomes of its sessions."""
         response = yield _request(
             "DELETE",
-            "/v1/session-groups/:gid",
-            path={"gid": group_id},
+            "/v1/spaces/:gid",
+            path={"gid": space_id},
             query=query,
             timeout=timeout,
         )
         return response.json()
 
     @_sync_route
-    def patch_session_group(
+    def patch_space(
         self,
-        group_id: str,
+        space_id: str,
         *,
         query: Query = _EMPTY_QUERY,
         timeout: float | None = None,
         body: JSONValue = None,
-    ) -> _Exchange[_types.SessionGroupRecord]:
-        """PATCH /v1/session-groups/:gid — rename, recolour or archive a Space."""
+    ) -> _Exchange[_types.SpaceRecord]:
+        """PATCH /v1/spaces/:gid — rename, recolour or archive a Space."""
         response = yield _request(
             "PATCH",
-            "/v1/session-groups/:gid",
-            path={"gid": group_id},
+            "/v1/spaces/:gid",
+            path={"gid": space_id},
             query=query,
             timeout=timeout,
             body=body,
@@ -1638,38 +1638,38 @@ class Routes:
         return response
 
     @_sync_route
-    def put_session_group(
+    def put_session_space(
         self,
         session_id: str,
-        group_id: str,
+        space_id: str,
         *,
         query: Query = _EMPTY_QUERY,
         timeout: float | None = None,
     ) -> _Exchange[_types.SessionRecord]:
-        """PUT /v1/sessions/:sid/groups/:gid — add this session to a Space."""
+        """PUT /v1/sessions/:sid/spaces/:gid — add this session to a Space."""
         response = yield _request(
             "PUT",
-            "/v1/sessions/:sid/groups/:gid",
-            path={"sid": session_id, "gid": group_id},
+            "/v1/sessions/:sid/spaces/:gid",
+            path={"sid": session_id, "gid": space_id},
             query=query,
             timeout=timeout,
         )
         return response.json()
 
     @_sync_route
-    def delete_session_group_member(
+    def delete_session_space(
         self,
         session_id: str,
-        group_id: str,
+        space_id: str,
         *,
         query: Query = _EMPTY_QUERY,
         timeout: float | None = None,
     ) -> _Exchange[_types.SessionRecord]:
-        """DELETE /v1/sessions/:sid/groups/:gid — take this session out of a Space."""
+        """DELETE /v1/sessions/:sid/spaces/:gid — take this session out of a Space."""
         response = yield _request(
             "DELETE",
-            "/v1/sessions/:sid/groups/:gid",
-            path={"sid": session_id, "gid": group_id},
+            "/v1/sessions/:sid/spaces/:gid",
+            path={"sid": session_id, "gid": space_id},
             query=query,
             timeout=timeout,
         )

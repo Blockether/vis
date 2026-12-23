@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { GatewayClient } from '../lib/gateway';
 import { listSession, renderSessionsScreen } from './sessions-screen-harness';
-import { sessionGroup } from '../test-wire';
+import { spaceRow } from '../test-wire';
 
 let restore = () => {};
 afterEach(() => {
@@ -16,18 +16,18 @@ afterEach(() => {
 // Regression, user report: the list lost its whole-session Fork action, requiring
 // opening a transcript and choosing a turn even when the whole session is wanted.
 describe('forking a session from its list row', () => {
-  it('forks a grouped session on one press with a short menu label', async () => {
-    const groupId = 'group-forks';
-    const source = listSession({ id: 's1', title: 'A session', group_ids: [groupId] });
-    const copy = listSession({ id: 'forked', title: 'A session (fork)', group_ids: [groupId] });
+  it('forks a session in a Space on one press with a short menu label', async () => {
+    const spaceId = 'space-forks';
+    const source = listSession({ id: 's1', title: 'A session', space_ids: [spaceId] });
+    const copy = listSession({ id: 'forked', title: 'A session (fork)', space_ids: [spaceId] });
     const opened: Array<[string, boolean | undefined]> = [];
     let view: ReturnType<typeof renderSessionsScreen>;
     view = renderSessionsScreen({
       machines: [
         {
           sessions: [source],
-          groups: [
-            sessionGroup({ id: groupId, name: 'Forks', color: 'blue', session_count: 1 }),
+          spaces: [
+            spaceRow({ id: spaceId, name: 'Forks', color: 'blue', session_count: 1 }),
           ],
           routes: { '/v1/sessions/s1/forks': { session: copy } },
         },

@@ -243,7 +243,7 @@ impl SqliteStore {
             set(&mut target_state,&[("id",s(&state_id)),("session_soul_id",s(&sid)),("root_id",s(&root_id)),("version",json!(0))]);
             insert(db,"session_state",target_state,None)?;
             plan.turns(&state_id, || new_id(db), &mut |table, row, bytes| insert(db, table, row, bytes))?;
-            if let Some(group) = &input.group_id { crate::navigation::add_to_group(db, group, &sid)?; }
+            if let Some(group) = &input.space_id { crate::navigation::add_to_group(db, group, &sid)?; }
             // Restored history does not set permissions or imported executable settings.
             Ok((sid,true))
         })

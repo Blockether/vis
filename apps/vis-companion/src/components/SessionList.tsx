@@ -34,12 +34,12 @@ import {
   TrashIcon,
 } from './icons';
 import { normalizeBase } from '../lib/gateway';
-import type { Session, SessionGroup } from '@/lib/wire.generated';
+import type { Session, Space } from '@/lib/wire.generated';
 import type { GatewayConn, SessionUsage } from '../lib/types';
 import { draftMessageHasUnsent, sessionTitle, type DraftMessage } from '../lib/draft-messages';
 import { unreadAfterVisit } from '../lib/unread';
 import { isFavorite } from '../lib/favorites';
-import { groupSwatch } from '../lib/group-colors';
+import { spaceSwatch } from '../lib/space-colors';
 import {
   sessionInputCount,
   sessionIsArchived,
@@ -56,7 +56,7 @@ import { cn } from '@/lib/utils';
 const transcriptRows = new Map<Element, (near: boolean) => void>();
 let transcriptObserver: IntersectionObserver | null = null;
 
-/** Share one observer across rows. Collapsed groups register no rows. */
+/** Share one observer across rows. Collapsed Spaces register no rows. */
 function observeTranscriptRow(element: Element, changed: (near: boolean) => void): () => void {
   if (typeof IntersectionObserver === 'undefined') return () => {};
   transcriptObserver ??= new IntersectionObserver((entries) => {
@@ -101,7 +101,7 @@ export type SessionRowAction = {
 export type SessionRowCommands = {
   /**
    * Put the session away, or take it back — `away` says which — and answer the row the
-   * gateway echoed. OPTIONAL: a row painted only because the GROUP holding it is archived
+   * gateway echoed. OPTIONAL: a row painted only because the SPACE holding it is archived
    * has nothing of its own to put away, so the band that paints it passes no verb.
    */
   archive?: (session: Session, conn: GatewayConn, away: boolean) => Promise<Session>;
@@ -457,7 +457,7 @@ function VoiceMark({ base, sid }: { base: string; sid: string }) {
 
 export const SessionRow = memo(function SessionRow({
   session,
-  group,
+  space,
   draft,
   conn,
   commands,
@@ -476,11 +476,11 @@ export const SessionRow = memo(function SessionRow({
 }: {
   session: Session;
   /**
-   * The GROUP this session is filed under — null while it is ungrouped, or while the
-   * list has not read the groups yet. The row's mark and its name come from HERE: the
-   * group owns both, so a rename or a recolour reaches every row wearing it at once.
+   * The SPACE this session is filed under — null while it is outside every Space, or while the
+   * list has not read the Spaces yet. The row's mark and its name come from HERE: the
+   * Space owns both, so a rename or a recolour reaches every row wearing it at once.
    */
-  group: SessionGroup | null;
+  space: Space | null;
   /** This device's unsent composer content for the session; EMPTY when there is none. */
   draft: DraftMessage;
   conn: GatewayConn;
@@ -490,7 +490,7 @@ export const SessionRow = memo(function SessionRow({
   /**
    * This session is the one the pane beside the list is showing. The row wears the
    * standing paper — never a second rail down the leading edge, which belongs to the
-   * group's colour and would read as two marks on one filed row.
+   * Space's colour and would read as two marks on one filed row.
    */
   isOpen?: boolean;
   /**
@@ -509,7 +509,7 @@ export const SessionRow = memo(function SessionRow({
   /** The current project's selected rows, in their displayed order. */
   dragIds?: readonly string[];
   /**
-   * Let a reader DRAG this row onto something that takes it — a group's band. The row
+   * Let a reader DRAG this row onto something that takes it — a Space's band. The row
    * carries its own session id; lists that have nowhere to drop it leave this off.
    */
   isDraggable?: boolean;
@@ -531,7 +531,7 @@ export const SessionRow = memo(function SessionRow({
   const [renameDraft, setRenameDraft] = useState<string | null>(null);
   const [renameBusy, setRenameBusy] = useState(false);
   const { title, unread, isPutAway, status, hasRail } = sessionRowStatus({
-    renameBusy, renameDraft, session, hasUnsent, draft, isOpen, seenAnswers, group,
+    renameBusy, renameDraft, session, hasUnsent, draft, isOpen, seenAnswers, space,
   });
   const {
     renameError, setRenameError, renameInputRef, skipRenameBlurRef, selectRenameOnFocusRef, beginRename,
@@ -553,7 +553,7 @@ export const SessionRow = memo(function SessionRow({
   // A session still working keeps its row and is told so here, with nothing sent: archiving
   // it would hide work a human is waiting on, and the gateway refuses it for that same
   // reason (409 `session-busy`), which the row reads back the same way.
-  const { archiveError, setArchiveError, archiving, filing } = useRowArchive({ group, session, commands, isPutAway, conn });
+  const { archiveError, setArchiveError, archiving, filing } = useRowArchive({ space, session, commands, isPutAway, conn });
   const rowRef = useRef<HTMLDivElement>(null);
   const retain = commands.retain;
   const hasUnread = unread > 0;
@@ -625,7 +625,7 @@ export const SessionRow = memo(function SessionRow({
         >
           {/* Hover changes the title ink; status marks retain their own meaning. */}
           <div className={`group flex items-stretch ${hasRail ? '[--row-rail:0.25rem]' : ''}`}>
-            <GroupRail {...{ hasRail, group }} />
+            <SpaceRail {...{ hasRail, space }} />
             <SessionRowSurface
               inProject={inProject}
               isEditing={renameDraft !== null && !renameBusy}
@@ -863,7 +863,7 @@ function formatDuration(value?: number): string {
 //    line box — not a bare decorative bar — determines the same vertical rhythm.
 // 3. ONE OWNER PER SEAM. The filter owns the line above the list, each skeleton
 //    header owns the line below itself, sibling rows own their internal lines,
-//    and the rows wrapper closes the group. No top border or negative margin is
+//    and the rows wrapper closes the Space. No top border or negative margin is
 //    needed, so loading and loaded states cannot stack adjacent rules.
 function SkeletonBar({
   type,
@@ -984,7 +984,7 @@ function formatExact(value: number): string {
   return value ? new Date(value).toLocaleString() : '';
 }
 
-function sessionRowStatus({ renameBusy, renameDraft, session, hasUnsent, draft, isOpen, seenAnswers, group }: {
+function sessionRowStatus({ renameBusy, renameDraft, session, hasUnsent, draft, isOpen, seenAnswers, space }: {
   renameBusy: boolean;
   renameDraft: string | null;
   session: Session;
@@ -992,7 +992,7 @@ function sessionRowStatus({ renameBusy, renameDraft, session, hasUnsent, draft, 
   draft: DraftMessage;
   isOpen: boolean;
   seenAnswers: number | undefined;
-  group: SessionGroup | null;
+  space: Space | null;
 }) {
   const title = sessionTitle(
     (renameBusy && renameDraft?.trim()) || session.title,
@@ -1011,10 +1011,10 @@ function sessionRowStatus({ renameBusy, renameDraft, session, hasUnsent, draft, 
   // abandoned session never comes. STOPPED takes the status mark for itself, ahead
   // of the NEW that mark would otherwise carry, so a cut-off row never says both.
   const stopped = !live && sessionWasStopped(session) && unread > 0;
-  const isPutAway = sessionIsArchived(session) || group?.archived_at != null;
+  const isPutAway = sessionIsArchived(session) || space?.archived_at != null;
   const status = statusLabel(session, stopped, hasUnsent, unread, isPutAway);
   // A row in a Space carries its colour as a 4px leading rail.
-  const hasRail = group !== null;
+  const hasRail = space !== null;
   return { title, unread, isPutAway, status, hasRail };
 }
 
@@ -1058,15 +1058,15 @@ function useSessionTransfer({ commands, session, conn }: {
   return { setForkError, setCopyError, forkBusy, forkError, forkSession, copyError, copySessionId };
 }
 
-function filingActions({ commands, group, isPutAway, toggleArchive, session, conn }: {
+function filingActions({ commands, space, isPutAway, toggleArchive, session, conn }: {
   commands: SessionRowCommands;
-  group: SessionGroup | null;
+  space: Space | null;
   isPutAway: boolean;
   toggleArchive: () => void;
   session: Session;
   conn: GatewayConn;
 }) {
-  const archiving: SwipeAction[] = commands.archive && group?.archived_at == null
+  const archiving: SwipeAction[] = commands.archive && space?.archived_at == null
     ? [
         {
           key: 'archive',
@@ -1085,12 +1085,12 @@ function filingActions({ commands, group, isPutAway, toggleArchive, session, con
     icon: <FolderPlusIcon className="size-4" />,
     onSelect: (anchor, onBack) => commands.chooseSpaces?.(session, conn, anchor, onBack),
   });
-  if (group && commands.leaveSpace) filing.push({
+  if (space && commands.leaveSpace) filing.push({
     key: 'leave-space',
     menuGroup: 1,
     label: 'Remove from Space',
     icon: <ProjectsIcon className="size-4" />,
-    onSelect: () => commands.leaveSpace?.(session, conn, group.id),
+    onSelect: () => commands.leaveSpace?.(session, conn, space.id),
   });
   // WHAT THIS ROW STANDS, measured as the question is asked. The two answers carry
   // a 48px floor of their own, and this row is TALLER than that floor whenever its
@@ -1148,8 +1148,8 @@ function UsageSources({ usage }: {
   );
 }
 
-function useRowArchive({ group, session, commands, isPutAway, conn }: {
-  group: SessionGroup | null;
+function useRowArchive({ space, session, commands, isPutAway, conn }: {
+  space: Space | null;
   session: Session;
   commands: SessionRowCommands;
   isPutAway: boolean;
@@ -1180,7 +1180,7 @@ function useRowArchive({ group, session, commands, isPutAway, conn }: {
       }
     })();
   };
-  const { archiving, filing } = filingActions({ commands, group, isPutAway, toggleArchive, session, conn });
+  const { archiving, filing } = filingActions({ commands, space, isPutAway, toggleArchive, session, conn });
   return { archiveError, setArchiveError, archiving, filing };
 }
 
@@ -1359,16 +1359,16 @@ function useRowRename({ setRenameDraft, session, renameDraft, setRenameBusy, com
   };
 }
 
-function GroupRail({ hasRail, group }: {
+function SpaceRail({ hasRail, space }: {
   hasRail: boolean;
-  group: SessionGroup | null;
+  space: Space | null;
 }) {
   return (
     <>
       {hasRail && (
         <span className="flex shrink-0 items-stretch">
-          <span aria-hidden className={`w-1 ${groupSwatch(group?.color ?? null)}`} />
-          <span className="sr-only">{`In Space ${group?.name ? group.name : 'unnamed'}`}</span>
+          <span aria-hidden className={`w-1 ${spaceSwatch(space?.color ?? null)}`} />
+          <span className="sr-only">{`In Space ${space?.name ? space.name : 'unnamed'}`}</span>
         </span>
       )}
     </>

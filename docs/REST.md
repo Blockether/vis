@@ -18,13 +18,13 @@ Owner: `crates/gateway/vis-gateway-core/src/routes/agents.rs`. Use cases: [Counc
 
 | Route | Body or query | Result |
 |---|---|---|
-| `GET /v1/sessions/:sid/council` | `group_id` | `default_group_id`, and `activation_id` of the running turn or null. |
-| `GET /v1/sessions/:sid/council/members` | `group_id` | Active sessions: `session_id`, `title`, `state`. |
-| `GET /v1/sessions/:sid/council/threads` | `after`, `limit`, `group_id` | Thread roots without content. |
-| `GET /v1/sessions/:sid/council/entries` | `after`, `limit`, `thread_id`, `group_id` | A page of entries. `after` is the last entry ID. `limit` is 1 to 50. |
-| `GET /v1/sessions/:sid/council/entries/:entry-id` | `group_id` | One entry with its replies. |
-| `POST /v1/sessions/:sid/council/entries` | `content`, `activation_id`, `title`, `thread_id`, `reply_to`, `ping`, `reply_required`, `idempotency_key`, `files`, `group_id` | Publishes as `:sid`. `activation_id` must be the running turn of `:sid`, else `409 inactive-session`. |
-| `POST /v1/sessions/:sid/council/wake` | `content`, `title`, `thread_id`, `idempotency_key`, `group_id` | Pings `:sid` itself. Works after its turn ends. |
+| `GET /v1/sessions/:sid/council` | `space_id` | `space_ids`, and `activation_id` of the running turn or null. |
+| `GET /v1/sessions/:sid/council/members` | `space_id` | Active sessions: `session_id`, `title`, `state`. |
+| `GET /v1/sessions/:sid/council/threads` | `after`, `limit`, `space_id` | Thread roots without content. |
+| `GET /v1/sessions/:sid/council/entries` | `after`, `limit`, `thread_id`, `space_id` | A page of entries. `after` is the last entry ID. `limit` is 1 to 50. |
+| `GET /v1/sessions/:sid/council/entries/:entry-id` | `space_id` | One entry with its replies. |
+| `POST /v1/sessions/:sid/council/entries` | `content`, `activation_id`, `title`, `thread_id`, `reply_to`, `ping`, `reply_required`, `idempotency_key`, `files`, `space_id` | Publishes as `:sid`. `activation_id` must be the running turn of `:sid`, else `409 inactive-session`. |
+| `POST /v1/sessions/:sid/council/wake` | `content`, `title`, `thread_id`, `idempotency_key`, `space_id` | Pings `:sid` itself. Works after its turn ends. |
 | `POST /v1/sessions/:sid/council/changed` | `after` | A `CouncilWatch` task for requests from children of `:sid`. |
 
 The gateway admits one person. Every client with the gateway token may act as any session,

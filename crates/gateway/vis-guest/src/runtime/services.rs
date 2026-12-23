@@ -187,14 +187,14 @@ type CouncilRead = (
 );
 
 const COUNCIL_READS: &[CouncilRead] = &[
-    ("council.threads", &[], &["group_id", "after", "limit"]),
+    ("council.threads", &[], &["space_id", "after", "limit"]),
     (
         "council.read",
         &[],
-        &["group_id", "thread_id", "after", "limit"],
+        &["space_id", "thread_id", "after", "limit"],
     ),
-    ("council.get", &["entry_id"], &["group_id"]),
-    ("council.members", &[], &["group_id"]),
+    ("council.get", &["entry_id"], &["space_id"]),
+    ("council.members", &[], &["space_id"]),
 ];
 
 pub fn council_read_options(name: &str) -> Option<&'static [&'static str]> {

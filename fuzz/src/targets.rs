@@ -219,11 +219,11 @@ pub fn base64_text(data: &[u8]) {
 pub fn space_id(data: &[u8]) {
     let text = String::from_utf8_lossy(data);
     let _ = id::is_uuid(&text);
-    let Some(space) = id::SpaceId::parse(&text) else {
+    let Some(space) = id::SharedSpaceId::parse(&text) else {
         return;
     };
     assert!(
-        id::SpaceId::from_bytes(space.to_bytes()).as_str() == space.as_str(),
+        id::SharedSpaceId::from_bytes(space.to_bytes()).as_str() == space.as_str(),
         "a parsed space id changed its bytes"
     );
 }

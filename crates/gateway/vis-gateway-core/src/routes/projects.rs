@@ -52,11 +52,11 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
             .project_list(req.query_str("owner"), archived(req)?)
             .await?;
         let mut payload = json!({"projects": projects});
-        if req.query_raw("include").as_deref() == Some("groups") {
-            payload["session_groups"] = json!(
+        if req.query_raw("include").as_deref() == Some("spaces") {
+            payload["spaces"] = json!(
                 g.services()
                     .store
-                    .group_list(req.query_str("owner"), Archive::Include)
+                    .space_list(req.query_str("owner"), Archive::Include)
                     .await?
             );
         }
@@ -211,7 +211,7 @@ pub(super) async fn overview(
         .store
         .project_list(None, Archive::Exclude)
         .await?;
-    let archived_groups = sessions::archive_groups(g).await?;
+    let archived_spaces = sessions::archive_spaces(g).await?;
     let marks = g
         .services()
         .store
@@ -222,7 +222,7 @@ pub(super) async fn overview(
     let mut unfiled = Vec::new();
     for s in facts
         .iter()
-        .filter(|s| sessions::listed(g, s, dirty) && !sessions::is_archived(s, &archived_groups))
+        .filter(|s| sessions::listed(g, s, dirty) && !sessions::is_archived(s, &archived_spaces))
     {
         if s.session.project_id.is_none() {
             unfiled.push(s);
@@ -239,7 +239,7 @@ pub(super) async fn overview(
         let mut activity = 0;
         for s in facts.iter().filter(|s| {
             sessions::listed(g, s, dirty)
-                && !sessions::is_archived(s, &archived_groups)
+                && !sessions::is_archived(s, &archived_spaces)
                 && s.session.project_id.as_deref() == p.as_ref().map(|p| p.id.as_str())
         }) {
             counts[0] += 1;

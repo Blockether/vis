@@ -402,7 +402,7 @@ The command imports into the current folder by default.
 | Option | Effect |
 |---|---|
 | `--root DIR` | Use `DIR` as the project folder. |
-| `--group ID` | Import into the Private Space with that local group ID. A space has no folder of its own. |
+| `--space ID` | Import into the Private Space with that ID. A space has no folder of its own. |
 | `--key KEY` | Import once. Repeating the key prints the first session. |
 
 The import uses the new computer's permissions. **Session snapshot limit** defaults to 1 GiB. See [snapshot contents, limits, and API calls](sessions-api.md#save-and-restore-a-session-snapshot).

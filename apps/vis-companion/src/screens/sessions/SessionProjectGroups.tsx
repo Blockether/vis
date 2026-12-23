@@ -13,7 +13,7 @@ import {
   useProjectSource,
   usePageWindow,
   useDisclosure,
-  useGroupPages,
+  useSpacePages,
   useProjectPage,
   getPageBounds,
 } from './project-pages';
@@ -22,14 +22,14 @@ import {
   getMatchingShelves,
   useVisibleRows,
   useFollowStar,
-  useGroupCatalog,
-  useMatchedGroups,
-  useGroupBands,
+  useSpaceCatalog,
+  useMatchedSpaces,
+  useSpaceBands,
   useFiledRows,
-  useMissingGroups,
+  useMissingSpaces,
 } from './project-rows';
 import { useSelectionScope, getRowSelection, useSelectionEvents } from './project-selection';
-import { useGroupMenu, getGroupActions, useProjectPicks } from './project-actions';
+import { useSpaceActionsMenu, getSpaceActions, useProjectPicks } from './project-actions';
 import { useSessionFiling, useSpaceMenu, useBulkDrop, useRowCommands } from './session-filing';
 import { ProjectHeader, ProjectBands, LooseSessions } from './ProjectBands';
 import { ProjectActionsMenu, SessionSpacesMenu } from './ProjectMenus';
@@ -46,13 +46,13 @@ import type { NestedSession } from './agent-nesting';
  * Whether the Spaces are painted (only when there are some, and not during a query), and
  * whether a header stands over them for the archive and its pager.
  */
-function groupSet(
+function spaceSet(
   searching: boolean,
-  hasGroups: boolean,
+  hasSpaces: boolean,
   isRevealing: boolean,
   pageCount: number,
 ): { isPainted: boolean; hasHeader: boolean } {
-  const hasSet = hasGroups || isRevealing || pageCount > 1;
+  const hasSet = hasSpaces || isRevealing || pageCount > 1;
   const hasHeader = isRevealing || pageCount > 1;
   return { isPainted: !searching && hasSet, hasHeader: !searching && hasHeader };
 }
@@ -127,7 +127,7 @@ export function PinnedSessions({ rows, context }: { rows: PinnedRow[]; context: 
           <SessionRow
             key={key}
             session={session}
-            group={null}
+            space={null}
             draft={drafts[draftMessageKey(getClient(conn).base, session.id)] ?? EMPTY_DRAFT_MESSAGE}
             conn={conn}
             needle=""
@@ -173,10 +173,10 @@ export type ProjectGroupReading = {
 /** One project-creation lifecycle, shared so headers report the request they started. */
 export type ProjectCreation = {
   state: { at: string | null; label: string } | null;
-  /** `groupId` starts the session inside that group, not loose in the project. */
-  start: (conn: GatewayConn, root: string, groupId?: string) => Promise<void>;
-  /** Import a session file into `root` and, if given, `groupId`. */
-  importSnapshot: (conn: GatewayConn, root: string, groupId?: string) => void;
+  /** `spaceId` starts the session inside that Space, not loose in the project. */
+  start: (conn: GatewayConn, root: string, spaceId?: string) => Promise<void>;
+  /** Import a session file into `root` and, if given, `spaceId`. */
+  importSnapshot: (conn: GatewayConn, root: string, spaceId?: string) => void;
 };
 
 /**
@@ -228,8 +228,8 @@ function getSessionRows(
   {
     conn, drafts, needle, rowActions, openRow, previewId, readFloors, base, pendingDeleteId,
   }: ReturnType<typeof useProjectSource>,
-  { isGroupRevealing, isSessionRevealing }: ReturnType<typeof usePageWindow>,
-  { groupById }: ReturnType<typeof useGroupBands>,
+  { isSpaceRevealing, isSessionRevealing }: ReturnType<typeof usePageWindow>,
+  { spaceById }: ReturnType<typeof useSpaceBands>,
   { sectionIds, selectedIds, selecting, selectedSet }: ReturnType<typeof getRowSelection>,
   { onRowPick, onRowSelectionClick }: ReturnType<typeof useSelectionEvents>,
   { spaceMenu }: ReturnType<typeof useSpaceMenu>,
@@ -268,7 +268,7 @@ function getSessionRows(
         inProject
         // A Space stands outside its project, so its sessions name theirs. Agents follow their leader.
         project={depth === 0 && space !== undefined ? projectLabel([session]) : undefined}
-        group={space === undefined ? null : groupById.get(space) ?? null}
+        space={space === undefined ? null : spaceById.get(space) ?? null}
         draft={drafts[draftMessageKey(base, session.id)] ?? EMPTY_DRAFT_MESSAGE}
         conn={conn}
         isPreviewed={previewId === session.id}
@@ -282,7 +282,7 @@ function getSessionRows(
         onPick={isPicking ? onRowPick : undefined}
         onSelectionClick={onRowSelectionClick}
         dragIds={selectedSet.has(session.id) ? selectedIds : undefined}
-        isDraggable={(!isPicking || hasHardwarePointer()) && !isMoving && (space === undefined ? !isSessionRevealing : !isGroupRevealing)}
+        isDraggable={(!isPicking || hasHardwarePointer()) && !isMoving && (space === undefined ? !isSessionRevealing : !isSpaceRevealing)}
       />
     );
   };
@@ -301,47 +301,47 @@ function getSessionRows(
 function getProjectLayout(
   { tally }: ReturnType<typeof useProjectSource>,
   {
-    isGroupRevealing, isSessionRevealing, groupArchived, setGroupPage, bandOffset, paged,
+    isSpaceRevealing, isSessionRevealing, spacesArchived, setSpacePage, bandOffset, paged,
   }: ReturnType<typeof usePageWindow>,
-  { groupTotal, groupsReady }: ReturnType<typeof useGroupPages>,
+  { spaceTotal, spacesReady }: ReturnType<typeof useSpacePages>,
   { isShowing, searching }: ReturnType<typeof useDisclosure>,
-  { groupPageCount, shownGroupPage }: ReturnType<typeof getPageBounds>,
-  { bands }: ReturnType<typeof useGroupBands>,
+  { spacePageCount, shownSpacePage }: ReturnType<typeof getPageBounds>,
+  { bands }: ReturnType<typeof useSpaceBands>,
   { listed }: ReturnType<typeof useSelectionScope>,
 ) {
   // The archived bands' own steps, over the set they move. The live wall, and an archive
   // that fits on one page, show none of this (`Pager`).
-  const groupPager =
-    groupPageCount > 1 ? (
+  const spacePager =
+    spacePageCount > 1 ? (
       <Pager
-        page={shownGroupPage}
-        pageCount={groupPageCount}
-        onPage={setGroupPage}
+        page={shownSpacePage}
+        pageCount={spacePageCount}
+        onPage={setSpacePage}
         label="Archived Spaces"
       />
     ) : null;
   // A HEADER SAYS ONLY THAT SOMETHING IS NEW. Work running is the normal state and
   // needs no word; how many sessions a project holds is not what a reader looks for.
   // An answer to read, or a question waiting on the human, marks the project.
-  const hasNews = !isGroupRevealing && !isSessionRevealing
+  const hasNews = !isSpaceRevealing && !isSessionRevealing
     && ((tally.unread ?? 0) > 0 || (tally.awaiting ?? 0) > 0);
-  // The project paints two sets: groups and loose sessions. A project without groups
-  // hides the Groups set; its header menu then creates the first group. A query
+  // The project paints two sets: Spaces and loose sessions. A project without Spaces
+  // hides the Spaces set; its header menu then creates the first Space. A query
   // shows one session set.
-  const hasGroups = bands.length > 0;
-  const groupView = groupSet(searching, hasGroups, isGroupRevealing, groupPageCount);
+  const hasSpaces = bands.length > 0;
+  const spaceView = spaceSet(searching, hasSpaces, isSpaceRevealing, spacePageCount);
   // `listed` was computed above so selection and the rendered list share one order.
   // Each archive answers for its own set, including when the other set has rows.
-  const emptyGroups =
-    isGroupRevealing &&
-    groupsReady?.view === groupArchived &&
-    groupsReady.offset === bandOffset &&
-    groupTotal === 0 &&
-    !hasGroups;
+  const emptySpaces =
+    isSpaceRevealing &&
+    spacesReady?.view === spacesArchived &&
+    spacesReady.offset === bandOffset &&
+    spaceTotal === 0 &&
+    !hasSpaces;
   const emptySessions = isSessionRevealing && paged !== null && listed.length === 0;
   const paintsSets = isShowing;
   return {
-    groupPager, hasNews, hasGroups, groupView, emptyGroups, emptySessions, paintsSets,
+    spacePager, hasNews, hasSpaces, spaceView, emptySpaces, emptySessions, paintsSets,
   };
 }
 
@@ -349,41 +349,41 @@ function useProjectView(props: ProjectGroupProps) {
   const projectSource = useProjectSource(props);
   const pageWindow = usePageWindow(projectSource);
   const disclosure = useDisclosure(props, projectSource);
-  const groupPages = useGroupPages(projectSource, pageWindow, disclosure);
-  const projectPage = useProjectPage(projectSource, pageWindow, groupPages, disclosure);
-  const pageBounds = getPageBounds(projectSource, pageWindow, groupPages, disclosure);
-  const projectRows = useProjectRows(projectSource, pageWindow, groupPages, disclosure, pageBounds);
-  const matchingShelves = getMatchingShelves(pageWindow, groupPages);
-  const visibleRows = useVisibleRows(projectSource, pageWindow, groupPages, disclosure, projectRows, matchingShelves);
+  const spacePages = useSpacePages(projectSource, pageWindow, disclosure);
+  const projectPage = useProjectPage(projectSource, pageWindow, spacePages, disclosure);
+  const pageBounds = getPageBounds(projectSource, pageWindow, spacePages, disclosure);
+  const projectRows = useProjectRows(projectSource, pageWindow, spacePages, disclosure, pageBounds);
+  const matchingShelves = getMatchingShelves(pageWindow, spacePages);
+  const visibleRows = useVisibleRows(projectSource, pageWindow, spacePages, disclosure, projectRows, matchingShelves);
   const followStar = useFollowStar(projectRows);
-  useGroupCatalog(projectSource, pageWindow, groupPages, disclosure, projectPage);
-  useMatchedGroups(pageWindow, groupPages, matchingShelves);
-  const groupBands = useGroupBands(pageWindow, groupPages, projectRows, followStar);
-  const filedRows = useFiledRows(projectSource, pageWindow, groupPages, disclosure, visibleRows, groupBands);
-  useMissingGroups(pageWindow, groupPages, matchingShelves, filedRows);
-  const selectionScope = useSelectionScope(projectSource, pageWindow, disclosure, visibleRows, groupBands, filedRows);
-  const rowSelection = getRowSelection(props, projectSource, disclosure, groupBands, selectionScope);
+  useSpaceCatalog(projectSource, pageWindow, spacePages, disclosure, projectPage);
+  useMatchedSpaces(pageWindow, spacePages, matchingShelves);
+  const spaceBands = useSpaceBands(pageWindow, spacePages, projectRows, followStar);
+  const filedRows = useFiledRows(projectSource, pageWindow, spacePages, disclosure, visibleRows, spaceBands);
+  useMissingSpaces(pageWindow, spacePages, matchingShelves, filedRows);
+  const selectionScope = useSelectionScope(projectSource, pageWindow, disclosure, visibleRows, spaceBands, filedRows);
+  const rowSelection = getRowSelection(props, projectSource, disclosure, spaceBands, selectionScope);
   const selectionEvents = useSelectionEvents(projectSource, visibleRows, selectionScope, rowSelection);
-  const groupMenu = useGroupMenu(groupPages, selectionScope, rowSelection);
-  const groupActions = getGroupActions(projectSource, groupPages, projectRows, visibleRows, groupMenu);
-  const projectPicks = useProjectPicks(props, projectSource, rowSelection, groupMenu);
+  const spaceActionsMenu = useSpaceActionsMenu(spacePages, selectionScope, rowSelection);
+  const spaceActions = getSpaceActions(projectSource, spacePages, projectRows, visibleRows, spaceActionsMenu);
+  const projectPicks = useProjectPicks(props, projectSource, rowSelection, spaceActionsMenu);
   const sessionFiling = useSessionFiling(
-    projectSource, groupPages, disclosure, projectRows, visibleRows, selectionEvents,
+    projectSource, spacePages, disclosure, projectRows, visibleRows, selectionEvents,
   );
   const spaceMenu = useSpaceMenu(projectRows, visibleRows);
-  const bulkDrop = useBulkDrop(projectSource, groupPages, visibleRows, selectionScope, sessionFiling);
+  const bulkDrop = useBulkDrop(projectSource, spacePages, visibleRows, selectionScope, sessionFiling);
   const rowCommands = useRowCommands(
     projectSource, projectRows, selectionEvents, sessionFiling, spaceMenu,
   );
   const sessionRows = getSessionRows(
-    projectSource, pageWindow, groupBands, rowSelection, selectionEvents, spaceMenu, rowCommands,
+    projectSource, pageWindow, spaceBands, rowSelection, selectionEvents, spaceMenu, rowCommands,
   );
   const projectLayout = getProjectLayout(
-    projectSource, pageWindow, groupPages, disclosure, pageBounds, groupBands, selectionScope,
+    projectSource, pageWindow, spacePages, disclosure, pageBounds, spaceBands, selectionScope,
   );
   return {
-    props, projectSource, pageWindow, disclosure, groupPages, pageBounds, projectRows, visibleRows,
-    followStar, groupBands, filedRows, selectionScope, rowSelection, selectionEvents, groupMenu, groupActions,
+    props, projectSource, pageWindow, disclosure, spacePages, pageBounds, projectRows, visibleRows,
+    followStar, spaceBands, filedRows, selectionScope, rowSelection, selectionEvents, spaceActionsMenu, spaceActions,
     projectPicks, sessionFiling, spaceMenu, bulkDrop, sessionRows, projectLayout,
   };
 }
@@ -391,12 +391,12 @@ function useProjectView(props: ProjectGroupProps) {
 export type ProjectView = ReturnType<typeof useProjectView>;
 
 // Memoised: a 5.5s poll that changes nothing returns the SAME row objects
-// (`reconcileSessions`), so an unchanged group must not re-render its rows.
+// (`reconcileSessions`), so an unchanged Space must not re-render its rows.
 export const ProjectGroup = memo(function ProjectGroup(props: ProjectGroupProps) {
   const view = useProjectView(props);
   const { project, root, conn, getClient } = view.projectSource;
   const { rowsRef } = view.followStar;
-  const { settingsTarget, setSettingsTarget } = view.groupMenu;
+  const { settingsTarget, setSettingsTarget } = view.spaceActionsMenu;
   const { isPicked, sectionRef } = view.projectPicks;
   const { dropFailure } = view.sessionFiling;
   const { paintsSets } = view.projectLayout;
@@ -463,13 +463,13 @@ export const MachineSpaces = memo(function MachineSpaces({ projects, ...props }:
   const view = useProjectView({ ...props, group, initiallyOpen: true });
   const { isVisible } = props.reading;
   const { rowsRef } = view.followStar;
-  const { menu, openMenu } = view.groupMenu;
+  const { menu, openMenu } = view.spaceActionsMenu;
   const { dropFailure } = view.sessionFiling;
   const [open, setOpen] = useState(() => readProjectFold('spaces') ?? true);
   const [asked, ask] = useState<{ id: string }>();
   const revealed = useRef<{ id: string }>(undefined);
   const find = useCallback(
-    (id: string) => rowsRef.current?.querySelector(`[${MOTION_KEY}="${CSS.escape(`group:${id}`)}"]`),
+    (id: string) => rowsRef.current?.querySelector(`[${MOTION_KEY}="${CSS.escape(`space:${id}`)}"]`),
     [rowsRef],
   );
   useEffect(() => onSpaceReveal((id) => {

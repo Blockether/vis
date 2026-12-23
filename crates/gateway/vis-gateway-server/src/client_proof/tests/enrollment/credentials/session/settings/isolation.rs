@@ -52,7 +52,7 @@ fn private_preferences_stay_with_the_session_in_every_space() {
             .unwrap()
             .id;
         let [first, second] = ["first", "second"]
-            .map(|name| store.group_create(Some(&rows[0].1), name, None).unwrap().id);
+            .map(|name| store.space_create(Some(&rows[0].1), name, None).unwrap().id);
         let [alice, bob] = [0, 1].map(|i| {
             let c = clients.client(i);
             let id = Sessions {
@@ -75,8 +75,8 @@ fn private_preferences_stay_with_the_session_in_every_space() {
         });
         seed(&alice);
         store.session_set_project(&alice, Some(&project)).unwrap();
-        store.group_add_session(&first, &alice).unwrap();
-        assert!(store.group_add_session(&first, &bob).is_err());
+        store.space_add_session(&first, &alice).unwrap();
+        assert!(store.space_add_session(&first, &bob).is_err());
         // A shared grant does not make Bob an owner. Give his positive
         // control a distinct private project, not a second owner row.
         let other = store
@@ -151,9 +151,9 @@ fn private_preferences_stay_with_the_session_in_every_space() {
         };
         check_shared(&store);
         assert!(!read(&store).bash);
-        store.group_add_session(&second, &alice).unwrap();
+        store.space_add_session(&second, &alice).unwrap();
         assert!(!read(&store).bash);
-        store.group_remove_session(&first, &alice).unwrap();
+        store.space_remove_session(&first, &alice).unwrap();
         assert!(!read(&store).bash);
         drop(store);
         let store = SqliteStore::open(&path).unwrap();
@@ -208,7 +208,7 @@ fn private_preferences_stay_with_the_session_in_every_space() {
             }
         }
         assert!(call(&store, 0, sid, Request::Edit(&reset)).unwrap().bash);
-        store.group_add_session(&first, &alice).unwrap();
+        store.space_add_session(&first, &alice).unwrap();
         assert!(read(&store).bash);
         for id in [&legacy, &alice, &fork] {
             let stored = store.session_settings(id).unwrap();

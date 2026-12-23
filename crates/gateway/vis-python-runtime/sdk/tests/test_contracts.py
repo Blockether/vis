@@ -325,7 +325,7 @@ _RECORD_NAMES = frozenset(
         "CouncilMember",
         "CouncilThread",
         "Session",
-        "SessionGroup",
+        "Space",
         "SessionModel",
         "Transcript",
         "Turn",

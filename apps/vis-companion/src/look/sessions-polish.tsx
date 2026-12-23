@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { renderSessionsScreen } from '../screens/sessions-screen-harness';
-import type { Session, SessionGroup } from '../lib/wire.generated';
-import { projectTally, sessionGroup, sessionRow } from '../test-wire';
+import type { Session, Space } from '../lib/wire.generated';
+import { projectTally, spaceRow, sessionRow } from '../test-wire';
 
 /**
  * The Sessions list as it stands (`now`) and a proposed polish (`polish`) on the same components.
@@ -9,9 +9,9 @@ import { projectTally, sessionGroup, sessionRow } from '../test-wire';
  */
 const ROOT = '/Users/dev/vis';
 const ago = (minutes: number) => Date.now() - minutes * 60_000;
-const GROUPS: SessionGroup[] = [
-  sessionGroup({ id: 'g-ui', name: 'Refactor UI', color: 'blue', session_count: 3 }),
-  sessionGroup({ id: 'g-gw', name: 'Gateway', color: 'amber', session_count: 2 }),
+const GROUPS: Space[] = [
+  spaceRow({ id: 'g-ui', name: 'Refactor UI', color: 'blue', session_count: 3 }),
+  spaceRow({ id: 'g-gw', name: 'Gateway', color: 'amber', session_count: 2 }),
 ];
 const ROWS: Session[] = ([
   ['1fa3f991', 'Usuwanie napisów z interfejsu', 4, 3, 'g-ui'],
@@ -22,7 +22,7 @@ const ROWS: Session[] = ([
   ['b81f0c3e', 'Release notes v0.5.36', 2, 2900, null],
   ['c3d2e1f0', 'Fix flaky TUI test', 5, 4000, null],
 ] satisfies [string, string, number, number, string | null][]).map(([id, title, turns, minutes, group]) =>
-  sessionRow({ id: `${id}-0000-4000-8000-000000000000`, title, turn_count: turns, modified_at: ago(minutes), root: ROOT, project_id: 'p-vis', group_ids: group ? [group] : [] }),
+  sessionRow({ id: `${id}-0000-4000-8000-000000000000`, title, turn_count: turns, modified_at: ago(minutes), root: ROOT, project_id: 'p-vis', space_ids: group ? [group] : [] }),
 );
 
 const TOWER: Session[] = ['Bench nightly', 'Index rebuild', 'Disk alert'].map((title, i) =>
@@ -39,19 +39,19 @@ const POLISH = `
 section[data-project-root] > header { min-height: 2.75rem; }
 section[data-project-root] > header [class*="spacing-"] { letter-spacing: var(--preview-spacing); text-transform: none; }
 /* No Groups band: the coloured rails already say it. */
-section[data-project-root] .bg-set-groups.min-h-11 { display: none; }
+section[data-project-root] .bg-set-spaces.min-h-11 { display: none; }
 /* Loose sessions: a quiet caption instead of a full band. */
 section[data-project-root] .bg-set-sessions.min-h-11 { min-height: 1.75rem; background: transparent; border-bottom-color: transparent; }
 section[data-project-root] .bg-set-sessions.min-h-11 > span:first-child { font-size: var(--preview-caption); letter-spacing: var(--preview-group-spacing); text-transform: uppercase; color: var(--dialog-hint); font-weight: var(--preview-label); }
 /* Group band: taller than its rows, the name one step heavier. */
-section[data-project-root] .bg-set-groups.items-stretch { min-height: 2.25rem; }
-section[data-project-root] .bg-set-groups.items-stretch [title] { font-weight: var(--preview-strong); }
+section[data-project-root] .bg-set-spaces.items-stretch { min-height: 2.25rem; }
+section[data-project-root] .bg-set-spaces.items-stretch [title] { font-weight: var(--preview-strong); }
 /* Rows: no hash; the menu shows on hover or focus only. */
 section[data-project-root] .truncate.figures-table { display: none; }
 @media (hover: hover) {
-  section[data-project-root] .bg-set-groups button[aria-label^="Actions for"] { opacity: 0; }
-  section[data-project-root] .bg-set-groups:hover button[aria-label^="Actions for"],
-  section[data-project-root] .bg-set-groups:focus-within button[aria-label^="Actions for"] { opacity: 1; }
+  section[data-project-root] .bg-set-spaces button[aria-label^="Actions for"] { opacity: 0; }
+  section[data-project-root] .bg-set-spaces:hover button[aria-label^="Actions for"],
+  section[data-project-root] .bg-set-spaces:focus-within button[aria-label^="Actions for"] { opacity: 1; }
 }
 `;
 
@@ -85,12 +85,12 @@ section[data-project-root] .bg-set-sessions.min-h-11 > span:first-child { font-w
 `,
   /* Rows A: no Groups band, no hash, no turn count. Two lines stay; the second is the time only. */
   rowsA: `
-section[data-project-root] .bg-set-groups.min-h-11 { display: none; }
+section[data-project-root] .bg-set-spaces.min-h-11 { display: none; }
 section[data-project-root] span.col-start-1.row-start-2 > span:nth-child(-n+3) { display: none; }
 `,
   /* Rows B: the same, and the time moves up beside the status, so a row is one line. */
   rowsB: `
-section[data-project-root] .bg-set-groups.min-h-11 { display: none; }
+section[data-project-root] .bg-set-spaces.min-h-11 { display: none; }
 section[data-project-root] span.col-start-1.row-start-2 > span:nth-child(-n+3) { display: none; }
 
 section[data-project-root] span.col-start-1.row-start-2 { display: none; }
@@ -99,7 +99,7 @@ section[data-project-root] span.col-start-2.col-end-4.row-start-2 { grid-row-sta
   /* One line, like the thread lists of t3code or Zed: title, then a short age, muted, on the
      right. IDLE says nothing, so it is not drawn; a state that matters keeps its word. */
   line: `
-section[data-project-root] .bg-set-groups.min-h-11 { display: none; }
+section[data-project-root] .bg-set-spaces.min-h-11 { display: none; }
 section[data-project-root] span.col-start-1.row-start-2 > span:nth-child(-n+3) { display: none; }
 
 section[data-project-root] span.col-start-1.row-start-2 { display: none; }
@@ -112,7 +112,7 @@ section[data-project-root] [data-idle] { display: none; }
   tight: `
 section[data-project-root] .min-h-12 { min-height: 2.5rem; padding-block: var(--layout-xs); }
 @media (hover: hover) and (pointer: fine) { section[data-project-root] .min-h-12 { min-height: 1.75rem; padding-block: 0; } }
-section[data-project-root] .bg-set-groups.items-stretch { min-height: 2.5rem; }
+section[data-project-root] .bg-set-spaces.items-stretch { min-height: 2.5rem; }
 section[data-project-root] .bg-set-sessions.min-h-9 { min-height: 2rem; }
 section[data-project-root] > header { min-height: 3rem; }
 `,
@@ -124,12 +124,12 @@ section[data-project-root] .group.flex.items-stretch:not(:has(> span > span.w-1)
 `,
   /* Plain: the Sessions band is drawn as a group band (same paper, height and rule); loose rows have no rail. */
   plain: `
-section[data-project-root] [class*="border-t-2"].bg-project-header { background: var(--color-set-groups); border-top-width: 1px; border-top-color: var(--color-edge-strong); min-height: 2.5rem; }
+section[data-project-root] [class*="border-t-2"].bg-project-header { background: var(--color-set-spaces); border-top-width: 1px; border-top-color: var(--color-edge-strong); min-height: 2.5rem; }
 section[data-project-root] [class*="border-t-2"].bg-project-header > span:first-child { font-weight: var(--preview-strong); }
 `,
   /* Ink: the same band, and the loose set carries a rail in text ink, so it reads as the set without a colour. */
   ink: `
-section[data-project-root] [class*="border-t-2"].bg-project-header { background: var(--color-set-groups); border-top-width: 1px; border-top-color: var(--color-edge-strong); min-height: 2.5rem; box-shadow: inset 0.25rem 0 0 0 var(--fg); }
+section[data-project-root] [class*="border-t-2"].bg-project-header { background: var(--color-set-spaces); border-top-width: 1px; border-top-color: var(--color-edge-strong); min-height: 2.5rem; box-shadow: inset 0.25rem 0 0 0 var(--fg); }
 section[data-project-root] [class*="border-t-2"].bg-project-header > span:first-child { font-weight: var(--preview-strong); }
 section[data-project-root] .group.flex.items-stretch:not(:has(> span > span.w-1)) { box-shadow: inset 0.25rem 0 0 0 var(--fg); }
 `,
@@ -172,7 +172,7 @@ export function SessionsPolishScene({ state: asked, ready }: { state: string; re
         : state === 'chip' || state === 'real' || state === 'line' || state.startsWith('rows') ? ROWS.map((row, i) => (i === 0 || i === 3 ? { ...row, is_unread: true } : row)) : ROWS;
       const view = renderSessionsScreen({
         machines: [
-          { label: 'mac', sessions: rows, groups: GROUPS, projects: [projectTally({ root: ROOT, project_id: 'p-vis', name: 'vis', session_count: rows.length, live_count: 0, awaiting_count: 0, last_activity_ms: Date.now() })] },
+          { label: 'mac', sessions: rows, spaces: GROUPS, projects: [projectTally({ root: ROOT, project_id: 'p-vis', name: 'vis', session_count: rows.length, live_count: 0, awaiting_count: 0, last_activity_ms: Date.now() })] },
           ...(state === 'chip' || state === 'mark' || state === 'real' || state === 'line' || state.startsWith('rows') ? [{ label: 'tower', sessions: TOWER }] : []),
         ],
       });

@@ -10,13 +10,13 @@ import { MachineSpaces, ProjectGroup, type SessionRowsContext } from './SessionP
 
 const conn = STORY_FLEET_CONNS[0];
 const ROOT = STORY_NEWER_PROJECT.root;
-const GROUP = 'status-group';
+const GROUP = 'status-space';
 const NAME = 'Work needing attention';
 
 function row(id: string, changes: Partial<Session> = {}): Session {
   return {
     ...STORY_NEWER_PROJECT.rows[0],
-    id, title: id, group_ids: [GROUP], live: false, is_awaiting_input: false,
+    id, title: id, space_ids: [GROUP], live: false, is_awaiting_input: false,
     awaiting_input_count: 0, is_unread: false, unread_answers: 0,
     answer_count: 6, archived_at: null, ...changes,
   };
@@ -30,20 +30,20 @@ function statusRows(): Session[] {
     row('new-a', { is_unread: true, unread_answers: 5 }),
     row('new-b', { is_unread: true, unread_answers: 1 }),
     ...Array.from({ length: 9 }, (_, index) => row(`idle-${index}`)),
-    row('other-running', { group_ids: ['other-group'], live: true }),
+    row('other-running', { space_ids: ['other-space'], live: true }),
   ];
 }
 
 function mount(initialRows = statusRows()) {
   const server = { rows: initialRows };
   const loose = Array.from({ length: 21 }, (_, index) => row(`loose-${index}`, {
-    group_ids: [], is_unread: true, unread_answers: 1,
+    space_ids: [], is_unread: true, unread_answers: 1,
   }));
   const client = {
     base: conn.url,
     heldProjectPage: () => null,
-    heldSessionGroups: () => null,
-    headSessionGroups: () => null,
+    heldSpaces: () => null,
+    headSpaces: () => null,
     isSessionDeleted: () => false,
     listProjectPage: vi.fn(async (_root: string, limit: number, after: string) => {
       const start = after ? Number(after.replace('after-', '')) : 0;
@@ -51,16 +51,16 @@ function mount(initialRows = statusRows()) {
         rows: loose.slice(start, start + limit), total: loose.length,
         // The same HITL row can occur in both sidecars. Count that session once.
         awaiting: server.rows.filter((session) => session.is_awaiting_input),
-        grouped: after ? [] : server.rows,
+        spaceSessions: after ? [] : server.rows,
         nextCursor: start + limit < loose.length ? `after-${start + limit}` : '',
       };
     }),
-    listSessionGroups: vi.fn(async () => ({
-      groups: [
+    listSpaces: vi.fn(async () => ({
+      spaces: [
         { id: GROUP, name: NAME, color: 'blue',
-          session_count: server.rows.filter((session) => session.group_ids?.includes(GROUP)).length },
-        { id: 'other-group', name: 'Other work', color: null, session_count: 1 },
-        { id: 'empty-group', name: 'Empty work', color: null, session_count: 0 },
+          session_count: server.rows.filter((session) => session.space_ids?.includes(GROUP)).length },
+        { id: 'other-space', name: 'Other work', color: null, session_count: 1 },
+        { id: 'empty-space', name: 'Empty work', color: null, session_count: 0 },
       ],
       total: 3, session_total: server.rows.length, offset: 0, limit: null, has_more: false,
     })),
@@ -183,7 +183,7 @@ describe('session group status counts', () => {
   it('removes zero badges after sessions move to another group', async () => {
     const { server, update } = mount([row('input', { live: true, is_awaiting_input: true })]);
     await waitFor(() => expectCounts(1, 0, 0));
-    server.rows = server.rows.map((session) => ({ ...session, group_ids: ['other-group'] }));
+    server.rows = server.rows.map((session) => ({ ...session, space_ids: ['other-space'] }));
     update({}, true);
     await waitFor(() => {
       expectCounts(0, 0, 0);

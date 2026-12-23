@@ -156,7 +156,6 @@ pub fn static_values(kind: &str) -> Option<&'static [(&'static str, &'static str
             ("local", "Private .vis/config.yml of this directory."),
             ("project", "Shared .mcp.json."),
             ("user", "All your projects."),
-            ("group", "A group, with --target-id."),
             ("session", "A session, with --target-id."),
         ],
         "transports" => &[("stdio", ""), ("http", ""), ("sse", "")],

@@ -3,7 +3,7 @@ use crate::{
     Config, Ports,
     ports::Readiness,
     services::{Routing, Services},
-    store::{Group, Session, SettingOwner, Settings, Store, StoreFuture},
+    store::{Session, SettingOwner, Settings, Space, Store, StoreFuture},
     testing::{CountedIds, InlineSpawner, ManualClock, ready},
     turns::Turns,
 };
@@ -26,7 +26,7 @@ fn facts(id: String) -> SessionFacts {
             owner_id: None,
             project_id: None,
             project_position: 0,
-            group_ids: vec!["group".into()],
+            space_ids: vec!["space".into()],
             favorite_rank: None,
             archived_at: None,
             origin: None,
@@ -132,7 +132,7 @@ impl Store for Scheduler {
             let mut row = facts(id);
             row.turn_count = turn_count;
             if let Some((project, scope)) = &self.scope {
-                row.session.group_ids = (!project).then(|| scope.clone()).into_iter().collect();
+                row.session.space_ids = (!project).then(|| scope.clone()).into_iter().collect();
                 row.session.project_id = project.then(|| scope.clone());
             }
             Ok(Some(row))
@@ -143,7 +143,7 @@ impl Store for Scheduler {
         Box::pin(async { Ok(Settings::new()) })
     }
 
-    fn group_get(&self, _: String) -> StoreFuture<'_, Option<Group>> {
+    fn space_get(&self, _: String) -> StoreFuture<'_, Option<Space>> {
         Box::pin(async { Ok(None) })
     }
 
@@ -271,17 +271,17 @@ fn explicit_space_id_never_selects_a_local_council() {
     let id = "space:0123456789abcdef0123456789abcdef";
     let gw = gateway(Rc::default());
     assert_eq!(
-        ready(council::group(&gw, LEADER, None, None)).unwrap(),
-        "group"
+        ready(council::space(&gw, LEADER, None, None)).unwrap(),
+        "space"
     );
-    assert!(ready(council::group(&gw, LEADER, Some(id), None)).is_err());
+    assert!(ready(council::space(&gw, LEADER, Some(id), None)).is_err());
     for project in [false, true] {
         let gw = gateway(Rc::new(Scheduler {
             scope: Some((project, id.into())),
             ..Default::default()
         }));
         for requested in [None, Some(id)] {
-            assert!(ready(council::group(&gw, LEADER, requested, None)).is_err());
+            assert!(ready(council::space(&gw, LEADER, requested, None)).is_err());
         }
     }
 }

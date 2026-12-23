@@ -33,7 +33,7 @@ export function SessionStatusScene({ ready }: { state: string; ready: () => void
         <SessionRow
           key={row.id}
           session={sessionRow({ ...STORY_SESSION_ROW, ...idle, ...row.session, id: row.id, title: row.title, modified_at: Date.parse(ago(row.minutes)) }) as Session}
-          group={null}
+          space={null}
           draft={row.draft ? { ...EMPTY_DRAFT_MESSAGE, text: row.draft } : EMPTY_DRAFT_MESSAGE}
           conn={STORY_GATEWAYS[0]}
           needle=""

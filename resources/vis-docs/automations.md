@@ -38,7 +38,7 @@ Manual and webhook runs share 8 queue slots. Once full, new runs get `queue_full
 | `mode` | What a run does |
 |---|---|
 | `session` | Adds a turn to `session_id`. If missing, fails with `The target session does not exist.` |
-| `new` | Keeps a new session per run. Set its project folder with `root` and sidebar group with `group_id`. |
+| `new` | Keeps a new session per run. Set its project folder with `root` and Private Space with `space_id`. |
 | `temporary` | Deletes the new session after the run and keeps the answer in the run record. |
 | `persistent` | Reuses the first run's session. If deleted, the next run creates another. Set its project folder with `root`. |
 

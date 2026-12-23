@@ -92,9 +92,9 @@ async fn space(store: &NativeStore, name: &'static str, sessions: &[String]) -> 
     let sessions = sessions.to_vec();
     store
         .call(move |w| {
-            let id = w.db.group_create(None, name, None)?.id;
+            let id = w.db.space_create(None, name, None)?.id;
             for sid in &sessions {
-                w.db.group_add_session(&id, sid)?;
+                w.db.space_add_session(&id, sid)?;
             }
             Ok(id)
         })
@@ -161,7 +161,7 @@ async fn a_published_vault_secret_is_masked_before_it_is_stored() {
     let id = entry["entry_id"].as_i64().unwrap();
     let stored = store.council_get(id).await.unwrap().unwrap();
     assert!(!stored.to_string().contains(VALUE), "{stored}");
-    let group = entry["group_id"].as_str().unwrap().to_owned();
+    let group = entry["space_id"].as_str().unwrap().to_owned();
     let shown = store
         .council_input(ids[1].clone(), vec![group])
         .await
@@ -394,25 +394,17 @@ async fn a_deleted_subagent_leaves_the_team_of_its_leader_once() {
 
     // One event for all the subagents that a group takes along.
     let project = lead["project_id"].as_str().unwrap().to_owned();
-    let group = call(
-        &g,
-        "POST",
-        "/v1/session-groups",
-        json!({"name":"Reads"}),
-        201,
-        None,
-    )
-    .await;
+    let group = call(&g, "POST", "/v1/spaces", json!({"name":"Reads"}), 201, None).await;
     let group = group["id"].as_str().unwrap().to_owned();
     for n in [1, 2] {
         let gid = group.clone();
         let sid = id(n);
         store
-            .call(move |w| w.db.group_add_session(&gid, &sid))
+            .call(move |w| w.db.space_add_session(&gid, &sid))
             .await
             .unwrap();
     }
-    let path = format!("/v1/session-groups/{group}?sessions=delete");
+    let path = format!("/v1/spaces/{group}?sessions=delete");
     call(&g, "DELETE", &path, Value::Null, 200, None).await;
     let seen = taken();
     assert_eq!(seen.len(), 1, "{seen:?}");
@@ -458,17 +450,17 @@ async fn council_follows_the_spaces_of_the_session_across_a_restart() {
     assert_eq!(refused["error"]["type"], "no-space");
     let first = space(&store, "Notes", std::slice::from_ref(&sid)).await;
     let shared = "space:0123456789abcdef0123456789abcdef";
-    assert!(vis_codec::id::SpaceId::parse(shared).is_some());
+    assert!(vis_codec::id::SharedSpaceId::parse(shared).is_some());
     let refused = publish(
         &g,
         &sid,
-        json!({"group_id":shared,"content":"Must not reach the private log"}),
+        json!({"space_id":shared,"content":"Must not reach the private log"}),
         404,
     )
     .await;
-    assert_eq!(refused["error"]["type"], "group-not-found");
+    assert_eq!(refused["error"]["type"], "space-not-found");
     let entry = publish(&g, &sid, news.clone(), 200).await;
-    assert_eq!(entry["group_id"], first);
+    assert_eq!(entry["space_id"], first);
 
     // Two Spaces: a new thread names one of them, a reply stays in its thread.
     let second = space(&store, "Plans", std::slice::from_ref(&sid)).await;
@@ -478,10 +470,10 @@ async fn council_follows_the_spaces_of_the_session_across_a_restart() {
     for text in ["Notes", "Plans", &first, &second] {
         assert!(message.contains(text), "{message}");
     }
-    let named = json!({"group_id":second,"title":"Plan","content":"Second"});
-    assert_eq!(publish(&g, &sid, named, 200).await["group_id"], second);
+    let named = json!({"space_id":second,"title":"Plan","content":"Second"});
+    assert_eq!(publish(&g, &sid, named, 200).await["space_id"], second);
     let reply = json!({"thread_id":entry["entry_id"],"content":"More"});
-    assert_eq!(publish(&g, &sid, reply, 200).await["group_id"], first);
+    assert_eq!(publish(&g, &sid, reply, 200).await["space_id"], first);
     drop(g);
     drop(store);
     worker.join().unwrap();
@@ -497,14 +489,14 @@ async fn council_follows_the_spaces_of_the_session_across_a_restart() {
     };
     let saved = read(200).await;
     assert_eq!(saved["content"], "Private");
-    let member = format!("/v1/sessions/{sid}/groups/{first}");
+    let member = format!("/v1/sessions/{sid}/spaces/{first}");
     let left = call(&g, "DELETE", &member, Value::Null, 200, None).await;
-    assert_eq!(left["group_ids"], json!([second]));
+    assert_eq!(left["space_ids"], json!([second]));
     read(404).await;
     // Repeating a change is safe.
     for _ in 0..2 {
         let joined = call(&g, "PUT", &member, Value::Null, 200, None).await;
-        assert_eq!(joined["group_ids"].as_array().unwrap().len(), 2, "{joined}");
+        assert_eq!(joined["space_ids"].as_array().unwrap().len(), 2, "{joined}");
     }
     assert_eq!(read(200).await, saved);
     drop(g);
@@ -534,7 +526,7 @@ async fn old_project_and_root_logs_stay_readable_and_take_no_entries() {
             let mut old = Vec::new();
             for group in [project.id, workspace] {
                 let entry = db::NewCouncilEntry {
-                    group_id: Some(group.clone()),
+                    space_id: Some(group.clone()),
                     author_session_id: sid.clone(),
                     activation_id: "old".into(),
                     source: "host".into(),
@@ -567,13 +559,13 @@ async fn old_project_and_root_logs_stay_readable_and_take_no_entries() {
             Some("council_entry"),
         )
         .await;
-        assert_eq!(entry["group_id"], group);
+        assert_eq!(entry["space_id"], group);
         for body in [
-            json!({"group_id":group,"content":"New"}),
+            json!({"space_id":group,"content":"New"}),
             json!({"thread_id":id,"content":"Reply"}),
         ] {
             let refused = publish(&g, &sid, body, 404).await;
-            assert_eq!(refused["error"]["type"], "group-not-found");
+            assert_eq!(refused["error"]["type"], "space-not-found");
         }
     }
     drop(g);
