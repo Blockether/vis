@@ -632,7 +632,7 @@ describe('the streamed note of a running step', () => {
     await screen.findByText('Preparing tool call');
     const digest = document.querySelector('[data-step-digest]');
     expect(digest).toBeTruthy();
-    act(() => emit({ type: 'block.started', ...step, code: 'ls()', step_title: 'Inspect files', seq: 3 }));
+    act(() => emit({ type: 'block.started', ...step, code: 'ls()', comment: 'Inspect files', seq: 3 }));
     await screen.findByText('Inspect files');
     expect(document.querySelectorAll('[data-step-digest]')).toHaveLength(1);
     expect(document.querySelector('[data-step-digest]')).toBe(digest);

@@ -741,30 +741,25 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                     attachment_descriptors.push(Value::Object(descriptor));
                 }
             }
-            let (updates, summaries) = if public_work && let Some(gw) = this.gateway() {
-                gw.progress_visibility(leader.unwrap_or(&sid)).await.unwrap_or_default()
-            } else {
-                (false, false)
-            };
-            if updates {
+            let summaries = public_work
+                && match this.gateway() {
+                    Some(gw) => gw.thinking_summaries(leader.unwrap_or(&sid)).await.unwrap_or_default(),
+                    None => false,
+                };
+            if public_work {
                 for tool in &mut base.tools {
                     let properties = &mut tool.schema["properties"];
-                    if properties.get(&execution.source_key).is_some() && properties.get("title").is_none() {
-                        if properties.get("progress").is_none() {
-                            properties["progress"] = json!({
-                                "type": "string",
-                                "description": "Optional public update in the user's language. One short sentence about a finding or next action. Omit if already stated in text, for routine retries and repeated batches. No code or secrets."
-                            });
-                        }
-                        properties["title"] = json!({
+                    if properties.get(&execution.source_key).is_some() && properties.get("comment").is_none() {
+                        properties["comment"] = json!({
                             "type": "string",
-                            "description": "Optional public title for a NEW goal only, 3-8 words in the user's language. Omit for batches, retries and continuations. No commands or secrets."
+                            "maxLength": 100,
+                            "description": "What this code does, in the user's language. One line, at most 100 characters. No secrets."
                         });
                     }
                 }
             }
             turn.input.turn_features.get_or_insert_with(Default::default)
-                .entry("thinking_display").or_insert_with(|| json!(thinking_display(interactive && summaries, updates)));
+                .entry("thinking_display").or_insert_with(|| json!(thinking_display(interactive && summaries)));
             let base = std::sync::Arc::new(base);
             let (cache_state, cache) = if let Some(position) = turn.position
                 && let Some(baseline) = standing_fields
@@ -3331,22 +3326,16 @@ pub(crate) async fn council_group(gw: &Gateway, facts: &SessionFacts) -> Option<
     council::group(gw, &facts.session.id, None).await.ok()
 }
 
-// Anthropic selects one display mode. Tool titles are independent of summaries.
-fn thinking_display(summaries: bool, updates: bool) -> &'static str {
-    match (summaries, updates) {
-        (false, _) => "omitted",
-        (true, true) => "auto",
-        (true, false) => "summarized",
-    }
+fn thinking_display(summaries: bool) -> &'static str {
+    if summaries { "summarized" } else { "omitted" }
 }
 
 #[cfg(test)]
 mod tests {
     #[test]
-    fn thinking_summary_selects_summaries_instead_of_progress_notes() {
-        assert_eq!(super::thinking_display(true, true), "auto");
-        assert_eq!(super::thinking_display(true, false), "summarized");
-        assert_eq!(super::thinking_display(false, true), "omitted");
+    fn the_thinking_summary_setting_selects_the_display() {
+        assert_eq!(super::thinking_display(true), "summarized");
+        assert_eq!(super::thinking_display(false), "omitted");
     }
 
     #[test]

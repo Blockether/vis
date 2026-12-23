@@ -1055,9 +1055,9 @@ fn check_council_progress(automation: bool) {
             let schema = &request.request.tools[0].schema;
             assert_eq!(schema["required"], json!(["code"]));
             let fields = &schema["properties"];
-            for key in ["progress", "title"] {
-                assert_eq!(fields.get(key).is_some(), expected, "{sid} {key}");
-            }
+            assert_eq!(fields.get("comment").is_some(), expected, "{sid}");
+            assert_eq!(fields.get("title"), None, "{sid}");
+            assert_eq!(fields.get("progress"), None, "{sid}");
         }
         if automation {
             h.turns.0.active.borrow_mut().remove(leader);

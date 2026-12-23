@@ -1728,9 +1728,9 @@ export interface TranscriptForm {
   block_kind?: 'code';
   /** Source formatted for display by the runtime. */
   display_code?: string;
-  step_title?: string;
   /** Language label for display and highlighting. */
   display_language?: string;
+  /** What the code does, in one line. */
   comment?: string;
   result_kind?: string;
   result_detail?: Record<string, JsonValue>;

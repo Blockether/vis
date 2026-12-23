@@ -140,18 +140,6 @@ impl Reducer {
                     Vec::new()
                 }
             }
-            // Titles replace the initial wait only. A later call must not displace Vis progress.
-            StreamEvent::ThinkingTitle { text }
-                if self.iteration == 1
-                    && !self.replay_evidence
-                    && !self.streams[2].started
-                    && !blank(&text) =>
-            {
-                vec![self.event(
-                    "turn.progress",
-                    json!({"progress":"provider-call","phrase":text}),
-                )]
-            }
             StreamEvent::ThinkingDelta { text, .. } => self.add_text(1, text),
             // Provider indices include prose and thinking. Preview only the first
             // form, without exposing partial arguments or claiming execution.
@@ -502,7 +490,7 @@ pub(crate) fn bounded(s: &str) -> String {
 }
 
 #[cfg(test)]
-mod title_tests {
+mod preview_tests {
     use super::*;
 
     #[test]
@@ -524,23 +512,5 @@ mod title_tests {
         assert!(state.stream(start(4), true).is_empty());
         state.clear_partial();
         assert_eq!(state.stream(start(3), true).len(), 1);
-    }
-
-    #[test]
-    fn native_titles_only_replace_the_initial_wait() {
-        let title = || StreamEvent::ThinkingTitle {
-            text: "Checking orders".into(),
-        };
-        let mut state = Reducer::new("turn".into(), 0);
-        state.begin(false, "claude-sonnet-5-6").unwrap();
-        let events = state.stream(title(), true);
-        assert_eq!(events.len(), 1);
-        assert_eq!(events[0].kind, "turn.progress");
-        assert_eq!(events[0].payload["phrase"], "Checking orders");
-        state.progress_prose("One duplicate.");
-        assert!(state.stream(title(), true).is_empty());
-        let mut resumed = Reducer::new("turn".into(), 1);
-        resumed.begin(false, "claude-opus-5-6").unwrap();
-        assert!(resumed.stream(title(), true).is_empty());
     }
 }

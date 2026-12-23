@@ -3135,17 +3135,6 @@ function traceEntryKey(entry: TraceEntry): string {
   return String(entry.iteration.id ?? entry.iteration.position ?? entry.index);
 }
 
-// A new goal splits even a single gateway run. Keep its retries and batches
-// together across provider calls, without swallowing user input or rich content.
-function sameGoal(open: TraceSegmentData, entry: TraceEntry): boolean | undefined {
-  if (!digested(entry) || !digested(open.head) || entry.iteration.partial ||
-      entry.presentation.length || entry.userInput.length) return undefined;
-  const title = entry.forms.find(form => form.step_title)?.step_title;
-  const current = open.head.forms.find(form => form.step_title)?.step_title;
-  if (title) return title === current;
-  return current ? true : undefined;
-}
-
 function buildSegments(
   iterations: TranscriptIteration[],
   answered: ReadonlySet<string> = NOTHING_ANSWERED,
@@ -3170,7 +3159,7 @@ function buildSegments(
   visible.forEach((entry) => {
     const head = runHead(entry);
     const open = segments.at(-1);
-    if (open && (sameGoal(open, entry) ?? (head === lastHead || joinsDigest(open, entry)))) open.items.push(entry);
+    if (open && (head === lastHead || joinsDigest(open, entry))) open.items.push(entry);
     else {
       segments.push({
         key: traceEntryKey(entry),

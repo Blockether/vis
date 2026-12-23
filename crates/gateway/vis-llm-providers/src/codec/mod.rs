@@ -773,21 +773,10 @@ impl Output {
             }
             Content::Thinking { text: data, .. } if thinking => {
                 data.push_str(text);
-                if self.data.continuation.thinking_titles {
-                    if let Some(title) = text
-                        .lines()
-                        .rev()
-                        .map(str::trim)
-                        .find(|line| !line.is_empty())
-                    {
-                        events.push(StreamEvent::ThinkingTitle { text: title.into() });
-                    }
-                } else {
-                    events.push(StreamEvent::ThinkingDelta {
-                        index,
-                        text: text.into(),
-                    });
-                }
+                events.push(StreamEvent::ThinkingDelta {
+                    index,
+                    text: text.into(),
+                });
             }
             _ => {}
         }

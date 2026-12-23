@@ -167,7 +167,6 @@ pub fn controls(
         Wire::Claude => {
             let name = model.name.replace('.', "-");
             let always_on = mandatory_thinking(&name);
-            let direct = matches!(provider, "anthropic" | "anthropic-coding-plan");
             if !always_on && name != "claude-opus-5-5" && exact.is_none() && level == Some(0) {
                 let mode = if name == "claude-sonnet-5-5" {
                     "between_tools"
@@ -178,16 +177,6 @@ pub fn controls(
             } else if adaptive(provider, style, model) {
                 let display = if display.is_some_and(|d| d.trim().eq_ignore_ascii_case("omitted")) {
                     "omitted"
-                } else if direct && display == Some("titles") && name.starts_with("claude-") {
-                    "titles"
-                } else if display == Some("updates")
-                    && direct
-                    && (always_on
-                        || ["claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2"]
-                            .iter()
-                            .any(|id| name.starts_with(id)))
-                {
-                    "updates"
                 } else {
                     "summarized"
                 };
@@ -309,7 +298,7 @@ mod tests {
                 );
                 assert_eq!(auto["thinking"]["display"], "summarized");
             }
-            for display in ["titles", "updates", "summarized", "omitted"] {
+            for display in ["summarized", "omitted"] {
                 let body = controls(
                     "anthropic-coding-plan",
                     ApiStyle::Messages,

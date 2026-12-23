@@ -60,14 +60,16 @@ pub(crate) enum Verdict {
 #[derive(Debug, Default)]
 pub(crate) struct RepeatGuard {
     limit: u32,
+    source_key: String,
     /// Call key -> (normalized error, count of failures with that error).
     failures: BTreeMap<String, (String, u32)>,
 }
 
 impl RepeatGuard {
-    pub(crate) fn new(limit: u32, steps: &[Step]) -> Self {
+    pub(crate) fn new(limit: u32, source_key: &str, steps: &[Step]) -> Self {
         let mut guard = Self {
             limit,
+            source_key: source_key.into(),
             failures: BTreeMap::new(),
         };
         // A resumed turn keeps the count of its saved steps.
@@ -82,7 +84,7 @@ impl RepeatGuard {
         if self.limit < 2 || form.result.fatal {
             return Verdict::Keep;
         }
-        let key = call_key(&form.call.name, &form.call.input);
+        let key = call_key(&form.call.name, &form.call.input, &self.source_key);
         let Some(error) = form.result.error.as_deref().map(normalize_error) else {
             // Any successful call is progress: every failure counts again from one.
             self.failures.clear();
@@ -122,7 +124,7 @@ impl RepeatGuard {
 
 /// The tool name and its arguments, with object keys in sorted order and
 /// string values without leading or trailing white space.
-fn call_key(name: &str, input: &Value) -> String {
+fn call_key(name: &str, input: &Value, source_key: &str) -> String {
     fn canonical(value: &Value) -> Value {
         match value {
             Value::Object(map) => {
@@ -135,9 +137,11 @@ fn call_key(name: &str, input: &Value) -> String {
         }
     }
     let mut args = canonical(input);
-    if let Some(fields) = args.as_object_mut() {
-        fields.remove("title");
-        fields.remove("progress");
+    // Only a call with source code carries the comment of the host.
+    if let Some(fields) = args.as_object_mut()
+        && fields.contains_key(source_key)
+    {
+        fields.remove("comment");
     }
     format!("{name}\u{0}{args}")
 }
@@ -187,17 +191,23 @@ mod tests {
         assert_eq!(
             call_key(
                 "py3",
-                &json!({"code":"print(1)","title":"Count","progress":"Counting rows."})
+                &json!({"code":"print(1)","comment":"Counts the rows"}),
+                "code"
             ),
-            call_key("py3", &json!({"code":"print(1)"}))
+            call_key("py3", &json!({"code":"print(1)"}), "code")
         );
         assert_eq!(
-            call_key("py3", &json!({"a":1,"code":"x = 1\n"})),
-            call_key("py3", &json!({"code":"x = 1","a":1}))
+            call_key("py3", &json!({"a":1,"code":"x = 1\n"}), "code"),
+            call_key("py3", &json!({"code":"x = 1","a":1}), "code")
         );
         assert_ne!(
-            call_key("py3", &json!({"code":"x = 1"})),
-            call_key("py3", &json!({"code":"x = 2"}))
+            call_key("py3", &json!({"code":"x = 1"}), "code"),
+            call_key("py3", &json!({"code":"x = 2"}), "code")
+        );
+        // A tool without source code owns an argument with this name.
+        assert_ne!(
+            call_key("reply", &json!({"id":1,"comment":"a"}), "code"),
+            call_key("reply", &json!({"id":1,"comment":"b"}), "code")
         );
     }
 
@@ -223,7 +233,7 @@ mod tests {
 
     #[test]
     fn a_success_or_another_error_resets_the_count() {
-        let mut guard = RepeatGuard::new(3, &[]);
+        let mut guard = RepeatGuard::new(3, "code", &[]);
         let call = json!({"code":"open('/proc/self/uid_map')"});
         assert_eq!(guard.observe(&form(call.clone(), Some("E"))), Verdict::Keep);
         assert!(matches!(
@@ -247,7 +257,7 @@ mod tests {
     fn any_success_between_failures_resets_every_count() {
         // A model that fails the same call between successful other calls is
         // making progress (session 02d66702): the turn goes on.
-        let mut guard = RepeatGuard::new(3, &[]);
+        let mut guard = RepeatGuard::new(3, "code", &[]);
         let bad = json!({"code":"print(sh(``).out)"});
         for step in 0..5 {
             assert_eq!(

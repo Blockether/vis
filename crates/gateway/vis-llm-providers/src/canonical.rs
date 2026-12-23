@@ -127,8 +127,6 @@ pub struct ReplayMarks {
     protected_step: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     tool_replay: bool,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    thinking_titles: bool,
 }
 
 /// Clones share the parts. A provider can change its own copy of a message.
@@ -137,15 +135,6 @@ pub struct ReplayMarks {
 pub struct Parts(Arc<Vec<Part>>, #[serde(skip)] ReplayMarks);
 
 impl Parts {
-    /// Keep signed blocks for replay without presenting live titles as summaries.
-    pub fn mark_thinking_titles(&mut self) {
-        self.1.thinking_titles = true;
-    }
-
-    pub fn thinking_titles(&self) -> bool {
-        self.1.thinking_titles
-    }
-
     pub fn replay_marks(&self) -> ReplayMarks {
         self.1
     }
@@ -438,11 +427,6 @@ pub struct ContinuationFacts {
     /// Counts and first validated paths by reason. Never retain provider input.
     #[serde(skip)]
     pub dropped_thinking_blocks: std::collections::BTreeMap<&'static str, (usize, Option<String>)>,
-    /// Only the Messages updates mode returns public notes in thinking blocks.
-    #[serde(skip)]
-    pub public_updates: bool,
-    #[serde(skip)]
-    pub thinking_titles: bool,
     #[serde(skip)]
     pub exact_input_count: Option<ExactInputCount>,
     /// Local prediction before the provider returned usage.
@@ -501,9 +485,6 @@ pub enum StreamEvent {
     Progress,
     TextDelta {
         index: u64,
-        text: String,
-    },
-    ThinkingTitle {
         text: String,
     },
     ThinkingDelta {

@@ -126,20 +126,26 @@ pub struct Form {
     pub result: ToolResult,
 }
 
-pub(crate) fn add_step_metadata(row: &mut Value, call: &ToolCall) {
-    if let Some(note) = call.input.get("progress").and_then(Value::as_str) {
-        row["comment"] = json!(note);
+/// The longest comment on one tool call, in characters.
+const COMMENT_CHARS: usize = 100;
+
+/// One line about the code of a call. A longer comment is cut, not lost.
+pub(crate) fn code_comment(text: &str) -> Option<String> {
+    let text = text.trim();
+    if text.is_empty() || text.chars().any(char::is_control) {
+        return None;
     }
-    if let Some(title) = call
-        .input
-        .get("title")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        && !title.is_empty()
-        && title.chars().count() <= 100
-        && !title.chars().any(char::is_control)
-    {
-        row["step_title"] = json!(title);
+    if text.chars().count() <= COMMENT_CHARS {
+        return Some(text.into());
+    }
+    let mut short: String = text.chars().take(COMMENT_CHARS - 1).collect();
+    short.push('…');
+    Some(short)
+}
+
+pub(crate) fn add_step_metadata(row: &mut Value, call: &ToolCall) {
+    if let Some(comment) = call.input.get("comment").and_then(Value::as_str) {
+        row["comment"] = json!(comment);
     }
 }
 
@@ -323,9 +329,6 @@ impl Step {
     }
 
     pub fn thinking(&self) -> Option<String> {
-        if self.assistant.parts.thinking_titles() {
-            return None;
-        }
         let text: String = self
             .assistant
             .parts
@@ -858,23 +861,6 @@ pub(crate) fn progress_prose(
 mod tests {
     use super::*;
 
-    #[test]
-    fn native_titles_stay_in_signed_replay_only() {
-        let mut step = tool_step();
-        step.assistant.parts.push(
-            Content::Thinking {
-                text: "Checking orders.".into(),
-                signature: Some("signed".into()),
-                redacted: false,
-            }
-            .into(),
-        );
-        assert_eq!(step.thinking().as_deref(), Some("Checking orders."));
-        step.assistant.parts.mark_thinking_titles();
-        assert_eq!(step.thinking(), None);
-        assert_eq!(step.assistant.parts.len(), 2);
-    }
-
     fn tool_step() -> Step {
         let call = ToolCall {
             id: "a".into(),
@@ -1109,16 +1095,12 @@ mod tests {
     }
 
     #[test]
-    fn public_title_is_separate_from_source_in_both_histories() {
+    fn a_comment_is_separate_from_source_in_both_histories() {
         let mut step = tool_step();
-        step.forms[0].call.input["title"] = json!("  Search logs  ");
-        assert_eq!(step.forms[0].to_wire(0)["step_title"], "Search logs");
-        assert_eq!(step.stored_forms()[0]["step_title"], "Search logs");
-        step.forms[0].call.input["progress"] = json!("Checking paths.");
-        assert_eq!(step.forms[0].to_wire(0)["comment"], "Checking paths.");
-        assert_eq!(step.stored_forms()[0]["comment"], "Checking paths.");
-        step.forms[0].call.input["title"] = json!("bad\nlabel");
-        assert!(step.forms[0].to_wire(0).get("step_title").is_none());
+        assert!(step.forms[0].to_wire(0).get("comment").is_none());
+        step.forms[0].call.input["comment"] = json!("Reads the logs");
+        assert_eq!(step.forms[0].to_wire(0)["comment"], "Reads the logs");
+        assert_eq!(step.stored_forms()[0]["comment"], "Reads the logs");
     }
 
     #[test]

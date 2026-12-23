@@ -259,21 +259,9 @@ pub(crate) async fn effective_setting(
 }
 
 impl Gateway {
-    /// Read both switches from the same snapshot at the start of the turn.
-    pub async fn progress_visibility(&self, sid: &str) -> Result<(bool, bool), ApiError> {
-        let target = target(self, "session", Some(sid)).await?;
-        let inputs = SettingInputs::read(self, &target).await?;
-        let value = |id: &str| {
-            settings::builtins()
-                .iter()
-                .find(|spec| spec.id == id)
-                .map(|spec| inputs.builtin(&target, spec))
-                .unwrap_or_default()
-        };
-        Ok((
-            value("progress_updates") != "off",
-            value("thinking_summary") != false,
-        ))
+    /// Whether a session shows summaries of the model's thinking.
+    pub async fn thinking_summaries(&self, sid: &str) -> Result<bool, ApiError> {
+        Ok(effective_setting(self, Some(sid), "thinking_summary").await? != Some(json!(false)))
     }
 }
 

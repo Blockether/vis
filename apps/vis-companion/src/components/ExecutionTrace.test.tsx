@@ -124,12 +124,12 @@ describe('execution grouping', () => {
     expect(row.parentElement).toHaveTextContent('1m 7s');
   });
 
-  it('labels a running step until a public title arrives or the step fails', () => {
+  it('labels a running step until its comment arrives or the step fails', () => {
     const trace = (form: TranscriptForm) => <IterationTrace whole live iterations={iterations([form])} />;
     const view = renderOpenSteps(trace({ source: 'wait_for_runner()' }));
     const row = view.getByRole('button', { name: /Running code: 1 running/ });
     expect(row).toHaveTextContent('Running code');
-    view.rerender(trace({ source: 'wait_for_runner()', step_title: 'Checking runners' }));
+    view.rerender(trace({ source: 'wait_for_runner()', comment: 'Checking runners' }));
     expect(row).toHaveTextContent('Checking runners');
     view.rerender(trace({ source: '# Step: Waiting for runners\nwait_for_runner()' }));
     expect(row).toHaveTextContent('Waiting for runners');
@@ -339,69 +339,40 @@ describe('execution grouping', () => {
     expect(view.getByRole('button', { name: /Collapse steps:.*3 observations/ })).toBeVisible();
   });
 
-  it('keeps prose outside the digest while live and after completion', () => {
-    const rows: TranscriptIteration[] = ['Checking files.', 'Trying again.', 'Checking the worker.'].map(
-      (assistant_prose, index) => ({
-        position: index + 1, assistant_prose, run: { head: index + 1, kind: 'steps' },
-        forms: [{ source: 'ls()', step_title: index === 0 ? 'Check files' : undefined }],
-      }),
-    );
+  it('opens a digest under each prose note, live and after completion', () => {
+    const rows: TranscriptIteration[] = [1, 2, 3, 4].map((position) => ({
+      position,
+      assistant_prose: position === 1 ? 'Checking files.' : position === 3 ? 'Now the worker.' : undefined,
+      run: { head: position < 3 ? 1 : 3, kind: 'steps' },
+      forms: [{ source: `read(${position})`, comment: `Reads part ${position}` }],
+    }));
     const view = render(<IterationTrace whole live iterations={rows} />);
     const check = () => {
-      expect(view.getByText('Checking files.')).toBeVisible();
-      expect(view.getByText('Trying again.')).toBeVisible();
-      expect(view.getByText('Checking the worker.')).toBeVisible();
-      fireEvent.click(view.getByRole('button', { name: /Expand steps/ }));
-      const output = view.container.querySelectorAll('[data-execution-result]');
-      expect(output).toHaveLength(3);
-      expect(output[0]).toHaveTextContent('Check files');
-      expect(output[1]).not.toHaveTextContent('Trying again.');
-      expect(output[2]).not.toHaveTextContent('Checking the worker.');
-      expect(view.getByText('Trying again.')).toBeVisible();
-      fireEvent.click(view.getByRole('button', { name: /Collapse steps/ }));
+      const digests = view.getAllByRole('button', { name: /Expand steps/ });
+      expect(digests).toHaveLength(2);
+      expect(digests[0]).toHaveTextContent('Reads part 2');
+      expect(digests[1]).toHaveTextContent('Reads part 4');
+      const prose = view.getByText('Now the worker.');
+      expect(prose).toBeVisible();
+      expect(digests[0].compareDocumentPosition(prose)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      expect(prose.compareDocumentPosition(digests[1])).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     };
     check();
     view.rerender(<IterationTrace whole iterations={rows} />);
     check();
   });
 
-  it('places progress between operations only in Activity', () => {
+  it('places each comment above its own operations only in Activity', () => {
     const rows: TranscriptIteration[] = [1, 2].map(position => ({
-      position, run: { head: position, kind: 'steps' },
-      forms: [{ source: 'ls()', activity: activity('succeeded', 'Search'),
-        step_title: position === 1 ? 'Check files' : undefined,
-        comment: position === 2 ? 'Checking paths.' : undefined }],
+      position, run: { head: 1, kind: 'steps' },
+      forms: [{ source: 'ls()', activity: activity('succeeded', 'Search'), comment: `Comment ${position}` }],
     }));
     const view = renderOpenSteps(<IterationTrace whole iterations={rows} />);
     expect(view.getAllByRole('button', { name: /Collapse steps/ })).toHaveLength(1);
     const groups = view.getAllByLabelText('Operation groups');
-    const note = view.getByText('Checking paths.');
+    const note = view.getAllByText('Comment 2').find((node) => !node.closest('[data-step-digest]'))!;
     expect(groups[0].compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(note.compareDocumentPosition(groups[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    fireEvent.click(view.getByRole('tab', { name: 'Output' }));
-    expect(view.queryByText('Checking paths.')).toBeNull();
-  });
-
-  it('keeps retries and batches under one public title until the goal changes', () => {
-    const rows: TranscriptIteration[] = Array.from({ length: 51 }, (_, index) => ({
-      id: String(index + 1), position: index + 1,
-      run: { head: index + 1, kind: 'steps' },
-      assistant_prose: index === 1 ? 'Retrying the search.' : undefined,
-      forms: [{
-        source: `read(${index})`,
-        step_title: index === 0 ? 'Search logs' : index === 50 ? 'Verify totals' : undefined,
-        error: index === 0 ? 'timeout' : undefined,
-        duration_ms: 10,
-      }],
-    }));
-    const view = renderOpenSteps(<IterationTrace whole iterations={rows} />);
-    const headers = view.getAllByRole('button', { name: /Collapse steps:/ });
-    expect(headers).toHaveLength(2);
-    expect(headers[0]).toHaveTextContent('Search logs');
-    expect(headers[0].parentElement).toHaveTextContent('500ms');
-    expect(headers[1]).toHaveTextContent('Verify totals');
-    fireEvent.click(view.getAllByRole('tab', { name: 'Output' })[0]);
-    expect(view.getByText('Retrying the search.').closest('[data-execution-result]')).toBeNull();
   });
 
   it('does not label a partially timed group as a measured total', () => {

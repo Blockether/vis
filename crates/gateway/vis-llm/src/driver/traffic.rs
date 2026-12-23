@@ -98,9 +98,9 @@ impl Slot {
     pub(super) fn output(&self, event: &StreamEvent, now: u64) {
         if let Some(stats) = &self.traffic
             && match event {
-                StreamEvent::TextDelta { text, .. }
-                | StreamEvent::ThinkingTitle { text }
-                | StreamEvent::ThinkingDelta { text, .. } => !text.is_empty(),
+                StreamEvent::TextDelta { text, .. } | StreamEvent::ThinkingDelta { text, .. } => {
+                    !text.is_empty()
+                }
                 StreamEvent::ToolCallStart { .. }
                 | StreamEvent::ToolCallDelta { .. }
                 | StreamEvent::ToolCallEnd { .. } => true,

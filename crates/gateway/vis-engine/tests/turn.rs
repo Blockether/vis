@@ -2195,107 +2195,76 @@ fn a_prompt_that_fails_preparation_does_not_acknowledge_boundary_input() {
 }
 
 #[test]
-fn public_tool_progress_is_optional_and_never_echoes_a_preamble() {
+fn each_call_keeps_its_own_comment_beside_the_prose() {
     for enabled in [true, false] {
         let mut turn = plan();
         if enabled {
             std::sync::Arc::make_mut(&mut turn.base).tools[0].schema =
-                json!({"properties":{"src":{},"title":{},"progress":{}}});
+                json!({"properties":{"src":{},"comment":{}}});
         }
-        let mut scripts = Vec::new();
-        for (id, note) in [
-            ("a", "Checking records."),
-            ("b", "Checking records."),
-            ("c", "Other note."),
-            ("d", "Native update."),
+        let long = "ż".repeat(101);
+        let mut batch = parts("I will check the records.");
+        for (id, comment) in [
+            ("a", json!("  Reads the records ")),
+            ("b", json!("Reads the records")),
+            ("c", json!(long)),
+            ("d", json!("I will check the records.")),
+            ("e", json!("bad\nline")),
+            ("f", json!(7)),
         ] {
-            let mut message = if matches!(id, "c" | "d") {
-                parts("Native update.")
-            } else {
-                vec![]
-            };
-            message.push(call(
-                id,
-                "do",
-                json!({"src":id,"progress":note,"title":if id == "b" { "Check totals" } else { "Read records" }}),
-            ));
-            scripts.push(Script::Frames(vec![finish(
-                message,
-                FinishReason::ToolCalls,
-            )]));
+            batch.push(call(id, "do", json!({"src":id,"comment":comment})));
         }
-        scripts.push(reply("Done."));
-        let host = Scripted::new(scripts);
+        let host = Scripted::new(vec![
+            Script::Frames(vec![finish(batch, FinishReason::ToolCalls)]),
+            reply("Done."),
+        ]);
         host.results
             .borrow_mut()
-            .extend((0..4).map(|_| ToolResult::default()));
+            .extend((0..6).map(|_| ToolResult::default()));
         run_ready(run_turn(host.ports(&Ordinary), turn, &Cancel::default())).unwrap();
         let records = host.records.borrow();
-        let notes = records
+        let step = records
             .iter()
-            .filter_map(|r| match r {
-                Record::Step(step) => step.assistant_prose.as_deref(),
+            .find_map(|r| match r {
+                Record::Step(step) if !step.forms.is_empty() => Some(step),
                 _ => None,
             })
-            .collect::<Vec<_>>();
-        assert_eq!(notes, ["Native update.", "Native update."]);
-        if enabled {
-            let events = host.events.borrow();
-            let starts: Vec<_> = events
-                .iter()
-                .filter(|e| e.kind == "block.started")
-                .collect();
-            assert_eq!(starts[0].payload["comment"], "Checking records.");
-            assert_eq!(starts[1].payload["step_title"], "Check totals");
-            assert!(starts[1].payload.get("comment").is_none());
-        }
-        let comments = records
-            .iter()
-            .filter_map(|record| match record {
-                Record::Step(step) => Some(step.stored_forms()),
-                _ => None,
-            })
-            .flatten()
-            .filter_map(|row| row.get("comment").cloned())
-            .collect::<Vec<_>>();
+            .unwrap();
+        assert_eq!(
+            step.assistant_prose.as_deref(),
+            Some("I will check the records.")
+        );
+        let cut = format!("{}…", "ż".repeat(99));
         let expected = if enabled {
-            vec![json!("Checking records."), json!("Other note.")]
+            [
+                Some("Reads the records"),
+                Some("Reads the records"),
+                Some(cut.as_str()),
+                None,
+                None,
+                None,
+            ]
         } else {
-            vec![]
+            [None; 6]
         };
-        assert_eq!(comments, expected);
+        let stored = step.stored_forms();
+        let events = host.events.borrow();
+        let starts: Vec<_> = events
+            .iter()
+            .filter(|e| e.kind == "block.started")
+            .collect();
+        for (index, comment) in expected.into_iter().enumerate() {
+            assert_eq!(
+                stored[index].get("comment").and_then(|v| v.as_str()),
+                comment
+            );
+            assert_eq!(
+                starts[index]
+                    .payload
+                    .get("comment")
+                    .and_then(|v| v.as_str()),
+                comment
+            );
+        }
     }
-}
-
-#[test]
-fn progress_can_come_from_any_call_in_a_batch() {
-    let mut turn = plan();
-    std::sync::Arc::make_mut(&mut turn.base).tools[0].schema =
-        json!({"properties":{"src":{},"title":{},"progress":{}}});
-    let batch = vec![
-        call("a", "do", json!({"src":"a"})),
-        call("b", "do", json!({"src":"b","progress":"Checking records."})),
-        call("c", "do", json!({"src":"c","progress":"Another note."})),
-    ];
-    let host = Scripted::new(vec![
-        Script::Frames(vec![finish(batch, FinishReason::ToolCalls)]),
-        reply("Done."),
-    ]);
-    host.results
-        .borrow_mut()
-        .extend((0..3).map(|_| ToolResult::default()));
-    run_ready(run_turn(host.ports(&Ordinary), turn, &Cancel::default())).unwrap();
-    let records = host.records.borrow();
-    let step = records
-        .iter()
-        .find_map(|r| match r {
-            Record::Step(step) if !step.forms.is_empty() => Some(step),
-            _ => None,
-        })
-        .unwrap();
-    assert!(step.assistant_prose.is_none());
-    let forms = step.stored_forms();
-    assert!(forms[0].get("comment").is_none());
-    assert_eq!(forms[1]["comment"], "Checking records.");
-    assert!(forms[2].get("comment").is_none());
 }

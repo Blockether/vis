@@ -16,7 +16,7 @@ function summaryHeading(text: string): string {
   return heading;
 }
 
-// Sessions saved before title metadata carry their label in the source.
+// Older sessions carry their label in the source.
 function blockSource(form: TranscriptForm | undefined): string {
   const source = form?.code ?? form?.source ?? form?.src ?? form?.display_code;
   return typeof source === 'string' ? source : '';
@@ -102,7 +102,8 @@ export function digestCaption(
     return { icon: 'terminal', title: comma > 0 ? label.slice(0, comma).trimEnd() : label };
   }
   const source = blockSource(forms.at(-1));
-  const step = forms.reduce((title, form) => form.step_title?.trim() || title, '') || blockTitle(source);
+  // The newest comment names the work while the steps run.
+  const step = forms.reduce((title, form) => form.comment?.trim() || title, '') || blockTitle(source);
   const title = step || summaryHeading(thinking);
   const file = attachments.filter(attachmentIsArtifact).at(-1);
   const row = rows.find((item) => item.state === 'running') ?? rows.at(-1);

@@ -309,14 +309,6 @@ fn has_long_cache(v: &Value) -> bool {
 
 fn build(request: &CanonicalRequest, facts: &ProviderFacts, count: bool) -> (HttpRequest, Value) {
     let mut body = shape(request, facts);
-    if count
-        && matches!(
-            body["thinking"]["display"].as_str(),
-            Some("titles" | "updates")
-        )
-    {
-        obj(&mut body["thinking"]).remove("display");
-    }
     let extended = has_long_cache(&body);
     let fallback = body.get("fallbacks").is_some();
     let mut headers = Headers::from([("anthropic-version".into(), "2023-06-01".into())]);
@@ -325,14 +317,6 @@ fn build(request: &CanonicalRequest, facts: &ProviderFacts, count: bool) -> (Htt
         (
             facts.anthropic_identity.is_some(),
             "claude-code-20250219,oauth-2025-04-20",
-        ),
-        (
-            !count && body["thinking"]["display"] == "updates",
-            "thinking-display-updates-2026-08-18",
-        ),
-        (
-            !count && body["thinking"]["display"] == "titles",
-            "thinking-display-titles-2026-12-01",
         ),
         (
             body["thinking"].get("block_binding").is_some(),
@@ -467,24 +451,7 @@ pub struct Stream {
 
 impl Stream {
     pub fn new(request: &CanonicalRequest, facts: &ProviderFacts) -> Self {
-        let mut output = Output::new(&request.model, facts);
-        output.data.continuation.thinking_titles = request.stream
-            && matches!(
-                facts.provider.as_str(),
-                "anthropic" | "anthropic-coding-plan"
-            )
-            && facts
-                .extra_body
-                .get("thinking")
-                .is_some_and(|t| t["display"] == "titles");
-        output.data.continuation.public_updates = facts
-            .extra_body
-            .get("thinking")
-            .is_some_and(|t| t["display"] == "updates" && t["type"] == "adaptive")
-            && matches!(
-                facts.provider.as_str(),
-                "anthropic" | "anthropic-coding-plan"
-            );
+        let output = Output::new(&request.model, facts);
         Self {
             output,
             anthropic: matches!(

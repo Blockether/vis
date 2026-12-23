@@ -4994,7 +4994,6 @@ class BlockOutputData(TypedDict):
     form_index: int
     iteration: NotRequired[int]
     code: NotRequired[str | None]
-    step_title: NotRequired[str]
     display_code: NotRequired[str]
     block_kind: NotRequired[RuntimeBlockKind]
     display_language: NotRequired[RuntimeDisplayLanguage]
@@ -5027,7 +5026,6 @@ class BlockPreviewData(TypedDict):
     form_index: int
     iteration: NotRequired[int]
     code: NotRequired[str | None]
-    step_title: NotRequired[str]
     display_code: NotRequired[str]
     block_kind: NotRequired[RuntimeBlockKind]
     display_language: NotRequired[RuntimeDisplayLanguage]
@@ -5056,7 +5054,6 @@ class BlockStartedData(TypedDict):
     form_index: int
     iteration: NotRequired[int]
     code: NotRequired[str | None]
-    step_title: NotRequired[str]
     display_code: NotRequired[str]
     block_kind: NotRequired[RuntimeBlockKind]
     display_language: NotRequired[RuntimeDisplayLanguage]
