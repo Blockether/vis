@@ -102,9 +102,9 @@ function Reader({ access }: { access: Access }) {
         <Button disabled={busy} onClick={() => void run()}>Check invitations</Button>
       </>}
       {state.step === 'decide' && <>
-        <p className="break-words"><bdi>{state.invitation.from}</bdi> invited you to the <bdi>{state.invitation.space}</bdi> space in Council.</p>
+        <p className="break-words"><bdi>{state.invitation.from}</bdi> invited you to <bdi>{state.invitation.space}</bdi>.</p>
         <p>Joining connects only the sessions you choose. Your prior history stays private.</p>
-        {state.invitation.sessions.length === 0 && <p>No eligible sessions available.</p>}
+        {state.invitation.sessions.length === 0 && <p>You have no session to connect. Create one in a project on this gateway, then refresh.</p>}
         {choices(state.invitation).map(({ label, value }) => (
           <Checkbox
             key={value}
@@ -313,7 +313,7 @@ function SharedPreview({ opened, canAttach }: { opened: OpenedAttachment; canAtt
 function Destinations({ sessions, busy, choose }: {
   sessions: Session[]; busy: boolean; choose: (session: Session) => void;
 }) {
-  if (!sessions.length) return <p>No eligible sessions available.</p>;
+  if (!sessions.length) return <p>You have no session to connect. Create one in a project on this gateway, then refresh.</p>;
   return <div className="border-t border-edge pt-(--layout-md)">
     <h3 className="type-navigation-title">Your linked sessions</h3>
     <ul aria-label="Your linked sessions" aria-busy={busy}>

@@ -4,7 +4,7 @@ const drafts = vi.hoisted(() => ({
   addToDraft: vi.fn(), flushDraftMessages: vi.fn(),
   draftMessageKey: (base: string, sid: string) => `${base}|${sid}`,
 }));
-const storage = vi.hoisted(() => ({ loadConnections: vi.fn() }));
+const storage = vi.hoisted(() => ({ loadConnections: vi.fn(), upsertConnection: vi.fn() }));
 const capabilities = vi.hoisted(() => vi.fn());
 vi.mock('./draft-messages', () => drafts);
 vi.mock('./storage', () => storage);
@@ -21,7 +21,7 @@ vi.mock('./gateway', () => {
   };
 });
 import type { PendingAttachment } from './attachments';
-import { attachToSession, loadSigner } from './identity-attach';
+import { attachToSession, loadSigner, openPeople, openSessions } from './identity-attach';
 import { sessionHash } from './router';
 
 const origin = 'https://gateway.example';
@@ -63,6 +63,25 @@ it('never guesses another gateway or skips its attachment limits', async () => {
   await expect(attachToSession('report', file)).rejects.toThrow('no attachments');
   expect(drafts.addToDraft).not.toHaveBeenCalled();
   expect(page.reload).not.toHaveBeenCalled();
+});
+
+it('opens the ordinary Companion and saves this gateway only when it is missing', async () => {
+  await openSessions();
+  expect(storage.upsertConnection).not.toHaveBeenCalled();
+  storage.loadConnections.mockResolvedValueOnce([{ url: 'https://other.example', id: 'other' }]);
+  storage.upsertConnection.mockImplementation(async () => { expect(page.reload).toHaveBeenCalledOnce(); });
+  Object.assign(page, { host: 'gateway.example' });
+  await openSessions();
+  expect(storage.upsertConnection).toHaveBeenCalledExactlyOnceWith({ url: origin, label: 'gateway.example' });
+  expect(page.hash).toBe('#/');
+  expect(page.reload).toHaveBeenCalledTimes(2);
+});
+
+it('opens the signed-in page in a new root', () => {
+  page.hash = '#/';
+  openPeople();
+  expect(page.hash).toBe('#/identity');
+  expect(page.reload).toHaveBeenCalledOnce();
 });
 
 it('reports a build without the local signer', async () => {

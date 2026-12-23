@@ -288,7 +288,7 @@ it('allows declining without a session', async () => {
   access.check.mockResolvedValueOnce({ ...invitation, sessions: [] });
   render(<CouncilAttachments access={access} />);
   await check();
-  expect(screen.getByText('No eligible sessions available.')).toBeVisible();
+  expect(screen.getByText('You have no session to connect. Create one in a project on this gateway, then refresh.')).toBeVisible();
   expect(screen.queryByRole('checkbox')).toBeNull();
   click('Join Council');
   expect(access.decide).not.toHaveBeenCalled();

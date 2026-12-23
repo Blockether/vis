@@ -2,8 +2,9 @@ import { attachmentLimits } from './attachments';
 import { addToDraft, draftMessageKey, flushDraftMessages } from './draft-messages';
 import { GatewayClient, normalizeBase } from './gateway';
 import type { Attach } from './identity-council';
+import { IDENTITY_HASH } from './identity-link';
 import { sessionHash } from './router';
-import { loadConnections } from './storage';
+import { loadConnections, upsertConnection } from './storage';
 
 /**
  * Put the copy in the ordinary draft and open that session. The reload starts a new
@@ -23,6 +24,20 @@ export const attachToSession: Attach = async (session, file) => {
   location.reload();
   return result;
 };
+
+/** Open the ordinary Companion with this gateway in it. The reload starts a new root. */
+export async function openSessions(): Promise<void> {
+  const known = (await loadConnections()).some(({ url }) => normalizeBase(url) === location.origin);
+  if (!known) await upsertConnection({ url: location.origin, label: location.host });
+  location.hash = '#/';
+  location.reload();
+}
+
+/** Open the signed-in page of this gateway. The reload starts a new root. */
+export function openPeople(): void {
+  location.hash = IDENTITY_HASH;
+  location.reload();
+}
 
 /** The local signer of an activated gateway. An ordinary gateway does not have it. */
 export async function loadSigner(): Promise<WebAssembly.Module> {

@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+
+const openSessions = vi.hoisted(() => vi.fn());
+vi.mock('../lib/identity-attach', () => ({ openSessions }));
 import { OwnerHome } from './OwnerHome';
 
 afterEach(cleanup);
@@ -56,4 +59,15 @@ it('shows no people after a refused load and can try again', async () => {
   expect(screen.queryByText(/private/)).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
   await screen.findByRole('region', { name: 'Bob' });
+});
+
+it('opens the sessions of this gateway and says when it cannot', async () => {
+  openSessions.mockRejectedValueOnce(new Error('/private/path')).mockResolvedValueOnce(undefined);
+  render(<OwnerHome call={gateway()} machine="gateway" attach={vi.fn()} />);
+  await screen.findByRole('region', { name: 'Bob' });
+  fireEvent.click(screen.getByRole('button', { name: 'Open sessions' }));
+  await screen.findByText('Could not open sessions. Try again.');
+  fireEvent.click(screen.getByRole('button', { name: 'Open sessions' }));
+  expect(screen.queryByText('Could not open sessions. Try again.')).toBeNull();
+  expect(openSessions).toHaveBeenCalledTimes(2);
 });

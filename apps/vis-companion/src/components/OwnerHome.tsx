@@ -1,4 +1,5 @@
 import { type ComponentProps, useEffect, useState } from 'react';
+import { openSessions } from '../lib/identity-attach';
 import type { Call } from '../lib/identity-client';
 import { councilAccess, councilLinks, type Attach } from '../lib/identity-council';
 import { invitations, people, projects, projectShare, removePerson } from '../lib/identity-people';
@@ -46,6 +47,7 @@ export function OwnerHome(props: Props) {
   const { call, machine, attach } = props;
   const [invite, setInvite] = useState<ComponentProps<typeof InvitePerson>['access'] | null>(null);
   const [round, setRound] = useState(0);
+  const [unopened, setUnopened] = useState(false);
   const [members, setMembers] = useState<Member[] | 'failed'>();
   useEffect(() => {
     let current = true;
@@ -62,10 +64,15 @@ export function OwnerHome(props: Props) {
   if (invite) return <InvitePerson access={invite} onBack={() => { setInvite(null); refresh(); }} />;
   return <main className="mx-auto flex min-w-0 max-w-2xl flex-col gap-(--layout-lg) [overflow-wrap:anywhere]">
     <h1 className="type-navigation-title"><bdi>{machine}</bdi></h1>
-    <div className="flex gap-(--layout-gap)">
+    <div className="flex flex-wrap gap-(--layout-gap)">
+      <Button nativeClick variant="outline" onClick={() => {
+        setUnopened(false);
+        openSessions().catch(() => setUnopened(true));
+      }}>Open sessions</Button>
       <Button nativeClick onClick={() => setInvite(invitations(call, machine))}>Invite person</Button>
       <Button nativeClick variant="outline" disabled={!members} onClick={refresh}>Refresh</Button>
     </div>
+    {unopened && <output>Could not open sessions. Try again.</output>}
     {!members && <output>Loading people…</output>}
     {members === 'failed' && <output>Could not load people. Try Refresh.</output>}
     {Array.isArray(members) && !members.length && <p>No other people yet</p>}
