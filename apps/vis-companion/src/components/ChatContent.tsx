@@ -1899,7 +1899,9 @@ const CardGrid = memo(function CardGrid({
   bare?: boolean;
   isCopyable?: boolean;
 }) {
-  if (!cards.length) return null;
+  // A step with no outcome yet has nothing to show: its card would be an empty frame.
+  const shown = cards.filter((card) => !toolResult(card).running);
+  if (!shown.length) return null;
 
   // ONE framed stack per RUN of op-cards, whatever produced them: a Python block
   // that printed several operation receipts, or a run of consecutive execution-only
@@ -1908,9 +1910,9 @@ const CardGrid = memo(function CardGrid({
   return (
     <div
       className={`grid grid-cols-[minmax(0,1fr)] gap-(--layout-pixel)${bare ? '' : ' overflow-hidden border border-edge-strong bg-edge'}${rises ? ` ${transcriptRiseClass}` : ''}`}
-      aria-label={`${cards.length} ${cards.length === 1 ? 'result' : 'results'}`}
+      aria-label={`${shown.length} ${shown.length === 1 ? 'result' : 'results'}`}
     >
-      {cards.map((card, cardIndex) => (
+      {shown.map((card, cardIndex) => (
         <ToolCard
           key={`${card.scope ?? card.op ?? 'result'}-${cardIndex}`}
           form={card}
