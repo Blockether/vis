@@ -1,6 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 
-import { ChevronRight, RotateCw } from 'lucide-react';
+import { RotateCw } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
 import { useBrand, VIS_NAME } from '../lib/brand';
 import { recordDiagnostic } from '../lib/diagnostics';
@@ -15,15 +15,12 @@ export function ErrorFallback({ message, onReload }: { message: string; onReload
       <span role="alert" className="sr-only">This screen couldn’t load.</span>
       <div className="flex w-full max-w-sm flex-col items-center gap-3">
         {message.trim() && (
-          <details className="group w-full text-dialog-hint type-trace-detail">
-            <summary className="mx-auto flex min-h-8 w-fit cursor-pointer list-none items-center gap-1 hover:text-accent-ink [&::-webkit-details-marker]:hidden">
-              <ChevronRight aria-hidden className="size-3 group-open:rotate-90" />
-              Technical details
-            </summary>
+          <div className="w-full text-dialog-hint type-trace-detail">
+            <p>Technical details</p>
             <pre className="mt-2 max-h-[25svh] overflow-auto whitespace-pre-wrap border border-edge bg-code p-3 text-left text-code-foreground [overflow-wrap:anywhere]">
               <code>{message}</code>
             </pre>
-          </details>
+          </div>
         )}
         <Button type="button" className="inline-flex items-center gap-(--layout-sm)" nativeClick onClick={onReload}>
           <RotateCw aria-hidden className="size-3.5" />

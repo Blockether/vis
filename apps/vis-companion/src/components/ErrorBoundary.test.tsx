@@ -3,7 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { ErrorFallback } from './ErrorBoundary';
 
-it('keeps recovery prominent and technical details closed until requested', () => {
+it('shows technical details immediately above reload without a disclosure', () => {
   const onReload = vi.fn();
   const message = 'Failed to fetch dynamically imported module: http://localhost/SessionScreen.tsx';
   render(<ErrorFallback message={message} onReload={onReload} />);
@@ -13,8 +13,7 @@ it('keeps recovery prominent and technical details closed until requested', () =
   expect(screen.queryByText(/Your sessions are on the gateway/)).toBeNull();
   expect(screen.getByText('Technical details').compareDocumentPosition(reload) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(reload).toHaveClass('bg-accent');
-  expect(screen.getByText(message)).not.toBeVisible();
-  fireEvent.click(screen.getByText('Technical details'));
+  expect(screen.getByText('Technical details').closest('details, summary, button')).toBeNull();
   expect(screen.getByText(message).closest('pre > code')).toBeVisible();
   fireEvent.click(reload);
   expect(onReload).toHaveBeenCalledOnce();
