@@ -9447,6 +9447,384 @@
     "unknown_header": "x-vis-client-lease-unknown"
   },
   "$defs": {
+    "step_status": {
+      "description": "The state of a step or a block. The gateway sets it. A client never infers it. running is the only open state. interrupted: the gateway stopped before the work ended.",
+      "enum": [
+        "running",
+        "done",
+        "failed",
+        "cancelled",
+        "interrupted"
+      ]
+    },
+    "step_block": {
+      "type": "object",
+      "description": "One tool call of a step, whole. Live events, attach and reads use this shape.",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "<step id>:<index>. It never changes."
+        },
+        "index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "status": {
+          "$ref": "#/$defs/step_status"
+        },
+        "code": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "display_code": {
+          "type": "string"
+        },
+        "block_kind": {
+          "$ref": "runtime.json#/$defs/block_kind"
+        },
+        "display_language": {
+          "$ref": "runtime.json#/$defs/display_language"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "started_at": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "op": {
+          "type": "string"
+        },
+        "render_segments": {},
+        "result_kind": {
+          "type": "string"
+        },
+        "result_detail": {},
+        "tag": {},
+        "tool_call_id": {
+          "type": "string"
+        },
+        "llm_model": {
+          "type": "string"
+        },
+        "silent": {
+          "type": "boolean"
+        },
+        "stdout": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "activity": {
+          "$ref": "activity.json#/$defs/projection"
+        }
+      },
+      "required": [
+        "id",
+        "index",
+        "status"
+      ]
+    },
+    "step": {
+      "type": "object",
+      "description": "One step of a turn, whole. Live events, attach and reads use this shape. See docs/TRANSCRIPT.md.",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "<turn id>:<position>. It never changes."
+        },
+        "position": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Rises with each change of the step, its text or its blocks. A gateway restart can lose text that was not stored, so a client compares revisions again at attach."
+        },
+        "status": {
+          "$ref": "#/$defs/step_status"
+        },
+        "started_at": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "thinking": {
+          "type": "string"
+        },
+        "assistant_prose": {
+          "type": "string"
+        },
+        "presentation_content": {
+          "$ref": "content.json#/$defs/content"
+        },
+        "user_input": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "queued_turn_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "request": {
+                "type": "string"
+              },
+              "display_request": {
+                "type": "string"
+              },
+              "attachment_previews": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              }
+            },
+            "required": [
+              "queued_turn_id",
+              "request"
+            ]
+          }
+        },
+        "attachments": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "error": {
+          "type": "object"
+        },
+        "llm_model": {
+          "type": "string"
+        },
+        "blocks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/step_block"
+          }
+        },
+        "run": {
+          "$ref": "#/$defs/trace_run"
+        }
+      },
+      "required": [
+        "id",
+        "position",
+        "revision",
+        "status",
+        "blocks"
+      ]
+    },
+    "step_revision": {
+      "type": "object",
+      "description": "The revision of one step, without its data.",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "position": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "status": {
+          "$ref": "#/$defs/step_status"
+        }
+      },
+      "required": [
+        "id",
+        "position",
+        "revision",
+        "status"
+      ]
+    },
+    "step_updated_payload": {
+      "type": "object",
+      "description": "The payload of step.updated: the whole step. It replaces the held step when its revision is higher.",
+      "additionalProperties": false,
+      "properties": {
+        "turn_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "step": {
+          "$ref": "#/$defs/step"
+        },
+        "previous": {
+          "$ref": "#/$defs/step_revision",
+          "description": "The step before this one. A client that holds another revision or status reads that step."
+        }
+      },
+      "required": [
+        "turn_id",
+        "step"
+      ]
+    },
+    "block_updated_payload": {
+      "type": "object",
+      "description": "The payload of block.updated: one whole block. It replaces the held block with the same id.",
+      "additionalProperties": false,
+      "properties": {
+        "turn_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "step_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "base_revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "block": {
+          "$ref": "#/$defs/step_block"
+        },
+        "run": {
+          "$ref": "#/$defs/trace_run"
+        }
+      },
+      "required": [
+        "turn_id",
+        "step_id",
+        "base_revision",
+        "revision",
+        "block"
+      ]
+    },
+    "step_text_payload": {
+      "type": "object",
+      "description": "The payload of step.text: text of a field from offset (UTF-16) to its end. It replaces all held text after offset.",
+      "additionalProperties": false,
+      "properties": {
+        "turn_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "step_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "base_revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "field": {
+          "enum": [
+            "thinking",
+            "assistant_prose"
+          ]
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "text": {
+          "type": "string"
+        },
+        "run": {
+          "$ref": "#/$defs/trace_run"
+        }
+      },
+      "required": [
+        "turn_id",
+        "step_id",
+        "base_revision",
+        "revision",
+        "field",
+        "offset",
+        "text"
+      ]
+    },
+    "attach_transcript": {
+      "type": "object",
+      "description": "The running turn at attach: its start, the revision of every step, and the open step. open_step is absent when no step is open or when it does not fit; then the client reads it.",
+      "additionalProperties": false,
+      "properties": {
+        "turn_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "start": {
+          "$ref": "#/$defs/turn_started_payload"
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/step_revision"
+          }
+        },
+        "open_step": {
+          "$ref": "#/$defs/step"
+        },
+        "progress": {
+          "$ref": "#/$defs/turn_progress_payload"
+        }
+      },
+      "required": [
+        "turn_id",
+        "start",
+        "steps"
+      ]
+    },
+    "turn_steps": {
+      "type": "object",
+      "description": "Whole steps of a turn, live or stored, by position. revisions lists every step of the turn.",
+      "additionalProperties": false,
+      "properties": {
+        "turn_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revisions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/step_revision"
+          }
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/step"
+          }
+        }
+      },
+      "required": [
+        "turn_id",
+        "revisions",
+        "steps"
+      ]
+    },
     "session_app_launchers": {
       "type": "object",
       "required": ["apps"],
@@ -21887,6 +22265,13 @@
       "description": "The payload of a terminal turn event. status is the end state of the turn. content has the settled blocks: a failed turn has all its blocks, other turns have only the prose, speech and leader stop blocks. error is the reason of a failed turn.",
       "additionalProperties": false,
       "properties": {
+        "steps": {
+          "type": "array",
+          "description": "The revision of every step of the turn. A client reads each step that differs.",
+          "items": {
+            "$ref": "#/$defs/step_revision"
+          }
+        },
         "turn_id": {
           "type": "string",
           "minLength": 1
