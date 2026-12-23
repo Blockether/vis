@@ -27,7 +27,7 @@ pub mod relay {
 mod limits_gen;
 pub mod media;
 mod media_gen;
-pub use limits_gen::MAX_SSE_FRAME_BYTES;
+pub use limits_gen::{MAX_ACTIVE_CHILDREN, MAX_SSE_FRAME_BYTES};
 pub mod naming;
 pub mod nullable;
 pub mod refs;

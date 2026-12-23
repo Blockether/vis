@@ -546,7 +546,7 @@ fn follow_up_refusal(row: &Value, leader_active: bool) -> Option<ApiError> {
         }
         Some("blocked") => {
             return Some(refusal(format!(
-                "Subagent {label} never started: a task in its after did not complete. Ping that task with a fix, and {label} starts when it completes. Or cancel it."
+                "Subagent {label} never started: a task in its after did not complete. Run its task again with council.run."
             )));
         }
         Some("cancelled") if !leader_active => return Some(refusal(
@@ -887,6 +887,17 @@ async fn publish_inner(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_blocked_child_is_told_to_run_again() {
+        let row = json!({"id":"a2","status":"blocked","after":["a1"]});
+        let text = follow_up_refusal(&row, true).unwrap().message().to_owned();
+        assert!(text.contains("council.run"), "{text}");
+        assert!(
+            !text.contains("starts when") && !text.contains("cancel"),
+            "{text}"
+        );
+    }
 
     #[test]
     fn idle_wake_respects_the_managed_team() {

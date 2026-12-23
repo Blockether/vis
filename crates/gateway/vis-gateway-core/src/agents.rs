@@ -17,7 +17,7 @@ use std::{
     task::{Context, Poll, Waker},
 };
 use vis_codec::{etag::sha256_hex, wire::canonical_json_str};
-use vis_contract::refs::Ref;
+use vis_contract::{MAX_ACTIVE_CHILDREN, refs::Ref};
 
 #[derive(Clone, Debug)]
 pub struct NewAgent {
@@ -638,7 +638,9 @@ async fn spawn(
         deps.push(row);
     }
     let mut status = dependency_status(&deps);
-    if status == "queued" && children.iter().filter(|r| active(&r["status"])).count() >= 8 {
+    if status == "queued"
+        && children.iter().filter(|r| active(&r["status"])).count() >= MAX_ACTIVE_CHILDREN
+    {
         if batch.is_none() {
             return Err(conflict(
                 "agent-limit",
@@ -1088,6 +1090,10 @@ async fn agent_view(gw: &Gateway, row: &Value) -> Result<Value, ApiError> {
                 out.insert(key.into(), json!(text));
             }
         }
+    }
+    if let Some(open) = gw.team().requests.borrow().get(id) {
+        out.insert("question".into(), open.question.clone().into());
+        out.insert("question_entry_id".into(), open.entry.into());
     }
     if let Some(facts) = gw.services().store.session_get(id.into()).await? {
         if let Some(provider) = facts.session.provider {
@@ -1789,9 +1795,9 @@ pub async fn advance_waiting(gw: &Gateway, leader: &str) -> Result<(), ApiError>
 
 async fn promote_waiting(gw: &Gateway, leader: &str) -> Result<(), ApiError> {
     let store = &gw.services().store;
-    let mut slots = 8_usize;
     let mut rows = store.agent_list(leader.into()).await?;
-    slots = slots.saturating_sub(rows.iter().filter(|row| active(&row["status"])).count());
+    let mut slots = MAX_ACTIVE_CHILDREN
+        .saturating_sub(rows.iter().filter(|row| active(&row["status"])).count());
     // The store returns newest first. Schedule earlier tasks first.
     rows.sort_by_key(|row| row["id"].as_str().and_then(ordinal).unwrap_or_default());
     for i in 0..rows.len() {
@@ -2063,7 +2069,8 @@ async fn ask(
                 .retain(|sid, req| sid != self.1 || req.entry != self.2);
         }
     }
-    let _close = Close(gw.team(), sid, id);
+    let close = Close(gw.team(), sid, id);
+    changed_row(gw, &child).await?;
     let clock = &gw.ports().clock;
     let deadline = clock.monotonic_ms().saturating_add(seconds * 1000);
     let reply = loop {
@@ -2097,6 +2104,9 @@ async fn ask(
         clock.sleep(50).await;
         waiting(false);
     };
+    // If the caller drops this call, the row keeps the question until its next change.
+    drop(close);
+    changed_row(gw, &child).await?;
     Ok(reply)
 }
 

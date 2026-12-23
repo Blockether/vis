@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://vis.blockether.com/schema/agents.json",
   "$ref": "#/$defs/agent",
-  "x-vis-max-active-children": 32,
+  "x-vis-max-active-children": 8,
   "$comment": "The active child limit is enforced against persisted leader state, not one agent payload.",
   "$defs": {
     "spawn": {

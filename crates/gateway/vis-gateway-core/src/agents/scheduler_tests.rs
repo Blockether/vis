@@ -68,11 +68,16 @@ impl Turns for Scheduler {
     }
 
     fn council_members(&self) -> Vec<council::Member> {
-        vec![council::Member {
-            session_id: LEADER.into(),
-            activation_id: "active".into(),
-            state: "running",
-        }]
+        let rows = self.rows.borrow();
+        let running = rows.iter().filter(|row| row["status"] == "running");
+        std::iter::once(LEADER)
+            .chain(running.filter_map(|row| row["session_id"].as_str()))
+            .map(|id| council::Member {
+                session_id: id.into(),
+                activation_id: "active".into(),
+                state: "running",
+            })
+            .collect()
     }
 
     fn council_turn(&self, session: SessionFacts, entry: Value) -> ApiFuture<'_, bool> {
@@ -214,6 +219,10 @@ impl Store for Scheduler {
             entries.insert(p.idempotency_key, record.clone());
             Ok(record)
         })
+    }
+
+    fn council_get(&self, _: i64) -> StoreFuture<'_, Option<Value>> {
+        Box::pin(async { Ok(None) })
     }
 
     fn council_unavailable(&self, _: i64, _: String) -> StoreFuture<'_, ()> {
@@ -434,4 +443,108 @@ fn run_returns_a_failed_attempt_when_the_first_dispatch_is_refused() {
     assert_eq!(result["value"]["status"], "failed");
     assert_eq!(result["state"], "done");
     assert_eq!(scheduler.admitted.borrow().len(), 1);
+}
+
+/// Keeps the agents of each team event.
+#[derive(Default)]
+struct TeamEvents {
+    hub: vis_events::Hub,
+    seen: RefCell<Vec<Value>>,
+}
+
+impl crate::services::Events for TeamEvents {
+    fn hub(&self) -> &vis_events::Hub {
+        &self.hub
+    }
+    fn publish_view<'a>(
+        &'a self,
+        _: Option<&'a str>,
+        kind: vis_events::Kind,
+        _: u64,
+        fields: vis_events::Fields,
+        _: bool,
+    ) -> ApiFuture<'a, ()> {
+        if kind == vis_events::Kind::SessionTeamUpdated {
+            self.seen.borrow_mut().push(fields["agents"][0].clone());
+        }
+        Box::pin(async { Ok(()) })
+    }
+}
+
+/// One running subagent, the events that its team gets, and the clock.
+fn asking() -> (Gateway, Rc<TeamEvents>, Rc<ManualClock>) {
+    let scheduler = Rc::<Scheduler>::default();
+    scheduler.rows.borrow_mut().push(json!({
+        "session_id":"child","id":"a1","parent_id":LEADER,"leader_id":LEADER,"team_id":"t1",
+        "task":"check","status":"running","iterations_used":1
+    }));
+    let events = Rc::<TeamEvents>::default();
+    let clock = Rc::<ManualClock>::default();
+    let gw = Gateway::with_services(
+        Config::default(),
+        Ports {
+            clock: clock.clone(),
+            random: Rc::new(CountedIds::default()),
+            spawner: Rc::new(InlineSpawner),
+        },
+        Readiness::Ready,
+        Services {
+            store: scheduler.clone(),
+            turns: scheduler.clone(),
+            routing: scheduler,
+            events: events.clone(),
+            ..Services::default()
+        },
+    );
+    (gw, events, clock)
+}
+
+#[test]
+fn the_team_sees_a_question_while_it_is_open() {
+    let (gw, events, clock) = asking();
+    let args = json!({"question":"Which port?","reply_timeout":1});
+    let mut question = Box::pin(ask(&gw, "child", "active", args, &|_| ()));
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    let early = question.as_mut().poll(&mut context);
+    assert!(early.is_pending(), "{early:?}");
+    let first = events.seen.borrow().last().cloned().unwrap();
+    assert_eq!(first["question"], "Which port?");
+    assert_eq!(first["question_entry_id"], 1);
+
+    clock.advance(1000);
+    assert_eq!(ready(question).unwrap(), Value::Null);
+    let last = events.seen.borrow().last().cloned().unwrap();
+    assert_eq!(last["session_id"], "child");
+    assert!(last.get("question").is_none() && last.get("question_entry_id").is_none());
+}
+
+#[test]
+fn a_dropped_question_leaves_the_team_row() {
+    let (gw, _, _) = asking();
+    let args = json!({"question":"Which port?"});
+    let mut question = Box::pin(ask(&gw, "child", "active", args, &|_| ()));
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    assert!(question.as_mut().poll(&mut context).is_pending());
+    drop(question);
+    let (rows, _) = ready(team_frame(&gw, LEADER)).unwrap();
+    assert!(rows[0].get("question").is_none());
+}
+
+#[test]
+fn a_leader_runs_as_many_children_as_the_contract_allows() {
+    let root = vis_testkit::current_workspace().unwrap();
+    let schema: Value =
+        serde_json::from_slice(&std::fs::read(root.join("contract/schema/agents.json")).unwrap())
+            .unwrap();
+    let limit = usize::try_from(schema["x-vis-max-active-children"].as_u64().unwrap()).unwrap();
+    let scheduler = Rc::<Scheduler>::default();
+    let gw = gateway(scheduler.clone());
+    let tasks: Vec<_> = (0..=limit).map(|n| format!("task {n}")).collect();
+    ready(run(&gw, &facts(LEADER.into()), json!({"tasks":tasks}))).unwrap();
+    let rows = scheduler.rows.borrow();
+    assert_eq!(
+        rows.iter().filter(|row| row["status"] == "queued").count(),
+        limit
+    );
+    assert_eq!(rows[limit]["status"], "waiting");
 }
