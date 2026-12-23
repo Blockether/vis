@@ -39,11 +39,12 @@ const second: QueuedTurn = {
 
 describe('queued turns tray', () => {
 
-  it('folds the queue under a counted header and keeps its rows in order', () => {
+  it('folds the queue under a header without a visible count and keeps its rows in order', () => {
     render(<QueuedTurnsTray client={gateway()} sid="s" queued={[queued[0], second]}
       running paused={null} onMove={vi.fn()} onEdit={noEdit} onError={vi.fn()} />);
     expect(screen.getByRole('region', { name: 'Queued messages' })).toHaveClass('select-none');
-    const toggle = screen.getByRole('button', { name: 'Queued 2', expanded: true });
+    const toggle = screen.getByRole('button', { name: 'Queued', expanded: true });
+    expect(toggle).toHaveTextContent(/^Queued$/);
     fireEvent.click(toggle);
     expect(screen.queryByRole('region', { name: 'Queued messages' })).toBeNull();
     fireEvent.click(toggle);
@@ -54,7 +55,7 @@ describe('queued turns tray', () => {
     const onMove = vi.fn();
     render(<QueuedTurnsTray client={gateway()} sid="s" queued={[queued[0], second]}
       running paused={null} onMove={onMove} onEdit={noEdit} onError={vi.fn()} />);
-    expect(screen.getByRole('button', { name: 'Queued 2' }).querySelector('svg')).toHaveClass('lucide-hourglass');
+    expect(screen.getByRole('button', { name: 'Queued' }).querySelector('svg')).toHaveClass('lucide-hourglass');
     screen.getAllByRole('listitem').forEach((row, i) => {
       vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, i * 36, 320, 36));
     });
