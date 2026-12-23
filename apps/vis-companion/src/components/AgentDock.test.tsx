@@ -147,6 +147,23 @@ describe('phase line', () => {
   });
 });
 
+// User report: the time stuck to the phase text, without the clock icon.
+describe('phase line clock', () => {
+  it.each([
+    ['standalone', (startedAt: number) => <TurnPhaseLine phase="Vis is working" startedAt={startedAt} />],
+    ['joined to the team', (startedAt: number) => <TeamPhase phase="Vis is working" startedAt={startedAt} />],
+  ])('puts the %s time at the right end, after a clock icon', (_, line) => {
+    const now = 1_700_000_300_000;
+    vi.spyOn(Date, 'now').mockReturnValue(now);
+    const { container } = render(line(now - 258_000));
+    const time = container.querySelector('time')!;
+    expect(time).toHaveTextContent(/^4m 18s$/);
+    expect(time).toHaveClass('ml-auto', 'shrink-0');
+    expect(time.querySelector('svg')).toBeInTheDocument();
+    expect(screen.getByText('Vis is working...')).not.toContainElement(time);
+  });
+});
+
 // User request: ← and → move between the leader and its subagents.
 describe('agentHop', () => {
   const done: Subagent = { ...base, session_id: 'a3', status: 'completed' };

@@ -4629,8 +4629,8 @@ export function TurnPhaseLine({
         <span className="min-w-0 truncate">
           {phase}
           {terminal ? null : '...'}
-          {ticking && elapsed ? <>&nbsp;&nbsp;{elapsed}</> : null}
         </span>
+        {ticking && elapsed ? <TimeLabel clock transcript className="ml-auto shrink-0">{elapsed}</TimeLabel> : null}
       </div>
       {ticking && (wait || busy) ? (
         <div
