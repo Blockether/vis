@@ -55,12 +55,13 @@ Use named arguments for `check` and `run_tests`.
   `cargo run --bin vis-gen` in `bash`. Commit outputs with inputs.
 - Leave workspace checks and `.github/scripts/` to CI. Each `main` run finishes.
   The next covers all commits pushed during it.
-- Share one `target/`. Logs and scratch files go in `/tmp`.
+- Share one `target/`. Logs and scratch files go in `/tmp`, never in `~/.cache`.
 - Never commit ad hoc tests. Use `tests/local/` or list exact paths in `.git/info/exclude` if they must live elsewhere.
 
 ## Shared checkout and commits
 - Sessions share `main` in ~/vis tracking `origin/main`. `HEAD` moves. Preserve others' edits even in the same file.
   Undo only your own changes with `git restore <your paths>`.
+- Work only in ~/vis. Never create a Git worktree, clone or other copy of the repo, not even for checks, rebases or conflicts.
 - After checks pass, run `git add <your new files>`, then `git commit -o <your paths>` on local `main`.
   `-o` requires tracked paths.
 - Use `type(scope): summary` under 72 characters. No Claude or Anthropic trailers.
