@@ -11,15 +11,15 @@ it('shows technical details immediately above reload without a disclosure', () =
   expect(screen.queryByRole('heading')).toBeNull();
   const reload = screen.getByRole('button', { name: 'Reload Vis' });
   expect(screen.queryByText(/Your sessions are on the gateway/)).toBeNull();
-  expect(screen.getByText('Technical details').compareDocumentPosition(reload) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.getByText(message).compareDocumentPosition(reload) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(reload).toHaveClass('bg-accent');
-  expect(screen.getByText('Technical details').closest('details, summary, button')).toBeNull();
+  expect(screen.queryByText('Technical details')).toBeNull();
   expect(screen.getByText(message).closest('pre > code')).toBeVisible();
   fireEvent.click(reload);
   expect(onReload).toHaveBeenCalledOnce();
 });
 
 it('omits empty diagnostics', () => {
-  render(<ErrorFallback message=" " onReload={vi.fn()} />);
-  expect(screen.queryByText('Technical details')).toBeNull();
+  const { container } = render(<ErrorFallback message=" " onReload={vi.fn()} />);
+  expect(container.querySelector('pre')).toBeNull();
 });

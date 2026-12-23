@@ -15,12 +15,9 @@ export function ErrorFallback({ message, onReload }: { message: string; onReload
       <span role="alert" className="sr-only">This screen couldn’t load.</span>
       <div className="flex w-full max-w-sm flex-col items-center gap-3">
         {message.trim() && (
-          <div className="w-full text-dialog-hint type-trace-detail">
-            <p>Technical details</p>
-            <pre className="mt-2 max-h-[25svh] overflow-auto whitespace-pre-wrap border border-edge bg-code p-3 text-left text-code-foreground [overflow-wrap:anywhere]">
-              <code>{message}</code>
-            </pre>
-          </div>
+          <pre className="w-full type-trace-detail max-h-[25svh] overflow-auto whitespace-pre-wrap border border-edge bg-code p-3 text-left text-code-foreground [overflow-wrap:anywhere]">
+            <code>{message}</code>
+          </pre>
         )}
         <Button type="button" className="inline-flex items-center gap-(--layout-sm)" nativeClick onClick={onReload}>
           <RotateCw aria-hidden className="size-3.5" />
