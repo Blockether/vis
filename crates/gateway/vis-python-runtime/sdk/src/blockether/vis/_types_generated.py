@@ -26,14 +26,15 @@ class ViewAnswer(TypedDict):
     is_submitted: bool
     reason: CommonNonBlankString
     request_id: CommonNonBlankString
-    values: NotRequired[dict[str, JSONValue]]
+    values: NotRequired[dict[str, None | str | bool | float | list[str]]]
 
 
 class SdkInputWait(TypedDict):
     answer: ViewAnswer | None
 
 
-EmptyObject: TypeAlias = dict[str, JSONValue]
+class EmptyObject(TypedDict):
+    """An empty acknowledgement."""
 
 
 ViewInputValue: TypeAlias = None | str | bool | float | list[str]
@@ -93,7 +94,7 @@ class SdkViewEvent(TypedDict):
     is_set: NotRequired[bool]
     item_ids: NotRequired[list[str]]
     value: NotRequired[ViewInputValue]
-    values: NotRequired[dict[str, JSONValue]]
+    values: NotRequired[dict[str, ViewInputValue]]
     comments: NotRequired[list[ViewSubmissionComment]]
     request_id: NotRequired[str]
     is_removed: NotRequired[bool]
@@ -121,7 +122,7 @@ ViewIsGrowing: TypeAlias = bool
 ViewExpr: TypeAlias = JSONValue
 
 
-ViewBind: TypeAlias = dict[str, JSONValue]
+ViewBind: TypeAlias = dict[str, ViewExpr]
 
 
 ViewHint: TypeAlias = str
@@ -276,16 +277,7 @@ class ViewComponentVariant8(TypedDict):
     hint: NotRequired[ViewHint]
     lines: list[str]
     line_tones: NotRequired[
-        list[
-            Literal[
-                "idle",
-                "running",
-                "ok",
-                "warn",
-                "error",
-            ]
-            | None
-        ]
+        list[Literal["idle", "running", "ok", "warn", "error"] | None]
     ]
     window_lines: int
     total_lines: NotRequired[int]
@@ -517,6 +509,67 @@ class ViewComponentVariant16(TypedDict):
     children: list[ViewComponent]
 
 
+ViewActionVariant1 = TypedDict(
+    "ViewActionVariant1",
+    {
+        "$set": "list[JSONValue]",
+    },
+)
+
+
+ViewStatePath: TypeAlias = str
+
+
+ViewActionVariant2 = TypedDict(
+    "ViewActionVariant2",
+    {
+        "$toggle": "ViewStatePath",
+    },
+)
+
+
+ViewActionVariant3 = TypedDict(
+    "ViewActionVariant3",
+    {
+        "$sort": "list[JSONValue]",
+    },
+)
+
+
+ViewAction: TypeAlias = ViewActionVariant1 | ViewActionVariant2 | ViewActionVariant3
+
+
+ViewActions: TypeAlias = list[ViewAction]
+
+
+class ViewComponentVariant25(TypedDict):
+    id: CommonNonBlankString
+    type: Literal["button"]
+    is_growing: NotRequired[ViewIsGrowing]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
+    on: NotRequired[ViewActions]
+    is_local: NotRequired[bool]
+    label: CommonNonBlankString
+    action: Literal["activate", "submit"]
+    variant: NotRequired[Literal["primary", "secondary", "destructive"]]
+    is_disabled: bool
+    is_selected: NotRequired[bool]
+    reveals: NotRequired[ViewReveals]
+    icon: NotRequired[ViewCommandIcon]
+    clicks: NotRequired[int]
+
+
+class ViewComponentVariant26(TypedDict):
+    id: CommonNonBlankString
+    type: Literal["divider"]
+    is_growing: NotRequired[ViewIsGrowing]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
+
+
 class ViewComponentVariant17(TypedDict):
     """A button that opens a list of commands. Each button child is one command and
     sends its own `activate` event. A button with `is_selected` is the current
@@ -533,7 +586,9 @@ class ViewComponentVariant17(TypedDict):
     hint: NotRequired[ViewHint]
     label: CommonNonBlankString
     icon: NotRequired[ViewCommandIcon]
-    children: list[JSONValue]
+    children: list[
+        ViewComponentVariant17 | ViewComponentVariant25 | ViewComponentVariant26
+    ]
 
 
 class ViewComponentVariant18OptionsItem(TypedDict):
@@ -686,67 +741,6 @@ class ViewComponentVariant24(TypedDict):
     is_active: bool
 
 
-ViewActionVariant1 = TypedDict(
-    "ViewActionVariant1",
-    {
-        "$set": "list[JSONValue]",
-    },
-)
-
-
-ViewStatePath: TypeAlias = str
-
-
-ViewActionVariant2 = TypedDict(
-    "ViewActionVariant2",
-    {
-        "$toggle": "ViewStatePath",
-    },
-)
-
-
-ViewActionVariant3 = TypedDict(
-    "ViewActionVariant3",
-    {
-        "$sort": "list[JSONValue]",
-    },
-)
-
-
-ViewAction: TypeAlias = ViewActionVariant1 | ViewActionVariant2 | ViewActionVariant3
-
-
-ViewActions: TypeAlias = list[ViewAction]
-
-
-class ViewComponentVariant25(TypedDict):
-    id: CommonNonBlankString
-    type: Literal["button"]
-    is_growing: NotRequired[ViewIsGrowing]
-    when: NotRequired[ViewExpr]
-    bind: NotRequired[ViewBind]
-    hint: NotRequired[ViewHint]
-    on: NotRequired[ViewActions]
-    is_local: NotRequired[bool]
-    label: CommonNonBlankString
-    action: Literal["activate", "submit"]
-    variant: NotRequired[Literal["primary", "secondary", "destructive"]]
-    is_disabled: bool
-    is_selected: NotRequired[bool]
-    reveals: NotRequired[ViewReveals]
-    icon: NotRequired[ViewCommandIcon]
-    clicks: NotRequired[int]
-
-
-class ViewComponentVariant26(TypedDict):
-    id: CommonNonBlankString
-    type: Literal["divider"]
-    is_growing: NotRequired[ViewIsGrowing]
-    when: NotRequired[ViewExpr]
-    bind: NotRequired[ViewBind]
-    hint: NotRequired[ViewHint]
-
-
 class ViewAuthor(TypedDict):
     """Who wrote a message. The host sets it from the authenticated caller; a client
     never sends it.
@@ -780,31 +774,6 @@ class ViewThread(TypedDict):
     is_resolved: NotRequired[bool]
 
 
-class ViewDiffPreview(TypedDict):
-    """The picture, sound or video of one changed file of a diff. With `before`, the
-    node also holds the old version. The path is the path of the file in the patch.
-    """
-
-    path: CommonNonBlankString
-    node: JSONValue
-
-
-class ViewComponentVariant27(TypedDict):
-    id: CommonNonBlankString
-    type: Literal["diff"]
-    is_growing: NotRequired[ViewIsGrowing]
-    when: NotRequired[ViewExpr]
-    bind: NotRequired[ViewBind]
-    hint: NotRequired[ViewHint]
-    label: NotRequired[CommonNonBlankString]
-    patch: str
-    old_revision: NotRequired[CommonNonBlankString]
-    new_revision: NotRequired[CommonNonBlankString]
-    threads: NotRequired[list[ViewThread]]
-    previews: NotRequired[list[ViewDiffPreview]]
-    children: NotRequired[list[JSONValue]]
-
-
 class ViewPicture(TypedDict):
     """One picture as base64 data. The data holds at most 2 MiB of picture bytes; JSON
     makes it 4/3 larger. An app always sends `data`; only the picture that the model
@@ -831,11 +800,11 @@ class ViewComponentVariant28(TypedDict):
     hint: NotRequired[ViewHint]
     label: NotRequired[CommonNonBlankString]
     alt: str
-    media_type: JSONValue
-    data: NotRequired[JSONValue]
-    bytes: NotRequired[JSONValue]
-    width: NotRequired[JSONValue]
-    height: NotRequired[JSONValue]
+    media_type: Literal["image/png", "image/jpeg", "image/gif", "image/webp"]
+    data: NotRequired[str]
+    bytes: NotRequired[int]
+    width: NotRequired[int]
+    height: NotRequired[int]
     before: NotRequired[ViewPicture]
 
 
@@ -863,7 +832,7 @@ class ViewMedia(TypedDict):
     ]
     bytes: NotRequired[int]
     data: NotRequired[str]
-    url: NotRequired[JSONValue]
+    url: NotRequired[str]
 
 
 class ViewComponentVariant29(TypedDict):
@@ -879,13 +848,53 @@ class ViewComponentVariant29(TypedDict):
     bind: NotRequired[ViewBind]
     hint: NotRequired[ViewHint]
     label: NotRequired[CommonNonBlankString]
-    kind: JSONValue
+    kind: Literal["video", "audio"]
     alt: str
-    media_type: NotRequired[JSONValue]
-    data: NotRequired[JSONValue]
-    bytes: NotRequired[JSONValue]
-    url: NotRequired[JSONValue]
+    media_type: NotRequired[
+        Literal[
+            "audio/mpeg",
+            "audio/mp4",
+            "audio/aac",
+            "audio/wav",
+            "audio/ogg",
+            "audio/flac",
+            "audio/webm",
+            "video/mp4",
+            "video/webm",
+            "video/ogg",
+        ]
+    ]
+    data: NotRequired[str]
+    bytes: NotRequired[int]
+    url: NotRequired[str]
     before: NotRequired[ViewMedia]
+
+
+class ViewDiffPreview(TypedDict):
+    """The picture, sound or video of one changed file of a diff. With `before`, the
+    node also holds the old version. The path is the path of the file in the patch.
+    """
+
+    path: CommonNonBlankString
+    node: ViewComponentVariant28 | ViewComponentVariant29
+
+
+class ViewComponentVariant27(TypedDict):
+    id: CommonNonBlankString
+    type: Literal["diff"]
+    is_growing: NotRequired[ViewIsGrowing]
+    when: NotRequired[ViewExpr]
+    bind: NotRequired[ViewBind]
+    hint: NotRequired[ViewHint]
+    label: NotRequired[CommonNonBlankString]
+    patch: str
+    old_revision: NotRequired[CommonNonBlankString]
+    new_revision: NotRequired[CommonNonBlankString]
+    threads: NotRequired[list[ViewThread]]
+    previews: NotRequired[list[ViewDiffPreview]]
+    children: NotRequired[
+        list[ViewComponentVariant17 | ViewComponentVariant18 | ViewComponentVariant25]
+    ]
 
 
 ViewSceneColor: TypeAlias = str
@@ -1034,11 +1043,11 @@ class ViewCanvasPicture(TypedDict):
     """
 
     alt: str
-    media_type: JSONValue
-    data: NotRequired[JSONValue]
-    bytes: NotRequired[JSONValue]
-    width: NotRequired[JSONValue]
-    height: NotRequired[JSONValue]
+    media_type: Literal["image/png", "image/jpeg", "image/gif", "image/webp"]
+    data: NotRequired[str]
+    bytes: NotRequired[int]
+    width: NotRequired[int]
+    height: NotRequired[int]
     fit: NotRequired[Literal["cover", "contain"]]
 
 
@@ -1115,6 +1124,20 @@ class ViewCanvasCard(TypedDict):
     edges: NotRequired[list[ViewCanvasEdge]]
 
 
+class ViewComponentVariant31ThreadsItem(TypedDict):
+    """A discussion with stable message ids. `draft` is the saved, unsent text of the
+    human. The next message of the session takes each draft and its thread messages,
+    and then the draft is removed. An empty draft adds the messages without a note.
+    """
+
+    id: CommonNonBlankString
+    anchor: NotRequired[ViewAnchor]
+    item_id: CommonNonBlankString
+    messages: list[ViewMessage]
+    draft: NotRequired[str]
+    is_resolved: NotRequired[bool]
+
+
 class ViewComponentVariant31(TypedDict):
     """A board of items with arrows between them, which a person can pan and zoom. An
     item is a card, a shape, a sticky note, a comment, a frame or a text. A surface
@@ -1137,7 +1160,7 @@ class ViewComponentVariant31(TypedDict):
     is_selectable: NotRequired[bool]
     selected_ids: NotRequired[list[CommonNonBlankString]]
     cards: list[ViewCanvasCard]
-    threads: NotRequired[list[JSONValue]]
+    threads: NotRequired[list[ViewComponentVariant31ThreadsItem]]
 
 
 class ViewComponentVariant32(TypedDict):
@@ -1333,6 +1356,11 @@ class ViewComponentVariant40(TypedDict):
     is_multiple: NotRequired[bool]
 
 
+class ViewEachSortKeysValue(TypedDict):
+    path: ViewStatePath
+    kind: NotRequired[Literal["text", "number"]]
+
+
 class ViewEachSort(TypedDict):
     """Local sorting of an `each`. The `state` slot holds null for the owner's order,
     or `{"by": key, "dir": "asc" | "desc"}`. `$sort` actions change it. The sort is
@@ -1342,7 +1370,7 @@ class ViewEachSort(TypedDict):
     """
 
     state: ViewStatePath
-    keys: dict[str, JSONValue]
+    keys: dict[str, ViewEachSortKeysValue]
 
 
 class ViewComponentVariant41(TypedDict):
@@ -1548,15 +1576,27 @@ ViewShortcutKey: TypeAlias = (
 )
 
 
-class ViewShortcut(TypedDict):
+class ViewShortcutVariant1(TypedDict):
     """One app shortcut. It sends the `action` id to the owner code, or presses the
     button or selectable card `node_id` like a click.
     """
 
     key: ViewShortcutKey
     label: NotRequired[str]
-    action: NotRequired[str]
-    node_id: NotRequired[CommonNonBlankString]
+    action: str
+
+
+class ViewShortcutVariant2(TypedDict):
+    """One app shortcut. It sends the `action` id to the owner code, or presses the
+    button or selectable card `node_id` like a click.
+    """
+
+    key: ViewShortcutKey
+    label: NotRequired[str]
+    node_id: CommonNonBlankString
+
+
+ViewShortcut: TypeAlias = ViewShortcutVariant1 | ViewShortcutVariant2
 
 
 ViewIdempotencyKey: TypeAlias = str
@@ -1784,9 +1824,9 @@ class DocsSearchIndex(TypedDict):
 
 
 class Handshake(TypedDict):
-    protocol: int
-    min_client: int
-    min_gateway: int
+    protocol: Literal[26]
+    min_client: Literal[26]
+    min_gateway: Literal[26]
     version: str | None
     build: str | None
     dev: bool
@@ -1806,10 +1846,17 @@ class Health(TypedDict):
     secret_match: NotRequired[bool]
 
 
+class GatewayMetricsPerSessionValue(TypedDict):
+    turns: int
+    tokens_input: int
+    tokens_output: int
+    cost_total: float
+
+
 class GatewayMetricsAuthRefresh(TypedDict):
     window_ms: int
     max_per_window: int
-    refreshes_in_window: dict[str, JSONValue]
+    refreshes_in_window: dict[str, int]
     breaker_open: list[str]
 
 
@@ -1847,7 +1894,7 @@ class GatewayMetrics(TypedDict):
     gateway_client_duplicates_reaped_total: int
     cost_total: float
     env_memory_pressure: bool
-    per_session: dict[str, JSONValue]
+    per_session: dict[str, GatewayMetricsPerSessionValue]
     auth_refresh: GatewayMetricsAuthRefresh
 
 
@@ -2487,8 +2534,19 @@ class SessionAgent(TypedDict):
     task_entry_id: NotRequired[CouncilEntryId]
     iteration_budget: NotRequired[int]
     iterations_used: NotRequired[int]
-    status: NotRequired[JSONValue]
-    files: NotRequired[dict[str, JSONValue]]
+    status: NotRequired[
+        Literal[
+            "waiting",
+            "queued",
+            "running",
+            "completed",
+            "failed",
+            "cancelled",
+            "budget_limited",
+            "blocked",
+        ]
+    ]
+    files: NotRequired[dict[str, list[str]]]
     budget_notice: NotRequired[str]
 
 
@@ -2541,12 +2599,7 @@ TurnExecutionTerminalStatus: TypeAlias = Literal[
 
 
 TurnSettledStatus: TypeAlias = (
-    TurnExecutionTerminalStatus
-    | Literal[
-        "suspended",
-        "error",
-        "sent",
-    ]
+    TurnExecutionTerminalStatus | Literal["suspended", "error", "sent"]
 )
 
 
@@ -2622,10 +2675,10 @@ class SessionMatch(TypedDict):
 
 class SessionResume(TypedDict):
     cursor: int
-    queued_turns: list[dict[str, JSONValue]]
-    queue_paused: JSONValue
+    queued_turns: list[TurnRecord]
+    queue_paused: None | QueuePausedMarker
     running_client_id: str | None
-    root: JSONValue
+    root: str | None
 
 
 class SessionAttachCursor(TypedDict):
@@ -2970,11 +3023,11 @@ ActivityVerdict: TypeAlias = Literal["passed", "failed"]
 
 
 class ActivityPresentation(TypedDict):
-    headline: JSONValue
-    summary: JSONValue
-    summary_format: NotRequired[JSONValue]
-    trail: NotRequired[list[dict[str, JSONValue]]]
-    outcome: NotRequired[JSONValue]
+    headline: str
+    summary: str
+    summary_format: NotRequired[ActivityTextFormat]
+    trail: NotRequired[list[str]]
+    outcome: NotRequired[str]
     aside: NotRequired[str]
     content: ActivityContent
     sections: NotRequired[list[ActivitySection]]
@@ -3166,12 +3219,89 @@ class SessionModelRecord(TypedDict):
     default: SessionModelPair
 
 
+ToggleScope: TypeAlias = Literal["global", "project", "group", "session"]
+
+
+class SettingDecidedIn(TypedDict):
+    """The closest wider scope that decides this inherited row. The row is read-only
+    here.
+    """
+
+    scope: ToggleScope
+    target_id: NotRequired[str]
+    label: NotRequired[str]
+
+
+SettingValue: TypeAlias = bool | str | float | list[JSONValue] | dict[str, JSONValue]
+
+
+class SettingOverriddenBy(TypedDict):
+    scope: ToggleScope
+    enabled: NotRequired[bool]
+    value: NotRequired[SettingValue]
+
+
+class Setting(TypedDict):
+    id: str
+    label: str
+    description: NotRequired[str]
+    type: Literal["boolean", "enum", "string", "number", "array", "object"]
+    scopes: NotRequired[list[ToggleScope]]
+    scope: NotRequired[ToggleScope]
+    source: NotRequired[Literal["default", "global", "project", "group", "session"]]
+    is_override: NotRequired[bool]
+    decided_in: NotRequired[SettingDecidedIn]
+    overridden_by: NotRequired[SettingOverriddenBy]
+    enabled: NotRequired[bool]
+    value: NotRequired[SettingValue]
+    choices: NotRequired[list[str]]
+    is_experimental: NotRequired[bool]
+    multiline: NotRequired[bool]
+    editor: NotRequired[
+        Literal[
+            "switch",
+            "select",
+            "text",
+            "secret",
+            "multiline",
+            "number",
+            "paths",
+            "filesystem",
+            "network",
+            "list",
+            "tools",
+            "presets",
+            "models",
+        ]
+    ]
+    is_set: NotRequired[bool]
+    suggestions: NotRequired[list[str]]
+    schema: NotRequired[str]
+    applies: NotRequired[
+        Literal["immediate", "next_call", "next_turn", "reload", "restart"]
+    ]
+    own_value: NotRequired[JSONValue]
+    inherited_value: NotRequired[SettingValue]
+    inherited_source: NotRequired[
+        Literal["default", "global", "project", "group", "session"]
+    ]
+    max_length: NotRequired[int]
+    is_optional: NotRequired[bool]
+    lock_reason: NotRequired[str]
+    inheritance: NotRequired[Literal["override", "restrict"]]
+    choice_labels: NotRequired[dict[str, str]]
+    change_error: NotRequired[str]
+    parent: NotRequired[str]
+    children: NotRequired[list[Setting]]
+    editor_options: NotRequired[dict[str, JSONValue]]
+
+
 class SessionResponseControls(TypedDict):
     """Response settings and selected model capabilities on creation with
     include=model.
     """
 
-    settings: dict[str, JSONValue]
+    settings: dict[str, Setting]
     detail: dict[str, JSONValue] | None
 
 
@@ -3184,18 +3314,43 @@ class SessionSlashes(TypedDict):
     commands: list[SessionSlashesCommandsItem]
 
 
-class Keybinding(TypedDict):
+class KeybindingVariant1(TypedDict):
     """One TUI key binding that an extension declares: the key after C-x runs a slash
     command, a built-in TUI verb or an extension function.
     """
 
     key: str
-    command: NotRequired[str]
-    action: NotRequired[str]
-    run: NotRequired[Literal[True]]
+    command: str
+    label: str
+    group: NotRequired[str]
+    extension: NotRequired[str]
+
+
+class KeybindingVariant2(TypedDict):
+    """One TUI key binding that an extension declares: the key after C-x runs a slash
+    command, a built-in TUI verb or an extension function.
+    """
+
+    key: str
+    action: str
     label: NotRequired[str]
     group: NotRequired[str]
     extension: NotRequired[str]
+
+
+class KeybindingVariant3(TypedDict):
+    """One TUI key binding that an extension declares: the key after C-x runs a slash
+    command, a built-in TUI verb or an extension function.
+    """
+
+    key: str
+    run: Literal[True]
+    label: str
+    group: NotRequired[str]
+    extension: NotRequired[str]
+
+
+Keybinding: TypeAlias = KeybindingVariant1 | KeybindingVariant2 | KeybindingVariant3
 
 
 class KeybindingList(TypedDict):
@@ -3311,6 +3466,12 @@ class RouterFleet(TypedDict):
 ProviderAccountId: TypeAlias = str
 
 
+class ProviderStatusStatus(TypedDict):
+    auth_state: str
+    is_authenticated: bool
+    console: NotRequired[Literal["linked", "available"]]
+
+
 class ProviderReportStatic(TypedDict):
     rpm: NotRequired[int]
     tpm: NotRequired[int]
@@ -3403,7 +3564,7 @@ class ProviderAccount(TypedDict):
     label: str
     provider_account: str | None
     is_primary: bool
-    status: dict[str, JSONValue]
+    status: ProviderStatusStatus
     limits: NotRequired[None | ProviderReport]
 
 
@@ -3451,12 +3612,6 @@ ProviderAuth: TypeAlias = ProviderAuthVariant1 | ProviderAuthVariant2
 
 class ProviderLimits(TypedDict):
     report: ProviderReport
-
-
-class ProviderStatusStatus(TypedDict):
-    auth_state: str
-    is_authenticated: bool
-    console: NotRequired[Literal["linked", "available"]]
 
 
 class ProviderStatus(TypedDict):
@@ -3744,7 +3899,7 @@ class AgentsAgentRunsItem(TypedDict):
     start: int
     end: int
     status: Literal["completed", "failed", "cancelled", "budget_limited"]
-    outcome: NotRequired[JSONValue]
+    outcome: NotRequired[Literal["passed", "failed"]]
 
 
 class AgentsAgent(TypedDict):
@@ -3754,7 +3909,7 @@ class AgentsAgent(TypedDict):
     leader_id: str
     team_id: str
     task: str
-    title: NotRequired[JSONValue]
+    title: NotRequired[str]
     role: NotRequired[AgentsRole]
     status: Literal[
         "waiting",
@@ -3766,8 +3921,8 @@ class AgentsAgent(TypedDict):
         "budget_limited",
         "blocked",
     ]
-    after: NotRequired[list[JSONValue]]
-    iteration_budget: JSONValue
+    after: NotRequired[list[str]]
+    iteration_budget: int
     iterations_used: int
     provider: NotRequired[str | None]
     model: NotRequired[str | None]
@@ -3780,7 +3935,7 @@ class AgentsAgent(TypedDict):
     activity: NotRequired[str]
     note: NotRequired[str]
     result: NotRequired[str]
-    outcome: NotRequired[JSONValue]
+    outcome: NotRequired[Literal["passed", "failed"]]
     usage: NotRequired[dict[str, JSONValue] | None]
     files: NotRequired[AgentsFiles]
     created_at: NotRequired[int]
@@ -3833,7 +3988,7 @@ class AgentsRecordError(TypedDict):
 
 class AgentsRecord(TypedDict):
     session_id: str
-    id: NotRequired[JSONValue]
+    id: NotRequired[str | None]
     status: Literal[
         "waiting",
         "queued",
@@ -3847,31 +4002,23 @@ class AgentsRecord(TypedDict):
         "blocked",
         "unknown",
     ]
-    after: NotRequired[list[dict[str, JSONValue]] | None]
+    after: NotRequired[list[str] | None]
     result: NotRequired[str | None]
-    outcome: NotRequired[JSONValue]
+    outcome: NotRequired[Literal["passed", "failed"] | None]
     answer: NotRequired[str | None]
     question: NotRequired[str | None]
     question_entry_id: NotRequired[int | None]
     budget_request: NotRequired[AgentsRecordBudgetRequest | None]
     files_request: NotRequired[AgentsRecordFilesRequest | None]
     files: NotRequired[AgentsFiles | None]
-    iteration_budget: NotRequired[JSONValue]
+    iteration_budget: NotRequired[int | None]
     iterations_used: NotRequired[int | None]
     notes: NotRequired[list[str] | None]
     messages: NotRequired[list[AgentsRecordMessagesItem] | None]
     step_ms: NotRequired[int | None]
     elapsed_ms: NotRequired[int | None]
     alerts: NotRequired[
-        list[
-            Literal[
-                "slow_step",
-                "errors",
-                "budget",
-                "awaits_person",
-            ]
-        ]
-        | None
+        list[Literal["slow_step", "errors", "budget", "awaits_person"]] | None
     ]
     warning: NotRequired[str | None]
     error: NotRequired[AgentsRecordError | None]
@@ -3977,8 +4124,19 @@ class AgentsTimelineItemsItem(TypedDict):
     at: int
     kind: Literal["started", "continued", "note", "message", "finished"]
     text: NotRequired[str]
-    status: NotRequired[JSONValue]
-    outcome: NotRequired[JSONValue]
+    status: NotRequired[
+        Literal[
+            "waiting",
+            "queued",
+            "running",
+            "completed",
+            "failed",
+            "cancelled",
+            "budget_limited",
+            "blocked",
+        ]
+    ]
+    outcome: NotRequired[Literal["passed", "failed"]]
 
 
 class AgentsTimeline(TypedDict):
@@ -4149,7 +4307,7 @@ SessionEventType: TypeAlias = Literal[
 
 
 class SessionEvent(TypedDict):
-    schema: int
+    schema: Literal[1]
     seq: int
     ts: int
     session_id: str
@@ -4157,16 +4315,18 @@ class SessionEvent(TypedDict):
 
 
 class TaskBaseline(TypedDict):
-    tasks: list[Task]
-    tasks_seq: int
-    type: Literal["subscription.ready"]
-    session_id: str
-    audit_after_ms: NotRequired[int]
+    """The payload of subscription.ready: the fields after type and session_id."""
+
+    audit_after_ms: NotRequired[Literal[300000]]
     cursor: int
     current_turn_id: str | None
     is_live: bool
     server_time_ms: int
     goal: None | SessionGoal
+    type: Literal["subscription.ready"]
+    session_id: str
+    tasks: list[Task]
+    tasks_seq: int
 
 
 class SessionEvents(TypedDict):
@@ -4292,8 +4452,31 @@ class AgentNote(TypedDict):
     agent_note: str | None
 
 
+class VisualizationStateEditsItem1(TypedDict):
+    variant: int
+
+
+class VisualizationStateEditsItem2(TypedDict):
+    variant: int
+    path: str
+    label: str
+    comment: str
+
+
+class VisualizationStateEditsItem3(TypedDict):
+    group: int
+    field: int
+    value: bool | float | str
+
+
 class VisualizationState(TypedDict):
-    edits: NotRequired[list[JSONValue]]
+    edits: NotRequired[
+        list[
+            VisualizationStateEditsItem1
+            | VisualizationStateEditsItem2
+            | VisualizationStateEditsItem3
+        ]
+    ]
 
 
 class QueueSendNowSkippedItem(TypedDict):
@@ -4618,7 +4801,28 @@ ViewLog = TypedDict(
 )
 
 
-McpAppRpcAnswer: TypeAlias = JSONValue
+class McpAppRpcAnswerVariant1(TypedDict):
+    """The answer to one MCP request of a hosted MCP App view: the raw MCP result, or a
+    JSON-RPC error that the host gives to the view.
+    """
+
+    result: dict[str, JSONValue]
+
+
+class McpAppRpcAnswerVariant2Error(TypedDict):
+    code: int
+    message: str
+
+
+class McpAppRpcAnswerVariant2(TypedDict):
+    """The answer to one MCP request of a hosted MCP App view: the raw MCP result, or a
+    JSON-RPC error that the host gives to the view.
+    """
+
+    error: McpAppRpcAnswerVariant2Error
+
+
+McpAppRpcAnswer: TypeAlias = McpAppRpcAnswerVariant1 | McpAppRpcAnswerVariant2
 
 
 class DictationStart(TypedDict):
@@ -4787,9 +4991,6 @@ class SessionSearch(TypedDict):
     next_cursor: NotRequired[str | None]
 
 
-ToggleScope: TypeAlias = Literal["global", "project", "group", "session"]
-
-
 class SettingsProjectExtensions(TypedDict):
     """Project extensions of the context session. Only Machine settings show them."""
 
@@ -4813,92 +5014,6 @@ class SettingsExtension(TypedDict):
     access_review: NotRequired[SettingsExtensionAccessReview]
 
 
-class SettingDecidedIn(TypedDict):
-    """The closest wider scope that decides this inherited row. The row is read-only
-    here.
-    """
-
-    scope: ToggleScope
-    target_id: NotRequired[str]
-    label: NotRequired[str]
-
-
-SettingValue: TypeAlias = bool | str | float | list[JSONValue] | dict[str, JSONValue]
-
-
-class SettingOverriddenBy(TypedDict):
-    scope: ToggleScope
-    enabled: NotRequired[bool]
-    value: NotRequired[SettingValue]
-
-
-class Setting(TypedDict):
-    id: str
-    label: str
-    description: NotRequired[str]
-    type: Literal["boolean", "enum", "string", "number", "array", "object"]
-    scopes: NotRequired[list[ToggleScope]]
-    scope: NotRequired[ToggleScope]
-    source: NotRequired[Literal["default", "global", "project", "group", "session"]]
-    is_override: NotRequired[bool]
-    decided_in: NotRequired[SettingDecidedIn]
-    overridden_by: NotRequired[SettingOverriddenBy]
-    enabled: NotRequired[bool]
-    value: NotRequired[SettingValue]
-    choices: NotRequired[list[str]]
-    is_experimental: NotRequired[bool]
-    multiline: NotRequired[bool]
-    editor: NotRequired[
-        Literal[
-            "switch",
-            "select",
-            "text",
-            "secret",
-            "multiline",
-            "number",
-            "paths",
-            "filesystem",
-            "network",
-            "list",
-            "tools",
-            "presets",
-            "models",
-        ]
-    ]
-    is_set: NotRequired[bool]
-    suggestions: NotRequired[list[str]]
-    schema: NotRequired[str]
-    applies: NotRequired[
-        Literal[
-            "immediate",
-            "next_call",
-            "next_turn",
-            "reload",
-            "restart",
-        ]
-    ]
-    own_value: NotRequired[JSONValue]
-    inherited_value: NotRequired[SettingValue]
-    inherited_source: NotRequired[
-        Literal[
-            "default",
-            "global",
-            "project",
-            "group",
-            "session",
-        ]
-    ]
-    max_length: NotRequired[int]
-    is_optional: NotRequired[bool]
-    lock_reason: NotRequired[str]
-    inheritance: NotRequired[JSONValue]
-    choice_labels: NotRequired[dict[str, JSONValue]]
-    change_error: NotRequired[str]
-    parent: NotRequired[str]
-    children: NotRequired[list[Setting]]
-    editor_options: NotRequired[dict[str, JSONValue]]
-
-
 class SettingsGroupsItem(TypedDict):
     id: str
     title: str
@@ -4916,8 +5031,113 @@ class Settings(TypedDict):
     groups: list[SettingsGroupsItem]
 
 
+class SettingsItemsItemsValue1(TypedDict):
+    setting: Setting
+
+
+class ErrorResponseError1(TypedDict):
+    type: Literal["input-too-long"]
+    message: str
+    input_tokens: int
+    max_input_tokens: int
+    is_public: NotRequired[Literal[True]]
+    manifest_field: NotRequired[
+        Literal[
+            "activation",
+            "activity",
+            "alias",
+            "automations",
+            "contract",
+            "ctx",
+            "description",
+            "detachable",
+            "doc",
+            "env",
+            "extensions",
+            "gates",
+            "global_app",
+            "grants",
+            "hidden",
+            "keybindings",
+            "kind",
+            "name",
+            "network_filters",
+            "op",
+            "op_hooks",
+            "params",
+            "prompt",
+            "prompt_audience",
+            "providers",
+            "session_app",
+            "settings",
+            "slash_commands",
+            "symbol",
+            "symbols",
+            "tag",
+            "varargs",
+            "version",
+        ]
+    ]
+    step: NotRequired[Literal["discovery", "registration", "authorize"]]
+    upstream_status: NotRequired[int]
+    upstream_url: NotRequired[str]
+    upload_ids: NotRequired[list[str]]
+
+
+class ErrorResponseError2(TypedDict):
+    type: str
+    message: str
+    is_public: NotRequired[Literal[True]]
+    manifest_field: NotRequired[
+        Literal[
+            "activation",
+            "activity",
+            "alias",
+            "automations",
+            "contract",
+            "ctx",
+            "description",
+            "detachable",
+            "doc",
+            "env",
+            "extensions",
+            "gates",
+            "global_app",
+            "grants",
+            "hidden",
+            "keybindings",
+            "kind",
+            "name",
+            "network_filters",
+            "op",
+            "op_hooks",
+            "params",
+            "prompt",
+            "prompt_audience",
+            "providers",
+            "session_app",
+            "settings",
+            "slash_commands",
+            "symbol",
+            "symbols",
+            "tag",
+            "varargs",
+            "version",
+        ]
+    ]
+    step: NotRequired[Literal["discovery", "registration", "authorize"]]
+    upstream_status: NotRequired[int]
+    upstream_url: NotRequired[str]
+    upload_ids: NotRequired[list[str]]
+
+
+class SettingsItemsItemsValue2(TypedDict):
+    status: int
+    error: ErrorResponseError1 | ErrorResponseError2
+
+
 class SettingsItems(TypedDict):
-    items: dict[str, JSONValue]
+    items: dict[str, SettingsItemsItemsValue1 | SettingsItemsItemsValue2]
 
 
 SettingsRead: TypeAlias = Settings | SettingsItems
@@ -5097,7 +5317,7 @@ class WebBrandTheme(TypedDict):
 
     label: NotRequired[str]
     base: str
-    colors: NotRequired[dict[str, JSONValue]]
+    colors: NotRequired[dict[str, str]]
 
 
 class WebBrand(TypedDict):
@@ -5116,7 +5336,7 @@ class WebBrand(TypedDict):
 AutomationsAutomationId: TypeAlias = str
 
 
-AutomationsName: TypeAlias = JSONValue
+AutomationsName: TypeAlias = CommonNonBlankString
 
 
 class AutomationsCronTrigger(TypedDict):
@@ -5181,7 +5401,7 @@ AutomationsTrigger: TypeAlias = (
 )
 
 
-AutomationsPrompt: TypeAlias = JSONValue
+AutomationsPrompt: TypeAlias = CommonNonBlankString
 
 
 class AutomationsSessionTarget(TypedDict):
@@ -5278,7 +5498,7 @@ class AutomationsAutomationOwner(TypedDict):
     one automation.
     """
 
-    extension: JSONValue
+    extension: CommonNonBlankString
     key: AutomationsExtensionAutomationKey
     root: str
 
@@ -5374,24 +5594,67 @@ class AutomationsWebhookResult(TypedDict):
     reason: str | None
 
 
-class DecisionRequest(TypedDict):
+class DecisionRequestVariant1QuestionsValue1(TypedDict):
+    type: Literal["choice"]
+    instructions: str | int | float | bool | list[JSONValue] | dict[str, JSONValue]
+    criteria: dict[str, CommonNonBlankString] | list[CommonNonBlankString]
+
+
+class DecisionRequestVariant1QuestionsValue2(TypedDict):
+    type: Literal["score"]
+    instructions: str | int | float | bool | list[JSONValue] | dict[str, JSONValue]
+    criteria: list[CommonNonBlankString]
+
+
+class DecisionRequestVariant1QuestionsValue3Criteria2(TypedDict):
+    true: CommonNonBlankString
+    false: CommonNonBlankString
+
+
+class DecisionRequestVariant1QuestionsValue3(TypedDict):
+    type: Literal["noul"]
+    instructions: str | int | float | bool | list[JSONValue] | dict[str, JSONValue]
+    criteria: NotRequired[None | DecisionRequestVariant1QuestionsValue3Criteria2]
+
+
+class DecisionRequestVariant1(TypedDict):
     precision: NotRequired[DecisionPrecision]
     model: NotRequired[Literal["d3-edge", "d1-omni-600M", "d1-3B"]]
     state: str | dict[str, JSONValue] | list[JSONValue] | None
-    questions: NotRequired[dict[str, JSONValue]]
-    task: NotRequired[
-        Literal[
-            "intent",
-            "routing",
-            "relevance",
-            "tool_selection",
-            "interruption",
-            "completion",
-        ]
+    questions: dict[
+        str,
+        (
+            DecisionRequestVariant1QuestionsValue1
+            | DecisionRequestVariant1QuestionsValue2
+            | DecisionRequestVariant1QuestionsValue3
+        ),
     ]
-    criteria: NotRequired[list[CommonNonBlankString]]
     images: NotRequired[list[str]]
     files: NotRequired[list[str]]
+
+
+class DecisionRequestVariant2(TypedDict):
+    precision: NotRequired[DecisionPrecision]
+    model: NotRequired[Literal["d3-edge", "d1-omni-600M", "d1-3B"]]
+    state: str | dict[str, JSONValue] | list[JSONValue] | None
+    task: Literal["routing", "tool_selection"]
+    criteria: list[CommonNonBlankString]
+    images: NotRequired[list[str]]
+    files: NotRequired[list[str]]
+
+
+class DecisionRequestVariant3(TypedDict):
+    precision: NotRequired[DecisionPrecision]
+    model: NotRequired[Literal["d3-edge", "d1-omni-600M", "d1-3B"]]
+    state: str | dict[str, JSONValue] | list[JSONValue] | None
+    task: Literal["intent", "relevance", "interruption", "completion"]
+    images: NotRequired[list[str]]
+    files: NotRequired[list[str]]
+
+
+DecisionRequest: TypeAlias = (
+    DecisionRequestVariant1 | DecisionRequestVariant2 | DecisionRequestVariant3
+)
 
 
 ClientCallAttachments: TypeAlias = list[str]
@@ -5418,14 +5681,16 @@ ClientCallResult: TypeAlias = ClientCallResultVariant1 | ClientCallResultVariant
 
 
 class SubscriptionReady(TypedDict):
-    type: Literal["subscription.ready"]
-    session_id: str
-    audit_after_ms: NotRequired[int]
+    """The payload of subscription.ready: the fields after type and session_id."""
+
+    audit_after_ms: NotRequired[Literal[300000]]
     cursor: int
     current_turn_id: str | None
     is_live: bool
     server_time_ms: int
     goal: None | SessionGoal
+    type: Literal["subscription.ready"]
+    session_id: str
 
 
 ExtensionJsonType: TypeAlias = Literal[
@@ -5568,7 +5833,7 @@ class TurnStartedPayload(TypedDict):
     is_queued: NotRequired[bool]
     resumed: NotRequired[bool]
     idempotency_key: NotRequired[str]
-    attachments: NotRequired[list[TurnStartData]]
+    attachments: NotRequired[list[dict[str, TurnStartData]]]
 
 
 class TurnProgressPayloadTranscription(TypedDict):
@@ -5737,40 +6002,52 @@ class TeamChange(TypedDict):
     a whole row in agents.
     """
 
-    session_id: JSONValue
-    id: NotRequired[JSONValue]
-    parent_id: NotRequired[JSONValue]
-    leader_id: NotRequired[JSONValue]
-    team_id: NotRequired[JSONValue]
-    task: NotRequired[JSONValue]
-    title: NotRequired[JSONValue]
-    role: NotRequired[JSONValue]
-    status: NotRequired[JSONValue]
-    after: NotRequired[list[dict[str, JSONValue]] | None]
-    iteration_budget: NotRequired[JSONValue]
-    iterations_used: NotRequired[JSONValue]
-    provider: NotRequired[JSONValue]
-    model: NotRequired[JSONValue]
-    pending_input: NotRequired[JSONValue]
-    pending_input_count: NotRequired[JSONValue]
-    question: NotRequired[JSONValue]
-    question_entry_id: NotRequired[JSONValue]
-    budget_request: NotRequired[dict[str, JSONValue] | None]
-    files_request: NotRequired[dict[str, JSONValue] | None]
-    activity: NotRequired[JSONValue]
-    note: NotRequired[JSONValue]
-    result: NotRequired[JSONValue]
-    outcome: NotRequired[JSONValue]
-    usage: NotRequired[JSONValue]
-    files: NotRequired[JSONValue]
-    created_at: NotRequired[JSONValue]
-    resumed_at: NotRequired[JSONValue]
-    finished_at: NotRequired[JSONValue]
-    turn_ids: NotRequired[list[dict[str, JSONValue]] | None]
-    runs: NotRequired[list[dict[str, JSONValue]] | None]
-    worked_ms: NotRequired[JSONValue]
-    busy_started_at: NotRequired[JSONValue]
-    elapsed_ms: NotRequired[JSONValue]
+    session_id: str
+    id: NotRequired[str | None]
+    parent_id: NotRequired[str | None]
+    leader_id: NotRequired[str | None]
+    team_id: NotRequired[str | None]
+    task: NotRequired[str | None]
+    title: NotRequired[str | None]
+    role: NotRequired[AgentsRole | None]
+    status: NotRequired[
+        Literal[
+            "waiting",
+            "queued",
+            "running",
+            "completed",
+            "failed",
+            "cancelled",
+            "budget_limited",
+            "blocked",
+        ]
+        | None
+    ]
+    after: NotRequired[list[str] | None]
+    iteration_budget: NotRequired[int | None]
+    iterations_used: NotRequired[int | None]
+    provider: NotRequired[str | None]
+    model: NotRequired[str | None]
+    pending_input: NotRequired[bool | None]
+    pending_input_count: NotRequired[int | None]
+    question: NotRequired[str | None]
+    question_entry_id: NotRequired[int | None]
+    budget_request: NotRequired[AgentsAgentBudgetRequest | None]
+    files_request: NotRequired[AgentsAgentFilesRequest | None]
+    activity: NotRequired[str | None]
+    note: NotRequired[str | None]
+    result: NotRequired[str | None]
+    outcome: NotRequired[Literal["passed", "failed"] | None]
+    usage: NotRequired[dict[str, JSONValue] | None]
+    files: NotRequired[AgentsFiles | None]
+    created_at: NotRequired[int | None]
+    resumed_at: NotRequired[int | None]
+    finished_at: NotRequired[int | None]
+    turn_ids: NotRequired[list[str] | None]
+    runs: NotRequired[list[AgentsAgentRunsItem] | None]
+    worked_ms: NotRequired[int | None]
+    busy_started_at: NotRequired[int | None]
+    elapsed_ms: NotRequired[int | None]
 
 
 class SessionTeamUpdatedData(TypedDict):
@@ -5886,13 +6163,13 @@ class StreamReady(TypedDict):
     stream_id: AttachStreamId
     epoch: AttachEpoch
     server_time_ms: int
-    max_sessions: int
+    max_sessions: Literal[32]
 
 
 class SubscriptionReadyData(TypedDict):
     """The `data` of an event of type `subscription.ready`."""
 
-    audit_after_ms: NotRequired[int]
+    audit_after_ms: NotRequired[Literal[300000]]
     current_turn_id: str | None
     is_live: bool
     server_time_ms: int
@@ -6145,7 +6422,7 @@ class TurnStartedData(TypedDict):
     is_queued: NotRequired[bool]
     resumed: NotRequired[bool]
     idempotency_key: NotRequired[str]
-    attachments: NotRequired[list[TurnStartData]]
+    attachments: NotRequired[list[dict[str, TurnStartData]]]
     schema: int
     ts: int
 
