@@ -25,7 +25,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { menuPosition, pointerAnchor } from '../../lib/anchored-menu';
 import { sessionTitle } from '../../lib/draft-messages';
-import { sessionIsArchived } from '../../lib/fleet';
+import { projectLabel, sessionIsArchived } from '../../lib/fleet';
 import { GROUP_COLORS, groupColor, groupSwatch } from '../../lib/group-colors';
 import { SpaceChoices, SpaceList } from '../../components/SessionSpaceActions';
 import { creationKey } from './creation-key';
@@ -491,7 +491,7 @@ function GroupActionsMenu({ view, step }: { view: ProjectView; step: Extract<Men
   // A Space has no folder. A new session starts in the project of its newest session.
   const newest = filed.byGroup.get(band.id)?.find((session) => session.root);
   const home = newest?.root
-    ? { root: newest.root, name: newest.project_name ?? newest.root.split('/').pop() ?? newest.root }
+    ? { root: newest.root, name: projectLabel([newest]) }
     : newSessionIn;
   return (
     <>

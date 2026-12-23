@@ -6,7 +6,7 @@ import { ChevronIcon, DotsIcon } from '../../components/icons';
 import { CollapsibleContent } from '@/components/ui/collapsible';
 import { Button } from '@/components/ui/button';
 import { draftMessageKey, EMPTY_DRAFT_MESSAGE, type DraftMessageStore } from '../../lib/draft-messages';
-import { machineKey, sessionRowKey, sessionSpaces, type FleetMachine, type ProjectGroupView } from '../../lib/fleet';
+import { machineKey, projectLabel, sessionRowKey, sessionSpaces, type FleetMachine, type ProjectGroupView } from '../../lib/fleet';
 import { hasHardwarePointer } from '../../lib/pointer';
 import { readProjectFold, writeProjectFold } from '../../lib/project-fold';
 import {
@@ -227,7 +227,7 @@ export type ProjectGroupProps = {
 
 function getSessionRows(
   {
-    project, conn, drafts, needle, rowActions, openRow, previewId, readFloors, base, pendingDeleteId,
+    conn, drafts, needle, rowActions, openRow, previewId, readFloors, base, pendingDeleteId,
   }: ReturnType<typeof useProjectSource>,
   { isGroupRevealing, isSessionRevealing }: ReturnType<typeof usePageWindow>,
   { groupById }: ReturnType<typeof useGroupBands>,
@@ -268,7 +268,7 @@ function getSessionRows(
         session={session}
         inProject
         // A Space stands outside its project, so its sessions name theirs. Agents follow their leader.
-        project={depth === 0 && space !== undefined ? session.project_name ?? project : undefined}
+        project={depth === 0 && space !== undefined ? projectLabel([session]) : undefined}
         group={space === undefined ? null : groupById.get(space) ?? null}
         draft={drafts[draftMessageKey(base, session.id)] ?? EMPTY_DRAFT_MESSAGE}
         conn={conn}

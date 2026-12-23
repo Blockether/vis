@@ -723,6 +723,17 @@ describe('ProjectGroup groups', () => {
     expect(surface(ROWS[0].id)).toBeVisible();
   });
 
+  // Regression: a row without a project name was labelled "Spaces".
+  it('names the folder of a session in a Space when it has no project name', async () => {
+    const rows = ROWS.map((row, index) => index === 0
+      ? { ...row, project_name: null, root: '/Users/dev/billing' } : row);
+    const page = { rows, total: rows.length, awaiting: [], grouped: [], nextCursor: '' };
+    mount(machine({ heldProjectPage: () => page, listProjectPage: vi.fn(async () => page) }), undefined, '', rows);
+    const row = strip(await band('Wallet work'), ROWS[0].id);
+    expect(within(row).getByText('billing')).toBeInTheDocument();
+    expect(within(row).queryByText('Spaces')).toBeNull();
+  });
+
   it('names the project on each session in a Space, not on the Space', async () => {
     const rows = ROWS.map((row, index) => index === 1 ? { ...row, project_name: 'bridge' } : { ...row, project_name: 'vis' });
     const page = { rows, total: rows.length, awaiting: [], grouped: [], nextCursor: '' };
