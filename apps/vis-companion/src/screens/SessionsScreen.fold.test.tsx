@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
-import { fireEvent, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { act, fireEvent, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { forgetListScroll, parkedListScroll, rememberListScroll } from '../lib/list-scroll';
+import { revealSpace } from '../lib/space-changes';
 import { listSession, renderSessionsScreen } from './sessions-screen-harness';
 
 // One machine, two projects: `alpha` moved last, so the list's own order puts it on
@@ -187,6 +189,43 @@ it('keeps a colored Space above Projects when its project is folded', async () =
     fireEvent.click(view.getByLabelText('Expand Spaces'));
     expect(view.getByText('alpha 0')).toBeVisible();
   } finally {
+    view.restore();
+  }
+});
+
+it('opens folded Spaces and scrolls to the Space a session asks for', async () => {
+  const view = renderSessionsScreen({
+    machines: [{
+      sessions: [{ ...rows[0]!, group_id: 'brief' }],
+      groups: [{ id: 'brief', name: 'Brief', color: 'blue', project_id: null, session_count: 1 }],
+    }],
+  });
+  const scroll = vi.spyOn(Element.prototype, 'scrollIntoView');
+  try {
+    const space = await view.findByLabelText('Space Brief');
+    fireEvent.click(view.getByLabelText('Collapse Spaces'));
+    act(() => revealSpace('brief'));
+    expect(view.getByLabelText('Collapse Spaces')).toHaveAttribute('aria-expanded', 'true');
+    await waitFor(() => expect(scroll).toHaveBeenCalled());
+    expect((scroll.mock.contexts[0] as Element).contains(space)).toBe(true);
+    // A phone parks the list behind the session: scroll only once it is back, over its old mark.
+    scroll.mockClear();
+    rememberListScroll({ top: 400, anchor: null });
+    view.setVisible(false);
+    let isFound = false;
+    act(() => { isFound = revealSpace('brief'); });
+    expect(isFound).toBe(true);
+    expect(scroll).not.toHaveBeenCalled();
+    view.setVisible(true);
+    await waitFor(() => expect(scroll).toHaveBeenCalledOnce());
+    expect(parkedListScroll()).toBeNull();
+    // A Space the list does not hold changes nothing.
+    act(() => { isFound = revealSpace('elsewhere'); });
+    expect(isFound).toBe(false);
+    expect(scroll).toHaveBeenCalledOnce();
+  } finally {
+    forgetListScroll();
+    scroll.mockRestore();
     view.restore();
   }
 });

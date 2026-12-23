@@ -339,7 +339,7 @@ describe('SessionHeader', () => {
 });
 
 describe('Private Spaces in the open session menu', () => {
-  function mount(group: string | null = null) {
+  function mount(group: string | null = null, show?: () => void) {
     const session = { id: model.sessionId, root: '/work', project_id: 'p', group_id: group, favorite_rank: 1, live: false, current_turn_id: null, server_time_ms: 1, turn_count: 0 };
     const space = { project_id: 'p', id: 'notes', name: 'Notes', color: 'blue', session_count: 0 };
     const client = {
@@ -354,7 +354,7 @@ describe('Private Spaces in the open session menu', () => {
       assignSessionGroup: vi.fn(async (_id: string, group_id: string | null) => ({ ...session, group_id })),
     };
     const update = vi.fn();
-    const commands = { toggleArtifacts: vi.fn(), pin: { isPinned: true, toggle: vi.fn() }, spaces: { client, session, update } };
+    const commands = { toggleArtifacts: vi.fn(), pin: { isPinned: true, toggle: vi.fn() }, spaces: { client, session, update, show } };
     const view = render(<SessionHeader model={model} commands={commands} />);
     fireEvent.click(screen.getByRole('button', { name: /^Session actions/ }));
     return { client, update, session, view };
@@ -372,6 +372,19 @@ describe('Private Spaces in the open session menu', () => {
     fireEvent.click(choice);
     await waitFor(() => expect(update).toHaveBeenCalledWith({ ...session, group_id: 'notes' }));
     expect(client.assignSessionGroup).toHaveBeenCalledExactlyOnceWith(session.id, 'notes');
+  });
+
+  it('offers a way from a linked session to its Space', () => {
+    const show = vi.fn();
+    mount('old', show);
+    fireEvent.click(screen.getByText('Show in Spaces'));
+    expect(show).toHaveBeenCalledOnce();
+    expect(screen.queryByText('Show in Spaces')).toBeNull();
+  });
+
+  it('offers no Space shortcut to an unlinked session', () => {
+    mount(null, vi.fn());
+    expect(screen.queryByText('Show in Spaces')).toBeNull();
   });
 
   it('removes only the link from a pinned session', async () => {

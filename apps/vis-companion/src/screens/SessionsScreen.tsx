@@ -21,6 +21,8 @@ import {
   PullToSearchHint,
 } from '../components/SessionNavigator';
 import { ChevronIcon } from '../components/icons';
+import { MOTION_KEY } from '../lib/list-motion';
+import { onSpaceReveal } from '../lib/space-changes';
 import { readProjectFold, writeProjectFold } from '../lib/project-fold';
 import { NavigatorSkeleton } from '../components/SessionList';
 import {
@@ -550,11 +552,29 @@ function useSessionsView(props: Props) {
 
 export type SessionsView = ReturnType<typeof useSessionsView>;
 
-function Spaces({ target }: { target: (element: HTMLDivElement | null) => void }) {
+function Spaces({ target, isVisible }: { target: (element: HTMLDivElement | null) => void; isVisible: boolean }) {
   const [open, setOpen] = useState(() => readProjectFold('spaces') ?? true);
   const [present, setPresent] = useState(false);
+  const [asked, ask] = useState<{ id: string }>();
+  const holder = useRef<HTMLDivElement | null>(null);
+  const find = (id: string) => holder.current?.querySelector(`[${MOTION_KEY}="${CSS.escape(`group:${id}`)}"]`);
+  useEffect(() => onSpaceReveal(id => {
+    if (!find(id)) return false;
+    setOpen(true);
+    ask({ id });
+    return true;
+  }), []);
+  // A list behind a session gets its old scroll position back when it returns.
+  // Wait for that, then scroll to the Space, once.
+  useEffect(() => {
+    if (!asked || !isVisible) return;
+    forgetListScroll();
+    find(asked.id)?.scrollIntoView({ block: 'center' });
+    ask(undefined);
+  }, [asked, isVisible]);
   const bind = useCallback((element: HTMLDivElement | null) => {
     target(element);
+    holder.current = element;
     if (!element) return;
     const sync = () => setPresent(element.childElementCount > 0);
     const observer = new MutationObserver(sync);
@@ -606,7 +626,7 @@ function ProjectsList({ view }: { view: SessionsView }) {
       {!isDesk && <SearchRow onPress={onSearch} />}
       {/* Starred sessions stand over every project, under the verb that starts one. */}
       {sessions !== null && <PinnedSessions rows={pinned} context={rowContext} />}
-      {sessions !== null && <Spaces target={setSpaces} />}
+      {sessions !== null && <Spaces target={setSpaces} isVisible={view.props.isVisible} />}
       <div className="sticky top-0 z-20">
         <ProjectsHeader onFoldAll={(open) => setFoldAll({ open, at: Date.now() })}>
           {projectsVerb}

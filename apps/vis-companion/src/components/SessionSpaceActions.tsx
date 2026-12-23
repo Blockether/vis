@@ -10,6 +10,8 @@ export type SessionSpaces = {
   client: Pick<GatewayClient, 'base' | 'session' | 'listSessionGroups' | 'assignSessionGroup'>;
   session: Session;
   update: (row: Session) => void;
+  /** Brings the Space of this session into view. */
+  show?: () => void;
 };
 
 const changed = 'The session changed. Reopen the menu and try again.';
@@ -82,6 +84,8 @@ export function SessionSpaceActions({ spaces, onClose }: { spaces: SessionSpaces
           icon={<span aria-hidden className={`size-2.5 shrink-0 ${groupSwatch(space.color)}`} />}
           onSelect={() => void run(space.id)} />
       ))}
+      {linked && spaces.show && <DropdownMenuItem size="sm" title="Show in Spaces"
+        icon={<ProjectsIcon className="size-3.5" />} onSelect={() => { onClose(); spaces.show?.(); }} />}
       {linked && <DropdownMenuItem size="sm" title="Remove from Space" disabled={busy}
         icon={<ProjectsIcon className="size-3.5" />} onSelect={() => void run(null)} />}
       {message && <DropdownMenuNote role="status">{message}</DropdownMenuNote>}

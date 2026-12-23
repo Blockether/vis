@@ -1,6 +1,7 @@
 /** The desk preference seeds each session until the reader chooses its own layout. */
 import { useVisitState } from './review-memory';
-import { useCallback, useRef, useState } from 'react';
+import { onListReveal } from './space-changes';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 const STORE_KEY = 'vis.sidebar';
 
@@ -37,7 +38,9 @@ export function useSidebar(pane?: string): [boolean, () => void, () => void] {
   const revealChooser = useCallback(() => {
     if (!shown.current) setDefault(true);
   }, [setDefault]);
-  return [choice ?? isShown, toggle, revealChooser];
+  const isUp = choice ?? isShown;
+  useEffect(() => onListReveal(() => { if (!isUp) toggle(); }), [isUp, toggle]);
+  return [isUp, toggle, revealChooser];
 }
 
 /**

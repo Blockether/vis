@@ -1,4 +1,5 @@
-import { onSpaceChange } from '../../lib/space-changes';
+import { onSpaceChange, revealSpace } from '../../lib/space-changes';
+import { useDeskRail } from '../../lib/fit-rows';
 import { removeInBackground } from '../sessions/background-delete';
 import { useEffect, useEffectEvent, useRef } from 'react';
 import { waitLine } from '../../components/agent-team';
@@ -45,13 +46,17 @@ export function buildHeaderModel({
   return { isSubagent, waitNote, headerModel };
 }
 
-function useSessionSpaces(
+export function useSessionSpaces(
   client: SessionParts['route']['client'],
   sid: string,
   session: SessionParts['conversation']['session'],
   setSession: SessionParts['conversation']['setSession'],
   disabled: boolean,
+  onBack: () => void,
+  setError: (message: string) => void,
 ) {
+  // A narrow window holds one pane, so the list shows only after the session is left.
+  const isDesk = useDeskRail();
   useEffect(() => onSpaceChange((base, _root, row) => {
     if (client.base === base && row.id === sid) {
       setSession(held => held && held.id === sid && held.project_id === row.project_id
@@ -59,7 +64,14 @@ function useSessionSpaces(
     }
   }), [client, sid, setSession]);
   return session?.id === sid && session.project_id && session.root && !disabled
-    ? { client, session, update: setSession } : undefined;
+    ? {
+      client, session, update: setSession,
+      show: () => {
+        if (!session.group_id) return;
+        if (!revealSpace(session.group_id)) setError('This Space is not in the session list now.');
+        else if (!isDesk) onBack();
+      },
+    } : undefined;
 }
 
 export function useHeaderActions({
@@ -97,7 +109,7 @@ export function useHeaderActions({
     shownSearchTarget.current = searchTarget;
     revealSearchTarget(searchTarget);
   }, [isActive, loading, searchTarget]);
-  const spaces = useSessionSpaces(client, sid, session, setSession, isArchived || isSubagent);
+  const spaces = useSessionSpaces(client, sid, session, setSession, isArchived || isSubagent, onBack, setError);
   const headerCommands: SessionHeaderCommands = {
     jumpToGoalTurn: (id) => jumpToTurn(id, 0),
     goalExcerpt: (id) => {
