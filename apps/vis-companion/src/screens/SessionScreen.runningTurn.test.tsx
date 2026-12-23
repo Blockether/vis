@@ -37,7 +37,8 @@ describe('turn header metadata', () => {
     await waitFor(() => {
       const headers = [...document.querySelectorAll('article > div:first-child')];
       const stamps = headers.filter((header) => header.textContent?.includes('T42'));
-      expect(stamps).toHaveLength(2);
+      // A live turn with no output has no reply heading yet.
+      expect(stamps).toHaveLength(live ? 1 : 2);
       for (const header of stamps) {
         expect(header).toHaveTextContent('14:35:27 · T42');
         expect(header.querySelector('time')).toHaveAttribute('title', '16/09/2026, 14:35:27');
@@ -62,7 +63,8 @@ describe('turn header metadata', () => {
     await waitFor(() => {
       const headers = [...document.querySelectorAll('article > div:first-child')];
       const stamps = headers.filter((header) => header.textContent?.includes('T42'));
-      expect(stamps).toHaveLength(2);
+      // The reply has no heading until its first output.
+      expect(stamps).toHaveLength(1);
       for (const header of stamps) {
         expect(header).toHaveTextContent('14:35:27 · T42');
         expect(header.querySelector('time')).toHaveAttribute('title', '16/09/2026, 14:35:27');

@@ -5859,7 +5859,7 @@ function AssistantFooter({ metadata, copyText, onFork, isForking = false, awaiti
 export const AssistantMessage = memo(function AssistantMessage(props: AssistantMessageProps) {
   const {
     turn, streaming = false, whole = false, searching = false, client, sid, liveViews,
-    onOpenAttachment, onFork, isForking, team, agentName, startedAt,
+    onOpenAttachment, onFork, isForking, team, agentName, startedAt, phaseInFooter,
   } = props;
   const answer = answerContent(turn, streaming);
   const { fallback, cancelled, copyText } = answer;
@@ -5869,6 +5869,13 @@ export const AssistantMessage = memo(function AssistantMessage(props: AssistantM
   // the row carries no content blocks (issue #145).
   const answered = useMemo(() => answeredProse(turn.content, fallback), [turn.content, fallback]);
   const answeredIds = useMemo(() => new Set(turn.content?.map((block) => block.id)), [turn.content]);
+  // The footer already names the phase, so a heading over an empty reply says nothing.
+  const waiting = useMemo(
+    () => streaming && !!phaseInFooter && turn.request_kind !== 'council' && !team &&
+      !turn.iterations_offset && !answer.shownBlocks.length && !fallback &&
+      !buildSegments(turn.iterations ?? NO_ITERATIONS, answered, answeredIds).length,
+    [streaming, phaseInFooter, turn, team, answer.shownBlocks.length, fallback, answered, answeredIds],
+  );
   // A finished turn is one skippable paint box, sized by `useMeasuredPaintSkip`
   // from its own measured height. The running turn is never skipped: it is the row
   // being read, and its height is still moving. The box is a `flow-root` so that
@@ -5883,7 +5890,7 @@ export const AssistantMessage = memo(function AssistantMessage(props: AssistantM
       data-transcript-message
       data-search-side="reply"
     >
-      <AssistantHeading turn={turn} startedAt={startedAt} agentName={agentName} client={client} cancelled={cancelled} />
+      {!waiting && <AssistantHeading turn={turn} startedAt={startedAt} agentName={agentName} client={client} cancelled={cancelled} />}
       <div className="min-w-0 [&>:first-child]:mt-0">
         <TurnTrace
           key={turn.turn_id}
