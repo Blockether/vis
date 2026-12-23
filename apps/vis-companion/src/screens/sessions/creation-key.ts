@@ -8,6 +8,11 @@ export function creationKey(base: string, root: string, groupId?: string): strin
   return groupId ? `${base}\u0000${root}\u0000${groupId}` : `${base}\u0000${root}`;
 }
 
+/** Whether a session is being created in this Space, in any project. */
+export function isCreatingInSpace(at: string | null | undefined, base: string, groupId: string): boolean {
+  return at != null && at.startsWith(`${base}\u0000`) && at.endsWith(`\u0000${groupId}`);
+}
+
 /** Reuse the key if a create on the same project or group gets no answer. */
 export function createAttempt(keys: Map<string, string>, at: string): string {
   const idempotencyKey = keys.get(at) ?? `companion:${randomUuid()}`;

@@ -86,7 +86,6 @@ async function project(name: string) {
         } }}
       reading={{ pageSize: 10, isVisible: true }}
       creation={{ state: null, start: vi.fn(async () => {}), importSnapshot: vi.fn() }}
-      newSessionIn={{ root: ROOT, name: 'Project' }}
     />
     <ProjectGroup
       group={{ root: ROOT, label: 'Project', projectId: 'project', sessions: [],

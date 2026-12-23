@@ -25,10 +25,11 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { menuPosition, pointerAnchor } from '../../lib/anchored-menu';
 import { sessionTitle } from '../../lib/draft-messages';
-import { projectLabel, sessionIsArchived } from '../../lib/fleet';
+import { sessionIsArchived } from '../../lib/fleet';
 import { GROUP_COLORS, groupColor, groupSwatch } from '../../lib/group-colors';
+import { ProjectList } from '../../components/ProjectList';
 import { SpaceChoices, SpaceList } from '../../components/SessionSpaceActions';
-import { creationKey } from './creation-key';
+import { creationKey, isCreatingInSpace } from './creation-key';
 import { fromProjectMenu, type MenuStep } from './project-actions';
 import type { Session } from '../../lib/wire.generated';
 import type { ProjectView } from './SessionProjectGroups';
@@ -410,9 +411,8 @@ function RemoveProjectMenu({ view }: { view: ProjectView }) {
   );
 }
 
-function GroupActionsMenu({ view, step }: { view: ProjectView; step: Extract<MenuStep, { kind: 'group' | 'delete' | 'colour' }> }) {
+function GroupActionsMenu({ view, step }: { view: ProjectView; step: Extract<MenuStep, { kind: 'group' | 'delete' | 'colour' | 'pick-project' }> }) {
   const { conn, getClient, creating, onNewSession, importSnapshot, base } = view.projectSource;
-  const { newSessionIn } = view.props;
   const { groupsRead, setGroupArchive } = view.groupPages;
   const { setGroups } = view.groupPages;
   const { bands } = view.groupBands;
@@ -451,6 +451,22 @@ function GroupActionsMenu({ view, step }: { view: ProjectView; step: Extract<Men
       </>
     );
   }
+  // A Space has no folder, so the reader names the project of a new session.
+  if (step.kind === 'pick-project')
+    return (
+      <>
+        <DropdownMenuBack onSelect={() => goTo(here)} />
+        <ProjectList
+          client={getClient(conn)}
+          isDisabled={({ root }) => creating?.at === creationKey(base, root, band.id)}
+          onSelect={({ root }) => {
+            setMenu(null);
+            if (step.to === 'import') importSnapshot(conn, root, band.id);
+            else void onNewSession(conn, root, band.id);
+          }}
+        />
+      </>
+    );
   if (step.kind === 'colour')
     return (
       <>
@@ -488,22 +504,14 @@ function GroupActionsMenu({ view, step }: { view: ProjectView; step: Extract<Men
         {failure && <DropdownMenuNote>{failure}</DropdownMenuNote>}
       </>
     );
-  // A Space has no folder. A new session starts in the project of its newest session.
-  const newest = filed.byGroup.get(band.id)?.find((session) => session.root);
-  const home = newest?.root
-    ? { root: newest.root, name: projectLabel([newest]) }
-    : newSessionIn;
   return (
     <>
-      {!bandArchived && home && (
+      {!bandArchived && (
         <DropdownMenuItem
-          title={`New session in ${home.name}`}
+          title="New session…"
           icon={<NewSessionIcon className="size-3.5" />}
-          disabled={creating?.at === creationKey(base, home.root, band.id)}
-          onSelect={() => {
-            setMenu(null);
-            void onNewSession(conn, home.root, band.id);
-          }}
+          disabled={isCreatingInSpace(creating?.at, base, band.id)}
+          onSelect={() => goTo({ kind: 'pick-project', id: band.id, to: 'create' })}
         />
       )}
       <DropdownMenuItem
@@ -512,14 +520,11 @@ function GroupActionsMenu({ view, step }: { view: ProjectView; step: Extract<Men
         disabled={!filed.byGroup.get(band.id)?.length}
         onSelect={() => startSelectMode(band.id)}
       />
-      {!bandArchived && home && (
+      {!bandArchived && (
         <DropdownMenuItem
-          title={`Import snapshot in ${home.name}`}
+          title="Import snapshot…"
           icon={<UploadIcon className="size-3.5" />}
-          onSelect={() => {
-            setMenu(null);
-            importSnapshot(conn, home.root, band.id);
-          }}
+          onSelect={() => goTo({ kind: 'pick-project', id: band.id, to: 'import' })}
         />
       )}
       <DropdownMenuItem

@@ -1,31 +1,16 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { menuPosition } from '../lib/anchored-menu';
 import type { GatewayClient } from '../lib/gateway';
 import { homeifyPath, projectName } from '../lib/path';
-import type { Project, Session } from '../lib/wire.generated';
-import { CheckIcon, CloseIcon, PlusIcon, ProjectsIcon } from './icons';
+import type { Session } from '../lib/wire.generated';
+import { CheckIcon, CloseIcon, PlusIcon } from './icons';
+import { ProjectList, type ProjectChoice } from './ProjectList';
 import { ProjectFolderSheet } from './ProjectFolderSheet';
-import { DropdownMenuItem, DropdownMenuNote, DropdownMenuSeparator } from './ui/dropdown-menu';
+import { DropdownMenuItem, DropdownMenuSeparator } from './ui/dropdown-menu';
 import { dropdownSurface } from './ui/dropdown-menu-variants';
 import { COMPACT_MENU, PANEL_SIZES } from './ui/menu-sizes';
 import { Popover, PopoverContent } from './ui/popover';
 import { ButtonBase } from './ui/button';
-import { SearchInput } from './ui/search-input';
-
-type Choice = { id: string; name: string; root: string; note?: string };
-
-function projectChoices(projects: Project[]) {
-  const choices = projects.flatMap((p) =>
-    typeof p.root === 'string' && p.root && !p.archived_at
-      ? [{ id: p.id, name: p.name || projectName(p.root), root: p.root }] : []);
-  const names = new Set<string>();
-  const duplicates = new Set<string>();
-  for (const { name } of choices) {
-    if (names.has(name)) duplicates.add(name);
-    names.add(name);
-  }
-  return choices.map((p) => ({ ...p, note: duplicates.has(p.name) ? homeifyPath(p.root) : undefined }));
-}
 
 function headingName(session: Session) {
   if (session.project_id === null) return '';
@@ -40,33 +25,19 @@ export function WelcomeProjectPicker({ client, session, onChange }: {
   const trigger = useRef<HTMLButtonElement>(null);
   const [panel, setPanel] = useState<'menu' | 'add' | null>(null);
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
-  const [query, setQuery] = useState('');
-  const [projects, setProjects] = useState<Choice[] | null>(null);
+  const [projects, setProjects] = useState<ProjectChoice[] | null>(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const root = session.root?.replace(/\/+$/, '');
   const name = headingName(session);
   const loose = !name;
 
-  useEffect(() => {
-    if (panel !== 'menu') return;
-    const controller = new AbortController();
-    const { signal } = controller;
-    void client.listProjectCatalog(signal).then(({ projects }) => {
-      if (signal.aborted) return;
-      setProjects(projectChoices(projects));
-    }).catch((cause: Error) => {
-      if (!signal.aborted) setError(cause.message);
-    });
-    return () => controller.abort();
-  }, [client, panel]);
-
   function close() {
     setPanel(null);
     trigger.current?.focus();
   }
 
-  async function select(project: Choice | null) {
+  async function select(project: ProjectChoice | null) {
     setSaving(true);
     await client.switchSessionProject(session.id, project?.root ?? null, project?.id ?? null)
       .then((updated) => {
@@ -82,9 +53,7 @@ export function WelcomeProjectPicker({ client, session, onChange }: {
   const menuAnchor = anchor && {
     top: anchor.top, bottom: anchor.bottom, right: anchor.left + PANEL_SIZES.menu.width / 2,
   };
-  const matches = projects?.filter((p) =>
-    `${p.name} ${p.root}`.toLowerCase().includes(query.trim().toLowerCase()));
-  const current = (p: Choice) => session.project_id === p.id ||
+  const current = (p: ProjectChoice) => session.project_id === p.id ||
     (session.project_id === undefined && root === p.root);
   return (
     <>
@@ -96,7 +65,6 @@ export function WelcomeProjectPicker({ client, session, onChange }: {
           className="cursor-pointer underline decoration-brand-yellow decoration-4 underline-offset-4 [text-decoration-skip-ink:none] hover:text-accent-ink"
           onClick={(event) => {
             setAnchor(event.currentTarget.getBoundingClientRect());
-            setQuery('');
             setProjects(null);
             setError('');
             setPanel('menu');
@@ -113,21 +81,8 @@ export function WelcomeProjectPicker({ client, session, onChange }: {
               close();
             }
           }}>
-          <SearchInput autoFocus aria-label="Search projects" placeholder="Search projects"
-            value={query} onChange={(event) => setQuery(event.target.value)} onClear={() => setQuery('')} />
-          <DropdownMenuSeparator className={COMPACT_MENU.separator} />
-          <div className="flex min-h-0 flex-col overflow-y-auto overscroll-contain">
-            {error && <DropdownMenuNote role="alert">{error}</DropdownMenuNote>}
-            {!error && !matches && <DropdownMenuNote>Loading projects…</DropdownMenuNote>}
-            {matches?.length === 0 && <DropdownMenuNote>No projects found</DropdownMenuNote>}
-            {matches?.map((p) => (
-              <DropdownMenuItem key={p.id} title={p.name} tooltip={p.root}
-                note={p.note} aria-label={[p.name, p.note].filter(Boolean).join(' ')}
-                className={COMPACT_MENU.item} icon={<ProjectsIcon />} isCurrent={current(p)}
-                badge={current(p) ? '✓' : undefined}
-                disabled={saving} onSelect={() => current(p) ? close() : void select(p)} />
-            ))}
-          </div>
+          <ProjectList client={client} error={error} isCurrent={current} isDisabled={() => saving}
+            onLoad={setProjects} onSelect={(p) => current(p) ? close() : void select(p)} />
           <DropdownMenuSeparator className={COMPACT_MENU.separator} />
           <DropdownMenuItem className={COMPACT_MENU.item} title="New project" icon={<PlusIcon />}
             disabled={saving} onSelect={() => setPanel('add')} />

@@ -122,6 +122,13 @@ function machine(overrides: Machine = {}) {
       session_count: 0,
     })),
     updateSessionGroup: vi.fn(async () => WALLET_GROUP),
+    listProjectCatalog: vi.fn(async () => ({
+      projects: [
+        { id: STORY_NEWER_PROJECT.projectId, name: STORY_NEWER_PROJECT.name, root: ROOT },
+        { id: 'project-bridge', name: 'bridge', root: '/work/bridge' },
+      ],
+      groups: null,
+    })),
     deleteSessionGroup: vi.fn(async () => ({ detached: [ROWS[0].id, ROWS[1].id], deleted: [] })),
     setSessionInGroup: vi.fn(async (sid: string, gid: string, isMember: boolean) => {
       const row = ROWS.find((held) => held.id === sid) ?? ROWS[0];
@@ -186,7 +193,6 @@ function mount(
         isVisible: true,
       }}
       creation={started}
-      newSessionIn={{ root: ROOT, name: 'Project' }}
     />
     <ProjectGroup
       group={{
@@ -468,7 +474,7 @@ describe('ProjectGroup groups', () => {
       importSnapshot: vi.fn(),
     });
     await user.click(await screen.findByRole('button', { name: 'Actions for Wallet work' }));
-    expect(within(sheet('Spaces')).getByText(/^New session in/).closest('button')).toBeDisabled();
+    expect(within(sheet('Spaces')).getByText('New session…').closest('button')).toBeDisabled();
     await user.click(document.body);
     expect(screen.getByRole('button', { name: `New session in ${STORY_NEWER_PROJECT.name}` })).toBeEnabled();
   });
@@ -478,6 +484,7 @@ describe('ProjectGroup groups', () => {
     const { user } = mount(machine(), { state: null, start: vi.fn(async () => {}), importSnapshot });
     await user.click(await screen.findByRole('button', { name: 'Actions for Wallet work' }));
     await user.click(within(sheet('Spaces')).getByRole('button', { name: /^Import snapshot/ }));
+    await user.click(await within(sheet('Spaces')).findByRole('button', { name: STORY_NEWER_PROJECT.name }));
     expect(importSnapshot).toHaveBeenLastCalledWith(conn, ROOT, WALLET);
     await user.click(screen.getByRole('button', { name: `Actions for ${STORY_NEWER_PROJECT.name}` }));
     await user.click(within(sheet(STORY_NEWER_PROJECT.name)).getByRole('button', { name: /^Import snapshot/ }));
@@ -705,7 +712,14 @@ describe('ProjectGroup groups', () => {
     const empty = { ...WALLET_GROUP, id: 'group-empty', name: 'Notes', session_count: 0 };
     const { user, creation } = mount(machine({ listSessionGroups: vi.fn(async () => wall([WALLET_GROUP, empty])) }));
     await user.click(await screen.findByRole('button', { name: 'New session in Notes' }));
-    expect(creation.start).toHaveBeenCalledWith(conn, ROOT, empty.id);
+    // A Space has no project, so nothing starts before the reader picks one.
+    expect(creation.start).not.toHaveBeenCalled();
+    const menu = within(sheet('Spaces'));
+    await user.type(await menu.findByLabelText('Search projects'), 'brid');
+    expect(menu.queryByRole('button', { name: STORY_NEWER_PROJECT.name })).toBeNull();
+    await user.click(await menu.findByRole('button', { name: 'bridge' }));
+    expect(creation.start).toHaveBeenCalledExactlyOnceWith(conn, '/work/bridge', empty.id);
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('folds a Space from its title and keeps the fold', async () => {
@@ -873,7 +887,8 @@ describe('ProjectGroup groups', () => {
         expect(menu.style.getPropertyValue('--menu-left')).toBe('40px');
         expect(menu.style.getPropertyValue('--menu-top')).toBe('46px');
         expect(heading).toHaveAttribute('aria-expanded', 'true');
-        await user.click(within(menu).getByText(/^New session in/));
+        await user.click(within(menu).getByText('New session…'));
+        await user.click(await within(sheet('Spaces')).findByRole('button', { name: STORY_NEWER_PROJECT.name }));
         await waitFor(() => expect(creation.start).toHaveBeenCalledWith(conn, ROOT, WALLET));
       },
     );

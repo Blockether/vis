@@ -119,7 +119,7 @@ Keep the client visible and active. Mobile audio is test-only. Capture stops in 
 
 | Where | New session | New session in a Private Space |
 |---|---|---|
-| Desktop or phone | **New session** | Choose **+** in the space header. |
+| Desktop or phone | **New session** | Choose **New session…** in the menu of the space, then a project. |
 
 A new session in a Private Space opens at the top.
 
@@ -277,7 +277,7 @@ A Private Space is a named place for sessions. It shows a name, color, and count
 | Find archived spaces | Choose **Show archived Spaces** in the **Spaces** menu |
 | Add a session | **Spaces…** in the session menu, or drag the row to a space. It stays in its other spaces. |
 | Take a session out | **Remove from Space** on its row in that space, or clear its mark in **Spaces…** |
-| Start a session in a space | **New session in …** in the menu of the space. The menu names the project it uses. |
+| Start a session in a space | **New session…** in the menu of the space, then choose the project. **Import snapshot…** asks the same. |
 
 When deleting a Private Space, choose whether to delete its sessions or keep them. Sessions that are also in another space are never deleted.
 A session is hidden with its spaces only when all of them are archived.

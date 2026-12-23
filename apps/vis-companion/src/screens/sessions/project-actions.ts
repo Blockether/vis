@@ -19,6 +19,7 @@ export type MenuStep =
   | { kind: 'new' }
   | { kind: 'group'; id: string }
   | { kind: 'delete'; id: string }
+  | { kind: 'pick-project'; id: string; to: 'create' | 'import' }
   | { kind: 'colour'; id: string }
   | { kind: 'project' }
   | { kind: 'manage' }

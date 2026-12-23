@@ -578,7 +578,6 @@ function ProjectsList({ view }: { view: SessionsView }) {
           context={rowContext}
           reading={reading}
           creation={projectCreation}
-          newSessionIn={groups[0] && { root: groups[0].root, name: groups[0].label }}
         />
       ))}
       <div className="sticky top-0 z-20">

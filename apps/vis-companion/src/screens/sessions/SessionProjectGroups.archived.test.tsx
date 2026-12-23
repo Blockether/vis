@@ -220,7 +220,6 @@ function mount(
         isVisible: true,
       }}
       creation={creation}
-      newSessionIn={{ root: ROOT, name: 'Project' }}
     />
     <ProjectGroup
       group={{

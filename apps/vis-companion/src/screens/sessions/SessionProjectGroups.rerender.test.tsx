@@ -76,7 +76,6 @@ function mount({ carried = false } = {}) {
       context={context}
       reading={{ pageSize: 10, isVisible, revision, reads: revision }}
       creation={{ state: null, start: vi.fn(async () => {}), importSnapshot: vi.fn() }}
-      newSessionIn={{ root: ROOT, name: 'Project' }}
     />
     <ProjectGroup
       group={{ root: ROOT, label: 'Project', projectId: STORY_NEWER_PROJECT.projectId,

@@ -209,8 +209,6 @@ export type ProjectPicking = {
 };
 
 export type ProjectGroupProps = {
-  /** The project that a new session of an empty Space starts in. */
-  newSessionIn?: { root: string; name: string };
   /** Canonical gateway-owned project identity, counts, and held preview rows. */
   group: ProjectGroupView;
   /** The machine is the project namespace and owns the list validator. */
@@ -439,7 +437,7 @@ export const ProjectGroup = memo(function ProjectGroup(props: ProjectGroupProps)
   );
 });
 
-type MachineSpacesProps = Pick<ProjectGroupProps, 'machine' | 'context' | 'reading' | 'creation' | 'newSessionIn'> & {
+type MachineSpacesProps = Pick<ProjectGroupProps, 'machine' | 'context' | 'reading' | 'creation'> & {
   /** The projects of the machine; their counts tell when to read the Spaces again. */
   projects: readonly ProjectGroupView[];
 };

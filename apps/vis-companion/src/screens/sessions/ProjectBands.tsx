@@ -32,7 +32,7 @@ import { projectFoldKey, readProjectFold, writeProjectFold } from '../../lib/pro
 import { SESSION_DRAG_MIME, useSessionDropTarget } from '../../lib/session-drag';
 import { onSpaceReveal } from '../../lib/space-changes';
 import { SHELF_ROWS, nestAgentSessions } from './agent-nesting';
-import { creationKey } from './creation-key';
+import { creationKey, isCreatingInSpace } from './creation-key';
 import { cn } from '@/lib/utils';
 import { fromProjectMenu } from './project-actions';
 import type { SessionGroup } from '@/lib/wire.generated';
@@ -561,8 +561,7 @@ export function ProjectHeader({ view }: { view: ProjectView }) {
 }
 
 export function ProjectBands({ view }: { view: ProjectView }) {
-  const { conn, getClient, onNewSession, creating, base } = view.projectSource;
-  const { newSessionIn } = view.props;
+  const { conn, getClient, creating, base } = view.projectSource;
   const { isGroupRevealing, setShelfLimits } = view.pageWindow;
   const { setGroupsRead, setPresentedGroups, setGroups } = view.groupPages;
   const { bands } = view.groupBands;
@@ -602,8 +601,7 @@ export function ProjectBands({ view }: { view: ProjectView }) {
       {bands.map((band) => {
         const shelf = groupShelf(band.id);
         const hidden = shelf.hidden + (filed.rest.get(band.id)?.sessions ?? 0);
-        const home = filed.byGroup.get(band.id)?.find((session) => session.root)?.root ?? newSessionIn?.root;
-        const busy = home !== undefined && creating?.at === creationKey(base, home, band.id);
+        const busy = isCreatingInSpace(creating?.at, base, band.id);
         const isOpen = isSpaceOpen(band.id);
         return (
           <SessionDropArea
@@ -617,10 +615,10 @@ export function ProjectBands({ view }: { view: ProjectView }) {
               onToggle={() => foldSpace(band.id, !isOpen)}
               color={band.color}
               status={filed.statuses.get(band.id)!}
-              create={home !== undefined && !band.archived && !shelf.shown.length && !hidden && (
+              create={!band.archived && !shelf.shown.length && !hidden && (
                 <Button size="icon" variant="ghost" aria-label={`New session in ${band.name}`}
-                  disabled={busy} aria-busy={busy || undefined}
-                  onClick={() => void onNewSession(conn, home, band.id)}>
+                  disabled={busy} aria-busy={busy || undefined} aria-haspopup="dialog"
+                  onClick={(event) => openMenu(event.currentTarget, { kind: 'pick-project', id: band.id, to: 'create' })}>
                   {busy ? <LoadingIcon className="size-3.5" /> : <NewSessionIcon className="size-3.5" />}
                 </Button>
               )}
