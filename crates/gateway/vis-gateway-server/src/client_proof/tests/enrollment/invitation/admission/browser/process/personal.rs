@@ -456,15 +456,20 @@ impl Owner {
                 let db = SqliteStore::open(root.join("sessions")).unwrap();
                 assert!(db.session_update_title(&id, Some(name)).unwrap());
                 if name == "Report review" {
-                    use vis_store::{NewTurn, TurnStatus, TurnStore};
-                    db.turn_create(&NewTurn {
-                        session_id: id,
-                        user_request: Some("PRIVATE_RAW_CANARY".into()),
-                        display_request: Some("Compare weekly activations".into()),
+                    use vis_store::{FinishTurn, NewTurn, TurnStatus, TurnStore};
+                    let turn = db
+                        .turn_create(&NewTurn {
+                            session_id: id,
+                            user_request: Some("PRIVATE_RAW_CANARY".into()),
+                            display_request: Some("Compare weekly activations".into()),
+                            ..Default::default()
+                        })
+                        .unwrap();
+                    assert!(db.turn_finish(&turn, &FinishTurn {
                         status: Some(TurnStatus::Done),
+                        content: Some(json!([{"id":"answer","type":"prose","markdown":"Previous week: 35 activations."}])),
                         ..Default::default()
-                    })
-                    .unwrap();
+                    }).unwrap());
                 }
             }
         }

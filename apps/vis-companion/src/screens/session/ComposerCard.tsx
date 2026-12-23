@@ -101,8 +101,9 @@ function ComposerActions({ model }: { model: SessionViewModel }) {
         {/* +, microphone and live voice carry no box of their own: the gap spaces them. */}
         <div className="flex items-center icon-row">
           <ComposerAttachmentPicker
+            key={model.conversation.draftMessageId}
             accept={attachmentIntake.accept}
-            disabled={attachmentIntake.disabled}
+            disabled={attachmentIntake.disabled || isArchived || !model.readStatus.isActive}
             commands={attachmentCommands}
           />
           {/* The microphone dictates; live voice sits beside it. Recording is in the + menu. */}

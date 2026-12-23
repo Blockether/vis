@@ -14,7 +14,7 @@ export type Workspace = {
   sessions: { id: string; title: string | null }[];
   signal: AbortSignal;
   create?: () => Promise<Workspace>;
-  open?: (session: string) => Promise<{ title: string | null; messages: string[] }>;
+  open?: (session: string) => Promise<{ title: string | null; messages: { turn_id: string; question: string; answer: string | null }[] }>;
   removal?: ComponentProps<typeof RemoveMember>['access'];
   personal?: ReturnType<typeof personalProjects | typeof guestProjects>;
   management?: ReturnType<typeof ownerProjects>;
@@ -84,9 +84,15 @@ export function personalWorkspace(input: unknown, login: Login): Workspace {
       const { title, messages } = data;
       requireValid(title === null || typeof title === 'string');
       requireValid(Array.isArray(messages) && messages.length <= 20);
+      const turns = new Set<string>();
       return { title, messages: Array.from(messages, (message: unknown) => {
-        requireValid(typeof message === 'string' && Array.from(message).length <= 4096);
-        return message;
+        requireValid(message && typeof message === 'object' && Object.keys(message).sort().join() === 'answer,question,turn_id');
+        const { turn_id, question, answer } = message as Record<string, unknown>;
+        requireValid(typeof turn_id === 'string' && uuid.test(turn_id) && !turns.has(turn_id));
+        turns.add(turn_id);
+        requireValid(typeof question === 'string' && Array.from(question).length <= 4096);
+        requireValid(answer === null || (typeof answer === 'string' && Array.from(answer).length <= 4096));
+        return { turn_id, question, answer };
       }) };
     },
   };

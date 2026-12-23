@@ -1,12 +1,17 @@
+import { useState } from 'react';
+import { createPortal } from 'react-dom';
+import { DocOverlay } from './DocArtifact';
+import { LocalAttachmentPreview } from './ChatContent';
+import { overlayLayer } from './ui/layers';
 import type { PendingAttachment } from '../lib/attachments';
 import type { ComposerComment } from '../lib/composer-comments';
 import { isAudioMediaType, isVideoMediaType } from '../lib/attachments';
-import { artifactMedia } from '../lib/artifacts';
+import { artifactMedia, attachmentBytes } from '../lib/artifacts';
 import { keepKeyboard } from '../lib/keyboard';
 import { MicIcon } from './icons';
 import { ExpandableImage } from './ImageViewer';
 import { ClipVideo } from './Media';
-import { CloseButton } from '@/components/ui/button';
+import { Button, CloseButton } from '@/components/ui/button';
 
 export type ComposerPayloadCommands = {
   editAttachment: (id: string, edited: Blob) => void | Promise<void>;
@@ -18,6 +23,30 @@ const shelfRow =
   'flex gap-(--layout-compact) overflow-x-auto overscroll-x-contain px-(--layout-compact) py-(--layout-xs) [scrollbar-width:thin]';
 const shelfItem =
   'flex min-h-8.5 min-w-0 shrink-0 items-center gap-(--layout-compact) overflow-hidden bg-code px-(--layout-hairline) py-(--layout-pixel) face-app type-composer-detail text-dialog-foreground';
+
+function canPreviewDraft(file: PendingAttachment) {
+  return ['text/markdown', 'text/plain'].includes(file.media_type)
+    && file.previewUrl.startsWith(`data:${file.media_type};base64,`);
+}
+
+function DraftDocument({ file }: { file: PendingAttachment }) {
+  const [open, setOpen] = useState(false);
+  return <>
+    <Button nativeClick variant="plain" aria-label={`Preview ${file.filename}`} title={file.filename}
+      className="flex min-w-0 flex-1 items-center gap-(--layout-compact) pl-(--layout-xs) mouse:hover:text-accent"
+      onClick={() => setOpen(true)}>
+      <span className="text-dialog-hint">{artifactMedia(file)}</span>
+      <span className="truncate">{file.filename}</span>
+    </Button>
+    {open && createPortal(
+      <LocalAttachmentPreview>
+        <DocOverlay name={file.filename} mime={file.media_type} sizeLabel={attachmentBytes(file.size)}
+          url={file.previewUrl} failed={false} onClose={() => setOpen(false)} />
+      </LocalAttachmentPreview>,
+      overlayLayer().host,
+    )}
+  </>;
+}
 
 /** Staged content that has no marker in the composer's text: files, clips, recordings and comments. */
 export function ComposerPayloadShelf({
@@ -67,6 +96,8 @@ export function ComposerPayloadShelf({
                   className="size-8 shrink-0 object-cover"
                   muted
                 />
+              ) : canPreviewDraft(attachment) ? (
+                <DraftDocument file={attachment} />
               ) : !attachment.media_type.startsWith('image/') ? (
                 <span className="flex min-w-0 flex-1 items-center gap-(--layout-compact) pl-(--layout-xs)">
                   {isAudioMediaType(attachment.media_type) ? (

@@ -11,11 +11,13 @@ export function StoredTurnRow({
   turn,
   feedPosition,
   feedSize,
+  requestOnly = false,
   ...answer
 }: Omit<ComponentProps<typeof AssistantMessage>, 'turn'> & {
   turn: TranscriptTurn;
   feedPosition?: number;
   feedSize?: number;
+  requestOnly?: boolean;
 }) {
   const request = turn.display_request || turn.request || '';
   // A turn skips its own paint, in `AssistantMessage` (`useMeasuredPaintSkip`), never from
@@ -42,7 +44,7 @@ export function StoredTurnRow({
             {request}
           </UserMessage>
         )}
-        <AssistantMessage turn={turn} {...answer} />
+        {!requestOnly && <AssistantMessage turn={turn} {...answer} />}
       </Row>
     </TurnDisclosureScope>
   );

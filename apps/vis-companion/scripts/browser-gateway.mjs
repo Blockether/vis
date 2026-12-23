@@ -478,13 +478,17 @@ async function run(engine) {
           const region = view.getByRole('region', { name: 'Session history' });
           await region.getByRole('heading', { name: title, exact: true }).waitFor();
           await region.getByText(text, { exact: true }).waitFor();
+          if (view === alice) {
+            const row = region.locator('[data-turn-id]').filter({ hasText: text });
+            await row.getByText('Previous week: 35 activations.', { exact: true }).waitFor();
+          }
           assert.equal(await view.getByText(/PRIVATE_RAW_CANARY/).count(), 0);
           await press(region.getByRole('button', { name: 'Back to Personal' }));
           await region.waitFor({ state: 'detached' });
         };
         const privateHistory = async () => {
           await history(alice, 'Report review', 'Compare weekly activations');
-          assert.equal(await page.getByText(/Compare weekly activations|PRIVATE_RAW_CANARY/).count(), 0);
+          assert.equal(await page.getByText(/Compare weekly activations|Previous week: 35 activations|PRIVATE_RAW_CANARY/).count(), 0);
         };
         const loginOwner = async () => {
           const [doc, key, owner] = await receive();

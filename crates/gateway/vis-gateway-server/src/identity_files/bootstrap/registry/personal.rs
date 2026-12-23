@@ -21,7 +21,10 @@ use vis_codec::etag::sha256;
 use vis_crypto::{IdentityId, jws::Invalid};
 use vis_gateway_core::membership::Role;
 use vis_store::{NavigationStore, NewProject};
-use vis_store_sqlite::{SqliteStore, ownership::session::Binding};
+use vis_store_sqlite::{
+    SqliteStore,
+    ownership::session::{Binding, HistoryMessage},
+};
 use zeroize::Zeroizing;
 
 pub(super) const AREAS: [&str; 5] = ["files", "sessions", "artifacts", "checkpoints", "runtime"];
@@ -357,7 +360,7 @@ impl Personal {
         policy: &impl Policy,
         project: &str,
         id: &str,
-        prepare: impl FnOnce(Option<String>, Vec<String>) -> Publish,
+        prepare: impl FnOnce(Option<String>, Vec<HistoryMessage>) -> Publish,
     ) -> Result<(), Invalid> {
         Self::with_project(
             client,

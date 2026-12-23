@@ -4,6 +4,8 @@ import type { HostFolders } from '../lib/owner-projects';
 import { ProjectFolderSheet } from './ProjectFolderSheet';
 import { Button } from './ui/button';
 import type { Workspace } from '../lib/personal-workspace';
+import type { TranscriptTurn } from '../lib/types';
+import { StoredTurnRow } from './TranscriptRows';
 import { CouncilAttachments } from './CouncilAttachments';
 import { ManagedProjects } from './ManagedProjects';
 import { PersonalAttachments } from './PersonalAttachments';
@@ -29,12 +31,16 @@ export function PersonalWorkspace({ workspace, onChange }: Props) {
   return <Project key={scope.key} workspace={workspace} onChange={onChange} />;
 }
 
-function messageRows(messages: string[]) {
-  const repeats = new Map<string, number>();
-  return messages.map(message => {
-    const occurrence = repeats.get(message) ?? 0;
-    repeats.set(message, occurrence + 1);
-    return <li key={occurrence + ':' + message} dir="auto" className="whitespace-pre-wrap wrap-anywhere">{message}</li>;
+function messageRows(messages: History['messages']) {
+  return messages.map(({ turn_id, question, answer }) => {
+    const turn: TranscriptTurn = {
+      turn_id,
+      request: question,
+      status: 'completed',
+      // Private history supplies text only. Never resolve embedded Markdown images.
+      content: answer === null ? [] : [{ id: turn_id, type: 'conversation', phase: 'answer', text: answer }],
+    };
+    return <li key={turn_id}><StoredTurnRow turn={turn} requestOnly={answer === null} settled whole /></li>;
   });
 }
 

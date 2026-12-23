@@ -16,6 +16,36 @@ const image: PendingAttachment = {
 
 afterEach(cleanup);
 
+it('previews the selected local document and drops it on removal even with duplicate names', async () => {
+  const commands = { editAttachment: vi.fn(), removeAttachment: vi.fn() };
+  const doc = (id: string, text: string) => {
+    const url = 'data:text/markdown;base64,' + btoa(text);
+    return { id, filename: 'report.md', media_type: 'text/markdown', size: text.length, base64: url, previewUrl: url };
+  };
+  const first = doc('first', '# First');
+  const second = doc('second', '# Second\n\n![pixel](https://example.org/pixel) [link](https://example.org/)');
+  const view = render(<ComposerPayloadShelf attachments={[first, second]} commands={commands} />);
+  const preview = () => view.getAllByRole('button', { name: 'Preview report.md' });
+  fireEvent.click(preview()[1]);
+  expect(await view.findByText('Second')).toBeVisible();
+  expect(view.queryByText('First')).toBeNull();
+  expect(document.querySelector('img, a[href], iframe')).toBeNull();
+  fireEvent.click(view.getByRole('button', { name: 'Close report.md' }));
+  expect(commands.removeAttachment).not.toHaveBeenCalled();
+  fireEvent.click(preview()[1]);
+  view.rerender(<ComposerPayloadShelf attachments={[first]} commands={commands} />);
+  expect(view.queryByRole('button', { name: 'Close report.md' })).toBeNull();
+  expect(commands.editAttachment).not.toHaveBeenCalled();
+});
+
+it('does not open active documents or remote sources in a draft', () => {
+  const commands = { editAttachment: vi.fn(), removeAttachment: vi.fn() };
+  const html = { ...image, filename: 'active.html', media_type: 'text/html' };
+  const remote = { ...image, id: 'remote', filename: 'remote.md', media_type: 'text/markdown', previewUrl: 'https://example.org/' };
+  const view = render(<ComposerPayloadShelf attachments={[html, remote]} commands={commands} />);
+  expect(view.queryAllByRole('button', { name: /^Preview / })).toHaveLength(0);
+});
+
 // Regression: pasted log files were sent to the image decoder and looked broken.
 it('shows pasted diagnostics as a file, not an image editor', () => {
   const commands = {

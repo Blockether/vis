@@ -6976,10 +6976,16 @@ function RichUserMessage({
 export function ConversationAttachment({ attachment }: { attachment: TranscriptAttachment }) {
   if (!hasAttachmentBytes(attachment)) return null;
   return (
+    <LocalAttachmentPreview>
+      <RichMessageBody parts={[]} attachments={[attachment]} />
+    </LocalAttachmentPreview>
+  );
+}
+
+export function LocalAttachmentPreview({ children }: { children: ReactNode }) {
+  return (
     <InlinePreview.Provider value>
-      <ArtifactLinkContext.Provider value={null}>
-        <RichMessageBody parts={[]} attachments={[attachment]} />
-      </ArtifactLinkContext.Provider>
+      <ArtifactLinkContext.Provider value={null}>{children}</ArtifactLinkContext.Provider>
     </InlinePreview.Provider>
   );
 }

@@ -9,6 +9,27 @@ use crate::{
 use rusqlite::{Connection, params};
 use vis_store::{NewSession, Session};
 
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+pub struct HistoryMessage {
+    pub turn_id: String,
+    pub question: String,
+    pub answer: Option<String>,
+}
+
+fn final_answer(content: &str) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Prose {
+        id: String,
+        r#type: String,
+        markdown: String,
+    }
+
+    let [part]: [Prose; 1] = serde_json::from_str(content).ok()?;
+    (part.id == "answer" && part.r#type == "prose" && !part.markdown.trim().is_empty())
+        .then(|| part.markdown.chars().take(4096).collect())
+}
+
 /// The host pins the returned random row ID to the verified subject outside
 /// the session DB. Never discover a binding by scanning existing owner names.
 pub fn provision(store: &SqliteStore, subject: &str) -> vis_store::Result<String> {
@@ -210,15 +231,15 @@ impl Binding {
         })
     }
 
-    /// Read only user text from the same active leader state that passed
-    /// the Personal check. Never traverse inherited or earlier state chains.
+    /// Only user turns and final prose from the latest state of the active
+    /// Personal leader. Never expose iterations, reasoning or older replies.
     pub fn personal_history(
         &self,
         store: &SqliteStore,
         project: &str,
         root: &str,
         id: &str,
-    ) -> vis_store::Result<(Option<String>, Vec<String>)> {
+    ) -> vis_store::Result<(Option<String>, Vec<HistoryMessage>)> {
         store.read(|db| {
             let (title, _) = self.project_in(
                 db,
@@ -228,15 +249,28 @@ impl Binding {
             )?;
             let mut messages = crate::rows(
                 db,
-                "SELECT substr(coalesce(display_request,user_request),1,4096)
-                 FROM session_turn_soul
-                 WHERE session_state_id=(SELECT id FROM session_state
+                "SELECT q.id, substr(coalesce(q.display_request,q.user_request),1,4096),
+                        CASE WHEN ts.status='done' AND length(cast(ts.content_json AS blob))<=262144
+                             THEN ts.content_json END
+                 FROM session_turn_soul q
+                 LEFT JOIN session_turn_state ts ON ts.id=(SELECT id FROM session_turn_state
+                    WHERE session_turn_soul_id=q.id ORDER BY version DESC LIMIT 1)
+                 WHERE q.session_state_id=(SELECT id FROM session_state
                     WHERE session_soul_id=?1 ORDER BY version DESC LIMIT 1)
-                   AND request_kind='user' AND council_entry_id IS NULL
-                   AND coalesce(display_request,user_request) IS NOT NULL
-                 ORDER BY position DESC LIMIT 20",
+                   AND q.request_kind='user' AND q.council_entry_id IS NULL
+                   AND coalesce(q.display_request,q.user_request) IS NOT NULL
+                 ORDER BY q.position DESC LIMIT 20",
                 [id],
-                |row| row.get::<_, String>(0),
+                |row| {
+                    Ok(HistoryMessage {
+                        turn_id: row.get(0)?,
+                        question: row.get(1)?,
+                        answer: row
+                            .get::<_, Option<String>>(2)?
+                            .as_deref()
+                            .and_then(final_answer),
+                    })
+                },
             )?;
             messages.reverse();
             Ok((title, messages))
@@ -643,9 +677,9 @@ mod tests {
                 })
                 .unwrap()
         };
-        for index in 0..21 {
-            add(format!("question {index}"), None, RequestKind::User);
-        }
+        let turns: Vec<_> = (0..21)
+            .map(|index| add(format!("question {index}"), None, RequestKind::User))
+            .collect();
         let turn = add(
             "private paste".into(),
             Some("display text".into()),
@@ -661,12 +695,64 @@ mod tests {
                  VALUES(1,?1,'active','test','council',3,'key','pin')", [&id])?;
             Ok(())
         }).unwrap();
-        add("ł".repeat(4097), None, RequestKind::User);
+        let last = add("ł".repeat(4097), None, RequestKind::User);
         add("internal council".into(), None, RequestKind::Council);
-        let mut expected: Vec<_> = (3..21).map(|i| format!("question {i}")).collect();
-        expected.push("display text".into());
-        expected.push("ł".repeat(4096));
-        assert_eq!(history().unwrap(), (Some("Weekly review".into()), expected));
+        let unanswered = |turn_id, question| HistoryMessage {
+            turn_id,
+            question,
+            answer: None,
+        };
+        let mut expected: Vec<_> = (3..21)
+            .map(|i| unanswered(turns[i].clone(), format!("question {i}")))
+            .collect();
+        expected.push(unanswered(turn.clone(), "display text".into()));
+        expected.push(unanswered(last, "ł".repeat(4096)));
+        let page = history().unwrap();
+        let mut ids = std::collections::HashSet::new();
+        for message in &page.1 {
+            assert!(!message.turn_id.is_empty() && ids.insert(&message.turn_id));
+        }
+        assert_eq!(page, (Some("Weekly review".into()), expected));
+        let set_content = |content: &str| {
+            store
+                .write(|db| {
+                    db.execute(
+                        "UPDATE session_turn_state SET content_json=?2
+                         WHERE session_turn_soul_id=?1",
+                        params![turn, content],
+                    )?;
+                    Ok(())
+                })
+                .unwrap();
+        };
+        for invalid in [
+            "not JSON",
+            r#"[{"type":"prose","id":"draft","markdown":"internal"}]"#,
+            r#"[{"type":"tool","id":"answer","markdown":"code"}]"#,
+            r#"[{"type":"prose","id":"answer","markdown":"internal","reasoning":true}]"#,
+            r#"[{"type":"prose","id":"answer","markdown":"internal"},{"type":"tool"}]"#,
+        ] {
+            set_content(invalid);
+            assert_eq!(history().unwrap().1[18].answer, None);
+        }
+        let final_text =
+            serde_json::json!([{"id":"answer","type":"prose","markdown":"ą".repeat(4097)}]);
+        set_content(&final_text.to_string());
+        assert_eq!(
+            history().unwrap().1[18],
+            HistoryMessage {
+                turn_id: turn.clone(),
+                question: "display text".into(),
+                answer: Some("ą".repeat(4096)),
+            }
+        );
+        store
+            .turn_retry(&turn, Some(TurnStatus::Running), None, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(history().unwrap().1[18].answer, None);
+        set_content(&final_text.to_string());
+        assert_eq!(history().unwrap().1[18].answer, None);
         assert!(
             other
                 .personal_history(&store, "mine", "/alice", &id)

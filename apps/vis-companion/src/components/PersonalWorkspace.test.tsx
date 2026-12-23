@@ -4,8 +4,9 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { personalWorkspace } from '../lib/personal-workspace';
 import { PersonalWorkspace } from './PersonalWorkspace';
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
+const turnId = (index: number) => 'aa22aa22-3333-4444-8555-' + String(index).padStart(12, '0');
 const first = { id: '22222222-3333-4444-8555-666666666666', title: 'Private plans' };
 const second = { id: '33333333-4444-4555-8666-777777777777', title: null };
 const base = { name: 'Personal', id: '11111111-2222-4333-8444-555555555555', sessions: [first, second], count: 2 };
@@ -43,18 +44,27 @@ it('shows a newly created session and clears the list when access is denied', as
 
 it('binds history to the listed session, project and current login', async () => {
   const controller = new AbortController();
-  const reply = { project: base.id, session: first.id, title: first.title, messages: ['Private note'] };
+  const pair = { turn_id: turnId(1), question: 'Private note', answer: 'Only you can see this' };
+  const reply = { project: base.id, session: first.id, title: first.title, messages: [pair] };
   const exchange = vi.fn().mockResolvedValue(reply);
   const page = login(base, false, exchange, controller.signal);
   await expect(page.open!(base.id)).rejects.toThrow();
   expect(exchange).not.toHaveBeenCalled();
-  await expect(page.open!(first.id)).resolves.toEqual({ title: first.title, messages: ['Private note'] });
+  await expect(page.open!(first.id)).resolves.toEqual({ title: first.title, messages: [pair] });
   expect(exchange).toHaveBeenCalledWith({ history: first.id, project: base.id });
   for (const extra of [{ session: second.id }, { project: second.id }, { model: 'secret' },
-    { title: 1 }, { messages: [null] }, { messages: Array(21).fill('x') }, { messages: ['a'.repeat(4097)] }]) {
+    { title: 1 }, { messages: [null] }, { messages: Array.from({ length: 21 }, (_, i) => ({ ...pair, turn_id: turnId(i) })) }, { messages: ['Private note'] },
+    { messages: [pair, { ...pair, answer: null }] }, { messages: [{ ...pair, turn_id: '' }] },
+    { messages: [{ ...pair, turn_id: 'invalid' }] }, { messages: [{ question: 'Missing ID', answer: null }] },
+    { messages: [{ turn_id: turnId(1), question: 'Private note' }] }, { messages: [{ ...pair, answer: 42 }] },
+    { messages: [{ ...pair, question: null }] }, { messages: [{ ...pair, provider: 'secret' }] },
+    { messages: [{ ...pair, answer: 'a'.repeat(4097) }] }, { messages: [{ ...pair, question: 'a'.repeat(4097) }] }]) {
     exchange.mockResolvedValueOnce({ ...reply, ...extra });
     await expect(page.open!(first.id)).rejects.toThrow();
   }
+  const messages = Array.from({ length: 20 }, (_, i) => ({ turn_id: turnId(i), question: '🪐'.repeat(4096), answer: null }));
+  exchange.mockResolvedValueOnce({ ...reply, messages });
+  await expect(page.open!(first.id)).resolves.toEqual({ title: first.title, messages });
   const pending = page.open!(first.id);
   controller.abort();
   await expect(pending).rejects.toThrow();
@@ -66,7 +76,11 @@ const historyRegion = () => screen.findByRole('region', { name: 'Session history
 
 it('opens only the selected session as plain text and preserves the private draft on return', async () => {
   const message = '<img src="private"> **Hello**';
-  const open = vi.fn().mockResolvedValueOnce({ title: 'Updated plans', messages: [message, 'Second message'] })
+  const answer = '<a href="secret">Answer</a> ![image](https://example.invalid/pixel) [click](javascript:alert(1))';
+  const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Unexpected request'));
+  const open = vi.fn().mockResolvedValueOnce({ title: 'Updated plans', messages: [
+    { turn_id: turnId(1), question: message, answer }, { turn_id: turnId(2), question: 'Second message', answer: null },
+  ] })
     .mockResolvedValueOnce({ title: null, messages: [] });
   render(<PersonalWorkspace workspace={{ ...login({ ...base, recipient: 'Alice' }), open }} />);
   press('Attach');
@@ -76,7 +90,20 @@ it('opens only the selected session as plain text and preserves the private draf
   const history = within(await historyRegion());
   expect(open).toHaveBeenCalledExactlyOnceWith(first.id);
   expect(history.getByRole('heading', { name: 'Updated plans' })).toBeVisible();
-  expect(history.getAllByRole('listitem').map(item => item.textContent)).toEqual([message, 'Second message']);
+  const [firstTurn, secondTurn] = history.getAllByRole('listitem');
+  expect(firstTurn.querySelector('[data-turn-id]')).toHaveAttribute('data-turn-id', turnId(1));
+  expect(secondTurn.querySelector('[data-turn-id]')).toHaveAttribute('data-turn-id', turnId(2));
+  expect(firstTurn.querySelector('[data-search-side="reply"]')).toHaveTextContent(answer);
+  expect(secondTurn.querySelector('[data-search-side="reply"]')).toBeNull();
+  expect(fetch).not.toHaveBeenCalled();
+  expect(within(firstTurn).getByText('You')).toBeVisible();
+  expect(within(firstTurn).getByText(message)).toBeVisible();
+  expect(within(firstTurn).getByText('Vis')).toBeVisible();
+  expect(within(firstTurn).getByText(answer)).toBeVisible();
+  expect(within(secondTurn).getByText('You')).toBeVisible();
+  expect(within(secondTurn).getByText('Second message')).toBeVisible();
+  expect(within(secondTurn).queryByText('Vis')).toBeNull();
+  expect(history.queryByRole('link')).toBeNull();
   expect(history.queryByRole('img')).toBeNull();
   expect(screen.queryByRole('textbox')).toBeNull();
   expect(screen.queryByRole('list', { name: 'Personal sessions' })).toBeNull();
@@ -104,7 +131,7 @@ it.each(['create', 'open'])('serializes session actions during %s and ignores la
   const page = login(base);
   let finish!: () => void;
   const pending = new Promise<void>(resolve => { finish = resolve; });
-  const open = vi.fn(async () => { await pending; return { title: first.title, messages: ['Private message'] }; });
+  const open = vi.fn(async () => { await pending; return { title: first.title, messages: [{ turn_id: turnId(3), question: 'Private message', answer: null }] }; });
   const create = vi.fn(async () => { await pending; return page; });
   const onChange = vi.fn();
   const view = render(<PersonalWorkspace workspace={{ ...page, open, create }} onChange={onChange} />);
