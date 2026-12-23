@@ -181,6 +181,37 @@ class IdlePeer(unittest.TestCase):
 
         self.peer = session_peer
 
+    def test_importing_session_modules_keeps_the_event_loop_of_the_process(self):
+        script = """
+import asyncio
+import sys
+
+def loop_type():
+    async def current():
+        return type(asyncio.get_running_loop())
+    return asyncio.run(current())
+
+before = loop_type()
+asyncio.set_event_loop_policy(None)
+sys.path.insert(0, sys.argv[1])
+import session_bindings
+assert loop_type() is before, loop_type()
+"""
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-W",
+                "ignore::DeprecationWarning",
+                "-c",
+                script,
+                str(ROOT / "resources/vis-python"),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_nested_print_during_send_keeps_output_order(self):
         with patch.object(sys, "path", [str(ROOT / "resources/vis-python"), *sys.path]):
             import session_eval

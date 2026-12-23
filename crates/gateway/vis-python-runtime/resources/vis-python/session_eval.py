@@ -61,15 +61,17 @@ if os.name == "nt":
         def _process_events(self, _events):
             pass
 
-    # Guest asyncio.run() (outside an active loop) uses the same scheduler.
-    if hasattr(windows_events, "_WindowsSelectorEventLoopPolicy"):
-        policy = windows_events._WindowsSelectorEventLoopPolicy
-        windows_events._DefaultEventLoopPolicy = policy
-        asyncio.EventLoop = Loop
-    else:
-        policy = windows_events.WindowsSelectorEventLoopPolicy
-        asyncio.DefaultEventLoopPolicy = policy
-    policy._loop_factory = Loop
+    def install_loop():
+        """Make asyncio.run() use the session scheduler. Only a session process calls it."""
+        if hasattr(windows_events, "_WindowsSelectorEventLoopPolicy"):
+            policy = windows_events._WindowsSelectorEventLoopPolicy
+            windows_events._DefaultEventLoopPolicy = policy
+            asyncio.EventLoop = Loop
+        else:
+            policy = windows_events.WindowsSelectorEventLoopPolicy
+            asyncio.DefaultEventLoopPolicy = policy
+        policy._loop_factory = Loop
+
 else:
 
     class Loop(asyncio.SelectorEventLoop):
@@ -83,6 +85,9 @@ else:
             self._csock = WakeupPipe(wr, "wb")
             self._internal_fds += 1
             self._add_reader(rd, self._read_from_self)
+
+    def install_loop():
+        """Keep the default loop: outside Windows, asyncio.run() needs no change."""
 
 
 class SyncInterrupt:

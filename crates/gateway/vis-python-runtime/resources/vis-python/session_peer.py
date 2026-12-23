@@ -42,6 +42,7 @@ def load_language():
         from pathlib import Path
 
         asyncio = evaluation.asyncio
+        evaluation.install_loop()
         default_imports = dict(
             asyncio=asyncio,
             base64=base64,
