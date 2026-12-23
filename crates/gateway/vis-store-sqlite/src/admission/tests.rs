@@ -181,7 +181,7 @@ fn legacy_decision_never_becomes_a_registration() {
         .chain_update(d.human)
         .chain_update(d.client)
         .chain_update([d.outcome.code()]);
-    assert!(slot.advance(d.scope.empty_seal(), old.finalize().into()));
+    assert!(slot.advance(d.scope.empty_seal(), old.finalize()));
     drop(db);
     let mut store = Ledger::open(&dir.0, d.scope, slot).unwrap();
     assert_eq!(store.decision(d.invitation).unwrap(), d);
@@ -263,4 +263,55 @@ fn registration_is_atomic_and_reserves_components_across_reopen() {
     assert!(store.decision(other.invitation).is_err());
     drop(store);
     assert!(open().is_err());
+}
+
+#[test]
+fn registrations_return_every_approval_from_one_anchored_snapshot() {
+    let (dir, grant, slot) = sample();
+    let open = || Ledger::open(&dir.0, grant.scope, slot.clone());
+    let mut store = open().unwrap();
+    assert!(store.registrations().unwrap().is_empty());
+    let refusal = Decision {
+        invitation: [20; 32],
+        request: [21; 32],
+        human: [22; 32],
+        client: [23; 32],
+        outcome: Outcome::Declined,
+        ..grant
+    };
+    let guest = Decision {
+        invitation: [30; 32],
+        request: [31; 32],
+        human: [32; 32],
+        client: [33; 32],
+        outcome: Outcome::Guest,
+        ..grant
+    };
+    store.decide(&grant, Some(&pins(&grant)), || true).unwrap();
+    store.decide(&refusal, None, || true).unwrap();
+    store.decide(&guest, Some(&pins(&guest)), || true).unwrap();
+    drop(store);
+    let store = open().unwrap();
+    let (g, m) = (pins(&guest), pins(&grant));
+    assert_eq!(store.registrations().unwrap(), [(grant, m), (guest, g)]);
+    store.db.execute("DELETE FROM registration", []).unwrap();
+    assert!(store.registrations().is_err());
+}
+
+#[test]
+fn registrations_reject_an_approval_without_pins() {
+    let (dir, d, mut slot) = sample();
+    let db = crate::private::open(&dir.0, "admission.sqlite").unwrap();
+    db.execute_batch(SCHEMA).unwrap();
+    db.execute(
+        "INSERT INTO admission VALUES(?,?,?,?,?)",
+        params![d.invitation, d.request, d.human, d.client, d.outcome.code()],
+    )
+    .unwrap();
+    db.execute_batch(pins::SCHEMA).unwrap();
+    let now = seal(&db, d.scope).unwrap();
+    assert!(slot.advance(d.scope.empty_seal(), now));
+    drop(db);
+    let store = Ledger::open(&dir.0, d.scope, slot).unwrap();
+    assert!(store.registrations().is_err());
 }

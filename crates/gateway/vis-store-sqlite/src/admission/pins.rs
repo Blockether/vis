@@ -117,4 +117,24 @@ impl Ledger {
         row.map(|(id, bytes)| Ok((self.read_decision(&tx, id)?, Pins::decode(&bytes)?)))
             .transpose()
     }
+
+    /// Every approval in one anchored snapshot. One approval without pins fails
+    /// the whole read. An approval is not proof of current membership.
+    pub fn registrations(&self) -> Result<Vec<(Decision, Pins)>> {
+        let tx = self.db.unchecked_transaction()?;
+        if !self.anchor.current(super::seal(&tx, self.scope)?) {
+            return Err(denied());
+        }
+        let mut query = tx.prepare(
+            "SELECT invitation,pins FROM admission LEFT JOIN registration USING(invitation)
+            WHERE outcome<>0 ORDER BY invitation",
+        )?;
+        let mut rows = query.query([])?;
+        let mut all = Vec::new();
+        while let Some(row) = rows.next()? {
+            let pins = Pins::decode(row.get_ref(1)?.as_blob().map_err(|_| denied())?)?;
+            all.push((self.read_decision(&tx, row.get(0)?)?, pins));
+        }
+        Ok(all)
+    }
 }

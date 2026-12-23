@@ -227,9 +227,10 @@ impl Credentials {
             return Err(denied());
         }
         let next = seal(&tx)?;
-        // A crash or expiry between commits fences the old ledger. Never
-        // roll the trusted slot back, even when the SQLite commit fails.
-        if !fresh() || !self.1.advance(prior, next) || !fresh() {
+        // A crash between commits fences the old ledger. Never roll the trusted
+        // slot back, even when the SQLite commit fails. Once the slot moved,
+        // always commit: a refusal here would close every login for good.
+        if !fresh() || !self.1.advance(prior, next) {
             return Err(denied());
         }
         tx.commit()?;
@@ -263,6 +264,23 @@ impl Credentials {
             },
             || true,
         )
+    }
+
+    /// Every device ever approved here, in one anchored snapshot. Includes
+    /// revoked ones, so a caller can tell an unknown device from a closed one.
+    pub fn clients(&self, gateway: [u8; 32]) -> Result<Vec<Client>> {
+        let tx = self.0.unchecked_transaction()?;
+        verify(&tx, self.1.as_ref())?;
+        let mut query =
+            tx.prepare("SELECT client,approval FROM credential WHERE gateway=?1 ORDER BY client")?;
+        let rows = query.query_map([gateway], |r| {
+            Ok(Client {
+                gateway,
+                client: r.get(0)?,
+                approval: r.get(1)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Includes revoked clients. Never infer access from this snapshot.
@@ -425,6 +443,17 @@ impl Credentials {
         )
     }
 
+    /// Survives restart. An error is never proof that the person may enter.
+    pub fn removed(&self, gateway: [u8; 32], human: [u8; 32]) -> Result<bool> {
+        let tx = self.0.unchecked_transaction()?;
+        verify(&tx, self.1.as_ref())?;
+        Ok(tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM removed_member WHERE gateway=? AND human=?)",
+            params![gateway, human],
+            |r| r.get(0),
+        )?)
+    }
+
     /// Host-authorized revocation does not require the lost key to be live.
     pub fn revoke(&mut self, c: Client) -> Result<()> {
         self.write(
@@ -501,10 +530,14 @@ mod tests {
         assert!(db.remove_member(first.gateway, [2; 32], || false).is_err());
         assert_eq!(*slot.lock().unwrap(), before);
         assert_eq!(db.generation(first, Some([9; 32])).unwrap(), 2);
+        assert!(!db.removed(first.gateway, [2; 32]).unwrap());
         db.remove_member(first.gateway, [2; 32], || true).unwrap();
         assert!(db.generation(first, Some([9; 32])).is_err());
         drop(db);
         let mut db = open().unwrap();
+        assert!(db.removed(first.gateway, [2; 32]).unwrap());
+        assert!(!db.removed(first.gateway, [5; 32]).unwrap());
+        assert!(!db.removed([7; 32], [2; 32]).unwrap());
         assert!(db.replace(first, 2, None, || true).is_err());
         assert!(db.generation(member(1, 2, 4).0, None).is_err());
         assert_eq!(db.generation(member(1, 5, 6).0, None).unwrap(), 1);
@@ -513,6 +546,7 @@ mod tests {
         assert!(db.approval(pending).is_err());
         assert_eq!(db.approval(first).unwrap(), record);
         db.0.execute_batch("DROP TABLE removed_member").unwrap();
+        assert!(db.removed(first.gateway, [5; 32]).is_err());
         drop(db);
         assert!(open().is_err());
     }
@@ -606,15 +640,15 @@ mod tests {
         let checks = std::cell::Cell::new(0);
         db.remove_member(device.gateway, [2; 32], || {
             checks.set(checks.get() + 1);
-            checks.get() <= 2
+            checks.get() <= 1
         })
         .unwrap();
-        assert_eq!(checks.get(), 2);
+        assert_eq!(checks.get(), 1);
         assert!(db.generation(device, None).is_err());
     }
 
     #[test]
-    fn expiry_during_host_commit_fences_the_uncommitted_ledger() {
+    fn expiry_during_host_commit_refuses_the_login_but_keeps_the_ledger() {
         let dir = Directory::new();
         let slot = Arc::new(Mutex::new(empty_seal()));
         let open = || Credentials::open(&dir.0, TestSlot(slot.clone(), true));
@@ -631,10 +665,13 @@ mod tests {
                 .is_err()
         );
         assert_ne!(before, *slot.lock().unwrap());
-        assert_eq!(seal(&db.0).unwrap(), before);
-        assert!(db.generation(client, None).is_err());
+        assert_eq!(seal(&db.0).unwrap(), *slot.lock().unwrap());
+        // Every later login still works, also after a restart.
         drop(db);
-        assert!(open().is_err());
+        let mut db = open().unwrap();
+        let next = db.generation(client, None).unwrap();
+        assert_eq!(next, 2);
+        db.replace(client, next, Some([5; 32]), || true).unwrap();
     }
 
     #[test]
