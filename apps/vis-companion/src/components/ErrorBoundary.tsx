@@ -10,12 +10,12 @@ import { Button } from '@/components/ui/button';
 export function ErrorFallback({ message, onReload }: { message: string; onReload: () => void }) {
   const name = useBrand().name ?? VIS_NAME;
   return (
-    <main className="flex min-h-svh flex-col items-center justify-center gap-6 bg-ink px-(--layout-safe-left-xl) py-(--layout-safe-top-xl) text-center text-white">
+    <main className="flex min-h-svh flex-col items-center justify-center gap-(--layout-xxl) bg-ink px-(--layout-safe-left-xl) py-(--layout-safe-top-xl) text-center text-white">
       <BrandLogo alt={name} className="h-14 w-auto max-w-full object-contain sm:h-16" />
       <span role="alert" className="sr-only">This screen couldn’t load.</span>
-      <div className="flex w-full max-w-sm flex-col items-center gap-3">
+      <div className="flex w-full max-w-sm flex-col items-center gap-(--layout-md)">
         {message.trim() && (
-          <pre className="w-full type-trace-detail max-h-[25svh] overflow-auto whitespace-pre-wrap border border-edge bg-code p-3 text-left text-code-foreground [overflow-wrap:anywhere]">
+          <pre className="w-full type-trace-detail max-h-[25svh] overflow-auto whitespace-pre-wrap border border-edge bg-code p-(--layout-md) text-left text-code-foreground [overflow-wrap:anywhere]">
             <code>{message}</code>
           </pre>
         )}
