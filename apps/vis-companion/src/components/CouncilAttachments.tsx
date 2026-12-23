@@ -272,6 +272,8 @@ function SharedFile({ sessions, space, access, saved, clear, back }: {
   const [destination, select] = useState<{ session: Session; history?: History }>();
   const [unavailable, setUnavailable] = useState(false);
   const [entries, setEntries] = useState(new Map<string, Entry>());
+  // One read allows one Send per session. Removing the draft does not give it back.
+  const [spent, setSpent] = useState(new Set<string>());
   const [busy, setBusy] = useState(false);
   const started = useRef(false);
 
@@ -339,19 +341,22 @@ function SharedFile({ sessions, space, access, saved, clear, back }: {
       <section aria-label={destination.session.label} className="flex min-w-0 flex-col gap-(--layout-gap)">
         <h2 className="type-navigation-title wrap-anywhere"><bdi>{destination.session.label}</bdi></h2>
         {destination.history && <PrivateTranscript messages={destination.history.messages} />}
-        <Attachment session={destination.session} opened={opened} ask={access.ask} entry={entries.get(destination.session.value)}
+        <Attachment session={destination.session} opened={opened} ask={access.ask} spent={spent.has(destination.session.value)}
+          spend={() => setSpent(previous => new Set(previous).add(destination.session.value))} entry={entries.get(destination.session.value)}
           update={entry => update(destination.session.value, entry)} back={() => select(undefined)} />
       </section>
     )}
   </>;
 }
 
-function Attachment({ session, opened, ask, entry, update, back }: {
+function Attachment({ session, opened, ask, spent, spend, entry, update, back }: {
   session: Session; opened: OpenedAttachment; ask: NonNullable<Access['ask']>; entry: Entry | undefined;
+  spent: boolean; spend: () => void;
   update: (entry?: Entry) => void; back: () => void;
 }) {
   const draft = entry && 'draft' in entry ? entry.draft : '';
-  const canSend = draft.length <= maxQuestion && !!draft.trim();
+  const failed = spent && !!entry && 'draft' in entry;
+  const canSend = !spent && draft.length <= maxQuestion && !!draft.trim();
   const [busy, setBusy] = useState(false);
   const started = useRef(false);
 
@@ -359,6 +364,7 @@ function Attachment({ session, opened, ask, entry, update, back }: {
     if (!canSend || started.current) return;
     started.current = true;
     setBusy(true);
+    spend();
     update();
     let answer = '';
     try {
@@ -366,19 +372,22 @@ function Attachment({ session, opened, ask, entry, update, back }: {
     } catch {
       answer = '';
     }
-    if (answer.trim()) update({ question: draft, reply: answer });
+    update(answer.trim() ? { question: draft, reply: answer } : { draft });
     setBusy(false);
   }
 
   return <>
     <Button variant="link" disabled={busy} onClick={back}>Back to attachment</Button>
-    {!entry && !busy && <output>Agent unavailable</output>}
+    {failed && !busy && <>
+      <output>Agent unavailable</output>
+      <p>Open the shared attachment again to send a message.</p>
+    </>}
     {entry && 'reply' in entry && <div aria-label="Agent reply">
       <PrivateTranscript messages={[{ turn_id: 'current', question: entry.question, answer: entry.reply }]} />
     </div>}
     {(busy || (entry && 'draft' in entry)) && <>
       <p>Sending shares this attachment and your message with the model in <bdi>{session.label}</bdi>.</p>
-      <LinkedSessionComposer attachment={opened.attachment} draft={draft} busy={busy}
+      <LinkedSessionComposer attachment={opened.attachment} draft={draft} busy={busy} blocked={failed}
         remove={() => { update(); back(); }} update={text => update({ draft: text })} send={() => void send()} />
     </>}
   </>;

@@ -12,6 +12,8 @@ type Props = {
   attachment: PendingAttachment;
   draft: string;
   busy: boolean;
+  /** The draft stays editable, but this read cannot send it. */
+  blocked?: boolean;
   update: (text: string) => void;
   remove: () => void;
   send: () => void;
@@ -29,13 +31,13 @@ function blockLink(event: MouseEvent) {
 }
 
 /** The caller owns the protected draft and authorizes Send for this session. */
-export function LinkedSessionComposer({ attachment, draft, busy, update, remove, send }: Props) {
+export function LinkedSessionComposer({ attachment, draft, busy, blocked, update, remove, send }: Props) {
   const ref = useRef<ComposerEditorElement>(null);
   useLayoutEffect(() => {
     if (ref.current) ref.current.value = draft;
   }, [draft]);
 
-  const canSend = !busy && !!draft.trim() && draft.length <= limit;
+  const canSend = !busy && !blocked && !!draft.trim() && draft.length <= limit;
 
   return (
     <SessionLinksContext.Provider value={null}>

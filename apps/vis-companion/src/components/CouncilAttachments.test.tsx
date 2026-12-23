@@ -637,6 +637,50 @@ it('blocks repeat updates and requires a fresh list after failed management or s
   expect(screen.queryByRole('button', { name: 'Open Report from session' })).toBeNull();
 });
 
+it('keeps the message after a failed send and sends it again only after a new read', async () => {
+  const ask = vi.fn<() => Promise<string>>().mockRejectedValueOnce(new Error()).mockResolvedValue('Answer');
+  const access = { ...login(), ask };
+  render(<CouncilAttachments access={access} />);
+  await join();
+  click('Open shared attachment');
+  await screen.findByRole('button', { name: 'Open Shared text.txt' });
+  click('Attach to Second session');
+  typeQuestion('Do not lose this');
+  click('Send to agent');
+  await screen.findByText('Agent unavailable');
+  expect(screen.getByRole('textbox')).toHaveValue('Do not lose this');
+  expect(screen.getByRole('button', { name: 'Send to agent' })).toBeDisabled();
+  click('Back to attachment');
+  click('Resume Second session');
+  expect(screen.getByRole('button', { name: 'Send to agent' })).toBeDisabled();
+  access.open.mockResolvedValueOnce({ openId: 'fresh', delivery: 'delivery-id', attachment: file('Shared text'), sessions: ['second'] });
+  await reopen();
+  await screen.findByText('Resume Second session');
+  click('Resume Second session');
+  expect(screen.getByRole('textbox')).toHaveValue('Do not lose this');
+  expect(ask).toHaveBeenCalledTimes(1);
+  click('Send to agent');
+  await screen.findByText('Answer');
+  expect(ask).toHaveBeenLastCalledWith('second', 'Do not lose this', 'delivery-id', 'fresh');
+});
+
+it('does not allow a second send by removing and attaching again', async () => {
+  const ask = vi.fn<() => Promise<string>>().mockRejectedValue(new Error());
+  render(<CouncilAttachments access={{ ...login(), ask }} />);
+  await join();
+  click('Open shared attachment');
+  await screen.findByRole('button', { name: 'Open Shared text.txt' });
+  click('Attach to Second session');
+  typeQuestion('First');
+  click('Send to agent');
+  await screen.findByText('Agent unavailable');
+  click('Remove Shared text.txt');
+  click('Attach to Second session');
+  typeQuestion('Second');
+  expect(screen.getByRole('button', { name: 'Send to agent' })).toBeDisabled();
+  expect(ask).toHaveBeenCalledOnce();
+});
+
 it('does not reattach a draft to another version of the same delivery', async () => {
   const access = { ...login(), ask: vi.fn() };
   render(<CouncilAttachments access={access} />);
