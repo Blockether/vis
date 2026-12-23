@@ -39,7 +39,7 @@
     "resources/vis-docs/python-sdk.md"
   ],
   "neutral": {
-    "contract/engine/prompts/common-interactive.txt": {
+    "contract/engine/prompts/common.txt": {
       "e5c3c3ca2e36ee6d09bce4ad3a69cbcdd0cda1e4106f3ce37b395c77f2cbc8f5": 1
     },
     "contract/engine/resources/META-INF/vis/distribution.json": {

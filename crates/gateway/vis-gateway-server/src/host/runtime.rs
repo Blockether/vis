@@ -846,7 +846,7 @@ fn package_tool(
         id: desc.id.clone(),
         display_name: desc.display_name.clone(),
         tool_name: tool.name.clone(),
-        core: [core.clone(), core],
+        core,
         sandbox_tag: "sandbox-shims".into(),
         sandbox_body: sandbox_rules::render(
             &session.prompts.capabilities,

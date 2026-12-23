@@ -16,9 +16,8 @@ pub struct Runtime {
     pub id: String,
     pub display_name: String,
     pub tool_name: String,
-    /// A pair of exact core strings: one-shot CLI first, then interactive.
     #[serde(skip)]
-    pub core: [String; 2],
+    pub core: String,
     #[serde(skip)]
     pub sandbox_tag: String,
     #[serde(skip)]
@@ -143,21 +142,13 @@ pub struct CouncilGuide {
 }
 
 /// Assemble the exact independent messages in provider send order.
-pub fn assemble(
-    input: &PromptInput,
-    runtime: &Runtime,
-    audience: Audience,
-    interactive: bool,
-) -> Vec<Section> {
+pub fn assemble(input: &PromptInput, runtime: &Runtime, audience: Audience) -> Vec<Section> {
     [
         Some(system_section(
             &input.overrides,
             &input.agent_name,
-            crate::prompt_text::common(interactive),
-            (&runtime.id, {
-                let [batch, live] = &runtime.core;
-                if interactive { live } else { batch }
-            }),
+            crate::prompt_text::common(),
+            (&runtime.id, &runtime.core),
         )),
         project(input, runtime),
         Some(turn_system(input, runtime, audience)),
@@ -337,7 +328,7 @@ pub fn session_prompt(
         })?;
     let audience = inspect_audience(query.audience.as_deref())?;
     let interactive = query.interactive.unwrap_or(default_interactive);
-    let sections = assemble(input, runtime, audience, interactive);
+    let sections = assemble(input, runtime, audience);
     let document = inspect_sections(
         &sections,
         runtime,
@@ -639,7 +630,7 @@ mod tests {
         for template in [None, Some("fold({scope})".into())] {
             runtime.presentation.fold_call = template;
             for audience in [Audience::Leader, Audience::Subagent] {
-                let prompt = assemble(&PromptInput::default(), &runtime, audience, true);
+                let prompt = assemble(&PromptInput::default(), &runtime, audience);
                 assert_eq!(whole(&prompt).matches("Working memory").count(), 1);
             }
         }
@@ -650,13 +641,13 @@ mod tests {
         let runtime = Runtime::default();
         let mut input = PromptInput::default();
         input.overrides.config = Some("Configured rules.".into());
-        let base = assemble(&input, &runtime, Audience::Leader, true);
+        let base = assemble(&input, &runtime, Audience::Leader);
         let mut request = messages(&base);
         let goal = json!({"status":"active"});
         let rules = crate::goal::inspected_prompt(true, Some(&goal)).unwrap();
         let projected = project_turn_rules(&mut request, &base, rules).unwrap();
         input.overrides.caller = Some(rules.into());
-        let inspected = assemble(&input, &runtime, Audience::Leader, true);
+        let inspected = assemble(&input, &runtime, Audience::Leader);
         assert_eq!(projected, inspected[0]);
         assert_eq!(request, messages(&inspected));
         assert_eq!(projected.parts[2].label, "Communication");

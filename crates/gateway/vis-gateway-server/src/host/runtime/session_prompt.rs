@@ -60,20 +60,18 @@ fn first_system_message_teaches_bound_verbs_before_worker_start() {
     .unwrap();
     let (_, _, _, runtime) = super::package_tool(&desc, false, None).unwrap();
     for audience in [Audience::Leader, Audience::Subagent] {
-        for interactive in [true, false] {
-            let sections = assemble(&PromptInput::default(), &runtime, audience, interactive);
-            let body = &sections.first().unwrap().content;
-            assert!(body.contains("Use the runtime."));
-            for binding in super::bindings::with_session_services(Vec::new(), false) {
-                let verb = binding.tool.strip_prefix("session.").unwrap();
-                let prefix = format!("- `{verb}`: ");
-                assert_eq!(body.matches(&prefix).count(), 1, "{verb}: {body}");
-            }
-            assert!(body.contains("`show`: Read numbered lines"));
-            assert!(body.contains("`edit`: Edit an existing file"));
-            assert!(body.contains("Do not reuse tool names"));
-            assert!(body.contains("1-based") && body.contains("exactly once"));
-            assert!(!body.contains("`session.") && !body.contains("__vis_"));
+        let sections = assemble(&PromptInput::default(), &runtime, audience);
+        let body = &sections.first().unwrap().content;
+        assert!(body.contains("Use the runtime."));
+        for binding in super::bindings::with_session_services(Vec::new(), false) {
+            let verb = binding.tool.strip_prefix("session.").unwrap();
+            let prefix = format!("- `{verb}`: ");
+            assert_eq!(body.matches(&prefix).count(), 1, "{verb}: {body}");
         }
+        assert!(body.contains("`show`: Read numbered lines"));
+        assert!(body.contains("`edit`: Edit an existing file"));
+        assert!(body.contains("Do not reuse tool names"));
+        assert!(body.contains("1-based") && body.contains("exactly once"));
+        assert!(!body.contains("`session.") && !body.contains("__vis_"));
     }
 }

@@ -689,7 +689,7 @@ impl NativeTurns {
                 };
                 // Keep the messages already sent with this turn. A lazy worker can
                 // update the prompt inspector without rewriting the model prefix.
-                sections = prompt.render(audience, interactive);
+                sections = prompt.render(audience);
                 base.messages.extend(prompt::messages(&sections));
             }
             let parent = parent_context(&this.0.store, &sid, child.as_ref()).await;
@@ -2516,7 +2516,7 @@ impl NativeTurns {
     }
 }
 impl RuntimePrompt {
-    fn render(&self, audience: prompt::Audience, interactive: bool) -> Vec<prompt::Section> {
+    fn render(&self, audience: prompt::Audience) -> Vec<prompt::Section> {
         let override_runtime = self.live.borrow().as_ref().map(|body| {
             let mut runtime = self.runtime.clone();
             runtime.add_catalog(body);
@@ -2526,7 +2526,6 @@ impl RuntimePrompt {
             &self.input,
             override_runtime.as_ref().unwrap_or(&self.runtime),
             audience,
-            interactive,
         )
     }
 }
@@ -3705,7 +3704,7 @@ mod tests {
                 id: "sample".into(),
                 display_name: "Sample".into(),
                 tool_name: "run".into(),
-                core: ["Fixed runtime rules".into(), "Fixed runtime rules".into()],
+                core: "Fixed runtime rules".into(),
                 sandbox_tag: "SANDBOX".into(),
                 sandbox_body: "Static tool rules".into(),
                 presentation: Default::default(),
@@ -3715,16 +3714,16 @@ mod tests {
             audit: Rc::default(),
             folds: Rc::default(),
         };
-        let initial = prompt.render(Audience::Leader, true);
+        let initial = prompt.render(Audience::Leader);
         live.replace(Some("Live tool rules".into()));
-        let current = prompt.render(Audience::Leader, true);
+        let current = prompt.render(Audience::Leader);
         let initial = serde_json::to_string(&prompt::messages(&initial)).unwrap();
         let current = serde_json::to_string(&prompt::messages(&current)).unwrap();
         assert!(initial.contains("Fixed runtime rules") && initial.contains("Static tool rules"));
         assert!(current.contains("Fixed runtime rules") && current.contains("Live tool rules"));
         assert!(!initial.contains("Live tool rules"));
         assert!(current.contains("Static tool rules"));
-        let child = prompt.render(Audience::Subagent, true);
+        let child = prompt.render(Audience::Subagent);
         let child = serde_json::to_string(&prompt::messages(&child)).unwrap();
         assert!(child.contains("Static tool rules") && child.contains("Live tool rules"));
     }

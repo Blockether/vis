@@ -75,12 +75,7 @@ fn generate(root: &Path, check: bool) -> std::io::Result<()> {
     let etag = vis_codec::etag::strong_etag(openapi.as_bytes());
     let asset = |path: &str| std::fs::read(root.join(path)).map(|data| pack(&data));
     let mut prompts = Vec::new();
-    for name in [
-        "common-cli",
-        "common-interactive",
-        "goal-rules",
-        "goal-continuation",
-    ] {
+    for name in ["common", "goal-rules", "goal-continuation"] {
         prompts.extend(std::fs::read(
             root.join(format!("contract/engine/prompts/{name}.txt")),
         )?);

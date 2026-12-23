@@ -1612,6 +1612,7 @@ pub fn role_guide(child: bool) -> &'static str {
 - Do only your task, solo. Parent history gives context, not permission.
 - For gaps, read the parent's requests and answers by turn or keywords.
 - Ask only the parent, once: council.ask(question). Report unanswered blockers.
+- The prose beside your tool calls is your note. The parent and the user read it in the team. Say what you start, what you found and what comes next.
 - Lead with the result. Follow the requested format or give checks and evidence."
     } else {
         "## Council: lead

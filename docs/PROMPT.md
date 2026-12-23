@@ -5,7 +5,7 @@ The table follows provider message order. Recorded bytes count UTF-8 content, in
 | Order | Part | When present | Recorded bytes | Status |
 | --- | --- | --- | ---: | --- |
 | 1a | Agent name | Default base | 12 | Shared text. |
-| 1b | Common rules | Default base; interactive runs add progress rules | 1,246 | Shared text. |
+| 1b | Common rules | Default base, the same for every session and subagent | 1,246 | Shared text. |
 | 1c | Runtime rules | Default base and a runtime with rules | 848 | Runtime package. The shared prompt shape includes this text when the package supplies it. |
 | 1 instead of a–c | Custom system prompt | `SYSTEM.md` in the session root, global `SYSTEM.md`, or replacing config, in that order | — | Native reads these inputs. |
 | 1d | Turn rules (goal, voice) | A non-blank caller addition | — | Shared assembly puts goal rules and available native voice rules in this part before config and files. |

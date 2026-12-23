@@ -64,7 +64,7 @@ pub struct Parent<'a> {
     pub team: &'a str,
 }
 
-/// Only a leader with a person watching should narrate its work.
+/// A person watches this leader and can answer it.
 pub fn interactive(channel: &str, child: bool) -> bool {
     !child && matches!(channel, "web" | "tui")
 }

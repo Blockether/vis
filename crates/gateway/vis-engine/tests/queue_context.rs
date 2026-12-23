@@ -352,10 +352,7 @@ fn runtime() -> Runtime {
         id: "example".into(),
         display_name: "Example".into(),
         tool_name: "execute".into(),
-        core: [
-            "Use the CLI runtime.".into(),
-            "Use the interactive runtime.".into(),
-        ],
+        core: "Use the example runtime.".into(),
         sandbox_tag: "sandbox-shims".into(),
         sandbox_body: "shim rules".into(),
         presentation: Default::default(),
@@ -421,7 +418,7 @@ fn inspection_and_send_share_order_parts_and_audience() {
         standing_context: Some(standing),
         ..PromptInput::default()
     };
-    let sections = prompt::assemble(&input, &runtime, Audience::Subagent, false);
+    let sections = prompt::assemble(&input, &runtime, Audience::Subagent);
     assert_eq!(
         sections.iter().map(|s| s.tag).collect::<Vec<_>>(),
         [
@@ -431,7 +428,7 @@ fn inspection_and_send_share_order_parts_and_audience() {
             "session-context"
         ]
     );
-    assert!(sections[0].content.contains("Use the CLI runtime."));
+    assert!(sections[0].content.contains("Use the example runtime."));
     assert_eq!(
         sections[0]
             .parts
@@ -441,26 +438,25 @@ fn inspection_and_send_share_order_parts_and_audience() {
         [
             ("vis", "Agent name"),
             ("vis", "Common rules"),
-            ("runtime:example", "Runtime rules")
+            ("runtime:example", "Runtime rules"),
+            ("vis", "Communication")
         ]
     );
-    let interactive = prompt::assemble(&input, &runtime, Audience::Subagent, true);
-    for section in [&sections[0], &interactive[0]] {
-        assert!(!section.content.contains("## Decide"));
-    }
-    assert_eq!(interactive[0].parts[2].label, "Runtime rules");
-    let communication = &interactive[0].parts[3];
-    assert!(communication.content.starts_with("## Communication\n"));
-    assert!(
-        interactive[0]
-            .content
-            .contains("before the first tool call, even a read or search")
+    let leader = prompt::assemble(&input, &runtime, Audience::Leader);
+    assert_eq!(
+        leader[0], sections[0],
+        "a subagent gets the rules of its leader"
     );
-    for hint in ["`mermaid`", "`attach`", "HTML", "audio"] {
-        assert!(communication.content.contains(hint));
-        assert!(!sections[0].content.contains(hint));
+    let communication = &sections[0].parts[3].content;
+    for hint in [
+        "Always write normal prose beside tool calls",
+        "before the first tool call, even a read or search",
+        "After each phase",
+        "`mermaid`",
+        "`attach`",
+    ] {
+        assert!(communication.contains(hint), "{hint}");
     }
-    assert!(!sections[0].content.contains("## Communication"));
     assert!(sections[1].content.contains("  Keep whitespace.\n"));
     assert!(sections[1].content.contains("- AGENTS.md in ~/a, ~/b"));
     assert_eq!(sections[2].parts[0].owner, "extension:core");
@@ -516,7 +512,7 @@ fn custom_prompt_precedence_preserves_source_attribution() {
         },
         ..PromptInput::default()
     };
-    let sections = prompt::assemble(&input, &runtime(), Audience::Leader, true);
+    let sections = prompt::assemble(&input, &runtime(), Audience::Leader);
     assert_eq!(
         sections[0].content,
         ";; -- SYSTEM-PROMPT --\nWORK\n\nEND\n\ncaller\n\nappend A\n\nappend B\n"
@@ -749,7 +745,7 @@ fn requested_child_audience_and_existing_child_each_select_the_child_guide() {
         (true, Audience::Leader, "child"),
     ] {
         input.council.as_mut().unwrap().actual_child = actual;
-        let sections = prompt::assemble(&input, &runtime(), audience, true);
+        let sections = prompt::assemble(&input, &runtime(), audience);
         assert!(
             sections
                 .last()

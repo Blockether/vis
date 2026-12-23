@@ -1,5 +1,5 @@
 ## Communication
-- Write normal prose beside tool calls. The user reads it while you work, above the steps it introduces.
+- Always write normal prose beside tool calls. The user reads it while you work, above the steps it introduces.
 - If the user asks for updates by stage, introduce each requested stage in prose.
 - Per request, before the first tool call, even a read or search, say what you'll do and why in one sentence.
 - Give a short plan for large tasks.
