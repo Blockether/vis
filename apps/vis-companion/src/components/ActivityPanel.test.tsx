@@ -1201,6 +1201,23 @@ it.each(['running', 'succeeded', 'failed', 'cancelled'] as const)(
   },
 );
 
+it('sums the time of a finished Shell group in its heading', () => {
+  const activity = activityProjection();
+  const shell = (id: string, sequence: number, duration_ms?: number) => ({
+    ...activity.rows[0], id, sequence, duration_ms, operation: 'bash', presenter: 'shell' as const,
+    state: duration_ms === undefined ? 'running' as const : 'succeeded' as const,
+    children: undefined, resources: [], evidence: [],
+    presentation: { headline: 'cat a.log', summary: '', content: [] },
+  });
+  activity.rows = [49, 26, 62, 132].map((ms, index) => shell(`s${index}`, index + 1, ms));
+  const { rerender } = render(<ActivityPanel activity={activity} inline />);
+  const head = () => screen.getByRole('button', { name: /^Shell ×4/ });
+  expect(within(head()).getByLabelText('Duration 269ms')).toBeVisible();
+  activity.rows = [...activity.rows.slice(0, 3), shell('s3', 4)];
+  rerender(<ActivityPanel activity={{ ...activity }} inline />);
+  expect(within(head()).queryByLabelText(/^Duration /)).toBeNull();
+});
+
 it('draws running as a bare spinner, without a dot or a word before it', () => {
   const { container } = render(
     <ActivityTally parts={[{ text: '3 observations', icon: 'observation', tone: '' }, activityStatePart(1, 'running')]} />,

@@ -3302,10 +3302,31 @@ function DigestPanels({ chunks, hasRun, thinking, children }: {
   );
 }
 
+/** The measured time of the steps, plus the time since the start of each step that still runs. */
+function DigestTime({ forms, live, divided }: { forms: TranscriptForm[]; live: boolean; divided: boolean }) {
+  // Total measured time of the steps, not wall time across concurrent calls.
+  const measured = forms.reduce(
+    (total, form) => total + (formatDuration(form.duration_ms) == null ? 0 : form.duration_ms!),
+    0,
+  );
+  const starts = live
+    ? forms.flatMap((form) =>
+        form.started_at !== undefined && form.duration_ms == null && form.error == null ? [form.started_at] : [])
+    : [];
+  const now = useClock(starts.length > 0);
+  const total = starts.reduce((sum, start) => sum + Math.max(0, now - start), measured);
+  // The shared clock moves in whole seconds, so a short step shows no time until its result.
+  const duration = starts.length > 0 && total >= 1_000
+    ? waitClock(total)
+    : measured > 0 ? formatDuration(measured) : null;
+  if (!duration) return null;
+  return <TimeLabel transcript clock divided={divided} className="ml-auto">{duration}</TimeLabel>;
+}
+
 /**
  * One summary row for the steps under a note. It names their Activity and counts running and
  * failed steps, including executions without Activity. Failures and stops color the chevron.
- * The measured time stays on the right. The row keeps its live control when open.
+ * The time stays on the right and counts while a step runs. The row keeps its live control when open.
  * Open the row to see thinking, code, Activity and errors. Mirrors `render/step-digest-entries`.
  */
 function StepDigest({
@@ -3358,12 +3379,6 @@ function StepDigest({
     ),
   ];
   const { icon, title } = digestCaption(thinking, activity.rows, forms, attachments, counts);
-  // Total measured time of the steps, not wall time across concurrent calls.
-  const measured = forms.reduce(
-    (total, form) => total + (formatDuration(form.duration_ms) == null ? 0 : form.duration_ms!),
-    0,
-  );
-  const duration = measured > 0 ? formatDuration(measured) : null;
   const failed = counts.failed > 0 || counts.cancelled > 0;
   return (
     <div className="isolate flex min-w-0 items-center gap-x-(--layout-gap) py-(--layout-fixed-7) mouse:py-(--layout-fixed-5)" data-digest-row>
@@ -3396,9 +3411,7 @@ function StepDigest({
       </CollapsibleTrigger>
       {children}
       {/* The live control continues the counts, so only the time stands at the right. */}
-      {duration && (
-        <TimeLabel transcript clock divided={parts.length > 0} className="ml-auto">{duration}</TimeLabel>
-      )}
+      <DigestTime forms={forms} live={live} divided={parts.length > 0} />
     </div>
   );
 }

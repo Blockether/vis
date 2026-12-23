@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, expect, it } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
 import { IterationTrace } from './ChatContent';
 import { renderOpenSteps } from './trace-harness';
 import type { ActivityProjection } from '../lib/activity';
@@ -337,6 +337,27 @@ it.each([
   expect(screen.queryByText(counter('1 running'))).toBeNull();
   expect(screen.getByText(counter(`1 ${outcome}`))).toBeVisible();
   expect(screen.queryByLabelText('Running')).toBeNull();
+});
+
+it('counts the time of a running step before its result arrives', () => {
+  vi.useFakeTimers({ now: 1_765_000_000_000 });
+  try {
+    const turn = apply(start(), {
+      type: 'block.started', iteration: 1, form_index: 0, started_at: Date.now(),
+    });
+    const view = render(trace(turn));
+    const time = () => view.container.querySelector('[data-digest-row] time');
+    expect(time()).toBeNull();
+    act(() => { vi.advanceTimersByTime(65_000); });
+    expect(time()).toHaveTextContent('1m 5s');
+    view.rerender(trace(apply(turn, {
+      type: 'block.output', iteration: 1, form_index: 0, duration_ms: 65_400, stdout: 'done',
+    })));
+    act(() => { vi.advanceTimersByTime(10_000); });
+    expect(time()).toHaveTextContent('1m 5s');
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('counts concurrent calls in the digest and leaves only the circle for one', () => {

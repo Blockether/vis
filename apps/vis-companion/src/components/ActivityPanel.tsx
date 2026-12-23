@@ -940,10 +940,15 @@ function ActivityDuration({ duration, className }: { duration: string; className
   );
 }
 
-function TestCounts({ rows }: { rows: readonly ActivityRow[] }) {
-  const duration = rows.every((row) => row.state !== 'running' && row.duration_ms !== undefined)
+/** The summed time of a group, once each of its rows has a measured time. */
+function groupDuration(rows: readonly ActivityRow[]): string | null {
+  return rows.every((row) => row.state !== 'running' && row.duration_ms !== undefined)
     ? formatActivityDuration(rows.reduce((sum, row) => sum + row.duration_ms!, 0))
     : null;
+}
+
+function TestCounts({ rows }: { rows: readonly ActivityRow[] }) {
+  const duration = groupDuration(rows);
   const totals = new Map<string, NonNullable<ReturnType<typeof rowTally>>['segments'][number]>();
   for (const row of rows) {
     for (const part of rowTally(row)?.segments ?? []) {
@@ -1565,10 +1570,13 @@ function GroupTally({ group, lone }: { group: OperationGroup; lone?: ActivityRow
   // The counts ride in the disclosure's tally, after the chevron, so the mark that opens
   // this group stands beside the group's own name and keeps its secondary ink.
   const failedLone = lone && (lone.state === 'failed' || lone.presentation?.verdict === 'failed');
+  const tests = group.rows.every((row) => isTestRun(row) && rowTally(row));
+  const hasFacts = Boolean(facts) || states.length > 0;
+  const duration = tests ? null : groupDuration(group.rows);
   return <>
-    {group.rows.every((row) => isTestRun(row) && rowTally(row)) ? (
+    {tests ? (
       <TestCounts rows={group.rows} />
-    ) : (facts || states.length > 0) && (
+    ) : hasFacts && (
       <span className={`ml-auto min-w-0 break-words text-right type-trace-caption ${failedLone ? 'text-err-ink' : 'text-dialog-hint'}`}>
         {facts}
         {states.length > 0 && (
@@ -1579,6 +1587,7 @@ function GroupTally({ group, lone }: { group: OperationGroup; lone?: ActivityRow
         )}
       </span>
     )}
+    {duration && <ActivityDuration duration={duration} className={hasFacts ? undefined : 'ml-auto'} />}
     {running > 0 && <RunningCount count={running} />}
   </>;
 }
