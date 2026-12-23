@@ -126,6 +126,25 @@ it('names concurrent test tools and shows the language marks beside the results'
   expect(document.body).not.toHaveTextContent('run_tests');
 });
 
+it.each([
+  ['rs.check', 'lint', 'Linting Rust'],
+  ['py.format', 'format', 'Formatting Python'],
+] as const)('names %s by its work in the digest and in Activity', (operation, presenter, title) => {
+  const row = check('a', operation, presenter, 'no findings', true, 1);
+  expect(digestCaption('', [row], [], []).title).toBe(title);
+  row.presentation!.headline = `${operation} · vis-engine`;
+  expect(digestCaption('', [row], [], []).title).toBe(`${title} · vis-engine`);
+  paint([row]);
+  fireEvent.click(screen.getByRole('button', { name: /^(Checks|Format) / }));
+  expect(document.body).toHaveTextContent(`${title} · vis-engine`);
+  expect(document.body).not.toHaveTextContent(operation);
+});
+
+it('names concurrent checks of several languages once', () => {
+  const rows = [check('r', 'rs.check', 'lint', '', true, 1), check('j', 'js.check', 'lint', '', true, 2)];
+  expect(digestCaption('', rows, [], []).title).toBe('Linting Rust and JavaScript');
+});
+
 it('keeps test targets while the tools run and respects explicit step titles', () => {
   const row = run('r', 'rs.run_tests', 0, 0, 1);
   row.state = 'running';

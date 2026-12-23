@@ -19,11 +19,11 @@ export default defineConfig({
     __VIS_APP_BUILD_COMMIT__: JSON.stringify(buildInfo.commit),
   },
   test: {
-    fileParallelism: false,
-    maxWorkers: 1,
+    // Leave half of the cores to the editor, the gateway and other sessions.
+    maxWorkers: '50%',
     // A `findBy*` may wait five seconds (`src/test-setup.ts`), and a test on a
-    // busy machine can need several.
-    testTimeout: 15_000,
+    // busy machine can need many times its usual time.
+    testTimeout: 60_000,
     projects: [
       {
         extends: true,

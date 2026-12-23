@@ -23,7 +23,7 @@ vis-extension = { path = "../vis-extension", default-features = false }
 schemars = { version = "=1.2.3", optional = true }
 
 [dev-dependencies]
-tokio = { version = "=1.54.1", features = ["rt", "macros", "time"] }
+tokio = { version = "=1.54.1", features = ["rt", "macros", "sync", "time"] }
 vis-extension = { path = "../vis-extension" }
 vis-extension-test = { path = "../vis-extension-test" }
 

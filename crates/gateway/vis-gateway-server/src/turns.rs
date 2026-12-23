@@ -746,16 +746,14 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                     Some(gw) => gw.thinking_summaries(leader.unwrap_or(&sid)).await.unwrap_or_default(),
                     None => false,
                 };
-            if public_work {
-                for tool in &mut base.tools {
-                    let properties = &mut tool.schema["properties"];
-                    if properties.get(&execution.source_key).is_some() && properties.get("comment").is_none() {
-                        properties["comment"] = json!({
-                            "type": "string",
-                            "maxLength": 100,
-                            "description": "What this code does, in the user's language. One line, at most 100 characters. No secrets."
-                        });
-                    }
+            for tool in &mut base.tools {
+                let properties = &mut tool.schema["properties"];
+                if properties.get(&execution.source_key).is_some() && properties.get("comment").is_none() {
+                    properties["comment"] = json!({
+                        "type": "string",
+                        "maxLength": 100,
+                        "description": "What this code does, in the user's language. One line, at most 100 characters. No secrets."
+                    });
                 }
             }
             turn.input.turn_features.get_or_insert_with(Default::default)

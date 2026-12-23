@@ -10,6 +10,7 @@
 mod assets;
 mod changes;
 pub mod fs;
+mod join;
 #[cfg(feature = "assets")]
 #[doc(hidden)]
 pub use assets::unpack;
@@ -21,6 +22,7 @@ pub mod results;
 mod run;
 
 pub use changes::line_changes;
+pub use join::join_all;
 pub use present::{elapsed_label, present, time_reply};
 pub use project::{IGNORED_DIRECTORIES, OneOrMany, project_root, real_path, source_files};
 pub use results::*;

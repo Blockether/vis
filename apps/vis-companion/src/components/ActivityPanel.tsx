@@ -34,6 +34,7 @@ import {
   isTestRun,
   testLanguage,
   testTitle,
+  workTitle,
   languageKind,
   operationGroups,
   mergeActivity,
@@ -954,7 +955,7 @@ function stepDetails(row: ActivityRow, depth: number, groupLabel?: string) {
   const running = row.state === 'running';
   const cancelled = row.state === 'cancelled';
   const presentation = row.presentation;
-  const headline = testTitle(row) ?? presentation?.headline ?? row.fallback?.headline ?? row.operation;
+  const headline = testTitle(row) ?? workTitle(row) ?? presentation?.headline ?? row.fallback?.headline ?? row.operation;
   const error = stepError(row);
   const body = presentation && activityContentWithoutError(presentation.content, error?.text);
   // Keep the first tally visible without opening the details.

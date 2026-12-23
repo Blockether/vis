@@ -85,13 +85,40 @@ export function isTestRun(row: ActivityRow): boolean {
   return languageKind(row) === 'tests';
 }
 
-const TEST_TOOLS = new Map([
-  ['rs.run_tests', 'Rust'], ['clj.run_tests', 'Clojure'],
-  ['js.run_tests', 'JavaScript'], ['py.run_tests', 'Python'],
+const LANGUAGE_NAMES = new Map([
+  ['rs', 'Rust'], ['clj', 'Clojure'], ['js', 'JavaScript'], ['py', 'Python'],
 ]);
 
+function languageName(row: ActivityRow): string | undefined {
+  return LANGUAGE_NAMES.get(row.operation.split('.')[0]);
+}
+
 export function testLanguage(row: ActivityRow): string | undefined {
-  return isTestRun(row) ? TEST_TOOLS.get(row.operation) : undefined;
+  return isTestRun(row) ? languageName(row) : undefined;
+}
+
+const LANGUAGE_WORK: Partial<Record<LanguageKind, string>> = { lint: 'Linting', format: 'Formatting' };
+
+/** The language and target of a check or format, unless its receipt has its own title. */
+function workTarget(row: ActivityRow): string | undefined {
+  const language = languageName(row);
+  const title = row.presentation?.headline.trim();
+  if (!language || !title || title === row.operation) return language;
+  return title.startsWith(row.operation + ' · ') ? language + title.slice(row.operation.length) : undefined;
+}
+
+const workNames = new Intl.ListFormat('en');
+
+/** Names a check or format by its work: `Linting Rust`. Rows of the same kind in `peers` share the title. */
+export function workTitle(row: ActivityRow, peers: readonly ActivityRow[] = [row]): string | undefined {
+  const kind = languageKind(row);
+  const work = kind && LANGUAGE_WORK[kind];
+  if (!work || !workTarget(row)) return undefined;
+  const targets = peers
+    .filter((peer) => languageKind(peer) === kind)
+    .map(workTarget)
+    .filter((target): target is string => Boolean(target));
+  return `${work} ${workNames.format(new Set(targets))}`;
 }
 
 /** Older test receipts used the operation as the whole title or its prefix. */

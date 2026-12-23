@@ -1,5 +1,6 @@
 //! Read-only checks with the project's installed ESLint, Biome and TypeScript.
 use std::{
+    hash::{DefaultHasher, Hash as _, Hasher as _},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -197,6 +198,39 @@ fn coverage(level: Level, message: impl Into<String>) -> Diagnostic {
     }
 }
 
+/// The incremental state of one TypeScript project, kept between checks.
+///
+/// A check moves the file into its own scratch directory and back, so checks that
+/// run together never share it. Paths in the file are relative to its directory:
+/// both directories must have the same parent.
+struct BuildInfo {
+    kept: PathBuf,
+    used: PathBuf,
+}
+
+impl BuildInfo {
+    fn take(scratch: &Path, project: &Path) -> Self {
+        let mut hash = DefaultHasher::new();
+        project.hash(&mut hash);
+        let name = format!("{:016x}.tsbuildinfo", hash.finish());
+        let info = Self {
+            kept: scratch.with_file_name("types").join(&name),
+            used: scratch.join(name),
+        };
+        // Without earlier state the check is slower, not wrong.
+        vis_lang::fs::rename(&info.kept, &info.used).ok();
+        info
+    }
+
+    fn keep(&self) {
+        if let Some(dir) = self.kept.parent()
+            && vis_lang::fs::create_dir_all(dir).is_ok()
+        {
+            vis_lang::fs::rename(&self.used, &self.kept).ok();
+        }
+    }
+}
+
 pub async fn run(cx: &CallContext, root: &Path, args: &Value) -> Result<LintResult> {
     let timeout = crate::timeout(args, 120.0)?;
     crate::repl::warm(cx, root).await;
@@ -279,27 +313,34 @@ pub async fn run(cx: &CallContext, root: &Path, args: &Value) -> Result<LintResu
     match (config, tsc, launch) {
         (Some(config), Some(tsc), Some(launch)) => {
             let scratch = Scratch::new(cx, "check").await?;
-            for (index, project) in ts_projects(&config).into_iter().enumerate() {
-                let argv = vec![
-                    tsc.clone(),
-                    "--noEmit".into(),
-                    "--pretty".into(),
-                    "false".into(),
-                    "--project".into(),
-                    project.to_string_lossy().into_owned(),
-                    "--incremental".into(),
-                    "--diagnostics".into(),
-                    "--tsBuildInfoFile".into(),
-                    scratch
-                        .path()
-                        .join(format!("check-{index}.tsbuildinfo"))
-                        .to_string_lossy()
-                        .into_owned(),
-                ];
-                let output = invoke(cx, root, &launch, argv, timeout).await?;
+            let projects = ts_projects(&config);
+            let runs = vis_lang::join_all(projects.iter().map(|project| {
+                let (scratch, launch, tsc) = (scratch.path(), &launch, tsc.clone());
+                async move {
+                    let info = BuildInfo::take(scratch, project);
+                    let argv = vec![
+                        tsc,
+                        "--noEmit".into(),
+                        "--pretty".into(),
+                        "false".into(),
+                        "--project".into(),
+                        project.to_string_lossy().into_owned(),
+                        "--incremental".into(),
+                        "--diagnostics".into(),
+                        "--tsBuildInfoFile".into(),
+                        info.used.to_string_lossy().into_owned(),
+                    ];
+                    let output = invoke(cx, root, launch, argv, timeout).await;
+                    info.keep();
+                    output
+                }
+            }))
+            .await;
+            for (project, output) in projects.iter().zip(runs) {
+                let output = output?;
                 diagnostics.extend(type_findings(root, &output));
                 let files = type_files(&output);
-                let project = relative(root, &project);
+                let project = relative(root, project);
                 diagnostics.push(match files {
                     Some(n) if n > 0 => coverage(
                         Level::Info,
@@ -518,6 +559,28 @@ fn type_findings(root: &Path, run: &ToolRun) -> Vec<Diagnostic> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn type_state_moves_to_one_check_and_back() {
+        let base = std::env::temp_dir().join(format!("vis-js-types-{}", std::process::id()));
+        let (first, second) = (base.join("check-1"), base.join("check-2"));
+        for dir in [&first, &second] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let project = Path::new("/project/tsconfig.json");
+        let cold = BuildInfo::take(&first, project);
+        assert!(!cold.used.exists());
+        std::fs::write(&cold.used, "state").unwrap();
+        cold.keep();
+        let warm = BuildInfo::take(&second, project);
+        assert_eq!(std::fs::read_to_string(&warm.used).unwrap(), "state");
+        // A check that runs now, or another project, starts cold.
+        assert!(!BuildInfo::take(&first, project).used.exists());
+        warm.keep();
+        let other = BuildInfo::take(&first, Path::new("/other/tsconfig.json"));
+        assert!(!other.used.exists());
+        std::fs::remove_dir_all(base).unwrap();
+    }
 
     #[test]
     fn eslint_counts_files_and_keeps_source_locations() {

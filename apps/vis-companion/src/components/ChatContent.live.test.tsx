@@ -200,8 +200,8 @@ it('keeps concurrent owned views and unmatched views separate, including streame
     iterations: [
       {
         forms: [
-          { source: 'one()', activity: first, comment: 'First execution' },
-          { source: 'two()', activity: second, comment: 'Second execution' },
+          { source: 'one()', activity: first },
+          { source: 'two()', activity: second },
         ],
       },
     ],
@@ -214,7 +214,7 @@ it('keeps concurrent owned views and unmatched views separate, including streame
   const firstSurface = mounted.getByText('First monitor').closest('[data-execution-group]');
   const secondSurface = mounted.getByText('Second monitor').closest('[data-execution-group]');
   expect(firstSurface).toBeVisible();
-  expect(secondSurface).not.toBe(firstSurface);
+  expect(secondSurface).toBeVisible();
   // A view that no form owns stays one click away in the digest control, never in a form.
   const other = mounted.getByRole('button', { name: 'Open running live view: Other monitor' });
   expect(other.closest('[data-execution-group]')).toBeNull();

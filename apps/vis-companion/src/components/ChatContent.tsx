@@ -2110,15 +2110,6 @@ function OwnedRuns({
   );
 }
 
-function ActivityNote({ panel, text }: { panel: DigestPanel; text?: string }) {
-  if (!text?.trim() || (panel !== 'activity' && panel !== 'single')) return null;
-  return (
-    <div className="mb-(--layout-xs) border-l border-edge-strong px-(--layout-md) py-(--layout-compact) type-progress text-vis-message">
-      <Markdown compact searchText>{text}</Markdown>
-    </div>
-  );
-}
-
 const FormTrace = memo(function FormTrace({
   forms,
   formKeys,
@@ -2147,7 +2138,6 @@ const FormTrace = memo(function FormTrace({
   const hasActivity = detectedActivity || ownedViews.length > 0 || ownedAttachments.length > 0;
   return (
     <div className={rises ? `min-w-0 ${transcriptRiseClass}` : 'min-w-0'}>
-      <ActivityNote panel={panel} text={forms[0].comment} />
       {panel === 'results' && (
         <div className="grid min-w-0 gap-(--layout-compact)">
           {forms.map((member, index) => <ExecutionResult key={formKeys[index]} form={member} />)}
@@ -3245,7 +3235,7 @@ function digestContent(chunks: Chunk[], hasRun: boolean, thinking: boolean) {
     for (const form of chunk.forms) {
       if (isFailure(form)) failures.push(form);
       const history = form.activity?.history;
-      activity ||= Boolean(form.comment?.trim() || form.activity?.rows.length ||
+      activity ||= Boolean(form.activity?.rows.length ||
         (history && history.total > 0 && (history.after > 0 || history.next_after !== null)));
       code ||= Boolean(formCode(form));
       results ||= Boolean(form.stdout?.trimEnd()) && !hiddenForm(form);
@@ -3679,7 +3669,6 @@ function useTraceDigest(
           const pool = built.at(-1);
           if (
             isRuntimeCode &&
-            !form.comment?.trim() &&
             pool?.kind === 'code' &&
             pool.isRuntimeCode
           ) {

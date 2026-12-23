@@ -362,17 +362,19 @@ describe('execution grouping', () => {
     check();
   });
 
-  it('places each comment above its own operations only in Activity', () => {
+  it('names each code block by its comment in Output and never in Activity', () => {
     const rows: TranscriptIteration[] = [1, 2].map(position => ({
       position, run: { head: 1, kind: 'steps' },
-      forms: [{ source: 'ls()', activity: activity('succeeded', 'Search'), comment: `Comment ${position}` }],
+      forms: [{ source: 'ls()', stdout: 'done', activity: activity('succeeded', 'Search'), comment: `Comment ${position}` }],
     }));
     const view = renderOpenSteps(<IterationTrace whole iterations={rows} />);
-    expect(view.getAllByRole('button', { name: /Collapse steps/ })).toHaveLength(1);
-    const groups = view.getAllByLabelText('Operation groups');
-    const note = view.getAllByText('Comment 2').find((node) => !node.closest('[data-step-digest]'))!;
-    expect(groups[0].compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(note.compareDocumentPosition(groups[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(view.getByRole('tab', { name: 'Activity', selected: true })).toBeVisible();
+    expect(view.getByRole('tabpanel')).not.toHaveTextContent('Comment');
+    fireEvent.click(view.getByRole('tab', { name: 'Output' }));
+    const output = view.container.querySelectorAll('[data-execution-result]');
+    expect(output).toHaveLength(2);
+    expect(output[0]).toHaveTextContent('Comment 1');
+    expect(output[1]).toHaveTextContent('Comment 2');
   });
 
   it('does not label a partially timed group as a measured total', () => {

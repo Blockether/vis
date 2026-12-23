@@ -194,7 +194,8 @@ describe('the layout of a canvas', () => {
         }
       }
     }
-  });
+    // This layout is heavy on the CPU, and other test files share it.
+  }, 60_000);
 
   it('routes an elbow around a card between different frames on a full board', () => {
     const cards = Array.from({ length: 200 }, (_, i) => card(`i${i}`, [], {

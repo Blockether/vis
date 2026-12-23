@@ -985,16 +985,16 @@ fn a_running_child_keeps_the_streamed_answer_as_progress() {
 }
 
 #[test]
-fn web_leader_and_council_agents_get_progress_tools() {
-    check_council_progress(false);
+fn every_session_can_comment_its_code() {
+    check_code_comments(false);
 }
 
 #[test]
-fn web_automation_keeps_council_agents_quiet() {
-    check_council_progress(true);
+fn automated_council_agents_can_comment_their_code() {
+    check_code_comments(true);
 }
 
-fn check_council_progress(automation: bool) {
+fn check_code_comments(automation: bool) {
     run(async {
         let home = Home::new();
         let script = Rc::new(Script {
@@ -1023,11 +1023,7 @@ fn check_council_progress(automation: bool) {
         let checkpoint = serde_json::to_value(DelegationCheckpoint::from_messages(&[])).unwrap();
         let child = child_of(&h, leader, checkpoint).await;
         script.reply("First tool call.");
-        for (sid, expected) in [
-            (api.as_str(), false),
-            (leader, true),
-            (child.as_str(), !automation),
-        ] {
+        for sid in [api.as_str(), leader, child.as_str()] {
             if sid == child && automation {
                 h.until(async || !h.turns.0.active.borrow().contains_key(leader))
                     .await;
@@ -1055,7 +1051,7 @@ fn check_council_progress(automation: bool) {
             let schema = &request.request.tools[0].schema;
             assert_eq!(schema["required"], json!(["code"]));
             let fields = &schema["properties"];
-            assert_eq!(fields.get("comment").is_some(), expected, "{sid}");
+            assert!(fields.get("comment").is_some(), "{sid}");
             assert_eq!(fields.get("title"), None, "{sid}");
             assert_eq!(fields.get("progress"), None, "{sid}");
         }

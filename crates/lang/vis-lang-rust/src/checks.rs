@@ -102,13 +102,28 @@ fn apply_edits(edits: Vec<FileEdit>, dry: bool) -> Result<bool, Error> {
     Ok(true)
 }
 
+/// Files that one call formats at the same time.
+const FORMAT_JOBS: usize = 8;
+
+struct Formatted {
+    command: Vec<String>,
+    text: String,
+}
+
+fn record(result: &mut FormatResult, before: &str, done: Formatted) -> String {
+    let (added, removed) = line_changes(before, &done.text);
+    result.command = done.command;
+    result.lines_added += added as u64;
+    result.lines_removed += removed as u64;
+    done.text
+}
+
 async fn format_text(
     cx: &CallContext,
     cwd: &Path,
     edition: &str,
     text: &str,
-    result: &mut FormatResult,
-) -> Result<String, Error> {
+) -> Result<Formatted, Error> {
     let done = run(cx, ["rustfmt", "--edition", edition, "--emit", "stdout"])
         .cwd(cwd)
         .stdin(text)
@@ -116,11 +131,10 @@ async fn format_text(
     if !done.is_ok() || (done.out.is_empty() && !text.trim().is_empty()) {
         return Err(failed(format!("rustfmt failed: {}", done.err.trim())));
     }
-    let (added, removed) = line_changes(text, &done.out);
-    result.command = done.command;
-    result.lines_added += added as u64;
-    result.lines_removed += removed as u64;
-    Ok(done.out)
+    Ok(Formatted {
+        command: done.command,
+        text: done.out,
+    })
 }
 
 pub struct FormatTool;
@@ -155,20 +169,34 @@ impl Tool for FormatTool {
             };
             match target {
                 FormatTarget::Source(text) => {
-                    result.source = format_text(cx, &cwd, edition, text, &mut result).await?;
+                    let done = format_text(cx, &cwd, edition, text).await?;
+                    result.source = record(&mut result, text, done);
                 }
                 FormatTarget::Files(names) => {
                     let cwd = cwd.canonicalize()?;
                     let mut seen = BTreeSet::new();
-                    let mut edits = Vec::new();
+                    let mut files = Vec::new();
                     for name in names {
                         let path = file_target(&cwd, name)?;
                         if !seen.insert(path.clone()) {
                             continue;
                         }
                         let before = std::fs::read_to_string(&path)?;
-                        let parent = path.parent().unwrap_or(&cwd);
-                        let after = format_text(cx, parent, edition, &before, &mut result).await?;
+                        files.push((name, path, before));
+                    }
+                    let mut done = Vec::new();
+                    for batch in files.chunks(FORMAT_JOBS) {
+                        done.extend(
+                            vis_lang::join_all(batch.iter().map(|(_, path, before)| {
+                                let parent = path.parent().unwrap_or(&cwd);
+                                format_text(cx, parent, edition, before)
+                            }))
+                            .await,
+                        );
+                    }
+                    let mut edits = Vec::new();
+                    for ((name, path, before), done) in files.into_iter().zip(done) {
+                        let after = record(&mut result, &before, done?);
                         if before == after {
                             result.unchanged.push(name.clone());
                         } else {
