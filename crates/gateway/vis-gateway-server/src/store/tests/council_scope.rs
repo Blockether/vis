@@ -13,6 +13,32 @@ impl vis_gateway_core::turns::Turns for Active {
     }
 }
 
+/// Keeps each team event with the session that gets it.
+#[derive(Default)]
+struct TeamEvents {
+    hub: vis_events::Hub,
+    seen: std::cell::RefCell<Vec<(String, Value)>>,
+}
+impl vis_gateway_core::services::Events for TeamEvents {
+    fn hub(&self) -> &vis_events::Hub {
+        &self.hub
+    }
+    fn publish_view<'a>(
+        &'a self,
+        sid: Option<&'a str>,
+        kind: vis_events::Kind,
+        _: u64,
+        fields: vis_events::Fields,
+        _: bool,
+    ) -> vis_gateway_core::services::ApiFuture<'a, ()> {
+        if kind == vis_events::Kind::SessionTeamUpdated {
+            let row = (sid.unwrap_or_default().to_owned(), Value::Object(fields));
+            self.seen.borrow_mut().push(row);
+        }
+        Box::pin(async { Ok(()) })
+    }
+}
+
 fn child(id: &str, parent: &str, status: &str) -> NewAgent {
     NewAgent {
         id: id.into(),
@@ -265,6 +291,124 @@ async fn a_session_counts_its_subagents() {
             assert!(children.contains(id), "{list}");
         }
     }
+    drop(g);
+    drop(store);
+    worker.join().unwrap();
+}
+
+#[tokio::test]
+async fn a_deleted_subagent_leaves_the_team_of_its_leader_once() {
+    let home = Shadow::new();
+    let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let store = Rc::new(store);
+    let events = Rc::new(TeamEvents::default());
+    let host = Rc::new(Active::default());
+    let g = Gateway::with_services(
+        Config::default(),
+        Ports {
+            clock: Rc::new(ManualClock::new(1_750_000_000_000)),
+            random: Rc::new(CountedIds::default()),
+            spawner: Rc::new(InlineSpawner),
+        },
+        Readiness::Ready,
+        Services {
+            store: store.clone(),
+            council: host.clone(),
+            turns: host.clone(),
+            events: events.clone(),
+            routing: Rc::new(TestRouting),
+            ..Default::default()
+        },
+    );
+    let mut leads = Vec::new();
+    for title in ["Lead", "Other"] {
+        let body = json!({"title":title,"root":home.0,"channel":"tui","runtime_id":"guest"});
+        let session = call(&g, "POST", "/v1/sessions", body, 201, None).await;
+        leads.push(session["id"].as_str().unwrap().to_owned());
+    }
+    let id = |n: usize| format!("00000000-0000-4000-8000-00000000000{n}");
+    for (n, lead, status) in [
+        (0, 0, "running"),
+        (1, 0, "completed"),
+        (2, 0, "completed"),
+        (3, 0, "queued"),
+        (4, 1, "completed"),
+    ] {
+        store
+            .agent_create(child(&id(n), &leads[lead], status))
+            .await
+            .unwrap();
+    }
+    assert!(store.agent_claim(id(0), 1).await.unwrap());
+    assert_eq!(store.team_clocks(leads[0].clone()).await.unwrap().len(), 1);
+    let session = |id: &str| format!("/v1/sessions/{id}");
+    let taken = || events.seen.take();
+
+    // An archived subagent stays in the team.
+    let archive = json!({"archived":true});
+    call(&g, "PATCH", &session(&id(1)), archive, 200, None).await;
+    let lead = call(&g, "GET", &session(&leads[0]), Value::Null, 200, None).await;
+    assert_eq!(lead["team"], json!({"active":2,"total":4}));
+    assert_eq!(taken(), []);
+
+    // The running one goes: the count, the row and the clock of its turn follow.
+    call(&g, "DELETE", &session(&id(0)), Value::Null, 204, None).await;
+    let team = json!({"active":1,"total":3});
+    assert_eq!(
+        taken(),
+        [(
+            leads[0].clone(),
+            json!({"team":team,"agents":[],"removed":[id(0)],
+                "team_clocks":[{"turn_id":"turn","worked_ms":0}]})
+        )]
+    );
+    let lead = call(&g, "GET", &session(&leads[0]), Value::Null, 200, None).await;
+    assert_eq!(lead["team"], team);
+    assert!(
+        store
+            .team_clocks(leads[0].clone())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    // One event for all the subagents that a group takes along.
+    let project = lead["project_id"].as_str().unwrap().to_owned();
+    let group = call(
+        &g,
+        "POST",
+        "/v1/session-groups",
+        json!({"project_id":project,"name":"Reads"}),
+        201,
+        None,
+    )
+    .await;
+    let group = group["id"].as_str().unwrap().to_owned();
+    for n in [1, 2] {
+        let gid = group.clone();
+        let sid = id(n);
+        store
+            .call(move |w| w.db.session_set_group(&sid, Some(&gid)))
+            .await
+            .unwrap();
+    }
+    let path = format!("/v1/session-groups/{group}?sessions=delete");
+    call(&g, "DELETE", &path, Value::Null, 200, None).await;
+    let seen = taken();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen[0].0, leads[0]);
+    assert_eq!(seen[0].1["team"], json!({"active":1,"total":1}));
+    let mut removed = seen[0].1["removed"].as_array().unwrap().clone();
+    removed.sort_by_key(Value::to_string);
+    assert_eq!(removed, [json!(id(1)), json!(id(2))]);
+
+    // A leader that goes with its team hears nothing.
+    call(&g, "DELETE", &session(&leads[1]), Value::Null, 204, None).await;
+    assert_eq!(taken(), []);
+    let path = format!("/v1/projects/{project}?is_recursive=true");
+    call(&g, "DELETE", &path, Value::Null, 200, None).await;
+    assert_eq!(taken(), []);
     drop(g);
     drop(store);
     worker.join().unwrap();

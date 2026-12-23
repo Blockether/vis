@@ -296,6 +296,14 @@ pub trait Store {
         Box::pin(async move { Ok(roots) })
     }
 
+    /// The subagents among these sessions, with the leader of each.
+    fn team_members(
+        &self,
+        _sessions: Vec<String>,
+    ) -> StoreFuture<'_, Vec<crate::agents::TeamMember>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
     store_methods! {
         secret_rows(session: String) -> Vec<crate::secrets::SecretRow>;
         secret_put(row: crate::secrets::SecretRow) -> ();

@@ -224,12 +224,13 @@ fn delete<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
             _ => return Err(invalid("sessions must be detach or delete")),
         };
         let store = &g.services().store;
-        let _fence = if delete {
+        let (_fence, departing) = if delete {
             let roots = store.group_members(id.clone()).await?;
             let tree = store.session_delete_scope(roots).await?;
-            Some(g.events().attach_delete_fence(&tree))
+            let departing = crate::agents::departing(g, &tree).await?;
+            (Some(g.events().attach_delete_fence(&tree)), departing)
         } else {
-            None
+            (None, Vec::new())
         };
         let removed = store.group_delete(id, delete).await?;
         g.services()
@@ -239,6 +240,7 @@ fn delete<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
         for id in &removed.deleted_session_ids {
             sessions::release_deleted(g, id.clone()).await;
         }
+        crate::agents::departed(g, departing).await?;
         answer(200, removed)
     })
 }

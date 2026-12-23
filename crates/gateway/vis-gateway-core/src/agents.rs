@@ -820,10 +820,89 @@ pub(crate) async fn start_council_turn(
     gw.services().turns.council_turn(facts, entry.clone()).await
 }
 
+/// A subagent as its leader sees it.
+#[derive(Clone, Debug)]
+pub struct TeamMember {
+    pub session_id: String,
+    pub leader_id: String,
+    /// The leader turns in which it worked, oldest first.
+    pub turns: Vec<String>,
+}
+
+/// The subagents in `tree` whose leader stays when the tree goes. Read before the delete.
+pub(crate) async fn departing(gw: &Gateway, tree: &[String]) -> Result<Vec<TeamMember>, ApiError> {
+    let mut members = gw.services().store.team_members(tree.to_vec()).await?;
+    let tree: BTreeSet<_> = tree.iter().collect();
+    members.retain(|member| !tree.contains(&member.leader_id));
+    Ok(members)
+}
+
+/// Tell each leader that stays which subagents are gone: one event for each leader.
+pub(crate) async fn departed(gw: &Gateway, members: Vec<TeamMember>) -> Result<(), ApiError> {
+    let mut teams = BTreeMap::<String, (Vec<String>, BTreeSet<String>)>::new();
+    for member in members {
+        let (gone, turns) = teams.entry(member.leader_id).or_default();
+        gone.push(member.session_id);
+        turns.extend(member.turns);
+    }
+    for (leader, (gone, mut turns)) in teams {
+        let rows = gw.services().store.agent_list(leader.clone()).await?;
+        let summary = team_summary(&rows);
+        {
+            let mut children = gw.team().progress.borrow_mut();
+            children.retain(|sid, _| !gone.contains(sid));
+            for child in children.values_mut().filter(|child| child.leader == leader) {
+                child.team = summary.clone();
+            }
+        }
+        let mut clocks = gw.services().store.team_clocks(leader.clone()).await?;
+        clocks.retain(|clock| {
+            clock["turn_id"]
+                .as_str()
+                .is_some_and(|turn| turns.remove(turn))
+        });
+        // No subagent of these turns is left, so a client drops the old time.
+        clocks.extend(
+            turns
+                .into_iter()
+                .map(|turn| json!({"turn_id":turn,"worked_ms":0})),
+        );
+        let fields = Map::from_iter([
+            ("team".into(), summary),
+            ("agents".into(), json!([])),
+            ("team_clocks".into(), Value::Array(clocks)),
+            ("removed".into(), json!(gone)),
+        ]);
+        publish_team(gw, &leader, fields).await?;
+    }
+    Ok(())
+}
+
+fn team_summary(rows: &[Value]) -> Value {
+    let count = rows.iter().filter(|r| active(&r["status"])).count();
+    json!({"active":count,"total":rows.len()})
+}
+
+async fn publish_team(
+    gw: &Gateway,
+    leader: &str,
+    fields: Map<String, Value>,
+) -> Result<(), ApiError> {
+    gw.services()
+        .events
+        .publish_view(
+            Some(leader),
+            vis_events::Kind::SessionTeamUpdated,
+            gw.ports().clock.wall_ms(),
+            fields,
+            false,
+        )
+        .await
+}
+
 async fn changed_row(gw: &Gateway, row: &Value) -> Result<(), ApiError> {
     let leader = needed(row, "leader_id")?;
     let rows = gw.services().store.agent_list(leader.into()).await?;
-    let count = rows.iter().filter(|r| active(&r["status"])).count();
     // Starting the worker can claim the first step before spawn returns.
     let row = rows
         .iter()
@@ -843,7 +922,7 @@ async fn changed_row(gw: &Gateway, row: &Value) -> Result<(), ApiError> {
                 .is_some_and(|ids| ids.contains(&c["turn_id"]))
         })
         .collect();
-    let summary = json!({"active":count,"total":rows.len()});
+    let summary = team_summary(&rows);
     let sid = needed(row, "session_id")?;
     {
         let mut children = gw.team().progress.borrow_mut();
@@ -862,16 +941,7 @@ async fn changed_row(gw: &Gateway, row: &Value) -> Result<(), ApiError> {
         ("agents".into(), json!([child])),
         ("team_clocks".into(), json!(clocks)),
     ]);
-    gw.services()
-        .events
-        .publish_view(
-            Some(leader),
-            vis_events::Kind::SessionTeamUpdated,
-            gw.ports().clock.wall_ms(),
-            fields,
-            false,
-        )
-        .await
+    publish_team(gw, leader, fields).await
 }
 
 /// Claiming the first iteration changes the persisted status and starts the clock.

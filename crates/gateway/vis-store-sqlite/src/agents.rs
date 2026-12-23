@@ -219,7 +219,7 @@ fn merge_clock(spans: &mut [Span]) -> Option<TeamClock> {
     })
 }
 
-fn refresh_teams(db: &Connection, leader: &str) -> Result<()> {
+pub(crate) fn refresh_teams(db: &Connection, leader: &str) -> Result<()> {
     let mut teams = BTreeMap::<String, Vec<Span>>::new();
     for (team, turns, spans) in rows(
         db,

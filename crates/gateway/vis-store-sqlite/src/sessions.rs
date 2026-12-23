@@ -339,7 +339,10 @@ impl SessionStore for SqliteStore {
             let tree=rows(db,"WITH RECURSIVE tree(id) AS (SELECT id FROM session_soul WHERE id=?1 UNION
                 SELECT s.id FROM tree t JOIN session_state st ON st.session_soul_id=t.id JOIN session_soul s ON s.parent_state_id=st.id)
                 SELECT t.id,t.id<>?1 AND a.session_id IS NULL FROM tree t LEFT JOIN session_agent a ON a.session_id=t.id",[id],|r| Ok((r.get::<_,String>(0)?,r.get::<_,bool>(1)?)))?;
+            let leader=one(db,"SELECT leader_id FROM session_agent WHERE session_id=?1",[id],|r|r.get::<_,String>(0))?;
             db.execute("DELETE FROM session_soul WHERE id=?1",[id])?;
+            // Subagents below the root have their leader in the tree. Only the root can leave one.
+            if let Some(leader)=leader {crate::agents::refresh_teams(db,&leader)?;}
             Ok(DeletedSessionTree { extension_session_ids:tree.iter().filter(|(_,ext)| *ext).map(|(id,_)|id.clone()).collect(),deleted_session_ids:tree.into_iter().map(|(id,_)|id).collect() })
         })
     }

@@ -873,9 +873,16 @@ pub(super) async fn release_deleted(g: &Gateway, id: String) {
 
 pub(super) async fn delete_tree(g: &Gateway, id: String) -> Result<(), ApiError> {
     let store = &g.services().store;
-    let roots = store.session_delete_scope(vec![id.clone()]).await?;
-    let _fence = g.events().attach_delete_fence(&roots);
-    let deleted = store.session_delete(id).await?;
+    let tree = store.session_delete_scope(vec![id.clone()]).await?;
+    let departing = crate::agents::departing(g, &tree).await?;
+    let _fence = g.events().attach_delete_fence(&tree);
+    remove_tree(g, id).await?;
+    crate::agents::departed(g, departing).await
+}
+
+/// The caller holds the delete fence of the tree and tells each leader that stays.
+pub(super) async fn remove_tree(g: &Gateway, id: String) -> Result<(), ApiError> {
+    let deleted = g.services().store.session_delete(id).await?;
     g.services().events.deleted(&deleted).await;
     for id in deleted {
         // The store deleted the secrets of the session with it.

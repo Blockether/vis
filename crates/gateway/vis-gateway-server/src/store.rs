@@ -13,7 +13,9 @@ use std::{
 use tokio::sync::{mpsc, oneshot};
 use vis_engine::queue::Status;
 use vis_gateway_core::automation::{Automation as Auto, Delivery, Run, RunFilter};
-use vis_gateway_core::{ports::LocalBoxFuture, secrets::SecretRow, store::*, views::ViewRecord};
+use vis_gateway_core::{
+    agents::TeamMember, ports::LocalBoxFuture, secrets::SecretRow, store::*, views::ViewRecord,
+};
 use vis_store as db;
 
 mod activity;
@@ -745,6 +747,23 @@ impl Store for NativeStore {
     }
     fn agent_list(&self, leader: String) -> StoreFuture<'_, Vec<Value>> {
         agents::list(self, leader)
+    }
+    fn team_members(&self, sessions: Vec<String>) -> StoreFuture<'_, Vec<TeamMember>> {
+        self.call(move |w| {
+            let agents = w.db.session_page_facts(&sessions)?.into_values();
+            Ok(agents
+                .filter_map(|page| page.agent)
+                .map(|agent| TeamMember {
+                    turns: if agent.turn_ids.is_empty() {
+                        vec![agent.team_id]
+                    } else {
+                        agent.turn_ids
+                    },
+                    session_id: agent.session_id,
+                    leader_id: agent.leader_id,
+                })
+                .collect())
+        })
     }
     fn team_clocks(&self, leader: String) -> StoreFuture<'_, Vec<Value>> {
         agents::clocks(self, leader)

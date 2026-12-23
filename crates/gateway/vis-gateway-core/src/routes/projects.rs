@@ -162,10 +162,12 @@ fn delete<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
             let store = &g.services().store;
             members = store.project_members(id.clone()).await?;
             let tree = store.session_delete_scope(members.clone()).await?;
+            let departing = crate::agents::departing(g, &tree).await?;
             let _fence = g.events().attach_delete_fence(&tree);
             for sid in &members {
-                sessions::delete_tree(g, sid.clone()).await?;
+                sessions::remove_tree(g, sid.clone()).await?;
             }
+            crate::agents::departed(g, departing).await?;
         }
         g.services().store.project_delete(id.clone()).await?;
         if recursive {
