@@ -61,7 +61,9 @@ export function ProjectList({ client, error, isCurrent, isDisabled, onLoad, onSe
       <div className="flex min-h-0 flex-col overflow-y-auto overscroll-contain">
         {failure && <DropdownMenuNote role="alert">{failure}</DropdownMenuNote>}
         {!failure && !matches && <DropdownMenuNote>Loading projects…</DropdownMenuNote>}
-        {matches?.length === 0 && <DropdownMenuNote>No projects found</DropdownMenuNote>}
+        {matches?.length === 0 && (
+          <DropdownMenuNote>{projects?.length ? 'No projects found' : 'No projects yet. Add a project first.'}</DropdownMenuNote>
+        )}
         {matches?.map((p) => (
           <DropdownMenuItem key={p.id} title={p.name} tooltip={p.root}
             note={p.note} aria-label={[p.name, p.note].filter(Boolean).join(' ')}

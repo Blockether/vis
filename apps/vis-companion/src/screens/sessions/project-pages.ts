@@ -359,8 +359,9 @@ export function useProjectPage(
   // Only a head in the wall's own view can answer it. Remember an absent page too:
   // an older gateway needs a separate wall read, which can then run in parallel.
   // The head of the fleet carries the live Spaces. A machine without one has no page to
-  // read, until a later head names the first Space.
-  const hasNoSpaces = isSpaces && archived === 'exclude' && getClient(conn).headSessionGroups()?.total === 0;
+  // read, until a later head names the first Space. After a change on this device that head
+  // is old, so the page is read.
+  const hasNoSpaces = isSpaces && groupsRead === 0 && archived === 'exclude' && getClient(conn).headSessionGroups()?.total === 0;
   const [answeredWall, setAnsweredWall] = useState<{
     page: SessionGroupPage | null;
     view: ArchiveView;

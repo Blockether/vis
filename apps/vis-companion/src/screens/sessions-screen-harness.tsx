@@ -14,7 +14,7 @@ import type { ProjectOverview, Session, SessionGroup } from '../lib/wire.generat
 import type { GatewayConn } from '../lib/types';
 import type { SessionSubscriptionHub } from '../lib/subscriptions';
 import type { SharedPayload } from '../lib/share-intake';
-import { projectTally, sessionRow } from '../test-wire';
+import { projectTally, sessionGroup, sessionRow } from '../test-wire';
 
 export interface MachineFixture {
   /** Shown as the machine's name; the URL is assigned by the harness. */
@@ -486,6 +486,12 @@ export function renderSessionsScreen({
       if (typeof body.archived === 'boolean') row.archived_at = body.archived ? Date.now() : null;
       rows[index] = row;
       return answer(row);
+    }
+    if (url.pathname === '/v1/session-groups' && init?.method === 'POST') {
+      const body = (sent ? JSON.parse(sent) : {}) as { name?: string };
+      const group = sessionGroup({ id: `space-${++created}`, name: body.name ?? '' });
+      machine.groups = [...(machine.groups ?? []), group];
+      return answer(group);
     }
     if (url.pathname === '/v1/session-groups' && machine.groups) {
       const offset = Number(url.searchParams.get('offset') ?? 0);
