@@ -1124,6 +1124,29 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
         Ok((turn, execution))
     }
 
+    /// Move a child to the root of its leader before its next turn starts.
+    async fn follow_leader_root(&self, sid: &str) -> Result<(), ApiError> {
+        let store = &self.0.store;
+        let agent = store.agent_get(sid.into()).await?;
+        let Some(leader) = agent.as_ref().and_then(|row| row["leader_id"].as_str()) else {
+            return Ok(());
+        };
+        let child = store.session_scope(sid.into()).await?;
+        let leader = store.session_scope(leader.into()).await?;
+        let Some(root) = leader.and_then(|facts| facts.root) else {
+            return Ok(());
+        };
+        if child.is_none_or(|facts| facts.root.as_ref() == Some(&root)) {
+            return Ok(());
+        }
+        store.session_change_root(sid.into(), root).await?;
+        if let Some(gw) = self.gateway() {
+            // The host of the old root must not serve the new turn.
+            gw.services().sessions.release_session(sid.into()).await;
+        }
+        Ok(())
+    }
+
     async fn transition(
         &self,
         slot: &mut Session,
@@ -1134,6 +1157,9 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
     ) -> Result<Option<oneshot::Receiver<()>>, ApiError> {
         let sid = &facts.session.id;
         let launch = effects.launch.as_deref().and_then(|id| queue.get(id));
+        if launch.is_some() && !self.0.draining.get() {
+            self.follow_leader_root(sid).await?;
+        }
         let current = if launch.is_some() {
             self.0.store.session_scope(sid.clone()).await?
         } else {
@@ -1476,10 +1502,13 @@ impl Turns for NativeTurns {
     }
 
     fn council_members(&self) -> Vec<council::Member> {
+        let active = self.0.active.borrow();
         self.0
             .contexts
             .borrow()
             .iter()
+            // A stopped turn reads no more pings, although its tool can still unwind.
+            .filter(|(sid, _)| active.get(*sid).is_none_or(|run| !run.cancel.stopped()))
             .map(|(sid, ctx)| council::Member {
                 session_id: sid.clone(),
                 activation_id: ctx.parent.activation_id.clone(),
@@ -1574,19 +1603,19 @@ impl NativeTurns {
             slot.queue.restore(turns, paused);
             slot.loaded = true;
         }
-        match slot.queue.council_target() {
+        let is_cancelling = match slot.queue.council_target() {
             // The running turn shows the pending ping at its next model call.
             queue::CouncilTarget::Bind(_) => return Ok(true),
             queue::CouncilTarget::Wait => return Ok(false),
-            queue::CouncilTarget::Submit => {}
+            queue::CouncilTarget::Cancelling(_) => true,
+            queue::CouncilTarget::Submit => false,
+        };
+        let agent = self.0.store.agent_get(sid.clone()).await?;
+        // Only a child that its leader continued starts again after a stop.
+        if is_cancelling && agent.as_ref().is_none_or(|row| row["status"] != "queued") {
+            return Ok(true);
         }
-        if self
-            .0
-            .store
-            .agent_get(sid.clone())
-            .await?
-            .is_some_and(|row| agents::terminal(&row["status"]))
-        {
+        if agent.is_some_and(|row| agents::terminal(&row["status"])) {
             return Ok(false);
         }
         let turn_id = NativeRandom

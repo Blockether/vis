@@ -607,6 +607,8 @@ impl QueueError {
 #[derive(Debug, PartialEq, Eq)]
 pub enum CouncilTarget<'a> {
     Bind(&'a str),
+    /// The running turn ends soon and takes no new input.
+    Cancelling(&'a str),
     Wait,
     Submit,
 }
@@ -837,7 +839,12 @@ impl SessionQueue {
 
     pub fn council_target(&self) -> CouncilTarget<'_> {
         if let Some(active) = self.running() {
-            CouncilTarget::Bind(active)
+            let turn = self.turns.get(active);
+            if turn.is_some_and(|turn| turn.cancelling_at.is_some()) {
+                CouncilTarget::Cancelling(active)
+            } else {
+                CouncilTarget::Bind(active)
+            }
         } else if self.is_paused() {
             CouncilTarget::Wait
         } else {

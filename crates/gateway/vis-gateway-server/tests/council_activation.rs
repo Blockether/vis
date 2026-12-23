@@ -70,7 +70,7 @@ fn replay(db: &SqliteStore, sid: &str, trace: &[Step], required: bool) -> Vec<St
             }
             Dispatch if state == "pending" => {
                 match queue.council_target() {
-                    CouncilTarget::Bind(_) => continue,
+                    CouncilTarget::Bind(_) | CouncilTarget::Cancelling(_) => continue,
                     CouncilTarget::Wait => panic!("unpaused queue: {trace:?}"),
                     CouncilTarget::Submit => {}
                 }

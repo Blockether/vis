@@ -1,6 +1,7 @@
 //! HTTP tests of the native turn owner with a scripted model.
 mod accounts;
 mod compaction;
+mod continued_child;
 mod history;
 mod steps;
 
@@ -73,6 +74,8 @@ pub(super) struct Script {
     pub(super) steps: RefCell<VecDeque<Step>>,
     pub(super) calls: RefCell<Vec<CallRequest>>,
     pub(super) release: Notify,
+    /// The root and the project of each turn that started.
+    pub(super) scopes: RefCell<Vec<(Option<String>, Option<String>)>>,
 }
 
 /// The one tool of the scripted runtime.
@@ -303,11 +306,14 @@ impl Factories for Scripted {
 
     fn build<'a>(
         &'a self,
-        _: &'a SessionFacts,
+        facts: &'a SessionFacts,
         turn: &'a Turn,
         _: CacheWarmer,
     ) -> ApiFuture<'a, Execution> {
         Box::pin(async move {
+            let project = facts.session.project_id.clone();
+            let scope = (facts.root.clone(), project);
+            self.script.scopes.borrow_mut().push(scope);
             // A routed turn runs on the route the gateway chose, as in production.
             let route = turn.input.provider.clone().zip(turn.input.model.clone());
             let (provider, model) = route.unwrap_or_else(|| ("test".into(), "test-model".into()));
@@ -422,11 +428,43 @@ impl Drop for Home {
     }
 }
 
+/// Keeps the sessions whose host resources were released, and can hold the end of a child.
+#[derive(Default)]
+pub(super) struct Host {
+    pub(super) released: RefCell<Vec<String>>,
+    /// The next `OwnerEnded` waits for `end`.
+    pub(super) hold_end: Cell<bool>,
+    pub(super) end: Notify,
+}
+impl vis_gateway_core::services::SessionHost for Host {
+    fn release_session(&self, id: String) -> vis_gateway_core::ports::LocalBoxFuture<'_, ()> {
+        self.released.borrow_mut().push(id);
+        Box::pin(async {})
+    }
+}
+impl vis_gateway_core::services::ShellHost for Host {
+    fn work<'a>(
+        &'a self,
+        _: String,
+        call: vis_gateway_core::services::WorkCall,
+    ) -> ApiFuture<'a, Value> {
+        Box::pin(async move {
+            if call == vis_gateway_core::services::WorkCall::OwnerEnded
+                && self.hold_end.replace(false)
+            {
+                self.end.notified().await;
+            }
+            call.offline()
+        })
+    }
+}
+
 pub(super) struct Harness {
     pub(super) gateway: Rc<Gateway>,
     pub(super) turns: NativeTurns,
     pub(super) store: Rc<NativeStore>,
     pub(super) clock: Rc<TestClock>,
+    pub(super) host: Rc<Host>,
     root: PathBuf,
     worker: Option<std::thread::JoinHandle<()>>,
 }
@@ -486,6 +524,7 @@ impl Harness {
             .borrow_mut()
             .text
             .insert("/.vis/config.yml".into(), config.into());
+        let held = Rc::<Host>::default();
         let gateway = Rc::new(Gateway::with_services(
             Config::default(),
             Ports {
@@ -502,6 +541,8 @@ impl Harness {
                 store: store.clone(),
                 events,
                 turns: Rc::new(turns.clone()),
+                sessions: held.clone(),
+                shell: held.clone(),
                 routing,
                 providers,
                 inference,
@@ -514,6 +555,7 @@ impl Harness {
             turns,
             store,
             clock,
+            host: held,
             root: home.0.clone(),
             worker: Some(worker),
         }

@@ -789,8 +789,15 @@ async fn publish_inner(
             true
         } else {
             let facts = store.session_get(session_id.clone()).await?.ok_or_else(|| error(409, "invalid-recipient", format!("Ping recipient {session_id} is not a known session. Use council.members() to get the session ids of this group.")))?;
+            let own = store.agent_get(session_id.clone()).await?.filter(|row| {
+                reply_to.is_none() && (row["parent_id"] == sid || row["leader_id"] == sid)
+            });
+            // An ended child follows its leader to the new root when it starts again.
+            let is_ended = own
+                .as_ref()
+                .is_some_and(|row| crate::agents::terminal(&row["status"]));
             let target = session_group(gw, &facts).await?;
-            if target.as_deref() != Some(&gid) {
+            if !is_ended && target.as_deref() != Some(&gid) {
                 let target = target.as_deref().unwrap_or("none");
                 return Err(error(
                     409,
@@ -800,10 +807,7 @@ async fn publish_inner(
                     ),
                 ));
             }
-            if reply_to.is_none()
-                && let Some(row) = store.agent_get(session_id.clone()).await?
-                && (row["parent_id"] == sid || row["leader_id"] == sid)
-            {
+            if let Some(row) = own {
                 let leader_active = row["leader_id"]
                     .as_str()
                     .is_some_and(|leader| gw.services().turns.parent_context(leader).is_some());

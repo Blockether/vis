@@ -55,6 +55,23 @@ struct Scheduler {
     admitted: RefCell<Vec<String>>,
     pending: RefCell<BTreeSet<String>>,
     entries: RefCell<BTreeMap<String, council::Replay>>,
+    ended: Cell<usize>,
+    /// Cancel every agent while a finish stops the shells.
+    cancels_at_end: bool,
+}
+
+impl crate::services::ShellHost for Scheduler {
+    fn work<'a>(&'a self, _: String, call: crate::services::WorkCall) -> ApiFuture<'a, Value> {
+        if call == crate::services::WorkCall::OwnerEnded {
+            self.ended.set(self.ended.get() + 1);
+            if self.cancels_at_end {
+                for row in self.rows.borrow_mut().iter_mut() {
+                    row["status"] = "cancelled".into();
+                }
+            }
+        }
+        Box::pin(async { Ok(json!({})) })
+    }
 }
 
 impl Turns for Scheduler {
@@ -242,6 +259,7 @@ fn gateway(scheduler: Rc<Scheduler>) -> Gateway {
         Services {
             store: scheduler.clone(),
             turns: scheduler.clone(),
+            shell: scheduler.clone(),
             routing: scheduler,
             ..Services::default()
         },
@@ -547,4 +565,36 @@ fn a_leader_runs_as_many_children_as_the_contract_allows() {
         limit
     );
     assert_eq!(rows[limit]["status"], "waiting");
+}
+
+#[test]
+fn a_late_finish_keeps_the_follow_up() {
+    let scheduler = Rc::<Scheduler>::default();
+    let gw = gateway(scheduler.clone());
+    let batch = ready(run(&gw, &facts(LEADER.into()), json!({"tasks":["first"]}))).unwrap();
+    let id = batch[0]["session_id"].as_str().unwrap().to_owned();
+    let previous = scheduler.rows.borrow()[0].clone();
+    ready(scheduler.agent_patch(id.clone(), json!({"status":"cancelled"}))).unwrap();
+    ready(scheduler.agent_resume(id.clone(), 1, 2000)).unwrap();
+    ready(finish(&gw, &id, &previous, "cancelled")).unwrap();
+    let row = scheduler.rows.borrow()[0].clone();
+    assert_eq!(row["status"], "queued", "{row}");
+    assert!(row["finished_at"].is_null(), "{row}");
+    assert_eq!(scheduler.ended.get(), 0);
+}
+
+#[test]
+fn a_cancel_during_a_finish_is_kept() {
+    let scheduler = Rc::new(Scheduler {
+        cancels_at_end: true,
+        ..Default::default()
+    });
+    let gw = gateway(scheduler.clone());
+    let batch = ready(run(&gw, &facts(LEADER.into()), json!({"tasks":["first"]}))).unwrap();
+    let id = batch[0]["session_id"].as_str().unwrap();
+    let previous = scheduler.rows.borrow()[0].clone();
+    ready(finish(&gw, id, &previous, "completed")).unwrap();
+    let row = scheduler.rows.borrow()[0].clone();
+    assert_eq!(row["status"], "cancelled", "{row}");
+    assert!(row["finished_at"].is_number(), "{row}");
 }

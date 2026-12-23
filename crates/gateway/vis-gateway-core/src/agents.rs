@@ -1648,17 +1648,16 @@ pub async fn finish(
     status: &str,
 ) -> Result<(), ApiError> {
     let store = &gw.services().store;
+    let row = store.agent_get(sid.into()).await?;
+    // A follow-up can start before the cancelled turn ends. The row is then its own.
+    let is_continued = |row: &Value| row["resumed_at"] != previous["resumed_at"];
+    if row.as_ref().is_some_and(is_continued) {
+        return Ok(());
+    }
     gw.team().requests.borrow_mut().remove(sid);
     gw.team().progress.borrow_mut().remove(sid);
-    let Some(row) = store.agent_get(sid.into()).await? else {
+    let Some(mut row) = row else {
         return Ok(());
-    };
-    let status = match row["status"].as_str() {
-        Some("cancelled") => "cancelled",
-        _ if status == "completed" && row["role"] == "verify" && row["outcome"].is_null() => {
-            "failed"
-        }
-        _ => status,
     };
     if terminal(&json!(status)) {
         gw.services()
@@ -1667,23 +1666,41 @@ pub async fn finish(
             .await?;
         release_later(gw, sid);
     }
-    // `turn_ids` names leader turns only, never a turn of the child.
-    let mut change = json!({"status":status,"finished_at":gw.ports().clock.wall_ms()});
-    if row["result"].is_null() {
-        let after = previous["resumed_turns"].as_i64().unwrap_or_default();
-        if let Some(answer) = store
-            .agent_answer(sid.into(), after)
-            .await?
-            .as_ref()
-            .and_then(answer_text)
-            && let Some(line) = answer.lines().find(|line| !line.trim().is_empty())
-        {
-            change["result"] = json!(line.trim().chars().take(400).collect::<String>());
+    loop {
+        let status = match row["status"].as_str() {
+            Some("cancelled") => "cancelled",
+            _ if status == "completed" && row["role"] == "verify" && row["outcome"].is_null() => {
+                "failed"
+            }
+            _ => status,
+        };
+        // `turn_ids` names leader turns only, never a turn of the child.
+        let mut change = json!({"expected_status":row["status"],"status":status,
+            "finished_at":gw.ports().clock.wall_ms()});
+        if row["result"].is_null() {
+            let after = previous["resumed_turns"].as_i64().unwrap_or_default();
+            if let Some(answer) = store
+                .agent_answer(sid.into(), after)
+                .await?
+                .as_ref()
+                .and_then(answer_text)
+                && let Some(line) = answer.lines().find(|line| !line.trim().is_empty())
+            {
+                change["result"] = json!(line.trim().chars().take(400).collect::<String>());
+            }
+        }
+        // A row whose status changed in the meantime comes back as it is.
+        let Some(next) = store.agent_patch(sid.into(), change).await? else {
+            return Ok(());
+        };
+        if is_continued(&next) {
+            return Ok(());
+        }
+        row = next;
+        if row["status"] == status {
+            break;
         }
     }
-    let Some(row) = store.agent_patch(sid.into(), change).await? else {
-        return Ok(());
-    };
     settle_attempts(gw, &row).await?;
     changed_row(gw, &row).await?;
     advance_waiting(gw, needed(&row, "leader_id")?).await
