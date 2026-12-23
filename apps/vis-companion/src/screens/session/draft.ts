@@ -9,7 +9,7 @@ import { detachLostReferences, insertImageReferences } from '../../lib/composer-
 import { watchComposerInputDiagnostics } from '../../lib/diagnostics';
 import { createReading, paintReading } from '../../lib/dictation-preview';
 import {
-  flushDraftMessages, peekDraftMessage, readDraftMessage, watchDraftMessageExits, watchRecordingErrors,
+  flushDraftMessages, holdLiveDraft, peekDraftMessage, readDraftMessage, watchDraftMessageExits, watchRecordingErrors,
   writeDraftMessage,
 } from '../../lib/draft-messages';
 import type { ComposerPaste } from '../../lib/paste';
@@ -228,12 +228,15 @@ export function useDraftStorage({
     setReadyDraft, draftMessageReady, draftMessageReadyRef,
   },
   sessionNotices: { setError },
-  draftAttachments: { setAttachments, pastes, setPastes, pasteCounterRef },
+  draftAttachments: { setAttachments, stageAttachments, pastes, setPastes, pasteCounterRef },
 }: Pick<SessionParts, 'route' | 'conversation' | 'draft' | 'sessionNotices' | 'draftAttachments'>) {
   useEffect(() => {
     const textarea = composerRef.current;
     if (textarea) return watchComposerInputDiagnostics(textarea, sid);
   }, [sid, composerRef]);
+
+  const stageRef = useRef(stageAttachments);
+  useLayoutEffect(() => { stageRef.current = stageAttachments; }, [stageAttachments]);
 
   // Cold start: read the stored draft message and adopt it only while the
   // composer is still untouched, so typing that raced the read is never
@@ -246,15 +249,27 @@ export function useDraftStorage({
     const stopWatching = watchRecordingErrors((key) => {
       if (key === draftMessageId) setError('Could not save this recording. Send it before closing the app.');
     });
-    void readDraftMessage(draftMessageId).then((message) => {
+    let release = () => {};
+    void readDraftMessage(draftMessageId).then(() => {
       if (cancelled) return;
+      // Take over from the store in one step, so no added file falls between.
+      const message = peekDraftMessage(draftMessageId);
+      release = holdLiveDraft(draftMessageId, {
+        attachments: () => attachmentsRef.current,
+        add: (file, maximum) => stageRef.current([file], maximum),
+      });
       if (message.missingRecording) setError('An unsent recording could not be restored.');
       if (message.text || message.attachments.length > 0) {
         setPrompt((current) => current || message.text);
         setPastes((current) =>
           current.size ? current : new Map(message.pastes.map((paste) => [paste.id, paste])),
         );
-        setAttachments((current) => (current.length ? current : [...message.attachments]));
+        // A file attached from Council stays, even when the composer already holds its own files.
+        setAttachments((current) => [
+          ...current,
+          ...message.attachments.filter((file) =>
+            !current.length || (file.origin && !current.some(({ id }) => id === file.id))),
+        ]);
         pasteCounterRef.current = Math.max(pasteCounterRef.current, message.counter);
         imageCounterRef.current = Math.max(imageCounterRef.current, message.imageCounter ?? 0);
       }
@@ -265,11 +280,12 @@ export function useDraftStorage({
     return () => {
       stopWatching();
       cancelled = true;
+      release();
       void flushDraftMessages();
     };
   }, [
     draftMessageId, setAttachments, setPrompt, draftMessageReadyRef, setError, setPastes,
-    pasteCounterRef, imageCounterRef, setReadyDraft,
+    pasteCounterRef, imageCounterRef, setReadyDraft, attachmentsRef,
   ]);
 
   // Keep the memory draft current before yielding to React. Disk writes remain

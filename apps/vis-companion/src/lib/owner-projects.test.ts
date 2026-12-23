@@ -5,7 +5,7 @@ const config = { project: 'Analytics', person: 'Bob' };
 const options = { ticket: 'ticket', sessions: [{ id: 's1', name: 'Reports' }] };
 const invitation = { ...options, from: 'Bob', space: 'Report' };
 const attachment = { filename: 'report.md', media_type: 'text/markdown', size: 2, base64: 'NDI=', version: 1 };
-const opened = { attachment, sessions: ['s1'], delivery: 'delivery', openId: 'opening' };
+const opened = { attachment, sessions: ['s1'], author: 'Bob', delivery: 'delivery', openId: 'opening' };
 const expires_at = 2000000000000;
 
 function setup(...results: unknown[]) {
@@ -68,28 +68,24 @@ it('supports explicit unlinking and refuses stale visits, unknown links and dupl
   await expect(council.check()).rejects.toThrow();
 });
 
-it('binds a direct check and a separate question to the reviewed opening', async () => {
+it('names the author and binds a direct check to the reviewed opening', async () => {
   const receipt = { activations: 42, model_calls: 0 };
-  const { council, exchange } = setup({ ...opened, expires_at }, receipt, '42', { ...opened, expires_at: null });
+  const { council, exchange } = setup({ ...opened, expires_at }, receipt, { ...opened, expires_at: null });
   const result = await council.open();
   expect(result).toMatchObject({ ...opened, check: { provider: 'Activation report', expires_at } });
   expect(exchange).toHaveBeenCalledExactlyOnceWith({ open: true });
   expect(await result.check!.run()).toEqual(receipt);
   expect(exchange).toHaveBeenLastCalledWith({ delivery: 'delivery', openId: 'opening' });
-  expect(await council.ask!('s1', 'Count?', result.delivery, result.openId)).toBe('42');
-  expect(exchange).toHaveBeenLastCalledWith({
-    ask: { session: 's1', question: 'Count?', delivery: 'delivery', open: 'opening' },
-  });
   expect(await council.open()).toEqual(opened);
 });
 
 it('rejects malformed or denied deliveries and misleading receipts', async () => {
   const { council } = setup(
     { ...opened, expires_at, denied: true }, { ...opened, expires_at, attachment: { ...attachment, size: 3 } },
-    { ...opened, expires_at, openId: '' }, { ...opened, expires_at: 'tomorrow' },
+    { ...opened, expires_at, openId: '' }, { ...opened, expires_at, author: ' ' }, { ...opened, expires_at: 'tomorrow' },
     { ...opened, expires_at }, { activations: 42, model_calls: 1 },
   );
-  for (let i = 0; i < 4; i++) await expect(council.open()).rejects.toThrow();
+  for (let i = 0; i < 5; i++) await expect(council.open()).rejects.toThrow();
   const result = await council.open();
   await expect(result.check!.run()).rejects.toThrow();
 });

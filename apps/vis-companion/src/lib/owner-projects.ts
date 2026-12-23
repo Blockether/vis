@@ -162,10 +162,10 @@ export function ownerProjects(
         return true;
       },
       async open() {
-        const reply = fields(await send({ open: true }), 'attachment', 'sessions', 'delivery', 'openId', 'expires_at');
+        const reply = fields(await send({ open: true }), 'attachment', 'sessions', 'author', 'delivery', 'openId', 'expires_at');
         const delivery = text(reply.delivery);
         const openId = text(reply.openId);
-        const opened = { attachment: attachment(reply.attachment), sessions: ids(reply.sessions), delivery, openId };
+        const opened = { attachment: attachment(reply.attachment), sessions: ids(reply.sessions), author: text(reply.author), delivery, openId };
         const { expires_at } = reply;
         if (expires_at === null) return opened;
         requireValid(typeof expires_at === 'number' && Number.isSafeInteger(expires_at) && expires_at > 0 && expires_at <= 8640000000000000);
@@ -179,10 +179,6 @@ export function ownerProjects(
             return { activations, model_calls };
           },
         } };
-      },
-      async ask(session, question, delivery, open) {
-        const ask = { session: text(session), question: text(question), delivery: text(delivery), open: text(open) };
-        return text(await send({ ask }));
       },
     },
   };

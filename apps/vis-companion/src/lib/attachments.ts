@@ -9,6 +9,14 @@ export interface PendingAttachment extends GatewayAttachment {
   id: string;
   size: number;
   previewUrl: string;
+  /** Set on a copy taken from Council. Local only: who shared it and which version. */
+  origin?: AttachmentOrigin;
+}
+
+export interface AttachmentOrigin {
+  author: string;
+  delivery: string;
+  version: number;
 }
 
 export interface PickAttachmentResult {

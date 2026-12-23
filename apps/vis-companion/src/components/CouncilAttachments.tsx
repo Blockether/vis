@@ -1,10 +1,9 @@
 import { useRef, useState } from 'react';
-import type { PendingAttachment } from '../lib/attachments';
+import type { AttachmentOrigin, PendingAttachment } from '../lib/attachments';
 import { isTextAttachment, sharedAttachment, type SharedAttachment } from '../lib/shared-attachment';
+import { randomUuid } from '../lib/uuid';
 import { CheckResult, type ResultGrant } from './CheckResult';
 import { ConversationAttachment } from './ChatContent';
-import { LinkedSessionComposer } from '../screens/session/LinkedSessionComposer';
-import { PrivateTranscript, type History } from './PrivateTranscript';
 import { RecentSpaces, SpaceShortcut, type SpaceEntry } from './RecentSpaces';
 import { MessageIcon } from './icons';
 import { Button } from './ui/button';
@@ -19,9 +18,9 @@ type Access = {
   manage?: (space: string) => Promise<Management>;
   replace?: (ticket: string, sessions: string[]) => Promise<boolean>;
   visit: (space: string, session: string) => Promise<boolean>;
-  open: () => Promise<{ attachment: SharedAttachment; sessions: string[]; delivery: string; openId: string; check?: ResultGrant }>;
-  history?: (session: string) => Promise<History> | undefined;
-  ask?: (session: string, question: string, delivery: string, openId: string) => Promise<string>;
+  open: () => Promise<{ attachment: SharedAttachment; sessions: string[]; author: string; delivery: string; openId: string; check?: ResultGrant }>;
+  /** Add the copy to the session's draft and open that session. Never calls a model. */
+  attach?: (session: string, file: PendingAttachment) => Promise<'added' | 'present' | 'full'>;
 };
 
 function validOptions({ ticket, sessions }: Options) {
@@ -38,7 +37,6 @@ function choices({ sessions }: Options) {
 }
 
 type Session = { value: string; label: string };
-const maxQuestion = 2000;
 
 export function CouncilAttachments({ access }: { access: Access }) {
   const [scope, replace] = useState({ access, key: 0 });
@@ -153,18 +151,8 @@ function SpaceView({ sessions: initial, space, access }: { sessions: Session[]; 
   const [sessions, setSessions] = useState(initial);
   const [editor, edit] = useState<Management | null>();
   const [view, show] = useState<'list' | 'thread' | 'closed'>('list');
-  const [saved, save] = useState<Saved>();
   const [busy, setBusy] = useState(false);
   const started = useRef(false);
-
-  function applyLinks(links: Session[]) {
-    setSessions(links);
-    const ids = new Set(links.map(link => link.value));
-    save(previous => previous && {
-      delivery: previous.delivery, version: previous.version,
-      entries: new Map([...previous.entries].filter(([id]) => ids.has(id))),
-    });
-  }
 
   async function manage() {
     if (started.current || !access.manage) return;
@@ -172,16 +160,15 @@ function SpaceView({ sessions: initial, space, access }: { sessions: Session[]; 
     setBusy(true);
     try {
       if (editor) {
-        applyLinks(await saveLinks(editor, access.replace));
+        setSessions(await saveLinks(editor, access.replace));
         edit(undefined);
       } else {
         const options = await access.manage(space.id);
         show('list');
-        applyLinks(linkedSessions(options));
+        setSessions(linkedSessions(options));
         edit(options);
       }
     } catch {
-      save(undefined);
       setSessions([]);
       edit(null);
     }
@@ -199,7 +186,6 @@ function SpaceView({ sessions: initial, space, access }: { sessions: Session[]; 
     } catch {
       allowed = false;
     }
-    if (allowed !== true) save(undefined);
     show(allowed === true ? 'thread' : 'closed');
     started.current = false;
     setBusy(false);
@@ -242,38 +228,30 @@ function SpaceView({ sessions: initial, space, access }: { sessions: Session[]; 
       ))}
     </div>
     {view === 'thread' && (
-      <SharedFile sessions={sessions} space={space} access={access} saved={saved} clear={() => save(undefined)} back={entries => {
-        save(entries);
-        show('list');
-      }} />
+      <SharedFile sessions={sessions} space={space} access={access} back={() => show('list')} />
     )}
   </>;
 }
 
-type Entry = { draft: string } | { question: string; reply: string };
-type Saved = { delivery: string; version: number; entries: Map<string, Entry> };
-type OpenedAttachment = { attachment: PendingAttachment; version: number; targets: Session[]; delivery: string; openId: string; check?: ResultGrant };
+type OpenedAttachment = { attachment: PendingAttachment; version: number; targets: Session[]; origin: AttachmentOrigin; check?: ResultGrant };
 
-function preview(sessions: Session[], { attachment, sessions: eligible, delivery, openId, check }: Awaited<ReturnType<Access['open']>>): OpenedAttachment | null {
+function preview(sessions: Session[], { attachment, sessions: eligible, author, delivery, openId, check }: Awaited<ReturnType<Access['open']>>): OpenedAttachment | null {
   const pending = sharedAttachment(attachment);
   if (!pending || !Array.isArray(eligible) || typeof delivery !== 'string' || !delivery.trim() ||
-      typeof openId !== 'string' || !openId.trim()) return null;
+      typeof openId !== 'string' || !openId.trim() || typeof author !== 'string' || !author.trim()) return null;
   const ids = new Set(eligible);
   const targets = sessions.filter(session => ids.has(session.value));
   if (targets.length !== eligible.length || ids.size !== eligible.length) return null;
   const text = isTextAttachment(attachment);
-  return { attachment: pending, version: attachment.version, targets: text ? targets : [], delivery, openId, check: text ? check : undefined };
+  return { attachment: pending, version: attachment.version, targets: text ? targets : [],
+    origin: { author, delivery, version: attachment.version }, check: text ? check : undefined };
 }
 
-function SharedFile({ sessions, space, access, saved, clear, back }: {
-  sessions: Session[]; space: SpaceEntry; access: Access; saved?: Saved; clear: () => void; back: (saved?: Saved) => void;
+function SharedFile({ sessions, space, access, back }: {
+  sessions: Session[]; space: SpaceEntry; access: Access; back: () => void;
 }) {
   const [opened, setOpened] = useState<OpenedAttachment | null>();
-  const [destination, select] = useState<{ session: Session; history?: History }>();
-  const [unavailable, setUnavailable] = useState(false);
-  const [entries, setEntries] = useState(new Map<string, Entry>());
-  // One read allows one Send per session. Removing the draft does not give it back.
-  const [spent, setSpent] = useState(new Set<string>());
+  const [notice, setNotice] = useState<string>();
   const [busy, setBusy] = useState(false);
   const started = useRef(false);
 
@@ -281,150 +259,74 @@ function SharedFile({ sessions, space, access, saved, clear, back }: {
     if (started.current) return;
     started.current = true;
     setBusy(true);
-    clear();
     let result: OpenedAttachment | null;
     try {
       result = preview(sessions, await access.open());
     } catch {
       result = null;
     }
-    if (result && saved?.delivery === result.delivery && saved.version === result.version) {
-      const targets = new Set(result.targets.map(target => target.value));
-      setEntries(new Map([...saved.entries].filter(([id]) => targets.has(id))));
-    }
     setOpened(result);
     setBusy(false);
+    started.current = false;
   }
 
-  function update(id: string, entry?: Entry) {
-    setEntries(previous => {
-      const next = new Map(previous);
-      if (entry) next.set(id, entry);
-      else next.delete(id);
-      return next;
-    });
-  }
-
-  function choose(session: Session) {
-    if (busy) return;
-    setUnavailable(false);
-    const enter = (history?: History) => {
-      if (!entries.has(session.value)) update(session.value, { draft: '' });
-      select({ session, history });
-      setBusy(false);
-    };
-    const pending = access.history?.(session.value);
-    if (!pending) return enter();
+  async function attach(session: Session) {
+    if (started.current || !opened || !access.attach) return;
+    started.current = true;
     setBusy(true);
-    void pending.then(enter, () => {
-      update(session.value);
-      setUnavailable(true);
-      setBusy(false);
-    });
-  }
-
-  function leave() {
-    if (opened) back({ delivery: opened.delivery, version: opened.version, entries });
-    else back(opened === undefined && !busy ? saved : undefined);
+    setNotice(undefined);
+    // Each session gets its own copy, so one draft cannot change another.
+    const copy = { ...opened.attachment, id: randomUuid(), origin: opened.origin };
+    // Keep the cause of a failure private. The file was not added.
+    const outcome = await access.attach(session.value, copy).catch(() => 'failed' as const);
+    setNotice({
+      added: `Attached to ${session.label}`,
+      present: `Already attached to ${session.label}`,
+      full: `No room for another file in ${session.label}`,
+      failed: 'Could not attach the file. Try again.',
+    }[outcome]);
+    setBusy(false);
+    started.current = false;
   }
 
   return <>
-    <Button variant="link" onClick={leave}>Back to sessions</Button>
+    <Button variant="link" onClick={back}>Back to sessions</Button>
     <bdi>{space.name}</bdi>
     {opened === null && <output>Attachment unavailable</output>}
     {opened === undefined && <Button disabled={busy} onClick={() => void open()}>Open shared attachment</Button>}
-    {opened && <SharedPreview opened={opened} canAsk={!!access.ask} />}
-    {opened && access.ask && !destination && isTextAttachment(opened.attachment) &&
-      <Destinations sessions={opened.targets} entries={entries} busy={busy} choose={choose} />}
-    {unavailable && <output>Session unavailable</output>}
-    {opened && access.ask && destination && (
-      <section aria-label={destination.session.label} className="flex min-w-0 flex-col gap-(--layout-gap)">
-        <h2 className="type-navigation-title wrap-anywhere"><bdi>{destination.session.label}</bdi></h2>
-        {destination.history && <PrivateTranscript messages={destination.history.messages} />}
-        <Attachment session={destination.session} opened={opened} ask={access.ask} spent={spent.has(destination.session.value)}
-          spend={() => setSpent(previous => new Set(previous).add(destination.session.value))} entry={entries.get(destination.session.value)}
-          update={entry => update(destination.session.value, entry)} back={() => select(undefined)} />
-      </section>
-    )}
+    {opened && <SharedPreview opened={opened} canAttach={!!access.attach} />}
+    {opened && access.attach && isTextAttachment(opened.attachment) && <Destinations sessions={opened.targets} busy={busy} choose={session => void attach(session)} />}
+    {notice && <output>{notice}</output>}
   </>;
 }
 
-function Attachment({ session, opened, ask, spent, spend, entry, update, back }: {
-  session: Session; opened: OpenedAttachment; ask: NonNullable<Access['ask']>; entry: Entry | undefined;
-  spent: boolean; spend: () => void;
-  update: (entry?: Entry) => void; back: () => void;
-}) {
-  const draft = entry && 'draft' in entry ? entry.draft : '';
-  const failed = spent && !!entry && 'draft' in entry;
-  const canSend = !spent && draft.length <= maxQuestion && !!draft.trim();
-  const [busy, setBusy] = useState(false);
-  const started = useRef(false);
-
-  async function send() {
-    if (!canSend || started.current) return;
-    started.current = true;
-    setBusy(true);
-    spend();
-    update();
-    let answer = '';
-    try {
-      answer = await ask(session.value, draft, opened.delivery, opened.openId);
-    } catch {
-      answer = '';
-    }
-    update(answer.trim() ? { question: draft, reply: answer } : { draft });
-    setBusy(false);
-  }
-
-  return <>
-    <Button variant="link" disabled={busy} onClick={back}>Back to attachment</Button>
-    {failed && !busy && <>
-      <output>Agent unavailable</output>
-      <p>Open the shared attachment again to send a message.</p>
-    </>}
-    {entry && 'reply' in entry && <div aria-label="Agent reply">
-      <PrivateTranscript messages={[{ turn_id: 'current', question: entry.question, answer: entry.reply }]} />
-    </div>}
-    {(busy || (entry && 'draft' in entry)) && <>
-      <p>Sending shares this attachment and your message with the model in <bdi>{session.label}</bdi>.</p>
-      <LinkedSessionComposer attachment={opened.attachment} draft={draft} busy={busy} blocked={failed}
-        remove={() => { update(); back(); }} update={text => update({ draft: text })} send={() => void send()} />
-    </>}
-  </>;
-}
-
-function SharedPreview({ opened, canAsk }: { opened: OpenedAttachment; canAsk: boolean }) {
+function SharedPreview({ opened, canAttach }: { opened: OpenedAttachment; canAttach: boolean }) {
   return <>
     <span>Version {opened.version}</span>
     <ConversationAttachment attachment={opened.attachment} />
-    {canAsk && !isTextAttachment(opened.attachment) && (
-      <p>Preview only. This format cannot be sent to the agent.</p>
+    {canAttach && !isTextAttachment(opened.attachment) && (
+      <p>Preview only. This format cannot be attached.</p>
     )}
     {opened.check && <CheckResult grant={opened.check} filename={opened.attachment.filename} />}
   </>;
 }
 
-function Destinations({ sessions, entries, busy, choose }: {
-  sessions: Session[];
-  entries: Map<string, Entry>;
-  busy: boolean;
-  choose: (session: Session) => void;
+function Destinations({ sessions, busy, choose }: {
+  sessions: Session[]; busy: boolean; choose: (session: Session) => void;
 }) {
   if (!sessions.length) return <p>No eligible sessions available.</p>;
   return <div className="border-t border-edge pt-(--layout-md)">
     <h3 className="type-navigation-title">Your linked sessions</h3>
     <ul aria-label="Your linked sessions" aria-busy={busy}>
-      {sessions.map(session => {
-        const entry = entries.get(session.value);
-        const action = !entry ? 'Attach to' : 'reply' in entry ? 'View reply in' : 'Resume';
-        return <li key={session.value}>
+      {sessions.map(session => (
+        <li key={session.value}>
           <Button variant="plain" className="flex min-h-11 w-full items-center gap-(--layout-gap) text-left mouse:min-h-8 mouse:hover:bg-hover"
             disabled={busy} onClick={() => choose(session)}>
             <MessageIcon className="size-4 shrink-0" />
-            <bdi className="truncate">{action} {session.label}</bdi>
+            <bdi className="truncate">Attach to {session.label}</bdi>
           </Button>
-        </li>;
-      })}
+        </li>
+      ))}
     </ul>
   </div>;
 }

@@ -8,7 +8,8 @@ import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Preferences } from '@capacitor/preferences';
 import { bridged } from './bridge';
 import type { ComposerPaste } from './paste';
-import type { PendingAttachment } from './attachments';
+import type { AttachmentOrigin, PendingAttachment } from './attachments';
+import { insertImageReferences } from './composer-images';
 
 const DRAFT_MESSAGES_KEY = 'vis.draftMessages';
 /** The staged bytes, apart from the words that are rewritten on every pause. */
@@ -194,9 +195,16 @@ function parseAttachments(value: unknown, bytes: StoredBytes): PendingAttachment
       previewUrl: base64,
       size: typeof attachment.size === 'number' ? attachment.size : base64.length,
       reference: typeof attachment.reference === 'string' ? attachment.reference : undefined,
+      origin: parseOrigin(attachment.origin),
     });
   }
   return out;
+}
+
+function parseOrigin(value: unknown): AttachmentOrigin | undefined {
+  const { author, delivery, version } = (value ?? {}) as Partial<AttachmentOrigin>;
+  if (typeof author !== 'string' || typeof delivery !== 'string' || typeof version !== 'number') return undefined;
+  return { author, delivery, version };
 }
 
 function parseStore(raw: string | null, bytes: StoredBytes): DraftMessageStore {
@@ -349,6 +357,46 @@ export function writeDraftMessage(
   if (draftMessageHasUnsent(current[key]) !== held) announce();
 }
 
+// Composers on screen, by draft key. Each owns its live attachments, so a file
+// written only to the store would be lost on its next save.
+type LiveDraft = { attachments: () => PendingAttachment[]; add: (file: PendingAttachment, maximum: number) => void };
+const liveDrafts = new Map<string, LiveDraft>();
+
+export function holdLiveDraft(key: string, draft: LiveDraft): () => void {
+  liveDrafts.set(key, draft);
+  return () => {
+    if (liveDrafts.get(key) === draft) liveDrafts.delete(key);
+  };
+}
+
+/** Add one file to a session's draft, open or closed. Text and other files stay. */
+export async function addToDraft(
+  key: string,
+  file: PendingAttachment,
+  maximum: number,
+): Promise<'added' | 'present' | 'full'> {
+  await hydrateDraftMessages();
+  const live = liveDrafts.get(key);
+  const draft = peekDraftMessage(key);
+  const attachments = live?.attachments() ?? draft.attachments;
+  const { origin } = file;
+  if (origin && attachments.some((held) =>
+    held.origin?.delivery === origin.delivery && held.origin.version === origin.version)) return 'present';
+  if (attachments.length >= maximum) return 'full';
+  if (live) {
+    live.add(file, maximum);
+    return 'added';
+  }
+  const staged = insertImageReferences(draft.text, draft.text.length, [file], draft.imageCounter ?? 0);
+  writeDraftMessage(key, {
+    ...draft,
+    text: staged.text,
+    attachments: [...attachments, ...staged.attachments],
+    imageCounter: staged.counter,
+  });
+  return 'added';
+}
+
 /** Forget one session's draft message (it was sent, or its session is gone). */
 export function clearDraftMessage(key: string): void {
   writeDraftMessage(key, { text: '' });
@@ -480,6 +528,7 @@ function persistable(current: DraftMessageStore): {
         size: attachment.size,
         reference: attachment.reference,
         native_input: attachment.native_input,
+        origin: attachment.origin,
       });
     }
     messages[key] = { ...message, attachments };
