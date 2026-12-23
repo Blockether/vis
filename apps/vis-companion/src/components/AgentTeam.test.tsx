@@ -58,6 +58,20 @@ const rowTexts = () => screen.getAllByRole('button').filter((row) => row.hasAttr
 
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
+it.each(['note', 'activity'] as const)('folds a running agent %s like a finished reply', field => {
+  const agent = { ...child, id: 'a1', title: 'Review', [field]: 'Checking routes' };
+  renderOpen(<TeamViewContext.Provider value="mix">
+    <TurnAgents {...props} agents={[agent]} />
+  </TeamViewContext.Provider>);
+  expect(screen.queryByText('Checking routes')).toBeNull();
+  const toggle = screen.getByRole('button', { name: /Review/, expanded: false });
+  fireEvent.click(toggle);
+  expect(screen.getByText('Checking routes')).toBeVisible();
+  fireEvent.click(toggle);
+  expect(screen.queryByText('Checking routes')).toBeNull();
+  expect(screen.getByRole('list').parentElement).toHaveClass('py-(--layout-sm)');
+});
+
 it('previews a finished reply without opening its session and skips empty results', () => {
   const onOpen = vi.fn();
   const agent = { ...child, id: 'a1', title: 'Review', role: 'research', status: 'completed' as const, result: 'Checks **passed**.' };

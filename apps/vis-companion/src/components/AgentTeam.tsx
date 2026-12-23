@@ -621,11 +621,12 @@ function AgentReply({ agent, label, onSelect, children }: {
   children: ReactNode;
 }) {
   const [open, toggle] = useChunkDisclosure(`agent-reply-${agent.session_id}`);
-  const preview = !isLive(agent) && !!agent.result?.trim();
+  const content = isLive(agent) ? agent.note ?? agent.activity : agent.result;
+  const preview = content?.trim() && hasStarted(agent) ? agentUpdate(agent) : undefined;
   return (
     <TraceRow agentId={agent.session_id} open={open} toggle={() => toggle(value => !value)}
       action={`Open session for ${label}`} onJump={hasStarted(agent) ? () => onSelect(agent.session_id) : undefined}
-      preview={preview ? () => <TeamProse text={agentUpdate(agent) ?? ''} className="line-clamp-3 text-dialog-hint" /> : undefined}>
+      preview={preview ? () => <TeamProse text={preview} className="line-clamp-3 text-dialog-hint" /> : undefined}>
       {children}
     </TraceRow>
   );
@@ -677,7 +678,7 @@ function TeamTree({ rows, leader, now, onSelect, dock, stageControl }: TableProp
   });
   const timeWidth = Math.max(...times.map(time => time.length));
   return (
-    <div className="pb-(--layout-sm)">
+    <div className="py-(--layout-sm)">
       {stages && stages.levels.length > 1 && (
         <CollapsibleContent id={stageControl.id} open={stageControl.open}>
           <TeamStages graph={stages} active={active} sources={sources} highlight={agent => setActiveId(agent?.session_id)} />
@@ -691,7 +692,6 @@ function TeamTree({ rows, leader, now, onSelect, dock, stageControl }: TableProp
         {rows.map((agent, index) => {
           const status = agentStatus(agent);
           const running = status.text === 'running';
-          const update = running && (agent.note || agent.activity) ? agentUpdate(agent, rows) : undefined;
           const highlight = active?.session_id === agent.session_id ? 'target'
             : active && active.parent_id === agent.parent_id && agent.id && sources?.has(agent.id) ? 'source' : undefined;
           return (
@@ -713,11 +713,6 @@ function TeamTree({ rows, leader, now, onSelect, dock, stageControl }: TableProp
                   <span className={`truncate group-enabled:group-hover:underline text-white ${running ? 'emphasis-strong' : ''}`}>{agentLabel(agent, rows)}</span>
                 </span>
                 <span className="sr-only">{status.text}</span>
-                {update && (
-                  <span className="col-start-2 min-w-0 line-clamp-1 whitespace-normal text-left type-trace-detail text-dialog-hint [overflow-wrap:anywhere]">
-                    <RowNote>{update}</RowNote>
-                  </span>
-                )}
               </AgentReply>
               <span className="col-start-2 row-start-1 flex items-center gap-(--layout-xs) whitespace-nowrap figures-table">
                 <span aria-hidden="true" className="relative h-1.5 w-[clamp(3rem,16vw,12rem)] bg-edge">
