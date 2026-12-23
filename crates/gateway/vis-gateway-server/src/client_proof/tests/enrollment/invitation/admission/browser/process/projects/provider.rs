@@ -2,6 +2,7 @@
 use crate::client_proof::{enrollment::Target, session::models::Access};
 use serde_json::{Value, json};
 use std::{
+    cell::Cell,
     path::Path,
     pin::Pin,
     rc::Rc,
@@ -45,7 +46,7 @@ impl Provider {
             }],
             ..Default::default()
         };
-        let transport = Rc::new(Transport(calls));
+        let transport = Rc::new(Transport(calls, Rc::default()));
         let driver = native_providers_with_http(
             config,
             NativeOptions::new(home.to_owned()),
@@ -61,19 +62,29 @@ impl Provider {
         }
     }
 
+    /// Run `change` while call number `call` waits for its reply, then let the reply arrive.
+    pub(super) async fn during(&self, call: usize, change: impl FnOnce()) {
+        while self.calls() < call {
+            tokio::task::yield_now().await;
+        }
+        change();
+        self.transport.1.set(true);
+    }
+
     pub(super) fn calls(&self) -> usize {
         self.transport.0.load(Ordering::SeqCst)
     }
 }
 
-struct Transport(Arc<AtomicUsize>);
+/// Calls so far, and whether the held reply may arrive. Replies after the second are held.
+struct Transport(Arc<AtomicUsize>, Rc<Cell<bool>>);
 
 impl HttpPort for Transport {
     fn send(&self, request: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
         let index = self.0.fetch_add(1, Ordering::SeqCst);
         let question = match index {
             0 => "How many accounts were activated?",
-            1 => "Summarize the activation count.",
+            1..=3 => "Summarize the activation count.",
             _ => panic!("duplicate inference"),
         };
         assert!(request.url.starts_with("https://report.invalid/"));
@@ -124,7 +135,12 @@ impl HttpPort for Transport {
             "message":{"role":"assistant","content":answer},
             "finish_reason":"stop"
         }]});
+        let release = self.1.clone();
+        release.set(index < 2);
         Box::pin(async move {
+            while !release.get() {
+                tokio::task::yield_now().await;
+            }
             Ok(HttpResponse {
                 status: 200,
                 headers: [("content-type".into(), "application/json".into())].into(),

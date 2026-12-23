@@ -19,7 +19,11 @@ use vis_gateway_core::{
     membership::Actor,
 };
 use vis_store::{Error, NewCouncilEntry, Result};
-use vis_store_sqlite::{SqliteStore, ownership::session::CouncilProject, spaces::Spaces};
+use vis_store_sqlite::{
+    SqliteStore,
+    ownership::session::{CouncilProject, Pinned},
+    spaces::Spaces,
+};
 
 #[path = "note_share/agent.rs"]
 mod agent;
@@ -412,7 +416,9 @@ impl Delivery {
         if self.route.recipient != selected {
             return Err(Error::Closed);
         }
-        self.read_for(requests, client, None, council, |bytes, _| deliver(bytes))
+        self.read_for(requests, client, None, council, |bytes, _, _| {
+            deliver(bytes)
+        })
     }
 
     fn read_for<'a>(
@@ -421,7 +427,7 @@ impl Delivery {
         client: Client<'_, impl Approved>,
         destination: Option<&str>,
         council: Council<'_, impl Fn(&str) -> Option<Assigned<'a>>>,
-        deliver: impl FnOnce(Vec<u8>, Vec<String>),
+        deliver: impl FnOnce(Vec<u8>, Vec<String>, &Pinned<'_, '_>),
     ) -> Result<()> {
         let Council {
             host,
@@ -477,11 +483,12 @@ impl Delivery {
                 if destination.is_some_and(|id| !eligible.iter().any(|session| session == id)) {
                     return Err(Error::Closed);
                 }
+                let pinned = attachments.pinned;
                 let mut verified = false;
                 attachments.read_attachment(messages, self.entry, |bytes| {
                     if self.descriptor.verifies(&bytes) {
                         verified = true;
-                        deliver(bytes, eligible);
+                        deliver(bytes, eligible, pinned);
                     }
                 })?;
                 verified.then_some(()).ok_or(Error::Closed)

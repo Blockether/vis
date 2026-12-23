@@ -77,7 +77,7 @@ impl Delivery {
         let login = client.credential.login();
         let id = nonce()?;
         let mut available = std::collections::BTreeSet::new();
-        self.read_for(requests, client, None, council, |bytes, ids| {
+        self.read_for(requests, client, None, council, |bytes, ids, _| {
             available.extend(ids.iter().cloned());
             deliver(bytes, ids, &self.delivery_id, &id, &self.descriptor);
         })?;
@@ -91,7 +91,8 @@ impl Delivery {
 
     /// The host pins the route. Recheck the immutable attachment, both session
     /// bindings and current Council membership before each provider poll and
-    /// again when handing the reply to the recipient. Never await under a lock.
+    /// again when saving the reply. Only the selected session keeps the question
+    /// and answer; `deliver` runs after that commit. Never await under a lock.
     pub(in crate::store) async fn ask<'a>(
         &mut self,
         requests: &mut Requests<'_>,
@@ -126,7 +127,7 @@ impl Delivery {
             messages,
             assigned,
         } = council;
-        let mut read = |send: &mut dyn FnMut(Vec<u8>)| {
+        let mut read = |send: &mut dyn FnMut(Vec<u8>, &Pinned<'_, '_>)| {
             self.read_for(
                 requests,
                 Client {
@@ -142,11 +143,17 @@ impl Delivery {
                     messages,
                     assigned: &assigned,
                 },
-                |bytes, _| send(bytes),
+                |bytes, _, pinned| send(bytes, pinned),
             )
         };
         let mut input = None;
-        read(&mut |bytes| input = Some(bytes))?;
+        let mut idle = Err(Error::Closed);
+        read(&mut |bytes, pinned| {
+            idle = pinned.require_idle(selected);
+            input = Some(bytes);
+        })?;
+        // A busy session cannot keep the answer. Refuse before the model call.
+        idle?;
         let call = request(
             selected,
             pin,
@@ -164,7 +171,7 @@ impl Delivery {
             .map_err(|_| Error::Closed)?;
         let response = poll_fn(|cx| {
             let mut result = Poll::Ready(None);
-            if read(&mut |_| result = work.as_mut().poll(cx)).is_err() {
+            if read(&mut |_, _| result = work.as_mut().poll(cx)).is_err() {
                 return Poll::Ready(None);
             }
             result
@@ -188,6 +195,7 @@ impl Delivery {
         if text.trim().is_empty() {
             return Err(Error::Closed);
         }
+        let mut saved = Err(Error::Closed);
         self.read_for(
             requests,
             Client {
@@ -203,8 +211,14 @@ impl Delivery {
                 messages,
                 assigned,
             },
-            |_, _| deliver(text),
-        )
+            |_, _, pinned| {
+                saved = pinned.save_answer(selected, question, &text).map(|_| ());
+                if saved.is_ok() {
+                    deliver(text);
+                }
+            },
+        )?;
+        saved
     }
 }
 

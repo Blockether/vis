@@ -9,7 +9,7 @@ use crate::client_proof::{
 use crate::store::backend::council::{Assigned, Locked, Ownership, Roster, identity, with_roster};
 pub(in crate::store) use policy::Policy;
 use vis_crypto::genesis::Genesis;
-use vis_store_sqlite::spaces::Spaces;
+use vis_store_sqlite::{ownership::session::Pinned, spaces::Spaces};
 
 pub(in crate::store) struct Caller<'a> {
     pub session: &'a str,
@@ -18,12 +18,14 @@ pub(in crate::store) struct Caller<'a> {
 }
 
 /// No raw archive, grant, or general fetch may escape the roster check.
-pub(in crate::store) struct Attachments<'a> {
+pub(in crate::store) struct Attachments<'a, 'tx> {
     archive: &'a mut Archive,
     sessions: &'a [Ownership<'a>],
     policy: &'a Policy,
     proof: &'a Interactive<'a>,
     caller: Caller<'a>,
+    /// Saves an answer only under the roster and session checks of this call.
+    pub(in crate::store) pinned: &'a Pinned<'a, 'tx>,
 }
 
 pub(super) fn separate_store(
@@ -37,7 +39,7 @@ pub(super) fn separate_store(
     Ok(())
 }
 
-impl Attachments<'_> {
+impl Attachments<'_, '_> {
     fn admit<'a>(
         archive: &Archive,
         current: &'a dyn Fn() -> bool,
@@ -242,7 +244,7 @@ impl Archive {
         spaces: &mut Spaces,
         assigned: impl Fn(&str) -> Option<Assigned<'a>>,
         load_policy: impl FnOnce() -> Result<&'p Policy>,
-        operation: impl FnOnce(Attachments<'_>) -> Result<T>,
+        operation: impl FnOnce(Attachments<'_, '_>) -> Result<T>,
     ) -> Result<T> {
         if client.target.gateway != host.id() {
             return Err(denied());
@@ -271,21 +273,29 @@ impl Archive {
                     )?;
                     Ok((load_policy()?, caller))
                 };
-                self.with_sessions(host, spaces, &owners, check, |archive, (policy, caller)| {
-                    operation(Attachments {
-                        archive,
-                        sessions: &owners,
-                        policy,
-                        proof,
-                        caller,
-                    })
-                })
+                self.with_pinned_sessions(
+                    host,
+                    spaces,
+                    &owners,
+                    check,
+                    |archive, (policy, caller), pinned| {
+                        operation(Attachments {
+                            pinned,
+                            archive,
+                            sessions: &owners,
+                            policy,
+                            proof,
+                            caller,
+                        })
+                    },
+                )
             })
             .map_err(|_| denied())?
     }
 
     /// Under the host authority lock, use a complete gateway snapshot for one
     /// operation. Do not retain authority after returning or unwinding.
+    #[cfg(test)]
     pub(super) fn with_sessions<A, T>(
         &mut self,
         host: &Genesis,
@@ -294,12 +304,25 @@ impl Archive {
         authorize: impl FnOnce(Locked<'_>) -> Result<A>,
         operation: impl FnOnce(&mut Archive, A) -> Result<T>,
     ) -> Result<T> {
+        self.with_pinned_sessions(host, spaces, owners, authorize, |archive, allowed, _| {
+            operation(archive, allowed)
+        })
+    }
+
+    fn with_pinned_sessions<A, T>(
+        &mut self,
+        host: &Genesis,
+        spaces: &mut Spaces,
+        owners: &[Ownership<'_>],
+        authorize: impl FnOnce(Locked<'_>) -> Result<A>,
+        operation: impl FnOnce(&mut Archive, A, &Pinned<'_, '_>) -> Result<T>,
+    ) -> Result<T> {
         self.replace(Vec::new());
         let gateway = identity(host.id());
         if gateway != self.gateway {
             return Err(denied());
         }
-        with_roster(host, spaces, owners, |locked| {
+        with_roster(host, spaces, owners, |locked, pinned| {
             let authorized = authorize(locked)?;
             let mut bindings = Vec::with_capacity(owners.len());
             for row in owners {
@@ -316,7 +339,7 @@ impl Archive {
             }
             self.replace_bound(Vec::new(), bindings)?;
             let active = Reset(self);
-            operation(active.0, authorized)
+            operation(active.0, authorized, pinned)
         })
     }
 }

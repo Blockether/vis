@@ -551,12 +551,20 @@ pub(super) fn exercise(
                                 .is_err()
                         );
                         assert_eq!(provider.calls(), index);
+                        let other = if index == 0 {
+                            pair.primary_session().to_owned()
+                        } else {
+                            secondary.clone()
+                        };
+                        let before = [&session, &other].map(|id| pair.saved(id));
+                        let mut delivered = String::new();
                         clock.block_on(pair.ask(
                             &mut requests,
                             client(&alice),
                             input,
                             model,
                             |text| {
+                                delivered.clone_from(&text);
                                 ask.accepted
                                     .send(
                                         serde_json::to_vec(&json!({"text":text,"next":reply_key}))
@@ -577,6 +585,15 @@ pub(super) fn exercise(
                                 .is_err()
                         );
                         assert_eq!(provider.calls(), index + 1);
+                        // Only the selected session keeps the exchange, and only once.
+                        let asked = serde_json::to_string(&question).unwrap();
+                        let after = pair.saved(&session);
+                        assert_eq!(after.len(), before[0].len() + 1);
+                        assert_eq!(after[..before[0].len()], before[0]);
+                        assert!(after.last().unwrap().contains(&asked));
+                        assert!(!delivered.is_empty());
+                        assert!(after.last().unwrap().contains(&delivered));
+                        assert_eq!(pair.saved(&other), before[1]);
                         if index == 0 {
                             return Ok((browser, owner, alice, pair));
                         }
@@ -610,6 +627,55 @@ pub(super) fn exercise(
                             delivery.as_str(),
                             fresh.as_str(),
                         );
+                        let before = pair.saved(&session).len();
+                        pair.while_busy(&session, |pair| {
+                            assert!(
+                                clock
+                                    .block_on(pair.ask(
+                                        &mut requests,
+                                        client(&alice),
+                                        input,
+                                        model,
+                                        denied
+                                    ))
+                                    .is_err()
+                            );
+                        });
+                        assert_eq!(provider.calls(), 2);
+                        assert_eq!(pair.saved(&session).len(), before + 1);
+                        pair.open_note(&mut requests, client(&alice), |_, _, _, token, _| {
+                            fresh = token.to_owned();
+                        })?;
+                        let input = (
+                            session.as_str(),
+                            question.as_str(),
+                            delivery.as_str(),
+                            fresh.as_str(),
+                        );
+                        // A turn that starts during the model call blocks both save and reply.
+                        let before = pair.saved(&session).len();
+                        let start = pair.start_turn(&session);
+                        let (result, ()) = clock.block_on(async {
+                            tokio::join!(
+                                pair.ask(&mut requests, client(&alice), input, model, denied),
+                                provider.during(3, start)
+                            )
+                        });
+                        assert!(result.is_err());
+                        assert_eq!(provider.calls(), 3);
+                        pair.finish_newest(&session);
+                        let after = pair.saved(&session);
+                        assert_eq!(after.len(), before + 1);
+                        assert!(after.last().unwrap().contains("newer turn"));
+                        pair.open_note(&mut requests, client(&alice), |_, _, _, token, _| {
+                            fresh = token.to_owned();
+                        })?;
+                        let input = (
+                            session.as_str(),
+                            question.as_str(),
+                            delivery.as_str(),
+                            fresh.as_str(),
+                        );
                         let space = pair.joined_space().to_owned();
                         let primary = pair.primary_session().to_owned();
                         pair.relink_destination(&session);
@@ -632,7 +698,7 @@ pub(super) fn exercise(
                                 ))
                                 .is_err()
                         );
-                        assert_eq!(provider.calls(), 2);
+                        assert_eq!(provider.calls(), 3);
                         pair.open_note(
                             &mut requests,
                             client(&alice),
@@ -648,19 +714,18 @@ pub(super) fn exercise(
                             delivery.as_str(),
                             fresh.as_str(),
                         );
-                        pair.remove_reader();
-                        assert!(
-                            clock
-                                .block_on(pair.ask(
-                                    &mut requests,
-                                    client(&alice),
-                                    input,
-                                    model,
-                                    denied
-                                ))
-                                .is_err()
-                        );
-                        assert_eq!(provider.calls(), 2);
+                        // Removal during the model call drops the answer.
+                        let before = pair.saved(&primary);
+                        let remove = pair.reader_removal();
+                        let (result, ()) = clock.block_on(async {
+                            tokio::join!(
+                                pair.ask(&mut requests, client(&alice), input, model, denied),
+                                provider.during(4, remove)
+                            )
+                        });
+                        assert!(result.is_err());
+                        assert_eq!(provider.calls(), 4);
+                        assert_eq!(pair.saved(&primary), before);
                         assert!(
                             pair.read(&mut requests, client(&alice), |_| panic!("removed reader"))
                                 .is_err()

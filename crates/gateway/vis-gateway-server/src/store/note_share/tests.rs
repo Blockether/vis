@@ -60,6 +60,7 @@ pub(crate) struct Reader {
 }
 
 pub(crate) struct Pair {
+    home: std::path::PathBuf,
     host: Genesis,
     author: Member,
     reader: Member,
@@ -133,6 +134,7 @@ impl Pair {
         let dir = home.join("shared/council");
         let spaces = Spaces::open(&dir, &identity(gateway)).unwrap();
         Self {
+            home: home.to_owned(),
             host,
             author,
             reader,
@@ -193,6 +195,101 @@ impl Pair {
 
     pub(crate) fn primary_session(&self) -> &str {
         &self.reader.session
+    }
+
+    /// Saved question and answer text of one reader session, oldest first.
+    pub(crate) fn saved(&self, session: &str) -> Vec<String> {
+        self.reader
+            .store
+            .session_transcript(session)
+            .unwrap()
+            .into_iter()
+            .map(|row| serde_json::to_string(&row.turn).unwrap())
+            .collect()
+    }
+
+    /// Keep one turn running in a reader session during `operation`.
+    pub(crate) fn while_busy(&mut self, session: &str, operation: impl FnOnce(&mut Self)) {
+        use vis_store::{FinishTurn, NewTurn, TurnStatus, TurnStore};
+        let turn = self
+            .reader
+            .store
+            .turn_create(&NewTurn {
+                session_id: session.into(),
+                user_request: Some("busy".into()),
+                status: Some(TurnStatus::Running),
+                ..Default::default()
+            })
+            .unwrap();
+        operation(self);
+        let done = FinishTurn {
+            status: Some(TurnStatus::Done),
+            ..Default::default()
+        };
+        assert!(self.reader.store.turn_finish(&turn, &done).unwrap());
+    }
+
+    /// Start a turn from a separate connection, as another device would.
+    pub(crate) fn start_turn(&self, session: &str) -> impl FnOnce() + use<> {
+        use vis_store::{NewTurn, TurnStatus, TurnStore};
+        let sessions = self
+            .home
+            .join("projects")
+            .join(session::label(self.reader.gateway, self.reader.person.id()))
+            .join("sessions");
+        let session = session.to_owned();
+        move || {
+            SqliteStore::open(sessions)
+                .unwrap()
+                .turn_create(&NewTurn {
+                    session_id: session,
+                    user_request: Some("newer turn".into()),
+                    status: Some(TurnStatus::Running),
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+    }
+
+    /// Finish the turn from `start_turn`.
+    pub(crate) fn finish_newest(&self, session: &str) {
+        use vis_store::{FinishTurn, TurnStatus, TurnStore};
+        let turns = self.reader.store.session_turns(session).unwrap();
+        let done = FinishTurn {
+            status: Some(TurnStatus::Done),
+            ..Default::default()
+        };
+        assert!(
+            self.reader
+                .store
+                .turn_finish(&turns.last().unwrap().meta.id, &done)
+                .unwrap()
+        );
+    }
+
+    /// Remove the reader from the Space through a separate connection.
+    pub(crate) fn reader_removal(&self) -> impl FnOnce() + use<> {
+        let dir = self.home.join("shared/council");
+        let gateway = identity(self.reader.gateway);
+        let space = self
+            .connection
+            .as_ref()
+            .unwrap()
+            .joined()
+            .unwrap()
+            .0
+            .clone();
+        let (author, reader) = (self.author.person, self.reader.person);
+        move || {
+            let mut spaces = Spaces::open(&dir, &gateway).unwrap();
+            let admin = spaces
+                .membership(&space, &Address::person(author))
+                .unwrap()
+                .unwrap();
+            spaces
+                .change(&admin, Change::Remove(&Address::person(reader)))
+                .unwrap();
+        }
     }
 
     pub(crate) fn joined_space(&self) -> &str {
@@ -458,20 +555,6 @@ impl Pair {
                 .unwrap();
             self.spaces.change(&admin, change).unwrap();
         }
-    }
-
-    pub(crate) fn remove_reader(&mut self) {
-        let admin = self
-            .spaces
-            .membership(
-                self.connection.as_ref().unwrap().joined().unwrap().0,
-                &Address::person(self.author.person),
-            )
-            .unwrap()
-            .unwrap();
-        self.spaces
-            .change(&admin, Change::Remove(&Address::person(self.reader.person)))
-            .unwrap();
     }
 
     pub(crate) fn rejoin_reader(&mut self) {

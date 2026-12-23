@@ -499,12 +499,101 @@ pub fn with_pinned<T>(
     with_pinned_unlink(groups, &[], operation)
 }
 
+/// Sessions checked and reserved for one operation.
+pub struct Pinned<'a, 'tx> {
+    groups: &'a [SessionStorePins<'a>],
+    held: &'a crate::connection::Held<'tx>,
+}
+
+impl std::fmt::Debug for Pinned<'_, '_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Pinned(..)")
+    }
+}
+
+impl Pinned<'_, '_> {
+    fn index(&self, session: &str) -> vis_store::Result<usize> {
+        self.groups
+            .iter()
+            .position(|group| {
+                group
+                    .sessions
+                    .iter()
+                    .any(|pin| pin.id == session && pin.project.is_some())
+            })
+            .ok_or(vis_store::Error::Invalid("session not pinned"))
+    }
+
+    /// Check before paid work. Saving checks again, since a turn may start meanwhile.
+    pub fn require_idle(&self, session: &str) -> vis_store::Result<()> {
+        let index = self.index(session)?;
+        Ok(self
+            .held
+            .with(index, |db| crate::turns::require_idle(db, session))?)
+    }
+
+    /// Commit one finished question and answer to a pinned project session.
+    /// The other reserved stores still roll back. One write per store.
+    pub fn save_answer(
+        &self,
+        session: &str,
+        question: &str,
+        answer: &str,
+    ) -> vis_store::Result<String> {
+        let index = self.index(session)?;
+        let tx = self
+            .held
+            .take(index)
+            .ok_or(vis_store::Error::Invalid("session already written"))?;
+        let save = || -> crate::Result<String> {
+            crate::turns::require_idle(&tx, session)?;
+            let turn = crate::turns::create_on(
+                &tx,
+                &vis_store::NewTurn {
+                    session_id: session.into(),
+                    user_request: Some(question.into()),
+                    status: Some(vis_store::TurnStatus::Done),
+                    ..Default::default()
+                },
+                now_ms(),
+            )?;
+            let content = crate::payload::pack(&serde_json::json!([
+                {"id":"answer","type":"prose","markdown":answer}
+            ]))?;
+            tx.execute(
+                "UPDATE session_turn_state SET content_json=?2 WHERE session_turn_soul_id=?1",
+                params![turn, content],
+            )?;
+            Ok(turn)
+        };
+        let turn = save()?;
+        tx.commit().map_err(Error::from)?;
+        Ok(turn)
+    }
+}
+
+/// Like [`with_pinned`], but the operation may save an answer under the same checks.
+pub fn with_pinned_writer<T>(
+    groups: &[SessionStorePins<'_>],
+    operation: impl FnOnce(&Pinned<'_, '_>) -> vis_store::Result<T>,
+) -> vis_store::Result<T> {
+    hold_pinned(groups, &[], operation)
+}
+
 /// For unlinking only. Archived project sessions must be listed explicitly
 /// and pinned in the final (reader) store. Never use this for data access.
 pub fn with_pinned_unlink<T>(
     groups: &[SessionStorePins<'_>],
     retired: &[&str],
     operation: impl FnOnce() -> vis_store::Result<T>,
+) -> vis_store::Result<T> {
+    hold_pinned(groups, retired, |_| operation())
+}
+
+fn hold_pinned<T>(
+    groups: &[SessionStorePins<'_>],
+    retired: &[&str],
+    operation: impl FnOnce(&Pinned<'_, '_>) -> vis_store::Result<T>,
 ) -> vis_store::Result<T> {
     if retired.len() > 100
         || retired.iter().any(|id| {
@@ -536,7 +625,7 @@ pub fn with_pinned_unlink<T>(
             }
             Ok(())
         },
-        operation,
+        |held| operation(&Pinned { groups, held }),
     )
 }
 
@@ -1237,6 +1326,140 @@ mod tests {
             reserve(i).unwrap();
             release(i);
         }
+    }
+
+    #[test]
+    fn saved_answer_survives_reopen_and_reaches_only_the_selected_session() {
+        use vis_store::{NewTurn, TurnStatus, TurnStore};
+        let first = crate::private::tests::Directory::new();
+        let second = crate::private::tests::Directory::new();
+        let bob_store = SqliteStore::open(&first.0).unwrap();
+        let alice_store = SqliteStore::open(&second.0).unwrap();
+        let setup = |store: &SqliteStore, name: &str| {
+            let row = provision(store, name).unwrap();
+            store
+                .write(|db| {
+                    db.execute(
+                        "INSERT INTO project(id,owner_id,name,root,created_at) VALUES('home',?1,'Personal','/home',1)",
+                        [&row],
+                    )?;
+                    Ok(())
+                })
+                .unwrap();
+            row
+        };
+        let bob = setup(&bob_store, "bob");
+        let alice = setup(&alice_store, "alice");
+        let bind = |row: &str, subject: &str| Binding {
+            row: row.into(),
+            subject: subject.into(),
+        };
+        let create = |store: &SqliteStore, row: &str, name: &str| {
+            bind(row, name)
+                .create_personal(store, "home", "/home", || true)
+                .unwrap()
+        };
+        let from = create(&bob_store, &bob, "bob");
+        let chosen = create(&alice_store, &alice, "alice");
+        let other = create(&alice_store, &alice, "alice");
+        let personal = CouncilProject::Personal(PersonalPin {
+            project: "home",
+            root: "/home",
+        });
+        let pin = |row: &str, name: &str, id| CouncilPin {
+            owner: bind(row, name),
+            id,
+            project: Some(personal),
+        };
+        let groups = [
+            SessionStorePins {
+                store: &bob_store,
+                sessions: vec![pin(&bob, "bob", &from)],
+            },
+            SessionStorePins {
+                store: &alice_store,
+                sessions: vec![pin(&alice, "alice", &chosen), pin(&alice, "alice", &other)],
+            },
+        ];
+        let read = |store: &SqliteStore, row: &str, name: &str, id: &str| {
+            bind(row, name)
+                .personal_history(store, "home", "/home", id)
+                .unwrap()
+                .1
+        };
+        let empty = || {
+            read(&bob_store, &bob, "bob", &from).is_empty()
+                && read(&alice_store, &alice, "alice", &other).is_empty()
+        };
+
+        // An unpinned session writes nothing.
+        assert!(with_pinned_writer(&groups, |held| held.save_answer("unknown", "Q", "A")).is_err());
+        // A running turn wins. The refused save rolls back.
+        let running = alice_store
+            .turn_create(&NewTurn {
+                session_id: chosen.clone(),
+                user_request: Some("busy".into()),
+                status: Some(TurnStatus::Running),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(with_pinned_writer(&groups, |held| held.require_idle(&chosen)).is_err());
+        with_pinned_writer(&groups, |held| held.require_idle(&other)).unwrap();
+        assert!(with_pinned_writer(&groups, |held| held.save_answer(&chosen, "Q", "A")).is_err());
+        assert_eq!(read(&alice_store, &alice, "alice", &chosen).len(), 1);
+        alice_store
+            .write(|db| {
+                db.execute(
+                    "UPDATE session_turn_state SET status='done' WHERE session_turn_soul_id=?1",
+                    [&running],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+
+        let turn = with_pinned_writer(&groups, |held| {
+            held.require_idle(&chosen)?;
+            let turn = held.save_answer(&chosen, "Why 20%?", "42 is 7 more than 35.")?;
+            // One answer per operation, so a replay under the same hold fails.
+            assert!(held.save_answer(&chosen, "Again", "Again").is_err());
+            Ok(turn)
+        })
+        .unwrap();
+        assert!(empty());
+
+        // A lost membership or link fails the check before any write.
+        alice_store
+            .write(|db| {
+                db.execute("UPDATE project SET root='/moved'", [])?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(with_pinned_writer::<()>(&groups, |_| panic!("stale session")).is_err());
+        alice_store
+            .write(|db| {
+                db.execute("UPDATE project SET root='/home'", [])?;
+                Ok(())
+            })
+            .unwrap();
+
+        let reopened = Connection::open(alice_store.path().unwrap()).unwrap();
+        let rows: i64 = reopened
+            .query_row("SELECT count(*) FROM session_turn_soul", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(rows, 2);
+        let history = read(&alice_store, &alice, "alice", &chosen);
+        assert_eq!(history.len(), 2);
+        assert_eq!(
+            history[1],
+            HistoryMessage {
+                turn_id: turn,
+                question: "Why 20%?".into(),
+                answer: Some("42 is 7 more than 35.".into()),
+            }
+        );
+        assert!(empty());
     }
 
     #[test]
