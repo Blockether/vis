@@ -3,48 +3,65 @@ import { DictationSocket } from './dictation-socket';
 
 function setup() {
   const audio: number[] = [];
-  let buffered = 0;
+  const finals: number[] = [];
   const socket = {
     readyState: 1,
     close: vi.fn(),
     onmessage: (_: MessageEvent) => {},
     onclose: () => {},
     send(value: string | Int16Array) {
-      if (typeof value !== 'string') {
-        audio.push(...value);
-        buffered += value.length;
-        return;
-      }
-      const { sample_offset, final } = JSON.parse(value);
-      expect(sample_offset).toBeLessThanOrEqual(buffered);
-      if (final) buffered -= sample_offset;
-      queueMicrotask(() => socket.onmessage(new MessageEvent('message', {
-        data: JSON.stringify({ sample_offset, final, text: final ? 'done' : 'draft', speech_detected: true }),
-      })));
+      if (typeof value === 'string') finals.push(JSON.parse(value).sample_offset);
+      else audio.push(...value);
     },
   };
+  const reply = (sample_offset: number, final: boolean, text: string) =>
+    socket.onmessage(new MessageEvent('message', {
+      data: JSON.stringify({ sample_offset, final, text, speech_detected: true }),
+    }));
   const open = vi.fn(async () => socket as unknown as WebSocket);
-  return { audio, open, socket, stream: new DictationSocket(open) };
+  const show = vi.fn();
+  return { audio, finals, open, reply, show, socket, stream: new DictationSocket(open, show) };
 }
 
-it('keeps samples beyond a pause on the same socket and never uploads them twice', async () => {
-  const { audio, open, stream } = setup();
-  const reading = stream.preview(new Int16Array([1, 2, 3, 4]), 0);
-  const cut = stream.final(new Int16Array([1, 2, 3]));
-  expect(await reading).toBe('draft');
-  expect((await cut).text).toBe('done');
-  await stream.preview(new Int16Array([4, 5]), 0);
-  await stream.final(new Int16Array([4, 5, 6]));
-  expect(audio).toEqual([1, 2, 3, 4, 5, 6]);
-  expect(open).toHaveBeenCalledOnce();
-  stream.close();
+it('sends audio without waiting for text and shows text as it comes', async () => {
+  const { audio, reply, show, stream } = setup();
+  stream.push(new Int16Array([1, 2]), 0);
+  stream.push(new Int16Array([3]), 2);
+  stream.push(new Int16Array([4]), 3);
+  await vi.waitFor(() => expect(audio).toEqual([1, 2, 3, 4]));
+  expect(show).not.toHaveBeenCalled();
+  reply(3, false, 'Dzień');
+  reply(4, false, 'Dzień dobry');
+  expect(show.mock.calls).toEqual([['Dzień', 3], ['Dzień dobry', 4]]);
 });
 
-it('does not reopen or replay acknowledged samples after a disconnect', async () => {
-  const { audio, open, socket, stream } = setup();
-  await stream.preview(new Int16Array([7]), 0);
+it('drops text of a phrase that a final replaces and keeps samples beyond the pause', async () => {
+  const { audio, finals, open, reply, show, stream } = setup();
+  stream.push(new Int16Array([1, 2, 3, 4]), 0);
+  const cut = stream.final(new Int16Array([1, 2, 3]));
+  await vi.waitFor(() => expect(finals).toEqual([3]));
+  reply(4, false, 'late');
+  reply(3, true, 'done');
+  expect((await cut).text).toBe('done');
+  expect(show).not.toHaveBeenCalled();
+  // Sample 4 is already on the gateway.
+  stream.push(new Int16Array([5]), 1);
+  const last = stream.final(new Int16Array([4, 5, 6]));
+  await vi.waitFor(() => expect(finals).toEqual([3, 3]));
+  reply(3, true, 'end');
+  expect((await last).text).toBe('end');
+  expect(audio).toEqual([1, 2, 3, 4, 5, 6]);
+  expect(open).toHaveBeenCalledOnce();
+});
+
+it('fails the final and later audio after a disconnect', async () => {
+  const { audio, finals, open, socket, stream } = setup();
+  stream.push(new Int16Array([7]), 0);
+  const cut = stream.final(new Int16Array([7]));
+  await vi.waitFor(() => expect(finals).toEqual([1]));
   socket.onclose();
-  await expect(stream.final(new Int16Array([7, 8]))).rejects.toThrow();
+  await expect(cut).rejects.toThrow('ended before the transcript');
+  expect(() => stream.push(new Int16Array([8]), 0)).toThrow();
   expect(audio).toEqual([7]);
   expect(open).toHaveBeenCalledOnce();
 });
@@ -53,6 +70,6 @@ it('opens before the first frame and releases an unused connection', async () =>
   const { audio, open, socket, stream } = setup();
   expect(open).toHaveBeenCalledOnce();
   stream.close();
-  await vi.waitFor(() => expect(socket.close).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(socket.close).toHaveBeenCalled());
   expect(audio).toEqual([]);
 });

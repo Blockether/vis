@@ -79,6 +79,9 @@ tstt_stream *tstt_stream_new(const tstt_model *m, int chunk_ms, int threads);
 int tstt_stream_feed(tstt_stream *s, const float *pcm, int n_samples, int final, char *out, size_t out_cap);
 /* Byte ranges refer to this feed's output. Frame times refer to the start of the stream. */
 int tstt_stream_decode(tstt_stream *s, const float *pcm, int n_samples, int final, tstt_output output);
+/* Copies the live state of src into dst, so a reading of an unfinished chunk (final = 1 on dst) can be thrown away.
+ * Both need the same model and chunk size. Returns 0, or -1 on error. */
+int tstt_stream_copy(tstt_stream *dst, const tstt_stream *src);
 void tstt_stream_free(tstt_stream *s);
 
 /* Long-audio chunked transcription: splits audio at low-energy pauses into windows of up to max_chunk_s seconds

@@ -35,6 +35,7 @@ mod liquid;
 mod liquid_prompt;
 mod live;
 mod live_language;
+mod live_text;
 mod llama;
 pub use live_language::DictationLanguageStore;
 mod pressure;

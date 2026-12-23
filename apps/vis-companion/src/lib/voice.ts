@@ -61,8 +61,11 @@ export interface WavRecordingOptions {
   onSegment?: (wav: Blob, signal: AbortSignal) => Promise<void>;
   /** A replaceable hypothesis. Never acknowledge or persist these samples. */
   onPreview?: (wav: Blob, signal: AbortSignal) => Promise<void>;
-  /** Consecutive mono PCM16 samples. A failed preview never consumes the WAV. */
-  onStream?: (pcm: Int16Array, offset: number, signal: AbortSignal) => Promise<void>;
+  /**
+   * New mono PCM16 samples, as soon as the microphone gives them. Return false to get them again with
+   * the next ones. Throw to use `onPreview` instead. The WAV keeps every sample either way.
+   */
+  onStream?: (pcm: Int16Array, offset: number) => boolean;
   onPending?: (wav: Blob) => Promise<void>;
 }
 
@@ -124,6 +127,9 @@ function encodePcmWav(chunks: Int16Array[], sampleRate: number): Blob {
 // A phrase this long ends at its next pause. Its words then stay in the draft, and the
 // preview covers only the phrase still being spoken.
 const PHRASE_SECONDS = 6;
+
+// The gateway holds at most 30 seconds of one phrase.
+const MAX_STREAM_SECONDS = 25;
 
 // The local gateway rejects WAVs shorter than one second.
 const FIRST_PREVIEW_SECONDS = 1;
@@ -231,7 +237,28 @@ class DictationBuffer {
     this.frames.push(frame);
     this.freshAudio ||= hasAudio([frame]);
     this.samples += frame.length;
+    this.flow();
     this.drain();
+  }
+
+  // Never wait for a reply here. Audio that waits is text that comes late.
+  private flow() {
+    if (!this.stream || this.paused) return;
+    const length = Math.min(this.samples, MAX_STREAM_SECONDS * this.rate) - this.sent;
+    if (length <= 0) return;
+    const pcm = new Int16Array(length);
+    let written = 0;
+    for (const frame of afterSamples(this.frames, this.sent)) {
+      const slice = frame.subarray(0, length - written);
+      pcm.set(slice, written);
+      written += slice.length;
+      if (written === length) break;
+    }
+    try {
+      if (this.stream(pcm, this.sent)) this.sent += length;
+    } catch {
+      this.stream = undefined;
+    }
   }
 
   get bufferedSamples() {
@@ -270,35 +297,7 @@ class DictationBuffer {
       this.consume(count);
     }
     if (this.preview) return;
-    if (this.stream) {
-      const length = Math.min(this.samples - this.sent, 2 * this.rate);
-      // Open the decoder early. A 320 ms window needs 10 ms of overlap
-      // for its last mel frame. Count from the phrase start so surplus
-      // samples from microphone frames never delay the next window.
-      const windowSamples = Math.round(0.32 * this.rate);
-      const overlap = Math.round(0.01 * this.rate);
-      const windows = Math.max(0, Math.floor((this.sent - overlap) / windowSamples));
-      const next = this.sent === 0 ? windowSamples / 2 : (windows + 1) * windowSamples + overlap;
-      if (this.sent + length < next) return;
-      const pcm = new Int16Array(length);
-      let written = 0;
-      for (const frame of afterSamples(this.frames, this.sent)) {
-        const slice = frame.subarray(0, length - written);
-        pcm.set(slice, written);
-        written += slice.length;
-        if (written === length) break;
-      }
-      const request = new AbortController();
-      this.preview = request;
-      void this.stream(pcm, this.sent, request.signal)
-        .then(() => { if (!request.signal.aborted) this.sent += length; })
-        .catch(() => { if (!request.signal.aborted) this.stream = undefined; })
-        .finally(() => {
-          this.preview = undefined;
-          this.drain();
-        });
-      return;
-    }
+    if (this.stream) return;
     if (!this.show || this.samples < this.nextPreview * this.rate) return;
     if (!this.freshAudio) return;
     this.freshAudio = false;
@@ -316,7 +315,7 @@ class DictationBuffer {
 
   private consume(count: number) {
     this.preview?.abort();
-    this.sent = 0;
+    this.sent = Math.max(0, this.sent - count);
     this.nextPreview = FIRST_PREVIEW_SECONDS;
     this.retryAt = 0;
     this.samples -= count;

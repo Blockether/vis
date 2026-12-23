@@ -1,6 +1,6 @@
 //! Speech recognition with GigaAM Multilingual v2 in the C engine (`vis-inference-c`).
 //!
-//! One model serves both modes: files decode whole windows split at pauses; live audio decodes in 320 ms chunks
+//! One model serves both modes: files decode whole windows split at pauses; live audio decodes in 640 ms chunks
 //! for partial text, and the final text of an utterance decodes it again with full context.
 
 mod boundary;
@@ -10,7 +10,7 @@ pub use recording::Recording;
 
 use std::{borrow::Cow, path::Path};
 
-use crate::{AsrResult, ConfidenceMethod, TimedWord, TranscriptMode};
+use crate::{AsrResult, ConfidenceMethod, TimedWord, TranscriptMode, live_text::LiveText};
 
 type DecodeResult = Result<AsrResult, vis_inference_c::Error>;
 
@@ -20,7 +20,7 @@ pub(crate) const FILE: &str = "gigaam-multilingual-v2.q8.tstt";
 pub(crate) const RATE: u32 = vis_inference_c::SAMPLE_RATE;
 /// Live audio arrives at the voice wire rate (`contract/schema/voice.json`).
 pub(crate) const LIVE_RATE: u32 = 24_000;
-pub(crate) const LIVE_CHUNK_MS: u32 = 320;
+pub(crate) const LIVE_CHUNK_MS: u32 = 640;
 /// Offline retries use the wider context and alignment they were tuned for.
 const RETRY_CHUNK_MS: u32 = 640;
 /// Longest window of one full-context decode; attention cost grows with its square.
@@ -54,7 +54,7 @@ pub(crate) struct Final<'a> {
 }
 
 pub(crate) struct Stream {
-    inner: vis_inference_c::Stream,
+    inner: LiveText,
     language: Option<String>,
     /// Shares the weights; decodes the whole utterance at the end.
     model: vis_inference_c::Model,
@@ -62,6 +62,7 @@ pub(crate) struct Stream {
     pcm: Vec<f32>,
     resampler: Resampler,
     received: usize,
+    text: String,
     revision: u32,
 }
 
@@ -86,12 +87,9 @@ impl Model {
         Ok(())
     }
 
-    pub(crate) fn dictation(
-        &mut self,
-        hint: Option<&str>,
-    ) -> Result<vis_inference_c::Stream, String> {
+    pub(crate) fn dictation(&mut self, hint: Option<&str>) -> Result<LiveText, String> {
         self.0.set_language(hint).map_err(failed)?;
-        self.0.stream(LIVE_CHUNK_MS, threads()).map_err(failed)
+        LiveText::new(&self.0, threads()).map_err(failed)
     }
 
     /// Opens a live stream. `language` is a code the model knows; `None` detects it.
@@ -99,7 +97,8 @@ impl Model {
         self.0.set_language(language).map_err(failed)?;
         Ok(Stream {
             language: language.map(str::to_owned),
-            inner: self.0.stream(LIVE_CHUNK_MS, threads()).map_err(failed)?,
+            inner: LiveText::new(&self.0, threads()).map_err(failed)?,
+            text: String::new(),
             model: self.0.clone(),
             pcm: Vec::new(),
             resampler: Resampler::new(LIVE_RATE, RATE),
@@ -720,7 +719,7 @@ fn decode(
 }
 
 impl Stream {
-    /// Feeds live audio at `LIVE_RATE`; returns the whole text and its revision when new text appears.
+    /// Feeds live audio at `LIVE_RATE`; returns the whole text and its revision when the text changes.
     pub(crate) fn feed(
         &mut self,
         samples: &[f32],
@@ -730,14 +729,18 @@ impl Stream {
             return Err("Invalid speech offset or samples".into());
         }
         let pcm = self.resampler.push(samples);
-        let new = self.inner.feed(&pcm).map_err(failed)?;
+        let text = self.inner.feed(&pcm).map_err(failed)?;
+        let changed = text != self.text;
+        if changed {
+            text.clone_into(&mut self.text);
+        }
         self.pcm.extend_from_slice(&pcm);
         self.received = self.received.saturating_add(samples.len());
-        if new.is_empty() {
+        if !changed {
             return Ok(None);
         }
         self.revision = self.revision.saturating_add(1);
-        Ok(Some((self.inner.text().trim().to_owned(), self.revision)))
+        Ok(Some((self.text.clone(), self.revision)))
     }
 
     /// Decode the whole utterance again with full context.

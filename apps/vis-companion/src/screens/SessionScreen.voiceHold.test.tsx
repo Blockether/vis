@@ -72,9 +72,15 @@ describe('a press on the microphone during dictation', () => {
       voice: { enabled: true, model: { status: 'ready', engine: 'gigaam-local' } } } };
     const audio: number[] = [];
     const socket = {
-      readyState: 1, close: vi.fn(), onmessage: (_: MessageEvent) => {},
+      readyState: 1, close: vi.fn(), onmessage: (_: MessageEvent) => {}, onclose: () => {},
       send(value: Int16Array | string) {
-        if (typeof value !== 'string') { audio.push(...value); return; }
+        if (typeof value !== 'string') {
+          audio.push(...value);
+          queueMicrotask(() => socket.onmessage(new MessageEvent('message', { data: JSON.stringify({
+            sample_offset: audio.length, final: false, text: 'Draft', speech_detected: true,
+          }) })));
+          return;
+        }
         const request = JSON.parse(value);
         const text = request.final ? (audio.length === 4 ? 'First.' : 'Last.') : 'Draft';
         queueMicrotask(() => socket.onmessage(new MessageEvent('message', {
@@ -94,7 +100,7 @@ describe('a press on the microphone during dictation', () => {
     const mic = await screen.findByRole('button', { name: 'Finish dictation' });
     const options = vi.mocked(startWavRecording).mock.calls.at(-1)?.[0];
     const signal = new AbortController().signal;
-    await act(async () => options!.onStream!(new Int16Array([1, 2, 3, 4]), 0, signal));
+    await act(async () => options!.onStream!(new Int16Array([1, 2, 3, 4]), 0));
     await act(async () => options!.onSegment!(wav([1, 2, 3]), signal));
     fireEvent.click(mic);
     await waitFor(() => expect(editor().value).toBe('First. Last.'));

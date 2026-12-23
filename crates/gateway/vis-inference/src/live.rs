@@ -2,10 +2,12 @@ use std::time::{Duration, Instant};
 
 use vis_gateway_core::ports::{DictationSession, LiveReadiness, LiveUpdate, LiveWork};
 
-use crate::{AsrResult, Transcriber, asr, assets::Assets, speech::Worker};
+use crate::{AsrResult, Transcriber, asr, assets::Assets, live_text::LiveText, speech::Worker};
 
 const DECODER_PRESSURE_GRACE: Duration = Duration::from_secs(30 * 60);
 const MAX_SAMPLES: usize = 720_000;
+/// A pause can cut this far behind the newest audio.
+const CHECKPOINT_SAMPLES: usize = 3 * asr::RATE as usize;
 
 #[derive(Default)]
 pub(crate) struct Decoder {
@@ -15,47 +17,11 @@ pub(crate) struct Decoder {
     previews: std::collections::HashMap<String, Preview>,
 }
 
-// Align only the preview decoder. The socket and final keep the original PCM
-// and offsets. Bound the wait for quiet speakers to two seconds.
-#[derive(Default)]
-struct PreviewStart {
-    pending: Vec<i16>,
-    started: bool,
-}
-
-impl PreviewStart {
-    fn push(&mut self, pcm: &[i16]) -> Vec<i16> {
-        if self.started {
-            return pcm.to_vec();
-        }
-        let limit = 2 * asr::RATE as usize;
-        let attack = pcm
-            .iter()
-            .take(limit - self.pending.len())
-            .position(|v| v.unsigned_abs() >= 820)
-            .map(|index| self.pending.len() + index);
-        self.pending.extend_from_slice(pcm);
-        if attack.is_none() && self.pending.len() < limit {
-            return Vec::new();
-        }
-        self.started = true;
-        let mut samples = std::mem::take(&mut self.pending);
-        if let Some(start) = attack {
-            let window = asr::LIVE_CHUNK_MS as usize * asr::RATE as usize / 1000;
-            let pad = (window + window / 2 - start % window) % window;
-            samples.resize(samples.len() + pad, 0);
-            samples.rotate_right(pad);
-        }
-        samples
-    }
-}
-
 struct Preview {
-    start: PreviewStart,
     // Pause detection can cut behind the most recent preview. Keep a few
     // text checkpoints so the next phrase never leaks into this final.
     checkpoints: std::collections::VecDeque<(usize, String)>,
-    stream: vis_inference_c::Stream,
+    stream: LiveText,
     next: usize,
     used: Instant,
 }
@@ -183,7 +149,6 @@ impl Transcriber {
             state.previews.insert(
                 id.clone(),
                 Preview {
-                    start: PreviewStart::default(),
                     checkpoints: Default::default(),
                     stream,
                     next: 0,
@@ -198,19 +163,23 @@ impl Transcriber {
         if preview.next != offset {
             return Err("Out-of-order dictation audio".into());
         }
-        let samples = preview
-            .start
-            .push(pcm)
-            .into_iter()
-            .map(|v| f32::from(v) / 32768.)
+        let samples = pcm
+            .iter()
+            .map(|v| f32::from(*v) / 32768.)
             .collect::<Vec<_>>();
-        if !samples.is_empty() {
-            preview.stream.feed(&samples).map_err(|e| e.to_string())?;
-        }
+        let text = preview
+            .stream
+            .feed(&samples)
+            .map_err(|e| e.to_string())?
+            .to_owned();
         preview.next += pcm.len();
         preview.used = Instant::now();
-        let text = preview.stream.text().trim().to_owned();
-        if preview.checkpoints.len() == 4 {
+        while preview.checkpoints.len() > 1
+            && preview
+                .checkpoints
+                .front()
+                .is_some_and(|(offset, _)| offset + CHECKPOINT_SAMPLES < preview.next)
+        {
             preview.checkpoints.pop_front();
         }
         preview.checkpoints.push_back((preview.next, text.clone()));
@@ -427,23 +396,6 @@ fn dictation_rejects_gaps_and_duplicates_without_advancing() {
     assert!(feed("first", 10240).is_err());
     decoder.sweep_decoder(Instant::now() + Duration::from_secs(31), None, false);
     assert!(feed("six", 5120).is_err());
-}
-
-#[test]
-fn preview_aligns_the_first_attack_without_losing_soft_samples() {
-    for lead in [0, 1203, 5320, 19210] {
-        let mut input = vec![40_i16; lead];
-        input.extend([1100, 900, 850, -512]);
-        let mut align = PreviewStart::default();
-        let mut actual = Vec::new();
-        for part in input.chunks(1103) {
-            actual.extend(align.push(part));
-        }
-        let attack = actual.iter().position(|&x| x == 1100).unwrap();
-        assert_eq!(attack % 5120, 2560);
-        assert!(actual.ends_with(&input));
-        assert_eq!(align.push(&[11, 12]), [11, 12]);
-    }
 }
 
 #[test]

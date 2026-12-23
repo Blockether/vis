@@ -1,88 +1,93 @@
 type Reading = { text: string; speechDetected: boolean };
+type Final = { end: number; resolve: (reading: Reading) => void; reject: (cause: Error) => void };
 
+const failure = () => new Error('Dictation socket ended before the transcript');
+
+// Audio leaves as soon as it is recorded. The gateway sends text whenever it changes, and
+// only a final has a reply.
 export class DictationSocket {
-  private socket?: WebSocket;
   private closed = false;
+  // Samples of the current phrase that are already on the wire.
   private sent = 0;
-  private queue = Promise.resolve();
-  private fail?: () => void;
-
+  private finals: Final[] = [];
+  private readonly show: (text: string, end: number) => void;
   private readonly opening: Promise<WebSocket | undefined>;
 
-  constructor(open: () => Promise<WebSocket>) {
+  constructor(open: () => Promise<WebSocket>, show: (text: string, end: number) => void) {
+    this.show = show;
     this.opening = open().then((socket) => {
       if (this.closed) {
         socket.close();
         return undefined;
       }
-      this.socket = socket;
+      socket.onmessage = ({ data }) => this.receive(data);
+      socket.onerror = socket.onclose = () => this.close();
       return socket;
-    }, () => undefined);
+    }, () => {
+      this.close();
+      return undefined;
+    });
   }
 
   close() {
+    if (this.closed) return;
     this.closed = true;
-    this.fail?.();
-    this.socket?.close();
+    void this.opening.then((socket) => socket?.close());
+    for (const final of this.finals.splice(0)) final.reject(failure());
   }
 
-  async preview(pcm: Int16Array, offset: number) {
-    return (await this.enqueue(pcm, offset, false)).text;
+  /** Send the samples of this phrase from `offset` that the gateway does not have yet. */
+  push(pcm: Int16Array, offset: number) {
+    if (this.closed || offset > this.sent) throw failure();
+    for (let start = this.sent - offset; start < pcm.length; start += 4096) {
+      const frame = new Int16Array(pcm.subarray(start, start + 4096));
+      this.sent += frame.length;
+      this.write(frame);
+    }
   }
 
-  final(pcm: Int16Array) {
-    return this.enqueue(pcm, 0, true);
+  async final(pcm: Int16Array): Promise<Reading> {
+    this.push(pcm, 0);
+    const end = pcm.length;
+    this.sent -= end;
+    this.write(JSON.stringify({ sample_offset: end, final: true }));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    return new Promise<Reading>((resolve, reject) => {
+      timer = setTimeout(() => this.close(), 60000);
+      this.finals.push({ end, resolve, reject });
+    }).finally(() => clearTimeout(timer));
   }
 
   async finish(wav: Blob) {
     return this.final(new Int16Array(await wav.arrayBuffer(), 44));
   }
 
-  private enqueue(pcm: Int16Array, offset: number, final: boolean) {
-    const next = this.queue.then(() => this.exchange(pcm, offset, final));
-    this.queue = next.then(() => {}, () => this.close());
-    return next;
+  private write(data: Int16Array<ArrayBuffer> | string) {
+    void this.opening.then((socket) => {
+      if (!socket || this.closed) return;
+      if (socket.readyState === 1) socket.send(data);
+      else this.close();
+    });
   }
 
-  private async exchange(pcm: Int16Array, offset: number, final: boolean): Promise<Reading> {
-    const failure = () => new Error('Dictation socket ended before the transcript');
-    if (this.closed || offset > this.sent) throw failure();
-    const socket = await this.opening;
-    if (!socket || this.closed) throw failure();
-    if (socket.readyState !== 1) {
-      socket.close();
-      throw failure();
+  private receive(data: string) {
+    try {
+      const row = JSON.parse(data);
+      if (typeof row.text !== 'string' || typeof row.speech_detected !== 'boolean') throw failure();
+      if (!row.final) {
+        // Text sent before a final reply belongs to the phrase that the final replaces.
+        if (!this.finals.length) this.show(row.text, row.sample_offset);
+        return;
+      }
+      const final = this.finals.shift();
+      if (!final) throw failure();
+      if (row.sample_offset !== final.end) {
+        final.reject(failure());
+        throw failure();
+      }
+      final.resolve({ text: row.text, speechDetected: row.speech_detected });
+    } catch {
+      this.close();
     }
-    const end = offset + pcm.length;
-    // The last preview may straddle a pause. Its suffix is already on the gateway.
-    if (!final && end <= this.sent) return { text: '', speechDetected: false };
-    while (this.sent < end) {
-      const start = this.sent - offset;
-      const frame = pcm.subarray(start, start + 4096);
-      socket.send(new Int16Array(frame));
-      this.sent += frame.length;
-    }
-    let timer: ReturnType<typeof setTimeout>;
-    const result = await new Promise<Reading>((resolve, reject) => {
-      const fail = () => reject(failure());
-      timer = setTimeout(fail, final ? 60000 : 15000);
-      this.fail = fail;
-      socket.onerror = socket.onclose = () => {
-        this.closed = true;
-        this.fail?.();
-      };
-      socket.onmessage = ({ data }) => {
-        try {
-          const row = JSON.parse(data);
-          if (row.final !== final || row.sample_offset !== end || typeof row.text !== 'string' ||
-              typeof row.speech_detected !== 'boolean') return fail();
-          resolve({ text: row.text, speechDetected: row.speech_detected });
-        } catch { fail(); }
-      };
-      socket.send(JSON.stringify({ sample_offset: end, final }));
-    }).finally(() => { clearTimeout(timer); this.fail = undefined; socket.onmessage = null; });
-    if (final) this.sent -= end;
-    return result;
   }
-
 }

@@ -93,6 +93,7 @@ unsafe extern "C" {
         last: c_int,
         output: RawOutput,
     ) -> c_int;
+    fn tstt_stream_copy(to: *mut RawStream, from: *const RawStream) -> c_int;
     fn tstt_stream_free(stream: *mut RawStream);
     fn tstt_wav_open(path: *const c_char, len: *mut c_int) -> *mut c_void;
     fn tstt_wav_read(wav: *mut c_void, start: c_int, count: c_int, out: *mut f32) -> c_int;
@@ -525,6 +526,18 @@ impl Stream {
         let start = self.out.text.len();
         self.call(&[], true)?;
         Ok(self.out.text.get(start..).unwrap_or_default().to_owned())
+    }
+
+    /// Reads the audio that still waits for a full chunk, on a copy in `scratch`. This stream does not change.
+    /// Returns all text so far. Its end can differ from what the full chunk gives later.
+    pub fn preview(&self, scratch: &mut Self) -> Result<String, Error> {
+        // SAFETY: both streams are live and distinct; C checks that the model and chunk size match.
+        if unsafe { tstt_stream_copy(scratch.raw.as_ptr(), self.raw.as_ptr()) } != 0 {
+            return Err(Error::Option("preview stream"));
+        }
+        scratch.out = Reading::default();
+        scratch.call(&[], true)?;
+        Ok(format!("{}{}", self.out.text, scratch.out.text))
     }
 
     /// All text of this stream so far.

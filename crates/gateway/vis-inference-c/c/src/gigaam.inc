@@ -1060,3 +1060,32 @@ int tstt_stream_decode(tstt_stream *s, const float *pcm, int n, int final, tstt_
     return (int)(pos < cap ? pos : (cap ? cap - 1 : 0));
 }
 #endif /* TSTT_GIGAAM */
+
+/* Copy the live state so a reading of an unfinished chunk can be thrown away. Same model and chunk size. */
+int tstt_stream_copy(tstt_stream *d, const tstt_stream *s) {
+    if (!d || !s || d->m != s->m || d->chunk != s->chunk) return -1;
+    const giga_model_t *g = s->m->giga;
+    if (s->nwave > d->cwave) { float *w = (float *)realloc(d->wave, sizeof(float) * (size_t)s->nwave); if (!w) return -1; d->wave = w; d->cwave = s->nwave; }
+    if (s->nmel > d->cmel) { float *w = (float *)realloc(d->mel, sizeof(float) * (size_t)s->nmel * 64); if (!w) return -1; d->mel = w; d->cmel = s->nmel; }
+    if (s->nwave) memcpy(d->wave, s->wave, sizeof(float) * (size_t)s->nwave);
+    if (s->nmel) memcpy(d->mel, s->mel, sizeof(float) * (size_t)s->nmel * 64);
+    d->nwave = s->nwave; d->nmel = s->nmel; d->done = s->done; d->any = s->any; d->blank_run = s->blank_run;
+    d->primary_quiet = s->primary_quiet; d->alternate = s->alternate; d->frames = s->frames; d->quiet_rows = s->quiet_rows;
+    d->st->giga_lang = s->st->giga_lang; d->st->giga_raw = s->st->giga_raw;
+#define C(f, n) memcpy(d->f, s->f, sizeof(float) * (size_t)(n))
+    C(c1c, 2 * 64); C(c2c, 64 * 16); C(c3c, 31 * 64); C(dwc, 2 * 15 * 128);
+    const size_t vmax = (size_t)(g->head[0].V > g->head[1].V ? g->head[0].V : g->head[1].V);
+    const size_t dec = 6 * (size_t)g->H + 2 * (size_t)g->J + vmax + 2;
+    C(dec, dec); C(shadow, dec);
+#undef C
+    for (int si = 0, li = 0; si < 3; si++)
+        for (int j = 0; j < g->s[si].n; j++, li++) {
+            const giga_layer_t *l = &g->l[li];
+            const size_t rows = (size_t)(GIGA_LEFT / g->s[si].ds), w = (size_t)l->heads * GIGA_HD, dd = (size_t)l->dim;
+            memcpy(d->lc[li].k, s->lc[li].k, sizeof(float) * rows * w); memcpy(d->lc[li].v, s->lc[li].v, sizeof(float) * rows * w);
+            memcpy(d->lc[li].m, s->lc[li].m, sizeof(float) * rows * dd);
+            memcpy(d->lc[li].c, s->lc[li].c, sizeof(float) * (size_t)((l->ksz - 1) / 2) * dd);
+            d->lc[li].n = s->lc[li].n;
+        }
+    return 0;
+}

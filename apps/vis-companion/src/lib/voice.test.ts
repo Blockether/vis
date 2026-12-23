@@ -451,51 +451,60 @@ it('drains queued microphone frames before closing a worklet recording', async (
   expect(port.close).toHaveBeenCalledOnce();
 });
 
-it('starts the stream early and sends the next complete window without another full batch', async () => {
+it('streams every microphone frame at once and never waits for a reply', async () => {
   const feed = dictationAudio();
-  const ends: number[] = [];
+  const sent: number[][] = [];
+  let ready = false;
   const recording = await startWavRecording({
     onSegment: async () => {},
-    onStream: async (pcm, offset) => { ends.push(offset + pcm.length); },
+    onStream: (pcm, offset) => {
+      if (ready) sent.push([offset, pcm.length]);
+      return ready;
+    },
   });
-  feed(0.17);
-  await vi.waitFor(() => expect(ends).toEqual([2720]));
-  feed(0.17);
-  await vi.waitFor(() => expect(ends).toEqual([2720, 5440]));
-  feed(0.31);
-  await vi.waitFor(() => expect(ends).toEqual([2720, 5440, 10400]));
+  feed(0.04);
+  ready = true;
+  feed(0.04);
+  feed(0.04);
+  feed(0.04);
+  // The refused frame comes again with the next one.
+  expect(sent).toEqual([[0, 1280], [1280, 640], [1920, 640]]);
   const tail = recording.stop();
   feed(0.5);
   await tail;
 });
 
-it('streams each microphone sample once while a slow preview is pending', async () => {
+it('keeps streaming after a pause without sending the start of the next phrase twice', async () => {
   const feed = dictationAudio();
-  const offsets: number[] = [];
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => { release = resolve; });
+  let end = 0;
+  let streamed = 0;
+  let cut = 0;
   const recording = await startWavRecording({
-    onSegment: async () => {},
-    onStream: async (pcm, offset) => {
-      offsets.push(offset, pcm.length);
-      await gate;
+    onSegment: async (wav) => { cut = (wav.size - 44) / 2; },
+    onStream: (pcm, offset) => {
+      expect(offset).toBe(end);
+      end += pcm.length;
+      streamed += pcm.length;
+      return true;
     },
   });
-  feed(0.32);
-  feed(0.32);
-  feed(0.32);
-  expect(offsets).toEqual([0, 5120]);
-  release();
-  await vi.waitFor(() => expect(offsets).toEqual([0, 5120, 5120, 10240]));
+  feed(2.9);
+  feed(0.32, 0);
+  feed(1.25);
+  await vi.waitFor(() => expect(cut).toBeGreaterThan(0));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  end -= cut;
+  feed(0.1);
+  expect(streamed).toBe(16000 * 4.57);
   const tail = recording.stop();
   feed(0.5);
-  expect((await tail).size).toBe(44 + 2 * (15360 + 8000 + 9600));
+  await tail;
 });
 
 it('keeps a short tail with its phrase until the next sentence is established', async () => {
   const feed = dictationAudio();
   const onSegment = vi.fn(async (_wav: Blob) => {});
-  const recording = await startWavRecording({ onSegment, onStream: async () => {} });
+  const recording = await startWavRecording({ onSegment, onStream: () => true });
   feed(2.9);
   feed(0.32, 0);
   expect(onSegment).not.toHaveBeenCalled();
@@ -512,7 +521,7 @@ it('keeps the complete WAV when the streaming connection fails', async () => {
   const onPreview = vi.fn(async (_wav: Blob) => {});
   const recording = await startWavRecording({
     onSegment: async () => {}, onPreview,
-    onStream: async () => { throw new Error('offline'); },
+    onStream: () => { throw new Error('offline'); },
   });
   feed(0.5);
   feed(0.75);

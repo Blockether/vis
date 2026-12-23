@@ -71,19 +71,17 @@ export function buildVoiceCapture({
     let recording: WavRecording | null = null;
     readingRef.current = {};
     let socket: DictationSocket | undefined;
-    const streamPreview = async (pcm: Int16Array, offset: number, signal: AbortSignal) => {
+    // Only a tap may send audio to the gateway. Until then the recorder keeps it.
+    let acquired = false;
+    const openSocket = () => new DictationSocket(() => client.openDictation(sid), (text, end) => {
       const reading = readingRef.current;
-      await acquisition;
-      const stale = () => signal.aborted || operation.cancelled || visit !== voiceVisitRef.current || reading !== readingRef.current;
-      if (!reading || stale()) return;
-      if (!socket) throw new Error('Use the selected speech provider');
-      const text = await socket.preview(pcm, offset);
+      if (operation.cancelled || visit !== voiceVisitRef.current) return;
       // An unchanged reading belongs to the earliest samples that produced it.
-      if (!text || stale() || text === reading.words) return;
-      reading.bytes = 44 + (offset + pcm.length) * 2;
+      if (!reading || !text || text === reading.words) return;
+      reading.bytes = 44 + end * 2;
       reading.words = text;
       setVoicePreview(text);
-    };
+    });
     const decode = async (wav: Blob, signal: AbortSignal, preview: boolean) => {
       const reading = readingRef.current;
       // Frames can arrive while the voice model is still being checked.
@@ -124,7 +122,7 @@ export function buildVoiceCapture({
     const provider = chosenAsrEngine(capabilities).then((choice) => {
       const engine = choice ?? voiceModel?.engine ?? capabilities?.features.voice.selected;
       if (!operation.cancelled && engine === 'gigaam-local') {
-        socket = new DictationSocket(() => client.openDictation(sid));
+        socket = openSocket();
       }
       return choice;
     }).catch(() => null);
@@ -132,10 +130,11 @@ export function buildVoiceCapture({
       recording = await startWavRecording({
         waitForInput: true,
         onPending: (wav) => savePendingVoice(voiceMailboxId, wav),
-        onStream: (pcm, offset, signal) => {
-          const pending = streamPreview(pcm, offset, signal);
-          if (readingRef.current) readingRef.current.pending = pending;
-          return pending;
+        onStream: (pcm, offset) => {
+          if (!acquired || operation.cancelled) return false;
+          if (!socket) throw new Error('Use the selected speech provider');
+          socket.push(pcm, offset);
+          return true;
         },
         onPreview: (wav, signal) => {
           const pending = decode(wav, signal, true);
@@ -189,8 +188,9 @@ export function buildVoiceCapture({
       const engine = await provider ?? model?.engine ?? capabilities?.features.voice.selected;
       if (operation.cancelled) return;
       if (!socket && engine === 'gigaam-local') {
-        socket = new DictationSocket(() => client.openDictation(sid));
+        socket = openSocket();
       }
+      acquired = true;
       recordingRef.current = { ...recording, socket };
       recordingMailboxRef.current = voiceMailboxId;
       recording = null;
