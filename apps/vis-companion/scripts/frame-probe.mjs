@@ -16,7 +16,6 @@ export function installFrameProbe(node, { liveId, liveText, history }) {
   const walker = (el) => document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
   const counts = {};
   const defects = {};
-  const channel = new MessageChannel();
   let phase = 'open';
   let anchor;
   let raf;
@@ -104,10 +103,18 @@ export function installFrameProbe(node, { liveId, liveText, history }) {
     }
   }
 
-  // A posted message samples after this refresh's layout/ResizeObserver work.
-  channel.port1.onmessage = sample;
+  // Sample what this refresh paints. A posted message is too late: a timer can commit, or
+  // WebKit can move the scroller, after the paint and before the message. A resize observer
+  // made after those of the app runs after their corrections, in the same refresh.
+  const ticker = document.createElement('div');
+  ticker.style.cssText = 'position:fixed;visibility:hidden;contain:strict;height:1px';
+  document.body.append(ticker);
+  let tick = 0;
+  const sampler = new ResizeObserver(sample);
+  sampler.observe(ticker);
   const schedule = () => {
-    channel.port2.postMessage(null);
+    tick = tick % 2 + 1;
+    ticker.style.width = `${tick}px`;
     raf = requestAnimationFrame(schedule);
   };
   window.frameProbe = {
@@ -167,8 +174,8 @@ export function installFrameProbe(node, { liveId, liveText, history }) {
     },
     stop() {
       cancelAnimationFrame(raf);
-      channel.port1.close();
-      channel.port2.close();
+      sampler.disconnect();
+      ticker.remove();
       mutations.disconnect();
       return { counts, liveFrames, defects };
     },

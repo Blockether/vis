@@ -11,11 +11,11 @@ const server = await createServer({ root, logLevel: 'error', server: { host: '12
 await server.listen();
 const browser = await chromium.launch();
 try {
-  for (const [device, options] of Object.entries({
+  await Promise.all(Object.entries({
     phone: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true },
     tablet: { viewport: { width: 768, height: 1024 }, isMobile: true, hasTouch: true },
     desktop: { viewport: { width: 1280, height: 900 } },
-  })) {
+  }).map(async ([device, options]) => {
     const context = await browser.newContext(options);
     const page = await context.newPage();
     await page.addInitScript(() => {
@@ -33,6 +33,8 @@ try {
       assert.deepEqual(errors, [], `${device}/${state}: ${errors.join(', ')}`);
     };
     const expected = 16;
+    // Two steps with no text between them: the closed first one gives 4px back (`src/index.css`).
+    const closedSteps = 12;
     await page.goto(`${server.resolvedUrls.local[0]}look.html?scene=RunCases&state=visualization&theme=blockether-dark`);
     await page.waitForSelector('body[data-look-ready="visualization"]');
     await page.evaluate(() => document.fonts.ready);
@@ -88,21 +90,22 @@ try {
       block: await metrics('.type-answer pre code'),
       literal: await metrics('.type-request p.text-left'),
     };
-    const code = device === 'phone' ? ['11px', '16px'] : ['12px', '18px'];
+    // Prose has the body size (`src/typography.css`). Code blocks are one step smaller.
+    const body = ['12px', '18px'];
     assert.deepEqual(samples.inline, samples.answer);
     assert.ok(await page.locator('.type-answer p code').first().evaluate((node) =>
       getComputedStyle(node).fontFamily === getComputedStyle(node.parentElement).fontFamily),
     `${device}: inline code changed the prose font`);
-    assert.deepEqual(samples.literal, code);
+    assert.deepEqual(samples.literal, body);
     assert.deepEqual(samples.block, ['11px', '16px']);
-    assert.deepEqual(samples.request, ['14px', '22px']);
-    assert.deepEqual(samples.answer, ['14px', '22px']);
+    assert.deepEqual(samples.request, body);
+    assert.deepEqual(samples.answer, body);
     await checkResize('messages');
     for (const state of ['closed', 'open', 'expanded', 'live']) {
       await page.goto(`${server.resolvedUrls.local[0]}look.html?scene=RunCases&state=${state}&theme=blockether-dark`);
       await page.waitForSelector(`body[data-look-ready="${state}"]`);
       await page.evaluate(() => document.fonts.ready);
-      assert.deepEqual(await metrics('.type-progress p'), ['14px', '22px']);
+      assert.deepEqual(await metrics('.type-progress p'), body);
       if (state === 'open') {
         const tabs = page.getByRole('tablist', { name: 'Step view' });
         assert.ok(await tabs.count());
@@ -132,11 +135,15 @@ try {
           assert.notEqual(after.icon, before.icon, 'hover did not highlight the icon');
           assert.equal(after.padding, '0px');
         }
-        assert.equal(await page.locator('[data-code-body]').count(), 0);
+        // An open step shows its code together with the output.
+        assert.ok(await page.locator('[role="tabpanel"] [data-code-body]').count(), `${device}: an open step hides its code`);
       }
       if (state === 'expanded') {
         await page.waitForSelector('[role="tabpanel"] [data-code-body]');
       }
+      // A step slides open. Measure it at rest; the spinner of a running step never rests.
+      await page.waitForFunction(() => document.getAnimations().every((motion) =>
+        motion.playState !== 'running' || motion.effect?.getComputedTiming().endTime === Infinity));
       const boxes = await page.evaluate((texts) => {
         const notes = new Set(texts);
         const boxes = [];
@@ -158,11 +165,16 @@ try {
               // A range over the whole button includes clipped screen-reader labels.
               const mark = row.querySelector('[data-step-digest] > svg:first-child');
               add('digest', row, mark.getBoundingClientRect());
+              boxes.at(-1).isClosed = !!row.querySelector(':scope > button:first-child[aria-expanded="false"]');
               if (row !== el && el.getBoundingClientRect().bottom > row.getBoundingClientRect().bottom) add('panel', el, el.getBoundingClientRect());
               continue;
             }
-            const box = el.getBoundingClientRect();
-            if (!box.height) continue;
+            // The fold holds the space around an open step, so that it slides with it. Measure its content.
+            const parts = el.matches('[data-slot="collapsible-content"]') ? [...el.firstElementChild?.children ?? []] : [el];
+            const shown = parts.map((part) => part.getBoundingClientRect()).filter((item) => item.height);
+            if (!shown.length) continue;
+            const box = { left: shown[0].left, top: Math.min(...shown.map((item) => item.top)),
+              bottom: Math.max(...shown.map((item) => item.bottom)) };
             const note = notes.has(el.textContent.trim());
             add(note ? 'prose' : 'panel', el, note ? ink(el) : box);
           }
@@ -176,7 +188,8 @@ try {
         const current = boxes[i];
         if (current.kind === 'panel' && boxes[i - 1].kind !== 'digest') continue;
         const gap = current.top - boxes[i - 1].bottom;
-        assert.ok(Math.abs(gap - expected) < 1, `${device}/${state}: ${current.kind} ${current.text.slice(0, 40)}: gap ${gap}, expected ${expected}`);
+        const wanted = current.kind === 'digest' && boxes[i - 1].isClosed ? closedSteps : expected;
+        assert.ok(Math.abs(gap - wanted) < 1, `${device}/${state}: ${current.kind} ${current.text.slice(0, 40)}: gap ${gap}, expected ${wanted}`);
         checked++;
       }
       assert.ok(checked >= 7, `${device}/${state}: missing transcript parts`);
@@ -185,7 +198,7 @@ try {
       console.log(`${device}/${state}: ${checked} boundaries, ${expected}px gap`);
     }
     await context.close();
-  }
+  }));
 } finally {
   await browser.close();
   await server.close();

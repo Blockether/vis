@@ -115,7 +115,8 @@ function transcriptPage(turns, search) {
   return { turns: turns.slice(offset, offset + limit).map(wireTurn), offset, total: turns.length, has_more: offset > 0 };
 }
 
-function makeGateway(protocol, capabilityFixture, frameTemplates, files, { turns, title, preloaded, time, transcriptSearch }) {
+function makeGateway(protocol, answers, frameTemplates, files, { turns, title, preloaded, time, transcriptSearch }) {
+  const capabilityFixture = answers['GET /v1/capabilities'];
   const clock = time === undefined ? Date.now : () => time;
   const root = '/bench/companion';
   const row = {
@@ -207,6 +208,12 @@ function makeGateway(protocol, capabilityFixture, frameTemplates, files, { turns
     if (path === '/v1/proxy') return json({
       is_enabled: false, port: null, allowed_domains: [], denied_domains: [], ports: [],
     });
+    if (path === '/v1/admin/status') return json(answers['GET /v1/admin/status']);
+    if (path === '/v1/sessions/actions/search') return json({
+      ...answers['GET /v1/sessions/actions/search'], query: url.searchParams.get('q') ?? '',
+      sessions: [], total: 0, has_more: false, next_cursor: null,
+    });
+    if (path === `${API}/suggest`) return json([]);
     if (path === '/v1/router') return json({ providers: [] });
     if (path === '/v1/apps') return json({ views: [] });
     if (path === `${API}/app-launchers`) return json({ apps: [] });
@@ -990,7 +997,7 @@ export async function benchmarkGateway(directory, { turns = history(false), titl
     min_gateway: properties.min_gateway.const, version: '0.0.0-bench', build: null };
   const templates = attach.compactions.find(({ name }) => name === 'text joins in the open step')?.log;
   if (!templates) throw new Error('Missing text delta fixture');
-  return { files, gateway: makeGateway(protocol, gatewayAnswers.answers['GET /v1/capabilities'], templates, files,
+  return { files, gateway: makeGateway(protocol, gatewayAnswers.answers, templates, files,
     { turns, title, preloaded, time, transcriptSearch }) };
 }
 

@@ -49,28 +49,50 @@ const phases = (page, name, park) => page.evaluate(([name, park]) => window.fram
 const settle = (page, minQuietMs = 0) => page.evaluate((ms) => window.frameProbe.settle(ms), minQuietMs);
 const hash = (text) => createHash('sha256').update(text).digest('hex');
 
+async function openSearch(page, word) {
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+f' : 'Control+f');
+  const input = page.getByRole('searchbox', { name: 'Search session titles and messages' });
+  await input.waitFor();
+  await input.fill(word);
+}
+
+/** Pick the first hit of this session in the search of the app. */
+async function pickHit(page, word) {
+  await openSearch(page, word);
+  await page.getByRole('region', { name: 'This session' }).getByRole('button').first().click();
+}
+
+/** Jump to the request of a turn through search. Returns how far its line is from the landing line. */
 async function jump(page, id) {
-  const rail = page.getByRole('button', { name: 'Jump to a message' });
-  // Use native click without mouse hover, which opens a different outline preview.
-  await rail.evaluate((button) => button.click());
-  const option = page.getByRole('dialog', { name: 'Jump to a message' }).locator(`[data-outline-id="${id}"]`);
-  await option.evaluate((button) => button.click());
-  // Measure where the actual single click lands; do not retry an app jump.
+  const { request } = historyOracle[id];
+  await pickHit(page, request);
+  await page.waitForFunction((id) => !document.querySelector('dialog[open], [role="dialog"]') &&
+    [...(window.CSS?.highlights?.get('transcript-hit-active') ?? [])]
+      .some((range) => range.startContainer.parentElement?.closest(`[data-turn-id="${id}"]`)), id);
+  // Measure where the one click lands; do not retry an app jump.
   await settle(page, 300);
   const landing = await page.evaluate((id) => {
-    const item = document.querySelector(`[data-turn-id="${id}"]`);
-    const port = item?.closest('[aria-label="Transcript"]');
-    if (!port) return { error: null, reason: "not mounted" };
-    const itemBox = item.getBoundingClientRect();
+    const range = [...(window.CSS?.highlights?.get('transcript-hit-active') ?? [])]
+      .find((item) => item.startContainer.parentElement?.closest(`[data-turn-id="${id}"]`));
+    const port = document.querySelector('[aria-label="Transcript"]');
+    if (!range) return { error: null, reason: 'not painted' };
+    const line = range.getBoundingClientRect();
     const viewport = port.getBoundingClientRect();
-    const visible = itemBox.top < viewport.bottom && itemBox.bottom > viewport.top;
-    const absolute = port.scrollTop + itemBox.top - viewport.top - 16;
+    const visible = line.top < viewport.bottom && line.bottom > viewport.top;
+    const absolute = port.scrollTop + line.top - viewport.top - 16;
     const expected = Math.min(Math.max(0, absolute), port.scrollHeight - port.clientHeight);
     return { error: visible ? Math.round(Math.abs(port.scrollTop - expected)) : null,
-      top: port.scrollTop, expected, rowTop: itemBox.top - viewport.top, height: itemBox.height };
+      top: port.scrollTop, expected, lineTop: line.top - viewport.top };
   }, id);
   if (landing.error !== 0 && process.env.FRAME_DEBUG) console.error({ jump: id, ...landing });
   return landing.error;
+}
+
+/** Return to the newest message with the button above the composer. */
+async function toLatest(page) {
+  await page.getByRole('button', { name: /^\d+ messages?$/ }).click();
+  await atTail(page);
+  await settle(page, 300);
 }
 
 async function atTail(page) {
@@ -103,23 +125,18 @@ async function fling(scroller) {
   assert(before - await scroller.evaluate((node) => node.scrollTop) > 5000, 'Fling did not cross history');
 }
 
-async function findCheckpoints(page, legacy) {
-  if (legacy || values['without-search']) return null;
+async function findCheckpoints(page) {
   // Cmd/Ctrl+F opens the one search; the open session's hits stand first in it.
   const result = {};
   for (const word of words) {
     const hits = searchHits(word);
     const expected = hits[0]?.turn_id ?? null;
-    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+f' : 'Control+f');
-    const input = page.getByRole('searchbox', { name: 'Search session titles and messages' });
-    await input.waitFor();
-    await input.fill(word);
-    const section = page.getByRole('region', { name: 'This session' });
     if (expected === null) {
-      await section.getByText('No matches in this session.').waitFor();
+      await openSearch(page, word);
+      await page.getByRole('region', { name: 'This session' }).getByText('No matches in this session.').waitFor();
       await page.keyboard.press('Escape');
     } else {
-      await section.getByRole('button').first().click();
+      await pickHit(page, word);
       await page.waitForFunction((id) => !document.querySelector('dialog[open], [role="dialog"]') &&
         [...document.querySelectorAll('[data-turn-id]')].some((node) => node.dataset.turnId === id), expected);
       await page.waitForTimeout(600);
@@ -128,9 +145,11 @@ async function findCheckpoints(page, legacy) {
       const port = document.querySelector('[aria-label="Transcript"]').getBoundingClientRect();
       const item = [...document.querySelectorAll('[data-turn-id]')].find((node) => node.dataset.turnId === id);
       if (!item) return false;
-      const painted = window.CSS?.highlights?.get('transcript-hit');
+      // The named match has its own highlight. The others share one.
+      const painted = ['transcript-hit', 'transcript-hit-active']
+        .flatMap((name) => [...(window.CSS?.highlights?.get(name) ?? [])]);
       const onScreen = (range) => [...range.getClientRects()].some((rect) => rect.bottom > port.top && rect.top < port.bottom);
-      if (painted) return [...painted].some((range) => item.contains(range.startContainer) && onScreen(range));
+      if (painted.length) return painted.some((range) => item.contains(range.startContainer) && onScreen(range));
       const walker = document.createTreeWalker(item, NodeFilter.SHOW_TEXT);
       for (let text; text = walker.nextNode();) {
         const start = text.data.toLowerCase().indexOf(word.toLowerCase());
@@ -148,9 +167,9 @@ async function findCheckpoints(page, legacy) {
   return result;
 }
 
-async function scenario(browser, directory, legacy = false) {
+async function scenario(browser, directory) {
   const began = performance.now();
-  // Preload the transcript for frame parity. This does not test a cold outline fetch.
+  // Preload the transcript for frame parity. This does not test a cold history fetch.
   const { gateway } = await benchmarkGateway(directory, { turns, preloaded: true, time: TIME, transcriptSearch });
   const origin = await gateway.start();
   const errors = [];
@@ -199,7 +218,7 @@ async function scenario(browser, directory, legacy = false) {
       const jumpTo = async (label, id) => {
         const errorPx = await jump(page, id);
         if (errorPx === 0) return true;
-        actionDefects[label] = { id, errorPx, reason: 'outline jump missed its landing line' };
+        actionDefects[label] = { id, errorPx, reason: 'jump missed its landing line' };
         return false;
       };
       const recoverOldest = async () => {
@@ -232,8 +251,7 @@ async function scenario(browser, directory, legacy = false) {
       await collapse.waitFor();
       await capture('expanded disclosure');
       await phases(page, 'jump back');
-      await jumpTo('jump back', tail);
-      await atTail(page);
+      await toLatest(page);
       await capture('back at bottom');
       await phases(page, 'fling');
       await fling(scroller);
@@ -243,8 +261,7 @@ async function scenario(browser, directory, legacy = false) {
       await collapse.waitFor();
       await capture('disclosure persisted');
       await phases(page, 'jump back');
-      await jumpTo('jump back', tail);
-      await atTail(page);
+      await toLatest(page);
 
       // A jump deliberately stops following. Give the tail a reader scroll to
       // re-enter follow mode before feeding the stream.
@@ -320,17 +337,15 @@ async function scenario(browser, directory, legacy = false) {
       // ariaSnapshot describes roles/names/states across both Playwright engines.
       const ax = await scroller.ariaSnapshot();
       const feed = scroller.getByRole('feed', { name: 'Session turns' });
-      if (!legacy) {
-        const articles = await feed.locator('[data-turn-id]').evaluateAll((items) => items.map((item) => ({
-          role: item.closest('article') === item ? 'article' : item.getAttribute('role'), position: Number(item.getAttribute('aria-posinset')),
-          size: Number(item.getAttribute('aria-setsize')),
-        })));
-        assert(articles.length > 0);
-        assert(articles.every(({ role, position, size }, index) => role === 'article' && size === turns.length + 1 &&
-          position > (articles[index - 1]?.position ?? 0) && position <= size), 'Mounted feed positions are invalid');
-      }
+      const articles = await feed.locator('[data-turn-id]').evaluateAll((items) => items.map((item) => ({
+        role: item.closest('article') === item ? 'article' : item.getAttribute('role'), position: Number(item.getAttribute('aria-posinset')),
+        size: Number(item.getAttribute('aria-setsize')),
+      })));
+      assert(articles.length > 0);
+      assert(articles.every(({ role, position, size }, index) => role === 'article' && size === turns.length + 1 &&
+        position > (articles[index - 1]?.position ?? 0) && position <= size), 'Mounted feed positions are invalid');
       checkpoints.accessibility = { hash: hash(ax), tree: ax.split('\n') };
-      checkpoints.find = await findCheckpoints(page, legacy);
+      checkpoints.find = await findCheckpoints(page);
       assert.deepEqual(errors, [], 'Browser errors');
       assert.deepEqual([...gateway.unknown], [], 'Unmocked routes');
       return { checkpoints, guard, ms: Math.round(performance.now() - began) };
@@ -365,7 +380,6 @@ function compare(a, b) {
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   dir: { type: 'string', default: 'dist-web' }, compare: { type: 'boolean' },
-  'without-search': { type: 'boolean' }, 'legacy-baseline': { type: 'boolean' },
   jumps: { type: 'string', default: '0' },
   engine: { type: 'string' }, repeat: { type: 'string', default: '1' },
 } });
@@ -380,7 +394,7 @@ for (const [engine, launcher] of Object.entries(engines)) {
   try {
     for (let run = 1; run <= repeats; run++) {
       try {
-        const a = await scenario(browser, values.compare ? positionals[0] : values.dir, values.compare && values['legacy-baseline']);
+        const a = await scenario(browser, values.compare ? positionals[0] : values.dir);
         const b = values.compare ? await scenario(browser, positionals[1]) : null;
         const differences = b ? compare(a.checkpoints, b.checkpoints) : [];
         const result = (entry) => ({ ms: entry.ms, ...entry.guard, find: entry.checkpoints.find,
