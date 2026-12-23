@@ -147,6 +147,13 @@ describe('phase line', () => {
   });
 });
 
+// User report: the cancelled line sat further from the digest than prose does.
+it('keeps the cancelled line as close to the trace as prose', () => {
+  const { container } = render(<TurnPhaseLine phase="Cancelled by user." terminal />);
+  expect(container.firstElementChild).toHaveClass('mt-(--layout-xs)');
+  expect(container.firstElementChild).not.toHaveClass('mt-(--layout-xl)');
+});
+
 // User report: the time stuck to the phase text, without the clock icon.
 describe('phase line clock', () => {
   it.each([
