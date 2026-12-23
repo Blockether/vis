@@ -61,7 +61,7 @@ export const SCENES: Record<string, Scene> = {
     load: async () => (await import('./team-block')).TeamBlockScene,
   },
   RunCases: {
-    states: ['closed', 'open', 'expanded', 'live', 'messages'],
+    states: ['closed', 'open', 'expanded', 'live', 'messages', 'visualization'],
     load: async () => (await import('./run-cases')).RunCasesScene,
   },
 };

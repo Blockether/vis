@@ -1,10 +1,26 @@
 import { useEffect } from 'react';
 import runCases from './run-cases.json';
 import { AssistantMessage, IterationTrace, UserMessage } from '../components/ChatContent';
+import type { GatewayClient } from '../lib/gateway';
 import type { TranscriptIteration } from '../lib/types';
+
+const preview = 'data:text/html,' + encodeURIComponent('<p>Preview</p>');
+const client = {
+  retainAttachment: () => () => {},
+  attachmentUrl: async () => preview,
+} as unknown as GatewayClient;
+// Two steps share the first frame. One frame stands above a note, one above the answer.
+const previews: TranscriptIteration[] = ['Here is the first draft.', '', 'Now the last one.'].map((note, index) => ({
+  id: `preview-${index}`,
+  position: index + 1,
+  run: { head: index + 1, kind: 'steps' },
+  assistant_prose: note,
+  forms: [{ source: 'await visualize(html)', duration_ms: 20 }],
+  attachments: [{ index: 0, iteration_id: `preview-${index}`, filename: `draft-${index}.visualize.html`, media_type: 'text/html', size: 20 }],
+}));
 const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
-/** Every run case of one turn, as the gateway puts the steps into runs. States: closed, open, expanded, live. */
+/** Every run case of one turn, as the gateway puts the steps into runs. States: closed, open, expanded, live, visualization. */
 export function RunCasesScene({ state, ready }: { state: string; ready: () => void }) {
   useEffect(() => {
     void (async () => {
@@ -12,6 +28,7 @@ export function RunCasesScene({ state, ready }: { state: string; ready: () => vo
       if (state === 'open' || state === 'expanded') document.querySelectorAll<HTMLElement>('button[data-step-digest]').forEach((b) => b.click());
       await frame();
       while (document.querySelector('[data-transcript-part][aria-busy=true]')) await frame();
+      while (state === 'visualization' && document.querySelectorAll('iframe').length < previews.length) await frame();
       if (state === 'expanded') {
         document.querySelectorAll<HTMLElement>('[data-tab-id="results"]').forEach((tab) => tab.click());
         await frame();
@@ -32,6 +49,15 @@ export function RunCasesScene({ state, ready }: { state: string; ready: () => vo
         <UserMessage>{'How do I filter files?\n```js\nfiles.filter(test)\n```'}</UserMessage>
         <AssistantMessage turn={{ turn_id: 'filter', content: [
           { id: 'example', type: 'prose', markdown: 'Use `filter` with a predicate.\n\n```js\nfiles.filter(test)\n```\n\n- Matches\n\n| File |\n| --- |\n| main.js |\n\n- Done\n  - Nested\n    1. Check\n       - File\n         - Name\n\n       | File |\n       | --- |\n       | main.js |' },
+        ] }} />
+      </div>
+    );
+  }
+  if (state === 'visualization') {
+    return (
+      <div className="mx-auto max-w-3xl p-(--layout-lg)">
+        <AssistantMessage client={client} sid="look" turn={{ turn_id: 'previews', iterations: previews, content: [
+          { id: 'answer', type: 'prose', markdown: 'Both drafts are above.' },
         ] }} />
       </div>
     );

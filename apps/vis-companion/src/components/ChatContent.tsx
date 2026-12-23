@@ -3775,11 +3775,14 @@ function TraceMedia({ client, sid, strayViews, railAttachments, showStrays }: {
         <LiveView views={strayViews} client={client} sid={sid} />
       )}
       {railAttachments.length > 0 && (
-        <AttachmentRail
-          client={client}
-          sid={sid}
-          attachments={railAttachments}
-        />
+        // Files stand as far from the step above as from the text below.
+        <div className="mb-(--layout-md) empty:hidden [&>:first-child]:mt-(--layout-xs)" data-trace-media>
+          <AttachmentRail
+            client={client}
+            sid={sid}
+            attachments={railAttachments}
+          />
+        </div>
       )}
     </>
   );

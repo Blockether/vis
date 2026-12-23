@@ -32,6 +32,34 @@ try {
       });
       assert.deepEqual(errors, [], `${device}/${state}: ${errors.join(', ')}`);
     };
+    const expected = 16;
+    await page.goto(`${server.resolvedUrls.local[0]}look.html?scene=RunCases&state=visualization&theme=blockether-dark`);
+    await page.waitForSelector('body[data-look-ready="visualization"]');
+    await page.evaluate(() => document.fonts.ready);
+    const previews = await page.locator('iframe').evaluateAll((frames) => {
+      const ink = (node) => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return range.getBoundingClientRect();
+      };
+      const marks = [...document.querySelectorAll('[data-step-digest] > svg:first-child')].map((node) => node.getBoundingClientRect());
+      const texts = [...document.querySelectorAll('.type-progress p, .type-answer p')].map(ink);
+      return frames.map((frame) => {
+        const box = frame.closest('.border-edge-strong').getBoundingClientRect();
+        const others = [...marks, ...texts];
+        return {
+          above: box.top - Math.max(...others.filter((item) => item.bottom <= box.top + 1).map((item) => item.bottom)),
+          below: Math.min(...others.filter((item) => item.top >= box.bottom - 1).map((item) => item.top)) - box.bottom,
+        };
+      });
+    });
+    assert.equal(previews.length, 3);
+    for (const [index, gaps] of previews.entries()) {
+      for (const [side, gap] of Object.entries(gaps)) {
+        assert.ok(Math.abs(gap - expected) <= 1, `${device}/visualization ${index}: gap ${side} ${gap}, expected ${expected}`);
+      }
+    }
+    await checkResize('visualization');
     await page.goto(`${server.resolvedUrls.local[0]}look.html?scene=RunCases&state=messages&theme=blockether-dark`);
     await page.waitForSelector('body[data-look-ready="messages"]');
     await page.evaluate(() => document.fonts.ready);
@@ -70,7 +98,6 @@ try {
     assert.deepEqual(samples.request, ['14px', '22px']);
     assert.deepEqual(samples.answer, ['14px', '22px']);
     await checkResize('messages');
-    const expected = 16;
     for (const state of ['closed', 'open', 'expanded', 'live']) {
       await page.goto(`${server.resolvedUrls.local[0]}look.html?scene=RunCases&state=${state}&theme=blockether-dark`);
       await page.waitForSelector(`body[data-look-ready="${state}"]`);
