@@ -1,5 +1,5 @@
 import './session-footer.css';
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 import { renderSessionScreen, sessionFixture, subscriptionHub } from '../screens/session-screen-harness';
 import type { QueuedTurn, QueuedTurnDeliver } from '../lib/types';
 import type { SceneView } from './registry';
@@ -54,49 +54,18 @@ function mountFooter(state: string) {
   });
 }
 
-// Separate documents give each live screen its own viewport, shortcuts and dialogs.
-function Comparison({ ready }: { ready: () => void }) {
-  const pair = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    let frame: number;
-    const check = () => {
-      const screens = pair.current?.querySelectorAll('iframe');
-      if (screens?.length === 2 && [...screens].every(screen => screen.contentDocument?.body?.dataset.lookReady)) ready();
-      else frame = requestAnimationFrame(check);
-    };
-    check();
-    return () => cancelAnimationFrame(frame);
-  }, [ready]);
-  const theme = document.documentElement.dataset.theme;
-  return (
-    <div ref={pair} className="footer-comparison face-app text-dialog-foreground">
-      {(['stacked', 'inline'] as const).map((variant, index) => {
-        const title = index === 0 ? 'A · Separate rows' : 'B · Shared row';
-        const url = `look.html?scene=SessionFooter&state=${variant}&theme=${encodeURIComponent(theme ?? '')}`;
-        return (
-          <section key={variant}>
-            <a className="type-turn-meta hover:text-accent-ink" href={url}>{title} ↗</a>
-            <iframe title={title} src={url} />
-          </section>
-        );
-      })}
-    </div>
-  );
-}
-
 // Let SessionScreen own the layout, subscriptions and interactions. Only the data is local.
 export const SessionFooterScene: SceneView = ({ state, ready }) => {
   useEffect(() => {
-    if (state === 'compare') return;
     let frame = requestAnimationFrame(() => {
       const view = mountFooter(state);
       view.container.className = 'fixed inset-0 flex flex-col bg-ink text-white';
-      if (state === 'stacked' || state === 'inline') view.container.dataset.footerVariant = state;
+      view.container.classList.add('look-session-footer');
       const footer = view.container.querySelector('footer')!;
       if (state === 'expanded') footer.querySelector<HTMLButtonElement>('[data-agent-dock] button[aria-expanded="false"]')?.click();
       frame = requestAnimationFrame(ready);
     });
     return () => cancelAnimationFrame(frame);
   }, [ready, state]);
-  return state === 'compare' ? <Comparison ready={ready} /> : null;
+  return null;
 };

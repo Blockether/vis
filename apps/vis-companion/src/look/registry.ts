@@ -33,7 +33,7 @@ export const SCENES: Record<string, Scene> = {
     load: async () => (await import('./session-status')).SessionStatusScene,
   },
   SessionFooter: {
-    states: ['all', 'expanded', 'queued', 'team', 'running', 'compare', 'stacked', 'inline'],
+    states: ['all', 'expanded', 'queued', 'team', 'running'],
     load: async () => (await import('./session-footer')).SessionFooterScene,
   },
   QueueEdit: {
