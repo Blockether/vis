@@ -133,6 +133,46 @@ function useFileRows(client: Props['client'], sid: string, query: string, hidden
   return [result, setResult] as const;
 }
 
+function useHiddenShortcut(toggleHidden: () => void) {
+  useEffect(() => {
+    function shortcut(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.repeat || event.altKey || !event.shiftKey || !(event.metaKey || event.ctrlKey)) return;
+      if (event.code !== 'Period' && event.key !== '.' && event.key !== '>') return;
+      event.preventDefault();
+      toggleHidden();
+    }
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  }, [toggleHidden]);
+}
+
+/** One button for the tree: beside open files it shows or hides the tree, else it folds the folders. */
+function TreeButton({ browse, visible, onVisible, collapse, searching, empty, onFold }: {
+  browse: boolean;
+  visible: boolean;
+  onVisible: () => void;
+  collapse: boolean;
+  searching: boolean;
+  empty: boolean;
+  onFold: () => void;
+}) {
+  if (browse) {
+    return (
+      <Button variant="ghost" size="icon" aria-label="Browse files" aria-expanded={visible} className={toggleClass}
+        onClick={onVisible}>
+        <FileTreeIcon />
+      </Button>
+    );
+  }
+  return (
+    <Button variant="ghost" size="icon" aria-label={collapse ? 'Collapse all folders' : 'Expand visible folders'}
+      aria-expanded={!searching && collapse} className={toggleClass}
+      disabled={searching || empty} onClick={onFold}>
+      {collapse ? <CollapseAllIcon /> : <ExpandAllIcon />}
+    </Button>
+  );
+}
+
 export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
   const key = (field: string) => client.base ? JSON.stringify([client.base, sid, 'finder', field]) : null;
   const [query, setQuery] = useVisitState(key('query'), '');
@@ -146,16 +186,7 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
     setVisible(true);
     setRevision((n) => n + 1);
   }, [setHidden, setVisible]);
-  useEffect(() => {
-    function shortcut(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.repeat || event.altKey || !event.shiftKey || !(event.metaKey || event.ctrlKey)) return;
-      if (event.code !== 'Period' && event.key !== '.' && event.key !== '>') return;
-      event.preventDefault();
-      toggleHidden();
-    }
-    window.addEventListener('keydown', shortcut);
-    return () => window.removeEventListener('keydown', shortcut);
-  }, [toggleHidden]);
+  useHiddenShortcut(toggleHidden);
   const [result, setResult] = useFileRows(client, sid, query, hidden, expanded, show, revision);
   const tree = useRef<HTMLElement>(null);
   const [position, setPosition] = useVisitState(key('scroll'), 0);
@@ -248,16 +279,9 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
                 onClick={toggleHidden}>
                 <VisibilityIcon shown={hidden} />
               </Button>
-              {hasFiles && !query ? (
-                <Button variant="ghost" size="icon" aria-label="Browse files" aria-expanded={visible} className={toggleClass}
-                  onClick={() => setVisible(!visible)}>
-                  <FileTreeIcon />
-                </Button>
-              ) : <Button variant="ghost" size="icon" aria-label={collapse ? 'Collapse all folders' : 'Expand visible folders'}
-                aria-expanded={!query && collapse} className={toggleClass}
-                disabled={!!query || !paths.size} onClick={() => setExpanded(collapse ? new Set() : paths)}>
-                {collapse ? <CollapseAllIcon /> : <ExpandAllIcon />}
-              </Button>}
+              <TreeButton browse={!!hasFiles && !query} visible={visible} onVisible={() => setVisible(!visible)}
+                collapse={collapse} searching={!!query} empty={!paths.size}
+                onFold={() => setExpanded(collapse ? new Set() : paths)} />
             </>
           )}
         />

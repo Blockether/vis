@@ -556,6 +556,7 @@ function Spaces({ target, isVisible }: { target: (element: HTMLDivElement | null
   const [open, setOpen] = useState(() => readProjectFold('spaces') ?? true);
   const [present, setPresent] = useState(false);
   const [asked, ask] = useState<{ id: string }>();
+  const revealed = useRef<{ id: string }>(undefined);
   const holder = useRef<HTMLDivElement | null>(null);
   const find = (id: string) => holder.current?.querySelector(`[${MOTION_KEY}="${CSS.escape(`group:${id}`)}"]`);
   useEffect(() => onSpaceReveal(id => {
@@ -567,10 +568,10 @@ function Spaces({ target, isVisible }: { target: (element: HTMLDivElement | null
   // A list behind a session gets its old scroll position back when it returns.
   // Wait for that, then scroll to the Space, once.
   useEffect(() => {
-    if (!asked || !isVisible) return;
+    if (!asked || !isVisible || revealed.current === asked) return;
+    revealed.current = asked;
     forgetListScroll();
     find(asked.id)?.scrollIntoView({ block: 'center' });
-    ask(undefined);
   }, [asked, isVisible]);
   const bind = useCallback((element: HTMLDivElement | null) => {
     target(element);

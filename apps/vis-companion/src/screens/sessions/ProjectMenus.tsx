@@ -1,3 +1,4 @@
+import type { GatewayClient } from '../../lib/gateway';
 import { useEffect, useState } from 'react';
 import {
   DropdownMenu,
@@ -357,47 +358,79 @@ function ManageProjectMenu({ view }: { view: ProjectView }) {
   );
 }
 
-// Ask only for an open menu. One row and one shelf give both archive totals.
+/** One row and one shelf give both archive totals. */
+async function readArchives(api: GatewayClient, root: string, withGroups: boolean, signal: AbortSignal) {
+  const window = { limit: 1, offset: 0 };
+  const page = await api.listProjectPage(root, 1, '', new Map(), signal, false, 'only', window, false, 1);
+  const wall = withGroups && !signal.aborted
+    ? page.groupPage ?? await api.listSessionGroups(root, signal, 'only', window)
+    : null;
+  return { sessions: page.total > 0, groups: (wall?.total ?? 0) > 0 };
+}
+
+// Ask only for an open menu.
 function useArchives(view: ProjectView) {
   const { root, conn, getClient } = view.projectSource;
   const { isInProjectMenu } = view.projectLayout.groupView;
   const [archives, setArchives] = useState({ sessions: false, groups: false });
   useEffect(() => {
     const control = new AbortController();
-    const { signal } = control;
-    const window = { limit: 1, offset: 0 };
-    async function read() {
-      const api = getClient(conn);
-      const page = await api.listProjectPage(root, 1, '', new Map(), signal, false, 'only', window, false, 1);
-      if (signal.aborted) return;
-      const wall = isInProjectMenu
-        ? page.groupPage ?? await api.listSessionGroups(root, signal, 'only', window)
-        : null;
-      if (!signal.aborted) setArchives({ sessions: page.total > 0, groups: (wall?.total ?? 0) > 0 });
-    }
-    void read().catch(() => {
+    void readArchives(getClient(conn), root, isInProjectMenu, control.signal)
       // A failed read cannot establish that the archive is empty.
-      if (!signal.aborted) setArchives({ sessions: true, groups: true });
-    });
+      .catch(() => ({ sessions: true, groups: true }))
+      .then((found) => {
+        if (!control.signal.aborted) setArchives(found);
+      });
     return () => control.abort();
   }, [root, conn, getClient, isInProjectMenu]);
   return archives;
 }
 
+function ArchivedItems({ view }: { view: ProjectView }) {
+  const { isSessionRevealed } = view.pageWindow;
+  const { revealGroups, revealSessions } = view.groupPages;
+  const { setMenu } = view.groupMenu;
+  const { groupView } = view.projectLayout;
+  const archives = useArchives(view);
+  const showSessions = isSessionRevealed || archives.sessions;
+  const showGroups = groupView.isInProjectMenu && archives.groups;
+  if (!showSessions && !showGroups) return null;
+  return (
+    <>
+      <DropdownMenuSeparator className={COMPACT_MENU.separator} />
+      {showSessions && (
+        <DropdownMenuItem {...projectItem}
+          title={isSessionRevealed ? 'Hide archived sessions' : 'Show archived sessions'}
+          icon={<ArchiveIcon className="size-3.5" />}
+          onSelect={() => {
+            revealSessions(!isSessionRevealed);
+            setMenu(null);
+          }}
+        />
+      )}
+      {showGroups && (
+        <DropdownMenuItem {...projectItem}
+          title="Show archived Private Spaces"
+          icon={<ArchiveIcon />}
+          onSelect={() => {
+            revealGroups(true);
+            setMenu(null);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
 function ProjectMenu({ view }: { view: ProjectView }) {
   const { projectActions } = view.props;
   const { root, sessions, conn, rowActions, importSnapshot } = view.projectSource;
-  const { isSessionRevealed, isSessionRevealing } = view.pageWindow;
-  const { revealGroups, revealSessions } = view.groupPages;
+  const { isSessionRevealing } = view.pageWindow;
   const { searching } = view.disclosure;
   const { listed } = view.selectionScope;
   const { setMenu, startSelectMode, failure, isBusy, goTo } = view.groupMenu;
   const { archiveAll } = view.groupActions;
   const { batch } = view.projectPicks;
-  const { groupView } = view.projectLayout;
-  const archives = useArchives(view);
-  const showSessions = isSessionRevealed || archives.sessions;
-  const showGroups = groupView.isInProjectMenu && archives.groups;
   const canArchive = rowActions.commands.archive && !isSessionRevealing &&
     (searching ? sessions.length : view.projectSource.tally.count) > 0;
   return (
@@ -420,27 +453,7 @@ function ProjectMenu({ view }: { view: ProjectView }) {
           importSnapshot(conn, root);
         }}
       />
-      {(showSessions || showGroups) && <DropdownMenuSeparator className={COMPACT_MENU.separator} />}
-      {showSessions && (
-        <DropdownMenuItem {...projectItem}
-          title={isSessionRevealed ? 'Hide archived sessions' : 'Show archived sessions'}
-          icon={<ArchiveIcon className="size-3.5" />}
-          onSelect={() => {
-            revealSessions(!isSessionRevealed);
-            setMenu(null);
-          }}
-        />
-      )}
-      {showGroups && (
-        <DropdownMenuItem {...projectItem}
-          title="Show archived Private Spaces"
-          icon={<ArchiveIcon />}
-          onSelect={() => {
-            revealGroups(true);
-            setMenu(null);
-          }}
-        />
-      )}
+      <ArchivedItems view={view} />
       {(projectActions || canArchive) && (
         <DropdownMenuSeparator className={COMPACT_MENU.separator} />
       )}

@@ -4,7 +4,7 @@ import { storyStep } from '../dev/story-steps';
 import { renderSessionScreen, sessionFixture, subscriptionHub } from '../screens/session-screen-harness';
 import type { QueuedTurn, QueuedTurnDeliver } from '../lib/types';
 import type { SceneView } from './registry';
-import { live as liveTeam } from './team-block';
+import { live as liveTeam } from './team-data';
 
 function mountFooter(state: string) {
   const team = state !== 'running' && state !== 'queued';

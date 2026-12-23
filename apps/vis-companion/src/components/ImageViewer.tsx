@@ -43,7 +43,8 @@ import { ColorPicker } from '@/components/ui/color-picker';
 import { Button } from '@/components/ui/button';
 import { DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { COMPACT_MENU, PANEL_SIZES } from '@/components/ui/menu-sizes';
-import { CropFrame, CropTools, cropTransform, initialCrop } from './CropFrame';
+import { CropFrame, CropTools } from './CropFrame';
+import { cropTransform, initialCrop, type CropOptions } from '../lib/crop';
 import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
 import { useGalleryStep, type GalleryPicture } from '../lib/gallery-state';
@@ -273,6 +274,19 @@ export function ImageViewer({
     if (image) annotationRef.current?.fit(image.naturalWidth, image.naturalHeight);
   }
 
+  async function trim(image: HTMLImageElement, part: Rect) {
+    const options = cropTransform(editor.options);
+    const layer = annotationRef.current;
+    const transform = options.turns !== 0 || options.flipped;
+    const blob = await flattenAnnotations(image, transform ? layer?.canvas() ?? null : null, part, options);
+    const size = partPixels(part, image.naturalWidth, image.naturalHeight);
+    if (options.turns % 2) [size.width, size.height] = [size.height, size.width];
+    const cropMarks = (url: string) => layer?.crop(
+      part.x * image.naturalWidth, part.y * image.naturalHeight, size.width, size.height, url, transform,
+    );
+    return { blob, size, cropMarks };
+  }
+
   async function applyCrop() {
     const image = imageRef.current;
     const part = crop;
@@ -281,18 +295,10 @@ export function ImageViewer({
     setError('');
     setStatus('Trimming…');
     try {
-      const transformOptions = cropTransform(editor.options);
-      const { turns, flipped } = transformOptions;
-      const layer = annotationRef.current;
-      const transform = turns !== 0 || flipped;
-      const blob = await flattenAnnotations(image, transform ? layer?.canvas() ?? null : null, part, transformOptions);
+      const { blob, size, cropMarks } = await trim(image, part);
       const url = URL.createObjectURL(blob);
       trimUrlsRef.current.push(url);
-      const size = partPixels(part, image.naturalWidth, image.naturalHeight);
-      if (turns % 2) [size.width, size.height] = [size.height, size.width];
-      if (layer) layer.crop(
-        part.x * image.naturalWidth, part.y * image.naturalHeight, size.width, size.height, url, transform,
-      );
+      cropMarks(url);
       beforeCrop.current = null;
       reset();
       setCrop(null);
@@ -488,6 +494,58 @@ function SelectionTools({ isText, onEdit, onDelete }: {
   );
 }
 
+/** Crop turns the picture in its frame. A quarter turn swaps the size limits. */
+function cropLayout(options: CropOptions) {
+  const { turns, flipped } = cropTransform(options);
+  const height = 'calc(100cqh - var(--layout-header) - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 48px)';
+  const sideways = turns % 2 === 1;
+  return {
+    stage: {
+      translate: '0 -24px',
+      rotate: -90 * turns + 'deg',
+      scale: flipped ? (sideways ? '1 -1' : '-1 1') : undefined,
+    },
+    picture: { maxWidth: sideways ? height : '100cqw', maxHeight: sideways ? '100cqw' : height },
+  };
+}
+
+function ViewerAnnotations({ editor, active, zoom, onCropRestore }: {
+  editor: ReturnType<typeof useImageEditor>;
+  active: boolean;
+  zoom: number;
+  onCropRestore: (url: string | null) => void;
+}) {
+  const {
+    panel, redrawing, setPanel, imageRef, annotationRef, penColor, textColor, tool,
+    setSelection, setStrokeCount, setCanUndo, setCanRedo,
+  } = editor;
+  return (
+    <AnnotationLayer
+      ref={annotationRef}
+      active={active}
+      redraw={redrawing}
+      color={penColor}
+      textColorAt={(x, y) => {
+        if (textColor) return textColor;
+        const image = imageRef.current;
+        return contrastingText(image && imageColourAt(image, x, y));
+      }}
+      tool={tool}
+      zoom={zoom}
+      onCropRestore={onCropRestore}
+      onSelectionChange={(style) => {
+        setSelection(style);
+        if (!style && (panel === 'colour' || redrawing)) setPanel(null);
+      }}
+      onStrokesChange={setStrokeCount}
+      onUndoChange={setCanUndo}
+      onRedoChange={setCanRedo}
+      label="Image annotation layer"
+      className="absolute inset-0 size-full"
+    />
+  );
+}
+
 function ImageViewport({
   children,
   editor, editable, handlers, sampleColour, viewportRef, transformedRef, scale, shown, fitAnnotations,
@@ -510,12 +568,8 @@ function ImageViewport({
   setStatus: React.Dispatch<React.SetStateAction<string>>;
   setError: React.Dispatch<React.SetStateAction<string>>;
 }) {
-  const {
-    panel, redrawing, crop, setPanel, imageRef, annotationRef, penColor, textColor, tool,
-    setSelection, setStrokeCount, setCanUndo, setCanRedo, setCrop,
-  } = editor;
-  const { turns, flipped } = cropTransform(editor.options);
-  const cropHeight = 'calc(100cqh - var(--layout-header) - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 48px)';
+  const { panel, redrawing, crop, setPanel, imageRef, setCrop } = editor;
+  const cropStyles = crop ? cropLayout(editor.options) : null;
   return (
     <div
       data-slot="viewer-stage"
@@ -551,11 +605,7 @@ function ImageViewport({
       <div ref={transformedRef} className={cn('relative inline-block', ZOOMED_CLASS, editable && 'outline outline-muted')}
         style={editable ? {
           outlineWidth: 1 / scale,
-          ...(crop && {
-            translate: '0 -24px',
-            rotate: -90 * turns + 'deg',
-            scale: flipped ? (turns % 2 ? '1 -1' : '-1 1') : undefined,
-          }),
+          ...cropStyles?.stage,
         } : undefined}>
         <img
           ref={imageRef}
@@ -563,42 +613,18 @@ function ImageViewport({
           alt={shown.name}
           draggable={false}
           onLoad={fitAnnotations}
-          style={crop ? {
-            maxWidth: turns % 2 ? cropHeight : '100cqw',
-            maxHeight: turns % 2 ? '100cqw' : cropHeight,
-          } : undefined}
+          style={cropStyles?.picture}
           className="block max-h-[calc(100cqh-var(--layout-header)-env(safe-area-inset-top)-env(safe-area-inset-bottom))] max-w-[100cqw] select-none object-contain"
         />
-        {editable ? (
-          <AnnotationLayer
-            ref={annotationRef}
-            active={drawing}
-            redraw={redrawing}
-            color={penColor}
-            textColorAt={(x, y) => {
-              if (textColor) return textColor;
-              const image = imageRef.current;
-              return contrastingText(image && imageColourAt(image, x, y));
-            }}
-            tool={tool}
-            zoom={scale}
+        {editable && (
+          <ViewerAnnotations editor={editor} active={drawing} zoom={scale}
             onCropRestore={(url) => {
               setTrimmed(url ? { src: url, name: untrimmed.name } : null);
               reset();
               setStatus('');
               setError('');
-            }}
-            onSelectionChange={(style) => {
-              setSelection(style);
-              if (!style && (panel === 'colour' || redrawing)) setPanel(null);
-            }}
-            onStrokesChange={setStrokeCount}
-            onUndoChange={setCanUndo}
-            onRedoChange={setCanRedo}
-            label="Image annotation layer"
-            className="absolute inset-0 size-full"
-          />
-        ) : null}
+            }} />
+        )}
         {crop && <CropFrame area={crop} onChange={setCrop} options={editor.options} />}
       </div>
       {children}

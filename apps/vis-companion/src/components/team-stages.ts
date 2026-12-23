@@ -1,3 +1,5 @@
+import { useId } from 'react';
+import { useChunkDisclosure } from '../lib/chunk-hold';
 import type { Subagent } from '../lib/types';
 
 type Stage = {
@@ -100,3 +102,10 @@ export function stageLayout(graph: ReturnType<typeof stageGraph>, available: num
   }
   return { width, height, point, path };
 }
+
+export function useTeamStages() {
+  const [open, setOpen] = useChunkDisclosure('team-stages');
+  return { id: useId(), open, setOpen };
+}
+
+export type StageControl = ReturnType<typeof useTeamStages>;

@@ -39,17 +39,28 @@ const GOAL_STATUS = Object.fromEntries(GOAL_STATUSES.map(({ status, title }) => 
 
 
 /** Active wall time includes tools; inactive goals keep their persisted duration. */
-function GoalMark({ goal, commands }: { goal: SessionGoal; commands: SessionHeaderCommands }) {
-  const [at, setAt] = useState<MenuPosition | null>(null);
-  const now = useClock(goal.status === 'active' || (!!at && (goal.status === 'paused' || goal.status === 'blocked')));
-  const elapsed =
-    goal.time_used_ms + (goal.status === 'active' ? Math.max(0, now - goal.updated_at) : 0);
+function goalDuration({ time_used_ms, status, updated_at }: SessionGoal, now: number) {
+  const elapsed = time_used_ms + (status === 'active' ? Math.max(0, now - updated_at) : 0);
   const seconds = Math.floor(elapsed / 1_000);
   const hours = Math.floor(seconds / 3_600);
   const minutes = Math.floor(seconds / 60) % 60;
   const mm = hours ? String(minutes).padStart(2, '0') : minutes;
   const ss = String(seconds % 60).padStart(hours || minutes ? 2 : 1, '0');
-  const duration = `${hours ? `${hours}h ` : ''}${hours || minutes ? `${mm}m ` : ''}${ss}s`;
+  return `${hours ? `${hours}h ` : ''}${hours || minutes ? `${mm}m ` : ''}${ss}s`;
+}
+
+const GOAL_MARKS = {
+  active: { Icon: Play, ink: 'text-ok' },
+  paused: { Icon: Pause, ink: 'text-warn' },
+  blocked: { Icon: CircleAlert, ink: 'text-err-ink' },
+  budget_limited: { Icon: TimerOff, ink: 'text-warn' },
+  cancelled: { Icon: CircleX, ink: 'text-err-ink' },
+};
+
+function GoalMark({ goal, commands }: { goal: SessionGoal; commands: SessionHeaderCommands }) {
+  const [at, setAt] = useState<MenuPosition | null>(null);
+  const now = useClock(goal.status === 'active' || (!!at && (goal.status === 'paused' || goal.status === 'blocked')));
+  const duration = goalDuration(goal, now);
   const label = `Goal: ${GOAL_STATUS[goal.status]} - ${duration}`;
   const trigger = useRef<HTMLButtonElement>(null);
   const details = useRef<HTMLDivElement>(null);
@@ -69,11 +80,7 @@ function GoalMark({ goal, commands }: { goal: SessionGoal; commands: SessionHead
     return () => window.removeEventListener('keydown', close, true);
   }, [at, hidden]);
   if (hidden) return null;
-  const Icon = {
-    active: Play, paused: Pause, blocked: CircleAlert, budget_limited: TimerOff, cancelled: CircleX,
-  }[status];
-  const ink = goal.status === 'active' ? 'text-ok'
-    : goal.status === 'blocked' || goal.status === 'cancelled' ? 'text-err-ink' : 'text-warn';
+  const { Icon, ink } = GOAL_MARKS[status];
   return (
     <div className="flex shrink-0 items-center border-x border-edge-strong px-(--layout-sm)">
       <Button ref={trigger} variant="plain" title={label} aria-label={label}

@@ -7,10 +7,10 @@ import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AgentDock } from '../components/AgentDock';
 import { type ArrowMode, TeamArrows, TeamView } from '../components/team-view';
-import { type LeaderLane, TurnAgents } from '../components/AgentTeam';
+import { TurnAgents } from '../components/AgentTeam';
+import { exampleTeam, started } from './team-example';
 import { getAppearance, watchAppearance, watchThemePref } from '../lib/storage';
 import { paintAppearance, paintStoredTheme, paintThemePref } from '../lib/theme';
-import type { Subagent } from '../lib/types';
 import '../index.css';
 
 paintStoredTheme();
@@ -18,7 +18,6 @@ watchThemePref(paintThemePref);
 watchAppearance(paintAppearance);
 void getAppearance().then(paintAppearance);
 
-const started = Date.now() - 378000;
 const noop = () => {};
 function PreviewComposer({ live }: { live: boolean }) {
   const ref = useRef<ComposerEditorElement>(null);
@@ -41,90 +40,48 @@ function PreviewComposer({ live }: { live: boolean }) {
     </div>
   </div>;
 }
-function exampleAgents(turn: string, live: boolean, issues: boolean) {
-  return [
-    'Biblioteka `vis-lang-python` przeniesiona do `crates/lang/`.',
-    'Dodano `vis-lang-javascript`. Clippy i testy przeszły.',
-    live ? 'Uruchamiam `npm test`, potem sprawdzę lint.' : 'Testy i lint przeszły.',
-  ].map((text, i): Subagent => {
-    const running = live && i === 2;
-    const created = started + (i === 2 ? 363000 : 0);
-    const duration = [322000, 360000, 57000][i];
-    const detail = issues && i === 0 ? 'Kompilacja przerwana. Brakuje zależności quick-xml.' :
-      issues && i === 1 ? 'Zadanie anulowane przed uruchomieniem testów.' : text;
-    return {
-      parent_id: 'leader', leader_id: 'leader', team_id: turn, session_id: turn + i,
-      after: i === 2 ? (issues ? ['a1'] : ['a1', 'a2']) : [],
-      id: 'a' + (i + 1), role: 'implement', task: detail, title: ['Integracja Pythona', 'Integracja JavaScriptu', 'Weryfikacja zmian'][i], created_at: created,
-      iteration_budget: 40, iterations_used: 12, provider: 'p', model: 'm',
-      ...(issues && i === 0 ? {status: 'completed', outcome: 'failed', result: detail, worked_ms: duration, finished_at: created + duration} :
-        issues && i === 1 ? {status: 'cancelled', worked_ms: duration, finished_at: created + duration} :
-        running ? {status: 'running', busy_started_at: created, note: text} :
-        {status: 'completed', outcome: 'passed', result: text, worked_ms: duration, finished_at: created + duration}),
-    } as Subagent;
-  });
+function Request() {
+  return <div className="space-y-(--layout-sm) pt-(--layout-sm)">
+    <div className="text-dialog-hint">You</div>
+    <p>Zintegruj Pythona i JavaScript, a potem sprawdź zmiany.</p>
+    <div className="pt-(--layout-sm) text-dialog-hint">Vis</div>
+  </div>;
 }
-function exampleLeader(live: boolean, issues: boolean) {
-  return { start: started - 317000, waits: [], ...(live ?
-    {note: issues ? 'Czekam jeszcze na wynik weryfikacji.' : 'Czekam na wynik testów, żeby zbudować całość.'} :
-    {end: started + 420000, note: issues ? 'Weryfikacja zakończona. Integracja pozostała niepełna.' : 'Python i JavaScript zintegrowane. Kompilacja zakończona.'}) };
+
+/** The answer after the finished team. */
+function Answer({ five, issues, waiting }: { five: boolean; issues: boolean; waiting: boolean }) {
+  return <>
+    {five && <p className="pb-(--layout-md)">Pakiet zawiera obie integracje i zaktualizowaną dokumentację. Testy integracyjne przeszły.</p>}
+    {issues && <p className="pb-(--layout-md)">Testy istniejącego kodu przeszły. Kompilację Pythona zatrzymał brak <code>quick-xml</code>, a zadanie JavaScriptu zostało anulowane.</p>}
+    {waiting && <p>Obie integracje gotowe. Testy i lint przeszły.</p>}
+  </>;
+}
+
+function exampleTitle(live: boolean, detailed: boolean) {
+  if (detailed) return live ? 'W trakcie · nad polem wiadomości' : 'Po zakończeniu · w transkrypcie';
+  return live ? 'W trakcie' : 'Zakończony';
+}
+
+function exampleClock(turn: string, live: boolean, five: boolean) {
+  if (live) return { turn_id: turn, worked_ms: 0, busy_started_at: started };
+  return { turn_id: turn, worked_ms: five ? 530000 : 420000 };
 }
 
 function Example({ live, issues, waiting, five, comparison }: { comparison?: boolean; five: boolean; live: boolean; issues: boolean; waiting: boolean }) {
   const detailed = issues || waiting || five;
-  const turn = live ? 'live' : 'done';
   const [selected, select] = useState('');
-  const agents = exampleAgents(turn, live, issues);
-  const leader: LeaderLane = exampleLeader(live, issues);
-  if (waiting && live) {
-    leader.note = 'Integruję oba moduły równolegle.';
-    for (const [index, agent] of agents.entries()) {
-      agent.status = index === 2 ? 'waiting' : 'running';
-      agent.created_at = started + index * 12000;
-      agent.busy_started_at = index === 2 ? undefined : agent.created_at;
-      agent.note = ['Sprawdzam importy w `vis-lang-python`.', 'Podłączam moduł do hosta.'][index];
-      agent.task = agent.note ?? 'Weryfikacja zmian';
-      delete agent.finished_at;
-      delete agent.worked_ms;
-      delete agent.outcome;
-      delete agent.result;
-    }
-  }
-  if (five) {
-    leader.note = live ? 'Pracuję równolegle nad integracjami i dokumentacją.' : 'Obie integracje przeszły testy. Pakiet jest gotowy.';
-    const titles = ['Integracja Pythona', 'Integracja JavaScriptu', 'Testy integracyjne', 'Dokumentacja', 'Budowa pakietu'];
-    const notes = ['Sprawdzam importy.', 'Podłączam moduł do hosta.', '', 'Aktualizuję przykłady.', ''];
-    const starts = [0, 12000, 380000, 24000, 488000];
-    const ends = [340000, 380000, 462000, 488000, 530000];
-    const dependencies = [[], [], ['a1', 'a2'], [], ['a3', 'a4']];
-    agents.splice(0, agents.length, ...titles.map((title, i): Subagent => ({
-      ...agents[0], title, task: title, session_id: turn + i, id: 'a' + (i + 1), after: dependencies[i],
-      created_at: started + i, resumed_at: live && !notes[i] ? undefined : started + starts[i], finished_at: live ? undefined : started + ends[i],
-      status: live ? (dependencies[i].length ? 'waiting' : 'running') : 'completed',
-      outcome: live ? undefined : 'passed', result: undefined, note: live ? notes[i] : undefined,
-      busy_started_at: live && notes[i] ? started + starts[i] : undefined,
-      worked_ms: live ? undefined : ends[i] - starts[i],
-    })));
-    leader.start = started;
-    if (!live) { leader.end = started + 530000; leader.note = ''; }
-  }
-  const clock = {turn_id: turn, worked_ms: live ? 0 : five ? 530000 : 420000, busy_started_at: live ? started : undefined};
+  const { turn, agents, leader } = exampleTeam({ live, issues, waiting, five });
+  const clock = exampleClock(turn, live, five);
   const props = {agents, leader, onOpen: (sid: string) => select(selected === sid ? '' : sid)};
   return <div className="space-y-(--layout-sm)">
-    <h2 className="face-app type-detail emphasis-strong">{detailed ? (live ? 'W trakcie · nad polem wiadomości' : 'Po zakończeniu · w transkrypcie') : live ? 'W trakcie' : 'Zakończony'}</h2>
-    {!comparison && detailed && !live && <div className="space-y-(--layout-sm) pt-(--layout-sm)">
-      <div className="text-dialog-hint">You</div>
-      <p>Zintegruj Pythona i JavaScript, a potem sprawdź zmiany.</p>
-      <div className="pt-(--layout-sm) text-dialog-hint">Vis</div>
-    </div>}
+    <h2 className="face-app type-detail emphasis-strong">{exampleTitle(live, detailed)}</h2>
+    {!comparison && detailed && !live && <Request/>}
     {live ? <AgentDock {...props} sid="leader" runningTurnId={turn} clocks={new Map([[turn, clock]])}/> :
       <TurnAgents {...props} clock={clock}/>}
     {selected && <div className="border-l border-edge-strong pl-(--layout-md) face-app type-detail text-dialog-hint">
       {agents.find(agent => agent.session_id === selected)?.task.replaceAll('`', '')}
     </div>}
-    {five && !live && <p className="pb-(--layout-md)">Pakiet zawiera obie integracje i zaktualizowaną dokumentację. Testy integracyjne przeszły.</p>}
-    {issues && !live && <p className="pb-(--layout-md)">Testy istniejącego kodu przeszły. Kompilację Pythona zatrzymał brak <code>quick-xml</code>, a zadanie JavaScriptu zostało anulowane.</p>}
-    {waiting && !live && <p>Obie integracje gotowe. Testy i lint przeszły.</p>}
+    {!live && <Answer five={five} issues={issues} waiting={waiting}/>}
     {detailed && <PreviewComposer live={live}/>}
   </div>;
 }

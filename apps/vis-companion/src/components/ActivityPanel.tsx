@@ -1138,26 +1138,33 @@ function LanguageLogo({ language }: { language: string }) {
     : <img data-language-logo={language} aria-hidden="true" alt="" className={`${iconSize.lg} shrink-0`} src={src} />;
 }
 
+/** The logo names the language, so the text shows only the target. */
+function TestName({ language, lead }: { language: string; lead: string }) {
+  const target = lead.slice(language.length + 3);
+  return <>
+    <span className="sr-only">{language}</span>
+    {target && <span className="min-w-0 truncate" title={lead}>{target}</span>}
+  </>;
+}
+
 function StepName({ row, step, labelGivesWay }: StepProps & { labelGivesWay: boolean }) {
-  const { presentation, lead, rich, groupedShell, headline } = step;
+  const { presentation, lead, rich } = step;
   const language = testLanguage(row);
   if (language && !presentation?.trail?.length && (lead === language || lead.startsWith(language + ' · '))) {
-    const target = lead.slice(language.length + 3);
-    return <>
-      <span className="sr-only">{language}</span>
-      {target && <span className="min-w-0 truncate" title={lead}>{target}</span>}
-    </>;
+    return <TestName language={language} lead={lead} />;
   }
-  return presentation?.trail?.length ? (
-    <ActivityHeadline headline={lead} trail={presentation.trail} className={labelGivesWay ? 'shrink-[100]' : ''} />
-  ) : (
-    <span
-      className={`min-w-0 ${rich ? '[overflow-wrap:anywhere]' : 'truncate'} ${labelGivesWay ? 'shrink-[100]' : ''}`}
-      title={groupedShell ? lead : lead === headline ? activityStepHeadline(row) : undefined}
-    >
+  const shrink = labelGivesWay ? 'shrink-[100]' : '';
+  if (presentation?.trail?.length) return <ActivityHeadline headline={lead} trail={presentation.trail} className={shrink} />;
+  return (
+    <span className={`min-w-0 ${rich ? '[overflow-wrap:anywhere]' : 'truncate'} ${shrink}`} title={stepNameTitle(row, step)}>
       {lead}
     </span>
   );
+}
+
+function stepNameTitle(row: ActivityRow, { groupedShell, lead, headline }: StepDetails) {
+  if (groupedShell) return lead;
+  return lead === headline ? activityStepHeadline(row) : undefined;
 }
 
 function StepLabel({ row, step, labelGivesWay }: StepProps & { labelGivesWay: boolean }) {
@@ -1538,30 +1545,37 @@ function mergePatchRows(rows: readonly ActivityRow[]): ActivityRow[] {
   });
 }
 
+function GroupFacts({ facts, states, failed }: { facts: string; states: ReturnType<typeof groupStates>; failed: boolean }) {
+  return (
+    <span className={`ml-auto min-w-0 break-words text-right type-trace-caption ${failed ? 'text-err-ink' : 'text-dialog-hint'}`}>
+      {facts}
+      {states.length > 0 && (
+        <>
+          {facts && <span className="sr-only"> · </span>}
+          <span className={facts ? 'ml-(--layout-gap)' : undefined}><ActivityTally parts={states} /></span>
+        </>
+      )}
+    </span>
+  );
+}
+
+function tallyFacts(rows: readonly ActivityRow[], lone?: ActivityRow) {
+  if (!lone) return { facts: groupFacts(rows), states: groupStates(rows), failed: false };
+  const { state, presentation } = lone;
+  return { facts: presentation?.summary ?? '', states: [], failed: state === 'failed' || presentation?.verdict === 'failed' };
+}
+
 function GroupTally({ group, lone }: { group: OperationGroup; lone?: ActivityRow }) {
   const running = group.rows.filter((row) => row.state === 'running').length;
-  const facts = lone ? (lone.presentation?.summary ?? '') : groupFacts(group.rows);
-  const states = lone ? [] : groupStates(group.rows);
   // The counts ride in the disclosure's tally, after the chevron, so the mark that opens
   // this group stands beside the group's own name and keeps its secondary ink.
-  const failedLone = lone && (lone.state === 'failed' || lone.presentation?.verdict === 'failed');
+  const { facts, states, failed } = tallyFacts(group.rows, lone);
   const tests = group.rows.every((row) => isTestRun(row) && rowTally(row));
   const hasFacts = Boolean(facts) || states.length > 0;
   const duration = tests ? null : groupDuration(group.rows);
   return <>
-    {tests ? (
-      <TestCounts rows={group.rows} />
-    ) : hasFacts && (
-      <span className={`ml-auto min-w-0 break-words text-right type-trace-caption ${failedLone ? 'text-err-ink' : 'text-dialog-hint'}`}>
-        {facts}
-        {states.length > 0 && (
-          <>
-            {facts && <span className="sr-only"> · </span>}
-            <span className={facts ? 'ml-(--layout-gap)' : undefined}><ActivityTally parts={states} /></span>
-          </>
-        )}
-      </span>
-    )}
+    {tests && <TestCounts rows={group.rows} />}
+    {!tests && hasFacts && <GroupFacts facts={facts} states={states} failed={failed} />}
     {duration && <ActivityDuration duration={duration} className={hasFacts ? undefined : 'ml-auto'} />}
     {running > 0 && <RunningCount count={running} className={tests || hasFacts ? undefined : 'ml-auto'} />}
   </>;

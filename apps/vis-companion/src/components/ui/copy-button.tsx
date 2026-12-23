@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type ButtonHTMLAttributes,
+  type ComponentProps,
   type MouseEvent,
   type ReactNode,
 } from 'react';
@@ -79,6 +80,32 @@ type CopyProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'type' | 'value' 
   children?: ReactNode;
 };
 
+const FIXED_ICON_INK = { idle: '', copying: '', copied: 'text-ok', error: 'text-err-ink' };
+
+/** The icon alone. A fixed icon keeps its glyph, shows the status in ink and reads a finished copy aloud. */
+function CopyGlyphButton({ icon, fixedIcon, status, className, children, ...props }: ComponentProps<typeof Button> & {
+  icon: ReactNode;
+  fixedIcon: ReactNode;
+  status: keyof typeof FIXED_ICON_INK;
+}) {
+  return (
+    <Button {...props} variant="ghost" className={cn(className, fixedIcon && FIXED_ICON_INK[status])}>
+      {fixedIcon ?? icon}
+      {fixedIcon && <span className="sr-only" role="status">{status === 'copied' ? props['aria-label'] : ''}</span>}
+      {children}
+    </Button>
+  );
+}
+
+function CopyFailure({ message }: { message: string }) {
+  if (!message) return null;
+  return <span role="alert" className="sr-only">{message} Try again.</span>;
+}
+
+function CopyValue({ compact, children }: { compact: boolean; children: ReactNode }) {
+  return <span className={cn('min-w-0 truncate', compact && 'hidden sm:inline')}>{children}</span>;
+}
+
 /**
  * Copy without activating the surrounding header. An icon shows the result.
  * Pass children to keep a value, such as a session ID, visible.
@@ -105,11 +132,7 @@ export const CopyButton = forwardRef<HTMLButtonElement, CopyProps>(function Copy
   const isDisabled = disabled || isCopying;
   const tapPress = useTapPress(copy, isDisabled, onPointerDown, onPointerUp);
   const { status, statusLabel, statusTitle } = copyStatus({ isCopying, isCopied, error, label, title });
-  const failure = error && !onError ? (
-    <span role="alert" className="sr-only">
-      {error} Try again.
-    </span>
-  ) : null;
+  const failure = <CopyFailure message={onError ? '' : error} />;
   const iconOnly = children === undefined;
   const compact = size === 'sm';
   const { icon } = copyGlyph({ iconOnly, compact, type, status });
@@ -122,30 +145,27 @@ export const CopyButton = forwardRef<HTMLButtonElement, CopyProps>(function Copy
 
   if (iconOnly && variant === 'default') {
     return (
-      <Button
+      <CopyGlyphButton
         ref={ref}
         aria-label={statusLabel}
         {...stateProps}
-        variant="ghost"
         size={compact ? 'icon' : 'icon-roomy'}
         onClick={copy}
         onPointerDown={onPointerDown}
         onPointerUp={onPointerUp}
-        className={cn(className, fixedIcon && isCopied && 'text-ok', fixedIcon && error && 'text-err-ink')}
+        className={className}
         {...props}
+        icon={icon}
+        fixedIcon={fixedIcon}
+        status={status}
       >
-        {fixedIcon ?? icon}
-        {fixedIcon && <span className="sr-only" role="status">{isCopied ? statusLabel : ''}</span>}
         {failure}
-      </Button>
+      </CopyGlyphButton>
     );
   }
 
   // The edge reaches into the outer gutter. The visible value keeps its narrower face.
   const face = iconOnly ? copyEdgeClass : copyValueVariants({ size, status });
-  const valueLabel = (content: ReactNode) => (
-    <span className={cn('min-w-0 truncate', compact && 'hidden sm:inline')}>{content}</span>
-  );
   return (
     <ButtonBase
       asChild={asChild}
@@ -159,8 +179,8 @@ export const CopyButton = forwardRef<HTMLButtonElement, CopyProps>(function Copy
     >
       {icon}
       {!iconOnly && (asChild
-        ? <Slottable child={children}>{valueLabel}</Slottable>
-        : valueLabel(children))}
+        ? <Slottable child={children}>{(content) => <CopyValue compact={compact}>{content}</CopyValue>}</Slottable>
+        : <CopyValue compact={compact}>{children}</CopyValue>)}
       {failure}
     </ButtonBase>
   );

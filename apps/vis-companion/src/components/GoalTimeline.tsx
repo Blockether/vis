@@ -75,13 +75,14 @@ export function GoalTimeline({ goal, now, jump, excerpt }: {
     const label = `${date.toLocaleString()} · ${status} · ${actors[entry.actor]} · ${reason}`;
     const id = entry.turn_id;
     const note = id && entry.actor === 'model' ? excerpt?.(id)?.trim() : undefined;
-    return { entry, ms, ink, date, label, note, open: id && jump ? () => jump(id) : undefined };
+    const key = JSON.stringify([entry.changed_at, entry.turn_id, entry.reason]);
+    return { key, entry, ms, ink, date, label, note, open: id && jump ? () => jump(id) : undefined };
   });
   return (
     <div className="mt-(--layout-sm)">
       <div aria-label="Goal intervals" role="group" className="flex h-5 items-stretch">
-        {rows.map(({ ms, ink, label, open }, i) => (
-          <Button key={i} variant="plain" title={label} aria-label={label} tabIndex={-1}
+        {rows.map(({ key, ms, ink, label, open }) => (
+          <Button key={key} variant="plain" title={label} aria-label={label} tabIndex={-1}
             disabled={!open} onClick={open} style={{ flexGrow: ms, flexBasis: 0 }}
             className={`group flex min-w-px items-center disabled:opacity-100 ${ink}`}>
             <span className="block h-1.5 w-full bg-current group-hover:h-2" />
@@ -92,9 +93,8 @@ export function GoalTimeline({ goal, now, jump, excerpt }: {
         <p className="type-trace-detail text-dialog-hint">Earlier changes unavailable</p>
       )}
       <ol className="-mx-(--layout-md) face-app type-team">
-        {rows.map(({ entry, date, ink, label, open, note }) => (
-          <GoalRow key={JSON.stringify([entry.changed_at, entry.turn_id, entry.reason])}
-            entry={entry} date={date} ink={ink} label={label} onJump={open} note={note} />
+        {rows.map(({ key, entry, date, ink, label, open, note }) => (
+          <GoalRow key={key} entry={entry} date={date} ink={ink} label={label} onJump={open} note={note} />
         ))}
       </ol>
     </div>

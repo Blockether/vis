@@ -118,35 +118,43 @@ function Invitation({ access, onBack }: Props) {
     </Button>}
     <section aria-label="People" className="flex min-w-0 flex-col gap-(--layout-gap) [overflow-wrap:anywhere]">
       <h2 className="emphasis-strong">People · <bdi>{access.machine}</bdi></h2>
-      {state.step === 'ready' && <Button onClick={issue}>Invite person</Button>}
-      {state.step === 'issuing' && <output>Creating invitation…</output>}
-      {state.step === 'invite' && <>
+      <InvitationStep state={state} show={show} issue={issue} scan={scan} decide={decide} />
+    </section>
+  </>;
+}
+
+function InvitationStep({ state, show, issue, scan, decide }: {
+  state: State;
+  show: (next: State) => void;
+  issue: () => void;
+  scan: (offer: Offer, code: string) => void;
+  decide: (allow: boolean) => void;
+}) {
+  switch (state.step) {
+    case 'ready':
+      return <Button onClick={issue}>Invite person</Button>;
+    case 'issuing':
+      return <output>Creating invitation…</output>;
+    case 'invite':
+      return <>
         <p>Ask the new member to scan this code in Companion. Then scan their return code.</p>
         <InvitationCode modules={state.offer.modules} />
         <Button onClick={() => show({ step: 'scan', offer: state.offer })}>Scan return QR</Button>
-      </>}
-      {state.step === 'scan' && <QrScanner onResult={code => scan(state.offer, code)}
-        onCancel={() => show({ step: 'invite', offer: state.offer })} />}
-      {state.step === 'checking' && <output>Checking request…</output>}
-      {'review' in state && <>
-        <p>Applicant name · <bdi>{state.review.name ?? 'Not provided'}</bdi></p>
-        <p>Join request · {state.review.surface} · {state.review.role}</p>
-        <details>
-          <summary>Technical details</summary>
-          <dl>
-            <dt>Person</dt><dd>{state.review.human}</dd>
-            <dt>Device</dt><dd>{state.review.client}</dd>
-            <dt>Request</dt><dd>{state.review.request}</dd>
-          </dl>
-        </details>
-        <div className="flex flex-wrap gap-(--layout-gap)">
-          <Button disabled={state.step === 'deciding'} onClick={() => decide(true)}>Approve</Button>
-          <Button disabled={state.step === 'deciding'} variant="outline" onClick={() => decide(false)}>Decline</Button>
-        </div>
-      </>}
-      {state.step === 'failed' && <p role="alert">Could not confirm the request. Check People before trying again.</p>}
-      {state.step === 'expired' && <p role="alert">Invitation expired</p>}
-      {state.step === 'added' && (
+      </>;
+    case 'scan':
+      return <QrScanner onResult={code => scan(state.offer, code)}
+        onCancel={() => show({ step: 'invite', offer: state.offer })} />;
+    case 'checking':
+      return <output>Checking request…</output>;
+    case 'review':
+    case 'deciding':
+      return <JoinRequest review={state.review} busy={state.step === 'deciding'} decide={decide} />;
+    case 'failed':
+      return <p role="alert">Could not confirm the request. Check People before trying again.</p>;
+    case 'expired':
+      return <p role="alert">Invitation expired</p>;
+    case 'added':
+      return (
         <ul aria-label="Members">
           <li className="flex flex-col gap-(--layout-xs)">
             <bdi className="emphasis-label">{state.member.name ?? state.member.human}</bdi>
@@ -154,8 +162,27 @@ function Invitation({ access, onBack }: Props) {
             <output className="type-control-caption text-muted">Member added</output>
           </li>
         </ul>
-      )}
-      {state.step === 'declined' && <output>Request declined</output>}
-    </section>
+      );
+    case 'declined':
+      return <output>Request declined</output>;
+  }
+}
+
+function JoinRequest({ review, busy, decide }: { review: Review; busy: boolean; decide: (allow: boolean) => void }) {
+  return <>
+    <p>Applicant name · <bdi>{review.name ?? 'Not provided'}</bdi></p>
+    <p>Join request · {review.surface} · {review.role}</p>
+    <details>
+      <summary>Technical details</summary>
+      <dl>
+        <dt>Person</dt><dd>{review.human}</dd>
+        <dt>Device</dt><dd>{review.client}</dd>
+        <dt>Request</dt><dd>{review.request}</dd>
+      </dl>
+    </details>
+    <div className="flex flex-wrap gap-(--layout-gap)">
+      <Button disabled={busy} onClick={() => decide(true)}>Approve</Button>
+      <Button disabled={busy} variant="outline" onClick={() => decide(false)}>Decline</Button>
+    </div>
   </>;
 }

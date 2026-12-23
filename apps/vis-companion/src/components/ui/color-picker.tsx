@@ -63,51 +63,67 @@ function ChannelFields({ format, hsv, onChange }: {
 }) {
   const values = channels(format, hsv);
   const labels = format === 'RGB' ? ['Red', 'Green', 'Blue'] : ['Hue degrees', 'Saturation percent', 'Lightness percent'];
-  const [draft, setDraft] = useState<{ index: number; text: string } | null>(null);
+  return labels.map((label, index) => (
+    <ChannelField key={label} label={label} caption={format[index]} value={Math.round(values[index])}
+      max={format === 'RGB' ? 255 : index === 0 ? 360 : 100}
+      unit={format === 'RGB' ? '' : index === 0 ? '°' : '%'}
+      hsv={hsv} onRestore={onChange}
+      onValue={next => {
+        const updated = [...values];
+        updated[index] = next;
+        onChange(fromChannels(format, updated, hsv.hue));
+      }} />
+  ));
+}
+
+function ChannelField({ label, caption, value, max, unit, hsv, onValue, onRestore }: {
+  label: string;
+  caption: string;
+  value: number;
+  max: number;
+  unit: string;
+  hsv: HSV;
+  onValue: (next: number) => void;
+  onRestore: (previous: HSV) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
   const original = useRef(hsv);
-  return labels.map((label, index) => {
-    const max = format === 'RGB' ? 255 : index === 0 ? 360 : 100;
-    const unit = format === 'RGB' ? '' : index === 0 ? '°' : '%';
-    const text = draft?.index === index ? draft.text : String(Math.round(values[index]));
-    const valid = (value: string) => /^\d{1,3}$/.test(value) && Number(value) <= max;
-    function change(next: string) {
-      setDraft({ index, text: next });
-      if (!valid(next)) return;
-      const updated = [...values];
-      updated[index] = Number(next);
-      onChange(fromChannels(format, updated, hsv.hue));
-    }
-    return (
-      <label key={label} className="grid min-w-0 flex-1 gap-(--layout-xs) text-center">
-        <Input aria-label={label} inputMode="numeric" role="spinbutton" value={text}
-          aria-valuemin={0} aria-valuemax={max} aria-valuenow={Math.round(values[index])}
-          title={label + ' (0–' + max + ')'} aria-invalid={!valid(text)} inputClassName={fieldInk}
-          onFocus={event => {
-            original.current = hsv;
-            event.currentTarget.select();
-          }}
-          onBlur={() => {
-            if (!valid(text)) onChange(original.current);
-            setDraft(null);
-          }}
-          onKeyDown={event => {
-            const input = event.currentTarget;
-            if (event.key === 'Enter' || event.key === 'Escape') {
-              event.preventDefault();
-              if (event.key === 'Escape') onChange(original.current);
-              input.blur();
-              return;
-            }
-            if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+  const text = draft ?? String(value);
+  const valid = (entry: string) => /^\d{1,3}$/.test(entry) && Number(entry) <= max;
+  function change(next: string) {
+    setDraft(next);
+    if (valid(next)) onValue(Number(next));
+  }
+  return (
+    <label className="grid min-w-0 flex-1 gap-(--layout-xs) text-center">
+      <Input aria-label={label} inputMode="numeric" role="spinbutton" value={text}
+        aria-valuemin={0} aria-valuemax={max} aria-valuenow={value}
+        title={label + ' (0–' + max + ')'} aria-invalid={!valid(text)} inputClassName={fieldInk}
+        onFocus={event => {
+          original.current = hsv;
+          event.currentTarget.select();
+        }}
+        onBlur={() => {
+          if (!valid(text)) onRestore(original.current);
+          setDraft(null);
+        }}
+        onKeyDown={event => {
+          const input = event.currentTarget;
+          if (event.key === 'Enter' || event.key === 'Escape') {
             event.preventDefault();
-            const step = (event.shiftKey ? 10 : 1) * (event.key === 'ArrowUp' ? 1 : -1);
-            change(String(Math.max(0, Math.min(max, Math.round(values[index]) + step))));
-          }}
-          onChange={event => change(event.currentTarget.value)} />
-        <span aria-hidden="true" className="text-dialog-hint">{format[index]}{unit}</span>
-      </label>
-    );
-  });
+            if (event.key === 'Escape') onRestore(original.current);
+            input.blur();
+            return;
+          }
+          if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+          event.preventDefault();
+          const step = (event.shiftKey ? 10 : 1) * (event.key === 'ArrowUp' ? 1 : -1);
+          change(String(Math.max(0, Math.min(max, value + step))));
+        }}
+        onChange={event => change(event.currentTarget.value)} />
+      <span aria-hidden="true" className="text-dialog-hint">{caption}{unit}</span>
+    </label>
+  );
 }
 
 function ColourEditor({ color, onColor, onPick }: {

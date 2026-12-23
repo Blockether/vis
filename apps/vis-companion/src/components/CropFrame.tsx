@@ -2,17 +2,10 @@ import { useRef } from 'react';
 import { Button } from './ui/button';
 import { Spinner } from './ui/spinner';
 import { CheckIcon, CloseIcon, FlipVerticalIcon, FlipIcon, RotateLeftIcon } from './icons';
+import { cropTransform, initialCrop, type CropOptions } from '../lib/crop';
 import type { Rect } from '../lib/zoom-pan';
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
-
-export const initialCrop = { turns: 0, horizontal: false, vertical: false, ratio: 0 };
-type Options = typeof initialCrop;
-
-// A vertical reflection is a half turn followed by a horizontal reflection.
-export function cropTransform({ turns, horizontal, vertical }: Options) {
-  return { turns: (turns + (vertical ? 2 : 0)) % 4, flipped: horizontal !== vertical };
-}
 
 function CropSeparator() {
   return (
@@ -25,14 +18,14 @@ export function CropTools({ options, change, area, onChange, imageRef, cancel, a
   cancel: () => void;
   apply: () => Promise<void>;
   busy: boolean;
-  options: Options;
-  change: (next: Options) => void;
+  options: CropOptions;
+  change: (next: CropOptions) => void;
   area: Rect;
   onChange: (area: Rect) => void;
   imageRef: React.RefObject<HTMLImageElement | null>;
 }) {
   const { ratio, turns, horizontal, vertical } = options;
-  function fit(next: Options) {
+  function fit(next: CropOptions) {
     change(next);
     const image = imageRef.current;
     if (!next.ratio || !image?.naturalWidth) return;
@@ -78,7 +71,7 @@ export function CropTools({ options, change, area, onChange, imageRef, cancel, a
 }
 
 /** Keep the frame in fractions of the original picture across resizes. */
-export function CropFrame({ area, onChange, options = initialCrop }: { options?: Options; area: Rect; onChange: (area: Rect) => void }) {
+export function CropFrame({ area, onChange, options = initialCrop }: { options?: CropOptions; area: Rect; onChange: (area: Rect) => void }) {
   const { turns, flipped } = cropTransform(options);
   const drag = useRef<{ id: number; x: number; y: number; handle: string; start: Rect } | null>(null);
   return (

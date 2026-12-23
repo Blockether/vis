@@ -1,5 +1,5 @@
 import { useSaveStatus } from '@/components/ui/use-save-status';
-import { type ReactNode, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { GatewayConn, SpeechPrefs, ThemePref, Toggle, ToggleGroup } from '../lib/types';
 import { GatewayClient } from '../lib/gateway';
@@ -254,6 +254,76 @@ function useThinkingPreferences(
   return { thinkingSave, appRows };
 }
 
+/** The saved preferences of this device, kept current with the other tabs. */
+function useStoredPreferences() {
+  const [appearance, setAppearance] = useState(loadAppearance);
+  const [pref, setPref] = useState<ThemePref>(AUTO_THEME_PREF);
+  const [speechPrefs, setSpeechPrefs] = useState<SpeechPrefs>(DEFAULT_SPEECH_PREFS);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const [theme, speech] = await Promise.all([getThemePref(), getSpeechPrefs()]);
+      if (cancelled) return;
+      setPref(theme);
+      setSpeechPrefs(speech);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // A choice in another tab: `main.tsx` paints it, and this marks it as the current one.
+  useEffect(() => watchThemePref(setPref), []);
+  useEffect(() => watchAppearance(setAppearance), []);
+  return { appearance, setAppearance, pref, setPref, speechPrefs, setSpeechPrefs };
+}
+
+function useSearchShortcut(searchInput: RefObject<HTMLInputElement | null>, setIsPageShown: (shown: boolean) => void) {
+  useEffect(() => {
+    // Handle the shortcut before the session search behind this dialog.
+    const findSetting = (event: KeyboardEvent) => {
+      if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented) return;
+      if (event.target instanceof Element && event.target.closest('input, textarea, [contenteditable="true"]')) return;
+      event.preventDefault();
+      const input = searchInput.current;
+      if (input?.getClientRects().length) input.focus();
+      else {
+        setIsPageShown(false);
+        requestAnimationFrame(() => searchInput.current?.focus());
+      }
+    };
+    window.addEventListener('keydown', findSetting, true);
+    return () => window.removeEventListener('keydown', findSetting, true);
+  }, [searchInput, setIsPageShown]);
+}
+
+function useOpenSection({ gateways, primaryUrl, providerMachineUrl, machineUrl }: Pick<
+  SettingsDialogProps, 'gateways' | 'primaryUrl' | 'providerMachineUrl' | 'machineUrl'
+>) {
+  // ONE SECTION AT A TIME. A route names its machine and section; else the machine
+  // the app talks to opens on its General page. On a phone the list shows first.
+  const [selectedId, setSelectedId] = useState<string | undefined>(() => {
+    const routed = gateways.find((conn) => conn.url === providerMachineUrl || conn.url.replace(/\/+$/, '') === machineUrl)
+      ?? gateways.find((conn) => conn.url === primaryUrl)
+      ?? gateways[0];
+    return routed && machineId(routed);
+  });
+  const selected = gateways.find((conn) => machineId(conn) === selectedId) ?? gateways[0];
+  // Opening a machine in the list never changes the page beside it.
+  const [expandedId, setExpandedId] = useState(providerMachineUrl || machineUrl ? selectedId : undefined);
+  const expanded = gateways.find((conn) => machineId(conn) === expandedId);
+  const [requestedPage, setPage] = useState<Page>(() =>
+    providerMachineUrl ? 'models' : gateways.length > 0 ? 'general' : 'app:general');
+  const [isPageShown, setIsPageShown] = useState(Boolean(providerMachineUrl || machineUrl));
+  return {
+    selected, setSelectedId, expanded, expandedId, setExpandedId,
+    requestedPage, setPage, isPageShown, setIsPageShown,
+  };
+}
+
+const APP_PAGE_TITLES: Partial<Record<Page, string>> = { 'app:general': 'General', 'app:diagnostics': 'Diagnostics' };
+
 function useSettingsDialog({
   gateways,
   primaryUrl,
@@ -272,11 +342,9 @@ function useSettingsDialog({
   contextSession,
 }: SettingsDialogProps) {
   const local = useLocalEngine();
-  const [appearance, setAppearance] = useState(loadAppearance);
-  const [pref, setPref] = useState<ThemePref>(AUTO_THEME_PREF);
+  const { appearance, setAppearance, pref, setPref, speechPrefs, setSpeechPrefs } = useStoredPreferences();
   // A white label with a theme has one palette, so there is nothing to choose.
   const hasBrandTheme = useBrand().theme !== undefined;
-  const [speechPrefs, setSpeechPrefs] = useState<SpeechPrefs>(DEFAULT_SPEECH_PREFS);
   const themeSave = useSaveStatus();
   const fontSave = useSaveStatus();
   const [err, setErr] = useState<string | null>(null);
@@ -298,23 +366,6 @@ function useSettingsDialog({
   useEffect(() => {
     if (isAdding) addRef.current?.scrollIntoView({ block: 'nearest', behavior: 'auto' });
   }, [isAdding]);
-
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      const [theme, speech] = await Promise.all([getThemePref(), getSpeechPrefs()]);
-      if (cancelled) return;
-      setPref(theme);
-      setSpeechPrefs(speech);
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  // A choice in another tab: `main.tsx` paints it, and this marks it as the current one.
-  useEffect(() => watchThemePref(setPref), []);
-  useEffect(() => watchAppearance(setAppearance), []);
 
   const handleKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.key !== 'Escape') return;
@@ -348,37 +399,11 @@ function useSettingsDialog({
     return next;
   }
 
-  // ONE SECTION AT A TIME. A route names its machine and section; else the machine
-  // the app talks to opens on its General page. On a phone the list shows first.
-  const [selectedId, setSelectedId] = useState<string | undefined>(() => {
-    const routed = gateways.find((conn) => conn.url === providerMachineUrl || conn.url.replace(/\/+$/, '') === machineUrl)
-      ?? gateways.find((conn) => conn.url === primaryUrl)
-      ?? gateways[0];
-    return routed && machineId(routed);
-  });
-  const selected = gateways.find((conn) => machineId(conn) === selectedId) ?? gateways[0];
-  // Opening a machine in the list never changes the page beside it.
-  const [expandedId, setExpandedId] = useState(providerMachineUrl || machineUrl ? selectedId : undefined);
-  const expanded = gateways.find((conn) => machineId(conn) === expandedId);
-  const [requestedPage, setPage] = useState<Page>(() =>
-    providerMachineUrl ? 'models' : gateways.length > 0 ? 'general' : 'app:general');
-  const [isPageShown, setIsPageShown] = useState(Boolean(providerMachineUrl || machineUrl));
-  useEffect(() => {
-    // Handle the shortcut before the session search behind this dialog.
-    const findSetting = (event: KeyboardEvent) => {
-      if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented) return;
-      if (event.target instanceof Element && event.target.closest('input, textarea, [contenteditable="true"]')) return;
-      event.preventDefault();
-      const input = searchInput.current;
-      if (input?.getClientRects().length) input.focus();
-      else {
-        setIsPageShown(false);
-        requestAnimationFrame(() => searchInput.current?.focus());
-      }
-    };
-    window.addEventListener('keydown', findSetting, true);
-    return () => window.removeEventListener('keydown', findSetting, true);
-  }, []);
+  const {
+    selected, setSelectedId, expanded, expandedId, setExpandedId,
+    requestedPage, setPage, isPageShown, setIsPageShown,
+  } = useOpenSection({ gateways, primaryUrl, providerMachineUrl, machineUrl });
+  useSearchShortcut(searchInput, setIsPageShown);
 
   // Diagnostics is its own page, so it opens with its facts shown.
   const [diagOpen, setDiagOpen] = useState(true);
@@ -396,17 +421,11 @@ function useSettingsDialog({
   const shown = appearanceMatches(needle, hasBrandTheme);
   const hasAppearance = Object.values(shown).some(Boolean);
   const isDiagnosticsShown = hit('Diagnostics');
-  const isAppEmpty =
-    Boolean(needle) &&
-    !(local.engine && isEngineShown) &&
-    appRows.length === 0 &&
-    !hasAppearance &&
-    !isDiagnosticsShown;
+  const isAppFound = Boolean(local.engine && isEngineShown) || appRows.length > 0 || hasAppearance || isDiagnosticsShown;
+  const isAppEmpty = Boolean(needle) && !isAppFound;
 
   const sectionTitle = (id: Page) =>
-    id === 'app:general' ? 'General'
-        : id === 'app:diagnostics' ? 'Diagnostics'
-        : sections.find((section) => section.id === id)?.title ?? 'General';
+    APP_PAGE_TITLES[id] ?? sections.find((section) => section.id === id)?.title ?? 'General';
   const choose = (next: Page) => {
     setIsAdding(false);
     setPage(next);

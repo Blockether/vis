@@ -1338,16 +1338,16 @@ function FooterStats({ meta, note, actions }: { meta: string; note: string | nul
     ? lines.findIndex((text, i) => text.length <= (i ? budget.compact : budget.full))
     : 0;
   const more = index > 0;
+  // The full line fits again: close the details, so they stay closed when it stops fitting.
+  if (!more && anchor) {
+    setAt(null);
+    setAnchor(null);
+  }
   // Anchor the details to the icon even when the panel wraps on a phone.
   useLayoutEffect(() => {
-    if (!more && anchor) {
-      setAt(null);
-      setAnchor(null);
-      return;
-    }
     const width = panel.current?.offsetWidth;
     if (anchor && width) setAt(menuPosition(anchor, width));
-  }, [anchor, more]);
+  }, [anchor]);
   return (
     <div ref={row} className="relative flex min-w-0 items-center justify-end gap-(--layout-xs) whitespace-nowrap" title={full}>
       {/* Measure one character across and the details icon plus its gap vertically. */}
@@ -6349,6 +6349,46 @@ function unmarkedPictures(pictures: TranscriptAttachment[]) {
   });
 }
 
+type ChipKind = 'paste' | 'image' | 'council';
+
+/**
+ * The panel spans the column of the message, so text wraps and justifies
+ * like the words around it. A narrower panel broke short lines into wide gaps.
+ * It opens under the whole line of the chip, so it never cuts the next line in half.
+ * Outside the transcript, a `data-chip-frame` host (the queue) gives the column.
+ */
+function chipPanelPosition(chip: HTMLElement, kind: ChipKind): MenuPosition {
+  const box = chip.getBoundingClientRect();
+  const columnElement = chip.closest('[data-transcript-user-input], article, [data-chip-frame]') ?? chip.parentElement ?? chip;
+  const column = columnElement.getBoundingClientRect();
+  const line = Number.parseFloat(getComputedStyle(chip.parentElement ?? chip).lineHeight) || box.height;
+  const lineBottom = Math.max(box.bottom, (box.top + box.bottom) / 2 + line / 2);
+  const width = kind === 'council' ? Math.min(PREVIEW_WIDTH, column.width) : column.width;
+  const framed = framedPosition({ top: box.top, right: box.right, bottom: lineBottom }, { left: column.left, width });
+  // Below the chip, the panel starts at the foot of the line: a gap would show the tops of the next line.
+  return framed.top !== undefined && framed.top >= box.bottom ? { ...framed, top: Math.round(lineBottom) } : framed;
+}
+
+/** A chip inside the page selection paints as selected, like the composer's chips. */
+function useSelectedChip(chipRef: React.RefObject<HTMLElement | null>) {
+  const [selected, setSelected] = useState(false);
+  useEffect(() => {
+    const moved = () => {
+      const chip = chipRef.current;
+      const selection = document.getSelection();
+      setSelected(!!chip && !!selection && !selection.isCollapsed && selection.rangeCount > 0 && selection.getRangeAt(0).intersectsNode(chip));
+    };
+    document.addEventListener('selectionchange', moved);
+    return () => document.removeEventListener('selectionchange', moved);
+  }, [chipRef]);
+  return selected;
+}
+
+function chipFace(council: boolean, hasSender: boolean) {
+  if (!council) return inlineChip({ className: `mr-(--layout-hairline) hover:underline data-[expanded=true]:underline ${SELECTED_CHIP}` });
+  return `whitespace-nowrap max-sm:max-w-full max-sm:truncate max-sm:min-h-11 group-hover/reply:underline focus-visible:outline-accent ${hasSender ? 'shrink-0 max-sm:inline-flex max-sm:items-center' : 'text-accent-ink'}`;
+}
+
 /**
  * A chip in the line of a user message that opens its content in a panel as wide as the
  * message. The panel starts at the foot of the chip's line and has one close button.
@@ -6359,7 +6399,7 @@ function InlineChip({
   label: string;
   icon?: ReactNode;
   /** `paste`, `image` or `council`: the data attribute that copy and tests find the chip by. */
-  kind: 'paste' | 'image' | 'council';
+  kind: ChipKind;
   sender?: ReactNode;
   replyIcon?: boolean;
   onOpen?: () => void;
@@ -6384,38 +6424,13 @@ function InlineChip({
     if (at && pinned) panelRef.current?.focus({ preventScroll: true });
   }, [at, pinned]);
   useEffect(() => () => window.clearTimeout(hoverTimer.current), []);
-  // A chip inside the page selection paints as selected, like the composer's chips.
-  const [selected, setSelected] = useState(false);
-  useEffect(() => {
-    const moved = () => {
-      const chip = chipRef.current;
-      const selection = document.getSelection();
-      setSelected(!!chip && !!selection && !selection.isCollapsed && selection.rangeCount > 0 && selection.getRangeAt(0).intersectsNode(chip));
-    };
-    document.addEventListener('selectionchange', moved);
-    return () => document.removeEventListener('selectionchange', moved);
-  }, []);
+  const selected = useSelectedChip(chipRef);
   const later = (ms: number, act: () => void) => {
     window.clearTimeout(hoverTimer.current);
     hoverTimer.current = window.setTimeout(act, ms);
   };
   const leave = (event: ReactPointerEvent<HTMLElement>) => {
     if (event.pointerType === 'mouse' && !pinned) later(HOVER_CLOSE_MS, () => setAt(null));
-  };
-  // The panel spans the column of the message, so text wraps and justifies
-  // like the words around it. A narrower panel broke short lines into wide gaps.
-  // It opens under the whole line of the chip, so it never cuts the next line in half.
-  // Outside the transcript, a `data-chip-frame` host (the queue) gives the column.
-  const place = (chip: HTMLElement): MenuPosition => {
-    const box = chip.getBoundingClientRect();
-    const columnElement = chip.closest('[data-transcript-user-input], article, [data-chip-frame]') ?? chip.parentElement ?? chip;
-    const column = columnElement.getBoundingClientRect();
-    const line = Number.parseFloat(getComputedStyle(chip.parentElement ?? chip).lineHeight) || box.height;
-    const lineBottom = Math.max(box.bottom, (box.top + box.bottom) / 2 + line / 2);
-    const width = kind === 'council' ? Math.min(PREVIEW_WIDTH, column.width) : column.width;
-    const framed = framedPosition({ top: box.top, right: box.right, bottom: lineBottom }, { left: column.left, width });
-    // Below the chip, the panel starts at the foot of the line: a gap would show the tops of the next line.
-    return framed.top !== undefined && framed.top >= box.bottom ? { ...framed, top: Math.round(lineBottom) } : framed;
   };
   const council = kind === 'council';
   return (
@@ -6427,7 +6442,7 @@ function InlineChip({
       onPointerEnter={(event) => {
         if (event.pointerType !== 'mouse' || pinned) return;
         const chip = chipRef.current;
-        if (chip) later(at ? 0 : HOVER_OPEN_MS, () => setAt(place(chip)));
+        if (chip) later(at ? 0 : HOVER_OPEN_MS, () => setAt(chipPanelPosition(chip, kind)));
       }}
       onPointerLeave={leave}
     >
@@ -6453,12 +6468,10 @@ function InlineChip({
             return;
           }
           if (!chip) return;
-          setAt(place(chip));
+          setAt(chipPanelPosition(chip, kind));
           setPinned(true);
         }}
-        className={kind === 'council'
-          ? `whitespace-nowrap max-sm:max-w-full max-sm:truncate max-sm:min-h-11 group-hover/reply:underline focus-visible:outline-accent ${sender ? 'shrink-0 max-sm:inline-flex max-sm:items-center' : 'text-accent-ink'}`
-          : inlineChip({ className: `mr-(--layout-hairline) hover:underline data-[expanded=true]:underline ${SELECTED_CHIP}` })}
+        className={chipFace(council, !!sender)}
       >
         {icon}
         {replyIcon && sender ? <ReplyIcon className="size-3.5" /> : label}

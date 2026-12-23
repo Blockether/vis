@@ -4,7 +4,7 @@ import { TraceRow, traceGrid } from './TraceRow';
 import { TraceProse } from './TraceProse';
 import { IconText } from './ui/icon-text';
 import { TeamArrows, TeamView } from './team-view';
-import { stageGraph, stageLayout } from './team-stages';
+import { stageGraph, stageLayout, useTeamStages, type StageControl } from './team-stages';
 import { Clock, Eye, Hourglass, LoaderCircle, Lock, Search, User, Users, Workflow, Wrench } from 'lucide-react';
 import { type ComponentType, type CSSProperties, type ReactNode, useContext, useId, useState, useLayoutEffect, useRef, useMemo } from 'react';
 import type { Subagent, TeamClock } from '../lib/types';
@@ -125,13 +125,6 @@ function MixProgress({ agents }: { agents: readonly Subagent[] }) {
     </span>
   );
 }
-
-export function useTeamStages() {
-  const [open, setOpen] = useChunkDisclosure('team-stages');
-  return { id: useId(), open, setOpen };
-}
-
-type StageControl = ReturnType<typeof useTeamStages>;
 
 export function TeamDigest({ agents, open, body, onToggle, dock, clock, stages }: {
   stages: StageControl;
@@ -637,19 +630,18 @@ function AgentReply({ agent, label, onSelect, dock, children }: {
 }
 
 const ROLE_ICONS = new Map([
-  ['research', Search],
-  ['implement', Wrench],
-  ['verify', Eye],
+  ['research', <Search key="research" aria-hidden="true" className="size-3" />],
+  ['implement', <Wrench key="implement" aria-hidden="true" className="size-3" />],
+  ['verify', <Eye key="verify" aria-hidden="true" className="size-3" />],
 ]);
 
 function AgentRoleIcon({ agent }: { agent: Subagent }) {
   const role = agentRole(agent);
   if (role.text === NO_ROLE) return null;
-  const Icon = ROLE_ICONS.get(role.text) ?? User;
   return <>
     <span aria-hidden="true" className="h-3.5 shrink-0 border-l border-field-edge" />
     <span role="img" aria-label={role.text} className={role.ink}>
-      <Icon aria-hidden="true" className="size-3" />
+      {ROLE_ICONS.get(role.text) ?? <User aria-hidden="true" className="size-3" />}
     </span>
   </>;
 }

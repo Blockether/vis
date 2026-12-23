@@ -264,7 +264,7 @@ export function flattenAnnotations(
   picture: HTMLImageElement,
   annotations: HTMLCanvasElement | null,
   part: Rect | null = null,
-  { turns, flipped } = { turns: 0, flipped: false },
+  { turns = 0, flipped = false }: { turns?: number; flipped?: boolean } = {},
 ): Promise<Blob> {
   const width = picture.naturalWidth;
   const height = picture.naturalHeight;
