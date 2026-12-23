@@ -400,6 +400,14 @@ export function useSessionEvents({
           case 'session.goal_updated':
             applyLabels(event);
             break;
+          case 'session.title_updated': {
+            // A fleet copy of the frame names another row in `titled_session_id`.
+            const title = eventString(event, 'title');
+            if (title && (eventString(event, 'titled_session_id') || sid) === sid) {
+              setSession((current) => current && { ...current, title });
+            }
+            break;
+          }
           // A child of this leader changed. The row gets the new summary;
           // `useAgentTeam` applies the changed agent rows.
           case 'session.team_updated': {

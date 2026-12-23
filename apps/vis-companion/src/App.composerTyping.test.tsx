@@ -42,6 +42,8 @@ const fleet = () => [
         id: `s${index}`,
         title: index === 0 ? '' : `Session ${index}`,
         root: `/Users/dev/project-${index % 4}`,
+        // The first session has sent nothing, so its draft may name the header.
+        ...(index === 0 ? { turn_count: 0 } : {}),
       }),
     ),
   },

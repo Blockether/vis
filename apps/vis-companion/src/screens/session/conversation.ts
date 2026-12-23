@@ -205,11 +205,14 @@ export function useRunningTurnState({
 }
 
 export function buildSessionTitle({
-  conversation: { session },
+  conversation: { session, turns },
   draft: { prompt },
   turnState: { runningTurn },
 }: Pick<SessionParts, 'conversation' | 'draft' | 'turnState'>) {
-  const title = sessionTitle(session?.title, prompt, runningTurn?.request);
+  // The draft names only a session that has sent nothing. After that, typing the next
+  // message must not rename the header.
+  const unsent = session && !session.turn_count && turns.length === 0 && !runningTurn;
+  const title = sessionTitle(session?.title, turns[0]?.request, runningTurn?.request, unsent ? prompt : undefined);
 
   return { title };
 }
