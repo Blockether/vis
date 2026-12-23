@@ -106,7 +106,7 @@ window.login = async function({ id, epoch, doc, key, owner, guest }) {
       });
       if (!response.ok) throw new Error('Project request failed');
       const reply = await response.json();
-      if (body.project && !body.action) {
+      if (body.project && !body.action && !body.history) {
         const updated = owner ? reply?.value : reply;
         if (!updated) throw new Error('Session unavailable');
         token = reply.next;
@@ -473,6 +473,19 @@ async function run(engine) {
           assert.deepEqual((await rows.allTextContents()).sort(), [...expected].sort());
           for (const row of await rows.all()) assert.ok(await row.isVisible());
         };
+        const history = async (view, title, text) => {
+          await press(personalRows(view).getByRole('button', { name: title, exact: true }));
+          const region = view.getByRole('region', { name: 'Session history' });
+          await region.getByRole('heading', { name: title, exact: true }).waitFor();
+          await region.getByText(text, { exact: true }).waitFor();
+          assert.equal(await view.getByText(/PRIVATE_RAW_CANARY/).count(), 0);
+          await press(region.getByRole('button', { name: 'Back to Personal' }));
+          await region.waitFor({ state: 'detached' });
+        };
+        const privateHistory = async () => {
+          await history(alice, 'Report review', 'Compare weekly activations');
+          assert.equal(await page.getByText(/Compare weekly activations|PRIVATE_RAW_CANARY/).count(), 0);
+        };
         const loginOwner = async () => {
           const [doc, key, owner] = await receive();
           assert.equal(owner, true);
@@ -497,6 +510,7 @@ async function run(engine) {
             await press(alice.getByRole('button', { name: 'Use folder /Reports' }));
             await alice.getByText('Selected Reports', { exact: true }).waitFor();
             assert.equal(await page.getByText(/Reports|Choose host folder/).count(), 0);
+            await history(page, 'Untitled session', 'No messages yet');
             const members = alice.getByRole('region', { name: 'Gateway members' });
             const choose = name => members.getByRole('button', { name, exact: true }).click();
             const row = members.getByRole('listitem');
@@ -519,6 +533,7 @@ async function run(engine) {
             await checkTitles(alice, ownerTitles);
             assert.equal(await page.getByText('Personal', { exact: true }).count(), 0);
             await alice.getByText(/^3 sessions$/i).waitFor();
+            await privateHistory();
             await alice.getByRole('button', { name: 'New session on Personal' }).click();
             await alice.getByText(/^4 sessions$/i).waitFor();
             await checkTitles(alice, [...ownerTitles, 'Untitled session']);
@@ -550,6 +565,7 @@ async function run(engine) {
             await checkTitles(page, ['Untitled session']);
             assert.equal(await page.getByText(/Budget|Private plans|Report review/).count(), 0);
             if (i === 2) {
+              await history(page, 'Untitled session', 'No messages yet');
               const notes = page.getByRole('region', { name: 'Personal attachments' });
               const inspect = async (name, value) => {
                 await press(notes.getByRole('button', { name: 'Open ' + name, exact: true }));
@@ -727,6 +743,7 @@ async function run(engine) {
               await council.getByText('Space unavailable').waitFor();
               assert.equal(await shortcut.count(), 0);
               assert.equal(await recent.count(), 0);
+              await privateHistory();
               await manage('Stop sharing with Bob');
               await manage('Cancel');
               await manage('Stop sharing with Bob');
@@ -780,8 +797,8 @@ async function run(engine) {
         }
         await loginOwner();
         assert.ok(!new Set(ownerSession).has(session));
-        assert.equal(ownerCalls, 41);
-        assert.equal(calls, 45);
+        assert.equal(ownerCalls, 43);
+        assert.equal(calls, 47);
       }
       await checkSaved();
       assert.equal(unexpected, false);

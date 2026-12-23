@@ -14,6 +14,7 @@ export type Workspace = {
   sessions: { id: string; title: string | null }[];
   signal: AbortSignal;
   create?: () => Promise<Workspace>;
+  open?: (session: string) => Promise<{ title: string | null; messages: string[] }>;
   removal?: ComponentProps<typeof RemoveMember>['access'];
   personal?: ReturnType<typeof personalProjects | typeof guestProjects>;
   management?: ReturnType<typeof ownerProjects>;
@@ -70,7 +71,25 @@ export function personalWorkspace(input: unknown, login: Login): Workspace {
   });
   const extra = Object.keys(data).filter(key => !['id', 'name', 'sessions', 'count', 'hostFolders'].includes(key));
   requireValid(extra.length <= 1);
-  const page: Workspace = { id, sessions: rows, signal };
+  const page: Workspace = {
+    id, sessions: rows, signal,
+    async open(session) {
+      signal.throwIfAborted();
+      requireValid(seen.has(session));
+      const reply = await exchange({ history: session, project: id });
+      signal.throwIfAborted();
+      requireValid(reply && typeof reply === 'object' && Object.keys(reply).sort().join() === 'messages,project,session,title');
+      const data = reply as Record<string, unknown>;
+      requireValid(data.project === id && data.session === session);
+      const { title, messages } = data;
+      requireValid(title === null || typeof title === 'string');
+      requireValid(Array.isArray(messages) && messages.length <= 20);
+      return { title, messages: Array.from(messages, (message: unknown) => {
+        requireValid(typeof message === 'string' && Array.from(message).length <= 4096);
+        return message;
+      }) };
+    },
+  };
   if (Object.hasOwn(data, 'hostFolders')) {
     requireValid(owner && typeof data.hostFolders === 'boolean');
     if (data.hostFolders) page.hostFolders = ownerHostFolders(exchange, signal);

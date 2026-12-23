@@ -41,6 +41,87 @@ it('shows a newly created session and clears the list when access is denied', as
   expect(screen.queryByText('Untitled session')).toBeNull();
 });
 
+it('binds history to the listed session, project and current login', async () => {
+  const controller = new AbortController();
+  const reply = { project: base.id, session: first.id, title: first.title, messages: ['Private note'] };
+  const exchange = vi.fn().mockResolvedValue(reply);
+  const page = login(base, false, exchange, controller.signal);
+  await expect(page.open!(base.id)).rejects.toThrow();
+  expect(exchange).not.toHaveBeenCalled();
+  await expect(page.open!(first.id)).resolves.toEqual({ title: first.title, messages: ['Private note'] });
+  expect(exchange).toHaveBeenCalledWith({ history: first.id, project: base.id });
+  for (const extra of [{ session: second.id }, { project: second.id }, { model: 'secret' },
+    { title: 1 }, { messages: [null] }, { messages: Array(21).fill('x') }, { messages: ['a'.repeat(4097)] }]) {
+    exchange.mockResolvedValueOnce({ ...reply, ...extra });
+    await expect(page.open!(first.id)).rejects.toThrow();
+  }
+  const pending = page.open!(first.id);
+  controller.abort();
+  await expect(pending).rejects.toThrow();
+  await expect(page.open!(first.id)).rejects.toThrow();
+});
+
+const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+const historyRegion = () => screen.findByRole('region', { name: 'Session history' });
+
+it('opens only the selected session as plain text and preserves the private draft on return', async () => {
+  const message = '<img src="private"> **Hello**';
+  const open = vi.fn().mockResolvedValueOnce({ title: 'Updated plans', messages: [message, 'Second message'] })
+    .mockResolvedValueOnce({ title: null, messages: [] });
+  render(<PersonalWorkspace workspace={{ ...login({ ...base, recipient: 'Alice' }), open }} />);
+  press('Attach');
+  press('Markdown');
+  fireEvent.change(screen.getByRole('textbox', { name: 'Markdown' }), { target: { value: 'Unsent' } });
+  press(first.title);
+  const history = within(await historyRegion());
+  expect(open).toHaveBeenCalledExactlyOnceWith(first.id);
+  expect(history.getByRole('heading', { name: 'Updated plans' })).toBeVisible();
+  expect(history.getAllByRole('listitem').map(item => item.textContent)).toEqual([message, 'Second message']);
+  expect(history.queryByRole('img')).toBeNull();
+  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(screen.queryByRole('list', { name: 'Personal sessions' })).toBeNull();
+  press('Back to Personal');
+  expect(screen.getByRole('textbox', { name: 'Markdown' })).toHaveValue('Unsent');
+  expect(screen.queryByText(message)).toBeNull();
+  press('Untitled session');
+  const empty = within(await historyRegion());
+  expect(open).toHaveBeenLastCalledWith(second.id);
+  expect(empty.getByRole('heading', { name: 'Untitled session' })).toBeVisible();
+  expect(empty.getByText('No messages yet')).toBeVisible();
+});
+
+it('clears the workspace and session IDs when history access is denied', async () => {
+  const onChange = vi.fn();
+  const open = vi.fn().mockRejectedValue(new Error('Sensitive details'));
+  render(<PersonalWorkspace workspace={{ ...login(base), open }} onChange={onChange} />);
+  press(first.title);
+  await screen.findByText('Session unavailable');
+  expect(onChange).toHaveBeenCalledExactlyOnceWith(null);
+  expect(screen.queryByText(/Private plans|Sensitive details|Personal/)).toBeNull();
+});
+
+it.each(['create', 'open'])('serializes session actions during %s and ignores late replies on login change', async action => {
+  const page = login(base);
+  let finish!: () => void;
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  const open = vi.fn(async () => { await pending; return { title: first.title, messages: ['Private message'] }; });
+  const create = vi.fn(async () => { await pending; return page; });
+  const onChange = vi.fn();
+  const view = render(<PersonalWorkspace workspace={{ ...page, open, create }} onChange={onChange} />);
+  const add = 'New session on Personal';
+  press(action === 'create' ? add : first.title);
+  press(add);
+  press(first.title);
+  press('Untitled session');
+  expect(open).toHaveBeenCalledTimes(action === 'open' ? 1 : 0);
+  expect(create).toHaveBeenCalledTimes(action === 'create' ? 1 : 0);
+  view.rerender(<PersonalWorkspace workspace={login({ ...base, sessions: [], count: 0 })} onChange={onChange} />);
+  await act(async () => finish());
+  expect(screen.queryByText(/Private plans|Private message/)).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Session history' })).toBeNull();
+  expect(onChange).not.toHaveBeenCalled();
+});
+
 it('uses granted actions independently of how many sessions are open', () => {
   const view = render(<PersonalWorkspace workspace={login({ ...base, recipient: 'Alice' })} />);
   expect(screen.getByText('Check shared projects')).toBeTruthy();

@@ -180,6 +180,21 @@ pub(super) fn exercise(
         .accepted
         .send(serde_json::to_vec(&page).unwrap())
         .unwrap();
+    personal::show_history(
+        post.recv_timeout(WAIT).unwrap(),
+        Client {
+            authority: browser.operator.authority(),
+            credential: &browser.current,
+            target: browser.target,
+            parties: &Parties {
+                gateway: &browser.gateway,
+                human: &browser.human,
+                client: &browser.client,
+            },
+        },
+        &browser.member,
+        &tickets[0],
+    );
     let mandate = offer.mandate.clone();
     let mut manager = Manager::new(
         offer,
@@ -665,8 +680,19 @@ pub(super) fn exercise(
                 &browser,
                 &owner,
                 &alice,
-                36,
+                63,
                 false,
+            );
+            personal::show_history(
+                post.recv_timeout(WAIT).unwrap(),
+                Client {
+                    authority: browser.operator.authority(),
+                    credential: &alice,
+                    target: owner.target,
+                    parties: &owner.parties(&browser.gateway),
+                },
+                &owner.policy(),
+                &tickets[36],
             );
         }
         if step == BASELINE {

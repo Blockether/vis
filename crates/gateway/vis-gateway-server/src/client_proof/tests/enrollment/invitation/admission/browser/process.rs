@@ -300,19 +300,12 @@ fn serve_login(
         assert!(personal::page(a, &current, target, &p, &ledger, scope.owner, None).is_err());
         login_post
             .accepted
-            .send(
-                page(Some(if phase == 0 {
-                    &tickets[2]
-                } else {
-                    &tickets[58]
-                }))
-                .unwrap(),
-            )
+            .send(page(Some(if phase == 0 { &tickets[2] } else { &tickets[3] })).unwrap())
             .unwrap();
         if phase == 0 {
             let create = post.recv_timeout(WAIT).unwrap();
             let id = personal::create(a, &current, target, &p, &ledger, &create.proof).unwrap();
-            let response = page(Some(&tickets[3])).unwrap();
+            let response = page(Some(&tickets[65])).unwrap();
             assert_eq!(
                 serde_json::from_slice::<serde_json::Value>(&response).unwrap()["sessions"],
                 json!([{"id":id,"title":null}])
@@ -366,7 +359,7 @@ fn serve_login(
                 record.unwrap(),
                 &workspace,
                 &post,
-                [&tickets[3], &tickets[4]],
+                [&tickets[65], &tickets[4]],
             );
             let a = operator.authority();
             let p = Parties {
@@ -389,6 +382,16 @@ fn serve_login(
             let bob_id = bob["sessions"][0]["id"].as_str().unwrap();
             assert_eq!(bob["sessions"], json!([{"id":bob_id,"title":null}]));
             assert!(personal::files(a, &current, target, &p, &ledger, bob_id).is_ok());
+            let bob_client = || crate::client_proof::authority::Client {
+                authority: a,
+                credential: &current,
+                target,
+                parties: &p,
+            };
+            let bob_policy = personal::member_policy(target, &ledger, state.member).unwrap();
+            let open = post.recv_timeout(WAIT).unwrap();
+            let prior_open = open.proof.clone();
+            personal::show_history(open, bob_client(), &bob_policy, &tickets[58]);
             let owner_sessions = alice_page["sessions"].as_array().unwrap();
             assert_eq!(owner_sessions.len(), 3);
             for row in owner_sessions {
@@ -396,6 +399,16 @@ fn serve_login(
                 assert!(row["title"].is_string());
                 let id = row["id"].as_str().unwrap();
                 assert_ne!(id, bob_id);
+                for project in [&bob["id"], &alice_page["id"]] {
+                    let forged =
+                        serde_json::to_vec(&json!({"project":project,"history":id})).unwrap();
+                    assert!(
+                        personal::read_history(bob_client(), &bob_policy, &forged, |_| || panic!(
+                            "foreign history"
+                        ))
+                        .is_err()
+                    );
+                }
                 assert!(personal::files(a, &current, target, &p, &ledger, id).is_err());
             }
             let request = post.recv_timeout(WAIT).unwrap();
@@ -421,6 +434,23 @@ fn serve_login(
             let stale = post.recv_timeout(WAIT).unwrap();
             assert!(personal::create(a, &current, target, &p, &ledger, &stale.proof).is_err());
             stale.accepted.send(b"null".to_vec()).unwrap();
+            assert!(
+                personal::read_history(bob_client(), &bob_policy, &prior_open, |_| || panic!(
+                    "removed member"
+                ))
+                .is_err()
+            );
+            personal::show_history(
+                post.recv_timeout(WAIT).unwrap(),
+                crate::client_proof::authority::Client {
+                    authority: a,
+                    credential: &alice,
+                    target: owner.target,
+                    parties: &parties,
+                },
+                &owner.policy(),
+                &tickets[60],
+            );
             assert!(page(None).is_err());
             assert!(a.resume(target, &p, current.ticket()).is_err());
             assert!(a.issue(target, &p, None).is_err());
@@ -488,9 +518,9 @@ fn gateway_child() {
     options.host = "127.0.0.1".into();
     let rt = crate::gateway_runtime().unwrap();
     tokio::task::LocalSet::new().block_on(&rt, async move {
-        let tickets:Vec<_>=(0..65).map(|_|transport::ticket()).collect();
+        let tickets:Vec<_>=(0..67).map(|_|transport::ticket()).collect();
         // Probe Personal after saving and Analytics after discovery.
-        let order = [0..5, 58..62, 5..6, 62..65, 6..9, 53..58, 50..53, 9..50]
+        let order = [0..3, 65..66, 3..5, 58..62, 5..6, 62..65, 6..9, 53..58, 50..53, 9..39, 66..67, 39..50]
             .into_iter().flatten().map(|i| tickets[i].clone()).collect();
         let host=format!("127.0.0.1:{port}");
         let (ready,post)=crate::server::test_login::install(move |request,key|transport::accepts(request,&host,key),order);

@@ -210,6 +210,39 @@ impl Binding {
         })
     }
 
+    /// Read only user text from the same active leader state that passed
+    /// the Personal check. Never traverse inherited or earlier state chains.
+    pub fn personal_history(
+        &self,
+        store: &SqliteStore,
+        project: &str,
+        root: &str,
+        id: &str,
+    ) -> vis_store::Result<(Option<String>, Vec<String>)> {
+        store.read(|db| {
+            let (title, _) = self.project_in(
+                db,
+                CouncilProject::Personal(PersonalPin { project, root }),
+                id,
+                false,
+            )?;
+            let mut messages = crate::rows(
+                db,
+                "SELECT substr(coalesce(display_request,user_request),1,4096)
+                 FROM session_turn_soul
+                 WHERE session_state_id=(SELECT id FROM session_state
+                    WHERE session_soul_id=?1 ORDER BY version DESC LIMIT 1)
+                   AND request_kind='user' AND council_entry_id IS NULL
+                   AND coalesce(display_request,user_request) IS NOT NULL
+                 ORDER BY position DESC LIMIT 20",
+                [id],
+                |row| row.get::<_, String>(0),
+            )?;
+            messages.reverse();
+            Ok((title, messages))
+        })
+    }
+
     /// Only for a host-selected Council session. Never use a project file grant here.
     pub fn council_choice(
         &self,
@@ -528,6 +561,11 @@ mod tests {
                 .is_err()
         );
         assert!(
+            owner()
+                .personal_history(&store, "one", "/growth", &id)
+                .is_err()
+        );
+        assert!(
             title(CouncilProject::Owned {
                 project: "one",
                 root: "/wrong"
@@ -562,6 +600,86 @@ mod tests {
                 .as_deref(),
             Some("two")
         );
+    }
+
+    #[test]
+    fn personal_history_is_private_bounded_and_display_only() {
+        use vis_store::{NewTurn, RequestKind, SessionStore, TurnStatus, TurnStore};
+        let store = SqliteStore::memory().unwrap();
+        let bind = |subject: &str| Binding {
+            row: provision(&store, subject).unwrap(),
+            subject: subject.into(),
+        };
+        let owner = bind("alice");
+        let other = bind("bob");
+        store
+            .write(|db| {
+                db.execute(
+                    "INSERT INTO project(id,owner_id,name,root,created_at) VALUES
+                 ('mine',?1,'Personal','/alice',1),('other',?2,'Personal','/bob',1)",
+                    params![owner.row, other.row],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let id = owner
+            .create_personal(&store, "mine", "/alice", || true)
+            .unwrap();
+        let history = || owner.personal_history(&store, "mine", "/alice", &id);
+        assert_eq!(history().unwrap(), (None, Vec::new()));
+        store
+            .session_update_title(&id, Some("Weekly review"))
+            .unwrap();
+        let add = |request: String, display: Option<String>, kind| {
+            store
+                .turn_create(&NewTurn {
+                    session_id: id.clone(),
+                    user_request: Some(request),
+                    display_request: display,
+                    request_kind: kind,
+                    council_entry_id: (kind == RequestKind::Council).then_some(1),
+                    status: Some(TurnStatus::Done),
+                    ..Default::default()
+                })
+                .unwrap()
+        };
+        for index in 0..21 {
+            add(format!("question {index}"), None, RequestKind::User);
+        }
+        let turn = add(
+            "private paste".into(),
+            Some("display text".into()),
+            RequestKind::User,
+        );
+        store.write(|db| {
+            db.execute(
+                "INSERT INTO session_turn_iteration(id,session_turn_state_id,position,status,code,created_at,llm_assistant_prose)
+                 SELECT 'test',id,1,'done','internal tool',1,'model answer'
+                 FROM session_turn_state WHERE session_turn_soul_id=?1", [&turn])?;
+            db.execute(
+                "INSERT INTO council_entry(id,author_sid,activation_id,title,content,created_at,idempotency_key,fingerprint)
+                 VALUES(1,?1,'active','test','council',3,'key','pin')", [&id])?;
+            Ok(())
+        }).unwrap();
+        add("ł".repeat(4097), None, RequestKind::User);
+        add("internal council".into(), None, RequestKind::Council);
+        let mut expected: Vec<_> = (3..21).map(|i| format!("question {i}")).collect();
+        expected.push("display text".into());
+        expected.push("ł".repeat(4096));
+        assert_eq!(history().unwrap(), (Some("Weekly review".into()), expected));
+        assert!(
+            other
+                .personal_history(&store, "mine", "/alice", &id)
+                .is_err()
+        );
+        assert!(
+            owner
+                .personal_history(&store, "other", "/bob", &id)
+                .is_err()
+        );
+        assert!(owner.personal_history(&store, "mine", "/bob", &id).is_err());
+        store.session_set_archived(&id, true).unwrap();
+        assert!(history().is_err());
     }
 
     #[test]

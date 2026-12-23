@@ -12,6 +12,7 @@ import { RemoveMember } from './RemoveMember';
 import { HeaderTally, HeaderTitle, NewSessionButton, SectionHeader } from './SessionNavigator';
 
 type Props = { workspace: Workspace; onChange?: (page: Workspace | null) => void };
+type History = Awaited<ReturnType<NonNullable<Workspace['open']>>>;
 
 export function PersonalWorkspace({ workspace, onChange }: Props) {
   const { signal } = workspace;
@@ -28,44 +29,82 @@ export function PersonalWorkspace({ workspace, onChange }: Props) {
   return <Project key={scope.key} workspace={workspace} onChange={onChange} />;
 }
 
+function messageRows(messages: string[]) {
+  const repeats = new Map<string, number>();
+  return messages.map(message => {
+    const occurrence = repeats.get(message) ?? 0;
+    repeats.set(message, occurrence + 1);
+    return <li key={occurrence + ':' + message} dir="auto" className="whitespace-pre-wrap wrap-anywhere">{message}</li>;
+  });
+}
+
 function Project({ workspace, onChange }: Props) {
-  const [page, setPage] = useState<Workspace | null>(workspace);
+  const [replacement, setPage] = useState<Workspace | null>();
+  const page = replacement === undefined ? workspace : replacement;
+  const [history, setHistory] = useState<History>();
+  const [busy, setBusy] = useState(false);
   const flight = useRef(false);
   const root = useRef<HTMLDivElement>(null);
   if (!page) return <output>Session unavailable</output>;
-  const { sessions, create, removal, management, personal, hostFolders } = page;
-  async function add() {
-    if (!create || flight.current) return;
-    flight.current = true;
-    const updated = await create().catch(() => null);
-    flight.current = false;
-    if (workspace.signal.aborted || !root.current?.isConnected) return;
+  const { sessions, create, open, removal, management, personal, hostFolders } = page;
+  function change(updated: Workspace | null) {
     setPage(updated);
     onChange?.(updated);
   }
-  return <div ref={root}>
-    {page.id !== null && <SectionHeader>
-      <HeaderTitle name="Personal" />
-      <HeaderTally count={sessions.length} unit="session" />
-      {create && <NewSessionButton machine="Personal" onPress={add} />}
-    </SectionHeader>}
-    {page.id !== null && <ul aria-label="Personal sessions" className="face-app type-navigation-detail emphasis-label text-white">
-      {sessions.map(({ id, title }) => {
-        const label = sessionTitle(title);
-        return <li key={id} className="flex min-h-11 items-center px-(--layout-gutter) mouse:min-h-8">
-          <bdi className="truncate" title={label}>{label}</bdi>
-        </li>;
-      })}
-    </ul>}
-    {removal && <RemoveMember access={removal} />}
-    {hostFolders && <HostPicker load={hostFolders} />}
-    {management && <>
-      <ManagedProjects access={management.managed} />
-      <ProjectSharing access={management.sharing} />
-      <CouncilAttachments access={management.council} />
-    </>}
-    {personal && <PersonalAttachments access={personal} />}
-  </div>;
+  async function run<T>(request: () => Promise<T>, apply: (result: T) => void) {
+    if (history || flight.current) return;
+    flight.current = true;
+    setBusy(true);
+    let updated: T | null;
+    try {
+      updated = await request();
+    } catch {
+      updated = null;
+    }
+    flight.current = false;
+    if (workspace.signal.aborted || !root.current?.isConnected) return;
+    setBusy(false);
+    if (updated === null) change(null);
+    else apply(updated);
+  }
+  return <>
+    {history && <section aria-label="Session history" className="flex flex-col gap-(--layout-gap)">
+      <Button nativeClick variant="link" onClick={() => setHistory(undefined)}>Back to Personal</Button>
+      <h2 className="type-navigation-title wrap-anywhere"><bdi>{sessionTitle(history.title)}</bdi></h2>
+      {history.messages.length === 0 ? <p>No messages yet</p> : (
+        <ol className="flex flex-col gap-(--layout-gap)">
+          {messageRows(history.messages)}
+        </ol>
+      )}
+    </section>}
+    <div ref={root} hidden={!!history}>
+      {page.id !== null && <SectionHeader>
+        <HeaderTitle name="Personal" />
+        <HeaderTally count={sessions.length} unit="session" />
+        {create && <NewSessionButton machine="Personal" disabled={busy} onPress={() => void run(create, change)} />}
+      </SectionHeader>}
+      {page.id !== null && <ul aria-label="Personal sessions" className="face-app type-navigation-detail emphasis-label text-white">
+        {sessions.map(({ id, title }) => {
+          const label = sessionTitle(title);
+          const row = 'flex min-h-11 w-full items-center px-(--layout-gutter) mouse:min-h-8';
+          const name = <bdi className="truncate" title={label}>{label}</bdi>;
+          return <li key={id}>
+            {open ? <Button nativeClick variant="plain" className={`${row} mouse:hover:bg-hover active:bg-hover`}
+              disabled={busy} onClick={() => void run(() => open(id), setHistory)}>{name}</Button>
+              : <span className={row}>{name}</span>}
+          </li>;
+        })}
+      </ul>}
+      {removal && <RemoveMember access={removal} />}
+      {hostFolders && <HostPicker load={hostFolders} />}
+      {management && <>
+        <ManagedProjects access={management.managed} />
+        <ProjectSharing access={management.sharing} />
+        <CouncilAttachments access={management.council} />
+      </>}
+      {personal && <PersonalAttachments access={personal} />}
+    </div>
+  </>;
 }
 
 function HostPicker({ load }: { load: () => Promise<HostFolders> }) {

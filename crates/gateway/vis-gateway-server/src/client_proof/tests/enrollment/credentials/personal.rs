@@ -204,6 +204,39 @@ fn two_devices_one_project_no_guest_or_implicit_restoration() {
     ] {
         assert!(enter(denied).is_err());
     }
+    struct Revocable(std::cell::Cell<bool>);
+    impl Policy for Revocable {
+        fn active(&self, gateway: IdentityId, human: IdentityId) -> Result<Membership, Invalid> {
+            if !self.0.get() {
+                return Err(Invalid);
+            }
+            LIVE.active(gateway, human)
+        }
+        fn reserve(
+            &self,
+            gateway: IdentityId,
+            human: IdentityId,
+            admission: [u8; 32],
+        ) -> Result<(), Invalid> {
+            LIVE.reserve(gateway, human, admission)
+        }
+        fn isolated(
+            &self,
+            gateway: IdentityId,
+            human: IdentityId,
+            path: &Path,
+        ) -> Result<(), Invalid> {
+            LIVE.isolated(gateway, human, path)
+        }
+    }
+    let policy = Revocable(std::cell::Cell::new(true));
+    let session = Personal::create_session(client(), &base, &policy, &other.id).unwrap();
+    let result = Personal::history(client(), &base, &policy, &other.id, &session, |_, _| {
+        policy.0.set(false);
+        || panic!("published after removal")
+    });
+    assert!(!policy.0.get());
+    assert!(result.is_err());
     let key = root(b).join("sessions/secret.key");
     fs::remove_file(&key).unwrap();
     assert!(enter(LIVE).is_err());

@@ -349,6 +349,31 @@ impl Personal {
         )
     }
 
+    // Prepare the reply before the last lease check. The synchronous handoff
+    // stays under the authority lock so removal cannot race publication.
+    pub(crate) fn history<R: Approved, Publish: FnOnce()>(
+        client: Client<'_, R>,
+        base: &Path,
+        policy: &impl Policy,
+        project: &str,
+        id: &str,
+        prepare: impl FnOnce(Option<String>, Vec<String>) -> Publish,
+    ) -> Result<(), Invalid> {
+        Self::with_project(
+            client,
+            base,
+            policy,
+            project,
+            |binding, store, path, live| {
+                let (title, messages) = binding
+                    .personal_history(store, project, path, id)
+                    .map_err(|_| Invalid)?;
+                let publish = prepare(title, messages);
+                live().then(publish).ok_or(Invalid)
+            },
+        )
+    }
+
     /// The caller supplies only IDs. Resolve the owner, store and project
     /// root from the current admission, including on reconnect.
     fn with_project<R: Approved, T>(

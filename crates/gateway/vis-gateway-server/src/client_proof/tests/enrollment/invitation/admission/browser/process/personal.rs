@@ -122,6 +122,44 @@ pub(super) fn managed_project(
     Ok(json!({"id":reopened.id,"name":reopened.name}))
 }
 
+pub(super) fn read_history<Publish: FnOnce()>(
+    client: Client<'_, impl Approved>,
+    policy: &Member,
+    body: &[u8],
+    prepare: impl FnOnce(serde_json::Value) -> Publish,
+) -> Result<(), Invalid> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Open {
+        project: String,
+        history: String,
+    }
+    let Open { project, history } = serde_json::from_slice(body).map_err(|_| Invalid)?;
+    Personal::history(
+        client,
+        &policy.base,
+        policy,
+        &project,
+        &history,
+        |title, messages| {
+            prepare(json!({"project":project,"session":history,"title":title,"messages":messages}))
+        },
+    )
+}
+
+pub(super) fn show_history(
+    request: crate::server::test_login::Post,
+    client: Client<'_, impl Approved>,
+    policy: &Member,
+    next: &str,
+) {
+    read_history(client, policy, &request.proof, |value| {
+        let reply = serde_json::to_vec(&json!({"next":next,"value":value})).unwrap();
+        move || request.accepted.send(reply).unwrap()
+    })
+    .unwrap();
+}
+
 pub(super) fn page(
     a: &Authority<Host>,
     c: &Credential,
@@ -417,6 +455,17 @@ impl Owner {
                 .unwrap();
                 let db = SqliteStore::open(root.join("sessions")).unwrap();
                 assert!(db.session_update_title(&id, Some(name)).unwrap());
+                if name == "Report review" {
+                    use vis_store::{NewTurn, TurnStatus, TurnStore};
+                    db.turn_create(&NewTurn {
+                        session_id: id,
+                        user_request: Some("PRIVATE_RAW_CANARY".into()),
+                        display_request: Some("Compare weekly activations".into()),
+                        status: Some(TurnStatus::Done),
+                        ..Default::default()
+                    })
+                    .unwrap();
+                }
             }
         }
         let create_managed = seed
