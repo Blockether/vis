@@ -1,11 +1,9 @@
 import { vi } from 'vitest';
 import type { AttachControl, AttachControlResult, GatewayClient, StreamReady } from './gateway';
-import type { SessionAttached, SseEvent } from './types';
+import type { SseEvent } from './types';
+import { attached } from './session-attached-fixture';
 
-export function attached(sid: string, fields: Partial<SessionAttached> = {}): SessionAttached {
-  return { type: 'session.attached', session_id: sid, attach_id: 1, epoch: 'epoch-1', seq: 0,
-    reset: true, is_live: !!fields.turn, turn: null, ...fields };
-}
+export { attached };
 
 /** A controllable gateway for tests of the real hub. */
 export function attachTransport(extra: Partial<GatewayClient> = {}, options: { autoAttach?: boolean; maxSessions?: number } = {}) {

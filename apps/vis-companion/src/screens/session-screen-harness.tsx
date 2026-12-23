@@ -11,7 +11,7 @@ import type { Ref } from 'react';
 
 import { SessionScreen, type SessionScreenHandle } from './SessionScreen';
 import { attachmentCapabilities } from '../lib/attachment-fixtures';
-import { attached } from '../lib/attach-test-fixture';
+import { attached } from '../lib/session-attached-fixture';
 import { retryColdRead } from '../lib/subscriptions';
 import type { RunningTurn } from '../lib/running-turn';
 import type { Session, SessionAttached, SseEvent } from '../lib/types';
