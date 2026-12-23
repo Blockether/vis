@@ -7,7 +7,7 @@ import { useCommands } from '../lib/command-registry';
 import type { QueuedTurn, QueuePausedInfo } from '../lib/types';
 import { MOTION_KEY, useListMotion } from '../lib/list-motion';
 import { CollapsibleTrigger } from './ui/collapsible';
-import { CircleDashedIcon, ChevronIcon, PencilIcon, SendIcon, TrashIcon } from './icons';
+import { ArrowDownIcon, CircleDashedIcon, ChevronIcon, CloseIcon } from './icons';
 import { QueuedPreview } from './ChatContent';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -146,6 +146,9 @@ export function QueuedTurnsTray({
                 const actionsDisabled = isBusy || moving || !!item.sending;
                 const isMarked = item.deliver === 'next_iteration';
                 const sendNow = running && canSendNow(item);
+                const nextStep = isMarked && <span className="type-control-detail text-accent-ink">next iter</span>;
+                const rich = hasPasteFence(item.preview) || (item.preview.includes('[IMAGE #') && item.attachments.length > 0);
+                const editId = `${listId}-edit-${index}`;
                 return (
                   <li
                     key={item.turnId}
@@ -163,7 +166,7 @@ export function QueuedTurnsTray({
                           disabled={moving || busyIds.size > 0 || !!item.sending || index === 0}
                           onClick={() => onMove(item, index)}
                         >
-                          <ChevronIcon open className="size-3 rotate-180" />
+                          <ArrowDownIcon className="size-3.5 rotate-180" />
                         </Button>
                         <Button
                           size="icon"
@@ -174,48 +177,17 @@ export function QueuedTurnsTray({
                           disabled={moving || busyIds.size > 0 || !!item.sending || index === queued.length - 1}
                           onClick={() => onMove(item, index + 2)}
                         >
-                          <ChevronIcon open className="size-3" />
+                          <ArrowDownIcon className="size-3.5" />
                         </Button>
                       </div>
                     )}
-                    {/* No row number: a person can move the rows, so the place is the order. */}
-                    <div className="flex min-w-0 flex-1 items-baseline gap-(--layout-gap) face-app">
-                      <span className="min-w-0 flex-1 truncate type-trace-detail text-white">
-                        {hasPasteFence(item.preview) || (item.preview.includes('[IMAGE #') && item.attachments.length) ? (
-                          <QueuedPreview item={item} client={client} sid={sid} />
-                        ) : (
-                          item.preview || item.attachments.map((attachment) => attachment.filename).join(', ') || '(empty)'
-                        )}
-                      </span>
-                      {isMarked && (
-                        <span className="shrink-0 type-caption text-accent-ink">next iter</span>
-                      )}
-                    </div>
-                    <div className="ml-auto flex shrink-0 items-center icon-row">
-                      {/* No boxes: the row gap spaces the icons. The trash leads, far from Send: a slip must not remove a message. */}
+                    <div className="min-w-0 flex-1 face-app type-trace-detail has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent">
                       <Button
-                        size="icon"
-                        aria-label={`Remove queued message ${index + 1}`}
-                        title="Remove from the queue"
-                        variant="remove"
-                       
-                        disabled={actionsDisabled}
-                        onClick={() => {
-                          markBusy(item.turnId, true);
-                          void client
-                            .deleteQueuedTurn(sid, item.turnId)
-                            .catch(report)
-                            .finally(() => markBusy(item.turnId, false));
-                        }}
-                      >
-                        <TrashIcon className="size-3.5" />
-                      </Button>
-                      <Button
-                        size="icon"
+                        id={editId}
                         aria-label={`Edit queued message ${index + 1}`}
                         title="Edit queued message"
-                        variant="outline"
-                       
+                        variant="plain"
+                        className={rich ? 'sr-only' : 'block w-full truncate text-left text-white enabled:hover:underline'}
                         disabled={actionsDisabled}
                         onClick={() => {
                           markBusy(item.turnId, true);
@@ -231,21 +203,26 @@ export function QueuedTurnsTray({
                             .finally(() => markBusy(item.turnId, false));
                         }}
                       >
-                        <PencilIcon className="size-3.5" />
+                        {!rich && (item.preview || item.attachments.map(file => file.filename).join(', ') || '(empty)')}
                       </Button>
-                      {/* Send sits at the row end, as in the composer, and far from the trash.
-                          A command row keeps the empty place, so the columns do not move. */}
+                      {/* Preview chips keep their own buttons outside the edit button. */}
+                      {rich && (
+                        <label htmlFor={editId} className="block cursor-pointer truncate text-white">
+                          <QueuedPreview item={item} client={client} sid={sid} />
+                        </label>
+                      )}
+                    </div>
+                    <div className="ml-auto flex shrink-0 items-center gap-(--layout-xl)">
                       {sendNow ? (
                         <Button
-                          size="icon"
+                          variant="plain"
                           aria-label={
                             isMarked
                               ? `Unsend queued message ${index + 1}`
                               : `Send queued message ${index + 1} now`
                           }
                           title={isMarked ? 'Keep for the turn end' : 'Send at the next step'}
-                          variant={isMarked ? 'default' : 'outline'}
-                         
+                          className="whitespace-nowrap type-control-detail text-white enabled:hover:text-accent-ink disabled:opacity-50"
                           disabled={actionsDisabled}
                           onClick={() => {
                             const deliver = isMarked ? 'turn_end' : 'next_iteration';
@@ -256,11 +233,25 @@ export function QueuedTurnsTray({
                               .finally(() => markBusy(item.turnId, false));
                           }}
                         >
-                          <SendIcon className="size-3.5" />
+                          {nextStep || 'Send now'}
                         </Button>
-                      ) : (
-                        running && <span aria-hidden="true" className="size-3.5 shrink-0" />
-                      )}
+                      ) : nextStep}
+                      <Button
+                        size="icon"
+                        aria-label={`Remove queued message ${index + 1}`}
+                        title="Remove from the queue"
+                        variant="remove"
+                        disabled={actionsDisabled}
+                        onClick={() => {
+                          markBusy(item.turnId, true);
+                          void client
+                            .deleteQueuedTurn(sid, item.turnId)
+                            .catch(report)
+                            .finally(() => markBusy(item.turnId, false));
+                        }}
+                      >
+                        <CloseIcon className="size-3.5" />
+                      </Button>
                     </div>
                   </li>
                 );

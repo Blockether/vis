@@ -46,7 +46,7 @@ describe('queued turns tray', () => {
     fireEvent.click(toggle);
     expect(screen.queryByRole('region', { name: 'Queued messages' })).toBeNull();
     fireEvent.click(toggle);
-    expect(screen.getAllByRole('listitem').map(row => row.textContent)).toEqual([queued[0].preview, second.preview]);
+    expect(screen.getAllByRole('button', { name: /Edit queued message/ }).map(row => row.textContent)).toEqual([queued[0].preview, second.preview]);
   });
 
   // User report: a paste opened from the queue was as narrow as its chip, a word per line.
@@ -134,16 +134,16 @@ describe('queued turns tray', () => {
       />,
     );
 
-    const pencil = screen.getByRole('button', { name: 'Edit queued message 1' });
-    fireEvent.click(pencil);
+    const message = screen.getByRole('button', { name: 'Edit queued message 1' });
+    fireEvent.click(screen.getByText(queued[0].preview));
     expect(onEdit).toHaveBeenCalledWith(queued[0]);
-    expect(pencil).toBeDisabled();
+    expect(message).toBeDisabled();
     expect(await screen.findByText('queue changed first')).toBeVisible();
-    expect(pencil).toBeEnabled();
+    expect(message).toBeEnabled();
     expect(screen.getByText('Inspect the release manifest')).toBeVisible();
   });
 
-  // User report: the pencil was dimmer than the trash and Send beside it.
+  // The text and actions share one resting ink.
   it('gives the row actions one rest ink', () => {
     render(
       <QueuedTurnsTray
@@ -219,10 +219,11 @@ describe('send now', () => {
       />,
     );
 
-    const arrow = screen.getByRole('button', { name: 'Send queued message 2 now' });
+    const send = screen.getByRole('button', { name: 'Send queued message 2 now' });
     // The label names the press, so the button is no aria-pressed toggle.
-    expect(arrow).not.toHaveAttribute('aria-pressed');
-    fireEvent.click(arrow);
+    expect(send).not.toHaveAttribute('aria-pressed');
+    expect(send).toHaveTextContent('Send now');
+    fireEvent.click(send);
     expect(client.markQueuedTurn).toHaveBeenCalledTimes(1);
     expect(client.markQueuedTurn).toHaveBeenCalledWith('session-1', 'turn-3', 'next_iteration');
     // Busy, not rewritten: the gateway's `turn.queued.updated` paints the mark.
