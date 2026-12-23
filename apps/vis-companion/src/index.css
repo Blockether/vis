@@ -190,7 +190,8 @@
    Exactly ONE fade per insertion: nested fades multiply (0.5 x 0.5 = 0.25) and
    every composited layer ramps on its own clock, which is what made a landing
    bubble look washed out. Nodes that appear INSIDE an already-visible bubble
-   rise without touching opacity, so nothing that is still streaming fades. */
+   rise without touching opacity. Streamed text is not an insertion: `LiveText` writes
+   it in letter by letter, and its container has no fade. */
 @theme {
   --animate-transcript-enter: transcript-enter 200ms cubic-bezier(0.22, 0.61, 0.36, 1) backwards;
   --animate-transcript-rise: transcript-rise 160ms cubic-bezier(0.22, 0.61, 0.36, 1) backwards;

@@ -426,6 +426,30 @@
   color: #1a0d00;
 }
 
+/* Streamed text (lib/text-reveal): letters that do not show yet, then the steps of their
+   fade from the newest letters. Each step is the text's own color with transparency. */
+::highlight(reveal-hidden) {
+  color: transparent;
+}
+::highlight(reveal-1) {
+  color: color-mix(in srgb, var(--reveal-ink, currentColor) 10%, transparent);
+}
+::highlight(reveal-2) {
+  color: color-mix(in srgb, var(--reveal-ink, currentColor) 30%, transparent);
+}
+::highlight(reveal-3) {
+  color: color-mix(in srgb, var(--reveal-ink, currentColor) 50%, transparent);
+}
+::highlight(reveal-4) {
+  color: color-mix(in srgb, var(--reveal-ink, currentColor) 70%, transparent);
+}
+::highlight(reveal-5) {
+  color: color-mix(in srgb, var(--reveal-ink, currentColor) 90%, transparent);
+}
+[data-reveal-wait] {
+  opacity: 0;
+}
+
 .app-diff {
   --color-diff-hunk: var(--hover);
 }

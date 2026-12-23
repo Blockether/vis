@@ -3,6 +3,8 @@ import { readerMayBeScrolling, readerOwnsScroll, scrollInMotion } from '../../li
 import {
   bottomOf, followEnd, heightSettler, isAtBottom, isCorrectionEcho, messagesBelow, shouldOfferLatest,
 } from '../../lib/reading-position';
+import { EndFollow } from '../../lib/end-follow';
+import { wantsLiveMotion } from '../../lib/live-motion';
 import { glideTo } from '../../lib/scroll-glide';
 import { holdWidthWhileResizing } from '../../lib/settled-width';
 import {
@@ -125,6 +127,36 @@ export function useTranscriptFollow({
     [syncJump, scrollRef, followingRef],
   );
 
+  // A jump clamped at the end follows layout changes, not the next reader gesture.
+  const jumpToEndRef = useRef(false);
+
+  // The end of a running turn moves many times a second. Follow it in one smooth motion.
+  const endFollowRef = useRef<EndFollow | null>(null);
+  const isFollowMoving = useCallback(() => endFollowRef.current?.isMoving() ?? false, []);
+  const followGrowth = useCallback((viewport: HTMLElement) => {
+    if (!endFollowRef.current) endFollowRef.current = new EndFollow({
+      isAllowed: () =>
+        (followingRef.current || jumpToEndRef.current) && !readerOwnsScroll() &&
+        !submitScrollActiveRef.current && !outlineGlidingRef.current &&
+        !isViewportRotating() && !rotationRestorePendingRef.current,
+      onMove: (box) => {
+        // Our own step. `handleScroll` must not read it as the reader's.
+        correctedTopRef.current = box.scrollTop;
+        seenTopRef.current = box.scrollTop;
+        seenBottomRef.current = bottomOf(box);
+      },
+    });
+    const newest = transcriptRef.current?.lastElementChild;
+    endFollowRef.current.grow(
+      viewport,
+      newest instanceof HTMLElement && newest.dataset.live && wantsLiveMotion() ? newest : null,
+    );
+  }, [
+    followingRef, jumpToEndRef, submitScrollActiveRef, outlineGlidingRef, rotationRestorePendingRef,
+    transcriptRef,
+  ]);
+  useEffect(() => () => endFollowRef.current?.stop(), []);
+
   // A trace can grow in a child commit before the resize observer runs.
   const followTraceGrowth = useCallback(() => {
     const viewport = scrollRef.current;
@@ -136,9 +168,9 @@ export function useTranscriptFollow({
       const before = viewport.scrollTop;
       applyScrollAnchorGrowth(viewport, scrollAnchorRef.current, ballastRef.current);
       if (viewport.scrollTop !== before) correctedTopRef.current = viewport.scrollTop;
-    } else if (!readerOwnsScroll() && followEnd(viewport)) correctedTopRef.current = viewport.scrollTop;
+    } else if (!readerOwnsScroll()) followGrowth(viewport);
   }, [
-    scrollRef, submitScrollActiveRef, outlineGlidingRef, rotationRestorePendingRef, followingRef,
+    followGrowth, scrollRef, submitScrollActiveRef, outlineGlidingRef, rotationRestorePendingRef, followingRef,
     scrollAnchorRef, ballastRef,
   ]);
 
@@ -218,8 +250,6 @@ export function useTranscriptFollow({
     scrollToEnd('auto');
   }, [scrollToEnd]);
 
-  // A jump clamped at the end follows layout changes, not the next reader gesture.
-  const jumpToEndRef = useRef(false);
   const releasePin = useCallback(() => {
     jumpToEndRef.current = false;
     outlineLandingRef.current = null;
@@ -227,7 +257,8 @@ export function useTranscriptFollow({
 
   return {
     syncJump, correctedTopRef, seenTopRef, seenBottomRef, aimedEndRef, lowestEndRef, markLowestEnd,
-    layoutChangedRef, scrollToEnd, followTraceGrowth, handoverFollowFrameRef, followThroughHandover,
+    layoutChangedRef, scrollToEnd, followGrowth, isFollowMoving,
+    followTraceGrowth, handoverFollowFrameRef, followThroughHandover,
     pinToEnd, jumpToEndRef, releasePin,
   };
 }
@@ -237,7 +268,7 @@ export function useScrollAnchors({
     outlineLandingRef, scrollAnchorRef, scrollRef, outlineGlidingRef, transcriptRef, submitScrollActiveRef,
     rotationRestorePendingRef, flushRunningTurnEventsBeforeRotationRestoreRef, followingRef, ballastRef,
   },
-  transcriptFollow: { syncJump, correctedTopRef, markLowestEnd, layoutChangedRef, scrollToEnd, jumpToEndRef },
+  transcriptFollow: { syncJump, correctedTopRef, markLowestEnd, layoutChangedRef, scrollToEnd, followGrowth, jumpToEndRef },
 }: Pick<SessionParts, 'followState' | 'transcriptFollow'>) {
   // Rotation reflows the whole transcript: every wrapped line changes width, so
   // the pixel `scrollTop` you were reading at stops pointing at the same turn
@@ -362,7 +393,7 @@ export function useScrollAnchors({
         // flush adds one line or mounts a whole tool/result card. Only a real
         // reader gesture may surrender that follow.
         if ((followingRef.current || jumpToEndRef.current) && !readerOwns) {
-          followEnd(viewport);
+          followGrowth(viewport);
           correctedTopRef.current = viewport.scrollTop;
           syncJump();
         }
@@ -405,7 +436,7 @@ export function useScrollAnchors({
       if (frame !== null) window.cancelAnimationFrame(frame);
     };
   }, [
-    captureScrollAnchor, markLowestEnd, syncJump, scrollRef, transcriptRef,
+    captureScrollAnchor, followGrowth, markLowestEnd, syncJump, scrollRef, transcriptRef,
     rotationRestorePendingRef, layoutChangedRef, outlineGlidingRef, outlineLandingRef,
     submitScrollActiveRef, followingRef, jumpToEndRef, correctedTopRef, scrollAnchorRef, ballastRef,
   ]);

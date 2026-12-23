@@ -133,7 +133,7 @@ export function SessionScreen({ fresh = false, ...props }: SessionScreenProps) {
   });
   const earlierTurns = useEarlierTurns({
     route, conversation, sessionNotices, turnState, transcriptWindow, historyOffset, historyRequest,
-    followState, readingPlace, scrollAnchors, transcriptHistory, sessionEvents, visibleTurns,
+    followState, readingPlace, transcriptFollow, scrollAnchors, transcriptHistory, sessionEvents, visibleTurns,
   });
   const transcriptJump = useTranscriptJump({
     route, conversation, sessionNotices, turnState, transcriptWindow, historyOffset, historyRequest,

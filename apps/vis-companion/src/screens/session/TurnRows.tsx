@@ -162,6 +162,7 @@ function useLiveRows({
           agentName={sessionAgentName}
           turn={paintedRunningTurn}
           streaming
+          isNewTurn={!restored}
           phaseInFooter
           client={client}
           sid={sid}

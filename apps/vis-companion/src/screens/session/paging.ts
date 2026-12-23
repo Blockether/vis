@@ -20,13 +20,14 @@ export function useEarlierTurns({
   },
   followState: { scrollRef, transcriptRef, followingRef, ballastRef, checkEarlierRef },
   readingPlace: { restoring },
+  transcriptFollow: { isFollowMoving },
   scrollAnchors: { earlierTurnsRef, mountedTurnsRef, settleBallast },
   transcriptHistory: { proveHistory },
   sessionEvents: { transcriptProofSignal },
   visibleTurns: { windowedTurns, visibleStart, renderStart, earlierTotal },
 }: Pick<SessionParts,
   'route' | 'conversation' | 'sessionNotices' | 'turnState' | 'transcriptWindow' | 'historyOffset' |
-  'historyRequest' | 'followState' | 'readingPlace' | 'scrollAnchors' | 'transcriptHistory' |
+  'historyRequest' | 'followState' | 'readingPlace' | 'transcriptFollow' | 'scrollAnchors' | 'transcriptHistory' |
   'sessionEvents' | 'visibleTurns'
 >) {
   // Rows are about to land ABOVE the viewport. Stopping the follow is all this
@@ -39,6 +40,8 @@ export function useEarlierTurns({
   const prependEarlier = () => {
     const scroller = scrollRef.current;
     if (scroller && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 1) return;
+    // The view of a running turn can be on its way to the end.
+    if (followingRef.current && isFollowMoving()) return;
     anchorPrepend();
   };
 

@@ -222,8 +222,8 @@ describe('a live trace that a session switch mounts again', () => {
     const view = render(<StepTrace steps={storySteps(recent)} live client={client} sid="s1" />);
     const shown = () => view.container.firstElementChild?.children.length ?? 0;
     const entering = () =>
-      [...view.container.querySelectorAll('section.animate-transcript-enter')].map(
-        (section) => section.textContent ?? '',
+      [...view.container.querySelectorAll('section .animate-transcript-enter')].map(
+        (part) => part.closest('section')?.textContent ?? '',
       );
     expect(entering()).toEqual([]);
 

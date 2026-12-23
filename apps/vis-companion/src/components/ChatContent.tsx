@@ -71,6 +71,8 @@ import {
   type SplitPiece,
 } from '../lib/markdown-trees';
 import { digestCaption } from '../lib/digest-caption';
+import { useLiveText } from '../lib/use-live-text';
+import { LiveText } from './LiveText';
 import { AlertIcon, CircleCheckIcon, CircleXIcon, AppIcon, NewGroupIcon, OutputIcon, ThinkingLevelIcon, PencilIcon, ArrowOutIcon, LoadingIcon, CheckIcon, ChevronIcon, ImageIcon, MoreIcon, PasteIcon, PauseIcon, PlayIcon, ReplyIcon } from './icons';
 import { archiveOpenVerb, keepArchive } from '../lib/artifact-open';
 import { artifactShareVerb, shareArtifact } from '../lib/artifact-share';
@@ -199,6 +201,7 @@ const INLINE_CODE_CLASS =
 // can never replay it. Only live subtrees pass `live`, so replaying history (or
 // a finished turn re-keyed out of the live slot into the turn list) stays
 // perfectly still. Inside a live trace, only steps streamed after mount enter.
+// Streamed text does not use it: `LiveText` writes it in letter by letter.
 export const transcriptEnterClass = 'animate-transcript-enter motion-reduce:animate-none';
 
 // For nodes that land INSIDE a bubble that is already on screen (a new tool
@@ -1086,7 +1089,7 @@ export const Markdown = memo(function Markdown({
 }: MarkdownOptions & { children: string; searchPart?: string; searchText?: boolean }) {
   const pieces = useMarkdownPieces(children);
   return (
-    <div data-search-parts={searchPart} data-search-text={searchText ? '' : undefined} className="min-w-0 break-words [&>:first-child]:mt-0 [&>:last-child]:mb-0">
+    <div data-markdown="" data-search-parts={searchPart} data-search-text={searchText ? '' : undefined} className="min-w-0 break-words [&>:first-child]:mt-0 [&>:last-child]:mb-0">
       {pieces.map((piece, index) => (
         <Fragment key={piece.start}>
           {/* The whole text also separates its blocks with a newline. */}
@@ -2094,15 +2097,19 @@ function isPaintSkipped(box: Element): boolean {
 const ThinkingBand = memo(function ThinkingBand({
   children,
   railed = false,
+  live = false,
   searchPart,
 }: {
   searchPart?: string;
   children: string;
+  /** The reasoning can still grow. */
+  live?: boolean;
   /** Align this band with the code and Activity surfaces inside a trace. */
   railed?: boolean;
 }) {
   const normalized = normalizeReasoning(children);
   const bodyRef = useRef<HTMLDivElement>(null);
+  useLiveText(bodyRef, { live });
   const [isExpandRequested, setExpandRequested] = useState(false);
   useHoldChunk(isExpandRequested);
   const [hiddenRows, setHiddenRows] = useState(0);
@@ -3108,11 +3115,11 @@ function DigestPanels({ chunks, hasRun, thinking, live, children }: {
       <div className="grid min-w-0 gap-(--layout-xs)">
         {panel === 'failures' && <FailureMessages failures={failures} />}
         {panel === 'thinking' && (
-          <section data-search-side="thinking" className="min-w-0 border-l border-edge-strong py-(--layout-xs) pl-(--layout-md) type-thinking text-dialog-hint slant-aside">
+          <LiveText as="section" live={live} data-search-side="thinking" className="min-w-0 border-l border-edge-strong py-(--layout-xs) pl-(--layout-md) type-thinking text-dialog-hint slant-aside">
             <Markdown compact hardBreaks justifyHardBreaks searchText>{normalizeReasoning(thinking)}</Markdown>
-          </section>
+          </LiveText>
         )}
-        {thinking && panel === 'single' && <ThinkingBand railed>{thinking}</ThinkingBand>}
+        {thinking && panel === 'single' && <ThinkingBand railed live={live}>{thinking}</ThinkingBand>}
         {children(panel)}
       </div>
     </Tabs>
@@ -3151,6 +3158,7 @@ function StepDigest({
   attachments,
   chunks,
   live,
+  enters,
   body,
   isOpen,
   onToggle,
@@ -3160,6 +3168,8 @@ function StepDigest({
   attachments: IterationAttachment[];
   chunks: Chunk[];
   live: boolean;
+  /** The row lands while the reader watches. */
+  enters: boolean;
   body: string;
   isOpen: boolean;
   onToggle: (button: HTMLElement) => void;
@@ -3200,7 +3210,7 @@ function StepDigest({
   const { icon, title } = digestCaption(thinking, activity.rows, blocks, attachments, counts);
   const failed = counts.failed > 0 || counts.cancelled > 0;
   return (
-    <div className="isolate flex min-w-0 items-center gap-x-(--layout-gap) py-(--layout-fixed-7) mouse:py-(--layout-fixed-5)" data-digest-row>
+    <div className={cn('isolate flex min-w-0 items-center gap-x-(--layout-gap) py-(--layout-fixed-7) mouse:py-(--layout-fixed-5)', enters && transcriptEnterClass)} data-digest-row>
       <CollapsibleTrigger
         variant="chronology"
         alignsWithMarks
@@ -3226,7 +3236,7 @@ function StepDigest({
         onClick={(event) => onToggle(event.currentTarget)}
       >
         {icon === 'image' ? <ImageIcon /> : icon === 'edit' ? <PencilIcon /> : <AppIcon name={icon} />}
-        <span className="min-w-0 truncate text-code-duration">{title}</span>
+        <LiveText as="span" live={live} rewrites className="min-w-0 truncate text-code-duration">{title}</LiveText>
       </CollapsibleTrigger>
       {children}
       {/* The live control continues the counts, so only the time stands at the right. */}
@@ -3585,7 +3595,8 @@ function useTraceDigest(
   return { digest, thinking, attachments, chunks, lives, hasRun, railAttachments };
 }
 
-function TraceIntroduction({ segment, client, sid }: Pick<TraceSegmentProps, 'segment' | 'client' | 'sid'>) {
+function TraceIntroduction({ segment, client, sid, live, enters }:
+  Pick<TraceSegmentProps, 'segment' | 'client' | 'sid' | 'live'> & { enters: boolean }) {
   return (
     <>
       {segment.head.userInput.length > 0 && (
@@ -3597,21 +3608,22 @@ function TraceIntroduction({ segment, client, sid }: Pick<TraceSegmentProps, 'se
         />
       )}
       {segment.head.presentation.map((block) => (
-        <div key={block.id} data-search-parts={block.id} className="py-(--layout-xs) type-progress text-vis-message first:pt-0 last:pb-0">
+        <LiveText key={block.id} live={live} enters={enters} data-search-parts={block.id} className="py-(--layout-xs) type-progress text-vis-message first:pt-0 last:pb-0">
           <ContentBlockView block={block} />
-        </div>
+        </LiveText>
       ))}
       {segment.head.prose && (
         // The trace owns outer gaps; prose only separates bands within this segment.
-        <div className="py-(--layout-xs) type-progress text-vis-message first:pt-0 last:pb-0 [&+*]:mt-0">
+        <LiveText live={live} enters={enters} className="py-(--layout-xs) type-progress text-vis-message first:pt-0 last:pb-0 [&+*]:mt-0">
           <Markdown searchText>{segment.head.prose}</Markdown>
-        </div>
+        </LiveText>
       )}
     </>
   );
 }
 
-function TraceMedia({ client, sid, strayViews, railAttachments, showStrays }: {
+function TraceMedia({ client, sid, strayViews, railAttachments, showStrays, enters }: {
+  enters: boolean;
   client: GatewayClient;
   sid: string;
   strayViews: LiveViewModel[];
@@ -3628,7 +3640,7 @@ function TraceMedia({ client, sid, strayViews, railAttachments, showStrays }: {
       )}
       {railAttachments.length > 0 && (
         // Files stand as far from the step above as from the text below.
-        <div className="mb-(--layout-md) empty:hidden [&>:first-child]:mt-(--layout-xs)" data-trace-media>
+        <div className={cn('mb-(--layout-md) empty:hidden [&>:first-child]:mt-(--layout-xs)', enters && transcriptEnterClass)} data-trace-media>
           <AttachmentRail
             client={client}
             sid={sid}
@@ -3667,24 +3679,30 @@ const TraceSegment = memo(function TraceSegment({
   // A session switch, the ramp and a late history page mount restored steps. Only a step
   // streamed while the reader watches enters.
   const enters = live && segment.head.step.position > restoredThrough;
+  // One fade per insertion. A message from the user lands with its whole segment. Without
+  // one the prose is written in, and the digest and the files fade in when they land.
+  const sectionEnters = enters && segment.head.userInput.length > 0;
+  const partEnters = enters && !sectionEnters;
+  const [hadDigest] = useState(digest);
 
   return (
     <section
       ref={paintSkip}
       // A bare digest already has 12px above its icon. Count that inset only once.
-      className={traceSectionClass(segment, digest, enters)}
+      className={traceSectionClass(segment, digest, sectionEnters)}
       aria-busy={waiting || undefined}
       data-search-wait={waiting || undefined}
       data-transcript-part
       data-search-parts={segment.items.map((entry) => entry.step.id).join(' ')}
     >
-      <TraceIntroduction segment={segment} client={client} sid={sid} />
+      <TraceIntroduction segment={segment} client={client} sid={sid} live={live} enters={partEnters} />
       {digest && (
         <StepDigest
           thinking={thinking}
           attachments={attachments}
           chunks={chunks}
           live={live}
+          enters={live && (partEnters || !hadDigest)}
           body={body}
           isOpen={open}
           onToggle={button => {
@@ -3726,9 +3744,9 @@ const TraceSegment = memo(function TraceSegment({
         </CollapsibleContent>
       )}
       {segment.items.slice(1).map(entry => entry.prose && (
-        <div key={entry.step.id} className="py-(--layout-xs) type-progress text-vis-message">
+        <LiveText key={entry.step.id} live={live} enters={live && entry.step.position > restoredThrough} className="py-(--layout-xs) type-progress text-vis-message">
           <Markdown searchText>{entry.prose}</Markdown>
-        </div>
+        </LiveText>
       ))}
       {client && sid && (
         <TraceMedia
@@ -3737,6 +3755,7 @@ const TraceSegment = memo(function TraceSegment({
           strayViews={strayViews}
           railAttachments={railAttachments}
           showStrays={!digest || chunks.length === 0}
+          enters={partEnters}
         />
       )}
     </section>
@@ -3780,6 +3799,7 @@ export const StepTrace = memo(function StepTrace({
   answered = NOTHING_ANSWERED,
   answeredIds = NOTHING_ANSWERED,
   live = false,
+  isNewTurn = false,
   whole = false,
   client,
   sid,
@@ -3792,6 +3812,8 @@ export const StepTrace = memo(function StepTrace({
   /** Canonical blocks already displayed in the answer. */
   answeredIds?: ReadonlySet<string>;
   live?: boolean;
+  /** The turn began while the reader watches, so its first step enters too. */
+  isNewTurn?: boolean;
   /** Preserve all segments when a settled trace replaces the live rendering. */
   whole?: boolean;
   client?: GatewayClient;
@@ -3815,8 +3837,9 @@ export const StepTrace = memo(function StepTrace({
 
   // The newest step when the trace mounts. A session switch mounts a running turn again,
   // and its restored steps must not replay their entrance. Steps streamed later enter.
+  // The first step of a new turn can come in the same commit as the trace.
   const [restoredThrough] = useState(() =>
-    steps.reduce(
+    (isNewTurn && steps.length <= 1 ? [] : steps).reduce(
       (newest, step) => Math.max(newest, step.position),
       Number.NEGATIVE_INFINITY,
     ),
@@ -5483,6 +5506,8 @@ function WindowedTurnTrace({ turn, searching, ...props }: TurnTraceProps) {
 
 type AssistantMessageProps = {
   turn: TranscriptTurn;
+  /** The turn began while the reader watches: nothing in it is restored. */
+  isNewTurn?: boolean;
   agentName?: string;
   streaming?: boolean;
   /** Keep the phase line’s space until the saved turn supplies its footer. */
@@ -5599,7 +5624,10 @@ function AssistantHeading({ turn, startedAt, agentName = 'Vis', client, cancelle
   );
 }
 
-function AnswerBlocks({ answer, inFlight, onOpenAttachment }: {
+function AnswerBlocks({ answer, live, enters, inFlight, onOpenAttachment }: {
+  live: boolean;
+  /** The answer starts while the reader watches. */
+  enters: boolean;
   answer: AnswerContent;
   inFlight: boolean;
   onOpenAttachment?: OpenAttachment;
@@ -5607,7 +5635,9 @@ function AnswerBlocks({ answer, inFlight, onOpenAttachment }: {
   const { shownBlocks, emptyStatus, cancelled } = answer;
   if (!shownBlocks.length && !emptyStatus) return null;
   return (
-    <div
+    <LiveText
+      live={live}
+      enters={enters}
       className={`space-y-(--layout-control) bg-answer type-answer ${cancelled ? 'slant-aside text-cancelled-foreground' : 'text-answer-foreground'}`}
       data-transcript-part
     >
@@ -5615,7 +5645,7 @@ function AnswerBlocks({ answer, inFlight, onOpenAttachment }: {
         <ContentBlockView key={block.id} block={block} streaming={inFlight} onOpenAttachment={onOpenAttachment} searchText />
       ))}
       {emptyStatus && <span>{emptyStatus}</span>}
-    </div>
+    </LiveText>
   );
 }
 
@@ -5677,11 +5707,12 @@ function AssistantFooter({ metadata, copyText, onFork, isForking = false, awaiti
 
 export const AssistantMessage = memo(function AssistantMessage(props: AssistantMessageProps) {
   const {
-    turn, streaming = false, whole = false, searching = false, client, sid, liveViews,
+    turn, streaming = false, isNewTurn = false, whole = false, searching = false, client, sid, liveViews,
     onOpenAttachment, onFork, isForking, team, agentName, startedAt, phaseInFooter,
   } = props;
   const answer = answerContent(turn, streaming);
   const { cancelled, copyText } = answer;
+  const [hadAnswer] = useState(!isNewTurn && answer.shownBlocks.length > 0);
   const metadata = answerMetadata(turn, streaming, cancelled);
   // One answer, one copy: the trace never repeats prose the answer band under it
   // already paints (issue #145).
@@ -5717,6 +5748,7 @@ export const AssistantMessage = memo(function AssistantMessage(props: AssistantM
           answered={answered}
           answeredIds={answeredIds}
           live={streaming}
+          isNewTurn={isNewTurn}
           whole={whole || searching}
           searching={searching}
           client={client}
@@ -5725,7 +5757,7 @@ export const AssistantMessage = memo(function AssistantMessage(props: AssistantM
           beforeCard={team != null}
         />
         {team}
-        <AnswerBlocks answer={answer} inFlight={metadata.inFlight} onOpenAttachment={onOpenAttachment} />
+        <AnswerBlocks answer={answer} live={streaming} enters={streaming && !hadAnswer} inFlight={metadata.inFlight} onOpenAttachment={onOpenAttachment} />
         <AssistantPhase message={props} answer={answer} />
         <AssistantFooter awaitingFooter={props.awaitingFooter} metadata={metadata} copyText={copyText} onFork={onFork} isForking={isForking} />
       </div>

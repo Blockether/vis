@@ -93,11 +93,26 @@ function history(richHistory, count = TURNS) {
   });
 }
 
+/** A turn as the gateway sends it: whole steps and their revisions (docs/TRANSCRIPT.md). */
+function wireTurn({ iterations = [], ...turn }) {
+  const steps = iterations.map(({ forms = [], id: _, ...step }, index) => {
+    const position = step.position ?? index + 1;
+    const id = `${turn.turn_id}:${position}`;
+    return {
+      revision: 1, status: 'done', ...step, id, position,
+      blocks: forms.map(({ source, code, ...form }, at) => ({
+        status: 'done', ...form, id: `${id}:${at}`, index: at, code: code ?? source,
+      })),
+    };
+  });
+  return { ...turn, steps, revisions: steps.map(({ id, position, revision, status }) => ({ id, position, revision, status })) };
+}
+
 function transcriptPage(turns, search) {
   const limit = Number(search.get('limit') ?? 24);
   const offset = Number(search.get('offset') ?? Math.max(0, turns.length - limit));
   // Respect the client's window; do not make a short tail read paint all 2,000 rows.
-  return { turns: turns.slice(offset, offset + limit), offset, total: turns.length, has_more: offset > 0 };
+  return { turns: turns.slice(offset, offset + limit).map(wireTurn), offset, total: turns.length, has_more: offset > 0 };
 }
 
 function makeGateway(protocol, capabilityFixture, frameTemplates, files, { turns, title, preloaded, time, transcriptSearch }) {
@@ -124,6 +139,8 @@ function makeGateway(protocol, capabilityFixture, frameTemplates, files, { turns
   let forkPosts = 0;
   let target;
   let completed;
+  let liveSteps = [];
+  const headOf = ({ id, position, revision, status }) => ({ id, position, revision, status });
   let origin;
   const send = (stream, event) => stream.write(`data: ${JSON.stringify(event)}\n\n`);
   const server = createServer((request, response) => {
@@ -216,7 +233,7 @@ function makeGateway(protocol, capabilityFixture, frameTemplates, files, { turns
     }
     if (path === API) return json({
       ...row, attach: { epoch: EPOCH, cursor: 0 }, queued_turns: [], queue_paused: null,
-      transcript: preloaded ? { turns, offset: 0, total: turns.length, has_more: false }
+      transcript: preloaded ? { turns: turns.map(wireTurn), offset: 0, total: turns.length, has_more: false }
         : transcriptPage(turns, url.searchParams), live_views: { views: [] },
       input_views: { requests: [] }, model_settings: { model: null, default: null },
     });
@@ -237,9 +254,11 @@ function makeGateway(protocol, capabilityFixture, frameTemplates, files, { turns
       await sleep(350);
       return json(completed);
     }
-    if (path.startsWith(`${API}/turns/`) && url.searchParams.get('include') === 'trace') {
-      const turn = turns.find(({ turn_id }) => path.endsWith(`/${turn_id}`));
-      return json({ trace: { iterations: turn?.iterations ?? [] } });
+    if (path.startsWith(`${API}/turns/`) && path.endsWith('/steps')) {
+      const turn_id = path.split('/').at(-2);
+      const turn = turns.find((item) => item.turn_id === turn_id);
+      const { steps, revisions } = turn ? wireTurn(turn) : { steps: liveSteps, revisions: liveSteps.map(headOf) };
+      return json({ turn_id, steps, revisions });
     }
     if (path === `${API}/turns/${LIVE}` && target) {
       return json({ turn_id: LIVE, status: 'running', request: 'Benchmark live request' });
@@ -278,34 +297,53 @@ function makeGateway(protocol, capabilityFixture, frameTemplates, files, { turns
     startReplay({ countdown = 0, separator = () => ' ' } = {}) {
       const stream = target;
       assert(stream && !stream.destroyed, 'No active subscription for the benchmark session');
-      const [start, block, delta] = frameTemplates;
+      const [start, opened, delta] = frameTemplates;
       const now = clock();
-      const block_id = `${LIVE}:assistant-prose:1`;
       let seq = 0;
-      let offset = 0;
       let index = 0;
+      let current;
+      liveSteps = [];
       const emit = (event) => {
         assert(!stream.destroyed && target === stream, 'Client lost the session attach during replay');
         send(stream, { ...event, session_id: SESSION, turn_id: LIVE, ts: clock(), seq: ++seq });
       };
       emit({ ...start, position: turns.at(-1).position + 1, request: 'Benchmark live request', created_at: now, started_at: now + countdown });
-      emit({ ...block, block: { ...block.block, id: block_id } });
-      let markdown = '';
       const step = (count) => {
-        for (let n = 0; n < count; n++) {
-          const text = deltaToken(++index) + separator(index);
-          emit({ ...delta, block_id, offset, text });
-          offset += text.length;
-          markdown += text;
-        }
+        for (let n = 0; n < count; n++) step.write('assistant_prose', deltaToken(++index) + separator(index));
       };
+      /** Open the next step. The step before it is done. */
+      step.open = () => {
+        const previous = current;
+        if (previous) Object.assign(previous, { status: 'done', revision: previous.revision + 1 });
+        const position = liveSteps.length + 1;
+        current = { id: `${LIVE}:${position}`, position, revision: 1, status: 'running', blocks: [] };
+        liveSteps.push(current);
+        emit({ ...opened, step: current, ...(previous ? { previous: headOf(previous) } : {}) });
+      };
+      /** Append streamed text to the open step. */
+      step.write = (field, text) => {
+        const offset = current[field]?.length ?? 0;
+        const base_revision = current.revision++;
+        current[field] = (current[field] ?? '') + text;
+        emit({ ...delta, step_id: current.id, base_revision, revision: current.revision, field, offset, text });
+      };
+      /** Add a finished tool call to the open step. */
+      step.block = (code, stdout) => {
+        const at = current.blocks.length;
+        current.revision++;
+        current.blocks.push({ id: `${current.id}:${at}`, index: at, status: 'done', code, stdout, started_at: clock(), duration_ms: 20 });
+        emit({ ...opened, step: current });
+      };
+      step.open();
       step.finish = () => {
-        const content = [{ id: 'final-prose', type: 'prose', markdown }];
+        Object.assign(current, { status: 'done', revision: current.revision + 1 });
+        const content = [{ id: 'final-prose', type: 'prose', markdown: current.assistant_prose }];
+        const steps = liveSteps.map(headOf);
         completed = { turn_id: LIVE, status: 'completed', position: turns.length + 1,
           created_at: now, completed_at: clock(), duration_ms: clock() - now,
-          request: 'Benchmark live request', content, iteration_count: 1,
-          trace: { iterations: [{ position: 1, assistant_prose: markdown, forms: [] }] } };
-        emit({ schema: 1, type: 'turn.completed', status: 'completed', content });
+          request: 'Benchmark live request', content, iteration_count: liveSteps.length,
+          steps: liveSteps, revisions: steps };
+        emit({ schema: 1, type: 'turn.completed', status: 'completed', position: completed.position, content, steps });
       };
       step.suggest = () => emit({ schema: 1, type: 'session.prompt_suggested', text: 'Try another example' });
       return step;
@@ -950,7 +988,7 @@ export async function benchmarkGateway(directory, { turns = history(false), titl
   const properties = schema.$defs.handshake.properties;
   const protocol = { protocol: properties.protocol.const, min_client: properties.min_client.const,
     min_gateway: properties.min_gateway.const, version: '0.0.0-bench', build: null };
-  const templates = attach.compactions.find(({ name }) => name === 'text deltas merge within one span')?.log;
+  const templates = attach.compactions.find(({ name }) => name === 'text joins in the open step')?.log;
   if (!templates) throw new Error('Missing text delta fixture');
   return { files, gateway: makeGateway(protocol, gatewayAnswers.answers['GET /v1/capabilities'], templates, files,
     { turns, title, preloaded, time, transcriptSearch }) };
