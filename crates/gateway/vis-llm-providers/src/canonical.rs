@@ -101,6 +101,7 @@ pub enum MessageKind {
     FoldSummary,
     ProactiveSummary,
     EmergencySummary,
+    /// Vis writes this no more. Old saved child checkpoints can hold it.
     EmergencyExcerpt,
     PressureHint,
     ContextUpdate,

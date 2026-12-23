@@ -308,6 +308,12 @@ pub fn replay_tokens(part: &vis_llm_providers::canonical::Part) -> u64 {
     }
 }
 
+/// One message in the units of `estimate_input`.
+pub fn estimate_message(message: &Message) -> u64 {
+    let count = &mut |text: &str| Some(estimate(text.len()));
+    estimate_messages(std::slice::from_ref(message), 0, count).unwrap_or_default()
+}
+
 fn estimate(bytes: usize) -> u64 {
     bytes.div_ceil(4) as u64
 }

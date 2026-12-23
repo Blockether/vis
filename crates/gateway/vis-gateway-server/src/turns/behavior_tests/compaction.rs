@@ -1,3 +1,4 @@
+mod cut;
 mod scenarios;
 
 use super::*;
@@ -275,7 +276,7 @@ fn a_manual_fold_can_follow_emergency_compaction_without_losing_either_gist() {
 }
 
 #[test]
-fn rescue_keeps_a_memory_dominated_prefix_and_literal_user_markers() {
+fn one_summary_takes_in_many_manual_gists_and_literal_user_markers_stay() {
     run(async {
         const COUNT: usize = 220;
         const BOTH: &str = "Only the parser test failed. Branch is clean.";
@@ -343,50 +344,29 @@ fn rescue_keeps_a_memory_dominated_prefix_and_literal_user_markers() {
         h.stop().await;
         let calls = script.calls.borrow();
         assert_eq!(calls.len(), 3);
-        let original = &calls[0].request;
-        let prefix = original
-            .messages
-            .iter()
-            .rposition(|m| m.parts.kind() == Some(MessageKind::FoldSummary))
-            .unwrap()
-            + 1;
-        let memory: u64 = original
-            .messages
-            .iter()
-            .filter(|m| m.parts.kind() == Some(MessageKind::FoldSummary))
-            .flat_map(|m| &m.parts)
-            .map(vis_engine::request_health::replay_tokens)
-            .sum();
-        assert!(memory * 2 > vis_engine::request_health::estimate_input(original));
-        // The retry target is half the input. Both tool pairs go to the helper.
+        let count = |call: &CallRequest, kind| {
+            let messages = call.request.messages.iter();
+            messages.filter(|m| m.parts.kind() == Some(kind)).count()
+        };
+        assert_eq!(count(&calls[0], MessageKind::FoldSummary), COUNT);
         let summaries = script.summaries.borrow();
         assert_eq!(summaries.len(), 1);
         let evidence = serde_json::to_string(&summaries[0].request.messages).unwrap();
-        assert!(evidence.contains(FAILURE) && evidence.contains(RECENT));
-        assert!(!evidence.contains(CURRENT) && !evidence.contains("Retain the parser fixture"));
-        for (index, call) in calls.iter().enumerate() {
-            let messages = &call.request.messages;
-            assert_eq!(messages[..prefix], original.messages[..prefix]);
-            let count = |kind| {
-                messages
-                    .iter()
-                    .filter(|m| m.parts.kind() == Some(kind))
-                    .count()
-            };
-            assert_eq!(count(MessageKind::FoldSummary), COUNT);
-            assert_eq!(count(MessageKind::PressureHint), 0);
-            assert_eq!(count(MessageKind::EmergencySummary), usize::from(index > 0));
-            assert!(
-                messages
-                    .iter()
-                    .any(|m| m.parts.kind() == Some(MessageKind::UserRequest)
-                        && serde_json::to_string(m).unwrap().contains(CURRENT))
-            );
-            let text = serde_json::to_string(messages).unwrap();
-            assert!(text.contains(RECENT));
-            assert_eq!(text.contains(FAILURE), index == 0);
-            assert_eq!(text.contains(BOTH), index > 0);
-            assert!(!text.contains("old raw log"));
+        assert_eq!(evidence.matches("[Earlier summary]").count(), COUNT);
+        assert!(evidence.contains("Record 1: old instruction") && evidence.contains(FAILURE));
+        assert!(!evidence.contains(CURRENT));
+        for call in &calls[1..] {
+            assert_eq!(count(call, MessageKind::FoldSummary), 0);
+            assert_eq!(count(call, MessageKind::EmergencySummary), 1);
+            assert_eq!(count(call, MessageKind::PressureHint), 0);
+            assert!(call.request.messages.iter().any(|m| {
+                m.parts.kind() == Some(MessageKind::UserRequest)
+                    && serde_json::to_string(m).unwrap().contains(CURRENT)
+            }));
+            let text = serde_json::to_string(&call.request.messages).unwrap();
+            // The window of 1000 tokens keeps the last step, not the long log before it.
+            assert!(text.contains(BOTH) && text.contains(RECENT) && !text.contains(FAILURE));
+            assert!(!text.contains("old raw log") && !text.contains("Old plan"));
         }
     });
 }

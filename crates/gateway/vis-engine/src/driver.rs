@@ -225,57 +225,6 @@ pub trait Events {
     fn emit<'a>(&'a self, run: &'a Run, event: Event) -> LocalFuture<'a, Result<(), RunError>>;
 }
 
-/// Complete tool work only. Older messages lack kinds, so still verify every ID.
-/// No other local kind may opt in through its transport role or text.
-pub fn settled_pairs(
-    messages: &[Message],
-) -> impl Iterator<Item = (std::ops::Range<usize>, usize)> {
-    messages.windows(2).enumerate().filter_map(|(index, pair)| {
-        let [assistant, results] = pair else {
-            return None;
-        };
-        if assistant.role != Role::Assistant
-            || results.role != Role::User
-            || !matches!(assistant.parts.kind(), None | Some(MessageKind::ToolCall))
-            || !matches!(results.parts.kind(), None | Some(MessageKind::ToolResult))
-            || results.parts.protected_step()
-            || results.parts.is_tool_replay()
-            || results.parts.is_empty()
-        {
-            return None;
-        }
-        let mut calls = assistant.parts.iter().filter_map(|part| {
-            if let Content::ToolCall(call) = &part.content {
-                Some(&call.id)
-            } else {
-                None
-            }
-        });
-        for part in &results.parts {
-            let Content::ToolResult { id, .. } = &part.content else {
-                return None;
-            };
-            if calls.next()? != id {
-                return None;
-            }
-        }
-        calls
-            .next()
-            .is_none()
-            .then_some((index..index.checked_add(pair.len())?, results.parts.len()))
-    })
-}
-
-/// The transport retry and the exact settled pairs removed from its source.
-#[derive(Debug)]
-pub struct Overflow {
-    pub messages: Vec<Message>,
-    pub removed: Vec<std::ops::Range<usize>>,
-    pub limit: u64,
-    /// A further overflow may compact again only after a semantic fold was saved.
-    pub committed: bool,
-}
-
 /// The host refreshes boundaries and supplies requests for the exact provider route.
 /// The defaults are for an ordinary interactive model turn without extensions or goals.
 #[allow(async_fn_in_trait)]
@@ -307,13 +256,24 @@ pub trait Policy {
     async fn provider_request(&self, request: CallRequest) -> Result<CallRequest, RunError> {
         Ok(request)
     }
-    /// Compact once per iteration before the first delegation checkpoint.
+    /// Compact once per iteration before the first delegation checkpoint. The answer is true
+    /// after a fold was saved. The driver then builds the request again from the new folds.
     async fn compact_before_send(
         &self,
         _provider: &dyn Provider,
-        _request: &mut CallRequest,
-    ) -> Result<(), RunError> {
-        Ok(())
+        _request: &CallRequest,
+    ) -> Result<bool, RunError> {
+        Ok(false)
+    }
+    /// The same after the provider refused the request as too long. `limit` is the input
+    /// limit that the provider named.
+    async fn compact_overflow(
+        &self,
+        _provider: &dyn Provider,
+        _request: &CallRequest,
+        _limit: Option<u64>,
+    ) -> Result<bool, RunError> {
+        Ok(false)
     }
     /// Save the exact model input for delegation, including a retry projection.
     fn before_send(&self, _request: &CallRequest) {}
@@ -353,69 +313,6 @@ pub trait Policy {
     /// A structural delta joins the result message, keeping the prefix fixed.
     fn result_delta(&self) -> Option<String> {
         None
-    }
-    /// The operating budget for the exact pending request. It is not a provider limit.
-    fn operating_budget(&self, _request: &CallRequest) -> Option<u64> {
-        None
-    }
-    /// A proactive fold can remove settled steps, but not earlier turn boundaries.
-    fn budget_size(&self, _request: &CallRequest) -> Option<(u64, usize)> {
-        None
-    }
-    fn budget_projection(
-        &self,
-        _request: &CallRequest,
-        _units: usize,
-    ) -> Option<(u64, Vec<Message>)> {
-        None
-    }
-    /// Estimated tokens this host appends to a projection after the logical request.
-    /// Preparation adds replay images and pressure, so sizing must count them too, or a retry
-    /// refills the space it just freed.
-    fn send_extra(&self, _messages: &[Message]) -> u64 {
-        0
-    }
-    /// Size all retry candidates in the same local units, including replay media.
-    fn overflow_tokens(&self, request: &CanonicalRequest) -> u64 {
-        crate::request_health::estimate_input(request)
-            .saturating_add(self.send_extra(&request.messages))
-    }
-    /// Return the refused size and the number of oldest-first fold units.
-    fn overflow_size(&self, request: &CallRequest) -> Option<(u64, usize)> {
-        let units = settled_pairs(&request.request.messages).count();
-        (units > 0).then(|| (self.overflow_tokens(&request.request), units))
-    }
-    /// Replace the projection only. Do not write a semantic fold or change canonical history.
-    fn overflow_projection(
-        &self,
-        request: &CallRequest,
-        units: usize,
-    ) -> Option<(u64, Vec<Message>)> {
-        use crate::fold::{TransportReason, transport_gist};
-        let messages = &request.request.messages;
-        let pairs: Vec<_> = settled_pairs(messages).take(units).collect();
-        let first = pairs.first()?.0.start;
-        let calls = pairs.iter().map(|(_, calls)| calls).sum();
-        let gist = transport_gist(TransportReason::Overflow, 0, pairs.len(), calls);
-        let mut projected = request.request.as_ref().clone();
-        for (span, _) in pairs.into_iter().rev() {
-            projected.messages.drain(span);
-        }
-        projected.messages.insert(
-            first,
-            text_message(Role::User, gist).with_kind(MessageKind::EmergencyExcerpt),
-        );
-        let tokens = self.overflow_tokens(&projected);
-        Some((tokens, projected.messages))
-    }
-    /// Enrich only the chosen projection, never the sizing probes.
-    async fn compact_overflow(
-        &self,
-        _provider: &dyn Provider,
-        _request: &CallRequest,
-        _retry: &mut Overflow,
-    ) -> Result<(), RunError> {
-        Ok(())
     }
     /// Typed presentations must not publish the provider text as prose.
     fn expose_reply_prose(&self) -> bool {
@@ -883,8 +780,7 @@ impl<P: Policy> Driver<'_, P> {
                 user_input,
             );
             self.step(Some(change)).await?;
-            let mut initial = None;
-            let result = self.ask(&mut request, &mut initial).await?;
+            let result = self.ask(&mut request, &input).await?;
             let (reply, elapsed_ms, sent) = match result {
                 Asked::Cancelled => return Ok(RunResult::Terminal(self.state.cancel())),
                 Asked::Failed(failure) => {
@@ -936,7 +832,7 @@ impl<P: Policy> Driver<'_, P> {
                         .last()
                         .is_some_and(|step| !step.forms.is_empty())
                     {
-                        self.last_tool_request = Some(initial.unwrap_or(request));
+                        self.last_tool_request = Some(request);
                     }
                 }
                 Settled::Stop(outcome) => return Ok(RunResult::Terminal(outcome)),
@@ -1003,28 +899,6 @@ impl<P: Policy> Driver<'_, P> {
         if !self.plan.attachment_descriptors.is_empty() {
             call.history = None;
         }
-        if let Some((cap, (size, units))) = self
-            .ports
-            .policy
-            .operating_budget(&call)
-            .zip(self.ports.policy.budget_size(&call))
-            && cap > 0
-            && size >= cap
-            && let Some(messages) = crate::context::smallest_projection(units, cap, size, |n| {
-                self.ports
-                    .policy
-                    .budget_projection(&call, n)
-                    .filter(|(count, _)| *count <= cap)
-                    .map_or((u64::MAX, None), |(tokens, messages)| {
-                        (tokens, Some(messages))
-                    })
-            })
-            .flatten()
-        {
-            call.request_mut().messages = messages;
-            call.cache = None;
-            call.history = None;
-        }
         if let Some(ttl) = self.plan.cache_ttl {
             mark_cache(
                 &mut call.request_mut().messages,
@@ -1035,47 +909,17 @@ impl<P: Policy> Driver<'_, P> {
         call
     }
 
-    fn overflow(
-        &self,
-        request: &CallRequest,
-        failure: &Failure,
-        attempt: usize,
-    ) -> Option<Overflow> {
-        let (size, units) = self.ports.policy.overflow_size(request)?;
-        let measured = failure
-            .recovery
-            .reported_input
-            .zip(failure.recovery.reported_limit);
-        let target = crate::context::rescue_target(attempt, size, measured)?;
-        let (n, messages) = crate::context::smallest_projection(units, target, size, |n| {
-            self.ports
-                .policy
-                .overflow_projection(request, n)
-                // Without a measured limit the target is only a guess.
-                .filter(|(count, _)| measured.is_none() || *count <= target)
-                .map_or((u64::MAX, None), |(tokens, messages)| {
-                    (tokens, Some((n, messages)))
-                })
-        })??;
-        Some(Overflow {
-            messages,
-            removed: settled_pairs(&request.request.messages)
-                .take(n)
-                .map(|(span, _)| span)
-                .collect(),
-            limit: if measured.is_some() {
-                target
-            } else {
-                size.saturating_sub(1)
-            },
-            committed: false,
-        })
+    /// Build the request again after a saved fold. The attempt stays.
+    fn rebuild(&self, request: &mut CallRequest, input: &[Message]) {
+        let attempt = request.attempt;
+        *request = self.request(request.iteration, input);
+        request.attempt = attempt;
     }
 
     async fn ask(
         &mut self,
         request: &mut CallRequest,
-        initial: &mut Option<CallRequest>,
+        input: &[Message],
     ) -> Result<Asked, RunError> {
         let started_at = self.ports.clock.wall_ms();
         let Some(compacted) = self
@@ -1089,9 +933,10 @@ impl<P: Policy> Driver<'_, P> {
         else {
             return Ok(Asked::Cancelled);
         };
-        compacted?;
-        let mut overflow_attempt = 0;
-        let mut transient_overflow = false;
+        if compacted? {
+            self.rebuild(request, input);
+        }
+        let mut compacted_overflow = false;
         loop {
             self.prepared_cache = None;
             self.ports.policy.before_send(request);
@@ -1172,40 +1017,28 @@ impl<P: Policy> Driver<'_, P> {
                         }
                     },
                 };
-            if transient_overflow
+            // One summary per request. A second refusal would only remove recent work.
+            if compacted_overflow
                 || failure.classification.category != Category::ContextLengthExceeded
             {
                 return Ok(Asked::Failed(Box::new(failure)));
             }
-            let repaired = self.overflow(request, &failure, overflow_attempt);
-            let Some(mut retry) = repaired else {
-                return Ok(Asked::Failed(Box::new(failure)));
-            };
             let Some(compacted) = self
                 .cancel
-                .race(
-                    self.ports
-                        .policy
-                        .compact_overflow(self.ports.provider, request, &mut retry),
-                )
+                .race(self.ports.policy.compact_overflow(
+                    self.ports.provider,
+                    request,
+                    failure.recovery.reported_limit,
+                ))
                 .await
             else {
                 return Ok(Asked::Cancelled);
             };
-            compacted?;
-            transient_overflow = !retry.committed;
-            initial.get_or_insert_with(|| request.clone());
-            request.request_mut().messages = retry.messages;
-            request.cache = None;
-            request.history = None;
-            if let Some(ttl) = self.plan.cache_ttl {
-                mark_cache(
-                    &mut request.request_mut().messages,
-                    ttl,
-                    self.plan.standing_context.as_deref(),
-                );
+            if !compacted? {
+                return Ok(Asked::Failed(Box::new(failure)));
             }
-            overflow_attempt += 1;
+            compacted_overflow = true;
+            self.rebuild(request, input);
             request.attempt += 1;
             self.state.clear_partial();
             self.clear_step().await?;

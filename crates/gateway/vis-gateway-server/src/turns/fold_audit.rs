@@ -1,9 +1,12 @@
 //! Price both ledger views of the same replay. Only a later provider sample measures net change.
 use super::*;
-use crate::store::{ImageReplay, folds::Prior};
+use crate::store::{
+    ImageReplay,
+    folds::{Entry, Prior},
+};
 use std::{cmp::Ordering, ops::Range, sync::Arc};
 use vis_engine::{
-    fold::{FoldSnapshot, Scope},
+    fold::{FoldSnapshot, Scope, TransportReason},
     request_health::estimate_input,
     transcript::{fold_message, project_mixed_folds},
 };
@@ -12,10 +15,73 @@ struct Replay {
     raw: Arc<canonical::CanonicalRequest>,
     prior: Option<Prior>,
     turn: u64,
+    /// The step that this request asks for.
+    iteration: u64,
     spans: Vec<(u64, Range<usize>)>,
 }
 
+/// A message that opens or steers a turn.
+fn is_request(message: &Message) -> bool {
+    matches!(
+        message.parts.kind(),
+        Some(MessageKind::UserRequest | MessageKind::CouncilMessage)
+    )
+}
+
 impl Replay {
+    /// The conversation as the model sees it, without the system prompt.
+    fn entries(&self, ledger: &FoldSnapshot) -> Vec<Entry> {
+        let visible = ledger.visibility();
+        let mut shown = vec![false; ledger.intents().len()];
+        let mut entries = self
+            .prior
+            .as_ref()
+            .map_or_else(Vec::new, |prior| prior.entries(&visible, &mut shown));
+        let messages = &self.raw.messages;
+        let place = |iteration| Scope {
+            turn: self.turn,
+            iteration,
+        };
+        let first = self
+            .spans
+            .first()
+            .map_or(messages.len(), |(_, span)| span.start);
+        // Without prior turns, a child has messages of its parent there. Only the last request
+        // is its own.
+        let start = match &self.prior {
+            Some(prior) => prior.start.saturating_add(prior.count),
+            None => messages
+                .get(..first)
+                .and_then(|base| base.iter().rposition(is_request))
+                .unwrap_or(first),
+        };
+        let request = messages.get(start..first).unwrap_or_default();
+        entries.extend(request.iter().enumerate().map(|(offset, message)| Entry {
+            message: message.clone(),
+            place: place(0),
+            is_start: offset == 0,
+        }));
+        for (iteration, span) in &self.spans {
+            let place = place(*iteration);
+            let is_visible = visible.owner_index(self.turn, Some(place)).is_none();
+            let step = messages.get(span.clone()).unwrap_or_default();
+            entries.extend(step.iter().enumerate().map(|(offset, message)| Entry {
+                message: message.clone(),
+                place,
+                is_start: is_visible && offset == 0,
+            }));
+        }
+        if let Some((_, last)) = self.spans.last() {
+            let input = messages.get(last.end..).unwrap_or_default();
+            entries.extend(input.iter().map(|message| Entry {
+                message: message.clone(),
+                place: place(self.iteration),
+                is_start: is_request(message),
+            }));
+        }
+        entries
+    }
+
     fn price(&self, ledger: &FoldSnapshot, images: &ImageReplay) -> Option<u64> {
         let visible = ledger.visibility();
         let mut shown = self.prior.as_ref().map_or_else(
@@ -33,6 +99,13 @@ impl Replay {
                 iteration: *iteration,
             };
             if let Some(owner) = visible.owner_index(self.turn, Some(scope)) {
+                // A fold replaces the calls of the step, not the words of the user.
+                let words = messages.get(span.clone())?.iter();
+                projected.extend(
+                    words
+                        .filter(|m| m.parts.kind() == Some(MessageKind::UserRequest))
+                        .cloned(),
+                );
                 if !std::mem::replace(shown.get_mut(owner)?, true)
                     && let Some(message) = fold_message(ledger.intents().get(owner)?)
                 {
@@ -101,6 +174,7 @@ impl FoldAudit {
             raw: request.request.clone(),
             prior: policy.prior.clone(),
             turn: policy.turn_position,
+            iteration: request.iteration,
             spans,
         }));
         self.cap.set(
@@ -133,6 +207,41 @@ impl FoldAudit {
             });
         }
         self.pending.borrow_mut().push(event);
+    }
+
+    /// The conversation of the pending request, for a compaction.
+    pub(super) fn entries(&self, ledger: &FoldSnapshot) -> Vec<Entry> {
+        self.replay
+            .borrow()
+            .as_ref()
+            .map_or_else(Vec::new, |replay| replay.entries(ledger))
+    }
+
+    /// Record what a compaction did. `after` is the saved ledger, if the summary was good.
+    pub(super) fn compacted(
+        &self,
+        reason: TransportReason,
+        before: &FoldSnapshot,
+        after: Option<&FoldSnapshot>,
+        images: &ImageReplay,
+    ) {
+        let kind = match reason {
+            TransportReason::OperatingBudget => "proactive",
+            TransportReason::Overflow => "emergency",
+        };
+        let prices = self.replay.borrow().as_ref().and_then(|replay| {
+            let old = replay.price(before, images)?;
+            Some((
+                old,
+                after.map_or(Some(old), |after| replay.price(after, images))?,
+            ))
+        });
+        let outcome = if after.is_some() {
+            "applied"
+        } else {
+            "unchanged"
+        };
+        self.record(kind, outcome, after.unwrap_or(before), prices);
     }
 
     pub(crate) fn rejected(&self, ledger: &FoldSnapshot) {
@@ -199,34 +308,6 @@ impl FoldAudit {
     }
 }
 
-impl TurnPolicy {
-    pub(super) fn audit_compaction(
-        &self,
-        request: &driver::CallRequest,
-        messages: &[Message],
-        kind: &str,
-        outcome: &str,
-    ) {
-        let mut projected = request.request.as_ref().clone();
-        projected.messages = messages.to_vec();
-        let images = self.images.borrow();
-        let price = |req: &canonical::CanonicalRequest| {
-            estimate_input(req).saturating_add(images.extra(&req.messages))
-        };
-        let ledger = self
-            .folds
-            .as_ref()
-            .map(|l| l.snapshot())
-            .unwrap_or_default();
-        self.audit.record(
-            kind,
-            outcome,
-            &ledger,
-            Some((price(&request.request), price(&projected))),
-        );
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -288,6 +369,7 @@ mod tests {
                 history: Arc::new(history),
             }),
             turn: 2,
+            iteration: 2,
             spans: vec![(1, 2..4)],
         }));
         audit.measured.set(Some(980));

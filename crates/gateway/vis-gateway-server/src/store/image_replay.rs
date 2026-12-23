@@ -80,15 +80,16 @@ impl ImageReplay {
             .map_or(Anchor::Step(scope), |place| Anchor::Delivered(*place))
     }
 
-    pub(crate) fn references(&self, scopes: &BTreeSet<Scope>) -> Vec<&str> {
+    /// The pictures of the places that `folded` accepts. Step zero is an upload of the turn.
+    pub(crate) fn references(&self, folded: impl Fn(Scope) -> bool) -> Vec<&str> {
         self.images
             .iter()
-            .filter(|(s, _, _)| scopes.contains(s))
+            .filter(|(s, _, _)| folded(*s))
             .map(|(_, id, _)| id.as_str())
             .chain(
                 self.omitted
                     .iter()
-                    .filter(|(s, _)| scopes.contains(s))
+                    .filter(|(s, _)| folded(*s))
                     .filter_map(|(_, row)| row["id"].as_str()),
             )
             .take(MAX_IMAGES)
@@ -1072,8 +1073,11 @@ mod tests {
             store.compact_session(
                 run.clone(),
                 3,
-                json!(["t1/i2"]),
-                Some(json!("second")),
+                Scope {
+                    turn: 1,
+                    iteration: 3,
+                },
+                "second".into(),
                 (head, vis_engine::fold::TransportReason::OperatingBudget),
             )
         };
@@ -1232,15 +1236,9 @@ mod tests {
     }
 
     #[test]
-    fn planning_and_retries_share_image_scopes_and_references() {
-        use vis_engine::driver::{CallRequest, Policy};
+    fn a_removed_step_takes_its_image_and_the_summary_names_it() {
+        use vis_engine::{driver::CallRequest, request_health::estimate_input};
         use vis_llm_providers::canonical::ToolCall;
-        struct Host(ImageReplay);
-        impl Policy for Host {
-            fn send_extra(&self, messages: &[Message]) -> u64 {
-                self.0.extra(messages)
-            }
-        }
         let (db, run) = setup();
         append(&db, &run, vec![image("old")]);
         append(&db, &run, vec![image("new")]);
@@ -1289,34 +1287,24 @@ mod tests {
                 .filter(|p| matches!(p.content, Content::Image { .. }))
                 .count()
         };
-        let host = Host(plan(&db, &run, 3, &[]).freeze(&request.request.messages));
-        let old = [Scope {
-            turn: 1,
-            iteration: 1,
-        }]
-        .into();
-        let ids = host.0.references(&old);
+        let images = plan(&db, &run, 3, &[]).freeze(&request.request.messages);
+        let old = |place: Scope| place.iteration == 1;
+        let ids = images.references(old);
         assert_eq!(ids.len(), 1);
-        assert!(labels(&host.0)[1].contains(ids[0]));
-        // A reduced projection may be the first probe, before any provider send.
-        assert_eq!(host.send_extra(&[]), 0);
-        let mut size = host.overflow_tokens(&request.request);
-        assert!(size > vis_engine::request_health::estimate_input(&request.request));
+        assert!(labels(&images)[1].contains(ids[0]));
+        assert_eq!(images.extra(&[]), 0);
         for remaining in [2, 1, 0] {
             let mut wire = request.clone();
-            host.0.project(&mut wire);
+            images.project(&mut wire);
             assert_eq!(count(&wire), remaining);
             assert_eq!(
-                size,
-                vis_engine::request_health::estimate_input(&wire.request)
+                estimate_input(&request.request) + images.extra(&request.request.messages),
+                estimate_input(&wire.request)
             );
-            assert_eq!(host.0.references(&old), ids);
+            assert_eq!(images.references(old), ids);
             if remaining > 0 {
-                let (next, messages) = host.overflow_projection(&request, 1).unwrap();
-                assert!(next < size);
-                size = next;
-                request.request_mut().messages = messages;
-                request.attempt += 1;
+                // Remove one step: its call and its result.
+                request.request_mut().messages.drain(..2);
             }
         }
         assert_eq!(labels(&plan(&db, &run, 4, &[])).len(), 2);

@@ -301,6 +301,10 @@ These values override discovery for one model. `output_limit` must be below `con
 | `context` is known | Vis compacts the history before the window is full. It keeps up to 16384 tokens free for the reply, and at most a quarter of the window. |
 | `context` and `input_limit` are unknown | Vis assumes 128000 tokens for compaction. It never refuses a request because of this guess. |
 
+A compaction replaces the older history with a summary that the model writes. About 20000 tokens
+of recent work stay word for word, or half of a smaller window. Your older messages are part of
+the summary. The session history on disk does not change.
+
 A limit that you set in `extra_body` wins.
 
 If a reply hits the output limit, Vis runs none of its tool calls and does not show its text as

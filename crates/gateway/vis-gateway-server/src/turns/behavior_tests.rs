@@ -43,10 +43,15 @@ impl WallClock for TestClock {
 }
 
 /// One scripted answer. `hold` keeps the reply until the test releases it.
+#[derive(Default)]
 pub(super) struct Step {
     pub(super) text: String,
     pub(super) hold: bool,
     pub(super) fail: bool,
+    /// Call the tool with the text as its code.
+    pub(super) call: bool,
+    /// Refuse the request because it is too long.
+    pub(super) refuse: bool,
 }
 
 #[derive(Default)]
@@ -77,23 +82,35 @@ impl Script {
     pub(super) fn reply(&self, text: &str) {
         self.steps.borrow_mut().push_back(Step {
             text: text.into(),
-            hold: false,
-            fail: false,
+            ..Default::default()
+        });
+    }
+    pub(super) fn call(&self, code: &str) {
+        self.steps.borrow_mut().push_back(Step {
+            text: code.into(),
+            call: true,
+            ..Default::default()
+        });
+    }
+    pub(super) fn refuse(&self) {
+        self.steps.borrow_mut().push_back(Step {
+            refuse: true,
+            ..Default::default()
         });
     }
     pub(super) fn hold(&self, text: &str) {
         self.steps.borrow_mut().push_back(Step {
             text: text.into(),
             hold: true,
-            fail: false,
+            ..Default::default()
         });
     }
     /// Keep the call open until the test releases it, then fail it.
     pub(super) fn hold_then_fail(&self) {
         self.steps.borrow_mut().push_back(Step {
-            text: String::new(),
             hold: true,
             fail: true,
+            ..Default::default()
         });
     }
 }
@@ -196,12 +213,28 @@ impl Provider for Model {
                     reached_output: false,
                 });
             };
+            if step.refuse {
+                return Err(StreamFailure {
+                    code: Some("context_length_exceeded".into()),
+                    message: "Input exceeds the context window.".into(),
+                    status: None,
+                    reached_output: false,
+                });
+            }
             let hold = step.hold.then(|| -> LocalFuture<'static, ()> {
                 let script = self.0.clone();
                 Box::pin(async move { script.release.notified().await })
             });
-            let (part, finish) = if self.0.tool_output.is_some() && self.0.calls.borrow().len() == 1
-            {
+            let (part, finish) = if step.call {
+                (
+                    Content::ToolCall(canonical::ToolCall {
+                        id: format!("call{}", self.0.calls.borrow().len()),
+                        name: TOOL.into(),
+                        input: json!({"code":step.text}),
+                    }),
+                    canonical::FinishReason::ToolCalls,
+                )
+            } else if self.0.tool_output.is_some() && self.0.calls.borrow().len() == 1 {
                 (
                     Content::ToolCall(canonical::ToolCall {
                         id: "read".into(),
@@ -233,6 +266,9 @@ impl Provider for Model {
     }
 }
 
+/// A model with a small window.
+pub(super) const SMALL_MODEL: &str = "small-model";
+
 struct ScriptTools(Option<String>);
 impl Tools for ScriptTools {
     fn run(&self, _: Invocation) -> LocalFuture<'_, ToolResult> {
@@ -251,7 +287,10 @@ pub(super) struct Scripted {
     pub(super) titles: bool,
 }
 impl Factories for Scripted {
-    fn input_limit(&self, _: &Route, _: &CallRequest) -> Option<i64> {
+    fn input_limit(&self, route: &Route, _: &CallRequest) -> Option<i64> {
+        if route.model == SMALL_MODEL {
+            return Some(3_200);
+        }
         self.script
             .measured
             .get()
@@ -348,7 +387,7 @@ struct TestRouting;
 impl Routing for TestRouting {
     fn validate_pin(&self, pin: ModelPin) -> ApiFuture<'_, ModelPin> {
         Box::pin(async move {
-            if pin.provider == "test" && pin.model == "test-model" {
+            if pin.provider == "test" && matches!(pin.model.as_str(), "test-model" | SMALL_MODEL) {
                 Ok(pin)
             } else {
                 Err(ApiError::new(400, "unknown-provider", "Unknown test route"))
@@ -1306,7 +1345,7 @@ fn a_page_note_reaches_the_provider_once_and_clears_after_deletion() {
         script.steps.borrow_mut().push_back(Step {
             text: "tool".into(),
             hold: true,
-            fail: false,
+            ..Default::default()
         });
         script.reply("done");
         let turn = h.submit(&sid, json!({"request":"check the preview"})).await;
@@ -2710,12 +2749,12 @@ fn replay_png(name: &str) -> vis_store::NewAttachment {
 }
 
 #[test]
-fn overflow_keeps_the_upload_and_hides_only_the_tool_copy_for_one_request() {
+fn a_failed_emergency_summary_ends_the_turn_and_folds_nothing() {
     image_rescue(None);
 }
 
 #[test]
-fn emergency_summary_survives_the_next_turn_without_erasing_the_upload() {
+fn an_emergency_summary_takes_the_pictures_of_the_turn_and_names_them() {
     image_rescue(Some("Read the diagram. Pending: verify the legend."));
 }
 
@@ -2817,6 +2856,14 @@ fn image_rescue(compact: Option<&'static str>) {
                 matches!(status(&h, &sid, tid).await.as_str(), "failed" | "completed")
             })
             .await;
+            if compact.is_none() {
+                assert_eq!(status(&h, &sid, tid).await, "failed");
+                assert_eq!(script.calls.borrow().len(), 1);
+                assert_eq!(script.summaries.borrow().len(), 1);
+                let saved = h.store.saved_folds(sid.clone()).await.unwrap().unwrap();
+                assert!(saved.intents().is_empty());
+                break;
+            }
             assert_eq!(status(&h, &sid, tid).await, "completed");
             let usage = h.store.session_usage(sid.clone()).await.unwrap().unwrap();
             let health = &usage["health"];
@@ -2831,77 +2878,40 @@ fn image_rescue(compact: Option<&'static str>) {
                 assert_eq!(event["before_input_tokens"], 810);
                 assert_eq!(event["after_input_tokens"], 500);
                 assert_eq!(event["hint_emitted"], false);
-                assert_eq!(
-                    event["outcome"],
-                    if hold { "applied" } else { "transport-only" }
-                );
+                assert_eq!(event["outcome"], "applied");
             }
             assert_eq!(health["stale"], false);
         }
+        let Some(summary) = compact else {
+            h.stop().await;
+            return;
+        };
         {
             let calls = script.calls.borrow();
             assert_eq!(calls.len(), 3);
-            assert!(
-                serde_json::to_string(&calls[0].request.messages)
-                    .unwrap()
-                    .contains("compaction budget.")
-            );
+            let text = |call: &CallRequest| serde_json::to_string(&call.request.messages).unwrap();
+            assert!(text(&calls[0]).contains("compaction budget."));
             let summaries = script.summaries.borrow();
             assert_eq!(summaries.len(), 1);
-            let helper = &summaries[0].request;
-            assert_eq!(
-                helper.messages[1].parts.kind(),
-                Some(MessageKind::ToolReplay)
-            );
-            let kind = if compact.is_some() {
-                MessageKind::EmergencySummary
-            } else {
-                MessageKind::EmergencyExcerpt
-            };
-            assert!(
-                calls[1]
-                    .request
-                    .messages
-                    .iter()
-                    .any(|m| m.parts.kind() == Some(kind))
-            );
-            assert_eq!(
-                calls[2]
-                    .request
-                    .messages
-                    .iter()
-                    .any(|m| m.parts.kind() == Some(kind)),
-                compact.is_some()
-            );
-            assert!(helper.tools.is_empty());
-            let payload = serde_json::to_string(&helper.messages).unwrap();
-            assert!(payload.contains("read()"));
-            assert!(!payload.contains("base64"));
-            let next = if compact.is_some() { 1 } else { 2 };
-            for (call, expected) in calls.iter().zip([2, 1, next]) {
+            assert!(summaries[0].request.tools.is_empty());
+            let evidence = text(&summaries[0]);
+            assert!(evidence.contains("Original upload") && evidence.contains("read()"));
+            assert!(!evidence.contains("base64"));
+            for (call, expected) in calls.iter().zip([2, 0, 0]) {
                 let parts = call.request.messages.iter().flat_map(|m| &m.parts);
-                assert_eq!(
-                    parts
-                        .clone()
-                        .filter(|p| matches!(p.content, Content::Image { .. }))
-                        .count(),
-                    expected
-                );
-                assert!(parts.clone().any(
-                    |p| matches!(&p.content,Content::Text{text} if text.contains("upload.png"))
-                ));
-                assert_eq!(
-                    parts.clone().any(
-                        |p| matches!(&p.content,Content::Text{text} if text.contains("result.png"))
-                    ),
-                    expected == 2
-                );
-                if expected == 1 {
-                    let text = serde_json::to_string(&call.request.messages).unwrap();
-                    assert!(text.contains(compact.unwrap_or("read()")));
-                    assert!(text.contains("t1/i1"));
-                    assert!(!text.contains("compaction budget."));
-                }
+                let images = parts.filter(|p| matches!(p.content, Content::Image { .. }));
+                assert_eq!(images.count(), expected);
+            }
+            for call in &calls[1..] {
+                let kinds = call.request.messages.iter().map(|m| m.parts.kind());
+                let memory = kinds.filter(|kind| *kind == Some(MessageKind::EmergencySummary));
+                assert_eq!(memory.count(), 1);
+                let text = text(call);
+                assert!(text.contains(summary) && text.contains("[Working memory: t1]"));
+                let ids = text.split_once("Image IDs (not shown): ").unwrap().1;
+                let ids = ids.split_once('"').unwrap().0;
+                assert_eq!(ids.split(", ").count(), 2, "{ids}");
+                assert!(!text.contains("compaction budget."));
             }
         }
         let view = h.store.session_context(sid.clone()).await.unwrap().unwrap();
@@ -2910,12 +2920,8 @@ fn image_rescue(compact: Option<&'static str>) {
         assert!(measured.get("projected_input_tokens").is_none());
         assert_ne!(measured["stale"], true);
         let saved = h.store.saved_folds(sid.clone()).await.unwrap().unwrap();
-        let saved = saved.intents();
-        assert_eq!(saved.len(), usize::from(compact.is_some()));
-        if let Some(intent) = saved.first() {
-            assert!(intent.turns.is_empty());
-            assert!(intent.scopes.contains("t1/i1"));
-        }
+        assert_eq!(saved.intents().len(), 1);
+        assert!(saved.intents()[0].turns.contains(&1));
         h.stop().await;
     });
 }

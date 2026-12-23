@@ -710,11 +710,6 @@ fn fold_open_range_excludes_future_steps_and_keep_live_boundaries() {
         .unwrap();
     assert!(exact.intent.turns.is_empty());
     assert!(fold::fold_owner(&[selected.intent], 3, Scope::parse("t3/i3")).is_none());
-    assert_eq!(context::rescue_target(2, 1000, None), Some(100));
-    assert_eq!(
-        context::smallest_projection(12, 80, 100, |n| (100 - n as u64 * 5, n)),
-        Some(4)
-    );
 }
 
 #[test]

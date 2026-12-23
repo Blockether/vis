@@ -208,10 +208,7 @@ fn resumed_child_rescues_its_own_history_without_writing_parent_folds() {
         let (after, facts) = db.fold_snapshot(&child).unwrap();
         assert_ne!(before, after);
         assert_eq!(facts.intents[0]["scopes"], json!(["t1/i1"]));
-        assert_eq!(
-            facts.intents[0]["gist"],
-            "Emergency summary: CHILD_RESCUE_GIST"
-        );
+        assert_eq!(facts.intents[0]["gist"], "CHILD_RESCUE_GIST");
 
         resume(&h, &child, 2001).await;
         script.reply("Next done");

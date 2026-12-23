@@ -32,7 +32,65 @@ pub(crate) struct Prior {
     pub history: Arc<History>,
 }
 
+/// One visible message and its place in the session.
+#[derive(Clone, Debug)]
+pub(crate) struct Entry {
+    pub message: Message,
+    /// The turn and the step. Step zero is the request, the reply and other words of a turn.
+    pub place: Scope,
+    /// The recent part of the history can start here: at the request of a turn or at the
+    /// first message of a step. A tool result is never a start.
+    pub is_start: bool,
+}
+
 impl Prior {
+    /// The settled turns as the model sees them. `shown` marks each summary that is out.
+    pub fn entries(&self, visible: &Visibility<'_>, shown: &mut [bool]) -> Vec<Entry> {
+        let history = &self.history;
+        let mut places = vec![(Scope::default(), false); history.messages.len()];
+        let turns = history.turns.iter().map(|(turn, span)| {
+            let place = Scope {
+                turn: *turn,
+                iteration: 0,
+            };
+            (place, span)
+        });
+        for (place, span) in turns.chain(history.steps.iter().map(|(at, span)| (*at, span))) {
+            for (offset, slot) in places
+                .get_mut(span.clone())
+                .into_iter()
+                .flatten()
+                .enumerate()
+            {
+                *slot = (place, offset == 0);
+            }
+        }
+        let mut entries = Vec::new();
+        self.walk(visible, |span, owner| {
+            if let Some(index) = owner {
+                if let Some(sent) = shown.get_mut(index)
+                    && !std::mem::replace(sent, true)
+                    && let Some(message) = visible.intents().get(index).and_then(fold_message)
+                {
+                    entries.push(Entry {
+                        message,
+                        place: places.get(span.start).copied().unwrap_or_default().0,
+                        is_start: false,
+                    });
+                }
+                return;
+            }
+            let messages = history.messages.get(span.clone()).unwrap_or_default();
+            let places = places.get(span).unwrap_or_default();
+            entries.extend(messages.iter().zip(places).map(|(message, at)| Entry {
+                message: message.clone(),
+                place: at.0,
+                is_start: at.1,
+            }));
+        });
+        entries
+    }
+
     /// One lookup per span, never a ledger scan per span.
     fn walk(&self, visible: &Visibility<'_>, mut part: impl FnMut(Range<usize>, Option<usize>)) {
         for (position, span) in &self.history.turns {
@@ -292,38 +350,35 @@ impl NativeStore {
         key: Value,
         gist: Option<Value>,
     ) -> StoreFuture<'_, Result<(String, FoldSnapshot), FoldError>> {
-        self.save_fold(run, iteration, key, gist, None)
+        self.save_fold(run, move |db, views, run| {
+            fold_session(db, views, run, iteration, &key, gist.as_ref())
+        })
     }
 
+    /// Fold everything before `cut` into one summary. The ledger must still be the one that
+    /// the summary was made from.
     pub(crate) fn compact_session(
         &self,
         run: vis_engine::driver::Run,
         iteration: u64,
-        key: Value,
-        gist: Option<Value>,
+        cut: Scope,
+        gist: String,
         expected: (db::FoldHead, fold::TransportReason),
     ) -> StoreFuture<'_, Result<(String, FoldSnapshot), FoldError>> {
-        self.save_fold(run, iteration, key, gist, Some(expected))
+        self.save_fold(run, move |db, views, run| {
+            compact_session(db, views, run, iteration, cut, gist, expected)
+        })
     }
 
     fn save_fold(
         &self,
         run: vis_engine::driver::Run,
-        iteration: u64,
-        key: Value,
-        gist: Option<Value>,
-        expected: Option<(db::FoldHead, fold::TransportReason)>,
+        save: impl FnOnce(&dyn db::Store, &mut FoldViews, &vis_engine::driver::Run) -> Folded
+        + Send
+        + 'static,
     ) -> StoreFuture<'_, Result<(String, FoldSnapshot), FoldError>> {
         self.call(move |w| {
-            let result = fold_session(
-                &*w.db,
-                &mut w.fold_views,
-                &run,
-                iteration,
-                key,
-                gist,
-                expected,
-            )?;
+            let result = save(&*w.db, &mut w.fold_views, &run)?;
             if let Ok((_, snapshot)) = &result
                 && snapshot.committed_head().is_some()
             {
@@ -334,34 +389,23 @@ impl NativeStore {
     }
 }
 
-fn fold_session(
+type Folded = db::Result<Result<(String, FoldSnapshot), FoldError>>;
+
+fn stale() -> FoldError {
+    refusal(
+        "vis/fold-checkpoint-rejected",
+        "fold_session could not save its checkpoint; the turn changed or ended.",
+    )
+}
+
+/// The steps that a fold issued at `iteration` of this run can hide.
+fn settled(
     db: &dyn db::Store,
-    views: &mut FoldViews,
     run: &vis_engine::driver::Run,
     iteration: u64,
-    key: Value,
-    gist: Option<Value>,
-    expected: Option<(db::FoldHead, fold::TransportReason)>,
-) -> db::Result<Result<(String, FoldSnapshot), FoldError>> {
-    let stale = || {
-        refusal(
-            "vis/fold-checkpoint-rejected",
-            "fold_session could not save its checkpoint; the turn changed or ended.",
-        )
-    };
+) -> db::Result<Option<(u64, fold::Universe)>> {
     if !db.turn_run_is_active(&run.turn_id, &run.run_id)? {
-        return Ok(Err(stale()));
-    }
-    let sid = &run.session_id;
-    let (head, saved) = match saved_folds(db, views, sid)? {
-        Ok(snapshot) => snapshot,
-        Err(error) => return Ok(Err(error)),
-    };
-    // Compaction must use the ledger the model saw. append_fold checks it again under lock.
-    let compaction = expected.map(|(_, reason)| reason);
-    let expected = expected.map_or(head, |(head, _)| head);
-    if expected != head {
-        return Ok(Err(stale()));
+        return Ok(None);
     }
     let rows = db.turn_history(&run.session_id)?;
     let Some((index, row)) = rows
@@ -369,7 +413,7 @@ fn fold_session(
         .enumerate()
         .find(|(_, row)| row.session_turn_id == run.turn_id)
     else {
-        return Ok(Err(stale()));
+        return Ok(None);
     };
     let position = row.turn_pos as u64 + 1;
     let mut universe = fold::Universe {
@@ -411,7 +455,25 @@ fn fold_session(
             }
         }
     }
-    let mut selection = match fold::select(&universe, &key, gist.as_ref()) {
+    Ok(Some((position, universe)))
+}
+
+fn fold_session(
+    db: &dyn db::Store,
+    views: &mut FoldViews,
+    run: &vis_engine::driver::Run,
+    iteration: u64,
+    key: &Value,
+    gist: Option<&Value>,
+) -> Folded {
+    let Some((_, universe)) = settled(db, run, iteration)? else {
+        return Ok(Err(stale()));
+    };
+    let (expected, saved) = match saved_folds(db, views, &run.session_id)? {
+        Ok(snapshot) => snapshot,
+        Err(error) => return Ok(Err(error)),
+    };
+    let mut selection = match fold::select(&universe, key, gist) {
         Ok(Some(selection)) => selection,
         Ok(None) => {
             return Ok(Ok((
@@ -422,7 +484,6 @@ fn fold_session(
         Err(error) => return Ok(Err(error)),
     };
     selection.intent.issued_iteration = Some(iteration);
-    selection.intent.compaction = compaction;
     if let Err(error) = validate_intent(&selection.intent) {
         return Ok(Err(error));
     }
@@ -446,12 +507,66 @@ fn fold_session(
             FoldSnapshot::default(),
         )));
     }
+    commit(
+        db,
+        views,
+        run,
+        &saved,
+        expected,
+        selection.intent,
+        &selection.label,
+    )
+}
+
+fn compact_session(
+    db: &dyn db::Store,
+    views: &mut FoldViews,
+    run: &vis_engine::driver::Run,
+    iteration: u64,
+    cut: Scope,
+    gist: String,
+    (expected, reason): (db::FoldHead, fold::TransportReason),
+) -> Folded {
+    let Some((position, universe)) = settled(db, run, iteration)? else {
+        return Ok(Err(stale()));
+    };
+    let (head, saved) = match saved_folds(db, views, &run.session_id)? {
+        Ok(snapshot) => snapshot,
+        Err(error) => return Ok(Err(error)),
+    };
+    // Use the ledger that the model saw. append_fold checks it again under lock.
+    if expected != head {
+        return Ok(Err(stale()));
+    }
+    let intent = Intent {
+        compaction: Some(reason),
+        issued_turn: position,
+        issued_iteration: Some(iteration),
+        gist: Some(gist),
+        scopes: universe.steps.range(..cut).map(Scope::to_string).collect(),
+        turns: universe.prior_turns.range(..cut.turn).copied().collect(),
+    };
+    if let Err(error) = validate_intent(&intent) {
+        return Ok(Err(error));
+    }
+    let label = format!("everything before {cut}");
+    commit(db, views, run, &saved, expected, intent, &label)
+}
+
+/// Save the intent and drop each older one that it covers.
+fn commit(
+    db: &dyn db::Store,
+    views: &mut FoldViews,
+    run: &vis_engine::driver::Run,
+    saved: &FoldSnapshot,
+    expected: db::FoldHead,
+    intent: Intent,
+    label: &str,
+) -> Folded {
     let mut removed = Vec::new();
     let mut intents = Vec::new();
     for (index, prior) in saved.intents().iter().enumerate() {
-        if prior.scopes.is_subset(&selection.intent.scopes)
-            && prior.turns.is_subset(&selection.intent.turns)
-        {
+        if prior.scopes.is_subset(&intent.scopes) && prior.turns.is_subset(&intent.turns) {
             removed.push(index);
         } else {
             intents.push(prior.clone());
@@ -462,15 +577,15 @@ fn fold_session(
         &run.run_id,
         expected,
         &removed,
-        &serde_json::to_value(&selection.intent)?,
+        &serde_json::to_value(&intent)?,
     )?
     else {
         return Ok(Err(stale()));
     };
-    intents.push(selection.intent);
+    intents.push(intent);
     let snapshot = FoldSnapshot::committed(head, intents);
-    warm(views, sid, head, &snapshot);
-    Ok(Ok((format!("folded {}", selection.label), snapshot)))
+    warm(views, &run.session_id, head, &snapshot);
+    Ok(Ok((format!("folded {label}"), snapshot)))
 }
 
 #[cfg(test)]
@@ -493,9 +608,8 @@ mod tests {
             &mut FoldViews::default(),
             run,
             iteration,
-            key,
-            gist,
-            None,
+            &key,
+            gist.as_ref(),
         )
     }
 
@@ -543,14 +657,17 @@ mod tests {
         let head = db.fold_head(&sid).unwrap();
         assert_eq!(manual.committed_head(), Some(head));
         let mut compact = |expected| {
-            super::fold_session(
+            super::compact_session(
                 &db,
                 &mut views,
                 &run,
                 2,
-                json!("t1/i1"),
-                Some(json!("model")),
-                Some((expected, fold::TransportReason::OperatingBudget)),
+                Scope {
+                    turn: 1,
+                    iteration: 2,
+                },
+                "model".into(),
+                (expected, fold::TransportReason::OperatingBudget),
             )
             .unwrap()
         };
@@ -624,14 +741,17 @@ mod tests {
                 ..Default::default()
             })
             .unwrap();
-            super::fold_session(
+            super::compact_session(
                 &db,
                 &mut views,
                 &run,
                 i + 1,
-                json!(format!("t1/i{i}")),
-                Some(json!(format!("rescue {i}"))),
-                Some((db.fold_head(&sid).unwrap(), fold::TransportReason::Overflow)),
+                Scope {
+                    turn: 1,
+                    iteration: i + 1,
+                },
+                format!("rescue {i}"),
+                (db.fold_head(&sid).unwrap(), fold::TransportReason::Overflow),
             )
             .unwrap()
             .unwrap();
@@ -645,14 +765,17 @@ mod tests {
         assert_eq!(intent.compaction, None);
         assert_eq!(intent.gist.as_deref(), Some("combined"));
         assert_eq!(intent.scopes.len(), 2);
-        let rejected = super::fold_session(
+        let rejected = super::compact_session(
             &db,
             &mut views,
             &run,
             3,
-            json!("t1/i1"),
-            Some(json!("late")),
-            Some((stale, fold::TransportReason::Overflow)),
+            Scope {
+                turn: 1,
+                iteration: 2,
+            },
+            "late".into(),
+            (stale, fold::TransportReason::Overflow),
         )
         .unwrap()
         .unwrap_err();

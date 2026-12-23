@@ -1630,6 +1630,8 @@ impl ModelDriver {
         // that policy to compatible Messages servers. An explicit marker wins.
         if style == ApiStyle::Messages
             && !request.short_answer
+            // Nothing reads the prefix of a call that Vis starts for itself again.
+            && !request.background
             && prompt_cache_ttl(id) == Some(CacheTtl::OneHour)
             && request
                 .messages

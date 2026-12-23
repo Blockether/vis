@@ -301,19 +301,6 @@ fn a_quiet_stream_has_its_own_error_card() {
 }
 
 #[test]
-fn transport_fold_gist_counts_only_the_omitted_work() {
-    use vis_engine::fold::{TransportReason::*, transport_gist};
-    assert_eq!(
-        transport_gist(Overflow, 2, 3, 1),
-        "Emergency transport fold omitted 2 earlier turn(s) with their messages and 3 settled iteration(s) (1 tool call) after context overflow; canonical session history remains intact."
-    );
-    assert_eq!(
-        transport_gist(OperatingBudget, 0, 1, 0),
-        "Proactive transport fold omitted 1 settled iteration(s) at the operating context budget; canonical session history remains intact."
-    );
-}
-
-#[test]
 fn child_prefix_reuses_handoff_only_for_the_same_runtime() {
     use vis_engine::council::stable_prefix;
     let checkpoint = [

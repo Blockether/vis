@@ -7,6 +7,7 @@ mod audio;
 mod behavior_tests;
 #[cfg(test)]
 mod cache_tests;
+mod compaction;
 mod delegation;
 pub(crate) mod guard;
 #[cfg(test)]
@@ -22,7 +23,6 @@ mod injection;
 mod media;
 pub(crate) use fold_audit::FoldAudit;
 mod pressure;
-mod rescue;
 mod restart;
 pub(crate) mod task_wait;
 mod title;
@@ -209,7 +209,7 @@ struct Observation {
     request_health: Option<usage::RequestHealth>,
     /// Calls made beside the request: their price joins the turn total, their tokens stay out
     /// of the measurement.
-    side_calls: Vec<rescue::usage::SideCall>,
+    side_calls: Vec<compaction::usage::SideCall>,
 }
 impl Observation {
     /// The files of a step go into the step that is stored and the step that is sent.
@@ -229,7 +229,10 @@ impl Observation {
     fn take_usage(
         &mut self,
         record: &Record,
-    ) -> (Option<usage::RequestHealth>, Vec<rescue::usage::SideCall>) {
+    ) -> (
+        Option<usage::RequestHealth>,
+        Vec<compaction::usage::SideCall>,
+    ) {
         let health = matches!(record, Record::Step(step) if step.usage.is_some() || self.request_health.as_ref().is_some_and(|h|h.fields.get("fold_events").is_some()))
             .then(|| self.request_health.take())
             .flatten();
@@ -808,7 +811,6 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                 turn_position: turn.position.unwrap_or(1),
                 measured: Cell::new(pressure::Measurement::load(measured, folds.as_ref().map(|f| f.revision()))),
                 audit,
-                failed_compaction: Cell::new(None),
                 host: this.clone(),
                 state: state.clone(),
                 sid: sid.clone(),
@@ -2207,7 +2209,7 @@ impl driver::Journal for NativeTurns {
                     }
                 }
             }
-            for price in side.iter().filter_map(rescue::usage::SideCall::cost) {
+            for price in side.iter().filter_map(compaction::usage::SideCall::cost) {
                 cost.get_or_insert_default().add(price);
             }
             let warmer = self.0.warmers.borrow().get(&run.session_id).cloned();
@@ -2225,7 +2227,7 @@ impl driver::Journal for NativeTurns {
             if let Some(health) = &mut health {
                 health.fields["cache-warms"] =
                     Value::Array(warms.iter().map(|warm| warm.fields()).collect());
-                rescue::usage::attach(&mut health.fields, &side);
+                compaction::usage::attach(&mut health.fields, &side);
             }
             let suspended = matches!(&record, Record::End { outcome, .. }
                 if outcome.status == Status::Suspended);
@@ -2538,7 +2540,6 @@ struct TurnPolicy {
     /// Token count and the fold revision the provider actually saw.
     measured: Cell<pressure::Measurement>,
     audit: Rc<FoldAudit>,
-    failed_compaction: Cell<Option<u64>>,
     host: NativeTurns,
     state: Rc<Mutex<Session>>,
     sid: String,
@@ -2932,10 +2933,6 @@ impl driver::Policy for TurnPolicy {
         project_cache(request, self.prior.as_ref(), pending);
     }
 
-    fn send_extra(&self, messages: &[Message]) -> u64 {
-        self.images.borrow().extra(messages)
-    }
-
     async fn accepted_reply(
         &self,
         request: &driver::CallRequest,
@@ -3045,8 +3042,8 @@ impl driver::Policy for TurnPolicy {
     async fn compact_before_send(
         &self,
         provider: &dyn driver::Provider,
-        request: &mut driver::CallRequest,
-    ) -> Result<(), RunError> {
+        request: &driver::CallRequest,
+    ) -> Result<bool, RunError> {
         if self.view_revision.borrow().is_none() {
             return Err(RunError::Store("Cannot read app notes.".into()));
         }
@@ -3065,16 +3062,16 @@ impl driver::Policy for TurnPolicy {
             .map_err(|_| RunError::Store("Cannot read replay images.".into()))?;
         self.images
             .replace(replay.freeze(&request.request.messages));
-        self.compact_before(provider, request).await
+        self.compact_full(provider, request).await
     }
 
     async fn compact_overflow(
         &self,
         provider: &dyn driver::Provider,
         request: &driver::CallRequest,
-        retry: &mut driver::Overflow,
-    ) -> Result<(), RunError> {
-        self.rescue(provider, request, retry).await
+        limit: Option<u64>,
+    ) -> Result<bool, RunError> {
+        self.compact_refused(provider, request, limit).await
     }
 
     fn input_observer(&self, run: &Run) -> Option<driver::InputObserver> {

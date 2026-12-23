@@ -666,18 +666,6 @@ fn push_gist(
 /// Keep memory at the folded span. Its wire role grants no system authority.
 pub fn fold_message(owner: &Intent) -> Option<Message> {
     let gist = owner.gist.as_ref()?;
-    let keys = owner
-        .turns
-        .iter()
-        .map(|t| format!("t{t}/*"))
-        .chain(
-            owner
-                .scopes
-                .iter()
-                .filter(|s| Scope::parse(s).is_none_or(|s| !owner.turns.contains(&s.turn)))
-                .cloned(),
-        )
-        .collect::<Vec<_>>();
     let kind = match owner.compaction {
         None => MessageKind::FoldSummary,
         Some(TransportReason::OperatingBudget) => MessageKind::ProactiveSummary,
@@ -686,7 +674,7 @@ pub fn fold_message(owner: &Intent) -> Option<Message> {
     Some(
         text_message(
             Role::User,
-            format!("[Working memory: {}]\n{gist}", keys.join(",")),
+            format!("[Working memory: {}]\n{gist}", owner.keys()),
         )
         .with_kind(kind),
     )
@@ -1253,10 +1241,10 @@ mod tests {
             intent.compaction = reason;
             let messages =
                 project_history(&[], &[tool_step()], 3, None, std::slice::from_ref(&intent));
-            assert_eq!(
-                crate::driver::settled_pairs(&messages).count(),
-                usize::from(reason.is_some())
-            );
+            let receipts = messages
+                .iter()
+                .filter(|m| m.parts.result_scope().is_some() && m.parts.protected_step());
+            assert_eq!(receipts.count(), usize::from(reason.is_none()));
         }
     }
 

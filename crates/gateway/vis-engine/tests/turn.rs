@@ -867,8 +867,8 @@ fn stop_during_compaction_skips_dispatch() {
         async fn compact_before_send(
             &self,
             _: &dyn Provider,
-            _: &mut CallRequest,
-        ) -> Result<(), RunError> {
+            _: &CallRequest,
+        ) -> Result<bool, RunError> {
             pending().await
         }
     }
@@ -1357,219 +1357,111 @@ fn accepted_reply_reads_the_prepared_request_and_never_pollutes_the_projection()
     assert!(requests[0].request.messages.len() < requests[1].request.messages.len());
 }
 
-#[test]
-fn ordinary_overflow_folds_only_settled_tool_pairs() {
-    let tool = |id| {
-        Script::Frames(vec![finish(
-            vec![call(id, "do", json!({"src":"ready"}))],
-            FinishReason::ToolCalls,
-        )])
-    };
-    let mut error = failure(vis_llm_providers::error::FailureKind::ContextOverflow);
-    error.recovery.reported_input = Some(272105);
-    error.recovery.reported_limit = Some(272000);
-    let host = Scripted::new(vec![
-        tool("old"),
-        tool("new"),
-        Script::Frames(vec![ProviderFrame::Classified(Box::new(error))]),
-        reply("done"),
-    ]);
-    for stdout in ["x".repeat(8000), "recent".into()] {
-        host.results.borrow_mut().push_back(ToolResult {
-            stdout: Some(stdout),
-            ..ToolResult::default()
-        });
-    }
-    let mut plan = plan();
-    let mut fact = text_message(Role::User, "App · review: open");
-    fact.parts.mark_context(1);
-    let gist = text_message(Role::User, "# ⋯ folded t1/i2 · keep this gist");
-    let base = std::sync::Arc::make_mut(&mut plan.base);
-    base.messages.insert(0, gist.clone());
-    base.messages.push(fact.clone());
-    let result =
-        terminal(run_ready(run_turn(host.ports(&Ordinary), plan, &Cancel::default())).unwrap());
-    assert_eq!(host.requests.borrow().len(), 4);
-    assert_eq!(result.iteration_count, 3);
-    let requests = host.requests.borrow();
-    let refused = &requests[2].request.messages;
-    let retry = &requests[3].request.messages;
-    assert_eq!(retry[..3], [gist, text_message(Role::User, "Hello"), fact]);
-    assert_eq!(
-        retry[3],
-        text_message(
-            Role::User,
-            vis_engine::fold::transport_gist(vis_engine::fold::TransportReason::Overflow, 0, 1, 1)
-        )
-        .with_kind(MessageKind::EmergencyExcerpt)
-    );
-    assert_eq!(refused[4].parts.result_scope(), Some((1, 1)));
-    assert_eq!(retry[5].parts.result_scope(), Some((1, 2)));
-    assert_eq!(retry[4..], refused[5..]);
-    assert_eq!(host.invocations.borrow().len(), 2);
+/// A host that saves a fold when `before` or `refused` says so. The driver must then build the
+/// request again: `project` shows the number of saved folds.
+#[derive(Default)]
+struct Compacting {
+    before: bool,
+    refused: bool,
+    folds: std::cell::Cell<usize>,
+    limits: RefCell<Vec<Option<u64>>>,
 }
-
-#[test]
-fn unmeasured_overflow_retries_even_when_user_input_exceeds_half_the_request() {
-    let host = Scripted::new(vec![
-        Script::Frames(vec![finish(
-            vec![call("old", "do", json!({"src":"ready"}))],
-            FinishReason::ToolCalls,
-        )]),
-        Script::Frames(vec![ProviderFrame::Failure(
-            vis_llm_providers::canonical::StreamFailure {
-                code: Some("context_length_exceeded".into()),
-                message: "Input exceeds the context window.".into(),
-                status: None,
-                reached_output: false,
-            },
-        )]),
-        reply("done"),
-    ]);
-    host.results.borrow_mut().push_back(ToolResult {
-        stdout: Some("x".repeat(2000)),
-        ..ToolResult::default()
-    });
-    let mut plan = plan();
-    let user = text_message(Role::User, "keep".repeat(2000));
-    std::sync::Arc::make_mut(&mut plan.base).messages = vec![user.clone()];
-    let result =
-        terminal(run_ready(run_turn(host.ports(&Ordinary), plan, &Cancel::default())).unwrap());
-    let requests = host.requests.borrow();
-    assert_eq!(requests.len(), 3);
-    assert_eq!(requests[2].request.messages[0], user);
-    assert_eq!(result.iteration_count, 2);
-    assert_eq!(host.invocations.borrow().len(), 1);
-}
-
-struct Overflow;
-impl Policy for Overflow {
+impl Policy for Compacting {
     async fn compact_before_send(
         &self,
         _: &dyn Provider,
-        request: &mut CallRequest,
-    ) -> Result<(), RunError> {
+        request: &CallRequest,
+    ) -> Result<bool, RunError> {
         assert_eq!(request.attempt, 0);
-        request.request_mut().messages = vec![text_message(Role::User, "Compacted")];
-        Ok(())
+        self.folds.set(self.folds.get() + usize::from(self.before));
+        Ok(self.before)
     }
-    fn before_send(&self, request: &CallRequest) {
-        if request.attempt == 0 {
-            assert_eq!(
-                request.request.messages,
-                [text_message(Role::User, "Compacted")]
-            );
-        }
-    }
-    fn overflow_size(&self, _: &CallRequest) -> Option<(u64, usize)> {
-        Some((100, 4))
-    }
-    fn overflow_projection(
+    async fn compact_overflow(
         &self,
+        _: &dyn Provider,
         _: &CallRequest,
-        n: usize,
-    ) -> Option<(u64, Vec<vis_llm_providers::canonical::Message>)> {
-        Some((
-            100 - (n as u64) * 20,
-            vec![text_message(Role::User, format!("Folded {n}"))],
-        ))
+        limit: Option<u64>,
+    ) -> Result<bool, RunError> {
+        self.limits.borrow_mut().push(limit);
+        self.folds.set(self.folds.get() + usize::from(self.refused));
+        Ok(self.refused)
+    }
+    fn project(&self, request: &mut CallRequest) {
+        let folds = self.folds.get();
+        if folds > 0 {
+            request.request_mut().messages =
+                vec![text_message(Role::User, format!("Folded {folds}"))];
+        }
     }
 }
 
-#[test]
-fn context_overflow_uses_smallest_fitting_fold_without_charging_an_iteration() {
-    for (input, limit, expected) in [(None, None, "Folded 3"), (Some(155), Some(150), "Folded 1")] {
-        let mut error = failure(vis_llm_providers::error::FailureKind::ContextOverflow);
-        error.recovery.reported_input = input;
-        error.recovery.reported_limit = limit;
-        let host = Scripted::new(vec![
-            Script::Frames(vec![ProviderFrame::Classified(Box::new(error))]),
-            reply("done"),
-        ]);
-        let result = terminal(
-            run_ready(run_turn(host.ports(&Overflow), plan(), &Cancel::default())).unwrap(),
-        );
-        assert_eq!(result.iteration_count, 1, "{expected}");
-        assert_eq!(host.requests.borrow()[1].attempt, 1);
-        assert_eq!(
-            host.requests.borrow()[1].request.messages,
-            [text_message(Role::User, expected)],
-            "{input:?} / {limit:?}"
-        );
-    }
-}
-
-#[test]
-fn measured_overflow_without_a_fitting_projection_is_terminal() {
+fn too_long(limit: Option<u64>) -> Script {
     let mut error = failure(vis_llm_providers::error::FailureKind::ContextOverflow);
-    error.recovery.reported_input = Some(150);
-    error.recovery.reported_limit = Some(10);
-    let host = Scripted::new(vec![
-        Script::Frames(vec![ProviderFrame::Classified(Box::new(error))]),
-        reply("unexpected"),
-    ]);
-    let result =
-        terminal(run_ready(run_turn(host.ports(&Overflow), plan(), &Cancel::default())).unwrap());
-    assert_eq!(host.requests.borrow().len(), 1);
-    assert_eq!(result.status, Status::Failed);
-    assert_eq!(result.content[0]["code"], "provider_context_overflow");
+    error.recovery.reported_limit = limit;
+    Script::Frames(vec![ProviderFrame::Classified(Box::new(error))])
 }
 
 #[test]
-fn only_a_saved_overflow_projection_can_compact_again() {
-    struct RetryPolicy(bool);
-    impl Policy for RetryPolicy {
-        fn overflow_size(&self, request: &CallRequest) -> Option<(u64, usize)> {
-            Overflow.overflow_size(request)
-        }
-        fn overflow_projection(
-            &self,
-            request: &CallRequest,
-            n: usize,
-        ) -> Option<(u64, Vec<vis_llm_providers::canonical::Message>)> {
-            Overflow.overflow_projection(request, n)
-        }
-        async fn compact_overflow(
-            &self,
-            _: &dyn Provider,
-            _: &CallRequest,
-            retry: &mut vis_engine::driver::Overflow,
-        ) -> Result<(), RunError> {
-            retry.committed = self.0;
-            Ok(())
-        }
-    }
-    let refused = || {
-        Script::Frames(vec![ProviderFrame::Classified(Box::new(failure(
-            vis_llm_providers::error::FailureKind::ContextOverflow,
-        )))])
+fn a_fold_before_the_send_builds_the_request_again() {
+    let host = Scripted::new(vec![reply("done")]);
+    let policy = Compacting {
+        before: true,
+        ..Default::default()
     };
-    // The policy can produce several smaller projections. A second failure of
-    // uncommitted input must still go terminal rather than dropping more work.
-    for committed in [false, true] {
-        let host = Scripted::new(vec![refused(), refused(), reply("done")]);
-        let result = terminal(
-            run_ready(run_turn(
-                host.ports(&RetryPolicy(committed)),
-                plan(),
-                &Cancel::default(),
-            ))
-            .unwrap(),
-        );
-        assert_eq!(host.requests.borrow().len(), if committed { 3 } else { 2 });
+    run_ready(run_turn(host.ports(&policy), plan(), &Cancel::default())).unwrap();
+    let requests = host.requests.borrow();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].attempt, 0);
+    assert_eq!(
+        requests[0].request.messages,
+        [text_message(Role::User, "Folded 1")]
+    );
+}
+
+#[test]
+fn a_refused_request_is_compacted_once_without_charging_an_iteration() {
+    for (refused, scripts, sent, status) in [
+        (
+            true,
+            vec![too_long(Some(150)), reply("done")],
+            2,
+            Status::Completed,
+        ),
+        (
+            true,
+            vec![too_long(None), too_long(None)],
+            2,
+            Status::Failed,
+        ),
+        (false, vec![too_long(None)], 1, Status::Failed),
+    ] {
+        let host = Scripted::new(scripts);
+        let policy = Compacting {
+            refused,
+            ..Default::default()
+        };
+        let result =
+            terminal(run_ready(run_turn(host.ports(&policy), plan(), &Cancel::default())).unwrap());
+        assert_eq!(result.status, status);
         assert_eq!(result.iteration_count, 1);
-        if !committed {
-            assert_eq!(result.status, Status::Failed);
-            assert_eq!(result.content[0]["code"], "provider_context_overflow");
+        assert_eq!(policy.limits.borrow().len(), 1, "one summary per request");
+        let requests = host.requests.borrow();
+        assert_eq!(requests.len(), sent);
+        if status == Status::Completed {
+            assert_eq!(*policy.limits.borrow(), [Some(150)]);
+            assert_eq!(requests[1].attempt, 1);
+            assert_eq!(
+                requests[1].request.messages,
+                [text_message(Role::User, "Folded 1")]
+            );
         } else {
-            assert_eq!(result.status, Status::Completed);
+            assert_eq!(result.content[0]["code"], "provider_context_overflow");
         }
-        assert!(host.invocations.borrow().is_empty());
     }
 }
 
 #[test]
-fn replay_guard_compares_the_original_requests_after_tool_steps() {
+fn replay_guard_compares_the_built_requests_after_tool_steps() {
     struct Frozen;
     impl Policy for Frozen {
         fn project(&self, request: &mut CallRequest) {
@@ -1579,15 +1471,13 @@ fn replay_guard_compares_the_original_requests_after_tool_steps() {
                     Some(vis_llm_providers::canonical::CacheTtl::FiveMinutes);
             }
         }
-        fn overflow_size(&self, request: &CallRequest) -> Option<(u64, usize)> {
-            Overflow.overflow_size(request)
-        }
-        fn overflow_projection(
+        async fn compact_overflow(
             &self,
-            request: &CallRequest,
-            n: usize,
-        ) -> Option<(u64, Vec<vis_llm_providers::canonical::Message>)> {
-            Overflow.overflow_projection(request, n)
+            _: &dyn Provider,
+            _: &CallRequest,
+            _: Option<u64>,
+        ) -> Result<bool, RunError> {
+            Ok(true)
         }
     }
     let tool = || {
@@ -2043,50 +1933,6 @@ fn a_store_error_at_the_child_claim_stops_the_run() {
     assert_eq!(host.requests.borrow().len(), 1);
 }
 
-struct Budget;
-impl Policy for Budget {
-    fn project(&self, request: &mut CallRequest) {
-        request.cache = Some(Box::new(vis_engine::cache::Pending {
-            prior: None,
-            turn_position: 1,
-            stable_count: 0,
-            history_end: 1,
-            summaries: Vec::new(),
-            base: request.request.clone(),
-            standing: vis_engine::cache::Standing {
-                block: String::new(),
-                baseline: Default::default(),
-            },
-        }));
-    }
-    fn operating_budget(&self, _: &CallRequest) -> Option<u64> {
-        Some(100)
-    }
-    fn budget_size(&self, _: &CallRequest) -> Option<(u64, usize)> {
-        Some((100, 4))
-    }
-    fn budget_projection(
-        &self,
-        request: &CallRequest,
-        n: usize,
-    ) -> Option<(u64, Vec<vis_llm_providers::canonical::Message>)> {
-        Overflow.overflow_projection(request, n)
-    }
-}
-
-#[test]
-fn operating_budget_triggers_a_fitting_projection_at_equality_before_send() {
-    let host = Scripted::new(vec![reply("done")]);
-    run_ready(run_turn(host.ports(&Budget), plan(), &Cancel::default())).unwrap();
-    let requests = host.requests.borrow();
-    assert_eq!(
-        requests[0].request.messages,
-        [text_message(Role::User, "Folded 1")]
-    );
-    assert!(requests[0].cache.is_none());
-    assert_eq!(requests[0].attempt, 0);
-}
-
 #[derive(Debug)]
 struct GoalFixture {
     started: vis_engine::goal::Goal,
@@ -2214,13 +2060,17 @@ fn an_overflow_after_output_folds_and_asks_again() {
         ]),
         reply("done"),
     ]);
+    let policy = Compacting {
+        refused: true,
+        ..Default::default()
+    };
     let result =
-        terminal(run_ready(run_turn(host.ports(&Overflow), plan(), &Cancel::default())).unwrap());
+        terminal(run_ready(run_turn(host.ports(&policy), plan(), &Cancel::default())).unwrap());
     assert_eq!(result.content[0]["markdown"], "done");
     let requests = host.requests.borrow();
     assert_eq!(
         requests[1].request.messages,
-        [text_message(Role::User, "Folded 3")]
+        [text_message(Role::User, "Folded 1")]
     );
     let steps = closed_steps(&host.events.borrow());
     assert!(steps[0].get("thinking").is_none(), "{}", steps[0]);

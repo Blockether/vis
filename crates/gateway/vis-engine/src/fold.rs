@@ -131,7 +131,7 @@ impl Ledger {
 pub const REBASE_TOKENS: u64 = 200_000;
 const GRAMMAR: &str = r#"the key is a string — "t2/i5" one step · "t2" a whole turn · "t2-t5" whole turns · "t2/i1-i56" a range · "-t2/i56" everything through it · "t2/i5-" everything since it · ".." works like "-" · comma-separate several"#;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Scope {
     pub turn: u64,
     pub iteration: u64,
@@ -245,7 +245,53 @@ pub struct Intent {
     pub turns: BTreeSet<u64>,
 }
 
+/// Name each run of numbers once: `t1-t4`.
+fn runs(numbers: impl Iterator<Item = u64>, mark: &str) -> Vec<String> {
+    let mut runs: Vec<(u64, u64)> = Vec::new();
+    for n in numbers {
+        match runs.last_mut() {
+            Some((_, last)) if last.checked_add(1) == Some(n) => *last = n,
+            _ => runs.push((n, n)),
+        }
+    }
+    runs.into_iter()
+        .map(|(first, last)| {
+            if first == last {
+                format!("{mark}{first}")
+            } else {
+                format!("{mark}{first}-{mark}{last}")
+            }
+        })
+        .collect()
+}
+
 impl Intent {
+    /// The keys that a summary names. Automatic compaction covers whole ranges, so it names
+    /// them: a long session would need hundreds of single keys.
+    pub(crate) fn keys(&self) -> String {
+        let steps = self
+            .scopes
+            .iter()
+            .filter(|key| Scope::parse(key).is_none_or(|s| !self.turns.contains(&s.turn)));
+        if self.compaction.is_none() {
+            let turns = self.turns.iter().map(|turn| format!("t{turn}/*"));
+            return turns.chain(steps.cloned()).collect::<Vec<_>>().join(",");
+        }
+        let mut keys = runs(self.turns.iter().copied(), "t");
+        let mut by_turn = BTreeMap::<u64, BTreeSet<u64>>::new();
+        for scope in steps.filter_map(|key| Scope::parse(key)) {
+            by_turn
+                .entry(scope.turn)
+                .or_default()
+                .insert(scope.iteration);
+        }
+        for (turn, steps) in by_turn {
+            let steps = runs(steps.into_iter(), "i");
+            keys.extend(steps.into_iter().map(|run| format!("t{turn}/{run}")));
+        }
+        keys.join(",")
+    }
+
     /// Automatic compaction happens before a send and issues no tool receipt.
     pub fn receipt_scope(&self) -> Option<Scope> {
         if self.compaction.is_some() {
@@ -679,39 +725,35 @@ pub fn folded_turn_prefix(ledger: &[Intent]) -> u64 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TransportReason {
+    /// The input reached the compaction threshold.
     OperatingBudget,
+    /// The provider refused the input as too long.
     Overflow,
-}
-
-/// Mechanical summary for a transport-only fold. Never store this in the semantic ledger.
-pub fn transport_gist(
-    reason: TransportReason,
-    turns: usize,
-    scopes: usize,
-    calls: usize,
-) -> String {
-    let (kind, why) = match reason {
-        TransportReason::OperatingBudget => ("Proactive", "at the operating context budget"),
-        TransportReason::Overflow => ("Emergency", "after context overflow"),
-    };
-    let turns = if turns == 0 {
-        String::new()
-    } else {
-        format!("{turns} earlier turn(s) with their messages and ")
-    };
-    let activity = if calls == 0 {
-        String::new()
-    } else {
-        format!(" ({calls} tool call{})", if calls == 1 { "" } else { "s" })
-    };
-    format!(
-        "{kind} transport fold omitted {turns}{scopes} settled iteration(s){activity} {why}; canonical session history remains intact."
-    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_compaction_names_ranges_and_a_manual_fold_names_each_key() {
+        let mut intent = Intent {
+            compaction: Some(TransportReason::Overflow),
+            issued_turn: 9,
+            issued_iteration: Some(1),
+            gist: None,
+            scopes: ["t1/i1", "t7/i1", "t7/i2", "t7/i10", "t8/i3"]
+                .map(String::from)
+                .into(),
+            turns: [1, 2, 3, 5].into(),
+        };
+        assert_eq!(intent.keys(), "t1-t3,t5,t7/i1-i2,t7/i10,t8/i3");
+        intent.compaction = None;
+        assert_eq!(
+            intent.keys(),
+            "t1/*,t2/*,t3/*,t5/*,t7/i1,t7/i10,t7/i2,t8/i3"
+        );
+    }
 
     fn ledger(seed: u64) -> Vec<Intent> {
         let mut rnd = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
