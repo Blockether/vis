@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { GatewayClient, SESSION_CACHE_LIMIT } from '../../lib/gateway';
 import type { Session } from '../../lib/types';
-import { ProjectGroup } from './SessionProjectGroups';
+import { MachineSpaces, ProjectGroup } from './SessionProjectGroups';
 
 const ROOT = '/project';
 const GROUP = 'ready-group';
@@ -52,9 +52,9 @@ afterEach(() => {
 
 async function project(name: string) {
   const client = new GatewayClient({ url: `${conn.url}/${name}` });
-  const row = (id: string, group_id: string | null): Session => ({
+  const row = (id: string, space: string | null): Session => ({
     id, title: id, live: false, turn_count: 1, answer_count: 1,
-    is_unread: true, unread_answers: 1, modified_at: 'ready', group_id,
+    is_unread: true, unread_answers: 1, modified_at: 'ready', group_ids: space === null ? [] : [space],
     root: ROOT,
   } as Session);
   const loose = Array.from({ length: SESSION_CACHE_LIMIT }, (_, i) => row(`loose-${i}`, null));
@@ -73,6 +73,20 @@ async function project(name: string) {
     return new Response(JSON.stringify({ sessions: loose, grouped, total: loose.length }));
   }));
   const view = render(
+    <>
+    <MachineSpaces
+      projects={[{ root: ROOT, label: 'Project', projectId: 'project', sessions: [],
+        tally: { count: 24, live: 0, awaiting: 0, unread: 24 } }]}
+      machine={{ conn, sessions: [] }}
+      context={{ getClient: () => client, drafts: {}, needle: '', openRow: null,
+        previewId: null, preview: null, actions: {
+          commands: { open: vi.fn(), rename: vi.fn(async () => {}), requestDelete: vi.fn(), toggleStar: vi.fn() },
+          deletion: { target: null, isBusy: false, error: null, confirm: vi.fn(), cancel: vi.fn() },
+        } }}
+      reading={{ pageSize: 10, isVisible: true }}
+      creation={{ state: null, start: vi.fn(async () => {}), importSnapshot: vi.fn() }}
+      newSessionIn={{ root: ROOT, name: 'Project' }}
+    />
     <ProjectGroup
       group={{ root: ROOT, label: 'Project', projectId: 'project', sessions: [],
         tally: { count: 24, live: 0, awaiting: 0, unread: 24 } }}
@@ -85,7 +99,8 @@ async function project(name: string) {
       reading={{ pageSize: 10, isVisible: true }}
       creation={{ state: null, start: vi.fn(async () => {}), importSnapshot: vi.fn() }}
       initiallyOpen
-    />,
+    />
+    </>,
   );
   await screen.findByRole('button', { name: 'Space Ready group' });
   await waitFor(() => expect(client.cachedTranscript(loose[9].id)).toEqual(turns));

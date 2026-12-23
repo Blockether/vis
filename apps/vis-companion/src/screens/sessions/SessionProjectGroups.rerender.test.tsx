@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { STORY_FLEET_CONNS, STORY_NEWER_PROJECT } from '../../dev/story-data';
 import type { GatewayClient } from '../../lib/gateway';
 import type { Session, SessionGroup } from '../../lib/types';
-import { ProjectGroup, type SessionRowsContext } from './SessionProjectGroups';
+import { MachineSpaces, ProjectGroup, type SessionRowsContext } from './SessionProjectGroups';
 
 const renders = vi.hoisted(() => new Map<string, number>());
 
@@ -27,7 +27,7 @@ const GROUP = 'busy-group';
 function row(id: string): Session {
   return {
     ...STORY_NEWER_PROJECT.rows[0],
-    id, title: id, group_id: GROUP, live: false, is_awaiting_input: false,
+    id, title: id, group_ids: [GROUP], live: false, is_awaiting_input: false,
     awaiting_input_count: 0, is_unread: false, unread_answers: 0, archived_at: null,
   };
 }
@@ -35,11 +35,11 @@ function row(id: string): Session {
 function mount({ carried = false } = {}) {
   const server = { rows: Array.from({ length: 12 }, (_, index) => row(`filed-${index}`)) };
   const group: SessionGroup = {
-    id: GROUP, project_id: STORY_NEWER_PROJECT.projectId, name: 'Busy work', color: 'blue',
+    id: GROUP, owner_id: 'local', name: 'Busy work', color: 'blue',
     session_count: server.rows.length,
   };
   const wall = () => ({
-    project_id: STORY_NEWER_PROJECT.projectId, groups: [structuredClone(group)], total: 1,
+    groups: [structuredClone(group)], total: 1,
     session_total: server.rows.length, offset: 0, limit: null, has_more: false,
   });
   // Each read answers with fresh copies, as the gateway does.
@@ -67,6 +67,16 @@ function mount({ carried = false } = {}) {
   let revision = 0;
   let isVisible = true;
   const project = () => (
+    <>
+    <MachineSpaces
+      projects={[{ root: ROOT, label: 'Project', projectId: STORY_NEWER_PROJECT.projectId,
+        sessions: [], tally: { count: 0, live: 0, awaiting: 0, unread: 0 } }]}
+      machine={{ conn, sessions: [] }}
+      context={context}
+      reading={{ pageSize: 10, isVisible, revision, reads: revision }}
+      creation={{ state: null, start: vi.fn(async () => {}), importSnapshot: vi.fn() }}
+      newSessionIn={{ root: ROOT, name: 'Project' }}
+    />
     <ProjectGroup
       group={{ root: ROOT, label: 'Project', projectId: STORY_NEWER_PROJECT.projectId,
         sessions: [], tally: { count: 0, live: 0, awaiting: 0, unread: 0 } }}
@@ -76,6 +86,7 @@ function mount({ carried = false } = {}) {
       creation={{ state: null, start: vi.fn(async () => {}), importSnapshot: vi.fn() }}
       initiallyOpen
     />
+    </>
   );
   // The reader opened the group: its rows are what these tests count.
   const view = render(project());

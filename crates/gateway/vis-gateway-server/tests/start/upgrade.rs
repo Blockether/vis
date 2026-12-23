@@ -269,8 +269,6 @@ fn rehearse(prior: Option<&Path>) {
     };
     let gid = create("Original", "blue");
     let empty = create("Empty", "green");
-    settings::set_override(port, &gid);
-    settings::unchanged(&project);
     let archived = create("Archived", "amber");
     send_json(
         port,
@@ -283,10 +281,21 @@ fn rehearse(prior: Option<&Path>) {
         port,
         "POST",
         "/v1/sessions",
-        json!({"root":project,"project_id":pid,"group_id":gid,"runtime_id":"toy","title":"Kept"}),
+        if prior.is_some() {
+            json!({"root":project,"project_id":pid,"group_id":gid,"runtime_id":"toy","title":"Kept"})
+        } else {
+            json!({"root":project,"project_id":pid,"group_ids":[gid],"runtime_id":"toy","title":"Kept"})
+        },
         201,
     );
     let sid = session["id"].as_str().unwrap();
+    // An old Space had settings. The upgrade copies them to its sessions.
+    if prior.is_some() {
+        settings::set_override(port, "group", &gid);
+    } else {
+        settings::set_override(port, "session", sid);
+    }
+    settings::unchanged(&project);
     // Seed through the original gateway, never through the upgraded store.
     let entries = format!("/v1/sessions/{sid}/council/entries");
     let wake = format!("/v1/sessions/{sid}/council/wake");
@@ -297,7 +306,7 @@ fn rehearse(prior: Option<&Path>) {
     let reply_id = reply["entry_id"].as_i64().unwrap();
     seed_turn(port, sid);
     assert_ne!(thread, reply_id);
-    let check = |port| {
+    let check = |port, is_old: bool| {
         let page = send_json(port, "GET", &entries, Value::Null, 200);
         assert_eq!(page["has_more"], false);
         let rows = page["entries"].as_array().unwrap();
@@ -312,8 +321,12 @@ fn rehearse(prior: Option<&Path>) {
             assert_eq!(row["author_session_id"], sid);
             assert_eq!(row["content"], text);
         }
-        settings::check(port, &gid, true);
-        settings::check(port, &empty, false);
+        if is_old {
+            settings::check(port, "group", &gid, true);
+            settings::check(port, "group", &empty, false);
+        } else {
+            settings::check(port, "session", sid, true);
+        }
         settings::unchanged(&project);
         let saved = send_json(
             port,
@@ -325,7 +338,11 @@ fn rehearse(prior: Option<&Path>) {
         assert_eq!(saved["id"], sid);
         assert_eq!(saved["project_id"], pid);
         assert_eq!(saved["root"], project.to_str().unwrap());
-        assert_eq!(saved["group_id"], gid);
+        if is_old {
+            assert_eq!(saved["group_id"], gid);
+        } else {
+            assert_eq!(saved["group_ids"], json!([gid]));
+        }
         assert_eq!(saved["title"], "Kept");
         let list = |filter: &str| {
             let page = send_json(
@@ -340,7 +357,7 @@ fn rehearse(prior: Option<&Path>) {
                 .unwrap()
                 .iter()
                 .map(|row| {
-                    assert_eq!(row["project_id"], pid);
+                    assert_eq!(row.get("project_id").is_some(), is_old);
                     json!([row["id"], row["name"], row["color"], row["session_count"]])
                 })
                 .collect::<Vec<_>>()
@@ -358,7 +375,7 @@ fn rehearse(prior: Option<&Path>) {
         );
         assert_eq!(ensure(port)["id"], pid);
     };
-    check(port);
+    check(port, prior.is_some());
     let history = settled_turns(port, sid);
     stop(&mut test);
     let token_digest = legacy_access(&mut test, &project, sid, original());
@@ -385,7 +402,7 @@ fn rehearse(prior: Option<&Path>) {
         } else {
             settings::awake(port, true);
         }
-        check(port);
+        check(port, false);
         assert_eq!(settled_turns(port, sid), history);
         let denied = send_json(
             port,
@@ -414,7 +431,7 @@ fn rehearse(prior: Option<&Path>) {
         } else {
             let (daemon, port) = super::start_command(original(), &test.root, &project);
             test.daemon = Some(daemon);
-            check(port);
+            check(port, true);
             stop(&mut test);
         }
     }
@@ -506,7 +523,7 @@ fn rehearse(prior: Option<&Path>) {
         let (daemon, port) = start_ready(&test.root, &project);
         test.daemon = Some(daemon);
         settings::awake(port, true);
-        check(port);
+        check(port, false);
         stop(&mut test);
         assert!(!pins.exists());
         assert_eq!(
@@ -561,12 +578,17 @@ fn rehearse(prior: Option<&Path>) {
     assert_eq!(data, verified);
     let graph: Value = serde_json::from_slice(&data).unwrap();
     let inventory = graph.as_array().unwrap().last().unwrap();
-    assert_eq!(inventory["groups"], json!(ids.map(|id| [id, &pid])));
+    let spaces = inventory["groups"].as_array().unwrap();
+    assert_eq!(
+        spaces.iter().map(|space| &space["id"]).collect::<Vec<_>>(),
+        ids
+    );
     let [session] = inventory["sessions"].as_array().unwrap().as_slice() else {
         panic!("expected exactly one session");
     };
     assert_eq!(session["id"], sid);
-    assert_eq!(session["group"], gid);
+    let space = spaces.iter().find(|space| space["id"] == gid).unwrap();
+    assert_eq!(space["sessions"], json!([sid]));
     assert_eq!(session["project"], pid);
     let owner_id = committed.installation.owner.unwrap();
     assert_eq!(session["owner"]["Installation"], json!(owner_id.as_bytes()));

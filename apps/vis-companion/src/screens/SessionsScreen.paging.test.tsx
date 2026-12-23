@@ -124,11 +124,9 @@ describe('gateway-backed project pages', () => {
       // Opening the list reads only the first step.
       const first = pageReads(view);
       expect(first).toHaveLength(1);
-      // The shelves ride along with the window: a project's filed sessions are answered
-      // complete beside it (BLO-167). Live groups are never paged either: the read names
-      // no band window, so every live shelf comes back, each as deep as a band paints it.
+      // Spaces stand over the projects, so a project asks for no rows filed in them.
       expect(first[0]).toBe(
-        '/v1/sessions?order=recent&root=/Users/dev/alpha&limit=15&grouped=aside&shelf_limit=60',
+        '/v1/sessions?order=recent&root=/Users/dev/alpha&limit=15&grouped=aside&shelf_limit=0',
       );
       expect(shown(view)[0]).toBe('alpha 00');
 

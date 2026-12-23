@@ -30,7 +30,6 @@ pub trait Policy {
         actor: Target,
         resource: Resource<'_>,
         project: Option<&str>,
-        space: Option<&str>,
         editing: bool,
     ) -> Result<Bounds, Invalid>;
     /// Pin the existing overlay exclusively to this gateway, owner and project.
@@ -111,7 +110,6 @@ fn resolve(
         if !matches!(resource, Resource::Project(_)) {
             inherited &= preference(overlay, key)?.unwrap_or(true);
         }
-        inherited &= preference(&layers.inherited, key)?.unwrap_or(true);
         let requested = preference(&own, key)?.unwrap_or(true);
         let ceiling = bounds.isolated && allowed && inherited;
         let effective = ceiling && requested;
@@ -164,7 +162,6 @@ impl<R: Approved> Sessions<'_, R> {
                                 actor,
                                 resource,
                                 layers.project.as_deref(),
-                                layers.space.as_deref(),
                                 matches!(request, Request::Edit(_)),
                             )
                             .map_err(|_| vis_store::Error::Invalid("no settings grant"))?;

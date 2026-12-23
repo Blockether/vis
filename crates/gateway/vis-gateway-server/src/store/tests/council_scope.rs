@@ -88,6 +88,20 @@ fn join(host: &Active, id: &str) {
     });
 }
 
+async fn space(store: &NativeStore, name: &'static str, sessions: &[String]) -> String {
+    let sessions = sessions.to_vec();
+    store
+        .call(move |w| {
+            let id = w.db.group_create(None, name, None)?.id;
+            for sid in &sessions {
+                w.db.group_add_session(&id, sid)?;
+            }
+            Ok(id)
+        })
+        .await
+        .unwrap()
+}
+
 async fn publish(g: &Gateway, sid: &str, body: Value, status: u16) -> Value {
     let mut body = body;
     body["activation_id"] = format!("act-{sid}").into();
@@ -129,6 +143,7 @@ async fn a_published_vault_secret_is_masked_before_it_is_stored() {
     for id in &ids {
         join(&host, id);
     }
+    space(&store, "Keys", &ids).await;
     let store = Rc::new(store);
     let g = gateway(&store, &host);
     // Reading the list loads the vis.yml secret into the author's vault.
@@ -147,7 +162,10 @@ async fn a_published_vault_secret_is_masked_before_it_is_stored() {
     let stored = store.council_get(id).await.unwrap().unwrap();
     assert!(!stored.to_string().contains(VALUE), "{stored}");
     let group = entry["group_id"].as_str().unwrap().to_owned();
-    let shown = store.council_input(ids[1].clone(), group).await.unwrap();
+    let shown = store
+        .council_input(ids[1].clone(), vec![group])
+        .await
+        .unwrap();
     assert_eq!(shown.len(), 1);
     assert_eq!(shown[0].content, "Use [secret:API_TOKEN] now");
     assert!(!format!("{shown:?}").contains(VALUE));
@@ -157,7 +175,7 @@ async fn a_published_vault_secret_is_masked_before_it_is_stored() {
 }
 
 #[tokio::test]
-async fn ping_all_reaches_top_level_sessions_and_the_own_team() {
+async fn ping_all_reaches_the_space_or_the_own_team() {
     let home = Shadow::new();
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
     opened.await.unwrap().unwrap();
@@ -171,6 +189,7 @@ async fn ping_all_reaches_top_level_sessions_and_the_own_team() {
         join(&host, &id);
         leaders.push(id);
     }
+    space(&store, "Leads", &leaders).await;
     // Two children of the first leader in one team, one child of the second.
     for (child, parent) in [("mate-a", 0), ("mate-b", 0), ("other", 1)] {
         store
@@ -222,7 +241,8 @@ async fn ping_all_reaches_top_level_sessions_and_the_own_team() {
         200,
     )
     .await;
-    let mut expected = vec![leaders[0].clone(), leaders[1].clone(), "mate-b".to_owned()];
+    // The team log is private: the other leader does not get this one.
+    let mut expected = vec![leaders[0].clone(), "mate-b".to_owned()];
     expected.sort();
     assert_eq!(reached(&mate), expected, "{mate}");
     let refused = publish(
@@ -378,7 +398,7 @@ async fn a_deleted_subagent_leaves_the_team_of_its_leader_once() {
         &g,
         "POST",
         "/v1/session-groups",
-        json!({"project_id":project,"name":"Reads"}),
+        json!({"name":"Reads"}),
         201,
         None,
     )
@@ -388,7 +408,7 @@ async fn a_deleted_subagent_leaves_the_team_of_its_leader_once() {
         let gid = group.clone();
         let sid = id(n);
         store
-            .call(move |w| w.db.session_set_group(&sid, Some(&gid)))
+            .call(move |w| w.db.group_add_session(&gid, &sid))
             .await
             .unwrap();
     }
@@ -414,30 +434,18 @@ async fn a_deleted_subagent_leaves_the_team_of_its_leader_once() {
 }
 
 #[tokio::test]
-async fn local_council_follows_current_scope_without_moving_history_on_restart() {
+async fn council_follows_the_spaces_of_the_session_across_a_restart() {
     let home = Shadow::new();
     let path = home.0.join("local.db").to_string_lossy().into_owned();
     let (store, opened, worker) = NativeStore::start(path.clone(), home.0.clone()).unwrap();
     opened.await.unwrap().unwrap();
     let root = home.0.to_string_lossy().into_owned();
-    let (sid, original, other, first, second) = store
+    let sid = store
         .call(move |w| {
-            let sid = w.db.session_create(&db::NewSession {
+            w.db.session_create(&db::NewSession {
                 root,
                 ..Default::default()
-            })?;
-            let project = |name: &str| {
-                w.db.project_create(&db::NewProject {
-                    name: name.into(),
-                    ..Default::default()
-                })
-            };
-            let original = project("Analytics")?.id;
-            let other = project("Personal")?.id;
-            let first = w.db.group_create(&original, "Notes", None)?.id;
-            let second = w.db.group_create(&other, "Notes", None)?.id;
-            w.db.session_set_group(&sid, Some(&first))?;
-            Ok((sid, original, other, first, second))
+            })
         })
         .await
         .unwrap();
@@ -445,16 +453,10 @@ async fn local_council_follows_current_scope_without_moving_history_on_restart()
     let host = Rc::new(Active::default());
     join(&host, &sid);
     let g = gateway(&store, &host);
-    for (group, enabled) in [(&first, false), (&second, true)] {
-        store
-            .settings_write(
-                SettingOwner::Group(group.clone()),
-                Settings::new(),
-                SettingChanges::from([("sounds".into(), Some(json!(enabled)))]),
-            )
-            .await
-            .unwrap();
-    }
+    let news = json!({"title":"Original","content":"Private"});
+    let refused = publish(&g, &sid, news.clone(), 409).await;
+    assert_eq!(refused["error"]["type"], "no-space");
+    let first = space(&store, "Notes", std::slice::from_ref(&sid)).await;
     let shared = "space:0123456789abcdef0123456789abcdef";
     assert!(vis_codec::id::SpaceId::parse(shared).is_some());
     let refused = publish(
@@ -465,28 +467,21 @@ async fn local_council_follows_current_scope_without_moving_history_on_restart()
     )
     .await;
     assert_eq!(refused["error"]["type"], "group-not-found");
-    let entry = publish(
-        &g,
-        &sid,
-        json!({"title":"Original","content":"Private"}),
-        200,
-    )
-    .await;
+    let entry = publish(&g, &sid, news.clone(), 200).await;
     assert_eq!(entry["group_id"], first);
-    let endpoint = format!("/v1/sessions/{sid}/council/entries/{}", entry["entry_id"]);
-    async fn move_to(store: &NativeStore, sid: &str, project: &str, group: Option<&str>) {
-        let id = sid.to_owned();
-        let project = project.to_owned();
-        let group = group.map(str::to_owned);
-        store
-            .call(move |w| {
-                w.db.session_set_project(&id, Some(&project))?;
-                w.db.session_set_group(&id, group.as_deref())
-            })
-            .await
-            .unwrap();
+
+    // Two Spaces: a new thread names one of them, a reply stays in its thread.
+    let second = space(&store, "Plans", std::slice::from_ref(&sid)).await;
+    let refused = publish(&g, &sid, news, 409).await;
+    assert_eq!(refused["error"]["type"], "space-required");
+    let message = refused["error"]["message"].as_str().unwrap();
+    for text in ["Notes", "Plans", &first, &second] {
+        assert!(message.contains(text), "{message}");
     }
-    move_to(&store, &sid, &other, Some(&second)).await;
+    let named = json!({"group_id":second,"title":"Plan","content":"Second"});
+    assert_eq!(publish(&g, &sid, named, 200).await["group_id"], second);
+    let reply = json!({"thread_id":entry["entry_id"],"content":"More"});
+    assert_eq!(publish(&g, &sid, reply, 200).await["group_id"], first);
     drop(g);
     drop(store);
     worker.join().unwrap();
@@ -494,121 +489,93 @@ async fn local_council_follows_current_scope_without_moving_history_on_restart()
     let (store, opened, worker) = NativeStore::start(path, home.0.clone()).unwrap();
     opened.await.unwrap().unwrap();
     let store = Rc::new(store);
-    let g = gateway(&store, &Rc::new(Active::default()));
-    for (scope, project, group, sounds) in [
-        (&second, &other, None, Some(true)),
-        (&other, &original, None, None),
-        (&original, &original, Some(first.as_str()), None),
-    ] {
-        let inputs = store.block_inputs(sid.clone()).await.unwrap();
-        assert_eq!(
-            inputs.group.map(|s| s["sounds"].clone()),
-            sounds.map(Value::Bool)
-        );
-        assert_eq!(
-            vis_gateway_core::council::group(&g, &sid, None)
-                .await
-                .unwrap(),
-            *scope
-        );
-        assert!(
-            vis_gateway_core::council::group(&g, &sid, Some(&first))
-                .await
-                .is_err()
-        );
-        assert_eq!(
-            call(&g, "GET", &endpoint, Value::Null, 404, None).await["error"]["type"],
-            "entry-not-found"
-        );
-        move_to(&store, &sid, project, group).await;
+    let g = gateway(&store, &host);
+    let endpoint = format!("/v1/sessions/{sid}/council/entries/{}", entry["entry_id"]);
+    let read = async |status| {
+        let schema = (status == 200).then_some("council_entry");
+        call(&g, "GET", &endpoint, Value::Null, status, schema).await
+    };
+    let saved = read(200).await;
+    assert_eq!(saved["content"], "Private");
+    let member = format!("/v1/sessions/{sid}/groups/{first}");
+    let left = call(&g, "DELETE", &member, Value::Null, 200, None).await;
+    assert_eq!(left["group_ids"], json!([second]));
+    read(404).await;
+    // Repeating a change is safe.
+    for _ in 0..2 {
+        let joined = call(&g, "PUT", &member, Value::Null, 200, None).await;
+        assert_eq!(joined["group_ids"].as_array().unwrap().len(), 2, "{joined}");
     }
-    let inputs = store.block_inputs(sid.clone()).await.unwrap();
-    assert_eq!(inputs.group.unwrap()["sounds"], false);
-    let restored = call(
-        &g,
-        "GET",
-        &endpoint,
-        Value::Null,
-        200,
-        Some("council_entry"),
-    )
-    .await;
-    assert_eq!(restored, entry);
+    assert_eq!(read(200).await, saved);
     drop(g);
     drop(store);
     worker.join().unwrap();
 }
 
 #[tokio::test]
-async fn unfiled_council_uses_the_project_at_its_root_without_rewriting_workspace_history() {
+async fn old_project_and_root_logs_stay_readable_and_take_no_entries() {
     let home = Shadow::new();
-    let path = home.0.join("fallback.db").to_string_lossy().into_owned();
-    let (store, opened, worker) = NativeStore::start(path.clone(), home.0.clone()).unwrap();
+    let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
     opened.await.unwrap().unwrap();
     let root = home.0.to_string_lossy().into_owned();
     let key = vis_codec::wire::canonical_json_str(&json!(["local", root]));
     let workspace = format!("workspace:{}", vis_codec::etag::sha256_hex(key.as_bytes()));
-    let session = db::NewSession {
-        root: root.clone(),
-        ..Default::default()
-    };
-    let sid = store
-        .call(move |w| w.db.session_create(&session))
+    let (sid, old) = store
+        .call(move |w| {
+            let sid = w.db.session_create(&db::NewSession {
+                root: root.clone(),
+                ..Default::default()
+            })?;
+            let project = w.db.project_create(&db::NewProject {
+                name: "Analytics".into(),
+                ..Default::default()
+            })?;
+            w.db.session_set_project(&sid, Some(&project.id))?;
+            let mut old = Vec::new();
+            for group in [project.id, workspace] {
+                let entry = db::NewCouncilEntry {
+                    group_id: Some(group.clone()),
+                    author_session_id: sid.clone(),
+                    activation_id: "old".into(),
+                    source: "host".into(),
+                    title: Some("Before Spaces".into()),
+                    content: "Before Spaces".into(),
+                    created_at: 1,
+                    idempotency_key: group.clone(),
+                    fingerprint: group.clone(),
+                    ..Default::default()
+                };
+                let id = w.db.council_insert(&entry, &[], false)?.entry.entry_id;
+                old.push((group, id));
+            }
+            Ok((sid, old))
+        })
         .await
         .unwrap();
     let store = Rc::new(store);
     let host = Rc::new(Active::default());
     join(&host, &sid);
     let g = gateway(&store, &host);
-    let original = publish(&g, &sid, json!({"content":"Before filing"}), 200).await;
-    assert_eq!(original["group_id"], workspace);
-    let project = store
-        .call(move |w| {
-            w.db.project_create(&db::NewProject {
-                name: "Analytics".into(),
-                root: Some(root),
-                ..Default::default()
-            })
-        })
-        .await
-        .unwrap();
-    let filed = publish(&g, &sid, json!({"content":"Project only"}), 200).await;
-    assert_eq!(filed["group_id"], project.id);
-    drop(g);
-    drop(store);
-    worker.join().unwrap();
-
-    let (store, opened, worker) = NativeStore::start(path, home.0.clone()).unwrap();
-    opened.await.unwrap().unwrap();
-    let store = Rc::new(store);
-    let g = gateway(&store, &host);
-    let read = async |entry: &Value, status| {
-        let endpoint = format!("/v1/sessions/{sid}/council/entries/{}", entry["entry_id"]);
-        let schema = (status == 200).then_some("council_entry");
-        let result = call(&g, "GET", &endpoint, Value::Null, status, schema).await;
-        if status == 200 {
-            assert_eq!(&result, entry);
-        } else {
-            assert_eq!(result["error"]["type"], "entry-not-found");
+    for (group, id) in old {
+        let endpoint = format!("/v1/sessions/{sid}/council/entries/{id}");
+        let entry = call(
+            &g,
+            "GET",
+            &endpoint,
+            Value::Null,
+            200,
+            Some("council_entry"),
+        )
+        .await;
+        assert_eq!(entry["group_id"], group);
+        for body in [
+            json!({"group_id":group,"content":"New"}),
+            json!({"thread_id":id,"content":"Reply"}),
+        ] {
+            let refused = publish(&g, &sid, body, 404).await;
+            assert_eq!(refused["error"]["type"], "group-not-found");
         }
-    };
-    read(&filed, 200).await;
-    read(&original, 404).await;
-    store
-        .call(move |w| {
-            w.db.project_update(
-                &project.id,
-                &db::ProjectPatch {
-                    root: Some(None),
-                    ..Default::default()
-                },
-            )
-        })
-        .await
-        .unwrap()
-        .unwrap();
-    read(&original, 200).await;
-    read(&filed, 404).await;
+    }
     drop(g);
     drop(store);
     worker.join().unwrap();

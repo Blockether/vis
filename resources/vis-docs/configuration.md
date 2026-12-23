@@ -1088,15 +1088,15 @@ Companion alone offers **Automations**, notifications, and speech engines.
 In the terminal **Providers** header, choose **Add provider**. **Configured providers**
 lists accounts. **Configuration** holds options. For MCP, choose **Tools** > **MCP servers** > **Add**.
 
-## Project, Private Space, and session settings
+## Project and session settings
 
-In Companion, open **Settings** from the session's **…** menu or project or Private Space actions.
-In the terminal palette, choose **Session settings**, **Group settings**, or **Project settings**.
+In Companion, open **Settings** from the session's **…** menu or project actions.
+In the terminal palette, choose **Session settings** or **Project settings**.
 Each row shows the value and source. **Use inherited value** clears only this scope's override.
 
 ### Which value applies
 
-Priority is session, Private Space, project, then global. `false` counts as a value. Settings locks
+Priority is session, project, then global. A Private Space has no settings. `false` counts as a value. Settings locks
 rows controlled by a narrower scope and names it. For example, `toggles.bash: false` in
 `vis.yml` locks global **Bash commands** in that project. Change it in **Project settings**.
 
@@ -1104,7 +1104,7 @@ rows controlled by a narrower scope and names it. For example, `toggles.bash: fa
 | --- | --- |
 | Global | Gateway and all connected clients. Provider setup, credentials, OAuth, and shared MCP start and stop. |
 | Project | Saves to `.vis/config.yml` over `vis.yml`. Stays within global access policy. |
-| Private Space or session | Saves to the gateway database. May expand access, for example by turning off the jail for one session. |
+| Session | Saves to the gateway database. May expand access, for example by turning off the jail for one session. |
 | Device | Themes and other preferences stay in Companion or the terminal. |
 
 Companion saves its theme on the device. It does not use `tui_settings.theme_name`
@@ -1113,8 +1113,8 @@ or `tui_settings.contributors_disabled`.
 The gateway saves the machine order for the devices API in `machine-order.json` in the
 Vis home directory. The API uses that file, not the `machine_order` list in YAML.
 
-A moved session keeps overrides and inherits its new project and Private Space. New sessions and
-forks inherit only from their project and Private Space.
+A moved session keeps overrides and inherits its new project. New sessions and forks inherit only
+from their project.
 
 ### When a change applies
 
@@ -1159,7 +1159,7 @@ Machine settings list project extensions from the current session. Reload them i
 
 ### Scoped MCP servers
 
-Add servers or change availability in the project, Private Space, or session MCP panel.
+Add servers or change availability in the project or session MCP panel.
 
 | Action | Effect |
 | --- | --- |
@@ -1178,7 +1178,7 @@ vis-agent mcp remove docs --scope group --target-id <group-id>
 ```
 
 `enable` and `disable` default to global without a target. Use a project ID or canonical
-root for projects. Use a local group ID for a Private Space (`--scope group`) or a session ID for a session. Auth and lifecycle commands apply
+root for projects. Use a session ID for a session. Auth and lifecycle commands apply
 only to global servers.
 
 ### Extension settings

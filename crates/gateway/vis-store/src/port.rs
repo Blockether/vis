@@ -102,15 +102,19 @@ pub trait NavigationStore {
     fn session_set_project(&self, sid: &str, pid: Option<&str>) -> Result<String>;
     fn project_reorder_sessions(&self, pid: &str, ids: &[String], adopt: bool) -> Result<usize>;
     fn group_get(&self, id: &str) -> Result<Option<SessionGroup>>;
-    fn group_list(
+    fn group_list(&self, owner: Option<&str>, archive: ArchiveFilter) -> Result<Vec<SessionGroup>>;
+    /// No owner means the local owner.
+    fn group_create(
         &self,
-        project_id: Option<&str>,
-        archive: ArchiveFilter,
-    ) -> Result<Vec<SessionGroup>>;
-    fn group_create(&self, pid: &str, name: &str, color: Option<&str>) -> Result<SessionGroup>;
+        owner: Option<&str>,
+        name: &str,
+        color: Option<&str>,
+    ) -> Result<SessionGroup>;
     fn group_update(&self, id: &str, input: &GroupPatch) -> Result<Option<SessionGroup>>;
     fn group_delete(&self, id: &str) -> Result<bool>;
-    fn session_set_group(&self, sid: &str, gid: Option<&str>) -> Result<String>;
+    /// Add a session to a Space of the same owner. False means it was already there.
+    fn group_add_session(&self, id: &str, sid: &str) -> Result<bool>;
+    fn group_remove_session(&self, id: &str, sid: &str) -> Result<bool>;
     fn group_session_ids(&self, id: &str) -> Result<Vec<String>>;
     fn project_session_ids(&self, id: &str) -> Result<Vec<String>>;
     fn session_read_marks(&self, reader: &str) -> Result<BTreeMap<String, i64>>;
@@ -472,18 +476,16 @@ pub trait AggregateStore {
 
 /// Scoped settings of a session or a group.
 pub trait SettingStore {
-    fn scoped_settings(&self, scope: SettingScope, id: &str) -> Result<Settings>;
-    fn set_scoped_setting(
+    fn session_settings(&self, id: &str) -> Result<Settings>;
+    fn set_session_setting(
         &self,
-        scope: SettingScope,
         id: &str,
         key: &str,
         value: Option<&Value>,
     ) -> Result<Option<Value>>;
     /// The edit can run again if SQLite reports a busy write. Do not send events from it.
-    fn edit_scoped_settings(
+    fn edit_session_settings(
         &self,
-        scope: SettingScope,
         id: &str,
         edit: &mut dyn FnMut(&Settings) -> Result<Settings>,
     ) -> Result<Settings>;

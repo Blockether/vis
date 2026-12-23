@@ -359,7 +359,7 @@ impl Binding {
                  WHERE s.owner_id=?1 AND p.id=?2 AND p.root=?3
                    AND p.archived_at IS NULL
                    AND s.parent_state_id IS NULL AND st.parent_state_id IS NULL
-                   AND s.forked_from_session_id IS NULL AND s.group_id IS NULL
+                   AND s.forked_from_session_id IS NULL AND NOT EXISTS (SELECT 1 FROM session_group_member m WHERE m.session_id=s.id)
                    AND s.imported_from IS NULL AND s.external_id IS NULL AND s.claimed_at IS NOT NULL";
 
     /// Check the owner and load the session in the same read transaction.
@@ -372,7 +372,7 @@ impl Binding {
         if !db.query_row(
             "SELECT EXISTS(SELECT 1 FROM session_soul WHERE id=?1 AND owner_id=?2
                 AND parent_state_id IS NULL AND forked_from_session_id IS NULL
-                AND project_id IS NULL AND group_id IS NULL AND imported_from IS NULL
+                AND project_id IS NULL AND NOT EXISTS (SELECT 1 FROM session_group_member m WHERE m.session_id=session_soul.id) AND imported_from IS NULL
                 AND external_id IS NULL AND claimed_at IS NOT NULL)",
             params![id, self.row],
             |r| r.get::<_, bool>(0),

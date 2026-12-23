@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, fireEvent, waitFor } from '@testing-library/react';
+import { act, fireEvent, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { forgetListScroll, parkedListScroll, rememberListScroll } from '../lib/list-scroll';
@@ -42,7 +42,8 @@ describe('folding a project', () => {
     try {
       await waitFor(() => expect(view.getByText('alpha 0')).toBeVisible());
       // The one project that opens by itself is the one the order put on top.
-      expect(view.queryByRole('region', { name: 'Spaces' })).toBeNull();
+      // A machine without a Space still offers to create one.
+      expect(within(view.getByRole('region', { name: 'Spaces' })).getAllByRole('button')).toHaveLength(2);
       const project = view.getByLabelText('Collapse alpha');
       expect(project).toBeVisible();
       expect(project.closest('header')).toHaveClass('project-row-height');
@@ -146,15 +147,15 @@ describe('folding a project', () => {
       await waitFor(() => expect(view.getByLabelText('Collapse vis')).toBeVisible());
       expect(view.getByLabelText('Collapse vis')).toBeEnabled();
       expect(
-        view.getByRole('group', { name: 'Sessions outside Private Spaces' }),
+        view.getByRole('group', { name: 'Sessions outside Spaces' }),
       ).toBeVisible();
       fireEvent.click(view.getByLabelText('Collapse vis'));
       expect(
-        view.queryByRole('group', { name: 'Sessions outside Private Spaces' }),
+        view.queryByRole('group', { name: 'Sessions outside Spaces' }),
       ).toBeNull();
       fireEvent.click(view.getByLabelText('Expand vis'));
       expect(
-        view.getByRole('group', { name: 'Sessions outside Private Spaces' }),
+        view.getByRole('group', { name: 'Sessions outside Spaces' }),
       ).toBeVisible();
     } finally {
       view.restore();
@@ -167,8 +168,8 @@ it('keeps a colored Space above Projects when its project is folded', async () =
   const view = renderSessionsScreen({
     onOpen: (_, id) => { opened.push(id); },
     machines: [{
-      sessions: [{ ...rows[0]!, group_id: 'brief' }],
-      groups: [{ id: 'brief', name: 'Brief', color: 'blue', project_id: null, session_count: 1 }],
+      sessions: [{ ...rows[0]!, group_ids: ['brief'] }],
+      groups: [{ id: 'brief', name: 'Brief', color: 'blue', owner_id: 'local', session_count: 1 }],
     }],
   });
   try {
@@ -196,8 +197,8 @@ it('keeps a colored Space above Projects when its project is folded', async () =
 it('opens folded Spaces and scrolls to the Space a session asks for', async () => {
   const view = renderSessionsScreen({
     machines: [{
-      sessions: [{ ...rows[0]!, group_id: 'brief' }],
-      groups: [{ id: 'brief', name: 'Brief', color: 'blue', project_id: null, session_count: 1 }],
+      sessions: [{ ...rows[0]!, group_ids: ['brief'] }],
+      groups: [{ id: 'brief', name: 'Brief', color: 'blue', owner_id: 'local', session_count: 1 }],
     }],
   });
   const scroll = vi.spyOn(Element.prototype, 'scrollIntoView');
@@ -235,10 +236,10 @@ it('opens folded Spaces and scrolls to the Space a session asks for', async () =
 
 it('loads linked sessions and empty Spaces on a cold start with a folded project', async () => {
   const machine = {
-    sessions: [{ ...rows[0]!, group_id: 'brief' }],
+    sessions: [{ ...rows[0]!, group_ids: ['brief'] }],
     groups: [
-      { id: 'brief', name: 'Brief', color: 'blue', project_id: null, session_count: 1 },
-      { id: 'ideas', name: 'Ideas', color: 'green', project_id: null, session_count: 0 },
+      { id: 'brief', name: 'Brief', color: 'blue', owner_id: 'local', session_count: 1 },
+      { id: 'ideas', name: 'Ideas', color: 'green', owner_id: 'local', session_count: 0 },
     ],
   };
   const first = renderSessionsScreen({ machines: [machine] });

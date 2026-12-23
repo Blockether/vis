@@ -75,7 +75,7 @@ def start(project: str, group: str) -> Session:
     assert_type(options["root"], str)
     session = Session.create(**options)
     session.update(title="Run")
-    return Session.create(group=group, timeout=30.0, **options)
+    return Session.create(groups=[group], timeout=30.0, **options)
 
 
 def answer(session: Session) -> str | None:

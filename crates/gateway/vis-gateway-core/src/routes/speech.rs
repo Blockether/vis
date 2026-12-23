@@ -187,14 +187,8 @@ pub(super) async fn check_session(
         .ok_or_else(|| not_found("session", id))?;
     let archived = if !write || facts.session.archived_at.is_some() {
         facts.session.archived_at.is_some()
-    } else if let Some(group) = &facts.session.group_id {
-        g.services()
-            .store
-            .group_get(group.clone())
-            .await?
-            .is_some_and(|group| group.archived_at.is_some())
     } else {
-        false
+        super::sessions::is_shelved(g, &facts).await?
     };
     if write && archived {
         let msg = "this session is archived and read-only - unarchive it to keep working";

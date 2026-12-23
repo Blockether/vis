@@ -26,14 +26,12 @@ pub(super) struct Target {
     pub(super) id: Option<String>,
     label: String,
     project: Option<(String, String)>,
-    group: Option<(String, String)>,
     provider: Option<String>,
 }
 pub(super) fn owner_scope(owner: &SettingOwner) -> &'static str {
     match owner {
         SettingOwner::Global => "global",
         SettingOwner::Project(_) => "project",
-        SettingOwner::Group(_) => "group",
         SettingOwner::Session(_) => "session",
     }
 }
@@ -53,9 +51,6 @@ impl Target {
         if let Some((id, _)) = &self.project {
             owners.push(SettingOwner::Project(id.clone()));
         }
-        if let Some((id, _)) = &self.group {
-            owners.push(SettingOwner::Group(id.clone()));
-        }
         if self.scope == "session"
             && let Some(id) = &self.id
         {
@@ -65,14 +60,12 @@ impl Target {
     }
 
     fn identity(&self) -> Value {
-        json!({"scope":self.scope,"target_id":self.id,"label":self.label,"root":self.root,"project_id":self.project.as_ref().map(|p| &p.0),"group_id":self.group.as_ref().map(|p| &p.0)})
+        json!({"scope":self.scope,"target_id":self.id,"label":self.label,"root":self.root,"project_id":self.project.as_ref().map(|p| &p.0)})
     }
     fn lineage(&self) -> Vec<Value> {
         let mut lineage = vec![json!({"scope":"global","label":"Machine"})];
-        for (scope, owner) in [("project", &self.project), ("group", &self.group)] {
-            if let Some((id, label)) = owner {
-                lineage.push(json!({"scope":scope,"target_id":id,"label":label}));
-            }
+        if let Some((id, label)) = &self.project {
+            lineage.push(json!({"scope":"project","target_id":id,"label":label}));
         }
         if self.scope == "session" {
             lineage.push(json!({"scope":"session","target_id":self.id,"label":self.label}));
@@ -82,7 +75,6 @@ impl Target {
     fn owner(&self) -> Option<SettingOwner> {
         let id = self.id.clone()?;
         match self.scope.as_str() {
-            "group" => Some(SettingOwner::Group(id)),
             "session" => Some(SettingOwner::Session(id)),
             _ => None,
         }
@@ -135,7 +127,6 @@ fn target<'a>(g: &'a Gateway, scope: &'a str, id: Option<&'a str>) -> ApiFuture<
             label: "Global".into(),
             root: None,
             project: None,
-            group: None,
             provider: None,
         };
         if scope == "global" {
@@ -161,7 +152,6 @@ fn target<'a>(g: &'a Gateway, scope: &'a str, id: Option<&'a str>) -> ApiFuture<
         let absent = || failure(404, "Settings target not found", None);
         let store = &g.services().store;
         let mut project;
-        let mut group = None;
         match scope {
             "project" => {
                 project = if valid_uuid(id) {
@@ -176,12 +166,6 @@ fn target<'a>(g: &'a Gateway, scope: &'a str, id: Option<&'a str>) -> ApiFuture<
                 let found = project.as_ref().ok_or_else(absent)?;
                 result.id = Some(found.id.clone());
                 result.label = found.name.clone();
-            }
-            "group" => {
-                let found = store.group_get(id.into()).await?.ok_or_else(absent)?;
-                project = store.project_get(found.project_id.clone()).await?;
-                result.label = found.name.clone();
-                group = Some((found.id, found.name));
             }
             _ => {
                 let found = if valid_uuid(id) {
@@ -206,21 +190,12 @@ fn target<'a>(g: &'a Gateway, scope: &'a str, id: Option<&'a str>) -> ApiFuture<
                     .as_ref()
                     .and_then(|pin| pin["provider"].as_str())
                     .map(str::to_owned);
-                if let Some(gid) = found.session.group_id {
-                    let name = store
-                        .group_get(gid.clone())
-                        .await?
-                        .map(|g| g.name)
-                        .unwrap_or_else(|| "Global".into());
-                    group = Some((gid, name));
-                }
             }
         }
         if let Some(project) = project {
             result.root = project.root.or(result.root);
             result.project = Some((project.id, project.name));
         }
-        result.group = group;
         Ok(result)
     })
 }
@@ -281,7 +256,6 @@ pub(super) async fn creation_settings(
         scope: "session".into(),
         id: Some(session.id.clone()),
         root: facts.root.clone(),
-        group: session.group_id.clone().map(|id| (id, String::new())),
         provider: session
             .model_pref
             .as_ref()
@@ -401,7 +375,6 @@ fn catalog_specs(
 struct SettingInputs {
     config: Config,
     sources: ConfigSources,
-    group: Option<Values>,
     session: Option<Values>,
 }
 
@@ -413,11 +386,6 @@ impl SettingInputs {
             paths.root = target.root.clone();
         }
         let store = &g.services().store;
-        let group = if let Some((id, _)) = &target.group {
-            Some(store.settings_read(SettingOwner::Group(id.clone())).await?)
-        } else {
-            None
-        };
         let session = if target.scope == "session" {
             Some(
                 store
@@ -442,7 +410,6 @@ impl SettingInputs {
         Ok(Self {
             config,
             sources,
-            group,
             session,
         })
     }
@@ -467,7 +434,6 @@ impl SettingInputs {
         settings::layers(
             &self.config,
             target.root.as_ref().map(|_| project),
-            self.group.as_ref(),
             self.session.as_ref(),
         )
     }
@@ -564,15 +530,10 @@ impl Resolved {
             let SettingInputs {
                 config,
                 sources,
-                group,
                 session,
             } = &inputs;
             inputs.refresh_secrets(g);
-            let own = session
-                .as_ref()
-                .or(group.as_ref())
-                .cloned()
-                .unwrap_or_default();
+            let own = session.clone().unwrap_or_default();
             let project = config.project_raw();
             let access_layers = inputs.layers(&target, &project);
             let host = g
@@ -714,7 +675,6 @@ impl Resolved {
         match self.target.scope.as_str() {
             "global" => true,
             "project" => same(&self.target.project, &context.target.project),
-            "group" => same(&self.target.group, &context.target.group),
             _ => false,
         }
     }

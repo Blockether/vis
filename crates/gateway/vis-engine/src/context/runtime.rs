@@ -149,9 +149,9 @@ impl SessionContext {
         Ok(())
     }
 
-    pub fn set_council(&mut self, group: String, pending: Vec<Value>) {
+    pub fn set_council(&mut self, spaces: Vec<String>, pending: Vec<Value>) {
         self.council = Some(Council {
-            default_group_id: Some(group),
+            group_ids: Some(spaces),
             pending_replies: Some(pending),
         });
     }
@@ -220,7 +220,7 @@ impl SessionContext {
                 &mut out,
                 "council",
                 json!({
-                    "group":council.default_group_id,"pending":council.pending_replies
+                    "group_ids":council.group_ids,"pending":council.pending_replies
                 }),
             );
         }

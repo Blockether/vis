@@ -55,7 +55,7 @@ pub struct ProjectPatch {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct SessionGroup {
     pub id: String,
-    pub project_id: String,
+    pub owner_id: String,
     pub name: String,
     pub color: String,
     pub active_at: i64,

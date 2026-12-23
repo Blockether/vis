@@ -301,9 +301,10 @@ fn upgrade_preserves_local_and_explicit_ownership_and_history() {
         "INSERT INTO owner(id,name,created_at) VALUES('explicit','Existing',1);
          INSERT INTO project(id,owner_id,name,created_at) VALUES
              ('original','local','Original',1),('separate','explicit','Separate',2);
-         INSERT INTO session_group(id,project_id,name,color,created_at)
-             VALUES('group','original','Original','blue',1);
-         UPDATE session_soul SET owner_id='local',project_id='original',group_id='group'
+         INSERT INTO session_group(id,owner_id,name,color,created_at)
+             VALUES('group','local','Original','blue',1);
+         INSERT INTO session_group_member(group_id,session_id,added_at) VALUES('group','session',1);
+         UPDATE session_soul SET owner_id='local',project_id='original'
              WHERE id='session';
          INSERT INTO session_soul(id,owner_id,project_id,created_at)
              VALUES('other','explicit','separate',2),('loose','explicit',NULL,3);",
@@ -315,11 +316,12 @@ fn upgrade_preserves_local_and_explicit_ownership_and_history() {
     let snapshot = |db: &Connection| -> Result<Vec<String>> {
         rows(
             db,
-            "SELECT json_array(o.id,p.id,p.root,s.id,s.owner_id,s.group_id,g.project_id,
+            "SELECT json_array(o.id,p.id,p.root,s.id,s.owner_id,g.id,g.owner_id,
                     r.root,st.id,st.parent_state_id,t.id)
              FROM owner o LEFT JOIN project p ON p.owner_id=o.id
              LEFT JOIN session_soul s ON s.project_id=p.id
-             LEFT JOIN session_group g ON g.id=s.group_id
+             LEFT JOIN session_group_member m ON m.session_id=s.id
+              LEFT JOIN session_group g ON g.id=m.group_id
              LEFT JOIN session_state st ON st.session_soul_id=s.id
              LEFT JOIN session_root r ON r.id=st.root_id
              LEFT JOIN session_turn_soul t ON t.session_state_id=st.id
@@ -334,7 +336,7 @@ fn upgrade_preserves_local_and_explicit_ownership_and_history() {
     for _ in 0..2 {
         let store = SqliteStore::open(&temp.0).unwrap();
         assert_eq!(store.read(snapshot).unwrap(), before);
-        assert!(store.session_set_group("other", Some("group")).is_err());
+        assert!(store.group_add_session("group", "other").is_err());
         assert!(
             store
                 .session_set_project("session", Some("separate"))
@@ -365,10 +367,11 @@ fn private_space_history_stays_with_its_original_space_after_restart() {
     let db = legacy_turn_store(&temp);
     db.execute_batch(
         "INSERT INTO project(id,owner_id,name,created_at) VALUES('p','local','Project',1);
-         INSERT INTO session_group(id,project_id,name,color,created_at,archived_at) VALUES
-             ('a','p','Original','blue',1,NULL),('b','p','Empty','amber',2,NULL),
-             ('c','p','Archive','blue',3,4);
-         UPDATE session_soul SET project_id='p',group_id='a' WHERE id='session';
+         INSERT INTO session_group(id,owner_id,name,color,created_at,archived_at) VALUES
+             ('a','local','Original','blue',1,NULL),('b','local','Empty','amber',2,NULL),
+             ('c','local','Archive','blue',3,4);
+         UPDATE session_soul SET project_id='p' WHERE id='session';
+          INSERT INTO session_group_member(group_id,session_id,added_at) VALUES('a','session',1);
          INSERT INTO council_entry(id,group_id,author_sid,activation_id,title,content,created_at,idempotency_key,fingerprint)
              VALUES(7,'a','session','active','Topic','Question',1,'root','root');",
     )
@@ -400,12 +403,13 @@ fn private_space_history_stays_with_its_original_space_after_restart() {
         ..Default::default()
     };
     let reply = store.council_insert(&entry, &[], false).unwrap().entry;
-    store.session_set_group("session", Some("b")).unwrap();
+    assert!(store.group_remove_session("a", "session").unwrap());
+    assert!(store.group_add_session("b", "session").unwrap());
     drop(store);
     let verify = || {
         use vis_store::ArchiveFilter;
         let store = SqliteStore::open(&temp.0).unwrap();
-        let groups = |filter| store.group_list(Some("p"), filter).unwrap();
+        let groups = |filter| store.group_list(Some("local"), filter).unwrap();
         let live = groups(ArchiveFilter::Exclude);
         assert_eq!(live.len(), 2);
         assert!(live.iter().any(|g| g.id == "a" && g.session_count == 0));
@@ -422,6 +426,95 @@ fn private_space_history_stays_with_its_original_space_after_restart() {
     };
     verify();
     verify();
+}
+
+/// Generation 52: a Space belongs to its owner and a session can be in many Spaces.
+#[test]
+fn upgrades_generation_51_spaces_to_memberships() {
+    let temp = Temp::new();
+    SqliteStore::open(&temp.0).unwrap().close();
+    let db = Connection::open(temp.0.join("store.db")).unwrap();
+    db.execute_batch(
+        "PRAGMA foreign_keys=OFF;
+         DROP TABLE session_group_member;
+         DROP TABLE session_group;
+         CREATE TABLE session_group (
+           id TEXT PRIMARY KEY NOT NULL,
+           project_id TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+           name TEXT NOT NULL CHECK (trim(name) <> ''),
+           color TEXT NOT NULL CHECK (trim(color) <> ''),
+           position INTEGER NOT NULL DEFAULT 0,
+           created_at INTEGER NOT NULL,
+           archived_at INTEGER);
+         CREATE INDEX idx_session_group_project ON session_group(project_id, position, created_at);
+         CREATE UNIQUE INDEX idx_session_group_project_name ON session_group(project_id, name);
+         ALTER TABLE session_soul ADD COLUMN group_id TEXT REFERENCES session_group(id) ON DELETE SET NULL;
+         CREATE INDEX idx_session_soul_group ON session_soul(group_id, created_at DESC)
+           WHERE group_id IS NOT NULL;
+         CREATE TABLE group_setting (
+           owner_id TEXT NOT NULL REFERENCES session_group(id) ON DELETE CASCADE,
+           setting_id TEXT NOT NULL, value TEXT NOT NULL,
+           PRIMARY KEY (owner_id, setting_id));
+         INSERT INTO owner(id,name,created_at) VALUES('other','Other',1);
+         INSERT INTO project(id,owner_id,name,created_at) VALUES
+           ('p','local','P',1),('q','local','Q',2),('r','other','R',3);
+         INSERT INTO session_group(id,project_id,name,color,position,created_at,archived_at) VALUES
+           ('a','p','Same','blue',4,10,NULL),('b','q','Same','amber',0,11,12),('c','r','Same','blue',0,13,NULL);
+         INSERT INTO session_soul(id,owner_id,project_id,project_position,group_id,created_at,claimed_at) VALUES
+           ('one','local','p',0,'a',1,1),('two','local','p',1,'a',2,2),
+           ('three','other','r',0,'c',3,3),('loose','local','p',2,NULL,4,4);
+         INSERT INTO group_setting VALUES('a','theme','\"space\"'),('a','sound','true');
+         INSERT INTO session_setting VALUES('one','theme','\"own\"');
+         INSERT INTO council_entry(id,group_id,author_sid,activation_id,title,content,created_at,idempotency_key,fingerprint)
+           VALUES(7,'a','one','x','Topic','Question',1,'k','f');
+         UPDATE vis_schema SET generation=51 WHERE id=1;",
+    )
+    .unwrap();
+    drop(db);
+    for _ in 0..2 {
+        let store = SqliteStore::open(&temp.0).unwrap();
+        let read = |sql: &'static str| {
+            store
+                .read(|db| crate::rows(db, sql, [], |r| r.get::<_, String>(0)))
+                .unwrap()
+        };
+        assert_eq!(
+            read(
+                "SELECT json_array(id,owner_id,name,color,position,created_at,archived_at) FROM session_group ORDER BY id"
+            ),
+            [
+                r#"["a","local","Same","blue",4,10,null]"#,
+                r#"["b","local","Same","amber",0,11,12]"#,
+                r#"["c","other","Same","blue",0,13,null]"#,
+            ]
+        );
+        assert_eq!(
+            read("SELECT group_id||':'||session_id FROM session_group_member ORDER BY 1"),
+            ["a:one", "a:two", "c:three"]
+        );
+        // The own value of a session wins. The rest of the Space settings move to it.
+        assert_eq!(
+            read("SELECT owner_id||' '||setting_id||' '||value FROM session_setting ORDER BY 1"),
+            [
+                "one sound true",
+                "one theme \"own\"",
+                "two sound true",
+                "two theme \"space\"",
+            ]
+        );
+        assert_eq!(
+            read("SELECT id||':'||project_id FROM session_soul ORDER BY 1"),
+            ["loose:p", "one:p", "three:r", "two:p"]
+        );
+        assert_eq!(read("SELECT group_id FROM council_entry WHERE id=7"), ["a"]);
+        assert!(
+            read(
+                "SELECT name FROM sqlite_schema WHERE name IN ('group_setting','old_session_group')"
+            )
+            .is_empty()
+        );
+        assert!(read("SELECT \"table\" FROM pragma_foreign_key_check").is_empty());
+    }
 }
 
 /// Upgrades that only add, drop or rename columns. A column is `table.name`.

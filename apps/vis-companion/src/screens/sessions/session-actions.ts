@@ -10,7 +10,7 @@ import { PANEL_SIZES } from '@/components/ui/menu-sizes';
 import { menuPosition, type MenuPosition } from '../../lib/anchored-menu';
 import { favoriteRank, nextFavoriteRank } from '../../lib/favorites';
 import { useCommands } from '../../lib/command-registry';
-import { machineKey, projectPath, type FleetMachine, type ProjectGroupView } from '../../lib/fleet';
+import { machineKey, projectPath, sessionSpaces, type FleetMachine, type ProjectGroupView } from '../../lib/fleet';
 import { createAttempt, creationKey } from './creation-key';
 import { clientFor, type useFleet, type useReadMarks } from './fleet-state';
 import { filterProjects, GatewayError, type GatewayClient, type ProjectWindows } from '../../lib/gateway';
@@ -323,6 +323,12 @@ export function useRowActions(
   };
 }
 
+/** As in Council: a Space is picked for the reader only when there is exactly one. */
+function onlySpaceOf(row?: Session): string | undefined {
+  const spaces = row ? sessionSpaces(row) : [];
+  return spaces.length === 1 ? spaces[0] : undefined;
+}
+
 export function useSessionCommands(
   { onOpen, isVisible, openSession = null }: Props,
   { machines }: ReturnType<typeof useFleet>,
@@ -355,11 +361,12 @@ export function useSessionCommands(
       }),
     [openImport, onOpen, load],
   );
+  const onlySpace = onlySpaceOf(row);
   useCommands({
     'new-session':
-      !!openSession && !!openRoot && (() => createSession(openSession.conn, openRoot, row?.group_id ?? undefined)),
+      !!openSession && !!openRoot && (() => createSession(openSession.conn, openRoot, onlySpace)),
     'import-session':
-      !!openSession && !!openRoot && (() => importSnapshot(openSession.conn, openRoot, row?.group_id ?? undefined)),
+      !!openSession && !!openRoot && (() => importSnapshot(openSession.conn, openRoot, onlySpace)),
     'fork-session': !!openSession && !!row && row.turn_count > 0 && (() => forkSession(row, openSession.conn)),
     'archive-session': !!openSession && !!row && (() => archiveSession(row, openSession.conn, !row.archived_at)),
     // The delete is confirmed in the row, so it needs the list on screen.

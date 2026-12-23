@@ -23,7 +23,7 @@ import { LIST_EDGE_END, sessionStatusTone } from '../../components/navigator-sty
 import { Checkbox } from '@/components/ui/checkbox';
 import { ChevronIcon, DotsIcon, LoadingIcon, FolderIcon, NewSessionIcon } from '../../components/icons';
 import { Button, LoadMore } from '@/components/ui/button';
-import { GatewayError } from '../../lib/gateway';
+import { ALL_SPACES } from '../../lib/gateway';
 import { machineKey } from '../../lib/fleet';
 import { groupSwatch } from '../../lib/group-colors';
 import { MOTION_KEY } from '../../lib/list-motion';
@@ -138,7 +138,7 @@ function SetHeader({
   selection,
   isArchived = false,
 }: {
-  label: 'Private Spaces' | 'Sessions';
+  label: 'Spaces' | 'Sessions';
   /**
    * THIS SET'S OWN STEPS, on the trailing edge of its band. The bands and the loose
    * sessions under them are two lists cut apart, so each set carries the pager that
@@ -160,7 +160,7 @@ function SetHeader({
   useLayoutEffect(() => {
     const header = headerRef.current;
     const set = header?.parentElement;
-    if (label !== 'Private Spaces' || !header || !set) return;
+    if (label !== 'Spaces' || !header || !set) return;
     // Archived labels and page controls can change the height of the Groups header.
     const measure = () => set.style.setProperty('--groups-header-height', `${header.offsetHeight}px`);
     measure();
@@ -305,11 +305,9 @@ function NameField({
     try {
       await onRename(next);
       onCancel();
-    } catch (cause) {
+    } catch {
       setError(
-        cause instanceof GatewayError && cause.status === 409 && noun === 'Space'
-          ? 'This project already has a Space with that name.'
-          : 'That did not reach the machine. Try again.',
+        'That did not reach the machine. Try again.',
       );
       requestAnimationFrame(() => inputRef.current?.focus());
     }
@@ -563,7 +561,8 @@ export function ProjectHeader({ view }: { view: ProjectView }) {
 }
 
 export function ProjectBands({ view }: { view: ProjectView }) {
-  const { root, conn, getClient, onNewSession, creating, base } = view.projectSource;
+  const { conn, getClient, onNewSession, creating, base } = view.projectSource;
+  const { newSessionIn } = view.props;
   const { isGroupRevealing, setShelfLimits } = view.pageWindow;
   const { setGroupsRead, setPresentedGroups, setGroups } = view.groupPages;
   const { bands } = view.groupBands;
@@ -571,11 +570,11 @@ export function ProjectBands({ view }: { view: ProjectView }) {
   const { groupShelf } = view.selectionScope;
   const { selecting, sectionSelection } = view.rowSelection;
   const { renamingGroupId, setRenamingGroupId, menu, openMenu } = view.groupMenu;
-  const { dropSessions } = view.bulkDrop;
+  const { fileSessions } = view.bulkDrop;
   const { nestedRow } = view.sessionRows;
   const { groupPager, groupView, emptyGroups } = view.projectLayout;
   // Each Space folds on its own, and the fold is kept with the project folds.
-  const foldKey = projectFoldKey(machineKey(conn), root);
+  const foldKey = projectFoldKey(machineKey(conn), ALL_SPACES);
   const [folds, setFolds] = useState<Readonly<Record<string, boolean>>>({});
   const isSpaceOpen = (id: string) => folds[id] ?? readProjectFold(`${foldKey}\u0000${id}`) ?? true;
   const foldSpace = useCallback((id: string, open: boolean) => {
@@ -589,13 +588,13 @@ export function ProjectBands({ view }: { view: ProjectView }) {
   }), [bands, foldSpace]);
   if (!groupView.isPainted || emptyGroups) return null;
   return (
-    <div role="group" aria-label="Private Spaces">
+    <div role="group" aria-label="Spaces">
       {groupView.hasHeader && <SetHeader
-        label="Private Spaces"
+        label="Spaces"
         isArchived={isGroupRevealing}
         navigation={groupPager}
         action={{
-          label: `Actions for Private Spaces in ${root}`,
+          label: 'Actions for archived Spaces',
           expanded: menu?.step.kind === 'root',
           open: (anchor, point) => openMenu(anchor, { kind: 'root' }, point),
         }}
@@ -603,13 +602,14 @@ export function ProjectBands({ view }: { view: ProjectView }) {
       {bands.map((band) => {
         const shelf = groupShelf(band.id);
         const hidden = shelf.hidden + (filed.rest.get(band.id)?.sessions ?? 0);
-        const busy = creating?.at === creationKey(base, root, band.id);
+        const home = filed.byGroup.get(band.id)?.find((session) => session.root)?.root ?? newSessionIn?.root;
+        const busy = home !== undefined && creating?.at === creationKey(base, home, band.id);
         const isOpen = isSpaceOpen(band.id);
         return (
           <SessionDropArea
             key={band.id}
             motionKey={`group:${band.id}`}
-            onDropSession={isGroupRevealing ? undefined : (ids) => void dropSessions(ids, band.id)}
+            onDropSession={isGroupRevealing ? undefined : (ids) => void fileSessions(ids, band.id, true)}
           >
             <GroupBand
               name={band.name}
@@ -617,10 +617,10 @@ export function ProjectBands({ view }: { view: ProjectView }) {
               onToggle={() => foldSpace(band.id, !isOpen)}
               color={band.color}
               status={filed.statuses.get(band.id)!}
-              create={!band.archived && !shelf.shown.length && !hidden && (
+              create={home !== undefined && !band.archived && !shelf.shown.length && !hidden && (
                 <Button size="icon" variant="ghost" aria-label={`New session in ${band.name}`}
                   disabled={busy} aria-busy={busy || undefined}
-                  onClick={() => void onNewSession(conn, root, band.id)}>
+                  onClick={() => void onNewSession(conn, home, band.id)}>
                   {busy ? <LoadingIcon className="size-3.5" /> : <NewSessionIcon className="size-3.5" />}
                 </Button>
               )}
@@ -639,7 +639,7 @@ export function ProjectBands({ view }: { view: ProjectView }) {
               }}
               onCancelRename={() => setRenamingGroupId(null)}
             />
-            {isOpen && shelf.shown.map(nestedRow)}
+            {isOpen && shelf.shown.map(nestedRow(band.id))}
             {isOpen && hidden > 0 && (
               <LoadMore
                 aria-label={`Show ${Math.min(hidden, SHELF_ROWS)} more sessions in ${band.name}`}
@@ -668,16 +668,12 @@ export function LooseSessions({ view }: { view: ProjectView }) {
   const { listed } = view.selectionScope;
   const { selecting, sectionSelection } = view.rowSelection;
   const { bulkMenu, openMenu } = view.groupMenu;
-  const { dropSessions } = view.bulkDrop;
   const { nestedRow } = view.sessionRows;
-  const { hasGroups, emptySessions } = view.projectLayout;
+  const { emptySessions } = view.projectLayout;
   return (
     <SessionDropArea
       motionKey="sessions"
-      label="Sessions outside Private Spaces"
-      onDropSession={
-        hasGroups && !isSessionRevealing ? (ids) => void dropSessions(ids, null) : undefined
-      }
+      label="Sessions outside Spaces"
     >
       {/* The loose rows carry no caption. A header shows only while it has
           something to say: a selection, or the archived view. */}
@@ -693,7 +689,7 @@ export function LooseSessions({ view }: { view: ProjectView }) {
           } : undefined}
         />
       )}
-      {nestAgentSessions(listed).map(nestedRow)}
+      {nestAgentSessions(listed).map(nestedRow())}
       {hasMore && isShowing && (
         <GrowOnReach key={depth} onReach={() => setSteps((held) => held + 1)} />
       )}

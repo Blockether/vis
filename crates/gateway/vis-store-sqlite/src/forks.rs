@@ -343,10 +343,11 @@ impl SqliteStore {
             db.execute("INSERT INTO session_state(id,session_soul_id,root_id,title,version,llm_root_provider,llm_root_model,created_at)
                 SELECT ?2,?3,?4,coalesce(title,'')||' (fork)',0,llm_root_provider,llm_root_model,?5 FROM session_state WHERE id=?1",params![current,state,id,root_id,now])?;
             db.execute("INSERT INTO session_setting(owner_id,setting_id,value) SELECT ?2,setting_id,value FROM session_setting WHERE owner_id=?1",params![sid,id])?;
-            db.execute("UPDATE session_soul AS dest SET (group_id,project_id,project_position)=(
-                SELECT s.group_id,s.project_id,coalesce((SELECT max(member.project_position)+1
+            db.execute("UPDATE session_soul AS dest SET (project_id,project_position)=(
+                SELECT s.project_id,coalesce((SELECT max(member.project_position)+1
                 FROM session_soul member WHERE member.project_id=s.project_id),0) FROM session_soul s WHERE s.id=?1)
                 WHERE dest.id=?2",params![sid,id])?;
+            db.execute("INSERT INTO session_group_member(group_id,session_id,added_at) SELECT group_id,?2,?3 FROM session_group_member WHERE session_id=?1",params![sid,id,now])?;
             let mut ids = ForkIds::default();
             let mut remap = Vec::with_capacity(last + 1);
             for (position, turn) in (1_i64..).zip(turns.iter().take(last + 1)) {

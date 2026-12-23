@@ -232,11 +232,8 @@ impl SqliteStore {
                 imported["snapshot_sha256"] = serde_json::json!(input.sha256);
             }
             if let Some(key) = &input.key { imported["key"] = serde_json::json!(key); }
-            let group = input.group_id.as_ref().and_then(|id| db.query_row("SELECT project_id FROM session_group WHERE id=?1",[id],|r| r.get::<_,String>(0)).ok().map(|project| (id,project)));
-            let position = group.as_ref().map(|(_,project)| db.query_row("SELECT coalesce(max(project_position)+1,0) FROM session_soul WHERE project_id=?1",[project],|r|r.get::<_,i64>(0))).transpose()?.unwrap_or_default();
             let mut target_soul = plan.soul();
             set(&mut target_soul,&[("id",s(&sid)),("claimed_at",json!(now)),("owner_id",s("local")),("imported_from",s(&imported.to_string()))]);
-            if let Some((id,project)) = group { set(&mut target_soul,&[("group_id",s(id)),("project_id",s(&project)),("project_position",json!(position))]); }
             insert(db,"session_soul",target_soul,None)?;
             let root_id = crate::roots::insert_root(db, &input.root)?;
             let mut target_state = plan.state();
@@ -246,6 +243,7 @@ impl SqliteStore {
             set(&mut target_state,&[("id",s(&state_id)),("session_soul_id",s(&sid)),("root_id",s(&root_id)),("version",json!(0))]);
             insert(db,"session_state",target_state,None)?;
             plan.turns(&state_id, || new_id(db), &mut |table, row, bytes| insert(db, table, row, bytes))?;
+            if let Some(group) = &input.group_id { crate::navigation::add_to_group(db, group, &sid)?; }
             // Restored history does not set permissions or imported executable settings.
             Ok((sid,true))
         })

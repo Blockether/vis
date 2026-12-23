@@ -100,11 +100,7 @@ class RouteDispatch:
         values = {**op.get("defaults", {}), **args}
         if op_id == "Council":
             group = args["group"]
-            if group is not None and not isinstance(group, str):
-                if group._backend is not binding.backend:
-                    raise errors.WrongClient("this Group belongs to another client")
-                group = group.id
-            values["group_id"] = group
+            values["group_id"] = None if group is None else _group_id(group, binding)
         if op_id in {
             "Council.get",
             "Council.members",
@@ -116,9 +112,13 @@ class RouteDispatch:
             council = args["self"]
             if (failure := council.get("_binding_error")) is not None:
                 raise errors.GatewayError(*failure)
-            values["group_id"] = council.get(
-                "group_id", council.get("default_group_id")
+            names_entry = any(
+                args.get(key) is not None
+                for key in ("entry_id", "thread_id", "reply_to")
             )
+            # A thread keeps its log, so the gateway finds the log from the entry.
+            is_open = council.get("_is_implied") and names_entry
+            values["group_id"] = None if is_open else council.get("group_id")
             if op_id == "Council.publish":
                 values["activation_id"] = council.get("activation_id")
                 if args["reply_required"] is False:
@@ -227,15 +227,12 @@ class RouteDispatch:
                 raise TypeError("use iteration_budget, not token_budget")
             budget_flag = f"--budget {budget} " if budget is not None else ""
             values["request"] = f"/goal {budget_flag}-- {objective}"
-        if op_id in {"Session.assign_group", "Session.create"}:
-            group = values.get("group")
-            if group is not None and not isinstance(group, str):
-                if group._backend is not binding.backend:
-                    raise errors.WrongClient("this Group belongs to another client")
-                values["group"] = group.id
-        if op_id in {"Group.list", "Group.create", "Group.ensure"}:
-            if (values["root"] is None) == (values["project_id"] is None):
-                raise ValueError("give root or project_id, not both")
+        if op_id in {"Session.add_group", "Session.remove_group"}:
+            values["group"] = _group_id(values["group"], binding)
+        if op_id == "Session.create" and values.get("groups") is not None:
+            if isinstance(values["groups"], str):
+                raise TypeError("groups must be a list of Groups or group IDs")
+            values["groups"] = [_group_id(item, binding) for item in values["groups"]]
         if op_id in {"machine.set_name", "machine.set_agent_name"}:
             name = values["name"]
             if op_id == "machine.set_name":
@@ -380,17 +377,17 @@ def _response_field(op: str, raw: Any, key: str) -> Any:
     return raw[key]
 
 
-def _find_group(raw: Any, name: str, *, after_conflict: bool = False) -> Any:
+def _group_id(group: Any, binding: Binding) -> str:
+    if isinstance(group, str):
+        return group
+    if group._backend is not binding.backend:
+        raise errors.WrongClient("this Group belongs to another client")
+    return group.id
+
+
+def _find_group(raw: Any, name: str) -> Any:
     rows = _field(raw, "groups", list)
-    folded = name.casefold()
-    fallback = None
-    for row in rows:
-        held = _field(row, "name", str)
-        if held == name:
-            return row
-        if after_conflict and fallback is None and held.casefold() == folded:
-            fallback = row
-    return fallback
+    return next((row for row in rows if row.get("name") == name), None)
 
 
 def _turn_selectors(turns: Any) -> list[Any]:
@@ -470,7 +467,18 @@ def _result(
         ident = route.query.get("ids") or route.query["global_ids"]
         raw = _batch_setting(raw, ident, token)
     if op == "Council" and isinstance(raw, Mapping):
-        return {"session_id": route.path_params["sid"], **raw}
+        session_id = route.path_params["sid"]
+        if "_binding_error" in raw:
+            return {"session_id": session_id, **raw}
+        spaces = _response_field(op, raw, "group_ids")
+        named = route.query.get("group_id")
+        only = spaces[0] if len(spaces) == 1 else None
+        return {
+            "session_id": session_id,
+            "activation_id": raw.get("activation_id"),
+            "group_id": named or only,
+            "_is_implied": named is None,
+        }
     if op == "Shell.poll":
         return _shell_result(raw)
     if op in {"Model.list", "Model.limits"}:
@@ -507,8 +515,6 @@ def _result(
             if group.get("id") == args["id"]:
                 return group
         raise errors.GatewayError(404, "group-not-found")
-    if op == "Session.group":
-        return raw.get("group", raw.get("group_id")) if isinstance(raw, dict) else raw
     if op == "View.list":
         return [
             _view_data(route, _view_record(view, "live_view"))
@@ -1421,67 +1427,25 @@ class RouteBackend:
                     return done.value
 
     @staticmethod
-    def _session_group_read(raw: Any) -> tuple[str, str] | None:
-        if isinstance(raw, Mapping) and raw.get("group_id") is None:
-            return None
-        return _field(raw, "project_id", str), _field(raw, "group_id", str)
+    def _session_groups(session: Any, raw: Any) -> list[Any]:
+        rows = {row["id"]: row for row in _field(raw, "groups", list)}
+        ids = _field(session, "group_ids", list)
+        return [rows[group_id] for group_id in ids if group_id in rows]
 
-    def _session_group_lookup(self, project_id: str, binding: Binding) -> RouteRequest:
-        return self._group_lookup({"root": None, "project_id": project_id}, binding)
-
-    @staticmethod
-    def _session_group_row(raw: Any, group_id: str) -> Any:
-        return next(
-            (row for row in _field(raw, "groups", list) if row.get("id") == group_id),
-            None,
-        )
-
-    def _group_lookup(self, args: Args, binding: Binding) -> RouteRequest:
-        return self._dispatch.require(
-            "Group.list", {**args, "archived": "include"}, binding
-        )
+    def _group_lookup(self, binding: Binding) -> RouteRequest:
+        return self._dispatch.require("Group.list", {"archived": "include"}, binding)
 
     def _ensure_group(self, route: RouteRequest, args: Args, binding: Binding) -> Any:
-        read = self._group_lookup(args, binding)
-        name = args["name"]
-        if (found := _find_group(self._request(*read, None), name)) is not None:
-            return found
-        try:
-            return self._request(*route, None)
-        except errors.GatewayError as error:
-            if (
-                error.status == 409
-                and (
-                    found := _find_group(
-                        self._request(*read, None), name, after_conflict=True
-                    )
-                )
-                is not None
-            ):
-                return found
-            raise
+        rows = self._request(*self._group_lookup(binding), None)
+        found = _find_group(rows, args["name"])
+        return self._request(*route, None) if found is None else found
 
     async def _aensure_group(
         self, route: RouteRequest, args: Args, binding: Binding
     ) -> Any:
-        read = self._group_lookup(args, binding)
-        name = args["name"]
-        if (found := _find_group(await self._arequest(*read, None), name)) is not None:
-            return found
-        try:
-            return await self._arequest(*route, None)
-        except errors.GatewayError as error:
-            if (
-                error.status == 409
-                and (
-                    found := _find_group(
-                        await self._arequest(*read, None), name, after_conflict=True
-                    )
-                )
-                is not None
-            ):
-                return found
-            raise
+        rows = await self._arequest(*self._group_lookup(binding), None)
+        found = _find_group(rows, args["name"])
+        return await self._arequest(*route, None) if found is None else found
 
     def session_timeout(self, timeout: float | None) -> float | None:
         """Return the transport deadline for session creation."""
@@ -1530,16 +1494,11 @@ class RouteBackend:
             return self._request(*self._view_verdict_route(args), None)
         if op == "Session._history_text":
             return self._request(*self._history_text_route(args), None)
-        if op == "Session.group" and binding.flavor != "host":
-            # The Council scope can be a project or root, not a local session group.
+        if op == "Session.groups":
             read = self._dispatch.require("Session.read", args, binding)
-            if (member := self._session_group_read(self._request(*read, None))) is None:
-                return None
-            project_id, group_id = member
-            groups = self._request(
-                *self._session_group_lookup(project_id, binding), None
-            )
-            return self._session_group_row(groups, group_id)
+            session = self._request(*read, None)
+            rows = self._request(*self._group_lookup(binding), None)
+            return self._session_groups(session, rows)
         route = self._dispatch.resolve(op, args, binding)
         if route is None:
             return self._local(op, args, binding)
@@ -1635,17 +1594,11 @@ class RouteBackend:
             return await self._arequest(*self._view_verdict_route(args), None)
         if op == "Session._history_text":
             return await self._arequest(*self._history_text_route(args), None)
-        if op == "Session.group" and binding.flavor != "host":
+        if op == "Session.groups":
             read = self._dispatch.require("Session.read", args, binding)
-            if (
-                member := self._session_group_read(await self._arequest(*read, None))
-            ) is None:
-                return None
-            project_id, group_id = member
-            groups = await self._arequest(
-                *self._session_group_lookup(project_id, binding), None
-            )
-            return self._session_group_row(groups, group_id)
+            session = await self._arequest(*read, None)
+            rows = await self._arequest(*self._group_lookup(binding), None)
+            return self._session_groups(session, rows)
         route = self._dispatch.resolve(op, args, binding)
         if route is None:
             return await self._alocal(op, args, binding)

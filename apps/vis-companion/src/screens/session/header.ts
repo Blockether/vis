@@ -8,6 +8,7 @@ import { agentHop, arrowsTaken } from '../../components/agent-navigation';
 import type { AnchorBox } from '../../lib/anchored-menu';
 import { useCommands } from '../../lib/command-registry';
 import { isFavorite } from '../../lib/favorites';
+import { sessionSpaces } from '../../lib/fleet';
 import type { TranscriptSearchTarget } from '../../lib/gateway';
 import type { SessionParts } from './model';
 
@@ -56,18 +57,19 @@ export function useSessionSpaces(
 ) {
   // A narrow window holds one pane, so the list shows only after the session is left.
   const isDesk = useDeskRail();
-  useEffect(() => onSpaceChange((base, _root, row) => {
+  useEffect(() => onSpaceChange((base, row) => {
     if (client.base === base && row.id === sid) {
       setSession(held => held && held.id === sid && held.project_id === row.project_id
-        ? { ...held, group_id: row.group_id } : held);
+        ? { ...held, group_ids: row.group_ids } : held);
     }
   }), [client, sid, setSession]);
-  return session?.id === sid && session.project_id && session.root && !disabled
+  return session?.id === sid && !disabled
     ? {
       client, session, update: setSession,
       show: () => {
-        if (!session.group_id) return;
-        if (!revealSpace(session.group_id)) setError('This Space is not in the session list now.');
+        const spaces = sessionSpaces(session);
+        if (spaces.length === 0) return;
+        if (!spaces.some((id) => revealSpace(id))) setError('This Space is not in the session list now.');
         else if (!isDesk) onBack();
       },
     } : undefined;

@@ -163,7 +163,7 @@ fn session_identity_listing_and_state_forks() {
 }
 
 #[test]
-fn membership_reversal_group_adoption_and_unfile() {
+fn project_membership_order_and_unfile() {
     let store = SqliteStore::memory().unwrap();
     let p = store
         .project_create(&NewProject {
@@ -201,24 +201,71 @@ fn membership_reversal_group_adoption_and_unfile() {
         store.project_session_ids(&p.id).unwrap(),
         [b.clone(), a.clone()]
     );
-    assert!(store.group_create(&q.id, "  ", None).is_err());
-    let g = store.group_create(&q.id, "Group", None).unwrap();
-    assert!(store.group_create(&q.id, "Group", None).is_err());
-    store.session_set_group(&a, Some(&g.id)).unwrap();
-    assert_eq!(
-        store.project_session_ids(&q.id).unwrap(),
-        std::slice::from_ref(&a)
-    );
-    assert_eq!(
-        store.group_session_ids(&g.id).unwrap(),
-        std::slice::from_ref(&a)
-    );
-    store.session_set_project(&a, Some(&p.id)).unwrap();
-    assert!(store.group_session_ids(&g.id).unwrap().is_empty());
     store.session_set_project(&a, None).unwrap();
     let a = store.session_get(&a).unwrap().unwrap();
     assert_eq!(a.project_position, 0);
     assert_eq!(a.project_id, None);
+    store.session_set_project(&a.id, Some(&q.id)).unwrap();
+    assert_eq!(store.project_session_ids(&q.id).unwrap(), [a.id]);
+}
+
+#[test]
+fn a_session_is_in_many_spaces_and_keeps_its_project() {
+    let store = SqliteStore::memory().unwrap();
+    let project = |name: &str| {
+        store
+            .project_create(&NewProject {
+                name: name.into(),
+                ..Default::default()
+            })
+            .unwrap()
+            .id
+    };
+    let (p, q) = (project("One"), project("Two"));
+    let a = session(&store, "tui", true);
+    let b = session(&store, "tui", true);
+    store.session_set_project(&a, Some(&p)).unwrap();
+    store.session_set_project(&b, Some(&q)).unwrap();
+    assert!(store.group_create(None, "  ", None).is_err());
+    let first = store.group_create(None, "Same", None).unwrap();
+    let second = store.group_create(None, "Same", None).unwrap();
+    assert_ne!(first.id, second.id);
+
+    assert!(store.group_add_session(&first.id, &a).unwrap());
+    assert!(!store.group_add_session(&first.id, &a).unwrap());
+    assert!(store.group_add_session(&second.id, &a).unwrap());
+    assert!(store.group_add_session(&first.id, &b).unwrap());
+    assert!(store.group_add_session("missing", &a).is_err());
+    let spaces = |sid: &str| {
+        let mut ids = store.session_get(sid).unwrap().unwrap().group_ids;
+        ids.sort();
+        ids
+    };
+    let mut both = [first.id.clone(), second.id.clone()];
+    both.sort();
+    assert_eq!(spaces(&a), both);
+    assert_eq!(store.group_session_ids(&first.id).unwrap().len(), 2);
+    let listed = store
+        .session_list_filtered(&SessionListFilter {
+            group_id: Some(second.id.clone()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, a);
+    assert_eq!(listed[0].project_id.as_deref(), Some(p.as_str()));
+
+    // Neither side changes the other.
+    store.session_set_project(&a, Some(&q)).unwrap();
+    assert_eq!(spaces(&a), both);
+    assert!(store.project_delete(&q).unwrap());
+    assert_eq!(spaces(&a), both);
+    assert!(store.group_delete(&second.id).unwrap());
+    assert_eq!(spaces(&a), std::slice::from_ref(&first.id));
+    assert!(store.group_remove_session(&first.id, &a).unwrap());
+    assert!(!store.group_remove_session(&first.id, &a).unwrap());
+    assert!(spaces(&a).is_empty());
+    assert_eq!(spaces(&b), [first.id]);
 }
 
 #[test]
@@ -247,21 +294,13 @@ fn read_marks_settings_and_archive_are_durable() {
     assert_eq!(store.session_set_archived(&sid, true).unwrap(), Some(stamp));
     assert_eq!(store.session_set_archived(&sid, false).unwrap(), None);
     store
-        .set_scoped_setting(SettingScope::Session, &sid, "sounds", Some(&json!(false)))
+        .set_session_setting(&sid, "sounds", Some(&json!(false)))
         .unwrap();
-    assert_eq!(
-        store.scoped_settings(SettingScope::Session, &sid).unwrap()["sounds"],
-        false
-    );
+    assert_eq!(store.session_settings(&sid).unwrap()["sounds"], false);
     store
-        .edit_scoped_settings(SettingScope::Session, &sid, &mut |_| Ok(Settings::new()))
+        .edit_session_settings(&sid, &mut |_| Ok(Settings::new()))
         .unwrap();
-    assert!(
-        store
-            .scoped_settings(SettingScope::Session, &sid)
-            .unwrap()
-            .is_empty()
-    );
+    assert!(store.session_settings(&sid).unwrap().is_empty());
     assert_eq!(
         store.session_delete_tree(&sid).unwrap().deleted_session_ids,
         [sid]

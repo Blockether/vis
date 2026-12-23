@@ -224,12 +224,14 @@ export function sessionsWindow(
     : rankSessions(standing, dirty);
   const root = url.searchParams.get('root');
   const inProject = root ? ranked.filter((row) => projectPath(row) === root) : ranked;
-  const aside = root !== null && url.searchParams.get('grouped') === 'aside';
+  const aside = url.searchParams.get('grouped') === 'aside';
   const offset = Number(url.searchParams.get('group_offset') ?? 0);
   const count = Number(url.searchParams.get('group_limit') ?? groups.length);
   const bandIds = new Set(groups.slice(offset, offset + count).map((group) => group.id));
-  const listed = aside ? inProject.filter((row) => !row.group_id) : inProject;
-  const grouped = aside ? inProject.filter((row) => bandIds.has(row.group_id ?? '')) : [];
+  const listed = aside ? inProject.filter((row) => !row.group_ids?.length) : inProject;
+  // A project asks for no shelf rows: only the Spaces of the machine paint them.
+  const grouped = aside && url.searchParams.get('shelf_limit') !== '0'
+    ? inProject.filter((row) => row.group_ids?.some((id) => bandIds.has(id))) : [];
   // A real gateway answers a WINDOW, and a machine with more history than one page
   // makes the client come back for the rest — which is what paints a second
   // machine's rows a beat after the first machine's. The window is a KEYSET:
@@ -251,7 +253,11 @@ export function sessionsWindow(
     // stable project totals ride only beside the head.
     awaiting: inProject.filter((session) => session.is_awaiting_input === true),
     ...(aside ? { grouped } : {}),
-    ...(after || root ? {} : { overview: overviewFor(ranked, projects) }),
+    ...(after || root || aside ? {} : { overview: overviewFor(ranked, projects) }),
+    // The head of the fleet carries the live Spaces, as the gateway's does.
+    ...(after || root || aside || view !== 'exclude' ? {} : {
+      session_groups: groups.filter((group) => group.archived_at == null),
+    }),
   };
 }
 
@@ -272,7 +278,7 @@ export function searchAnswer(rows: Session[], url: URL) {
   const scoped = rows.filter((row) =>
     (projectId === null || row.project_id === projectId) &&
     (root === null || (root === '' ? !row.project_id && !projectPath(row) : projectPath(row) === root)) &&
-    (groupIds === null || groupIds.has(row.group_id ?? '')));
+    (groupIds === null || row.group_ids?.some((id) => groupIds.has(id))));
   const matched = needle
     ? scoped.filter((row) => (row.title ?? '').toLowerCase().includes(needle))
       .map((row) => ({ ...row, match: { rank: 0, is_in_title: true } }))
@@ -459,7 +465,7 @@ export function renderSessionsScreen({
         (row) =>
           row.archived_at == null &&
           (ids ? ids.has(row.id) : row.root === body.root) &&
-          !(body.loose && row.group_id),
+          !(body.loose && row.group_ids?.length),
       );
       const working = named.filter((row) => row.status === 'running').map((row) => row.id);
       const archived = named.filter((row) => row.status !== 'running').map((row) => row.id);
@@ -495,10 +501,9 @@ export function renderSessionsScreen({
       const limit = Number(url.searchParams.get('limit') ?? machine.groups.length);
       const groups = machine.groups.map((group) => ({
         ...group,
-        session_count: (machine.sessions ?? []).filter((row) => row.group_id === group.id).length,
+        session_count: (machine.sessions ?? []).filter((row) => row.group_ids?.includes(group.id)).length,
       }));
       return answer({
-        project_id: groups[0]?.project_id ?? null,
         groups: groups.slice(offset, offset + limit),
         total: groups.length,
         session_total: groups.reduce((total, group) => total + group.session_count, 0),

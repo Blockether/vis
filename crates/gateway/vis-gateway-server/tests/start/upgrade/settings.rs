@@ -81,11 +81,11 @@ pub(super) fn save_awake(port: u16) {
     awake(port, true);
 }
 
-pub(super) fn check(port: u16, gid: &str, overridden: bool) {
+pub(super) fn check(port: u16, scope: &str, id: &str, overridden: bool) {
     let page = send_json(
         port,
         "GET",
-        &format!("/v1/settings?ids=provider_fallback&scope=group&target_id={gid}"),
+        &format!("/v1/settings?ids=provider_fallback&scope={scope}&target_id={id}"),
         Value::Null,
         200,
     );
@@ -99,16 +99,16 @@ pub(super) fn check(port: u16, gid: &str, overridden: bool) {
     );
 }
 
-pub(super) fn set_override(port: u16, gid: &str) {
-    check(port, gid, false);
+pub(super) fn set_override(port: u16, scope: &str, id: &str) {
+    check(port, scope, id, false);
     send_json(
         port,
         "POST",
         "/v1/settings",
-        json!({"scope":"group","target_id":gid,"id":"provider_fallback","action":"value","value":false}),
+        json!({"scope":scope,"target_id":id,"id":"provider_fallback","action":"value","value":false}),
         200,
     );
-    check(port, gid, true);
+    check(port, scope, id, true);
 }
 
 // v1.9.0 can read the shared YAML but cannot open the upgraded database.

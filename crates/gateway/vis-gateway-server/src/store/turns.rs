@@ -305,9 +305,17 @@ impl NativeStore {
     pub(crate) fn council_input(
         &self,
         sid: String,
-        group: String,
+        logs: Vec<String>,
     ) -> StoreFuture<'_, Vec<db::CouncilPending>> {
-        self.call(move |w| w.db.council_pending(&sid, &group, 20))
+        self.call(move |w| {
+            let mut rows = Vec::new();
+            for log in &logs {
+                rows.extend(w.db.council_pending(&sid, log, 20)?);
+            }
+            rows.sort_unstable_by_key(|row| row.entry_id);
+            rows.truncate(20);
+            Ok(rows)
+        })
     }
 
     pub(crate) fn acknowledge_council(
@@ -325,9 +333,16 @@ impl NativeStore {
         &self,
         sid: String,
         turn: String,
-        group: String,
+        logs: Vec<String>,
     ) -> StoreFuture<'_, Vec<Value>> {
-        self.call(move |w| w.db.council_guest_replies(&sid, &turn, &group))
+        self.call(move |w| {
+            let mut rows = Vec::new();
+            for log in &logs {
+                rows.extend(w.db.council_guest_replies(&sid, &turn, log)?);
+            }
+            rows.sort_by_key(|row| row["entry_id"].as_i64());
+            Ok(rows)
+        })
     }
 
     pub(crate) fn unanswered_council(

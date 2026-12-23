@@ -131,7 +131,8 @@ Interactive requests to `POST /v1/sessions/:sid/review` return HTTP 503
 | Create a Private Space | `Group.ensure(...)`, `Group.create(...)` | `client.routes.post_session_groups(body=...)` |
 | Change or archive a Private Space | `group.update(...)` | `client.routes.patch_session_group(group_id, body=...)` |
 | Delete a Private Space | `group.delete(...)` | `client.routes.delete_session_group(group_id, query=...)` |
-| Move a session to a Private Space | `session.assign_group(...)`, `Session.create(group=...)` | `client.routes.put_session_group(session_id, body=...)` |
+| Add a session to a Private Space | `session.add_group(...)`, `Session.create(groups=[...])` | `client.routes.put_session_group(session_id, group_id)` |
+| Take a session out of a Private Space | `session.remove_group(...)` | `client.routes.delete_session_group_member(session_id, group_id)` |
 | Rename, star, or archive a session | `session.update(...)` | `client.routes.patch_session(session_id, body=...)` |
 | Archive many sessions | No typed call | `client.routes.post_sessions_archive(body=...)` |
 | Delete a session | `session.delete()` | `client.routes.delete_session(session_id)` |
@@ -170,7 +171,7 @@ row = client.routes.post_sessions(body={**options, "sources": ["project"], "exte
 | `sources` | The configuration tiers that the session reads: `global`, `project`, both, or none. [Leave out global or project configuration](configuration.md#leave-out-global-or-project-configuration) describes each tier |
 | `extensions` | Keeps the named extensions, or turns off each `-name` entry. An empty list turns off every optional extension |
 | `tools` | Keeps only the named tools of the extensions that they name, or turns off each `-name` entry. A `*` matches any part of a name, as in `py.repl_*`. [Choose single tools](configuration.md#choose-single-tools) describes the rules |
-| `project_id`, `group_id` | File the new session at creation. `group_id` selects a Private Space. If you send both IDs, the space must belong to the project. |
+| `project_id`, `group_ids` | File the new session at creation. `group_ids` lists its Private Spaces. |
 | `idempotency_key` | For 10 minutes, the same key returns the session that the first request made, also while that request still runs. A key has 1 to 200 characters |
 
 Use a fresh key for each new session. Failed requests release their keys for retry. Send `?include=resume` to `POST /v1/sessions` for the root, queue and replay cursor in the same reply.
@@ -690,28 +691,29 @@ print(fork.id)
 ## Organize sessions into Private Spaces
 
 In the SDK and HTTP API, a [Private Space](sessions.md#organize-sessions-into-private-spaces)
-is still a local session group. Use `Group`, `group_id`, and the existing `/v1/session-groups`
-routes. A local group ID is not a shared space ID. Each space belongs to one project. Select
-the project with `root` or `project_id`.
+is a local session group. Use `Group`, `group_ids`, and the `/v1/session-groups` routes. A local
+group ID is not a shared space ID. A space does not belong to a project. A session can be in
+several spaces.
 
 ```python
 from blockether.vis import Group, Session
 
-group = Group.ensure("Release apps", root=os.environ["VIS_PROJECT_ROOT"])
-session.assign_group(group)
-new_session = Session.create(group=group)
+group = Group.ensure("Release apps")
+session.add_group(group)
+new_session = Session.create(groups=[group])
 ```
 
 | Call | Behavior |
 |---|---|
-| `Group.ensure` | Find by name or create. |
-| `Group.create` | Always create. Duplicate names in the project return 409. |
+| `Group.ensure` | Find the first space with this name or create one. |
+| `Group.create` | Always create. Two spaces can have the same name. |
 | `Group.get`, `Group.list` | Read by ID or list most recently active first. New spaces count as active. `archived` accepts `exclude`, `include`, or `only`. |
 | `Group.update` | Change name, color, or archive state. |
-| `Group.delete` | Keep sessions unless `delete_sessions=True`. |
+| `Group.delete` | Keep sessions unless `delete_sessions=True`. Sessions in another space are always kept. |
 | `Group.council` | Read the Private Space’s Council. |
-| `Session.group()` | From a gateway or local client, read the current Private Space, or `None` if the session has none. Use `Session.read().group_id` to read just its local group ID. |
-| `Session.assign_group` | Change the Private Space. Pass `None` to remove the session from its space. |
+| `Session.groups()` | Read the Private Spaces of the session. Use `Session.read().group_ids` to read just their IDs. |
+| `Session.add_group` | Add the session to a space. Its project and other spaces do not change. |
+| `Session.remove_group` | Take the session out of a space. |
 
 ## Rename, star, archive, or delete a session
 

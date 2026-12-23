@@ -13,7 +13,8 @@ Typed calls validate responses and return records.
 
 | Task | Call |
 |---|---|
-| Bind to the session’s Council scope | `Council(session=session)` |
+| Bind to the only Private Space of a session | `Council(session=session)` |
+| Bind to a named Private Space | `Council(group, session=session)` |
 | List active sessions | `council.members()` |
 | Publish | `council.publish(...)` |
 | List threads | `client.routes.get_session_council_threads(session_id, query=...)` |
@@ -31,13 +32,16 @@ council = Council(session=session)
 print(council.group_id)
 ```
 
-The handle binds to the session’s default Council scope and run. `Client.local()` uses the
-same handle. The SDK and HTTP API still use `group_id` for this scope. It is not a shared space ID.
+The handle binds to a Private Space and the current run. `group_id` is the ID of that space.
+It is `None` when the session is in several spaces and you named none. `Client.local()` uses the
+same handle. It is not a shared space ID.
 
 | Case | Rule |
 |---|---|
 | Read or publish | Read anytime. Get the handle during an active run to publish. |
 | Council off or group unavailable | `group_id` and calls raise the captured error. Get a new handle after settings or group changes or for a later run. |
+| No Private Space | Calls without a thread fail with `409 no-space`. |
+| Several Private Spaces | Calls without a space or a thread fail with `409 space-required`. The message lists the spaces. |
 | `AsyncClient` | Use `await aio.Council(session=session)` and await its methods. |
 
 ## List active sessions
@@ -147,7 +151,7 @@ are left to watch. A watch without children waits for a ping. A Task handle for 
 
 | Route | Body or query | Result |
 |---|---|---|
-| `GET /v1/sessions/:sid/council` | `group_id` | `default_group_id`, and `activation_id` of the running turn or null. |
+| `GET /v1/sessions/:sid/council` | `group_id` | `group_ids`, and `activation_id` of the running turn or null. |
 | `GET /v1/sessions/:sid/council/members` | `group_id` | Active sessions: `session_id`, `title`, `state`. |
 | `GET /v1/sessions/:sid/council/threads` | `after`, `limit`, `group_id` | Thread roots without content. |
 | `GET /v1/sessions/:sid/council/entries` | `after`, `limit`, `thread_id`, `group_id` | A page of entries. `after` is the last entry ID. `limit` is 1 to 50. |

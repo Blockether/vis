@@ -5,14 +5,14 @@ import userEvent from '@testing-library/user-event';
 
 import type { SessionRowCommands } from '../../components/SessionList';
 import { STORY_FLEET_CONNS, STORY_NEWER_PROJECT } from '../../dev/story-data';
-import { GatewayError, type GatewayClient } from '../../lib/gateway';
+import { ALL_SPACES, GatewayError, type GatewayClient } from '../../lib/gateway';
 import type { ArchiveView, BandWindow, GatewayConn, Session, SessionGroup } from '../../lib/types';
 import { SHELF_ROWS } from './agent-nesting';
-import { ProjectGroup, type ProjectCreation } from './SessionProjectGroups';
+import { MachineSpaces, ProjectGroup, type ProjectCreation } from './SessionProjectGroups';
 
 const conn = STORY_FLEET_CONNS[0];
 const ROOT = STORY_NEWER_PROJECT.root;
-const MENU = `Private Spaces in ${ROOT}`;
+const MENU = 'Spaces';
 
 /**
  * The project reads its ARCHIVED wall of bands fifteen at a time, standing on its first
@@ -23,7 +23,7 @@ const ARCHIVED_BANDS: BandWindow = { limit: 15, offset: 0 };
 /** Still active, and it holds one active session and one a reader archived inside it. */
 const WALLET: SessionGroup = {
   id: 'group-wallet',
-  project_id: STORY_NEWER_PROJECT.projectId,
+  owner_id: 'local',
   name: 'Wallet work',
   color: 'blue',
   session_count: 2,
@@ -32,7 +32,7 @@ const WALLET: SessionGroup = {
 /** Archived whole, with its one session: a band the project only paints while revealing. */
 const RECEIPTS: SessionGroup = {
   id: 'group-receipts',
-  project_id: STORY_NEWER_PROJECT.projectId,
+  owner_id: 'local',
   name: 'Receipts',
   color: 'amber',
   session_count: 1,
@@ -40,10 +40,10 @@ const RECEIPTS: SessionGroup = {
 };
 
 const [FIRST, SECOND, THIRD, FOURTH] = STORY_NEWER_PROJECT.rows;
-const ACTIVE: Session = { ...FIRST, group_id: WALLET.id };
+const ACTIVE: Session = { ...FIRST, group_ids: [WALLET.id] };
 /** Archived inside a group that is STILL ACTIVE: the group's own business, not this list's. */
-const AWAY_IN_ACTIVE: Session = { ...SECOND, group_id: WALLET.id, archived_at: 1730000100 };
-const AWAY_FILED: Session = { ...THIRD, group_id: RECEIPTS.id, archived_at: 1730000200 };
+const AWAY_IN_ACTIVE: Session = { ...SECOND, group_ids: [WALLET.id], archived_at: 1730000100 };
+const AWAY_FILED: Session = { ...THIRD, group_ids: [RECEIPTS.id], archived_at: 1730000200 };
 const AWAY_LOOSE: Session = { ...FOURTH, archived_at: 1730000300 };
 
 type Page = {
@@ -111,14 +111,12 @@ function machine(archive: Page = ARCHIVE_PAGE, archivedBands: SessionGroup[] = [
     // that is what the reveal counts beside the rows it painted.
     listSessionGroups: vi.fn(
       async (
-        _root: string,
         _signal?: AbortSignal,
         view: ArchiveView = 'exclude',
         bands?: BandWindow,
       ) => {
         const groups = view === 'only' ? archivedBands : [WALLET];
         return {
-          project_id: STORY_NEWER_PROJECT.projectId,
           groups,
           total: groups.length,
           session_total: groups.reduce((sum, group) => sum + group.session_count, 0),
@@ -128,7 +126,7 @@ function machine(archive: Page = ARCHIVE_PAGE, archivedBands: SessionGroup[] = [
         };
       },
     ),
-    assignSessionGroup: vi.fn(async () => ACTIVE),
+    setSessionInGroup: vi.fn(async () => ACTIVE),
   };
 }
 
@@ -154,7 +152,6 @@ function archivableMachine() {
       ? { ...EMPTY_PAGE, grouped: archived ? [ACTIVE] : [] }
       : archived ? EMPTY_PAGE : ACTIVE_PAGE)),
     listSessionGroups: vi.fn(async (
-      _root: string,
       _signal?: AbortSignal,
       view: ArchiveView = 'exclude',
       bands?: BandWindow,
@@ -163,7 +160,6 @@ function archivableMachine() {
         ? [{ ...WALLET, session_count: 1, archived_at: archived ? 1730000400 : null }]
         : [];
       return {
-        project_id: STORY_NEWER_PROJECT.projectId,
         groups,
         total: groups.length,
         session_total: groups.length,
@@ -183,6 +179,47 @@ function mount(
 ) {
   const creation: ProjectCreation = { state: null, start: vi.fn(async () => {}), importSnapshot: vi.fn() };
   const view = render(
+    <>
+    <MachineSpaces
+      projects={[{
+        root: ROOT,
+        label: STORY_NEWER_PROJECT.name,
+        projectId: STORY_NEWER_PROJECT.projectId,
+        tally: { count: held.length, live: 0, awaiting: 0, unread: 0 },
+        sessions: held,
+      }]}
+      machine={{ conn, sessions: held }}
+      context={{
+        getClient: () => client as unknown as GatewayClient,
+        drafts: {},
+        previewId: null,
+        preview: null,
+        needle,
+        openRow: null,
+        actions: {
+          commands: {
+            open: vi.fn(),
+            rename: vi.fn(async () => {}),
+            requestDelete: vi.fn(),
+            toggleStar: vi.fn(),
+            archive,
+          },
+          deletion: {
+            target: null,
+            isBusy: false,
+            error: null,
+            confirm: vi.fn(),
+            cancel: vi.fn(),
+          },
+        },
+      }}
+      reading={{
+        pageSize: 10,
+        isVisible: true,
+      }}
+      creation={creation}
+      newSessionIn={{ root: ROOT, name: 'Project' }}
+    />
     <ProjectGroup
       group={{
         root: ROOT,
@@ -222,7 +259,8 @@ function mount(
       }}
       creation={creation}
       initiallyOpen
-    />,
+    />
+    </>,
   );
   return { client, user: userEvent.setup(), unmount: () => view.unmount() };
 }
@@ -246,24 +284,19 @@ function painted(scope: HTMLElement = document.body): (string | null)[] {
   );
 }
 
-/** Open the menu for one set and choose its archive verb. A project without groups
- * has no Groups set, so its own menu holds the group verbs. */
+/** Open the menu of the Spaces or of the project and choose its archive verb. */
 async function press(
   user: ReturnType<typeof userEvent.setup>,
   verb: string,
   set: 'groups' | 'sessions' = 'groups',
 ): Promise<void> {
-  const project = STORY_NEWER_PROJECT.name;
-  await screen.findByRole('button', { name: `Actions for ${project}` });
-  // The loose sessions keep no menu of their own: their verbs are in the project menu.
-  const own = set === 'groups' ? screen.queryByRole('button', { name: `Actions for Private Spaces in ${ROOT}` }) : null;
-  const label = MENU;
-  await user.click(own ?? screen.getByRole('button', { name: `Actions for ${project}` }));
-  await user.click(within(screen.getByRole('dialog', { name: own ? label : project })).getByText(verb));
+  const name = set === 'groups' ? MENU : STORY_NEWER_PROJECT.name;
+  await user.click(await screen.findByRole('button', { name: `Actions for ${name}` }));
+  await user.click(within(screen.getByRole('dialog', { name })).getByText(verb));
 }
 
 async function showBoth(user: ReturnType<typeof userEvent.setup>): Promise<void> {
-  await press(user, 'Show archived Private Spaces');
+  await press(user, 'Show archived Spaces');
   await press(user, 'Show archived sessions', 'sessions');
 }
 
@@ -272,15 +305,14 @@ describe('a project shows the sessions it archived', () => {
     localStorage.clear();
   });
 
-  it('keeps archived Private Spaces and archived sessions independent', async () => {
+  it('keeps archived Spaces and archived sessions independent', async () => {
     const { client, user } = mount();
     await band('Wallet work');
 
-    await press(user, 'Show archived Private Spaces');
+    await press(user, 'Show archived Spaces');
     expect(painted(await band('Receipts'))).toEqual([AWAY_FILED.id]);
     expect(painted()).toEqual([AWAY_FILED.id]);
     expect(client.listSessionGroups).toHaveBeenLastCalledWith(
-      ROOT,
       expect.any(AbortSignal),
       'only',
       ARCHIVED_BANDS,
@@ -289,7 +321,7 @@ describe('a project shows the sessions it archived', () => {
     await press(user, 'Show archived sessions', 'sessions');
     await waitFor(() => expect(painted()).toEqual([AWAY_FILED.id, AWAY_LOOSE.id]));
 
-    await press(user, 'Hide archived Private Spaces');
+    await press(user, 'Hide archived Spaces');
     expect(painted(await band('Wallet work'))).toEqual([ACTIVE.id]);
     await waitFor(() => expect(painted()).toEqual([ACTIVE.id, AWAY_LOOSE.id]));
   });
@@ -297,7 +329,7 @@ describe('a project shows the sessions it archived', () => {
   it('takes the archive wall from the matching project page without a separate read', async () => {
     const client = machine();
     const page = (groups: SessionGroup[], bands?: BandWindow) => ({
-      project_id: STORY_NEWER_PROJECT.projectId, groups, total: groups.length,
+      groups, total: groups.length,
       session_total: groups.reduce((sum, group) => sum + group.session_count, 0),
       limit: bands?.limit ?? null, offset: bands?.offset ?? 0, has_more: false,
     });
@@ -311,7 +343,7 @@ describe('a project shows the sessions it archived', () => {
     const { user } = mount({ ...client, listProjectPage: bundled });
     await band('Wallet work');
 
-    await press(user, 'Show archived Private Spaces');
+    await press(user, 'Show archived Spaces');
     expect(painted(await band('Receipts'))).toEqual([AWAY_FILED.id]);
     await press(user, 'Show archived sessions', 'sessions');
     await waitFor(() => expect(painted()).toEqual([AWAY_FILED.id, AWAY_LOOSE.id]));
@@ -321,7 +353,7 @@ describe('a project shows the sessions it archived', () => {
   it('remembers an archived group view without archiving loose sessions', async () => {
     const first = mount();
     await band('Wallet work');
-    await press(first.user, 'Show archived Private Spaces');
+    await press(first.user, 'Show archived Spaces');
     expect(painted(await band('Receipts'))).toEqual([AWAY_FILED.id]);
     first.unmount();
 
@@ -329,24 +361,12 @@ describe('a project shows the sessions it archived', () => {
     await waitFor(() => expect(painted()).toEqual([AWAY_FILED.id]));
     expect(screen.queryByRole('button', { name: 'Space Wallet work' })).toBeNull();
     expect(again.client.listProjectPage).toHaveBeenCalledWith(
-      ROOT,
-      10,
+      ALL_SPACES,
+      0,
       '',
       expect.any(Map),
       expect.any(AbortSignal),
       true,
-      'exclude',
-      ARCHIVED_BANDS,
-      true,
-      SHELF_ROWS,
-    );
-    expect(again.client.listProjectPage).toHaveBeenCalledWith(
-      ROOT,
-      1,
-      '',
-      expect.any(Map),
-      expect.any(AbortSignal),
-      false,
       'only',
       ARCHIVED_BANDS,
       true,
@@ -357,7 +377,7 @@ describe('a project shows the sessions it archived', () => {
   it('searches across both archives without changing either saved view', async () => {
     const first = mount();
     await band('Wallet work');
-    await press(first.user, 'Show archived Private Spaces');
+    await press(first.user, 'Show archived Spaces');
     await band('Receipts');
     first.unmount();
 
@@ -406,20 +426,10 @@ describe('a project shows the sessions it archived', () => {
     // The archive's own bands first, then the sessions it archived on their own. The live
     // list is not mixed into it: one list at a time, never two pictures at once.
     expect(painted()).toEqual([AWAY_FILED.id, AWAY_LOOSE.id]);
-    expect(client.listProjectPage).toHaveBeenLastCalledWith(
-      ROOT,
-      10,
-      '',
-      expect.any(Map),
-      expect.any(AbortSignal),
-      true,
-      'only',
-      ARCHIVED_BANDS,
-      true,
-      SHELF_ROWS,
+    expect(client.listProjectPage).toHaveBeenCalledWith(
+      ROOT, 10, '', expect.any(Map), expect.any(AbortSignal), true, 'only', undefined, true, 0,
     );
     expect(client.listSessionGroups).toHaveBeenLastCalledWith(
-      ROOT,
       expect.any(AbortSignal),
       'only',
       ARCHIVED_BANDS,
@@ -437,7 +447,7 @@ describe('a project shows the sessions it archived', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Space Wallet work' })).toBeNull());
     expect(painted()).toEqual([]);
 
-    await press(user, 'Show archived Private Spaces');
+    await press(user, 'Show archived Spaces');
     const wallet = await band('Wallet work');
     await waitFor(() => expect(painted(wallet)).toEqual([ACTIVE.id]));
     expect(within(wallet).getByText('ARCHIVED')).toBeInTheDocument();
@@ -461,20 +471,20 @@ describe('a project shows the sessions it archived', () => {
     await user.click(within(screen.getByRole('dialog', { name: MENU })).getByText('Archive Space'));
     await waitFor(() => expect(client.listProjectPage.mock.calls.length).toBeGreaterThan(pageReads));
     await waitFor(() => expect(client.listSessionGroups.mock.calls.length).toBeGreaterThan(groupReads));
-    await press(user, 'Show archived Private Spaces');
+    await press(user, 'Show archived Spaces');
     await band('Wallet work');
     // Another client restores the group without notifying this view.
     await client.updateSessionGroup(WALLET.id, { archived: false });
 
-    await press(user, 'Hide archived Private Spaces');
+    await press(user, 'Hide archived Spaces');
     await waitFor(() => expect(painted()).toEqual([ACTIVE.id]));
   });
 
-  it('shows empty archived Private Spaces so they can be restored', async () => {
+  it('shows empty archived Spaces so they can be restored', async () => {
     const empty = { ...RECEIPTS, session_count: 0 };
     const { user } = mount(machine(EMPTY_PAGE, [empty]));
     await band('Wallet work');
-    await press(user, 'Show archived Private Spaces');
+    await press(user, 'Show archived Spaces');
     const receipts = await band('Receipts');
     expect(painted(receipts)).toEqual([]);
     await user.click(within(receipts).getByRole('button', { name: 'Actions for Receipts' }));
@@ -497,7 +507,7 @@ describe('a project shows the sessions it archived', () => {
     const { user } = mount();
     await band('Wallet work');
 
-    await press(user, 'Show archived Private Spaces');
+    await press(user, 'Show archived Spaces');
     await band('Receipts');
 
     // The gateway answers it beside the window, because it IS archived. The project still
@@ -541,18 +551,12 @@ describe('a project shows the sessions it archived', () => {
     await settle();
     // Nothing was asked of the live list on the way back, and no page of it was painted
     // from what this device still holds.
-    expect(again.client.listProjectPage).toHaveBeenCalledTimes(1);
-    expect(again.client.listProjectPage).toHaveBeenLastCalledWith(
-      ROOT,
-      10,
-      '',
-      expect.any(Map),
-      expect.any(AbortSignal),
-      true,
-      'only',
-      ARCHIVED_BANDS,
-      true,
-      SHELF_ROWS,
+    expect(again.client.listProjectPage).toHaveBeenCalledTimes(2);
+    expect(again.client.listProjectPage).toHaveBeenCalledWith(
+      ALL_SPACES, 0, '', expect.any(Map), expect.any(AbortSignal), true, 'only', ARCHIVED_BANDS, true, SHELF_ROWS,
+    );
+    expect(again.client.listProjectPage).toHaveBeenCalledWith(
+      ROOT, 10, '', expect.any(Map), expect.any(AbortSignal), true, 'only', undefined, true, 0,
     );
   });
 });

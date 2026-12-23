@@ -6,7 +6,7 @@ use crate::client_proof::session::{
     settings::{Bounds, Features, Overlay, Policy, Request, Resource},
 };
 use vis_config::{Config, ConfigPaths, Tier};
-use vis_store::{NewSession, SessionStore, SettingScope, SettingStore, Settings};
+use vis_store::{NewSession, SessionStore, SettingStore, Settings};
 use vis_store_sqlite::SqliteStore;
 
 const YAML: &str =
@@ -41,7 +41,6 @@ impl Policy for Project {
         actor: Target,
         resource: Resource<'_>,
         project: Option<&str>,
-        space: Option<&str>,
         _: bool,
     ) -> Result<Bounds, Invalid> {
         self.owner(actor.gateway, actor.human)?;
@@ -51,7 +50,6 @@ impl Policy for Project {
         // Both have the same project grant. The storage boundary, not
         // this grant, must reject the other member's private session.
         if project.is_some()
-            || space.is_some()
             || !self
                 .members
                 .iter()
@@ -192,12 +190,7 @@ pub(super) fn check(dir: &Path, create: bool, tickets: &mut [Ticket; 2]) {
                 .session_set_model_pref(&sid, Some("fixture"), Some("model"), Some(accounts[i]))
                 .unwrap();
             store
-                .set_scoped_setting(
-                    SettingScope::Session,
-                    &sid,
-                    "credential",
-                    Some(&format!("marker-{i}").into()),
-                )
+                .set_session_setting(&sid, "credential", Some(&format!("marker-{i}").into()))
                 .unwrap();
             project.members[i].2 = sid;
         }
@@ -264,7 +257,7 @@ pub(super) fn check(dir: &Path, create: bool, tickets: &mut [Ticket; 2]) {
             Some(accounts[i])
         );
         assert_eq!(
-            store.scoped_settings(SettingScope::Session, id).unwrap()["credential"],
+            store.session_settings(id).unwrap()["credential"],
             format!("marker-{i}")
         );
         assert_eq!(
@@ -279,11 +272,7 @@ pub(super) fn check(dir: &Path, create: bool, tickets: &mut [Ticket; 2]) {
         assert!(call(0, 0, Request::Edit(&reset)).unwrap().bash);
     }
     // Same live objects and same preference snapshot, before and after restart.
-    let saved = || {
-        store
-            .scoped_settings(SettingScope::Session, &project.members[1].2)
-            .unwrap()
-    };
+    let saved = || store.session_settings(&project.members[1].2).unwrap();
     let before = saved();
     let allowed = call(1, 1, Request::Effective(&empty)).unwrap();
     assert!(allowed.bash);

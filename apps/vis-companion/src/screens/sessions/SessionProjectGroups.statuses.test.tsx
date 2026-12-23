@@ -6,7 +6,7 @@ import { STORY_FLEET_CONNS, STORY_NEWER_PROJECT } from '../../dev/story-data';
 import { sessionRowKey } from '../../lib/fleet';
 import type { GatewayClient } from '../../lib/gateway';
 import type { Session } from '../../lib/types';
-import { ProjectGroup, type SessionRowsContext } from './SessionProjectGroups';
+import { MachineSpaces, ProjectGroup, type SessionRowsContext } from './SessionProjectGroups';
 
 const conn = STORY_FLEET_CONNS[0];
 const ROOT = STORY_NEWER_PROJECT.root;
@@ -16,7 +16,7 @@ const NAME = 'Work needing attention';
 function row(id: string, changes: Partial<Session> = {}): Session {
   return {
     ...STORY_NEWER_PROJECT.rows[0],
-    id, title: id, group_id: GROUP, live: false, is_awaiting_input: false,
+    id, title: id, group_ids: [GROUP], live: false, is_awaiting_input: false,
     awaiting_input_count: 0, is_unread: false, unread_answers: 0,
     answer_count: 6, archived_at: null, ...changes,
   };
@@ -30,14 +30,14 @@ function statusRows(): Session[] {
     row('new-a', { is_unread: true, unread_answers: 5 }),
     row('new-b', { is_unread: true, unread_answers: 1 }),
     ...Array.from({ length: 9 }, (_, index) => row(`idle-${index}`)),
-    row('other-running', { group_id: 'other-group', live: true }),
+    row('other-running', { group_ids: ['other-group'], live: true }),
   ];
 }
 
 function mount(initialRows = statusRows()) {
   const server = { rows: initialRows };
   const loose = Array.from({ length: 21 }, (_, index) => row(`loose-${index}`, {
-    group_id: null, is_unread: true, unread_answers: 1,
+    group_ids: [], is_unread: true, unread_answers: 1,
   }));
   const client = {
     base: conn.url,
@@ -58,7 +58,7 @@ function mount(initialRows = statusRows()) {
     listSessionGroups: vi.fn(async () => ({
       groups: [
         { id: GROUP, name: NAME, color: 'blue',
-          session_count: server.rows.filter((session) => session.group_id === GROUP).length },
+          session_count: server.rows.filter((session) => session.group_ids?.includes(GROUP)).length },
         { id: 'other-group', name: 'Other work', color: null, session_count: 1 },
         { id: 'empty-group', name: 'Empty work', color: null, session_count: 0 },
       ],
@@ -76,6 +76,16 @@ function mount(initialRows = statusRows()) {
   };
   let revision = 0;
   const project = () => (
+    <>
+    <MachineSpaces
+      projects={[{ root: ROOT, label: 'Project', projectId: STORY_NEWER_PROJECT.projectId,
+        sessions: [], tally: { count: loose.length, live: 99, awaiting: 99, unread: 99 } }]}
+      machine={{ conn, sessions: [] }}
+      context={context}
+      reading={{ pageSize: 10, isVisible: true, revision }}
+      creation={{ state: null, start: vi.fn(async () => {}), importSnapshot: vi.fn() }}
+      newSessionIn={{ root: ROOT, name: 'Project' }}
+    />
     <ProjectGroup
       group={{ root: ROOT, label: 'Project', projectId: STORY_NEWER_PROJECT.projectId,
         sessions: [], tally: { count: loose.length, live: 99, awaiting: 99, unread: 99 } }}
@@ -85,6 +95,7 @@ function mount(initialRows = statusRows()) {
       creation={{ state: null, start: vi.fn(async () => {}), importSnapshot: vi.fn() }}
       initiallyOpen
     />
+    </>
   );
   const view = render(project());
   return {
@@ -173,7 +184,7 @@ describe('session group status counts', () => {
   it('removes zero badges after sessions move to another group', async () => {
     const { server, update } = mount([row('input', { live: true, is_awaiting_input: true })]);
     await waitFor(() => expectCounts(1, 0, 0));
-    server.rows = server.rows.map((session) => ({ ...session, group_id: 'other-group' }));
+    server.rows = server.rows.map((session) => ({ ...session, group_ids: ['other-group'] }));
     update({}, true);
     await waitFor(() => {
       expectCounts(0, 0, 0);

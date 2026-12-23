@@ -4,6 +4,7 @@ import { isIosAppOnMac } from '../../lib/host';
 import { hasHardwarePointer } from '../../lib/pointer';
 import { isKeyboardInputElement } from '../../lib/viewport';
 import { SHELF_ROWS, nestAgentSessions, shelfRows } from './agent-nesting';
+import { MOTION_KEY } from '../../lib/list-motion';
 import { NO_ROWS, type useProjectSource, type usePageWindow, type useDisclosure } from './project-pages';
 import type { GatewayConn, Session } from '../../lib/types';
 import type { useVisibleRows, useGroupBands, useFiledRows, GroupBandView } from './project-rows';
@@ -135,10 +136,12 @@ export function getRowSelection(
   // Rows of one selectable section, in the order a range runs.
   const sectionIdsOf = (target: SelectionSection): string[] =>
     (target === null ? nestAgentSessions(listed) : groupShelf(target).shown).map(({ session }) => session.id);
-  const sectionOf = (id: string): SelectionSection | undefined => {
+  // A session can stand in several Spaces, so the pressed row names its own band.
+  const sectionOf = (id: string, row: Element): SelectionSection | undefined => {
     if (new Set(sectionIdsOf(null)).has(id)) return null;
     if (searching) return undefined;
-    return bands.find((band) => new Set(sectionIdsOf(band.id)).has(id))?.id;
+    const place = row.closest(`[${MOTION_KEY}^="group:"]`)?.getAttribute(MOTION_KEY);
+    return bands.find((band) => place === `group:${band.id}`)?.id;
   };
   return {
     sectionIds, selectedIds, selecting, selectedSet, pickedRoots, hasPicks, clearPicks,
@@ -170,7 +173,7 @@ export function useSelectionEvents(
     }
     event.preventDefault();
     clearPicks();
-    const target = sectionOf(id);
+    const target = sectionOf(id, event.currentTarget);
     if (target === undefined) return true;
     const ids = sectionIdsOf(target);
     const inSection = new Set(ids);

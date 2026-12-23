@@ -2046,11 +2046,11 @@ impl LazyWorker {
             .borrow()
             .project_root()
             .map(PathBuf::from);
-        let (snapshot, _, environment, group) = tokio::join!(
+        let (snapshot, _, environment, council) = tokio::join!(
             self.store.session_context(sid.clone()),
             self.shell_context.sample(sid),
             session_facts::environment(root, ToolClock(Instant::now()).wall_ms()),
-            vis_gateway_core::council::group(&gw, sid, None),
+            vis_gateway_core::council::scopes(&gw, sid),
         );
         let snapshot = snapshot.map_err(|error| io::Error::other(format!("{error:?}")))?;
         let mut data = snapshot
@@ -2071,16 +2071,16 @@ impl LazyWorker {
                 ),
             child,
         );
-        if let Ok(group) = group {
+        if let Ok(council) = council {
             let mut pending = self
                 .store
-                .guest_council_replies(sid.clone(), self.activation.clone(), group.clone())
+                .guest_council_replies(sid.clone(), self.activation.clone(), council.active())
                 .await
                 .map_err(|error| io::Error::other(format!("{error:?}")))?;
             for reply in &mut pending {
                 reply["due_iteration"] = call.iteration.saturating_add(1).into();
             }
-            data.set_council(group, pending);
+            data.set_council(council.spaces, pending);
         }
         data.set_environment(
             environment,
@@ -2134,7 +2134,7 @@ impl LazyWorker {
             .shell_states
             .admission
             .borrow_mut()
-            .resolve(settings, inputs.group.as_ref(), &inputs.session)
+            .resolve(settings, &inputs.session)
             .ok_or_else(|| io::Error::other("Invalid bash setting."))?;
         Ok((inputs, config, shell_on))
     }

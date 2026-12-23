@@ -104,10 +104,6 @@ impl Snapshots for NativeStore {
                     let root = options
                         .root
                         .or_else(|| {
-                            let group = w.db.group_get(options.group_id.as_deref()?).ok()??;
-                            w.db.project_get(&group.project_id).ok()??.root
-                        })
-                        .or_else(|| {
                             std::env::current_dir()
                                 .ok()
                                 .map(|p| p.to_string_lossy().into_owned())

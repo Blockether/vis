@@ -20,14 +20,18 @@ fn private_settings_require_the_whole_owner_chain() {
             },
         )
         .unwrap();
-    store.write(|db| {
-        for (key,owner) in [("a",&alice),("b",&bob)] {
-            db.execute("INSERT INTO project(id,owner_id,name,created_at) VALUES(?1,?2,?1,1)",params![key,owner.row])?;
-            db.execute("INSERT INTO session_group(id,project_id,name,color,created_at) VALUES(?1,?1,?1,'blue',1)",[key])?;
-        }
-        db.execute("UPDATE session_soul SET project_id='a',group_id='a' WHERE id=?1",[&id])?;
-        Ok(())
-    }).unwrap();
+    store
+        .write(|db| {
+            for (key, owner) in [("a", &alice), ("b", &bob)] {
+                db.execute(
+                    "INSERT INTO project(id,owner_id,name,created_at) VALUES(?1,?2,?1,1)",
+                    params![key, owner.row],
+                )?;
+            }
+            db.execute("UPDATE session_soul SET project_id='a' WHERE id=?1", [&id])?;
+            Ok(())
+        })
+        .unwrap();
     store
         .write(|db| {
             db.execute(
@@ -37,11 +41,7 @@ fn private_settings_require_the_whole_owner_chain() {
             Ok(())
         })
         .unwrap();
-    for resource in [
-        Resource::Project("a"),
-        Resource::PrivateSpace("a"),
-        Resource::Session(&id),
-    ] {
+    for resource in [Resource::Project("a"), Resource::Session(&id)] {
         assert!(
             alice
                 .private_settings(&store, resource, |_| Ok(((), vec![])))
@@ -58,11 +58,7 @@ fn private_settings_require_the_whole_owner_chain() {
         row: alice.row.clone(),
         subject: bob.subject.clone(),
     };
-    for resource in [
-        Resource::Project("a"),
-        Resource::PrivateSpace("a"),
-        Resource::Session(&id),
-    ] {
+    for resource in [Resource::Project("a"), Resource::Session(&id)] {
         for bad in [&bob, &forged] {
             assert!(
                 bad.private_settings::<()>(&store, resource, |_| panic!("foreign resource"))
@@ -72,10 +68,7 @@ fn private_settings_require_the_whole_owner_chain() {
         alice
             .private_settings(&store, resource, |layers| {
                 assert_eq!(layers.project.as_deref(), Some("a"));
-                if matches!(resource, Resource::Session(_)) {
-                    assert_eq!(layers.inherited["bash"], false);
-                }
-                let delta = if resource.scope().is_some() {
+                let delta = if matches!(resource, Resource::Session(_)) {
                     vec![("bash".into(), Some(false.into()))]
                 } else {
                     vec![]
@@ -84,10 +77,7 @@ fn private_settings_require_the_whole_owner_chain() {
             })
             .unwrap();
     }
-    assert_eq!(
-        store.scoped_settings(SettingScope::Session, &id).unwrap()["bash"],
-        false
-    );
+    assert_eq!(store.session_settings(&id).unwrap()["bash"], false);
     store
         .write(|db| {
             db.execute("UPDATE project SET owner_id=?1 WHERE id='a'", [&bob.row])?;
@@ -103,9 +93,7 @@ fn private_settings_require_the_whole_owner_chain() {
     }
     assert!(
         alice
-            .private_settings::<()>(&store, Resource::PrivateSpace("missing"), |_| panic!(
-                "missing"
-            ))
+            .private_settings::<()>(&store, Resource::Project("missing"), |_| panic!("missing"))
             .is_err()
     );
 }

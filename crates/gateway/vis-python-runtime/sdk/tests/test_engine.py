@@ -706,11 +706,9 @@ def test_real_headless_restart_preserves_private_space(tmp_path, monkeypatch):
         )
     ]
     with sdk_fixture(tmp_path, monkeypatch) as (client, work, _):
-        project = client.routes.post_projects(body={"name": "Private SDK project"})
         session = Session.create(title="Headless", root=str(work))
-        session.update(project_id=project["id"])
-        space = Group.create("Release", project_id=project["id"], color="blue")
-        session.assign_group(space)
+        space = Group.create("Release", color="blue")
+        session.add_group(space)
         space.update(archived=True)
         session_id, space_id = session.id, space.id
 
@@ -721,25 +719,25 @@ def test_real_headless_restart_preserves_private_space(tmp_path, monkeypatch):
     for _ in range(2):
         with real_client(command, work):
             restored = Session.get(session_id)
-            group = restored.group()
-            assert group is not None and group.id == space_id and group.is_archived
+            [group] = restored.groups()
+            assert group.id == space_id and group.is_archived
         for slot in slots:
             assert not list(slot.iterdir())
 
 
-def test_real_session_group_reads_live_membership(tmp_path, monkeypatch, engines):
-    with sdk_fixture(tmp_path, monkeypatch, engines=engines) as (client, work, _):
-        session = Session.create(title="Private Space SDK", root=str(work))
-        assert session.group() is None
-        project = client.routes.post_projects(body={"name": "Private Space SDK"})
-        session.update(project_id=project["id"])
-        space = Group.create("Release", project_id=project["id"], color="blue")
-        session.assign_group(space)
-        assert session.group() == space
-        space.update(archived=True)
-        assert session.group().is_archived
-        session.assign_group(None)
-        assert session.group() is None
+def test_real_session_joins_several_spaces(tmp_path, monkeypatch, engines):
+    with sdk_fixture(tmp_path, monkeypatch, engines=engines) as (_, work, _):
+        session = Session.create(title="Space SDK", root=str(work))
+        assert session.groups() == []
+        release = Group.create("Release", color="blue")
+        design = Group.create("Design")
+        session.add_group(release)
+        assert session.add_group(design).project_id == session.read().project_id
+        assert session.groups() == [release, design]
+        release.update(archived=True)
+        assert [group.is_archived for group in session.groups()] == [True, False]
+        session.remove_group(release)
+        assert session.groups() == [design]
 
 
 def test_real_council_roundtrip(tmp_path, monkeypatch, engines):
@@ -764,8 +762,7 @@ def test_real_council_roundtrip(tmp_path, monkeypatch, engines):
         engines=engines,
     ) as (client, work, requests):
         session = Session.create(title="Council SDK", root=str(work))
-        project = client.routes.post_projects(body={"name": "Council SDK"})
-        session.update(project_id=project["id"])
+        session.add_group(Group.create("Council SDK"))
         readonly = Council(session=session)
         assert readonly.members() == []
         assert readonly.threads().entries == ()
@@ -875,7 +872,7 @@ def test_real_council_roundtrip(tmp_path, monkeypatch, engines):
                 if message["role"] == "system"
             )
         transcript = json.loads(session.transcript().content)
-        assert f"'group': '{bound.group_id}'" in str(transcript)
+        assert f"'group_ids': ['{bound.group_id}']" in str(transcript)
         assert "council_publications" in str(transcript)
         host_entries = [
             row
@@ -896,7 +893,6 @@ def test_real_council_roundtrip(tmp_path, monkeypatch, engines):
         )
         assert len(session.turns()) == 2
         session.delete()
-        client.routes.delete_project(project["id"])
 
 
 def test_real_council_explicit_ping_wakes_an_idle_peer(tmp_path, monkeypatch, engines):

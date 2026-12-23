@@ -23,7 +23,7 @@ Methods take a Python `dict` as `body` or `query` and send and return JSON. Fail
 
 | Field | Meaning |
 | --- | --- |
-| `scope`, `target_id` | Defaults to `global`, even with a session open. Include `target_id` for `project`, `group`, or `session`. For a Private Space, use `group` and its local group ID. |
+| `scope`, `target_id` | Defaults to `global`, even with a session open. Include `target_id` for `project` or `session`. |
 | `groups`, `revision` | The catalog contains setting groups and a hash of saved values. |
 | `toggles` | Setting rows in each group. Each has `scopes`, `scope`, `source`, `is_override`, and either `enabled` (boolean) or `value`. |
 | `children`, `parent` | Rows nest to any depth. `children` follows display order. `parent` holds the parent row's `id`. |

@@ -1,13 +1,12 @@
-import { createPortal } from 'react-dom';
-import { memo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SessionRow, type SessionListActions, type SessionRowDeletion } from '../../components/SessionList';
-import { HOVER_MARK, LIST_MARK, Pager } from '../../components/SessionNavigator';
+import { CONTEXT_TRIGGER, HeaderActions, HOVER_MARK, LIST_MARK, Pager } from '../../components/SessionNavigator';
 import { ScopedSettingsScreen } from '../settings/ScopedSettingsScreen';
-import { ChevronIcon } from '../../components/icons';
+import { ChevronIcon, DotsIcon } from '../../components/icons';
 import { CollapsibleContent } from '@/components/ui/collapsible';
 import { Button } from '@/components/ui/button';
 import { draftMessageKey, EMPTY_DRAFT_MESSAGE, type DraftMessageStore } from '../../lib/draft-messages';
-import { machineKey, sessionRowKey, type FleetMachine, type ProjectGroupView } from '../../lib/fleet';
+import { machineKey, sessionRowKey, sessionSpaces, type FleetMachine, type ProjectGroupView } from '../../lib/fleet';
 import { hasHardwarePointer } from '../../lib/pointer';
 import { readProjectFold, writeProjectFold } from '../../lib/project-fold';
 import {
@@ -16,7 +15,6 @@ import {
   useDisclosure,
   useGroupPages,
   useProjectPage,
-  useGroupShelves,
   getPageBounds,
 } from './project-pages';
 import {
@@ -32,29 +30,30 @@ import {
 } from './project-rows';
 import { useSelectionScope, getRowSelection, useSelectionEvents } from './project-selection';
 import { useGroupMenu, getGroupActions, useProjectPicks } from './project-actions';
-import { useSessionFiling, useMoveSession, useBulkDrop, useRowCommands } from './session-filing';
+import { useSessionFiling, useSpaceMenu, useBulkDrop, useRowCommands } from './session-filing';
 import { ProjectHeader, ProjectBands, LooseSessions } from './ProjectBands';
-import { MoveSessionMenu, ProjectActionsMenu } from './ProjectMenus';
+import { ProjectActionsMenu, SessionSpacesMenu } from './ProjectMenus';
 import type { MenuPosition } from '../../lib/anchored-menu';
-import type { GatewayClient } from '../../lib/gateway';
+import { ALL_SPACES, type GatewayClient } from '../../lib/gateway';
+import { forgetListScroll } from '../../lib/list-scroll';
+import { MOTION_KEY } from '../../lib/list-motion';
+import { onSpaceReveal } from '../../lib/space-changes';
 import type { GatewayConn, Session } from '../../lib/types';
 import type { NestedSession } from './agent-nesting';
 
 /**
- * Whether a project paints its Groups set (only when it has groups to show, and not
- * during a query), and whether its own menu holds the group verbs instead.
+ * Whether the Spaces are painted (only when there are some, and not during a query), and
+ * whether a header stands over them for the archive and its pager.
  */
 function groupSet(
   searching: boolean,
   hasGroups: boolean,
   isRevealing: boolean,
   pageCount: number,
-): { isPainted: boolean; hasHeader: boolean; isInProjectMenu: boolean } {
+): { isPainted: boolean; hasHeader: boolean } {
   const hasSet = hasGroups || isRevealing || pageCount > 1;
-  // The bands carry their own colour, so a Groups caption only earns its place when it
-  // holds something: a pager or the archived switch. Its verbs live in the project menu.
   const hasHeader = isRevealing || pageCount > 1;
-  return { isPainted: !searching && hasSet, hasHeader: !searching && hasHeader, isInProjectMenu: !hasHeader };
+  return { isPainted: !searching && hasSet, hasHeader: !searching && hasHeader };
 }
 
 type SessionClient = (conn: GatewayConn) => GatewayClient;
@@ -209,7 +208,8 @@ export type ProjectPicking = {
 };
 
 export type ProjectGroupProps = {
-  spaces?: HTMLDivElement | null;
+  /** The project that a new session of an empty Space starts in. */
+  newSessionIn?: { root: string; name: string };
   /** Canonical gateway-owned project identity, counts, and held preview rows. */
   group: ProjectGroupView;
   /** The machine is the project namespace and owns the list validator. */
@@ -230,16 +230,14 @@ function getSessionRows(
     project, conn, drafts, needle, rowActions, openRow, previewId, readFloors, base, pendingDeleteId,
   }: ReturnType<typeof useProjectSource>,
   { isGroupRevealing, isSessionRevealing }: ReturnType<typeof usePageWindow>,
-  { bands, groupById }: ReturnType<typeof useGroupBands>,
+  { groupById }: ReturnType<typeof useGroupBands>,
   { sectionIds, selectedIds, selecting, selectedSet }: ReturnType<typeof getRowSelection>,
   { onRowPick, onRowSelectionClick }: ReturnType<typeof useSelectionEvents>,
-  { moveMenu }: ReturnType<typeof useMoveSession>,
-  { rowCommands, soleGroupCommands }: ReturnType<typeof useRowCommands>,
+  { spaceMenu }: ReturnType<typeof useSpaceMenu>,
+  { rowCommands }: ReturnType<typeof useRowCommands>,
 ) {
-  const row = (session: Session, depth: number) => {
+  const row = (session: Session, depth: number, space?: string) => {
     const pending = pendingDeleteId === session.id;
-    // Nowhere to move it: this project has ONE group and the row is filed under it.
-    const soleGroup = bands.length === 1 && bands[0].id === session.group_id;
     const target = rowActions.deletion.target;
     // A batch confirm stands on its first row; the other rows it deletes step aside.
     if (
@@ -262,7 +260,7 @@ function getSessionRows(
           cancel: rowActions.deletion.cancel,
         }
       : null;
-    const isMoving = moveMenu?.id === session.id;
+    const isMoving = spaceMenu?.id === session.id;
     const isPicking = selecting !== undefined && sectionIds.includes(session.id);
     return (
       <SessionRow
@@ -270,29 +268,30 @@ function getSessionRows(
         session={session}
         inProject
         // A Space stands outside its project, so its sessions name theirs. Agents follow their leader.
-        project={depth === 0 && groupById.has(session.group_id ?? '') ? session.project_name ?? project : undefined}
-        group={groupById.get(typeof session.group_id === 'string' ? session.group_id : '') ?? null}
+        project={depth === 0 && space !== undefined ? session.project_name ?? project : undefined}
+        group={space === undefined ? null : groupById.get(space) ?? null}
         draft={drafts[draftMessageKey(base, session.id)] ?? EMPTY_DRAFT_MESSAGE}
         conn={conn}
         isPreviewed={previewId === session.id}
         needle={needle}
-        commands={soleGroup ? soleGroupCommands : rowCommands}
+        commands={rowCommands}
         deletion={deletion}
         isOpen={openRow !== null && openRow === sessionRowKey(conn, session.id)}
         seenAnswers={readFloors?.get(sessionRowKey(conn, session.id))}
-        isSelected={selectedSet.has(session.id)}
+        // The same session can stand in another Space; only the pressed one is selected.
+        isSelected={selectedSet.has(session.id) && (space === undefined || space === selecting)}
         onPick={isPicking ? onRowPick : undefined}
         onSelectionClick={onRowSelectionClick}
         dragIds={selectedSet.has(session.id) ? selectedIds : undefined}
-        isDraggable={(!isPicking || hasHardwarePointer()) && !isMoving && (session.group_id ? !isGroupRevealing : !isSessionRevealing)}
+        isDraggable={(!isPicking || hasHardwarePointer()) && !isMoving && (space === undefined ? !isSessionRevealing : !isGroupRevealing)}
       />
     );
   };
   // A subagent row steps in under its parent; the rule on its left edge joins the team.
-  const nestedRow = ({ session, depth }: NestedSession) =>
-    depth === 0 ? row(session, depth) : (
+  const nestedRow = (space?: string) => ({ session, depth }: NestedSession) =>
+    depth === 0 ? row(session, depth, space) : (
       <div key={session.id} style={{ paddingLeft: `calc(min(var(--layout-depth-limit), ${depth} * var(--layout-indent)) - var(--layout-pixel))` }} className="border-l border-edge" data-agent-depth={depth}>
-        {row(session, depth)}
+        {row(session, depth, space)}
       </div>
     );
   return {
@@ -301,7 +300,7 @@ function getSessionRows(
 }
 
 function getProjectLayout(
-  { project, tally }: ReturnType<typeof useProjectSource>,
+  { tally }: ReturnType<typeof useProjectSource>,
   {
     isGroupRevealing, isSessionRevealing, groupArchived, setGroupPage, bandOffset, paged,
   }: ReturnType<typeof usePageWindow>,
@@ -319,7 +318,7 @@ function getProjectLayout(
         page={shownGroupPage}
         pageCount={groupPageCount}
         onPage={setGroupPage}
-        label={`${project} Private Spaces`}
+        label="Archived Spaces"
       />
     ) : null;
   // A HEADER SAYS ONLY THAT SOMETHING IS NEW. Work running is the normal state and
@@ -352,17 +351,10 @@ function useProjectView(props: ProjectGroupProps) {
   const pageWindow = usePageWindow(projectSource);
   const disclosure = useDisclosure(props, projectSource);
   const groupPages = useGroupPages(projectSource, pageWindow, disclosure);
-  // The gateway returns linked rows with their project page. Keep those rows
-  // current even when the reader folds the project below Spaces.
-  const reading = {
-    ...disclosure,
-    isShowing: disclosure.isShowing || Boolean(props.spaces && (groupPages.groupTotal || pageWindow.isGroupRevealing)),
-  };
-  const projectPage = useProjectPage(projectSource, pageWindow, groupPages, reading);
-  const groupShelves = useGroupShelves(projectSource, pageWindow, groupPages, reading, projectPage);
+  const projectPage = useProjectPage(projectSource, pageWindow, groupPages, disclosure);
   const pageBounds = getPageBounds(projectSource, pageWindow, groupPages, disclosure);
   const projectRows = useProjectRows(projectSource, pageWindow, groupPages, disclosure, pageBounds);
-  const matchingShelves = getMatchingShelves(pageWindow, groupPages, projectPage, groupShelves);
+  const matchingShelves = getMatchingShelves(pageWindow, groupPages);
   const visibleRows = useVisibleRows(projectSource, pageWindow, groupPages, disclosure, projectRows, matchingShelves);
   const followStar = useFollowStar(projectRows);
   useGroupCatalog(projectSource, pageWindow, groupPages, disclosure, projectPage);
@@ -379,13 +371,13 @@ function useProjectView(props: ProjectGroupProps) {
   const sessionFiling = useSessionFiling(
     projectSource, groupPages, disclosure, projectRows, visibleRows, selectionEvents,
   );
-  const moveSession = useMoveSession(groupPages, projectRows, visibleRows, sessionFiling);
+  const spaceMenu = useSpaceMenu(projectRows, visibleRows);
   const bulkDrop = useBulkDrop(projectSource, groupPages, visibleRows, selectionScope, sessionFiling);
   const rowCommands = useRowCommands(
-    projectSource, groupPages, projectRows, groupBands, selectionEvents, sessionFiling, moveSession,
+    projectSource, projectRows, selectionEvents, sessionFiling, spaceMenu,
   );
   const sessionRows = getSessionRows(
-    projectSource, pageWindow, groupBands, rowSelection, selectionEvents, moveSession, rowCommands,
+    projectSource, pageWindow, groupBands, rowSelection, selectionEvents, spaceMenu, rowCommands,
   );
   const projectLayout = getProjectLayout(
     projectSource, pageWindow, groupPages, disclosure, pageBounds, groupBands, selectionScope,
@@ -393,7 +385,7 @@ function useProjectView(props: ProjectGroupProps) {
   return {
     props, projectSource, pageWindow, disclosure, groupPages, pageBounds, projectRows, visibleRows,
     followStar, groupBands, filedRows, selectionScope, rowSelection, selectionEvents, groupMenu, groupActions,
-    projectPicks, sessionFiling, moveSession, bulkDrop, sessionRows, projectLayout,
+    projectPicks, sessionFiling, spaceMenu, bulkDrop, sessionRows, projectLayout,
   };
 }
 
@@ -409,10 +401,8 @@ export const ProjectGroup = memo(function ProjectGroup(props: ProjectGroupProps)
   const { isPicked, sectionRef } = view.projectPicks;
   const { dropFailure } = view.sessionFiling;
   const { paintsSets } = view.projectLayout;
-  const spaces = <ProjectBands view={view} />;
   return (
     <>
-      {props.spaces ? createPortal(spaces, props.spaces) : spaces}
       {/* The rail's index finds this band by the two facts that identify it, and the
         only two a jump can be sure of: which machine, and which root. */}
       <section
@@ -441,9 +431,109 @@ export const ProjectGroup = memo(function ProjectGroup(props: ProjectGroupProps)
           </div>
         </CollapsibleContent>
       </section>
-      <MoveSessionMenu view={view} />
+      <SessionSpacesMenu view={view} />
       {settingsTarget && <ScopedSettingsScreen key={`${settingsTarget.scope}:${settingsTarget.target_id}`} client={getClient(conn)} target={settingsTarget} onClose={() => setSettingsTarget(null)} />}
       <ProjectActionsMenu view={view} />
     </>
+  );
+});
+
+type MachineSpacesProps = Pick<ProjectGroupProps, 'machine' | 'context' | 'reading' | 'creation' | 'newSessionIn'> & {
+  /** The projects of the machine; their counts tell when to read the Spaces again. */
+  projects: readonly ProjectGroupView[];
+};
+
+/** Every Space of one machine, over its projects. A session shows in each of its Spaces. */
+export const MachineSpaces = memo(function MachineSpaces({ projects, ...props }: MachineSpacesProps) {
+  const group = useMemo<ProjectGroupView>(() => {
+    const sum = (count: (tally: ProjectGroupView['tally']) => number | undefined) =>
+      projects.reduce((total, project) => total + (count(project.tally) ?? 0), 0);
+    return {
+      root: ALL_SPACES,
+      label: 'Spaces',
+      projectId: '',
+      sessions: props.machine.sessions?.filter((session) => sessionSpaces(session).length > 0) ?? [],
+      tally: {
+        count: sum((tally) => tally.count),
+        live: sum((tally) => tally.live),
+        unread: sum((tally) => tally.unread),
+        awaiting: sum((tally) => tally.awaiting),
+      },
+    };
+  }, [projects, props.machine.sessions]);
+  const view = useProjectView({ ...props, group, initiallyOpen: true });
+  const { isVisible } = props.reading;
+  const { rowsRef } = view.followStar;
+  const { menu, openMenu } = view.groupMenu;
+  const { dropFailure } = view.sessionFiling;
+  const [open, setOpen] = useState(() => readProjectFold('spaces') ?? true);
+  const [asked, ask] = useState<{ id: string }>();
+  const revealed = useRef<{ id: string }>(undefined);
+  const find = useCallback(
+    (id: string) => rowsRef.current?.querySelector(`[${MOTION_KEY}="${CSS.escape(`group:${id}`)}"]`),
+    [rowsRef],
+  );
+  useEffect(() => onSpaceReveal((id) => {
+    if (!find(id)) return false;
+    setOpen(true);
+    ask({ id });
+    return true;
+  }), [find]);
+  // A list behind a session gets its old scroll position back when it returns.
+  // Wait for that, then scroll to the Space, once.
+  useEffect(() => {
+    if (!asked || !isVisible || revealed.current === asked) return;
+    revealed.current = asked;
+    forgetListScroll();
+    find(asked.id)?.scrollIntoView({ block: 'center' });
+  }, [asked, isVisible, find]);
+  return (
+    <section aria-label="Spaces" className="@container">
+      <div
+        className="group/header flex project-row-height items-stretch bg-panel mouse:min-h-8"
+        onContextMenu={(event) => {
+          if (!hasHardwarePointer()) return;
+          event.preventDefault();
+          openMenu(event.currentTarget, { kind: 'root' }, { x: event.clientX, y: event.clientY });
+        }}
+      >
+        <Button
+          variant="plain"
+          className="flex min-w-0 flex-1 items-center gap-(--layout-xs) px-(--layout-gutter) face-app type-navigation-section emphasis-label text-dialog-hint"
+          aria-label={open ? 'Collapse Spaces' : 'Expand Spaces'}
+          aria-expanded={open}
+          onClick={() => {
+            writeProjectFold('spaces', !open);
+            setOpen(!open);
+          }}
+        >
+          Spaces
+          <ChevronIcon open={open} className="size-3.5" />
+        </Button>
+        <HeaderActions align="center">
+          <Button
+            size="icon"
+            className={CONTEXT_TRIGGER}
+            aria-label="Actions for Spaces"
+            variant="ghost"
+            aria-haspopup="dialog"
+            aria-expanded={menu?.step.kind === 'root'}
+            onClick={(event) => openMenu(event.currentTarget, { kind: 'root' })}
+          >
+            <DotsIcon className="size-3.5" />
+          </Button>
+        </HeaderActions>
+      </div>
+      {dropFailure && (
+        <p role="alert" className="border-b border-edge px-(--layout-lg) py-(--layout-md) face-app type-caption text-danger">
+          {dropFailure}
+        </p>
+      )}
+      <div ref={rowsRef} hidden={!open} className="[--project-header-height:0px]">
+        <ProjectBands view={view} />
+      </div>
+      <SessionSpacesMenu view={view} />
+      <ProjectActionsMenu view={view} />
+    </section>
   );
 });

@@ -1,6 +1,6 @@
 import type { Session } from './types';
 
-type Receiver = (base: string, root: string, row: Session) => void;
+type Receiver = (base: string, row: Session) => void;
 
 const listeners = new Set<Receiver>();
 
@@ -9,8 +9,8 @@ export function onSpaceChange(receive: Receiver): () => void {
   return () => { listeners.delete(receive); };
 }
 
-export function notifySpaceChange(base: string, root: string, row: Session): void {
-  for (const receive of listeners) receive(base, root, row);
+export function notifySpaceChange(base: string, row: Session): void {
+  for (const receive of listeners) receive(base, row);
 }
 
 const reveals = new Set<(id: string) => boolean>();

@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use crate::schema::schema;
 use crate::sql::{EMPTY, GENERATION_READ, GENERATION_TABLE, GENERATION_WRITE};
+/// Generation 52 gives a Space an owner and lets a session be in many Spaces.
 /// Generation 51 drops the step limit and the file grant of agents.
 /// Generation 50 stores the steps of a turn.
 /// Generation 49 groups live ownership and transcription with their attachment.
@@ -25,7 +26,7 @@ use crate::sql::{EMPTY, GENERATION_READ, GENERATION_TABLE, GENERATION_WRITE};
 /// generation 40 adds a key and an expiry to each sealed secret; generation 39
 /// drops the subagent model columns; generation 38 adds the sealed `secret`
 /// table; generation 37 lets sessions select a runtime by name.
-pub const GENERATION: i64 = 51;
+pub const GENERATION: i64 = 52;
 // The vendored `schema.sql` must be the generation that this store writes.
 const _: () = assert!(crate::sql::GENERATION == GENERATION);
 const WRITE_BUSY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -581,7 +582,7 @@ fn upgrade(db: &Connection, stored: i64) -> Result<()> {
         crate::sql::DISPLAY_REQUEST_FROM => {
             db.execute_batch(crate::sql::DISPLAY_REQUEST_UPGRADE)?
         }
-        32..=50 => (),
+        32..=51 => (),
         _ => return Err(SchemaError::mismatch(Some(stored))),
     }
     if stored < 43 {
@@ -605,6 +606,7 @@ fn upgrade(db: &Connection, stored: i64) -> Result<()> {
     migrate_attachment_metadata(db)?;
     add_step_table(db)?;
     remove_agent_limits(db)?;
+    migrate_spaces(db)?;
     db.execute(
         "UPDATE vis_schema SET generation=?1,updated_at=?2 WHERE id=1",
         (GENERATION, now_ms()),
@@ -624,6 +626,23 @@ fn add_step_table(db: &Connection) -> Result<()> {
         .and_then(|(_, tail)| tail.split_once("-- END TURN STEPS"))
         .ok_or(Error::Invalid("Missing turn steps schema."))?;
     db.execute_batch(ddl)?;
+    Ok(())
+}
+
+/// Generation 52: move the one Space of a session to a membership row. Sessions keep the
+/// values that they got from their Space, unless they have their own.
+fn migrate_spaces(db: &Connection) -> Result<()> {
+    if !db.column_exists(None, "session_soul", "group_id")? {
+        return Ok(());
+    }
+    let schema = schema()?;
+    let (ddl, _) = schema
+        .split_once("-- BEGIN SPACES")
+        .and_then(|(_, tail)| tail.split_once("-- END SPACES"))
+        .ok_or(Error::Invalid("Missing Spaces schema."))?;
+    db.execute_batch(crate::sql::SPACES_OPEN)?;
+    db.execute_batch(ddl)?;
+    db.execute_batch(crate::sql::SPACES_CLOSE)?;
     Ok(())
 }
 

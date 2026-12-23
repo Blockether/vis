@@ -89,8 +89,8 @@ fn council_get<'a>(
             );
             council::fields(&opts, &["entry_id", "group_id"])?;
             let id = council::bound(&opts, "entry_id", 1, i64::MAX)?.unwrap_or_default();
-            let gid =
-                council::group(gw, &sid, opts.get("group_id").and_then(Value::as_str)).await?;
+            let asked = opts.get("group_id").and_then(Value::as_str);
+            let gid = council::group(gw, &sid, asked, Some(id)).await?;
             return Ok(Response::json(200, &council::get(gw, &gid, id).await?));
         }
         let value = match kind {
@@ -103,22 +103,22 @@ fn council_get<'a>(
                 if roots && thread.is_some() {
                     return Err(council::invalid("threads does not accept thread_id"));
                 }
-                let gid =
-                    council::group(gw, &sid, opts.get("group_id").and_then(Value::as_str)).await?;
+                let asked = opts.get("group_id").and_then(Value::as_str);
+                let gid = council::group(gw, &sid, asked, thread).await?;
                 council::page(gw, gid, thread, roots, after, limit).await?
             }
             _ => {
                 council::fields(&opts, &["group_id"])?;
-                let gid =
-                    council::group(gw, &sid, opts.get("group_id").and_then(Value::as_str)).await?;
+                let asked = opts.get("group_id").and_then(Value::as_str);
                 if kind == "members" {
+                    let gid = council::group(gw, &sid, asked, None).await?;
                     Value::Array(council::members(gw, &gid).await?.into_iter().map(|(m, facts)| json!({"session_id":m.session_id,"title":facts.session.title.unwrap_or_default(),"state":m.state})).collect())
                 } else {
                     let activation = council::snapshot(gw)
                         .into_iter()
                         .find(|m| m.session_id == sid)
                         .map(|m| m.activation_id);
-                    json!({"default_group_id":gid,"activation_id":activation})
+                    json!({"group_ids":council::scopes(gw, &sid).await?.spaces,"activation_id":activation})
                 }
             }
         };

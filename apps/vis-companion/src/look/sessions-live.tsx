@@ -10,8 +10,8 @@ import type { Session, SessionGroup } from '../lib/types';
 const ROOT = '/Users/dev/vis';
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 const GROUPS: SessionGroup[] = [
-  { id: 'g-ui', project_id: 'p-vis', name: 'Refactor UI', color: 'blue', session_count: 3 },
-  { id: 'g-gw', project_id: 'p-vis', name: 'Gateway', color: 'amber', session_count: 2 },
+  { id: 'g-ui', owner_id: 'local', name: 'Refactor UI', color: 'blue', session_count: 3 },
+  { id: 'g-gw', owner_id: 'local', name: 'Gateway', color: 'amber', session_count: 2 },
 ] as SessionGroup[];
 const ROWS: Session[] = [
   ['1fa3f991', 'Usuwanie napisów z interfejsu', 4, 3, 'g-ui'],
@@ -22,7 +22,7 @@ const ROWS: Session[] = [
   ['b81f0c3e', 'Release notes v0.5.36', 2, 2900, null],
   ['c3d2e1f0', 'Fix flaky TUI test', 5, 4000, null],
 ].map(([id, title, turns, minutes, group]) =>
-  listSession({ id: `${id}-0000-4000-8000-000000000000`, title, turn_count: turns, modified_at: ago(minutes as number), root: ROOT, project_id: 'p-vis', group_id: group } as Partial<Session>),
+  listSession({ id: `${id}-0000-4000-8000-000000000000`, title, turn_count: turns, modified_at: ago(minutes as number), root: ROOT, project_id: 'p-vis', group_ids: group ? [group] : [] } as Partial<Session>),
 );
 const GROUP = 'Refactor UI';
 const PICKED = ['Usuwanie napisów z interfejsu', 'Casual Polish Greeting Chat'];

@@ -372,8 +372,7 @@ function SessionMenuLinks({ commands, closeMenu, setRenaming, apps }: {
       )}
       {commands.spaces && (
         <SessionSpaceActions
-          key={JSON.stringify([commands.spaces.client.base, commands.spaces.session.id, commands.spaces.session.project_id,
-            commands.spaces.session.root, commands.spaces.session.group_id])}
+          key={JSON.stringify([commands.spaces.client.base, commands.spaces.session.id])}
           spaces={commands.spaces}
           onClose={closeMenu}
         />

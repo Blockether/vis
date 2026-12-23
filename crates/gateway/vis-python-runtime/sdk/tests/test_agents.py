@@ -34,7 +34,7 @@ def council_compatible(method, path, body):
     if result := compatible(method, path, body):
         return result
     if path.split("?")[0].endswith("/council"):
-        return 200, {"default_group_id": "G", "activation_id": "active"}
+        return 200, {"group_ids": ["G"], "activation_id": "active"}
     return None
 
 
@@ -637,7 +637,7 @@ def test_extension_task_polls_on_the_background_host_door():
         frame = json.loads(message)
         route = frame["route"]
         if route.endswith("/council"):
-            value = {"default_group_id": "G", "activation_id": "active"}
+            value = {"group_ids": ["G"], "activation_id": "active"}
         elif route.endswith("/agents/run"):
             assert caller == threading.get_ident()
             value = [{"id": "a1", "session_id": "child"}]

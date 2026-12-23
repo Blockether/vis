@@ -34,7 +34,7 @@ fn row(id: &str, title: &str, created: i64, active: i64) -> SessionFacts {
             owner_id: None,
             project_id: None,
             project_position: 0,
-            group_id: None,
+            group_ids: Vec::new(),
             favorite_rank: None,
             archived_at: None,
             origin: None,

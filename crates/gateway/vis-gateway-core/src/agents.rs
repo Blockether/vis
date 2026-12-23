@@ -91,8 +91,8 @@ struct Attempt {
 struct Watch {
     since: i64,
     ready: Option<Value>,
-    /// The Council group whose pings to the owner also end the watch.
-    group: Option<String>,
+    /// Council pings to the owner also end the watch.
+    council: bool,
     /// The owner had open children, so the end of the last one ends the watch.
     children: bool,
 }
@@ -214,20 +214,16 @@ impl Team {
         let since = council::position(&epoch, session, after)?;
         let id = self.new_watch(gw, session).await?;
         let children = has_open_children(gw, session).await?;
-        let group = match council::group(gw, session, None).await {
-            Ok(group) => Some(group),
-            Err(error) if error.status == 404 => None,
-            Err(error) => return Err(error),
-        };
+        let logs = council_logs(gw, session).await?;
         let (mut batch, any) = self.batch(&epoch, session, since);
-        let pings = take_pings(gw, session, group.as_deref()).await?;
+        let pings = take_pings(gw, session, &logs).await?;
         let any = any || !pings.is_empty();
         batch["pings"] = pings.into();
         let mut reply = json!({"id":id,"kind":"tool","name":format!("{id} council.changed()")});
         let ready = if any {
             reply["value"] = batch.clone();
             Some(batch)
-        } else if !children && group.is_none() {
+        } else if !children && logs.is_empty() {
             // HTTP omits value when the watch settles without a request.
             Some(batch)
         } else {
@@ -236,7 +232,7 @@ impl Team {
         let watch = Watch {
             since,
             ready,
-            group,
+            council: !logs.is_empty(),
             children,
         };
         self.watches
@@ -299,9 +295,7 @@ impl Team {
         // The pinged owner of an open watch takes the ping when it reads the watch.
         let pinged = entry["ping"].as_array().is_some_and(|ids| {
             self.watches.borrow().iter().any(|((owner, _), watch)| {
-                watch.ready.is_none()
-                    && watch.group.is_some()
-                    && ids.iter().any(|id| id == owner.as_str())
+                watch.ready.is_none() && watch.council && ids.iter().any(|id| id == owner.as_str())
             })
         });
         if pinged {
@@ -1897,11 +1891,13 @@ pub async fn host_council_read(
     let opts = args
         .as_object()
         .ok_or_else(|| invalid("Expected a Council argument object"))?;
-    let gid = council::group(gw, sid, opts.get("group_id").and_then(Value::as_str)).await?;
+    let asked = opts.get("group_id").and_then(Value::as_str);
+    let entry = council::bound(opts, "entry_id", 1, i64::MAX)?;
+    let thread = council::bound(opts, "thread_id", 1, i64::MAX)?;
+    let gid = council::group(gw, sid, asked, entry.or(thread)).await?;
     if name == "council.get" {
         council::fields(opts, &["entry_id", "group_id"])?;
-        let id = council::bound(opts, "entry_id", 1, i64::MAX)?
-            .ok_or_else(|| invalid("Missing entry_id"))?;
+        let id = entry.ok_or_else(|| invalid("Missing entry_id"))?;
         return council::get(gw, &gid, id).await;
     }
     if name == "council.members" {
@@ -1918,7 +1914,6 @@ pub async fn host_council_read(
         },
     )?;
     let after = council::bound(opts, "after", 0, i64::MAX)?.unwrap_or(0);
-    let thread = council::bound(opts, "thread_id", 1, i64::MAX)?;
     let limit = council::bound(opts, "limit", 1, 50)?.unwrap_or(50);
     council::page(gw, gid, thread, roots, after, limit).await
 }
@@ -2221,9 +2216,8 @@ async fn ready_watch(gw: &Gateway, sid: &str, id: &str) -> Result<Option<Value>,
     if watch.ready.is_some() {
         return Ok(watch.ready);
     }
-    let pings = take_pings(gw, sid, watch.group.as_deref()).await?;
-    if pings.is_empty()
-        && (has_open_children(gw, sid).await? || (!watch.children && watch.group.is_some()))
+    let pings = take_pings(gw, sid, &council_logs(gw, sid).await?).await?;
+    if pings.is_empty() && (has_open_children(gw, sid).await? || (!watch.children && watch.council))
     {
         return Ok(None);
     }
@@ -2248,22 +2242,34 @@ async fn ready_watch(gw: &Gateway, sid: &str, id: &str) -> Result<Option<Value>,
     Ok(w.ready.clone())
 }
 
-/// Take the pings that wait for `sid` in `group`, as delivered to its running turn.
-async fn take_pings(gw: &Gateway, sid: &str, group: Option<&str>) -> Result<Vec<Value>, ApiError> {
-    let Some(group) = group else {
-        return Ok(Vec::new());
-    };
+/// The Council logs whose pings reach `sid`. An unsaved session has none.
+async fn council_logs(gw: &Gateway, sid: &str) -> Result<Vec<String>, ApiError> {
+    match council::scopes(gw, sid).await {
+        Ok(scopes) => Ok(scopes.active()),
+        Err(error) if error.status == 404 => Ok(Vec::new()),
+        Err(error) => Err(error),
+    }
+}
+
+/// Take the pings that wait for `sid` in `logs`, as delivered to its running turn.
+async fn take_pings(gw: &Gateway, sid: &str, logs: &[String]) -> Result<Vec<Value>, ApiError> {
     let turn = gw
         .services()
         .turns
         .parent_context(sid)
         .map(|context| context.turn_id);
     let at = i64::try_from(gw.ports().clock.wall_ms()).unwrap_or(i64::MAX);
-    Ok(gw
-        .services()
-        .store
-        .council_take_pings(sid.into(), group.into(), turn, at)
-        .await?)
+    let mut pings = Vec::new();
+    for log in logs {
+        let store = &gw.services().store;
+        pings.extend(
+            store
+                .council_take_pings(sid.into(), log.clone(), turn.clone(), at)
+                .await?,
+        );
+    }
+    pings.sort_by_key(|ping| ping["entry_id"].as_i64());
+    Ok(pings)
 }
 
 /// The leader turn, as `tN`, whose cancellation ended Task `id` of `sid`.
@@ -2583,7 +2589,7 @@ mod tests {
                 Watch {
                     since: 0,
                     ready: None,
-                    group: None,
+                    council: false,
                     children: true,
                 },
             );

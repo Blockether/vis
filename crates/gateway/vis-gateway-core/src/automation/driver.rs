@@ -218,7 +218,7 @@ async fn session(g: &Gateway, row: &Automation, run: &Run) -> Result<SessionFact
             channel: Some("api".into()),
             root,
             runtime_id,
-            group_id: text(&target["group_id"]),
+            group_ids: text(&target["group_id"]).into_iter().collect(),
             title: Some(format!("Automation: {}", row.name)),
             external_id: persistent.then(|| format!("automation:{}", row.id)),
             model_pref: model,

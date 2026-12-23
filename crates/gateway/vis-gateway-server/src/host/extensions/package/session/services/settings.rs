@@ -174,20 +174,6 @@ async fn resolve(
         });
     }
     let store = &services.store;
-    let group = if sid.is_empty() {
-        None
-    } else {
-        store
-            .session_get(sid.into())
-            .await
-            .ok()
-            .flatten()
-            .and_then(|row| row.session.group_id)
-    };
-    let group = match group {
-        Some(id) => store.settings_read(SettingOwner::Group(id)).await.ok(),
-        None => None,
-    };
     let session = if sid.is_empty() {
         None
     } else {
@@ -196,14 +182,12 @@ async fn resolve(
             .await
             .ok()
     };
-    for (scope, stored) in [("group", group.as_ref()), ("session", session.as_ref())] {
-        if let Some(stored) = stored {
-            layers.push(Layer {
-                scope,
-                raw: &Value::Null,
-                stored: Some(stored),
-            });
-        }
+    if let Some(stored) = session.as_ref() {
+        layers.push(Layer {
+            scope: "session",
+            raw: &Value::Null,
+            stored: Some(stored),
+        });
     }
     ToggleRow::resolve(spec, &layers, usize::MAX)
         .current()

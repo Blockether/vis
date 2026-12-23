@@ -26,7 +26,7 @@ fn facts(id: String) -> SessionFacts {
             owner_id: None,
             project_id: None,
             project_position: 0,
-            group_id: Some("group".into()),
+            group_ids: vec!["group".into()],
             favorite_rank: None,
             archived_at: None,
             origin: None,
@@ -132,7 +132,7 @@ impl Store for Scheduler {
             let mut row = facts(id);
             row.turn_count = turn_count;
             if let Some((project, scope)) = &self.scope {
-                row.session.group_id = (!project).then(|| scope.clone());
+                row.session.group_ids = (!project).then(|| scope.clone()).into_iter().collect();
                 row.session.project_id = project.then(|| scope.clone());
             }
             Ok(Some(row))
@@ -270,15 +270,18 @@ fn gateway(scheduler: Rc<Scheduler>) -> Gateway {
 fn explicit_space_id_never_selects_a_local_council() {
     let id = "space:0123456789abcdef0123456789abcdef";
     let gw = gateway(Rc::default());
-    assert_eq!(ready(council::group(&gw, LEADER, None)).unwrap(), "group");
-    assert!(ready(council::group(&gw, LEADER, Some(id))).is_err());
+    assert_eq!(
+        ready(council::group(&gw, LEADER, None, None)).unwrap(),
+        "group"
+    );
+    assert!(ready(council::group(&gw, LEADER, Some(id), None)).is_err());
     for project in [false, true] {
         let gw = gateway(Rc::new(Scheduler {
             scope: Some((project, id.into())),
             ..Default::default()
         }));
         for requested in [None, Some(id)] {
-            assert!(ready(council::group(&gw, LEADER, requested)).is_err());
+            assert!(ready(council::group(&gw, LEADER, requested, None)).is_err());
         }
     }
 }

@@ -185,7 +185,7 @@ it('keeps gateway caches and writes separate for equal setting ids in different 
     return Response.json(url.searchParams.get('ids') === row.id ? { items: { [row.id]: { setting: row } } } : row);
   });
   const a: SettingsTarget = { scope: 'session', target_id: 'a' };
-  const b: SettingsTarget = { scope: 'group', target_id: 'a' };
+  const b: SettingsTarget = { scope: 'project', target_id: 'a' };
   await client.setting('subagents', undefined, a);
   expect(client.cachedSetting('subagents', a)?.enabled).toBe(true);
   expect(client.cachedSetting('subagents', b)).toBeNull();
@@ -196,8 +196,8 @@ it('keeps gateway caches and writes separate for equal setting ids in different 
 
 it('does not claim a failed search before one exists when the catalog has no toggles', async () => {
   const client = new GatewayClient({ url: 'http://127.0.0.1:7890' });
-  const target: SettingsTarget = { scope: 'group', target_id: 'wallet' };
-  const data: SettingsResponse = { revision: 'scoped-1', scope: 'group', target_id: 'wallet', groups: [] };
+  const target: SettingsTarget = { scope: 'project', target_id: 'wallet' };
+  const data: SettingsResponse = { revision: 'scoped-1', scope: 'project', target_id: 'wallet', groups: [] };
   vi.spyOn(client, 'cachedSettings').mockReturnValue(data);
   vi.spyOn(client, 'settings').mockResolvedValue(data);
   vi.spyOn(client, 'cachedMcpServers').mockReturnValue([]);
@@ -211,7 +211,7 @@ it('does not claim a failed search before one exists when the catalog has no tog
 // each answer arrived, and the sheet showed a half-built Tools section under the
 // loading text.
 it('keeps one phone-height sheet and shows only a loading panel until the catalog arrives', async () => {
-  const target: SettingsTarget = { scope: 'group', target_id: 'wallet', label: 'Wallet work' };
+  const target: SettingsTarget = { scope: 'project', target_id: 'wallet', label: 'Wallet work' };
   const client = new GatewayClient({ url: 'http://127.0.0.1:7890' });
   let answer: (response: SettingsResponse) => void = () => {};
   vi.spyOn(client, 'cachedSettings').mockReturnValue(null);
@@ -224,10 +224,10 @@ it('keeps one phone-height sheet and shows only a loading panel until the catalo
     expect(screen.queryByRole('heading', { name })).toBeNull();
   }
   answer({
-    revision: 'wallet-1', scope: 'group', target_id: 'wallet',
+    revision: 'wallet-1', scope: 'project', target_id: 'wallet',
     groups: [{ id: 'agent', title: 'Agent', toggles: [{
       id: 'subagents', label: 'Subagents', type: 'boolean', enabled: false,
-      scopes: ['global', 'group'], source: 'global', is_override: false,
+      scopes: ['global', 'project'], source: 'global', is_override: false,
     }] }],
   });
   await screen.findByRole('heading', { name: 'Agent' });

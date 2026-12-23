@@ -1104,7 +1104,7 @@ class Routes:
     def get_session_groups(
         self, *, query: Query = _EMPTY_QUERY, timeout: float | None = None
     ) -> _Exchange[_types.SessionGroupPage]:
-        """GET /v1/session-groups — the groups of one project, in the human's order."""
+        """GET /v1/session-groups — the Spaces, by name."""
         response = yield _request(
             "GET", "/v1/session-groups", path={}, query=query, timeout=timeout
         )
@@ -1118,7 +1118,7 @@ class Routes:
         timeout: float | None = None,
         body: JSONValue = None,
     ) -> _Exchange[_types.SessionGroupRecord]:
-        """POST /v1/session-groups — create one group inside a project."""
+        """POST /v1/session-groups — create one Space."""
         response = yield _request(
             "POST",
             "/v1/session-groups",
@@ -1137,7 +1137,7 @@ class Routes:
         query: Query = _EMPTY_QUERY,
         timeout: float | None = None,
     ) -> _Exchange[_types.SessionGroupDeleted]:
-        """DELETE /v1/session-groups/:gid — drop a group and say what becomes of it."""
+        """DELETE /v1/session-groups/:gid — delete a Space and say what becomes of its sessions."""
         response = yield _request(
             "DELETE",
             "/v1/session-groups/:gid",
@@ -1156,7 +1156,7 @@ class Routes:
         timeout: float | None = None,
         body: JSONValue = None,
     ) -> _Exchange[_types.SessionGroupRecord]:
-        """PATCH /v1/session-groups/:gid — rename, recolour or reorder a group."""
+        """PATCH /v1/session-groups/:gid — rename, recolour or archive a Space."""
         response = yield _request(
             "PATCH",
             "/v1/session-groups/:gid",
@@ -1641,19 +1641,37 @@ class Routes:
     def put_session_group(
         self,
         session_id: str,
+        group_id: str,
         *,
         query: Query = _EMPTY_QUERY,
         timeout: float | None = None,
-        body: JSONValue = None,
     ) -> _Exchange[_types.SessionRecord]:
-        """PUT /v1/sessions/:sid/group — file this session under a group."""
+        """PUT /v1/sessions/:sid/groups/:gid — add this session to a Space."""
         response = yield _request(
             "PUT",
-            "/v1/sessions/:sid/group",
-            path={"sid": session_id},
+            "/v1/sessions/:sid/groups/:gid",
+            path={"sid": session_id, "gid": group_id},
             query=query,
             timeout=timeout,
-            body=body,
+        )
+        return response.json()
+
+    @_sync_route
+    def delete_session_group_member(
+        self,
+        session_id: str,
+        group_id: str,
+        *,
+        query: Query = _EMPTY_QUERY,
+        timeout: float | None = None,
+    ) -> _Exchange[_types.SessionRecord]:
+        """DELETE /v1/sessions/:sid/groups/:gid — take this session out of a Space."""
+        response = yield _request(
+            "DELETE",
+            "/v1/sessions/:sid/groups/:gid",
+            path={"sid": session_id, "gid": group_id},
+            query=query,
+            timeout=timeout,
         )
         return response.json()
 

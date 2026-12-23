@@ -272,7 +272,7 @@
               "title": "White label API"
             },
             {
-              "blurb": "Read and change settings for the gateway, a project, a Private Space, or a session from Python or with HTTP requests.",
+              "blurb": "Read and change settings for the gateway, a project, or a session from Python or with HTTP requests.",
               "label": "Configuration",
               "page": "configuration-api",
               "title": "Configuration API"

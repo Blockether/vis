@@ -447,7 +447,7 @@ fn project(p: db::Project) -> Project {
 }
 
 fn group(g: db::SessionGroup) -> Group {
-    copy_record!(g => Group {id,project_id,name,color,active_at,created_at,archived_at,session_count})
+    copy_record!(g => Group {id,owner_id,name,color,active_at,created_at,archived_at,session_count})
 }
 
 fn scope(page: db::SessionPageFacts, is_claimed: bool) -> db::Result<SessionFacts> {
@@ -466,7 +466,7 @@ fn scope(page: db::SessionPageFacts, is_claimed: bool) -> db::Result<SessionFact
         owner_id: s.owner_id,
         project_id: s.project_id,
         project_position: s.project_position,
-        group_id: s.group_id,
+        group_ids: s.group_ids,
         favorite_rank: s.favorite_rank,
         archived_at: s.archived_at,
         origin: s.origin,
@@ -529,7 +529,7 @@ impl vis_inference::DictationLanguageStore for NativeStore {
     fn load_language(&self, session: &str) -> Option<String> {
         let id = session.to_owned();
         self.call_blocking(move |w| {
-            let settings = w.db.scoped_settings(db::SettingScope::Session, &id)?;
+            let settings = w.db.session_settings(&id)?;
             if let Some(code) = settings.get(DICTATION_LANGUAGE).and_then(Value::as_str) {
                 return Ok(Some(code.to_owned()));
             }
@@ -544,7 +544,7 @@ impl vis_inference::DictationLanguageStore for NativeStore {
         let language = language.to_owned();
         // A failed preference write must not discard a successful transcript.
         let _ = self.call_blocking(move |w| {
-            w.db.edit_scoped_settings(db::SettingScope::Session, &id, &mut |current| {
+            w.db.edit_session_settings(&id, &mut |current| {
                 let mut next = current.clone();
                 next.insert(DICTATION_LANGUAGE.into(), json!(language));
                 Ok(next)
@@ -558,7 +558,6 @@ impl vis_inference::DictationLanguageStore for NativeStore {
 pub(crate) struct BlockInputs {
     pub agent: Option<Value>,
     pub root: Option<String>,
-    pub group: Option<Settings>,
     pub session: Settings,
 }
 
@@ -575,16 +574,10 @@ impl NativeStore {
             } else {
                 None
             };
-            let group = page
-                .session
-                .group_id
-                .map(|gid| w.db.scoped_settings(db::SettingScope::Group, &gid))
-                .transpose()?;
             Ok(BlockInputs {
                 agent: page.agent.map(serde_json::to_value).transpose()?,
                 root: project.and_then(|p| p.root).or(page.root),
-                group,
-                session: w.db.scoped_settings(db::SettingScope::Session, &id)?,
+                session: w.db.session_settings(&id)?,
             })
         })
     }
@@ -592,18 +585,15 @@ impl NativeStore {
 
 pub(crate) const SESSION_TOOLS: &str = "session_tools";
 
-fn editable(scope: db::SettingScope, mut settings: Settings) -> Settings {
-    if scope == db::SettingScope::Session {
-        settings.remove(DICTATION_LANGUAGE);
-    }
+fn editable(mut settings: Settings) -> Settings {
+    settings.remove(DICTATION_LANGUAGE);
     settings
 }
 
-fn scoped(owner: &SettingOwner) -> Option<(db::SettingScope, &str)> {
+fn scoped(owner: &SettingOwner) -> Option<&str> {
     match owner {
-        SettingOwner::Group(id) => Some((db::SettingScope::Group, id)),
-        SettingOwner::Session(id) => Some((db::SettingScope::Session, id)),
-        _ => None,
+        SettingOwner::Session(id) => Some(id),
+        SettingOwner::Global | SettingOwner::Project(_) => None,
     }
 }
 
@@ -949,10 +939,10 @@ impl Store for NativeStore {
     fn group_get(&self, id: String) -> StoreFuture<'_, Option<Group>> {
         self.call(move |w| Ok(w.db.group_get(&id)?.map(group)))
     }
-    fn group_list(&self, project: Option<String>, a: Archive) -> StoreFuture<'_, Vec<Group>> {
+    fn group_list(&self, owner: Option<String>, a: Archive) -> StoreFuture<'_, Vec<Group>> {
         self.call(move |w| {
             Ok(w.db
-                .group_list(project.as_deref(), archive(a))?
+                .group_list(owner.as_deref(), archive(a))?
                 .into_iter()
                 .map(group)
                 .collect())
@@ -960,13 +950,13 @@ impl Store for NativeStore {
     }
     fn group_create(
         &self,
-        project: String,
+        owner: Option<String>,
         name: String,
         color: Option<String>,
     ) -> StoreFuture<'_, Group> {
         self.call(move |w| {
             Ok(group(w.db.group_create(
-                &project,
+                owner.as_deref(),
                 &name,
                 color.as_deref(),
             )?))
@@ -985,6 +975,12 @@ impl Store for NativeStore {
     fn group_members(&self, id: String) -> StoreFuture<'_, Vec<String>> {
         self.call(move |w| w.db.group_session_ids(&id))
     }
+    fn group_add_session(&self, id: String, session: String) -> StoreFuture<'_, bool> {
+        changed(self.call(move |w| w.db.group_add_session(&id, &session)))
+    }
+    fn group_remove_session(&self, id: String, session: String) -> StoreFuture<'_, bool> {
+        changed(self.call(move |w| w.db.group_remove_session(&id, &session)))
+    }
     fn group_delete(&self, id: String, delete_sessions: bool) -> StoreFuture<'_, GroupDeletion> {
         changed(self.call(move |w| {
             let members = w.db.group_session_ids(&id)?;
@@ -993,14 +989,18 @@ impl Store for NativeStore {
                 session_count: members.len(),
                 ..Default::default()
             };
-            if delete_sessions {
-                for session in members {
+            for session in members {
+                // A session of another Space only leaves this one.
+                let is_shared = w
+                    .session_page(&session)?
+                    .is_some_and(|page| page.session.group_ids.len() > 1);
+                if delete_sessions && !is_shared {
                     deletion
                         .deleted_session_ids
                         .extend(w.delete_session_tree(&session)?);
+                } else {
+                    deletion.scattered_session_ids.push(session);
                 }
-            } else {
-                deletion.scattered_session_ids = members;
             }
             w.db.group_delete(&id)?;
             Ok(deletion)
@@ -1188,14 +1188,10 @@ impl Store for NativeStore {
                 });
             }
             let root = input.root.or_else(|| {
-                let project = match input.group_id.as_deref() {
-                    Some(group) => w.db.group_get(group).ok()??.project_id,
-                    None => input.project_id.clone()?,
-                };
-                w.db.project_get(&project).ok()??.root
+                let project = input.project_id.as_deref()?;
+                w.db.project_get(project).ok()??.root
             });
-            let should_file =
-                input.group_id.is_none() && input.project_id.is_none() && root.is_some();
+            let should_file = input.project_id.is_none() && root.is_some();
             let root = root.unwrap_or_else(current_dir);
             let id = w.db.session_create(&db::NewSession {
                 root: root.clone(),
@@ -1208,30 +1204,23 @@ impl Store for NativeStore {
                 ..Default::default()
             })?;
             if let Some(tools) = input.tools {
-                w.db.set_scoped_setting(
-                    db::SettingScope::Session,
-                    &id,
-                    SESSION_TOOLS,
-                    Some(&json!(tools)),
-                )?;
+                w.db.set_session_setting(&id, SESSION_TOOLS, Some(&json!(tools)))?;
             }
             if let Some(sources) = input.sources {
                 let global = sources.iter().any(|source| source == "global");
                 let project = sources.iter().any(|source| source == "project");
                 if !(global && project) {
-                    w.db.set_scoped_setting(
-                        db::SettingScope::Session,
+                    w.db.set_session_setting(
                         &id,
                         vis_config::SESSION_SOURCES,
                         Some(&json!(sources)),
                     )?;
                 }
             }
-            let has_group = input.group_id.is_some();
-            if let Some(gid) = input.group_id {
-                w.db.session_set_group(&id, Some(&gid))?;
+            for gid in &input.group_ids {
+                w.db.group_add_session(gid, &id)?;
             }
-            if let Some(project) = input.project_id.filter(|_| !has_group) {
+            if let Some(project) = input.project_id {
                 w.db.session_set_project(&id, Some(&project))?;
             }
             if should_file && std::path::Path::new(&root).is_dir() {
@@ -1289,9 +1278,6 @@ impl Store for NativeStore {
                 }
                 SessionPatch::Project(project) => {
                     w.db.session_set_project(&id, project.as_deref())?;
-                }
-                SessionPatch::Group(group) => {
-                    w.db.session_set_group(&id, group.as_deref())?;
                 }
             }
             w.session_facts(&id)
@@ -1471,8 +1457,8 @@ impl Store for NativeStore {
     }
     fn settings_read(&self, owner: SettingOwner) -> StoreFuture<'_, Settings> {
         self.call(move |w| {
-            if let Some((scope, id)) = scoped(&owner) {
-                return w.db.scoped_settings(scope, id).map(|s| editable(scope, s));
+            if let Some(id) = scoped(&owner) {
+                return w.db.session_settings(id).map(editable);
             }
             Err(db::Error::Invalid(
                 "Global and project settings use config files.",
@@ -1486,19 +1472,19 @@ impl Store for NativeStore {
         changes: SettingChanges,
     ) -> StoreFuture<'_, Settings> {
         changed(self.call(move |w| {
-            if let Some((scope, id)) = scoped(&owner) {
-                if scope == db::SettingScope::Session && changes.contains_key(DICTATION_LANGUAGE) {
+            if let Some(id) = scoped(&owner) {
+                if changes.contains_key(DICTATION_LANGUAGE) {
                     return Err(db::Error::Invalid("Reserved session metadata"));
                 }
                 return w
                     .db
-                    .edit_scoped_settings(scope, id, &mut |s| {
-                        if editable(scope, s.clone()) != expected {
+                    .edit_session_settings(id, &mut |s| {
+                        if editable(s.clone()) != expected {
                             return Err(db::Conflict::StaleRevision.into());
                         }
                         Ok(apply_changes(s, &changes))
                     })
-                    .map(|s| editable(scope, s));
+                    .map(editable);
             }
             Err(db::Error::Invalid(
                 "Global and project settings use config files.",

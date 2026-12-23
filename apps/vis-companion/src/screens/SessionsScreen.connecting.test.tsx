@@ -142,7 +142,7 @@ describe('session list during the first read', () => {
   // Regression, same report: cb30d0f39 revalidated every project window on every
   // ACCEPTED snapshot, including the idle polls whose answer is the rows already on
   // screen — so a phone paid a full project prefetch every five seconds to learn
-  // nothing. The wall of bands still revalidates, because nothing else announces it.
+  // nothing. The poll carries the Spaces too, so they need no read of their own.
   it('does not re-read a project window for a poll that is not news', async () => {
     vi.useFakeTimers();
     const view = renderSessionsScreen({
@@ -163,6 +163,6 @@ describe('session list during the first read', () => {
     await settle(30_000);
     expect(windowReads(view.requests)).toBeGreaterThan(windows);
     expect(projectReads(view.requests)).toBe(pages);
-    expect(groupReads(view.requests)).toBeGreaterThan(walls);
+    expect(groupReads(view.requests)).toBe(walls);
   });
 });

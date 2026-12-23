@@ -111,17 +111,17 @@ fn running(store: &mut dyn Store) -> Result<()> {
 fn settings(store: &mut dyn Store) -> Result<()> {
     let sid = session(store)?;
     let mut runs = 0;
-    let edited = store.edit_scoped_settings(SettingScope::Session, &sid, &mut |old| {
+    let edited = store.edit_session_settings(&sid, &mut |old| {
         runs += 1;
         let mut new = old.clone();
         new.insert("theme".into(), Value::from("dark"));
         Ok(new)
     })?;
     ensure(runs == 1, "an edit without contention runs once")?;
-    let read = store.scoped_settings(SettingScope::Session, &sid)?;
+    let read = store.session_settings(&sid)?;
     ensure(read == edited, "the edit reads back")?;
-    store.set_scoped_setting(SettingScope::Session, &sid, "theme", None)?;
-    let read = store.scoped_settings(SettingScope::Session, &sid)?;
+    store.set_session_setting(&sid, "theme", None)?;
+    let read = store.session_settings(&sid)?;
     ensure(!read.contains_key("theme"), "a set to none removes the key")
 }
 

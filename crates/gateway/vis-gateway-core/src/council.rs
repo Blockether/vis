@@ -153,53 +153,180 @@ fn local_group(id: &str) -> Option<String> {
         .then(|| id.to_owned())
 }
 
-async fn session_group(gw: &Gateway, facts: &SessionFacts) -> Result<Option<String>, ApiError> {
-    let session = &facts.session;
-    if let Some(gid) = session.group_id.as_ref().or(session.project_id.as_ref()) {
-        return Ok(local_group(gid));
-    }
-    let Some(root) = facts.root.as_ref().filter(|r| !r.is_empty()) else {
-        return Ok(None);
-    };
-    if let Some(project) = gw
-        .services()
-        .store
-        .project_by_root(session.owner_id.clone(), root.clone())
-        .await?
-    {
-        return Ok(local_group(&project.id));
-    }
-    let key = canonical_json_str(&json!([
-        session.owner_id.as_deref().unwrap_or("local"),
-        root
-    ]));
-    // A stored group ID. Keep the prefix, or saved Council groups lose their members.
-    Ok(Some(format!("workspace:{}", sha256_hex(key.as_bytes()))))
+/// The private log of a session and its subagents. No Space member can read it.
+fn team_scope(leader: &str) -> String {
+    format!("session:{leader}")
 }
 
-pub async fn group(gw: &Gateway, sid: &str, requested: Option<&str>) -> Result<String, ApiError> {
-    let missing = || {
-        error(
-            404,
-            "group-not-found",
-            "Council requires a persisted session with a project or session root",
-        )
-    };
+/// The Council logs that a session can use.
+#[derive(Debug)]
+pub struct Scopes {
+    /// A subagent has no Space: its log is the one of its leader.
+    pub spaces: Vec<String>,
+    pub team: String,
+    pub is_child: bool,
+    /// Old logs of the project and the root. They take no new entries.
+    legacy: Vec<String>,
+}
+
+impl Scopes {
+    fn writes(&self, gid: &str) -> bool {
+        self.team == gid || self.spaces.iter().any(|id| id == gid)
+    }
+
+    fn reads(&self, gid: &str) -> bool {
+        self.writes(gid) || self.legacy.iter().any(|id| id == gid)
+    }
+
+    pub fn active(&self) -> Vec<String> {
+        let mut out = self.spaces.clone();
+        out.push(self.team.clone());
+        out
+    }
+}
+
+async fn scopes_of(gw: &Gateway, facts: &SessionFacts) -> Result<Scopes, ApiError> {
+    let session = &facts.session;
+    let store = &gw.services().store;
+    if let Some(row) = store.agent_get(session.id.clone()).await? {
+        let leader = row["leader_id"].as_str().unwrap_or(&session.id);
+        return Ok(Scopes {
+            spaces: Vec::new(),
+            team: team_scope(leader),
+            is_child: true,
+            legacy: Vec::new(),
+        });
+    }
+    let mut legacy: Vec<String> = session.project_id.iter().cloned().collect();
+    if let Some(root) = facts.root.as_ref().filter(|r| !r.is_empty()) {
+        let key = canonical_json_str(&json!([
+            session.owner_id.as_deref().unwrap_or("local"),
+            root
+        ]));
+        legacy.push(format!("workspace:{}", sha256_hex(key.as_bytes())));
+    }
+    let local = |ids: Vec<String>| ids.iter().filter_map(|id| local_group(id)).collect();
+    Ok(Scopes {
+        spaces: local(session.group_ids.clone()),
+        team: team_scope(&session.id),
+        is_child: false,
+        legacy: local(legacy),
+    })
+}
+
+pub async fn scopes(gw: &Gateway, sid: &str) -> Result<Scopes, ApiError> {
     let facts = gw
         .services()
         .store
         .session_scope(sid.into())
         .await?
-        .ok_or_else(missing)?;
-    let gid = session_group(gw, &facts).await?.ok_or_else(missing)?;
-    if requested.is_some_and(|id| id != gid) {
-        return Err(error(
-            404,
-            "group-not-found",
-            "Council group is not available to this session",
-        ));
+        .ok_or_else(|| error(404, "group-not-found", "Council requires a saved session"))?;
+    scopes_of(gw, &facts).await
+}
+
+fn unavailable() -> ApiError {
+    error(
+        404,
+        "group-not-found",
+        "This Space is not available to the session",
+    )
+}
+
+/// The one Space of the session. Vis never guesses between several.
+async fn only_space(gw: &Gateway, scopes: &Scopes) -> Result<String, ApiError> {
+    if scopes.is_child {
+        return Ok(scopes.team.clone());
     }
-    Ok(gid)
+    match scopes.spaces.as_slice() {
+        [] => Err(error(
+            409,
+            "no-space",
+            "This session is in no Space, so it has no Council. Add it to a Space first. Subagents work without one.",
+        )),
+        [id] => Ok(id.clone()),
+        many => {
+            let mut names = Vec::with_capacity(many.len());
+            for id in many {
+                let space = gw.services().store.group_get(id.clone()).await?;
+                names.push(format!(
+                    "{} ({id})",
+                    space.map(|g| g.name).unwrap_or_default()
+                ));
+            }
+            Err(error(
+                409,
+                "space-required",
+                format!(
+                    "This session is in several Spaces. Pass group_id with one of: {}.",
+                    names.join(", ")
+                ),
+            ))
+        }
+    }
+}
+
+/// The log to read: the named one, the one of the entry, or the only Space.
+pub async fn group(
+    gw: &Gateway,
+    sid: &str,
+    requested: Option<&str>,
+    entry: Option<i64>,
+) -> Result<String, ApiError> {
+    let scopes = scopes(gw, sid).await?;
+    if let Some(gid) = requested {
+        return scopes
+            .reads(gid)
+            .then(|| gid.to_owned())
+            .ok_or_else(unavailable);
+    }
+    if let Some(gid) = entry_group(gw, entry).await?
+        && scopes.reads(&gid)
+    {
+        return Ok(gid);
+    }
+    only_space(gw, &scopes).await
+}
+
+async fn entry_group(gw: &Gateway, entry: Option<i64>) -> Result<Option<String>, ApiError> {
+    let Some(id) = entry else { return Ok(None) };
+    let row = gw.services().store.council_get(id).await?;
+    Ok(row.and_then(|e| e["group_id"].as_str().map(str::to_owned)))
+}
+
+/// The log of a new entry. A thread keeps its log. A message only to own
+/// subagents goes to the team log.
+async fn publish_group(
+    gw: &Gateway,
+    sid: &str,
+    requested: Option<&str>,
+    entry: Option<i64>,
+    targets: &[String],
+) -> Result<String, ApiError> {
+    let scopes = scopes(gw, sid).await?;
+    let gid = match entry_group(gw, entry).await? {
+        Some(gid) => Some(gid),
+        None => requested.map(str::to_owned),
+    };
+    if let Some(gid) = gid {
+        if requested.is_some_and(|id| id != gid) || !scopes.writes(&gid) {
+            return Err(unavailable());
+        }
+        return Ok(gid);
+    }
+    let mut own = !targets.is_empty();
+    for id in targets {
+        own = own
+            && gw
+                .services()
+                .store
+                .agent_get(id.clone())
+                .await?
+                .is_some_and(|row| row["leader_id"] == sid || row["parent_id"] == sid);
+    }
+    if own {
+        return Ok(scopes.team);
+    }
+    only_space(gw, &scopes).await
 }
 
 pub fn snapshot(gw: &Gateway) -> Vec<Member> {
@@ -220,7 +347,7 @@ pub async fn members(gw: &Gateway, gid: &str) -> Result<Vec<(Member, SessionFact
             .store
             .session_get(member.session_id.clone())
             .await?
-            && session_group(gw, &facts).await?.as_deref() == Some(gid)
+            && scopes_of(gw, &facts).await?.writes(gid)
         {
             out.push((member, facts));
         }
@@ -679,7 +806,14 @@ async fn publish_inner(
         const ALL: &str = "ping=\"all\" cannot require a reply. Name the sessions that must answer: ping=[session_id, ...].";
         return Err(invalid(ALL).public(ALL));
     }
-    let gid = group(gw, sid, opts.get("group_id").and_then(Value::as_str)).await?;
+    let gid = publish_group(
+        gw,
+        sid,
+        opts.get("group_id").and_then(Value::as_str),
+        reply_to.or(explicit_thread),
+        &targets,
+    )
+    .await?;
     // Mask with the author's vault before anything is stored or shown to a recipient.
     let content = gw.secrets_mask(sid, content, Origin::Tool).await?;
     let content = safe_text(&content, 65_536)?;
@@ -792,18 +926,12 @@ async fn publish_inner(
             let own = store.agent_get(session_id.clone()).await?.filter(|row| {
                 reply_to.is_none() && (row["parent_id"] == sid || row["leader_id"] == sid)
             });
-            // An ended child follows its leader to the new root when it starts again.
-            let is_ended = own
-                .as_ref()
-                .is_some_and(|row| crate::agents::terminal(&row["status"]));
-            let target = session_group(gw, &facts).await?;
-            if !is_ended && target.as_deref() != Some(&gid) {
-                let target = target.as_deref().unwrap_or("none");
+            if !scopes_of(gw, &facts).await?.writes(&gid) {
                 return Err(error(
                     409,
                     "invalid-recipient",
                     format!(
-                        "Ping recipient {session_id} is in Council group {target}, not in this group {gid}. Move it into the project or session group of this session, then ping it again. To read its history without an answer, use read_session(id)."
+                        "Ping recipient {session_id} is not in this Space ({gid}). Add it to the Space, then ping it again. To read its history without an answer, use read_session(id)."
                     ),
                 ));
             }

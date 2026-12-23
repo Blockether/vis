@@ -38,7 +38,7 @@ impl BuiltinGuides {
                 skills: None,
             };
         };
-        let council = crate::turns::council_group(&gw, facts).await.is_some();
+        let council = !crate::turns::council_logs(&gw, facts).await.is_empty();
         let mcp = gw
             .services()
             .mcp

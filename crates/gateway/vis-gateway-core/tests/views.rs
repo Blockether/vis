@@ -121,7 +121,7 @@ impl Store for ViewSession {
                         owner_id: None,
                         project_id: None,
                         project_position: 0,
-                        group_id: None,
+                        group_ids: Vec::new(),
                         favorite_rank: None,
                         archived_at: None,
                         origin: None,

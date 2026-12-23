@@ -73,7 +73,8 @@ pub struct Session {
     pub owner_id: Option<String>,
     pub project_id: Option<String>,
     pub project_position: i64,
-    pub group_id: Option<String>,
+    /// The Spaces of the session, oldest membership first.
+    pub group_ids: Vec<String>,
     pub favorite_rank: Option<i64>,
     pub archived_at: Option<i64>,
     pub origin: Option<Value>,
@@ -104,7 +105,7 @@ pub struct SessionListRow {
     pub project_id: Option<String>,
     pub project_position: i64,
     pub project_name: Option<String>,
-    pub group_id: Option<String>,
+    pub group_ids: Vec<String>,
     pub favorite_rank: Option<i64>,
     pub archived_at: Option<i64>,
 }

@@ -280,7 +280,6 @@ fn credential_scope(owner: &SettingOwner) -> [&str; 2] {
     match owner {
         SettingOwner::Global => ["global", ""],
         SettingOwner::Project(id) => ["project", id],
-        SettingOwner::Group(id) => ["group", id],
         SettingOwner::Session(id) => ["session", id],
     }
 }

@@ -53,20 +53,11 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
             .await?;
         let mut payload = json!({"projects": projects});
         if req.query_raw("include").as_deref() == Some("groups") {
-            let ids = projects
-                .iter()
-                .map(|p| p.id.as_str())
-                .collect::<BTreeSet<_>>();
-            let groups = g
-                .services()
-                .store
-                .group_list(None, Archive::Include)
-                .await?;
             payload["session_groups"] = json!(
-                groups
-                    .into_iter()
-                    .filter(|group| ids.contains(group.project_id.as_str()))
-                    .collect::<Vec<_>>()
+                g.services()
+                    .store
+                    .group_list(req.query_str("owner"), Archive::Include)
+                    .await?
             );
         }
         Ok(Response::json(200, &payload))
@@ -220,14 +211,7 @@ pub(super) async fn overview(
         .store
         .project_list(None, Archive::Exclude)
         .await?;
-    let archived_groups: BTreeSet<_> = g
-        .services()
-        .store
-        .group_list(None, Archive::Only)
-        .await?
-        .into_iter()
-        .map(|group| group.id)
-        .collect();
+    let archived_groups = sessions::archive_groups(g).await?;
     let marks = g
         .services()
         .store
@@ -236,15 +220,10 @@ pub(super) async fn overview(
     let mut rows = Vec::new();
     let mut totals = [0_i64; 5];
     let mut unfiled = Vec::new();
-    for s in facts.iter().filter(|s| {
-        sessions::listed(g, s, dirty)
-            && s.session.archived_at.is_none()
-            && !s
-                .session
-                .group_id
-                .as_ref()
-                .is_some_and(|id| archived_groups.contains(id))
-    }) {
+    for s in facts
+        .iter()
+        .filter(|s| sessions::listed(g, s, dirty) && !sessions::is_archived(s, &archived_groups))
+    {
         if s.session.project_id.is_none() {
             unfiled.push(s);
         }
@@ -260,12 +239,7 @@ pub(super) async fn overview(
         let mut activity = 0;
         for s in facts.iter().filter(|s| {
             sessions::listed(g, s, dirty)
-                && s.session.archived_at.is_none()
-                && !s
-                    .session
-                    .group_id
-                    .as_ref()
-                    .is_some_and(|id| archived_groups.contains(id))
+                && !sessions::is_archived(s, &archived_groups)
                 && s.session.project_id.as_deref() == p.as_ref().map(|p| p.id.as_str())
         }) {
             counts[0] += 1;

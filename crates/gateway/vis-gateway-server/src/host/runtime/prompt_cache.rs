@@ -59,7 +59,6 @@ struct Key {
     root: Option<String>,
     runtime: String,
     channel: String,
-    group: Option<String>,
     project: Option<String>,
     version: i64,
 }
@@ -72,7 +71,6 @@ impl Key {
             root: facts.root.clone(),
             runtime: s.runtime_id.clone(),
             channel: s.channel.clone(),
-            group: s.group_id.clone(),
             project: s.project_id.clone(),
             version: s.version,
         }

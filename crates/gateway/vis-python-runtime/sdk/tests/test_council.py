@@ -3,6 +3,7 @@
 import base64
 import json
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 import pytest
 from blockether.vis import Client, Council, Model, Session, _binding, errors
@@ -18,7 +19,7 @@ def test_council_session_handle_and_thread_workflow():
         if result := compatible(method, path, body):
             return result
         if path == "/v1/sessions/A/council":
-            return 200, {"activation_id": "active-1", "default_group_id": "project-1"}
+            return 200, {"activation_id": "active-1", "group_ids": ["project-1"]}
         if method == "POST":
             request = json.loads(body)
             publications.append(request)
@@ -69,12 +70,12 @@ def test_council_session_handle_and_thread_workflow():
             idempotency_key="retry",
         )
         common = {
-            "group_id": "project-1",
             "activation_id": "active-1",
         }
         assert publications == [
             {
                 **common,
+                "group_id": "project-1",
                 "content": "API change",
                 "title": "API\n",
                 "idempotency_key": publications[0]["idempotency_key"],
@@ -106,7 +107,7 @@ def test_council_wakes_its_bound_session_between_turns(activation):
         if result := compatible(method, path, body):
             return result
         if path == "/v1/sessions/A/council":
-            return 200, {"activation_id": activation, "default_group_id": "G"}
+            return 200, {"activation_id": activation, "group_ids": ["G"]}
         assert method == "POST" and path == "/v1/sessions/A/council/wake"
         request = json.loads(body)
         validate("council", "wake", request)
@@ -152,7 +153,7 @@ def test_council_explicit_group_and_read_only_handle():
         if result := compatible(method, path, body):
             return result
         if path.startswith("/v1/sessions/A/council?"):
-            return 200, {"activation_id": None, "default_group_id": "G"}
+            return 200, {"activation_id": None, "group_ids": ["G"]}
         return 200, {"entries": [], "after": 0, "has_more": False}
 
     with (
@@ -170,7 +171,7 @@ def test_council_explicit_group_and_read_only_handle():
 
 @pytest.mark.parametrize("activation", [None, "original-run"])
 def test_bound_default_group_is_not_resolved_again(activation):
-    binding = {"activation_id": activation, "default_group_id": "original"}
+    binding = {"activation_id": activation, "group_ids": ["original"]}
 
     def respond(method, path, body):
         if result := compatible(method, path, body):
@@ -186,7 +187,7 @@ def test_bound_default_group_is_not_resolved_again(activation):
     ):
         council = Council()
         assert any("/council" in path for _, path, _, _ in calls)
-        binding.update(activation_id="later-run", default_group_id="later-group")
+        binding.update(activation_id="later-run", group_ids=["later-group"])
         assert council.group_id == "original"
         council.read()
         council.threads()
@@ -198,12 +199,40 @@ def test_bound_default_group_is_not_resolved_again(activation):
         )
 
 
+def test_default_council_leaves_the_log_of_a_thread_to_the_gateway():
+    spaces = ["G"]
+
+    def respond(method, path, body):
+        if result := compatible(method, path, body):
+            return result
+        if urlsplit(path).path == "/v1/sessions/A/council":
+            return 200, {"activation_id": None, "group_ids": spaces}
+        return 200, {"entries": [], "after": 0, "has_more": False}
+
+    with (
+        endpoint(respond) as (url, calls),
+        Client.gateway(url) as client,
+        client.bind(session="A"),
+    ):
+        Council().read()
+        assert "group_id=G" in calls[-1][1]
+        Council().read(thread_id=7)
+        assert "group_id" not in calls[-1][1]
+        Council("G").read(thread_id=7)
+        assert "group_id=G" in calls[-1][1]
+        spaces.append("H")
+        council = Council()
+        assert council.group_id is None
+        council.read()
+        assert "group_id" not in calls[-1][1]
+
+
 def _publish_stub(entry):
     def respond(method, path, body):
         if reply := compatible(method, path, body):
             return reply
         if path == "/v1/sessions/A/council":
-            return 200, {"activation_id": "active", "default_group_id": "G"}
+            return 200, {"activation_id": "active", "group_ids": ["G"]}
         assert (method, path) == ("POST", "/v1/sessions/A/council/entries")
         assert "kind" not in json.loads(body)
         return 200, entry
@@ -229,7 +258,7 @@ def test_required_reply_and_automatic_return_notification():
         if result := compatible(method, path, body):
             return result
         if path == "/v1/sessions/A/council":
-            return 200, {"activation_id": "active", "default_group_id": "G"}
+            return 200, {"activation_id": "active", "group_ids": ["G"]}
         request = json.loads(body)
         publications.append(request)
         validate("council", "publish", request)
@@ -369,7 +398,7 @@ def test_extension_council_wakes_its_bound_session_through_the_host(monkeypatch)
         frame = json.loads(frame)
         frames.append(frame)
         if frame["route"] == "/v1/sessions/A/council":
-            return _host_reply(200, {"activation_id": None, "default_group_id": "G"})
+            return _host_reply(200, {"activation_id": None, "group_ids": ["G"]})
         validate("council", "wake", frame["body"])
         return _host_reply(
             200,
@@ -483,7 +512,7 @@ def test_ping_all_with_required_reply_shows_the_gateway_refusal():
         if result := compatible(method, path, body):
             return result
         if path == "/v1/sessions/A/council":
-            return 200, {"activation_id": "active", "default_group_id": "G"}
+            return 200, {"activation_id": "active", "group_ids": ["G"]}
         request = json.loads(body)
         assert request["ping"] == "all" and request["reply_required"] is True
         refusal = {"type": "invalid-request", "message": message, "is_public": True}

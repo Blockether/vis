@@ -37,7 +37,7 @@ describe('the export action of a session row', () => {
     within(screen.getByRole('group', { name: `${STORY_SESSION_ROW.title} actions` }));
 
   it('groups desktop actions and skips missing groups', async () => {
-    drawer({ turn_count: 3 }, { fork: vi.fn(), moveToGroup: vi.fn(), archive: vi.fn() });
+    drawer({ turn_count: 3 }, { fork: vi.fn(), chooseSpaces: vi.fn(), archive: vi.fn() });
     await userEvent.click(screen.getByRole('button', { name: `Actions for ${STORY_SESSION_ROW.title}` }));
     const menu = screen.getByRole('dialog');
     expect(menu.style.getPropertyValue('--menu-width')).toBe('216px');
@@ -46,7 +46,7 @@ describe('the export action of a session row', () => {
       expect(item.classList.contains('[&_svg]:size-3')).toBe(true);
     }
     const lines = screen.getAllByRole('separator');
-    expect(lines.map((line) => line.nextElementSibling?.textContent)).toEqual(['Add to Space…', 'Fork', 'Archive']);
+    expect(lines.map((line) => line.nextElementSibling?.textContent)).toEqual(['Spaces…', 'Fork', 'Archive']);
   });
 
   it('keeps Delete separate when it is the only final action', async () => {

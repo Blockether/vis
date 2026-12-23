@@ -104,8 +104,8 @@ export type SessionRowCommands = {
    * has nothing of its own to put away, so the band that paints it passes no verb.
    */
   archive?: (session: Session, conn: GatewayConn, away: boolean) => Promise<Session>;
-  /** Open anchored group choices for this session in its project list, when available. */
-  moveToGroup?: (session: Session, conn: GatewayConn, anchor: HTMLElement, onBack?: () => void) => void;
+  /** Open the Spaces of the machine for this session, when available. */
+  chooseSpaces?: (session: Session, conn: GatewayConn, anchor: HTMLElement, onBack?: () => void) => void;
   open: (conn: GatewayConn, sid: string, fresh?: boolean) => void | Promise<void>;
   /** Remember the answers visible on this row before opening its transcript. */
   read?: (conn: GatewayConn, session: Session) => void;
@@ -127,11 +127,10 @@ export type SessionRowCommands = {
   ) => void;
   toggleStar: (session: Session, conn: GatewayConn) => void;
   /**
-   * Take the session straight out of its group, with nothing to choose. OPTIONAL, and
-   * offered INSTEAD of `moveToGroup`: the only group its project has is the one it is
-   * already in, so there is nowhere left to move it.
+   * Take the session out of the Space `gid` that this row stands in. Its project and its
+   * other Spaces stay.
    */
-  ungroup?: (session: Session, conn: GatewayConn) => void;
+  leaveSpace?: (session: Session, conn: GatewayConn, gid: string) => void;
 };
 
 /** One stable contract shared by every feature that renders session rows. */
@@ -1021,8 +1020,8 @@ function sessionRowStatus({ renameBusy, renameDraft, session, hasUnsent, draft, 
   const stopped = !live && sessionWasStopped(session) && unread > 0;
   const isPutAway = sessionIsArchived(session) || group?.archived_at != null;
   const status = statusLabel(session, stopped, hasUnsent, unread, isPutAway);
-  // A grouped row carries its group's colour as a 4px leading rail.
-  const hasRail = typeof session.group_id === 'string' && session.group_id !== '';
+  // A row in a Space carries its colour as a 4px leading rail.
+  const hasRail = group !== null;
   return { title, unread, isPutAway, status, hasRail };
 }
 
@@ -1066,15 +1065,15 @@ function useSessionTransfer({ commands, session, conn }: {
   return { setForkError, setCopyError, forkBusy, forkError, forkSession, copyError, copySessionId };
 }
 
-function filingActions({ commands, groupIsArchived, isPutAway, toggleArchive, session, conn }: {
+function filingActions({ commands, group, isPutAway, toggleArchive, session, conn }: {
   commands: SessionRowCommands;
-  groupIsArchived: boolean;
+  group: SessionGroup | null;
   isPutAway: boolean;
   toggleArchive: () => void;
   session: Session;
   conn: GatewayConn;
 }) {
-  const archiving: SwipeAction[] = commands.archive && !groupIsArchived
+  const archiving: SwipeAction[] = commands.archive && group?.archived_at == null
     ? [
         {
           key: 'archive',
@@ -1085,29 +1084,21 @@ function filingActions({ commands, groupIsArchived, isPutAway, toggleArchive, se
         },
       ]
     : [];
-  // THE ROW'S FILING VERB opens anchored choices when another group could take it.
-  // When the only group is the one it already belongs to, Remove from Space acts directly.
-  const filing: SwipeAction[] = commands.ungroup
-    ? [
-        {
-          key: 'group',
-          menuGroup: 1,
-          label: 'Remove from Space',
-          icon: <ProjectsIcon className="size-4" />,
-          onSelect: () => commands.ungroup?.(session, conn),
-        },
-      ]
-    : commands.moveToGroup
-      ? [
-          {
-            key: 'group',
-            menuGroup: 1,
-            label: session.group_id ? 'Move to Space…' : 'Add to Space…',
-            icon: <FolderPlusIcon className="size-4" />,
-            onSelect: (anchor, onBack) => commands.moveToGroup?.(session, conn, anchor, onBack),
-          },
-        ]
-      : [];
+  const filing: SwipeAction[] = [];
+  if (commands.chooseSpaces) filing.push({
+    key: 'spaces',
+    menuGroup: 1,
+    label: 'Spaces…',
+    icon: <FolderPlusIcon className="size-4" />,
+    onSelect: (anchor, onBack) => commands.chooseSpaces?.(session, conn, anchor, onBack),
+  });
+  if (group && commands.leaveSpace) filing.push({
+    key: 'leave-space',
+    menuGroup: 1,
+    label: 'Remove from Space',
+    icon: <ProjectsIcon className="size-4" />,
+    onSelect: () => commands.leaveSpace?.(session, conn, group.id),
+  });
   // WHAT THIS ROW STANDS, measured as the question is asked. The two answers carry
   // a 48px floor of their own, and this row is TALLER than that floor whenever its
   // metadata stacks under the title — 52px on a phone — so the list lost those
@@ -1171,7 +1162,6 @@ function useRowArchive({ group, session, commands, isPutAway, conn }: {
   isPutAway: boolean;
   conn: GatewayConn;
 }) {
-  const groupIsArchived = group?.archived_at != null;
   const [archiveError, setArchiveError] = useState('');
   // The refusal says the session is still working, so it ends when that work ends.
   const isWorking = sessionIsLive(session) || sessionNeedsInput(session);
@@ -1197,7 +1187,7 @@ function useRowArchive({ group, session, commands, isPutAway, conn }: {
       }
     })();
   };
-  const { archiving, filing } = filingActions({ commands, groupIsArchived, isPutAway, toggleArchive, session, conn });
+  const { archiving, filing } = filingActions({ commands, group, isPutAway, toggleArchive, session, conn });
   return { archiveError, setArchiveError, archiving, filing };
 }
 

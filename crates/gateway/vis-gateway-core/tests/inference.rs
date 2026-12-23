@@ -19,7 +19,7 @@ use vis_gateway_core::{
         SpeechCatalog, SpeechEngine, SpeechModel, SpeechWork, VoiceClip,
     },
     services::{ApiFuture, LiveStart, Services, VoiceMedia, VoiceTicket},
-    store::{Group, Session, SessionFacts, Store, StoreFuture},
+    store::{Archive, Group, Session, SessionFacts, Store, StoreFuture},
     testing::{CountedIds, InlineSpawner, ManualClock, ready},
 };
 use vis_testkit::assert_schema;
@@ -49,7 +49,7 @@ impl Store for StoredSession {
                     owner_id: None,
                     project_id: None,
                     project_position: 0,
-                    group_id: self.archived.then(|| "group".into()),
+                    group_ids: self.archived.then(|| "group".into()).into_iter().collect(),
                     favorite_rank: None,
                     archived_at: None,
                     origin: None,
@@ -71,18 +71,18 @@ impl Store for StoredSession {
         })
     }
 
-    fn group_get(&self, id: String) -> StoreFuture<'_, Option<Group>> {
+    fn group_list(&self, _: Option<String>, _: Archive) -> StoreFuture<'_, Vec<Group>> {
         Box::pin(async move {
-            Ok(self.archived.then(|| Group {
-                id,
-                project_id: "project".into(),
+            Ok(Vec::from_iter(self.archived.then(|| Group {
+                id: "group".into(),
+                owner_id: "local".into(),
                 name: "Archived".into(),
                 color: "blue".into(),
                 active_at: 0,
                 created_at: 0,
                 archived_at: Some(1),
                 session_count: 1,
-            }))
+            })))
         })
     }
 }

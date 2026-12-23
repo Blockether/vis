@@ -447,8 +447,6 @@
         "scope": "global",
         "params": [
           "name",
-          "root",
-          "project_id",
           "color"
         ],
         "returns": "Group",
@@ -458,8 +456,6 @@
         "query": [],
         "body": [
           "name",
-          "root",
-          "project_id",
           "color"
         ]
       },
@@ -492,8 +488,6 @@
         "scope": "global",
         "params": [
           "name",
-          "root",
-          "project_id",
           "color"
         ],
         "returns": "Group",
@@ -503,8 +497,6 @@
         "query": [],
         "body": [
           "name",
-          "root",
-          "project_id",
           "color"
         ],
         "related_routes": [
@@ -530,8 +522,6 @@
         "kind": "classmethod",
         "scope": "global",
         "params": [
-          "root",
-          "project_id",
           "archived"
         ],
         "returns": "list[Group]",
@@ -539,14 +529,9 @@
         "route": "GET /v1/session-groups",
         "path": {},
         "query": [
-          "root",
-          "project_id",
           "archived"
         ],
-        "body": null,
-        "rename": {
-          "project_id": "project"
-        }
+        "body": null
       },
       {
         "id": "Group.update",
@@ -669,7 +654,7 @@
         "host_mode": "background"
       },
       {
-        "id": "Session.assign_group",
+        "id": "Session.add_group",
         "kind": "method",
         "scope": "session",
         "params": [
@@ -677,20 +662,13 @@
         ],
         "returns": "Session",
         "stream": false,
-        "route": "PUT /v1/sessions/:sid/group",
+        "route": "PUT /v1/sessions/:sid/groups/:gid",
         "path": {
-          "sid": "self.id"
+          "sid": "self.id",
+          "gid": "group"
         },
         "query": [],
-        "body": [
-          "group"
-        ],
-        "keep_null": [
-          "group"
-        ],
-        "rename": {
-          "group": "group_id"
-        }
+        "body": null
       },
       {
         "id": "Session.cancel",
@@ -717,7 +695,7 @@
         "params": [
           "provider",
           "model",
-          "group",
+          "groups",
           "root",
           "channel",
           "title",
@@ -734,7 +712,7 @@
         "body": [
           "provider",
           "model",
-          "group",
+          "groups",
           "root",
           "channel",
           "title",
@@ -743,7 +721,7 @@
           "runtime_id"
         ],
         "rename": {
-          "group": "group_id"
+          "groups": "group_ids"
         },
         "host_mode": "callback"
       },
@@ -884,11 +862,11 @@
         "host_mode": "created"
       },
       {
-        "id": "Session.group",
+        "id": "Session.groups",
         "kind": "method",
         "scope": "session",
         "params": [],
-        "returns": "Group | None",
+        "returns": "list[Group]",
         "stream": false,
         "route": "GET /v1/sessions/:sid/council",
         "path": {
@@ -1036,6 +1014,23 @@
           "model"
         ],
         "host_mode": "callback"
+      },
+      {
+        "id": "Session.remove_group",
+        "kind": "method",
+        "scope": "session",
+        "params": [
+          "group"
+        ],
+        "returns": "Session",
+        "stream": false,
+        "route": "DELETE /v1/sessions/:sid/groups/:gid",
+        "path": {
+          "sid": "self.id",
+          "gid": "group"
+        },
+        "query": [],
+        "body": null
       },
       {
         "id": "Session.restore",
@@ -3864,7 +3859,8 @@
       "Group.update",
       "InputRequest.reply",
       "Model.limits",
-      "Session.assign_group",
+      "Session.add_group",
+      "Session.remove_group",
       "Session.cancel",
       "View.action",
       "View.get",
@@ -3950,7 +3946,7 @@
       "engine.ensure_installed": {"to": "machine.ensure_installed"},
       "engine.Event": {"to": "types.Event"},
       "engine.Events": {"to": "Session.events"},
-      "engine.ExtensionGroupChoice": {"to": "Session.group"},
+      "engine.ExtensionGroupChoice": {"to": "Session.groups"},
       "engine.ExtensionModels": {"to": "Model.list"},
       "engine.ExtensionSession": {"to": "Session"},
       "engine.ExtensionSessions": {"to": "Session"},
@@ -3995,7 +3991,7 @@
       "engine.Session": {"to": "Session"},
       "engine.SessionAttachments": {"to": "Attachment"},
       "engine.SessionGroup": {"to": "Group"},
-      "engine.SessionGroupChoice": {"to": "Session.assign_group"},
+      "engine.SessionGroupChoice": {"to": "Session.add_group"},
       "engine.SessionKeybindings": {"to": "keybindings"},
       "engine.SessionModelChoice": {"to": "Session.select_model"},
       "engine.SessionPollingEvents": {"to": "Session.events"},

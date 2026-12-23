@@ -655,9 +655,9 @@ impl NativeTurns {
             let child = this.child_row(&sid).await;
             let mut context_failed = child.as_ref().err().copied();
             let child = child.ok().flatten();
-            let group = match this.gateway() {
-                Some(gw) => council_group(&gw, &facts).await,
-                None => None,
+            let logs = match this.gateway() {
+                Some(gw) => council_logs(&gw, &facts).await,
+                None => Vec::new(),
             };
             let mut base = execution.request;
             let mut standing = None;
@@ -715,7 +715,7 @@ impl NativeTurns {
                     Err(error) => glog!(session = sid; "Cannot load the prior conversation: {error:?}"),
                 }
             }
-            if group.is_some() {
+            if !logs.is_empty() {
                 this.open_council_context(&sid, &turn, execution.route.as_ref(), child.is_none()).await;
                 if prompt.is_none() {
                     let pos = base.messages.iter().take_while(|m| m.role == Role::System).count();
@@ -818,7 +818,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                 sent_at: Cell::default(),
                 child: child.is_some(),
                 interactive,
-                group,
+                logs,
                 voice,
                 claimed: Cell::new(false),
                 cursor: Cell::new(turn.council_entry_id.unwrap_or_default().saturating_sub(1)),
@@ -1239,7 +1239,6 @@ impl Drop for Reserve<'_> {
 pub(crate) fn mcp_owners(facts: &SessionFacts) -> Vec<SettingOwner> {
     let mut owners = vec![SettingOwner::Global];
     owners.extend(facts.session.project_id.clone().map(SettingOwner::Project));
-    owners.extend(facts.session.group_id.clone().map(SettingOwner::Group));
     owners.push(SettingOwner::Session(facts.session.id.clone()));
     owners
 }
@@ -2576,7 +2575,8 @@ struct TurnPolicy {
     sent_at: Cell<Option<u64>>,
     child: bool,
     interactive: bool,
-    group: Option<String>,
+    /// The Council logs whose pings reach this turn.
+    logs: Vec<String>,
     voice: bool,
     claimed: Cell<bool>,
     cursor: Cell<i64>,
@@ -3185,14 +3185,14 @@ impl driver::Policy for TurnPolicy {
                 .map(|active| !active.cancel.stopped())
         });
         let turn = self.unacked.borrow().0.clone();
-        let (AnswerGate::Accept, Some(group), false) = (&gate, &self.group, turn.is_empty()) else {
+        if !matches!(gate, AnswerGate::Accept) || self.logs.is_empty() || turn.is_empty() {
             return gate;
-        };
+        }
         let Ok(rows) = self
             .host
             .0
             .store
-            .guest_council_replies(self.sid.clone(), turn, group.clone())
+            .guest_council_replies(self.sid.clone(), turn, self.logs.clone())
             .await
         else {
             return gate;
@@ -3264,12 +3264,12 @@ impl driver::Policy for TurnPolicy {
             return Vec::new();
         };
         let mut input = Vec::from_iter(context);
-        if let Some(group) = &self.group
+        if !self.logs.is_empty()
             && let Ok(rows) = self
                 .host
                 .0
                 .store
-                .council_input(self.sid.clone(), group.clone())
+                .council_input(self.sid.clone(), self.logs.clone())
                 .await
         {
             let mut previews = Vec::new();
@@ -3392,8 +3392,11 @@ impl driver::Policy for TurnPolicy {
     }
 }
 
-pub(crate) async fn council_group(gw: &Gateway, facts: &SessionFacts) -> Option<String> {
-    council::group(gw, &facts.session.id, None).await.ok()
+pub(crate) async fn council_logs(gw: &Gateway, facts: &SessionFacts) -> Vec<String> {
+    council::scopes(gw, &facts.session.id)
+        .await
+        .map(|scopes| scopes.active())
+        .unwrap_or_default()
 }
 
 fn thinking_display(summaries: bool) -> &'static str {

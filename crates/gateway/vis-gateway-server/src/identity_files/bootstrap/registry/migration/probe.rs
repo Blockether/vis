@@ -14,7 +14,8 @@ use vis_store_sqlite::ownership::Owner;
 pub struct MigratedSession {
     pub owner: vis_crypto::IdentityId,
     pub project: Option<String>,
-    pub group: Option<String>,
+    /// The Spaces of the session.
+    pub groups: Vec<String>,
     pub title: Option<String>,
 }
 
@@ -56,19 +57,19 @@ impl ActivationHost for Probe<'_> {
         {
             return Err(Conflict);
         }
-        if let Some(group) = &row.group
-            && !data
-                .groups
-                .iter()
-                .any(|(g, p)| g == group && Some(p) == row.project.as_ref())
-        {
+        let spaces: Vec<_> = data
+            .groups
+            .iter()
+            .filter(|space| space.sessions.contains(&row.id))
+            .collect();
+        if spaces.iter().any(|space| space.owner != owner) {
             return Err(Conflict);
         }
         self.result
             .set(MigratedSession {
                 owner: self.target.human,
                 project: row.project.clone(),
-                group: row.group.clone(),
+                groups: spaces.iter().map(|space| space.id.clone()).collect(),
                 title: snapshot.title,
             })
             .map_err(|_| Conflict)

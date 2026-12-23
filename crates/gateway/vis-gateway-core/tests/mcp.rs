@@ -505,7 +505,7 @@ impl Store for Scopes {
 #[test]
 fn scoped_definitions_keep_the_pinned_keys_and_reveal_inherited_rows() {
     let store = Rc::new(Scopes::default());
-    let group = SettingOwner::Group("group".into());
+    let group = SettingOwner::Session("outer".into());
     let session = SettingOwner::Session("session".into());
     let owners = [SettingOwner::Global, group.clone(), session.clone()];
     let host = Rc::new(MemoryHost::default());
@@ -573,10 +573,10 @@ fn scoped_definitions_keep_the_pinned_keys_and_reveal_inherited_rows() {
 }
 
 #[test]
-fn group_servers_connect_once_per_session_and_refresh_after_edits() {
+fn project_servers_connect_once_per_session_and_refresh_after_edits() {
     let host = Rc::new(Fixture::default());
     let registry = Registry::new(host.clone());
-    let group = SettingOwner::Group("group".into());
+    let group = SettingOwner::Project("project".into());
     let scope = |id: &str| {
         [
             SettingOwner::Global,

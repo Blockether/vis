@@ -128,7 +128,7 @@ describe('the order the reader is looking at', () => {
   // "1 new" in its group until the reader tapped that count).
   it('shows a fork and its later title in its group without accepting newer rows', async () => {
     const groupId = 'group-forks';
-    const source = { ...row('source', 12), group_id: groupId };
+    const source = { ...row('source', 12), group_ids: [groupId] };
     const view = renderSessionsScreen({
       machines: [
         {
@@ -136,7 +136,7 @@ describe('the order the reader is looking at', () => {
           groups: [
             {
               id: groupId,
-              project_id: null,
+              owner_id: 'local',
               name: 'Forks',
               color: 'blue',
               session_count: 1,
@@ -150,7 +150,7 @@ describe('the order the reader is looking at', () => {
     expect(rowOrder()).toEqual(['source']);
     expect(screen.getByRole('button', { name: 'Space Forks' })).toBeVisible();
 
-    const fork = { ...row('fork', 20), group_id: groupId, title: 'Session source (fork)' };
+    const fork = { ...row('fork', 20), group_ids: [groupId], title: 'Session source (fork)' };
     view.setOpenSession({ conn: view.conns[0]!, sid: fork.id, fresh: true });
     view.setRows(0, [fork, source]);
     await settle(10_000);

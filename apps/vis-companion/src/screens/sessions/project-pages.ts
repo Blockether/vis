@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { machineKey } from '../../lib/fleet';
-import type { ProjectWindows, ShelfRest } from '../../lib/gateway';
+import { ALL_SPACES, type ProjectWindows, type ShelfRest } from '../../lib/gateway';
 import { projectFoldKey, projectRevealKey, readProjectFold, writeProjectFold } from '../../lib/project-fold';
 import type { BandWindow, SessionGroup, ArchiveView, Session, SessionGroupPage } from '../../lib/types';
 import { SHELF_ROWS } from './agent-nesting';
@@ -28,7 +28,7 @@ export const NO_ROWS: Session[] = [];
 export const NO_REST: ShelfRest[] = [];
 
 /**
- * How many of a project's ARCHIVED groups stand on one page of them.
+ * How many ARCHIVED Spaces stand on one page of them.
  *
  * Live groups are never paged: a group gathers sessions, and a band off the page hides
  * them, so the live wall is read whole. The archive keeps growing as groups are put away,
@@ -46,7 +46,11 @@ export function useProjectSource(
   const ownRows = useMemo(() => JSON.stringify(sessions), [sessions]);
   const { getClient, drafts, needle, actions: rowActions, openRow, previewId, preview, readFloors } = context;
   const { pageSize, isVisible, nudges } = reading;
-  const nudge = nudges?.get(root) ?? 0;
+  // The Spaces of a machine and each of its projects are two scopes of one view.
+  const isSpaces = root === ALL_SPACES;
+  const nudge = isSpaces
+    ? [...(nudges?.values() ?? [])].reduce((sum, count) => sum + count, 0)
+    : nudges?.get(root) ?? 0;
   // The overview counts the whole project, including rows outside the fleet window.
   const revision = useMemo(
     () => JSON.stringify([tally, reading.revision, nudge]) + ownRows,
@@ -61,14 +65,14 @@ export function useProjectSource(
       ? rowActions.deletion.target.session.id
       : null;
   return {
-    project, root, sessions, tally, conn, ownRows, getClient, drafts, needle, rowActions, openRow, previewId,
+    isSpaces, project, root, sessions, tally, conn, ownRows, getClient, drafts, needle, rowActions, openRow, previewId,
     preview, readFloors, pageSize, isVisible, revision, pageCheck, reads, creating, onNewSession,
     importSnapshot, base, pendingDeleteId,
   };
 }
 
 export function usePageWindow(
-  { root, conn, getClient, needle, pageSize }: ReturnType<typeof useProjectSource>,
+  { isSpaces, root, conn, getClient, needle, pageSize }: ReturnType<typeof useProjectSource>,
 ) {
   // A PROJECT'S PAGE IS CUT BY WHOEVER OWNS THE LIST.
   //
@@ -83,7 +87,8 @@ export function usePageWindow(
   // THE LIST GROWS, IT IS NOT TURNED. A project shows its newest rows and reads
   // one more step from the top each time the reader scrolls to its end.
   const [steps, setSteps] = useState(1);
-  const depth = steps * pageSize;
+  // The Spaces paint filed sessions only, and those come beside the page.
+  const depth = isSpaces ? 0 : steps * pageSize;
   // Each set remembers its own archive view. A search shows every matching row without
   // changing either saved choice; clearing it restores both views.
   const groupRevealKey = projectRevealKey(machineKey(conn), root, 'groups');
@@ -96,8 +101,9 @@ export function usePageWindow(
   );
   const isGroupRevealing = isGroupRevealed && needle === '';
   const isSessionRevealing = isSessionRevealed && needle === '';
-  const archived: ArchiveView = isSessionRevealing ? 'only' : 'exclude';
   const groupArchived: ArchiveView = isGroupRevealing ? 'only' : 'exclude';
+  // One page carries the Spaces and their rows, so both follow one archive view.
+  const archived: ArchiveView = isSpaces ? groupArchived : isSessionRevealing ? 'only' : 'exclude';
   // ONLY THE ARCHIVED WALL OF BANDS IS PAGED, and by a NUMBER rather than a cursor: the
   // gateway orders groups by name, so the third page of them names the same shelves
   // tomorrow (`state/list-session-groups-page`).
@@ -124,7 +130,8 @@ export function usePageWindow(
   // THE GATEWAY SENDS A SHELF AS DEEP AS IT IS PAINTED. One read serves every band, so it
   // asks for the deepest shelf the reader opened; the rest of each band arrives as counts
   // (`groupedRest`). A band of 615 sessions made each poll of its project about 560 KB.
-  const shelfLimit = Math.max(SHELF_ROWS, ...Object.values(shelfLimits));
+  // A project paints no filed session, so it asks for none.
+  const shelfLimit = isSpaces ? Math.max(SHELF_ROWS, ...Object.values(shelfLimits)) : 0;
   // The page LAST ANSWERED, whichever it is: its place, rows, and the project's own
   // count travel together. A slow answer must never put one page's number over another's rows.
   const [paged, setPaged] = useState<{
@@ -138,9 +145,9 @@ export function usePageWindow(
     read: number;
   } | null>(() => {
     // Only the active session page is available in the held window.
-    if (readProjectFold(projectRevealKey(machineKey(conn), root, 'sessions'))) return null;
+    if (readProjectFold(isSpaces ? groupRevealKey : sessionRevealKey)) return null;
     const held = getClient(conn).heldProjectPage(
-      root, pageSize, '', new Map(), 'exclude', bandWindow, shelfLimit,
+      root, isSpaces ? 0 : pageSize, '', new Map(), 'exclude', bandWindow, shelfLimit,
     );
     return held
       ? {
@@ -189,7 +196,7 @@ export function usePageWindow(
 
 export function useDisclosure(
   { reading, initiallyOpen }: ProjectGroupProps,
-  { root, conn, needle }: ReturnType<typeof useProjectSource>,
+  { isSpaces, root, conn, needle }: ReturnType<typeof useProjectSource>,
 ) {
   // A project FOLDS, and only the top one starts open: the screen's job is to show
   // the work that moved last, not four checkouts' history at once. What the reader
@@ -214,7 +221,8 @@ export function useDisclosure(
   // A FILTER is a fleet-wide question and its answer may not sit behind a fold: while
   // a query is on, every project that still has rows shows them. The fold the reader
   // set is untouched and is back the moment the query is.
-  const isShowing = isOpen || needle !== '';
+  // The section of the Spaces hides its rows by itself, so that a reveal still finds them.
+  const isShowing = isSpaces || isOpen || needle !== '';
   const searching = needle !== '';
   return {
     fold, isShowing, searching,
@@ -222,7 +230,7 @@ export function useDisclosure(
 }
 
 export function useGroupPages(
-  { root, conn, getClient }: ReturnType<typeof useProjectSource>,
+  { isSpaces, conn, getClient }: ReturnType<typeof useProjectSource>,
   {
     resetPage, groupRevealKey, sessionRevealKey, setIsGroupRevealed, setIsSessionRevealed, archived,
     groupArchived, setGroupPage, bandWindow, bandOffset, paged,
@@ -233,7 +241,7 @@ export function useGroupPages(
   // a cold start names its bands from it on the first frame instead of after a round trip,
   // and the read below confirms or replaces it (`heldSessionGroups`).
   const [heldWall] = useState(() =>
-    getClient(conn).heldSessionGroups(root, groupArchived, bandWindow),
+    isSpaces ? getClient(conn).heldSessionGroups(groupArchived, bandWindow) : null,
   );
   // THE WALL'S OWN TALLIES, as the gateway counted them: how many bands this project
   // holds, and how many sessions are filed across ALL of them. Both count the wall and
@@ -329,9 +337,9 @@ export function useGroupPages(
 }
 
 export function useProjectPage(
-  { root, conn, getClient, isVisible, revision, pageCheck }: ReturnType<typeof useProjectSource>,
+  { isSpaces, root, conn, getClient, isVisible, revision, pageCheck }: ReturnType<typeof useProjectSource>,
   {
-    depth, archived, groupArchived, bandWindow, bandOffset, pins, showHeldPage, shelfLimit, setPaged,
+    depth, archived, bandWindow, bandOffset, pins, showHeldPage, shelfLimit, setPaged,
   }: ReturnType<typeof usePageWindow>,
   { groupsRead, noteRefresh }: ReturnType<typeof useGroupPages>,
   { isShowing, searching }: ReturnType<typeof useDisclosure>,
@@ -349,7 +357,9 @@ export function useProjectPage(
   // hidden read warms no transcript and reads no page ahead.
   // Only a head in the wall's own view can answer it. Remember an absent page too:
   // an older gateway needs a separate wall read, which can then run in parallel.
-  const readGroupsAside = groupArchived !== archived;
+  // The head of the fleet carries the live Spaces. A machine without one has no page to
+  // read, until a later head names the first Space.
+  const hasNoSpaces = isSpaces && archived === 'exclude' && getClient(conn).headSessionGroups()?.total === 0;
   const [answeredWall, setAnsweredWall] = useState<{
     page: SessionGroupPage | null;
     view: ArchiveView;
@@ -362,7 +372,7 @@ export function useProjectPage(
   }, []);
   const pageRevision = useRef(revision);
   useEffect(() => {
-    if (!isShowing || searching) return;
+    if (!isShowing || searching || hasNoSpaces) return;
     if (!isVisible && revision === pageRevision.current) return;
     const control = new AbortController();
     let live = true;
@@ -375,7 +385,6 @@ export function useProjectPage(
     // The window over the BANDS is part of that question: the shelves are the other half
     // of this answer, so turning their page repaints from the page held for it.
     showHeldPage(limit, groupsRead);
-    const answersWall = !readGroupsAside;
     const noteWall = (page: SessionGroupPage | null | undefined) => {
       answerWall(page ?? null, archived, bandOffset, groupsRead);
       noteRefresh('page', groupsRead);
@@ -406,7 +415,7 @@ export function useProjectPage(
           view: archived,
           read: groupsRead,
         }));
-        if (answersWall) noteWall(answer.groupPage);
+        noteWall(answer.groupPage);
       } catch {
         // A read that failed, or one this effect replaced, leaves the page already
         // on screen standing: an unreachable machine is said once, by its own band.
@@ -417,68 +426,12 @@ export function useProjectPage(
       control.abort();
     };
   }, [
-    conn, root, depth, isVisible, isShowing, searching, archived, bandWindow,
-    bandOffset, getClient, groupsRead, revision, pageCheck, noteRefresh, readGroupsAside, answerWall,
+    hasNoSpaces, conn, root, depth, isVisible, isShowing, searching, archived, bandWindow,
+    bandOffset, getClient, groupsRead, revision, pageCheck, noteRefresh, answerWall,
     shelfLimit, showHeldPage, pins, setPaged,
   ]);
   return {
-    readGroupsAside, answeredWall, answerWall,
-  };
-}
-
-export function useGroupShelves(
-  { root, conn, getClient, isVisible, revision, pageCheck }: ReturnType<typeof useProjectSource>,
-  { groupArchived, bandWindow, bandOffset, pins, shelfLimit }: ReturnType<typeof usePageWindow>,
-  { groupsRead, noteRefresh }: ReturnType<typeof useGroupPages>,
-  { isShowing, searching }: ReturnType<typeof useDisclosure>,
-  { readGroupsAside, answerWall }: ReturnType<typeof useProjectPage>,
-) {
-  // Tail pages omit grouped rows. Read them separately there and when archive views differ.
-  // The limit applies to loose rows; grouped rows cover the complete band window.
-  const [groupedPage, setGroupedPage] = useState<{
-    view: ArchiveView;
-    offset: number;
-    rows: Session[];
-    rest: ShelfRest[];
-    read: number;
-  } | null>(null);
-  // The same rule as the page above: a hidden list reads only for an unanswered move.
-  const asideRevision = useRef(revision);
-  useEffect(() => {
-    if (!isShowing || searching || !readGroupsAside) return;
-    if (!isVisible && revision === asideRevision.current) return;
-    const control = new AbortController();
-    let live = true;
-    void getClient(conn)
-      .listProjectPage(
-        root, 1, '', pins.current, control.signal, false, groupArchived, bandWindow, isVisible, shelfLimit,
-      )
-      .then((answer) => {
-        if (!live) return;
-        asideRevision.current = revision;
-        setGroupedPage((held) => ({
-          view: groupArchived,
-          offset: bandOffset,
-          rows: keepUnchanged(held?.rows ?? NO_ROWS, answer.grouped),
-          rest: answer.groupedRest ?? NO_REST,
-          read: groupsRead,
-        }));
-        answerWall(answer.groupPage ?? null, groupArchived, bandOffset, groupsRead);
-        noteRefresh('page', groupsRead);
-      })
-      .catch(() => {
-        // Keep the last matching view if the machine is temporarily unavailable.
-      });
-    return () => {
-      live = false;
-      control.abort();
-    };
-  }, [
-    conn, root, isVisible, isShowing, searching, groupArchived, readGroupsAside, bandWindow,
-    bandOffset, getClient, groupsRead, revision, pageCheck, noteRefresh, answerWall, shelfLimit, pins,
-  ]);
-  return {
-    groupedPage,
+    answeredWall,
   };
 }
 

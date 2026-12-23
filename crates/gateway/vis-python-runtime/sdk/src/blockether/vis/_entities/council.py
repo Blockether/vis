@@ -120,10 +120,10 @@ class Council(Entity):
 
     @property
     def group_id(self) -> str | None:
-        """Return the local Council scope ID, if it has one."""
+        """Return the Space of this Council. It is None when Vis must pick the Space."""
         if (failure := self._data.get("_binding_error")) is not None:
             raise errors.GatewayError(*failure)
-        return self._data.get("group_id", self._data.get("default_group_id"))
+        return self._data.get("group_id")
 
     @property
     def id(self) -> str:
@@ -142,7 +142,7 @@ class Council(Entity):
         *,
         session: _vis.Session | None = None,
     ) -> None:
-        """Get Council for a Private Space or the selected session’s scope."""
+        """Get the Council of a Space, or of the only Space of the session."""
         ...
 
     def _async_await(self) -> Generator[Any, None, Council]:

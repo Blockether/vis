@@ -18,18 +18,23 @@ pub struct Project {
     pub root: Option<String>,
 }
 #[derive(Debug, Serialize)]
+pub struct Space {
+    pub id: String,
+    pub owner: Owner,
+    pub sessions: Vec<String>,
+}
+#[derive(Debug, Serialize)]
 pub struct Session {
     pub id: String,
     pub owner: Owner,
     pub project: Option<String>,
-    pub group: Option<String>,
     pub parent_state: Option<String>,
     pub forked_from: Option<String>,
 }
 #[derive(Debug, Serialize)]
 pub struct Inventory {
     pub projects: Vec<Project>,
-    pub groups: Vec<(String, String)>,
+    pub groups: Vec<Space>,
     pub sessions: Vec<Session>,
     pub states: Vec<State>,
 }
@@ -78,14 +83,14 @@ pub fn inventory(file: &Path, verified_owner: [u8; 32], session: Option<&str>) -
              WHERE child.session_soul_id<>parent.session_soul_id)
          OR EXISTS(SELECT 1 FROM session_soul s
              LEFT JOIN project p ON p.id=s.project_id
-             LEFT JOIN session_group g ON g.id=s.group_id
              LEFT JOIN session_state parent ON parent.id=s.parent_state_id
              LEFT JOIN session_soul leader ON leader.id=parent.session_soul_id
              LEFT JOIN session_soul origin ON origin.id=s.forked_from_session_id
              WHERE (leader.id IS NOT NULL AND coalesce(leader.owner_id,'local')<>coalesce(s.owner_id,'local'))
                 OR (origin.id IS NOT NULL AND coalesce(origin.owner_id,'local')<>coalesce(s.owner_id,'local'))
-                OR (p.id IS NOT NULL AND p.owner_id<>coalesce(s.owner_id,'local'))
-                OR (g.id IS NOT NULL AND g.project_id IS NOT s.project_id))",
+                OR (p.id IS NOT NULL AND p.owner_id<>coalesce(s.owner_id,'local')))
+         OR EXISTS(SELECT 1 FROM session_group_member m JOIN session_group g ON g.id=m.group_id
+             JOIN session_soul s ON s.id=m.session_id WHERE g.owner_id<>coalesce(s.owner_id,'local'))",
             [],
             |r| r.get::<_, bool>(0),
         )?
@@ -114,22 +119,29 @@ pub fn inventory(file: &Path, verified_owner: [u8; 32], session: Option<&str>) -
         )?,
         groups: rows(
             &db,
-            "SELECT id,project_id FROM session_group ORDER BY id",
+            "SELECT g.id,g.owner_id,(SELECT json_group_array(session_id) FROM (SELECT session_id
+                FROM session_group_member m WHERE m.group_id=g.id ORDER BY session_id)) sessions
+             FROM session_group g ORDER BY g.id",
             [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| {
+                Ok(Space {
+                    id: r.get(0)?,
+                    owner: owner(r.get(1)?),
+                    sessions: crate::sessions::id_list(r, "sessions")?,
+                })
+            },
         )?,
         sessions: rows(
             &db,
-            "SELECT id,coalesce(owner_id,'local'),project_id,group_id,parent_state_id,forked_from_session_id FROM session_soul ORDER BY id",
+            "SELECT id,coalesce(owner_id,'local'),project_id,parent_state_id,forked_from_session_id FROM session_soul ORDER BY id",
             [],
             |r| {
                 Ok(Session {
                     id: r.get(0)?,
                     owner: owner(r.get(1)?),
                     project: r.get(2)?,
-                    group: r.get(3)?,
-                    parent_state: r.get(4)?,
-                    forked_from: r.get(5)?,
+                    parent_state: r.get(3)?,
+                    forked_from: r.get(4)?,
                 })
             },
         )?,
@@ -186,7 +198,7 @@ mod tests {
         };
         write("INSERT INTO owner VALUES('external','Existing',1);
           INSERT INTO project(id,owner_id,name,created_at) VALUES('a','local','A',1),('b','external','B',2);
-          INSERT INTO session_group(id,project_id,name,color,created_at) VALUES('group','a','G','blue',1);
+          INSERT INTO session_group(id,owner_id,name,color,created_at) VALUES('group','local','G','blue',1);
           INSERT INTO session_soul(id,owner_id,project_id,created_at) VALUES('first',NULL,'a',1),('second','external','b',2);");
         let read = || inventory(&file, [1; 32], None).map(|s| s.inventory);
         let snapshot = read().unwrap();
@@ -217,9 +229,13 @@ mod tests {
         assert_eq!(local("first").unwrap().title.as_deref(), Some("Kept"));
         assert!(local("second").is_err());
         assert!(local("absent").is_err());
-        write("UPDATE session_soul SET group_id='group' WHERE id='second'");
+        write(
+            "INSERT INTO session_group_member(group_id,session_id,added_at) VALUES('group','second',3)",
+        );
         assert!(read().is_err());
-        write("UPDATE session_soul SET group_id=NULL,owner_id='local' WHERE id='second'");
+        write(
+            "DELETE FROM session_group_member; UPDATE session_soul SET owner_id='local' WHERE id='second'",
+        );
         assert!(read().is_err());
     }
 }

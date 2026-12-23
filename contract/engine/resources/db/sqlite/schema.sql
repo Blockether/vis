@@ -43,36 +43,41 @@ CREATE UNIQUE INDEX idx_project_owner_root
   ON project(owner_id, root)
   WHERE root IS NOT NULL;
 
+-- BEGIN SPACES
 -- =============================================================================
--- session_group — the human's own division of ONE project's sessions. A project
--- is the directory the work happens in; a group is the division a person made
--- inside it ("Release apps", "Gateway"), and it is also the Council boundary
--- its members publish in. Dropping the project drops its groups; the
--- conversations only lose the pointer (session_soul.group_id, SET NULL).
+-- session_group: a Space. It belongs to its owner, not to a project, and it is
+-- also the Council boundary of its members. Two Spaces can have the same name.
 -- =============================================================================
 CREATE TABLE session_group (
   id          TEXT PRIMARY KEY NOT NULL,
-  project_id  TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+  owner_id    TEXT NOT NULL REFERENCES owner(id),
   name        TEXT NOT NULL CHECK (trim(name) <> ''),
-  -- A palette TOKEN ('blue', 'amber', …), never a hex string: the TUI paints it
-  -- on a 16/256-colour terminal and the app out of a theme, and both surfaces
-  -- have to show the reader the SAME colour.
+  -- A palette TOKEN ('blue', 'amber', …), never a hex string: every surface
+  -- shows the reader the SAME colour out of its own theme.
   color       TEXT NOT NULL CHECK (trim(color) <> ''),
-  position    INTEGER NOT NULL DEFAULT 0,  -- manual order inside the project
+  position    INTEGER NOT NULL DEFAULT 0,  -- manual order of the owner
   created_at  INTEGER NOT NULL,
 
-  -- The human's ARCHIVE of a whole division, epoch ms; NULL = active. Archiving a
-  -- group takes its sessions out of sight WITHOUT stamping them, so unarchiving it
-  -- brings back exactly the set that was visible before.
+  -- Archive time in epoch ms; NULL = active. Archiving a Space does not stamp
+  -- its sessions, so unarchiving brings back the same set.
   archived_at INTEGER
 );
 
-CREATE INDEX idx_session_group_project
-  ON session_group(project_id, position, created_at);
+CREATE INDEX idx_session_group_owner
+  ON session_group(owner_id, position, created_at);
 
--- A group is addressed by the name a human typed, so one name per project.
-CREATE UNIQUE INDEX idx_session_group_project_name
-  ON session_group(project_id, name);
+-- A session can be in many Spaces. A membership does not change the project of
+-- the session. Deleting a Space or a session deletes only its memberships.
+CREATE TABLE session_group_member (
+  group_id   TEXT NOT NULL REFERENCES session_group(id) ON DELETE CASCADE,
+  session_id TEXT NOT NULL REFERENCES session_soul(id) ON DELETE CASCADE,
+  added_at   INTEGER NOT NULL,
+  PRIMARY KEY (group_id, session_id)
+) WITHOUT ROWID;
+
+CREATE INDEX idx_session_group_member_session
+  ON session_group_member(session_id, added_at, group_id);
+-- END SPACES
 
 -- =============================================================================
 -- session_soul — pure identity.
@@ -116,11 +121,6 @@ CREATE TABLE session_soul (
   -- Manual order of this soul within its project (the movable TAB order, V7).
   -- Held gap-free & unique per project by idx_project_position.
   project_position  INTEGER NOT NULL DEFAULT 0,
-
-  -- Exclusive membership of ONE group inside this soul's project (0..1 groups).
-  -- Deleting the group SCATTERS its sessions back to ungrouped; deleting the
-  -- conversations with it is a caller's explicit choice, never this FK's.
-  group_id          TEXT REFERENCES session_group(id) ON DELETE SET NULL,
 
   -- The human's STAR, owned HERE and nowhere else: every client of this gateway
   -- reads one truth instead of each device keeping its own copy. A RANK, not a
@@ -261,12 +261,6 @@ CREATE UNIQUE INDEX idx_project_position
 -- partial index answers with one lookup instead of a scan of every session.
 CREATE INDEX idx_session_soul_favorite ON session_soul(favorite_rank)
   WHERE favorite_rank IS NOT NULL;
-
--- A group is a SHELF: every surface paints it whole, however deep its rows sit,
--- so one group's members are read by group id. Without this index that read is a
--- scan of every session in the store, paid again for every group.
-CREATE INDEX idx_session_soul_group ON session_soul(group_id, created_at DESC)
-  WHERE group_id IS NOT NULL;
 
 -- Cross-channel session list: its predicates match this partial index exactly,
 -- and its order avoids a transient sort of every claimed top-level session.
@@ -1291,7 +1285,7 @@ BEGIN
   VALUES (new.rowid, new.llm_assistant_prose, new.llm_thinking);
 END;
 
--- Council is an append-only project log. Activation identities are process-local targets.
+-- Council is an append-only log of one Space. Activation identities are process-local targets.
 CREATE TABLE council_entry (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   group_id TEXT,
@@ -1371,13 +1365,6 @@ CREATE INDEX idx_activity_invocation_running
 -- Sparse settings follow the entity, not a cached runtime or a client.
 CREATE TABLE session_setting (
   owner_id TEXT NOT NULL REFERENCES session_soul(id) ON DELETE CASCADE,
-  setting_id TEXT NOT NULL,
-  value TEXT NOT NULL,
-  PRIMARY KEY (owner_id, setting_id)
-);
-
-CREATE TABLE group_setting (
-  owner_id TEXT NOT NULL REFERENCES session_group(id) ON DELETE CASCADE,
   setting_id TEXT NOT NULL,
   value TEXT NOT NULL,
   PRIMARY KEY (owner_id, setting_id)

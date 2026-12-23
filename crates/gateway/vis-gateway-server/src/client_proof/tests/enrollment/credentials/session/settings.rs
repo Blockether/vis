@@ -24,7 +24,6 @@ impl Policy for Host {
         _: Target,
         _: Resource<'_>,
         project: Option<&str>,
-        _: Option<&str>,
         editing: bool,
     ) -> Result<Bounds, Invalid> {
         assert!(project.is_some());
@@ -95,7 +94,10 @@ fn private_settings_never_grant_access() {
             })
             .unwrap()
             .id;
-        let space = store.group_create(&project, "space", None).unwrap().id;
+        let space = store
+            .group_create(Some(&rows[0].1), "space", None)
+            .unwrap()
+            .id;
         let sid = Sessions {
             authority: alice.authority,
             store: &store,
@@ -112,7 +114,7 @@ fn private_settings_never_grant_access() {
         )
         .unwrap();
         store.session_set_project(&sid, Some(&project)).unwrap();
-        store.session_set_group(&sid, Some(&space)).unwrap();
+        store.group_add_session(&space, &sid).unwrap();
         let host = Host::default();
         let call = |i, resource, request: Request<'_>, members: &Pins| {
             let c = clients.client(i);
@@ -130,11 +132,7 @@ fn private_settings_never_grant_access() {
         let empty = Settings::new();
         let api = Settings::from([("bash".into(), true.into())]);
         let session = Resource::Session(&sid);
-        for resource in [
-            Resource::Project(&project),
-            Resource::PrivateSpace(&space),
-            session,
-        ] {
+        for resource in [Resource::Project(&project), session] {
             let run = |request: Request<'_>| call(0, resource, request, &pins);
             for request in [
                 Request::Effective(&empty),

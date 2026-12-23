@@ -1,7 +1,7 @@
 use super::*;
 use crate::client_proof::tests::{pair, verified_genesis};
 use vis_crypto::genesis::{Kind, Participant};
-use vis_store::{NewTurn, SettingScope, SettingStore, TurnStore};
+use vis_store::{NewTurn, SettingStore, TurnStore};
 use vis_store_sqlite::spaces::{
     Spaces,
     membership::{Address, Change::Join, Role::Member},
@@ -10,7 +10,7 @@ use vis_store_sqlite::spaces::{
 // Only the fixture host uses raw storage. Both clients use the same policy;
 // it grants access to the project, so only verified ownership separates them.
 #[test]
-fn private_preferences_survive_moves_without_following_other_members() {
+fn private_preferences_stay_with_the_session_in_every_space() {
     council::with_clients(|clients| {
         let (_, home) = crate::host::runtime::scratch::create("vis-private-settings-").unwrap();
         let path = home.join("sessions");
@@ -30,17 +30,12 @@ fn private_preferences_survive_moves_without_following_other_members() {
                 )
                 .unwrap();
             store
-                .set_scoped_setting(
-                    SettingScope::Session,
-                    id,
-                    "credential",
-                    Some(&"fixture-only".into()),
-                )
+                .set_session_setting(id, "credential", Some(&"fixture-only".into()))
                 .unwrap();
         };
         seed(&legacy);
         store
-            .set_scoped_setting(SettingScope::Session, &legacy, "bash", Some(&false.into()))
+            .set_session_setting(&legacy, "bash", Some(&false.into()))
             .unwrap();
         let gateway = clients.client(0).target.gateway;
         let rows = [0, 1].map(|i| {
@@ -56,8 +51,8 @@ fn private_preferences_survive_moves_without_following_other_members() {
             })
             .unwrap()
             .id;
-        let [first, second] =
-            ["first", "second"].map(|name| store.group_create(&project, name, None).unwrap().id);
+        let [first, second] = ["first", "second"]
+            .map(|name| store.group_create(Some(&rows[0].1), name, None).unwrap().id);
         let [alice, bob] = [0, 1].map(|i| {
             let c = clients.client(i);
             let id = Sessions {
@@ -67,12 +62,7 @@ fn private_preferences_survive_moves_without_following_other_members() {
             }
             .create(c.credential, c.target, c.parties, &input)
             .unwrap();
-            assert!(
-                store
-                    .scoped_settings(SettingScope::Session, &id)
-                    .unwrap()
-                    .is_empty()
-            );
+            assert!(store.session_settings(&id).unwrap().is_empty());
             assert!(
                 store
                     .session_get(&id)
@@ -84,8 +74,9 @@ fn private_preferences_survive_moves_without_following_other_members() {
             id
         });
         seed(&alice);
-        store.session_set_group(&alice, Some(&first)).unwrap();
-        assert!(store.session_set_group(&bob, Some(&first)).is_err());
+        store.session_set_project(&alice, Some(&project)).unwrap();
+        store.group_add_session(&first, &alice).unwrap();
+        assert!(store.group_add_session(&first, &bob).is_err());
         // A shared grant does not make Bob an owner. Give his positive
         // control a distinct private project, not a second owner row.
         let other = store
@@ -111,13 +102,7 @@ fn private_preferences_survive_moves_without_following_other_members() {
         let empty = Settings::new();
         let sid = Resource::Session(&alice);
         let read = |db: &SqliteStore| call(db, 0, sid, Request::Effective(&empty)).unwrap();
-        call(
-            &store,
-            0,
-            Resource::PrivateSpace(&first),
-            Request::Edit(&off),
-        )
-        .unwrap();
+        call(&store, 0, sid, Request::Edit(&off)).unwrap();
         assert!(!read(&store).bash);
         // Match the identities enrolled by with_clients. Both humans and the
         // hosted session join one explicit Space, not the local group.
@@ -159,29 +144,17 @@ fn private_preferences_survive_moves_without_following_other_members() {
                     Request::Edit(&off),
                     Request::Edit(&reset),
                 ] {
-                    assert!(call(db, i, Resource::PrivateSpace(shared.as_str()), request).is_err());
+                    assert!(call(db, i, Resource::Project(shared.as_str()), request).is_err());
                 }
             }
-            assert!(
-                db.scoped_settings(SettingScope::Group, shared.as_str())
-                    .unwrap()
-                    .is_empty()
-            );
-            assert_eq!(
-                db.scoped_settings(SettingScope::Group, &first).unwrap(),
-                Settings::from([("bash".into(), false.into())])
-            );
-            assert!(
-                db.scoped_settings(SettingScope::Group, &second)
-                    .unwrap()
-                    .is_empty()
-            );
+            assert_eq!(db.session_settings(&alice).unwrap()["bash"], false);
         };
         check_shared(&store);
         assert!(!read(&store).bash);
-        store.session_set_group(&alice, Some(&second)).unwrap();
-        assert!(read(&store).bash);
-        call(&store, 0, sid, Request::Edit(&off)).unwrap();
+        store.group_add_session(&second, &alice).unwrap();
+        assert!(!read(&store).bash);
+        store.group_remove_session(&first, &alice).unwrap();
+        assert!(!read(&store).bash);
         drop(store);
         let store = SqliteStore::open(&path).unwrap();
         assert!(!read(&store).bash);
@@ -221,12 +194,7 @@ fn private_preferences_survive_moves_without_following_other_members() {
                 assert!(call(&store, i, Resource::Session(id), request).is_err());
             }
         }
-        assert!(
-            store
-                .scoped_settings(SettingScope::Session, &bob)
-                .unwrap()
-                .is_empty()
-        );
+        assert!(store.session_settings(&bob).unwrap().is_empty());
         assert!(!read(&store).bash);
         for key in ["provider", "account", "credential"] {
             for i in [0, 1] {
@@ -240,10 +208,10 @@ fn private_preferences_survive_moves_without_following_other_members() {
             }
         }
         assert!(call(&store, 0, sid, Request::Edit(&reset)).unwrap().bash);
-        store.session_set_group(&alice, Some(&first)).unwrap();
-        assert!(!read(&store).bash);
+        store.group_add_session(&first, &alice).unwrap();
+        assert!(read(&store).bash);
         for id in [&legacy, &alice, &fork] {
-            let stored = store.scoped_settings(SettingScope::Session, id).unwrap();
+            let stored = store.session_settings(id).unwrap();
             assert_eq!(stored["credential"], "fixture-only");
             assert_eq!(stored.get("bash"), (id != &alice).then_some(&false.into()));
             let pref = store.session_get(id).unwrap().unwrap().model_pref.unwrap();

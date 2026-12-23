@@ -3216,7 +3216,7 @@
                 "type": "string",
                 "const": "groups"
               },
-              "description": "Set to `groups` to add the session groups of the listed projects."
+              "description": "Set to `groups` to add every Space."
             },
             {
               "name": "archived",
@@ -3235,11 +3235,11 @@
           ],
           "tag": "observation",
           "summary": "List projects",
-          "description": "Returns every project the gateway holds, each with its live session count. `owner` limits the answer to one owner and `archived` selects live projects, archived projects, or both. `include=groups` adds the session groups of the listed projects, archived groups included, from one read.",
+          "description": "Returns every project the gateway holds, each with its live session count. `owner` limits the answer to one owner and `archived` selects live projects, archived projects, or both. `include=groups` adds every Space, archived Spaces included, from one read.",
           "section": "Projects",
           "statuses": {
             "200": {
-              "description": "The projects, each with its session count, and with `include=groups` the groups of those projects."
+              "description": "The projects, each with its session count, and with `include=groups` every Space."
             }
           }
         },
@@ -3368,28 +3368,12 @@
               "description": "The ETag of the copy the client holds. A match answers 304 with no body."
             },
             {
-              "name": "project",
-              "in": "query",
-              "schema": {
-                "type": "string"
-              },
-              "description": "The project id. Name this or `root`."
-            },
-            {
-              "name": "root",
-              "in": "query",
-              "schema": {
-                "type": "string"
-              },
-              "description": "The root of a project, for a client that holds no project id."
-            },
-            {
               "name": "owner",
               "in": "query",
               "schema": {
                 "type": "string"
               },
-              "description": "The owner of the project that `root` names. Defaults to `local`."
+              "description": "The owner of the Spaces to return. Absent returns the Spaces of every owner."
             },
             {
               "name": "archived",
@@ -3423,8 +3407,8 @@
             }
           ],
           "tag": "observation",
-          "summary": "List session groups",
-          "description": "Returns the session groups inside one project, by name, with the number of groups, the number of sessions filed across them, and whether another page follows. Name the project by `project` or by `root`; a root that holds no project answers an empty page and never creates one. `archived` selects live groups, archived groups, or both. The response includes a weak ETag. Send it in `If-None-Match`; if it still matches, the gateway returns 304 with no body.",
+          "summary": "List Spaces",
+          "description": "Returns the Spaces by name, with the number of Spaces, the sum of their session counts, and whether another page follows. A session in several Spaces counts in each of them. A Space does not belong to a project. `archived` selects live Spaces, archived Spaces, or both. The response includes a weak ETag. Send it in `If-None-Match`; if it still matches, the gateway returns 304 with no body.",
           "section": "Groups"
         },
         "post": {
@@ -3438,8 +3422,8 @@
           },
           "request_schema": "session_group_create",
           "tag": "mutation",
-          "summary": "Create a session group",
-          "description": "Creates a group inside one project from a name and an optional colour from the closed palette. Name the project by `project_id` or by `root`; a root that holds no project creates that project first. Answers 409 when the project already holds a group of that name, and 400 when the colour is not a palette token.",
+          "summary": "Create a Space",
+          "description": "Creates a Space from a name and an optional colour from the closed palette. Two Spaces can have the same name. Answers 400 when the colour is not a palette token.",
           "section": "Groups"
         }
       },
@@ -3463,12 +3447,12 @@
                   "delete"
                 ]
               },
-              "description": "What happens to the sessions of the group: `detach` keeps them in the project, `delete` deletes them."
+              "description": "What happens to the sessions of the Space: `detach` keeps them, `delete` deletes the sessions that are in no other Space."
             }
           ],
           "tag": "mutation",
-          "summary": "Delete a session group",
-          "description": "Deletes the group and says what becomes of its sessions. `sessions=detach` keeps them in the project, ungrouped; `sessions=delete` deletes them with the group. The body carries the group id, the sessions scattered, the sessions deleted and their count, so a client prunes local state without a re-read.",
+          "summary": "Delete a Space",
+          "description": "Deletes the Space and its Council log. `sessions=detach` keeps its sessions. `sessions=delete` deletes the sessions that are in no other Space; the others only leave. The body carries the group id, the sessions scattered, the sessions deleted and their count, so a client prunes local state without a re-read.",
           "section": "Groups",
           "statuses": {
             "200": {
@@ -3482,8 +3466,8 @@
           "response_schema": "session_group",
           "request_schema": "session_group_edit",
           "tag": "mutation",
-          "summary": "Edit a session group",
-          "description": "Renames, recolours or archives the group. Archiving the group takes its sessions out of sight without stamping them, so unarchiving brings back the same rows. Answers 409 when the new name already exists in the project, and 409 when the call archives a group that holds a busy session.",
+          "summary": "Edit a Space",
+          "description": "Renames, recolours or archives the Space. A session is hidden only when all its Spaces are archived. The sessions are not stamped, so unarchiving brings back the same rows. Answers 409 when the call archives the last open Space of a busy session.",
           "section": "Groups",
           "statuses": {
             "200": {
@@ -3498,23 +3482,35 @@
       "audience": "sdk",
       "operations": {
         "put": {
-          "request": "json",
+          "request": "none",
           "response": "json",
           "response_schema": "session",
-          "request_schema": "session_group_assign",
           "tag": "mutation",
-          "body_required": false,
-          "description": "Assign a session to a group. Omit the body or set `group_id` to null to leave the session ungrouped. An unknown session or group returns 404.",
-          "summary": "Set the group of a session",
+          "summary": "Add a session to a Space",
+          "description": "Adds the session to the Space. Its project and its other Spaces do not change. A repeat has no effect. An unknown session or Space returns 404.",
           "section": "Groups",
           "statuses": {
             "200": {
-              "description": "The session with its new group assignment."
+              "description": "The session with its Spaces."
+            }
+          }
+        },
+        "delete": {
+          "request": "none",
+          "response": "json",
+          "response_schema": "session",
+          "tag": "mutation",
+          "summary": "Take a session out of a Space",
+          "description": "Takes the session out of the Space. The entries it wrote stay in the Council log. A repeat has no effect. An unknown session or Space returns 404.",
+          "section": "Groups",
+          "statuses": {
+            "200": {
+              "description": "The session with its Spaces."
             }
           }
         }
       },
-      "path": "/v1/sessions/:sid/group"
+      "path": "/v1/sessions/:sid/groups/:gid"
     },
     {
       "audience": "sdk",
@@ -4644,7 +4640,7 @@
               "description": "Use `tui` or `web` for slash commands. Default: `web`."
             }
           ],
-          "description": "Create a session in the specified root and optional project or group. A group must belong to the supplied project. Reuse an `idempotency_key` to retry without creating another session. Supply both `provider` and `model` to pin the model. A new session emits `session.created`. When `include` is supplied, the reply includes `attach.epoch` and `attach.cursor`, which is zero. Replay after that cursor only in the same epoch. Replayed events can overlap the snapshot.",
+          "description": "Create a session in the specified root, optional project and optional Spaces. Reuse an `idempotency_key` to retry without creating another session. Supply both `provider` and `model` to pin the model. A new session emits `session.created`. When `include` is supplied, the reply includes `attach.epoch` and `attach.cursor`, which is zero. Replay after that cursor only in the same epoch. Replayed events can overlap the snapshot.",
           "section": "Sessions"
         }
       },
@@ -5323,7 +5319,7 @@
           "response_schema": "council_binding",
           "tag": "observation",
           "summary": "Read the session’s Council binding",
-          "description": "Read the session’s default Council group and current activation ID.",
+          "description": "Read the Spaces of the session and its current activation ID. Each Space has one Council log.",
           "section": "Council",
           "statuses": {
             "200": {
@@ -5338,7 +5334,7 @@
                 "type": "string",
                 "minLength": 1
               },
-              "description": "The Council group to read. The default is the session’s default group."
+              "description": "The Space whose Council log to read. Required when the session is in several Spaces."
             }
           ]
         }
@@ -5621,12 +5617,12 @@
                 "type": "string",
                 "minLength": 1
               },
-              "description": "The Council group to read. The default is the session’s default group."
+              "description": "The Space whose Council log to read. Required when the session is in several Spaces."
             }
           ],
           "tag": "observation",
           "summary": "List Council entries",
-          "description": "Read a page of entries in the session’s Council group. Set `thread_id` to read entries in one thread. Use the returned `after` cursor to continue.",
+          "description": "Read a page of entries in one Council log of the session. Set `thread_id` to read entries in one thread. Use the returned `after` cursor to continue.",
           "section": "Council",
           "statuses": {
             "200": {
@@ -5663,7 +5659,7 @@
           "response_schema": "council_entry",
           "tag": "observation",
           "summary": "Read a Council entry",
-          "description": "Read one entry in the Council group. An entry outside that group returns 404.",
+          "description": "Read one entry in a Council log of the session. An entry outside its logs returns 404.",
           "section": "Council",
           "statuses": {
             "200": {
@@ -5678,7 +5674,7 @@
                 "type": "string",
                 "minLength": 1
               },
-              "description": "The Council group to read. The default is the session’s default group."
+              "description": "The Space whose Council log to read. Required when the session is in several Spaces."
             }
           ]
         }
@@ -5695,7 +5691,7 @@
           "response_schema": "council_members",
           "tag": "observation",
           "summary": "List Council members",
-          "description": "List the members of the session’s Council group and their current status.",
+          "description": "List the members of one Council log of the session and their current status.",
           "section": "Council",
           "statuses": {
             "200": {
@@ -5710,7 +5706,7 @@
                 "type": "string",
                 "minLength": 1
               },
-              "description": "The Council group to read. The default is the session’s default group."
+              "description": "The Space whose Council log to read. Required when the session is in several Spaces."
             }
           ]
         }
@@ -5749,7 +5745,7 @@
                 "type": "string",
                 "minLength": 1
               },
-              "description": "The Council group to read. The default is the session’s default group."
+              "description": "The Space whose Council log to read. Required when the session is in several Spaces."
             }
           ],
           "tag": "observation",
@@ -5798,7 +5794,7 @@
           "response_schema": "council_watch_task",
           "tag": "observation",
           "summary": "Watch for subagent requests and pings",
-          "description": "Create a Task that waits for committed subagent requests after the supplied cursor, or for a ping to this session in its Council group. Omit the cursor to read all open requests. The Task takes waiting pings, so the next model call does not show them again. If requests or pings already match, the Task includes the batch in its result.",
+          "description": "Create a Task that waits for committed subagent requests after the supplied cursor, or for a ping to this session in any of its Council logs. Omit the cursor to read all open requests. The Task takes waiting pings, so the next model call does not show them again. If requests or pings already match, the Task includes the batch in its result.",
           "section": "Council",
           "statuses": {
             "200": {
@@ -7690,7 +7686,7 @@
               "schema": {
                 "type": "string"
               },
-              "description": "The destination root directory. It defaults to the project directory of the group or to the gateway directory."
+              "description": "The destination root directory. It defaults to the directory of the client or to the gateway directory."
             },
             {
               "name": "group_id",
@@ -9351,7 +9347,7 @@
     },
     {
       "name": "Groups",
-      "description": "Session groups inside a project."
+      "description": "Spaces, which hold sessions of any project."
     },
     {
       "name": "Settings",
@@ -9387,7 +9383,7 @@
     "child-id": "The session id of the subagent.",
     "cid": "The client id.",
     "entry-id": "The id of the Council entry.",
-    "gid": "The session group id.",
+    "gid": "The Space ID.",
     "id": "The setting id.",
     "idx": "The position of the attachment in the iteration, from 0.",
     "iid": "The iteration id.",
@@ -11194,12 +11190,6 @@
         "color": {
           "type": "string"
         },
-        "project_id": {
-          "type": "string"
-        },
-        "root": {
-          "type": "string"
-        },
         "owner_id": {
           "type": "string"
         }
@@ -11219,17 +11209,6 @@
         },
         "archived": {
           "type": "boolean"
-        }
-      }
-    },
-    "session_group_assign": {
-      "type": "object",
-      "properties": {
-        "group_id": {
-          "type": [
-            "string",
-            "null"
-          ]
         }
       }
     },
@@ -12927,11 +12906,14 @@
             "null"
           ]
         },
-        "group_id": {
-          "type": [
-            "string",
-            "null"
-          ]
+        "group_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true,
+          "description": "The IDs of the Spaces that hold the session, in the order they were joined."
         },
         "favorite_rank": {
           "type": [
@@ -13279,7 +13261,7 @@
         "project_id",
         "project_name",
         "project_position",
-        "group_id",
+        "group_ids",
         "favorite_rank",
         "archived_at",
         "origin",
@@ -13469,18 +13451,18 @@
           }
         },
         "session_groups": {
-          "description": "Head of an uncut, active list only: the live groups of every project.",
+          "description": "Head of an uncut, active list only: the live Spaces.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/session_group"
           }
         },
         "session_group_page": {
-          "description": "Head of a grouped=aside list cut to one project: its page of groups in the same archive view and group window.",
+          "description": "Head of a grouped=aside list: its page of Spaces in the same archive view and group window.",
           "$ref": "#/$defs/session_group_page"
         },
         "grouped": {
-          "description": "The sessions filed in a group, outside the page, on the head of a grouped=aside list. It is null on a later page. With `shelf_limit`, each group has its first `shelf_limit` sessions here.",
+          "description": "The sessions filed in a Space, outside the page, on the head of a grouped=aside list. A session in several Spaces is here once. It is null on a later page. With `shelf_limit`, each Space has its first `shelf_limit` sessions here.",
           "type": [
             "array",
             "null"
@@ -17011,14 +16993,17 @@
           "type": "string",
           "description": "The kind of client that requests the session."
         },
-        "group_id": {
+        "group_ids": {
           "type": [
-            "string",
+            "array",
             "null"
           ],
-          "pattern": "^[A-Fa-f0-9]{8}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{12}$",
-          "format": "uuid",
-          "description": "The ID of an existing session group. Omit this field or send null to start without a group."
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Fa-f0-9]{8}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{12}$",
+            "format": "uuid"
+          },
+          "description": "The IDs of the Spaces to add the session to. Omit this field or send null to start outside every Space."
         },
         "sources": {
           "type": [
@@ -17062,7 +17047,7 @@
             "string",
             "null"
           ],
-          "description": "The project to assign on creation. A supplied group must belong to this project."
+          "description": "The project to assign on creation."
         }
       },
       "anyOf": [
@@ -17966,7 +17951,7 @@
           }
         },
         "session_groups": {
-          "description": "With include=groups only: every group of the listed projects, archived ones included.",
+          "description": "With include=groups only: every Space, archived ones included.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/session_group"
@@ -18144,15 +18129,8 @@
           "type": "string",
           "minLength": 1
         },
-        "project_id": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
+        "owner_id": {
+          "type": "string"
         },
         "name": {
           "type": "string"
@@ -18196,22 +18174,14 @@
       },
       "required": [
         "id",
+        "owner_id",
         "name"
-      ]
+      ],
+      "description": "A Space. It has its own Council log and holds sessions of any project."
     },
     "session_group_page": {
       "type": "object",
       "properties": {
-        "project_id": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "groups": {
           "type": "array",
           "items": {
@@ -21362,8 +21332,14 @@
         "project_id": {
           "type": "string"
         },
-        "group_id": {
-          "type": "string"
+        "group_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true,
+          "description": "The IDs of the Spaces that hold the session, in the order they were joined."
         }
       }
     },
@@ -24544,11 +24520,14 @@
             "null"
           ]
         },
-        "group_id": {
-          "type": [
-            "string",
-            "null"
-          ]
+        "group_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true,
+          "description": "The IDs of the Spaces that hold the session, in the order they were joined."
         },
         "origin": {
           "$ref": "#/$defs/session_origin"
@@ -24566,7 +24545,7 @@
         "title",
         "goal",
         "external_id",
-        "group_id",
+        "group_ids",
         "origin"
       ]
     }

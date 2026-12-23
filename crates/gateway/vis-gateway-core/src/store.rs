@@ -86,7 +86,7 @@ pub struct ProjectPatch {
 #[derive(Clone, Debug, Serialize)]
 pub struct Group {
     pub id: String,
-    pub project_id: String,
+    pub owner_id: String,
     pub name: String,
     pub color: String,
     pub active_at: i64,
@@ -132,7 +132,8 @@ pub struct Session {
     pub owner_id: Option<String>,
     pub project_id: Option<String>,
     pub project_position: i64,
-    pub group_id: Option<String>,
+    /// Every Space that holds the session.
+    pub group_ids: Vec<String>,
     pub favorite_rank: Option<i64>,
     pub archived_at: Option<i64>,
     pub origin: Option<Value>,
@@ -171,7 +172,7 @@ pub struct SessionCreation {
 pub struct NewSession {
     pub root: Option<String>,
     pub project_id: Option<String>,
-    pub group_id: Option<String>,
+    pub group_ids: Vec<String>,
     pub channel: Option<String>,
     pub runtime_id: Option<String>,
     pub external_id: Option<String>,
@@ -192,7 +193,6 @@ pub enum SessionPatch {
     Favorite(bool),
     Archive(bool),
     Project(Option<String>),
-    Group(Option<String>),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -266,7 +266,6 @@ pub struct ArtifactBytes {
 pub enum SettingOwner {
     Global,
     Project(String),
-    Group(String),
     Session(String),
 }
 
@@ -331,10 +330,12 @@ pub trait Store {
         project_members(id: String) -> Vec<String>;
         project_reorder(id: String, order: Vec<String>) -> usize;
         group_get(id: String) -> Option<Group>;
-        group_list(project: Option<String>, archive: Archive) -> Vec<Group>;
-        group_create(project: String, name: String, color: Option<String>) -> Group;
+        group_list(owner: Option<String>, archive: Archive) -> Vec<Group>;
+        group_create(owner: Option<String>, name: String, color: Option<String>) -> Group;
         group_patch(id: String, patch: GroupPatch) -> Option<Group>;
         group_members(id: String) -> Vec<String>;
+        group_add_session(id: String, session: String) -> bool;
+        group_remove_session(id: String, session: String) -> bool;
         group_delete(id: String, delete_sessions: bool) -> GroupDeletion;
         session_get(id: String) -> Option<SessionFacts>;
         session_list(filter: SessionLookup) -> Vec<SessionFacts>;

@@ -130,7 +130,7 @@ Use `/cd` to see where Bash, file tools, and search start. Pass an existing dire
 /cd ~/projects/api
 ```
 
-The change takes effect next turn and leaves files in place. A session in a project moves to the new directory's project, or leaves its project and Private Space if the directory has no project.
+The change takes effect next turn and leaves files in place. A session in a project moves to the new directory's project, or leaves its project if the directory has no project. Its Private Spaces do not change.
 
 ## Keep temporary files separate
 
@@ -215,7 +215,7 @@ Press **Esc** or **Ctrl+G**. Vis moves queued messages into one draft. Submit it
 
 ## Find a saved session
 
-Search titles or conversation text. Results show project, Private Space, and status (`IDLE`, `NEW`, or `LIVE`). Project and space filters also apply to recent sessions. Select several spaces to match any of them within the project.
+Search titles or conversation text. Results show project, Private Space, and status (`IDLE`, `NEW`, or `LIVE`).
 
 Messages appear to the right, or below the list on a phone or narrow app window. Matches highlight search terms. Before you type or when no message matches, you see recent messages.
 
@@ -228,8 +228,6 @@ Recent sessions appear first. Text search includes archives. The count is under 
 | Menu | Scope |
 |---|---|
 | **Machine** | Appears when you add more than one machine. Choose one that answers. |
-| **Project** | Choose one project. **All projects** clears the space filter. |
-| **Private Spaces** | Appears when the project has Private Spaces. The menu stays open for multiple selections. Clear the selection to show all spaces. |
 
 The dialog previews the first result. Select another to preview it. Select it again, choose **Open**, or choose a message to open it. Before typing, one click opens a recent session. Close with **Esc** or the close button.
 
@@ -263,25 +261,28 @@ The fork keeps the selected turn and all turns before it. Each turn starts with 
 |---|---|
 | Conversation | The copied turns, with the work that Vis did and the files attached to them |
 | Title | The original title, then `(fork)`. Rename the fork to tell the two sessions apart |
-| Project and Private Space | The same as the original session |
-| Settings | Your global, project, and [Private Space settings](configuration.md#project-private-space-and-session-settings), without the settings that you changed for the original session only |
+| Project and Private Spaces | The same as the original session |
+| Settings | Your global and [project settings](configuration.md#project-and-session-settings), without the settings that you changed for the original session only |
 | A turn that still runs | The turn as it is at the moment of the fork. The copy shows **Forked from this point.** The turn continues in the original session |
 
 ## Organize sessions into Private Spaces
 
-A Private Space is a named place for sessions in one project. It shows a name, color, and count. Expand or collapse it. A session can belong to one Private Space at a time. See [how Council picks a log](council.md#local-council-scope-and-history).
+A Private Space is a named place for sessions. It shows a name, color, and count. Expand or collapse it. It does not belong to a project, so it can hold sessions of several projects. A session keeps its one project and can be in several Private Spaces. Each space has [its own Council log](council.md#local-council-scope-and-history).
 
 | Action | Desktop or phone |
 |---|---|
-| Create | Project header **⋮**, then **New Private Space** |
-| Manage | Header menu to rename, recolor, archive, delete, or file sessions on the page |
-| Find archived spaces | Choose **Show archived Private Spaces** in the project menu |
-| Move sessions | **Move to...** or drag the row to a space header |
+| Create | **Spaces** header **⋮**, then **New Space** |
+| Manage | The menu of the space: rename, recolor, archive, delete, or select its sessions |
+| Find archived spaces | Choose **Show archived Spaces** in the **Spaces** menu |
+| Add a session | **Spaces…** in the session menu, or drag the row to a space. It stays in its other spaces. |
+| Take a session out | **Remove from Space** on its row in that space, or clear its mark in **Spaces…** |
+| Start a session in a space | **New session in …** in the menu of the space. The menu names the project it uses. |
 
-When deleting a Private Space, choose whether to delete its sessions or return them to the project outside any space.
+When deleting a Private Space, choose whether to delete its sessions or keep them. Sessions that are also in another space are never deleted.
+A session is hidden with its spaces only when all of them are archived.
 
 Existing named Groups appear as Private Spaces, including empty and archived ones. They keep
-their IDs, project, sessions, and settings. Private Spaces stay local and work without federation.
+their IDs, sessions, and Council logs. Settings saved on a Group move to its sessions. Private Spaces stay local and work without federation.
 Creating one does not create a shared space or invite anyone.
 
 ## Rename, star, archive, or delete a session
@@ -400,7 +401,7 @@ The command imports into the current folder by default.
 | Option | Effect |
 |---|---|
 | `--root DIR` | Use `DIR` as the project folder. |
-| `--group ID` | Import into the Private Space with that local group ID. Without `--root`, use the space's project folder. |
+| `--group ID` | Import into the Private Space with that local group ID. A space has no folder of its own. |
 | `--key KEY` | Import once. Repeating the key prints the first session. |
 
 The import uses the new computer's permissions. **Session snapshot limit** defaults to 1 GiB. See [snapshot contents, limits, and API calls](sessions-api.md#save-and-restore-a-session-snapshot).

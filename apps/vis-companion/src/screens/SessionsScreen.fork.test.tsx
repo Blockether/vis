@@ -28,7 +28,7 @@ describe('forking a session from its list row', () => {
           groups: [
             {
               id: groupId,
-              project_id: null,
+              owner_id: 'local',
               name: 'Forks',
               color: 'blue',
               session_count: 1,

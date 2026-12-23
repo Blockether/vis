@@ -1,4 +1,4 @@
-"""Local session groups, shown as Private Spaces."""
+"""Local session groups, shown as Spaces."""
 
 from __future__ import annotations
 
@@ -22,11 +22,11 @@ def _council(raw: dict, maker: Maker) -> _vis.Council:
 
 
 class Group(Entity):
-    """A Private Space in one project. Its ID is a local session group ID."""
+    """A Space. It has its own Council log and holds sessions of any project."""
 
     name: str = field("name", "The group name.")
     color: str | None = field("color", "The color of the group.", None)
-    project_id: str | None = field("project_id", "The id of the project.", None)
+    owner_id: str | None = field("owner_id", "The id of the owner.", None)
     session_count: int = field(
         "session_count", "The number of sessions in the group.", 0
     )
@@ -40,7 +40,7 @@ class Group(Entity):
 
     @property
     def is_archived(self) -> bool:
-        """Return True when the Private Space is archived."""
+        """Return True when the Space is archived."""
         return self.archived_at is not None
 
     @classmethod
@@ -48,11 +48,9 @@ class Group(Entity):
     def list(
         cls,
         *,
-        root: str | None = None,
-        project_id: str | None = None,
         archived: str = "exclude",
     ) -> builtins.list[Group]:
-        """List Private Spaces in one project, selected by root or project ID."""
+        """List Spaces by name."""
         ...
 
     @classmethod
@@ -62,7 +60,7 @@ class Group(Entity):
         result=lambda raw, maker: maker.make(Group, raw),
     )
     def get(cls, id: str) -> Group:
-        """Get the Private Space with this local group ID."""
+        """Get the Space with this local group ID."""
         ...
 
     @classmethod
@@ -75,11 +73,9 @@ class Group(Entity):
         cls,
         name: str,
         *,
-        root: str | None = None,
-        project_id: str | None = None,
         color: str | None = None,
     ) -> Group:
-        """Create a Private Space."""
+        """Create a Space."""
         ...
 
     @classmethod
@@ -92,11 +88,9 @@ class Group(Entity):
         cls,
         name: str,
         *,
-        root: str | None = None,
-        project_id: str | None = None,
         color: str | None = None,
     ) -> Group:
-        """Get or create a Private Space with this name."""
+        """Get the first Space with this name, or create it."""
         ...
 
     @operation(
@@ -109,15 +103,15 @@ class Group(Entity):
         color: str | None = None,
         archived: bool | None = None,
     ) -> Group:
-        """Change this Private Space and return its new data."""
+        """Change this Space and return its new data."""
         ...
 
     @operation("Group.delete", kind="method")
     def delete(self, *, delete_sessions: bool = False) -> SessionGroupDeleted:
-        """Delete this Private Space and, if requested, its sessions."""
+        """Delete this Space and, if requested, the sessions that are in no other Space."""
         ...
 
     @operation("Group.council", kind="method", result=_council)
     def council(self) -> _vis.Council:
-        """Get the Council for this Private Space."""
+        """Get the Council for this Space."""
         ...

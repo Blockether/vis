@@ -20,7 +20,7 @@ function show(isDesk: boolean, isHeld: boolean) {
   vi.mocked(useDeskRail).mockReturnValue(isDesk);
   const off = onSpaceReveal(id => isHeld && id === 'brief');
   const [onBack, setError] = [vi.fn(), vi.fn()];
-  const session = { id: 's1', project_id: 'p', root: '/work', group_id: 'brief' } as Args[2];
+  const session = { id: 's1', project_id: 'p', root: '/work', group_ids: ['away', 'brief'] } as Args[2];
   const { result } = renderHook(() =>
     useSessionSpaces({ base: 'b' } as Args[0], 's1', session, vi.fn(), false, onBack, setError));
   act(() => result.current?.show());

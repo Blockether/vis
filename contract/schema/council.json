@@ -165,9 +165,12 @@
     "session_context": {
       "type": "object",
       "properties": {
-        "default_group_id": {
-          "type": "string",
-          "minLength": 1
+        "group_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         },
         "pending_replies": {
           "type": "array",
@@ -178,7 +181,7 @@
         }
       },
       "required": [
-        "default_group_id",
+        "group_ids",
         "pending_replies"
       ],
       "additionalProperties": false
@@ -186,9 +189,12 @@
     "binding": {
       "type": "object",
       "properties": {
-        "default_group_id": {
-          "type": "string",
-          "minLength": 1
+        "group_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         },
         "activation_id": {
           "type": [
@@ -199,7 +205,7 @@
         }
       },
       "required": [
-        "default_group_id",
+        "group_ids",
         "activation_id"
       ],
       "additionalProperties": false

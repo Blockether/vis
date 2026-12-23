@@ -13,11 +13,12 @@ fn private_pages_do_not_change_when_another_owner_writes() {
     let seed = |owner: &Binding, key: &str, at: i64| {
         store.write(|db| {
             db.execute("INSERT INTO project(id,owner_id,name,created_at) VALUES(?1,?2,?1,?3)",params![key,owner.row,at])?;
-            db.execute("INSERT INTO session_group(id,project_id,name,color,created_at) VALUES(?1,?1,?1,'blue',?2)",params![key,at])?;
+            db.execute("INSERT INTO session_group(id,owner_id,name,color,created_at) VALUES(?1,?3,?1,'blue',?2)",params![key,at,owner.row])?;
             for i in 1..=2 {
                 let id=format!("{key}-{i}");
                 db.execute("INSERT INTO session_root(id,root,created_at) VALUES(?1,'/'||?1,?2)",params![id,at])?;
-                db.execute("INSERT INTO session_soul(id,owner_id,project_id,group_id,created_at,claimed_at,project_position) VALUES(?1,?2,?3,?3,?4,?4,?5)",params![id,owner.row,key,at,i])?;
+                db.execute("INSERT INTO session_soul(id,owner_id,project_id,created_at,claimed_at,project_position) VALUES(?1,?2,?3,?4,?4,?5)",params![id,owner.row,key,at,i])?;
+                db.execute("INSERT INTO session_group_member(group_id,session_id,added_at) VALUES(?1,?2,?3)",params![key,id,at])?;
                 db.execute("INSERT INTO session_state(id,session_soul_id,root_id,title,version,created_at) VALUES(?1,?1,?1,?1,0,?2)",params![id,at])?;
                 db.execute("INSERT INTO session_turn_soul(id,session_state_id,position,user_request,created_at) VALUES(?1,?1,1,'question '||?1,?2)",params![id,at])?;
                 db.execute("INSERT INTO session_turn_state(id,session_turn_soul_id,version,status,created_at) VALUES(?1,?1,0,'done',?2)",params![id,at])?;
@@ -135,7 +136,8 @@ fn private_pages_do_not_change_when_another_owner_writes() {
         assert_eq!(b.browse(&store, query).unwrap().total, 0);
     }
     // Inconsistent filing must not add another owner's session to group counts.
-    store.write(|db| { db.execute_batch("UPDATE session_soul SET group_id='alice',project_id='alice',project_position=3 WHERE id='bob-1'; UPDATE session_soul SET group_id='alice' WHERE id='bob-2';")?;Ok(()) }).unwrap();
+    store.write(|db| { db.execute_batch("UPDATE session_soul SET project_id='alice',project_position=3 WHERE id='bob-1';
+        INSERT INTO session_group_member(group_id,session_id,added_at) VALUES('alice','bob-1',9),('alice','bob-2',9);")?;Ok(()) }).unwrap();
     assert_eq!(before, pages());
     assert_eq!(b.browse(&store, base).unwrap().total, 0);
     for limit in [0, 101] {

@@ -2399,8 +2399,10 @@ class Project(TypedDict):
 
 
 class SessionGroupRecord(TypedDict):
+    """A Space. It has its own Council log and holds sessions of any project."""
+
     id: str
-    project_id: NotRequired[str | None]
+    owner_id: str
     name: str
     color: NotRequired[str | None]
     active_at: NotRequired[int | None]
@@ -2426,7 +2428,6 @@ class ProjectSessionsMoved(TypedDict):
 
 
 class SessionGroupPage(TypedDict):
-    project_id: NotRequired[str | None]
     groups: list[SessionGroupRecord]
     total: NotRequired[int]
     session_total: NotRequired[int]
@@ -3375,7 +3376,7 @@ class SessionRecord(TypedDict):
     project_id: str | None
     project_name: str | None
     project_position: int | None
-    group_id: str | None
+    group_ids: list[str]
     favorite_rank: float | None
     archived_at: int | None
     origin: SessionOrigin
@@ -3666,7 +3667,7 @@ class SessionCreatedMinimal(TypedDict):
     title: str | None
     goal: None | SessionGoal
     external_id: str | None
-    group_id: str | None
+    group_ids: list[str]
     origin: SessionOrigin
     project_id: NotRequired[str | None]
 
@@ -3865,7 +3866,7 @@ class HistoryText(TypedDict):
 
 
 class CouncilBinding(TypedDict):
-    default_group_id: str
+    group_ids: list[str]
     activation_id: str | None
 
 
@@ -5874,7 +5875,7 @@ class SessionCreatedData(TypedDict):
 
     root: NotRequired[str]
     project_id: NotRequired[str]
-    group_id: NotRequired[str]
+    group_ids: NotRequired[list[str]]
     schema: int
     ts: int
 
@@ -6442,6 +6443,7 @@ RESPONSE_TYPES: dict[str, str] = {
     "DELETE /v1/secrets/:name/cache": "SdkFsBoolean",
     "DELETE /v1/session-groups/:gid": "SessionGroupDeleted",
     "DELETE /v1/sessions/:sid/client-extensions": "EmptyObject",
+    "DELETE /v1/sessions/:sid/groups/:gid": "SessionRecord",
     "DELETE /v1/sessions/:sid/secrets/:name": "SdkFsBoolean",
     "DELETE /v1/sessions/:sid/turns/:tid": "TurnCancel",
     "DELETE /v1/sessions/:sid/views/input/:view-id": "EmptyObject",
@@ -6685,7 +6687,7 @@ RESPONSE_TYPES: dict[str, str] = {
     "POST /v1/web/launches": "WebLaunch",
     "POST /v1/web/launches/redeem": "WebLaunchGrant",
     "PUT /v1/sessions/:sid/client-extensions": "EmptyObject",
-    "PUT /v1/sessions/:sid/group": "SessionRecord",
+    "PUT /v1/sessions/:sid/groups/:gid": "SessionRecord",
     "PUT /v1/sessions/:sid/iterations/:iid/attachments/:idx/agent-note": "AgentNote",
     "PUT /v1/sessions/:sid/iterations/:iid/attachments/:idx/visualization": "VisualizationState",
     "PUT /v1/sessions/:sid/read": "SessionRead",

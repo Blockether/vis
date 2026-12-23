@@ -129,7 +129,7 @@ describe('settings the open session decides elsewhere', () => {
       revision: 'toggles-1',
       groups: [{
         id: 'sandbox', title: 'Sandbox', toggles: [
-          { ...backend, overridden_by: { scope: 'group', value: 'off' } },
+          { ...backend, overridden_by: { scope: 'session', value: 'off' } },
           {
             id: 'bash', label: 'Bash commands', type: 'boolean', enabled: true,
             source: 'global', is_override: true, overridden_by: { scope: 'project', enabled: false },
@@ -153,7 +153,7 @@ describe('settings the open session decides elsewhere', () => {
     expect(screen.getByRole('combobox', { name: 'Sample mode' })).toBeDisabled();
     // One word beside each locked label; the reason is its tooltip.
     expect(screen.getAllByText('(locked)').map((mark) => mark.title)).toEqual([
-      'Private Space settings set this to off for this session. Change it in Private Space settings.',
+      'Session settings set this to off for this session. Change it in Session settings.',
       'Project settings turn this off for this session. Change it in Project settings.',
     ]);
     expect(screen.getByRole('switch', { name: 'Alerts: on' })).toBeEnabled();

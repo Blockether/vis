@@ -112,7 +112,7 @@ describe('rows out of sight on the sessions list', () => {
 
       // Every row now lies below the fold, the way rows arrive when a project opens.
       rowTop = 900;
-      fireEvent.click(screen.getAllByRole('button', { name: /^Collapse / })[0]);
+      fireEvent.click(screen.getAllByRole('button', { name: /^Collapse (?!Spaces)/ })[0]);
       fireEvent.click(await screen.findByRole('button', { name: /^Expand / }));
       await waitFor(() => expect(list).toHaveAttribute('data-rows-settled'));
       await frames(4);

@@ -3,92 +3,98 @@ import { DropdownMenuItem, DropdownMenuNote } from '@/components/ui/dropdown-men
 import { NewGroupIcon, ProjectsIcon } from './icons';
 import type { Session, SessionGroup } from '../lib/types';
 import type { GatewayClient } from '../lib/gateway';
+import { sessionSpaces } from '../lib/fleet';
 import { groupSwatch } from '../lib/group-colors';
 import { notifySpaceChange } from '../lib/space-changes';
 
+type SpacesClient = Pick<GatewayClient, 'base' | 'listSessionGroups' | 'setSessionInGroup'>;
+
 export type SessionSpaces = {
-  client: Pick<GatewayClient, 'base' | 'session' | 'listSessionGroups' | 'assignSessionGroup'>;
+  client: SpacesClient;
   session: Session;
   update: (row: Session) => void;
-  /** Brings the Space of this session into view. */
+  /** Brings a Space of this session into view. */
   show?: () => void;
 };
 
-const changed = 'The session changed. Reopen the menu and try again.';
-
-async function changeSpace(
-  client: SessionSpaces['client'], session: Session, id: string | null | undefined, signal: AbortSignal,
-) {
-  if (!session.root || !session.project_id) return;
-  if (id === undefined) {
-    const page = await client.listSessionGroups(session.root, signal);
-    if (page.project_id !== session.project_id) throw new Error(changed);
-    return { groups: page.groups.filter(space => space.project_id === session.project_id &&
-      space.archived_at == null && space.id !== session.group_id) };
-  }
-  const current = await client.session(session.id, signal);
-  if (signal.aborted) return;
-  if (current.id !== session.id || current.project_id !== session.project_id ||
-    current.root !== session.root || current.group_id !== session.group_id || current.archived_at != null) {
-    throw new Error(changed);
-  }
-  const row = await client.assignSessionGroup(session.id, id);
-  if (signal.aborted) return;
-  notifySpaceChange(client.base, session.root, row);
-  return { row };
+/** The live Spaces of the machine as menu rows. A Space in `memberOf` says that it is added. */
+export function SpaceList({ client, memberOf, disabled, onSelect }: {
+  client: Pick<GatewayClient, 'listSessionGroups'>;
+  memberOf: readonly string[];
+  disabled?: boolean;
+  onSelect: (space: SessionGroup, isMember: boolean) => void;
+}) {
+  const [spaces, setSpaces] = useState<SessionGroup[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const control = new AbortController();
+    client.listSessionGroups(control.signal).then(
+      (page) => { if (!control.signal.aborted) setSpaces(page.groups); },
+      () => { if (!control.signal.aborted) setFailed(true); },
+    );
+    return () => control.abort();
+  }, [client]);
+  if (failed) return <DropdownMenuNote role="status">Could not read the Spaces. Try again.</DropdownMenuNote>;
+  if (spaces === null) return <DropdownMenuNote role="status">Reading the Spaces…</DropdownMenuNote>;
+  if (spaces.length === 0) return <DropdownMenuNote role="status">No Spaces yet. Create one in the session list.</DropdownMenuNote>;
+  const added = new Set(memberOf);
+  return spaces.map((space) => {
+    const isMember = added.has(space.id);
+    return (
+      <DropdownMenuItem
+        size="sm"
+        key={space.id}
+        role="menuitemcheckbox"
+        aria-checked={isMember}
+        title={space.name}
+        meta={isMember ? 'Added' : undefined}
+        disabled={disabled}
+        icon={<span aria-hidden className={`size-2.5 shrink-0 ${groupSwatch(space.color)}`} />}
+        onSelect={() => onSelect(space, isMember)}
+      />
+    );
+  });
 }
 
-function useSpaceActions({ client, session, update }: SessionSpaces, close: () => void) {
-  const [choices, setChoices] = useState<SessionGroup[] | null>(null);
-  const [message, setMessage] = useState('');
+/** Every Space with its mark for one session. A press adds the session or takes it out. */
+export function SpaceChoices({ client, session, update }: Omit<SessionSpaces, 'show'>) {
   const [busy, setBusy] = useState(false);
-  const request = useRef<AbortController | null>(null);
-  useEffect(() => () => { request.current?.abort(); }, [client]);
-
-  function run(id?: string | null) {
-    if (request.current || !session.root || !session.project_id) return;
-    const controller = new AbortController();
-    const { signal } = controller;
-    request.current = controller;
+  const [message, setMessage] = useState('');
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    return () => { live.current = false; };
+  }, []);
+  const toggle = (space: SessionGroup, isMember: boolean) => {
     setBusy(true);
     setMessage('');
-    void changeSpace(client, session, id, signal).then(result => {
-      if (signal.aborted || !result) return;
-      if (result.groups) {
-        setChoices(result.groups);
-        if (!result.groups.length) setMessage('No other Spaces in this project.');
-      } else {
-        update(result.row);
-        close();
-      }
-    }, (cause: unknown) => {
-      if (!signal.aborted) setMessage(cause instanceof Error && cause.message === changed ? changed : 'Could not access Spaces. Try again.');
+    void client.setSessionInGroup(session.id, space.id, !isMember).then((row) => {
+      notifySpaceChange(client.base, row);
+      if (live.current) update(row);
+    }, () => {
+      if (live.current) setMessage('That did not reach the machine. Try again.');
     }).finally(() => {
-      request.current = null;
-      if (!signal.aborted) setBusy(false);
+      if (live.current) setBusy(false);
     });
-  }
-  return { choices, setChoices, busy, message, run };
+  };
+  return (
+    <>
+      <SpaceList client={client} memberOf={sessionSpaces(session)} disabled={busy} onSelect={toggle} />
+      {message && <DropdownMenuNote role="status">{message}</DropdownMenuNote>}
+    </>
+  );
 }
 
 export function SessionSpaceActions({ spaces, onClose }: { spaces: SessionSpaces; onClose: () => void }) {
-  const { choices, setChoices, busy, message, run } = useSpaceActions(spaces, onClose);
-  const linked = Boolean(spaces.session.group_id);
+  const [isOpen, setIsOpen] = useState(false);
+  const isFiled = sessionSpaces(spaces.session).length > 0;
   return (
     <>
-      <DropdownMenuItem size="sm" title={linked ? 'Move to Space…' : 'Add to Space…'}
-        icon={<NewGroupIcon className="size-3.5" />} disabled={busy} aria-expanded={Boolean(choices?.length)}
-        onSelect={() => choices?.length ? setChoices(null) : void run()} />
-      {choices?.map(space => (
-        <DropdownMenuItem size="sm" key={space.id} title={space.name} disabled={busy}
-          icon={<span aria-hidden className={`size-2.5 shrink-0 ${groupSwatch(space.color)}`} />}
-          onSelect={() => void run(space.id)} />
-      ))}
-      {linked && spaces.show && <DropdownMenuItem size="sm" title="Show in Spaces"
+      <DropdownMenuItem size="sm" title="Spaces…" icon={<NewGroupIcon className="size-3.5" />}
+        aria-expanded={isOpen} onSelect={() => setIsOpen(!isOpen)} />
+      {isOpen && <SpaceChoices client={spaces.client} session={spaces.session} update={spaces.update} />}
+      {isFiled && spaces.show && <DropdownMenuItem size="sm" title="Show in Spaces"
         icon={<ProjectsIcon className="size-3.5" />} onSelect={() => { onClose(); spaces.show?.(); }} />}
-      {linked && <DropdownMenuItem size="sm" title="Remove from Space" disabled={busy}
-        icon={<ProjectsIcon className="size-3.5" />} onSelect={() => void run(null)} />}
-      {message && <DropdownMenuNote role="status">{message}</DropdownMenuNote>}
     </>
   );
 }

@@ -144,7 +144,7 @@ def test_council_pages_and_messages_keep_the_handle_binding(is_async):
             )
         )
         if suffix == "":
-            return 200, {"default_group_id": "team", "activation_id": None}
+            return 200, {"group_ids": ["team"], "activation_id": None}
         if suffix == "/entries/2" or method == "POST":
             return 200, entry
         return 200, {
@@ -183,11 +183,11 @@ def test_council_pages_and_messages_keep_the_handle_binding(is_async):
                 assert council.wake("ping", idempotency_key="once").thread_id == 1
     assert requests == [
         ("GET", "", {}, None),
-        ("GET", "/entries/2", {"group_id": ["team"]}, None),
+        ("GET", "/entries/2", {}, None),
         (
             "GET",
             "/entries",
-            {"group_id": ["team"], "thread_id": ["1"], "after": ["1"], "limit": ["3"]},
+            {"thread_id": ["1"], "after": ["1"], "limit": ["3"]},
             None,
         ),
         (

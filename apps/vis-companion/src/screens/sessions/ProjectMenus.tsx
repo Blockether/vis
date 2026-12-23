@@ -1,4 +1,3 @@
-import type { GatewayClient } from '../../lib/gateway';
 import { useEffect, useState } from 'react';
 import {
   DropdownMenu,
@@ -28,6 +27,7 @@ import { menuPosition, pointerAnchor } from '../../lib/anchored-menu';
 import { sessionTitle } from '../../lib/draft-messages';
 import { sessionIsArchived } from '../../lib/fleet';
 import { GROUP_COLORS, groupColor, groupSwatch } from '../../lib/group-colors';
+import { SpaceChoices, SpaceList } from '../../components/SessionSpaceActions';
 import { creationKey } from './creation-key';
 import { fromProjectMenu, type MenuStep } from './project-actions';
 import type { Session } from '../../lib/types';
@@ -40,11 +40,6 @@ function rowTitle(session: Session): string {
   return sessionTitle(session.title);
 }
 
-/** A group's colour where no rail carries it: one mark, beside a group's name in a menu. */
-function Swatch({ color }: { color: string | null }) {
-  return <span aria-hidden className={`size-2.5 shrink-0 ${groupSwatch(color)}`} />;
-}
-
 /** The one field a group action needs, committed by Enter or by the cell beside it. */
 function NameForm({
   label,
@@ -54,7 +49,7 @@ function NameForm({
   onChange,
   onCommit,
 }: {
-  /** What is being typed, for a reader who cannot see the field: `Private Space name`. */
+  /** What is being typed, for a reader who cannot see the field: `Space name`. */
   label: string;
   value: string;
   /** The verb on the commit: `Create`. */
@@ -86,99 +81,47 @@ function NameForm({
   );
 }
 
-export function MoveSessionMenu({ view }: { view: ProjectView }) {
-  const { bands } = view.groupBands;
-  const {
-    moveMenu, setMoveMenu, moveFailure, moveBusy, moving, moveSource, moveChoicesRef, moveSession,
-  } = view.moveSession;
-  if (!moveSource || !moveMenu) return null;
+export function SessionSpacesMenu({ view }: { view: ProjectView }) {
+  const { conn, getClient } = view.projectSource;
+  const { spaceMenu, setSpaceMenu, spaceSource } = view.spaceMenu;
+  if (!spaceSource || !spaceMenu) return null;
   return (
-    <DropdownMenu open onOpenChange={() => {
-      if (!moving.current) setMoveMenu(null);
-    }}>
-      <DropdownMenuContent
-        label={`${moveSource.group_id ? 'Move' : 'Add'} ${rowTitle(moveSource)} to Space`}
-        at={moveMenu.at}
-      >
-        <div
-          ref={moveChoicesRef}
-          onKeyDown={(event) => {
-            if (event.key === 'Escape' && !moveBusy) {
-              event.preventDefault();
-              setMoveMenu(null);
-            }
-          }}
-          onBlur={(event) => {
-            // Only focus taken by ANOTHER element closes the popup. WebKit never focuses
-            // a pressed button, so a press on a choice blurs to nothing before its click
-            // lands; the paper around the popup answers presses outside it.
-            const next = event.relatedTarget;
-            if (!moving.current && next !== null && !event.currentTarget.contains(next)) {
-              setMoveMenu(null);
-            }
-          }}
-        >
-          {moveMenu.onBack && <DropdownMenuBack disabled={moveBusy} onSelect={() => {
-            setMoveMenu(null);
-            moveMenu.onBack?.();
-          }} />}
-          {bands.filter((band) => band.id !== moveSource.group_id).map((band) => (
-            <DropdownMenuItem
-              key={band.id}
-              title={band.name}
-              icon={<Swatch color={band.color} />}
-              disabled={moveBusy}
-              onSelect={() => void moveSession(moveSource, band.id)}
-            />
-          ))}
-          {moveSource.group_id && (
-            <DropdownMenuItem
-              title="Remove from Space"
-              icon={<ProjectsIcon className="size-3.5" />}
-              disabled={moveBusy}
-              onSelect={() => void moveSession(moveSource, null)}
-            />
-          )}
-          {moveFailure && <p role="status" className="px-(--layout-md) py-(--layout-sm) face-app type-caption text-err">{moveFailure}</p>}
-        </div>
+    <DropdownMenu open onOpenChange={() => setSpaceMenu(null)}>
+      <DropdownMenuContent label={`Spaces of ${rowTitle(spaceSource)}`} at={spaceMenu.at}>
+        {spaceMenu.onBack && <DropdownMenuBack onSelect={() => {
+          setSpaceMenu(null);
+          spaceMenu.onBack?.();
+        }} />}
+        <SpaceChoices client={getClient(conn)} session={spaceSource} update={() => {}} />
       </DropdownMenuContent>
     </DropdownMenu>
   );
 }
 
 function SelectionMenu({ view, step }: { view: ProjectView; step: Extract<MenuStep, { kind: 'bulk' | 'bulk-move' }> }) {
-  const { conn } = view.projectSource;
+  const { conn, getClient } = view.projectSource;
   const { painted } = view.visibleRows;
-  const { bands } = view.groupBands;
   const { selectedIds, selecting, selectedSet } = view.rowSelection;
   const { requestBatchDelete } = view.selectionEvents;
   const { runBulk, goTo } = view.groupMenu;
   const { putAwaySession } = view.sessionFiling;
-  const { archiveBulk, dropSessions } = view.bulkDrop;
+  const { archiveBulk, fileSessions } = view.bulkDrop;
   if (step.section !== selecting) return null;
-  const choices = bands.filter((band) => band.id !== step.section);
   const hasSelection = selectedIds.length > 0;
   if (step.kind === 'bulk-move') return (
     <>
       <DropdownMenuBack onSelect={() => goTo({ kind: 'bulk', section: step.section })} />
-      {choices.map((band) => (
-        <DropdownMenuItem
-          key={band.id}
-          title={band.name}
-          icon={<Swatch color={band.color} />}
-          disabled={!hasSelection}
-          onSelect={() => runBulk((ids) => void dropSessions(ids, band.id))}
-        />
-      ))}
+      <SpaceList client={getClient(conn)} memberOf={step.section === null ? [] : [step.section]}
+        onSelect={(space) => runBulk((ids) => void fileSessions(ids, space.id, true))} />
     </>
   );
   return (
     <>
       <DropdownMenuItem
-        title={step.section === null ? 'Add to Space…' : 'Move to Space…'}
+        title="Add to Space…"
         icon={<FolderPlusIcon className="size-3.5" />}
         isNavigation
-        disabled={!hasSelection || choices.length === 0}
+        disabled={!hasSelection}
         onSelect={() => goTo({ kind: 'bulk-move', section: step.section })}
       />
       {step.section !== null && (
@@ -186,7 +129,7 @@ function SelectionMenu({ view, step }: { view: ProjectView; step: Extract<MenuSt
           title="Remove from Space"
           icon={<ProjectsIcon className="size-3.5" />}
           disabled={!hasSelection}
-          onSelect={() => runBulk((ids) => void dropSessions(ids, null))}
+          onSelect={() => runBulk((ids) => void fileSessions(ids, step.section!, false))}
         />
       )}
       <DropdownMenuItem
@@ -207,7 +150,7 @@ function SelectionMenu({ view, step }: { view: ProjectView; step: Extract<MenuSt
 }
 
 function GroupListMenu({ view, step }: { view: ProjectView; step: Extract<MenuStep, { kind: 'root' | 'new' }> }) {
-  const { root, conn, getClient } = view.projectSource;
+  const { conn, getClient } = view.projectSource;
   const { isGroupRevealed } = view.pageWindow;
   const { revealGroups } = view.groupPages;
   const { setMenu, typed, setTyped, failure, isBusy, goTo, attempt } = view.groupMenu;
@@ -215,7 +158,7 @@ function GroupListMenu({ view, step }: { view: ProjectView; step: Extract<MenuSt
     return (
       <>
         <DropdownMenuItem
-          title="New Private Space"
+          title="New Space"
           icon={<NewGroupIcon className="size-3.5" />}
           onSelect={() => {
             setTyped('');
@@ -223,7 +166,7 @@ function GroupListMenu({ view, step }: { view: ProjectView; step: Extract<MenuSt
           }}
         />
         <DropdownMenuItem
-          title={isGroupRevealed ? 'Hide archived Private Spaces' : 'Show archived Private Spaces'}
+          title={isGroupRevealed ? 'Hide archived Spaces' : 'Show archived Spaces'}
           icon={<ArchiveIcon className="size-3.5" />}
           onSelect={() => {
             revealGroups(!isGroupRevealed);
@@ -235,17 +178,17 @@ function GroupListMenu({ view, step }: { view: ProjectView; step: Extract<MenuSt
     );
   return (
     <>
-      <DropdownMenuBack disabled={isBusy} onSelect={() => goTo(step.from ? { kind: 'manage' } : { kind: 'root' })} />
+      <DropdownMenuBack disabled={isBusy} onSelect={() => goTo({ kind: 'root' })} />
       <NameForm
-        label="Private Space name"
+        label="Space name"
         value={typed}
         commit="Create"
         isBusy={isBusy}
         onChange={setTyped}
         onCommit={() =>
           void attempt(
-            () => getClient(conn).createSessionGroup(root, typed.trim()),
-            step.from ? 'close' : { kind: 'root' },
+            () => getClient(conn).createSessionGroup(typed.trim()),
+            'close',
           )
         }
       />
@@ -304,8 +247,7 @@ function ArchiveMenu({ view, step }: { view: ProjectView; step: Extract<MenuStep
 function ManageProjectMenu({ view }: { view: ProjectView }) {
   const { group, projectActions } = view.props;
   const { project, root, conn } = view.projectSource;
-  const { setSettingsTarget, menu, setMenu, setTyped, setIsRenamingProject, goTo } = view.groupMenu;
-  const { groupView } = view.projectLayout;
+  const { setSettingsTarget, menu, setMenu, setIsRenamingProject, goTo } = view.groupMenu;
   if (!menu) return null;
   return (
     <>
@@ -336,16 +278,6 @@ function ManageProjectMenu({ view }: { view: ProjectView }) {
           />
         </>
       )}
-      {groupView.isInProjectMenu && (
-        <DropdownMenuItem {...projectItem}
-          title="New Private Space"
-          icon={<NewGroupIcon />}
-          onSelect={() => {
-            setTyped('');
-            goTo({ kind: 'new', from: 'project' });
-          }}
-        />
-      )}
       <DropdownMenuItem {...projectItem}
         title="Settings"
         icon={<SettingsIcon />}
@@ -358,66 +290,41 @@ function ManageProjectMenu({ view }: { view: ProjectView }) {
   );
 }
 
-/** One row and one shelf give both archive totals. */
-async function readArchives(api: GatewayClient, root: string, withGroups: boolean, signal: AbortSignal) {
-  const window = { limit: 1, offset: 0 };
-  const page = await api.listProjectPage(root, 1, '', new Map(), signal, false, 'only', window, false, 1);
-  const wall = withGroups && !signal.aborted
-    ? page.groupPage ?? await api.listSessionGroups(root, signal, 'only', window)
-    : null;
-  return { sessions: page.total > 0, groups: (wall?.total ?? 0) > 0 };
-}
-
 // Ask only for an open menu.
-function useArchives(view: ProjectView) {
+function useHasArchive(view: ProjectView) {
   const { root, conn, getClient } = view.projectSource;
-  const { isInProjectMenu } = view.projectLayout.groupView;
-  const [archives, setArchives] = useState({ sessions: false, groups: false });
+  const [hasArchive, setHasArchive] = useState(false);
   useEffect(() => {
     const control = new AbortController();
-    void readArchives(getClient(conn), root, isInProjectMenu, control.signal)
+    void getClient(conn)
+      .listProjectPage(root, 1, '', new Map(), control.signal, false, 'only', undefined, false, 0)
       // A failed read cannot establish that the archive is empty.
-      .catch(() => ({ sessions: true, groups: true }))
+      .then((page) => page.total > 0, () => true)
       .then((found) => {
-        if (!control.signal.aborted) setArchives(found);
+        if (!control.signal.aborted) setHasArchive(found);
       });
     return () => control.abort();
-  }, [root, conn, getClient, isInProjectMenu]);
-  return archives;
+  }, [root, conn, getClient]);
+  return hasArchive;
 }
 
 function ArchivedItems({ view }: { view: ProjectView }) {
   const { isSessionRevealed } = view.pageWindow;
-  const { revealGroups, revealSessions } = view.groupPages;
+  const { revealSessions } = view.groupPages;
   const { setMenu } = view.groupMenu;
-  const { groupView } = view.projectLayout;
-  const archives = useArchives(view);
-  const showSessions = isSessionRevealed || archives.sessions;
-  const showGroups = groupView.isInProjectMenu && archives.groups;
-  if (!showSessions && !showGroups) return null;
+  const hasArchive = useHasArchive(view);
+  if (!isSessionRevealed && !hasArchive) return null;
   return (
     <>
       <DropdownMenuSeparator className={COMPACT_MENU.separator} />
-      {showSessions && (
-        <DropdownMenuItem {...projectItem}
-          title={isSessionRevealed ? 'Hide archived sessions' : 'Show archived sessions'}
-          icon={<ArchiveIcon className="size-3.5" />}
-          onSelect={() => {
-            revealSessions(!isSessionRevealed);
-            setMenu(null);
-          }}
-        />
-      )}
-      {showGroups && (
-        <DropdownMenuItem {...projectItem}
-          title="Show archived Private Spaces"
-          icon={<ArchiveIcon />}
-          onSelect={() => {
-            revealGroups(true);
-            setMenu(null);
-          }}
-        />
-      )}
+      <DropdownMenuItem {...projectItem}
+        title={isSessionRevealed ? 'Hide archived sessions' : 'Show archived sessions'}
+        icon={<ArchiveIcon className="size-3.5" />}
+        onSelect={() => {
+          revealSessions(!isSessionRevealed);
+          setMenu(null);
+        }}
+      />
     </>
   );
 }
@@ -504,13 +411,14 @@ function RemoveProjectMenu({ view }: { view: ProjectView }) {
 }
 
 function GroupActionsMenu({ view, step }: { view: ProjectView; step: Extract<MenuStep, { kind: 'group' | 'delete' | 'colour' }> }) {
-  const { root, conn, getClient, creating, onNewSession, importSnapshot, base } = view.projectSource;
+  const { conn, getClient, creating, onNewSession, importSnapshot, base } = view.projectSource;
+  const { newSessionIn } = view.props;
   const { groupsRead, setGroupArchive } = view.groupPages;
   const { setGroups } = view.groupPages;
   const { bands } = view.groupBands;
   const { filed } = view.filedRows;
   const {
-    setRenamingGroupId, setSettingsTarget, setMenu, startSelectMode, failure, isBusy, goTo, attempt,
+    setRenamingGroupId, setMenu, startSelectMode, failure, isBusy, goTo, attempt,
   } = view.groupMenu;
   const { deleteGroup } = view.groupActions;
   const band = bands.find((one) => one.id === step.id);
@@ -580,17 +488,21 @@ function GroupActionsMenu({ view, step }: { view: ProjectView; step: Extract<Men
         {failure && <DropdownMenuNote>{failure}</DropdownMenuNote>}
       </>
     );
-  // A group starts its own sessions from the same menu as its other actions.
+  // A Space has no folder. A new session starts in the project of its newest session.
+  const newest = filed.byGroup.get(band.id)?.find((session) => session.root);
+  const home = newest?.root
+    ? { root: newest.root, name: newest.project_name ?? newest.root.split('/').pop() ?? newest.root }
+    : newSessionIn;
   return (
     <>
-      {!bandArchived && (
+      {!bandArchived && home && (
         <DropdownMenuItem
-          title="New session"
-           icon={<NewSessionIcon className="size-3.5" />}
-          disabled={creating?.at === creationKey(base, root, band.id)}
+          title={`New session in ${home.name}`}
+          icon={<NewSessionIcon className="size-3.5" />}
+          disabled={creating?.at === creationKey(base, home.root, band.id)}
           onSelect={() => {
             setMenu(null);
-            void onNewSession(conn, root, band.id);
+            void onNewSession(conn, home.root, band.id);
           }}
         />
       )}
@@ -600,13 +512,13 @@ function GroupActionsMenu({ view, step }: { view: ProjectView; step: Extract<Men
         disabled={!filed.byGroup.get(band.id)?.length}
         onSelect={() => startSelectMode(band.id)}
       />
-      {!bandArchived && (
+      {!bandArchived && home && (
         <DropdownMenuItem
-          title="Import snapshot"
+          title={`Import snapshot in ${home.name}`}
           icon={<UploadIcon className="size-3.5" />}
           onSelect={() => {
             setMenu(null);
-            importSnapshot(conn, root, band.id);
+            importSnapshot(conn, home.root, band.id);
           }}
         />
       )}
@@ -642,7 +554,6 @@ function GroupActionsMenu({ view, step }: { view: ProjectView; step: Extract<Men
           }, 'close')
         }
       />
-      <DropdownMenuItem title="Settings" icon={<SettingsIcon className="size-3.5" />} onSelect={() => { setMenu(null); setSettingsTarget({ scope: 'group', target_id: band.id, label: band.name }); }} />
       <DropdownMenuItem
         title="Delete Space"
         variant="destructive"
@@ -690,10 +601,10 @@ export function ProjectActionsMenu({ view }: { view: ProjectView }) {
     <DropdownMenu open onOpenChange={() => setMenu(null)}>
       <DropdownMenuContent
         label={
-          bulkMenu ? (bulkMenu.section === null ? 'Sessions' : bands.find((band) => band.id === bulkMenu.section)?.name ?? 'Private Space')
+          bulkMenu ? (bulkMenu.section === null ? 'Sessions' : bands.find((band) => band.id === bulkMenu.section)?.name ?? 'Space')
           : menu.step.kind === 'project' || fromProjectMenu(menu.step)
             ? project
-            : `Private Spaces in ${project}`
+            : 'Spaces'
         }
         at={menu.at}
       >

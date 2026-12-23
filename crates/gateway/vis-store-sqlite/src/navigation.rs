@@ -21,7 +21,7 @@ fn project(r: &Row<'_>) -> rusqlite::Result<Project> {
 fn group(r: &Row<'_>) -> rusqlite::Result<SessionGroup> {
     Ok(SessionGroup {
         id: r.get("id")?,
-        project_id: r.get("project_id")?,
+        owner_id: r.get("owner_id")?,
         name: r.get("name")?,
         color: r.get("color")?,
         active_at: r.get("active_at")?,
@@ -62,11 +62,29 @@ pub(crate) fn assign_project(db: &Connection, sid: &str, pid: Option<&str>) -> R
     if let Some(pid) = pid {
         check_project_owner(db, sid, pid)?;
     }
-    db.execute("UPDATE session_soul SET group_id=CASE WHEN ?2=project_id THEN group_id END,
-        project_position=CASE WHEN ?2 IS NULL THEN 0 WHEN ?2=project_id THEN project_position
+    db.execute("UPDATE session_soul SET project_position=CASE WHEN ?2 IS NULL THEN 0 WHEN ?2=project_id THEN project_position
          ELSE (SELECT coalesce(max(project_position)+1,0) FROM session_soul WHERE project_id=?2) END,
         project_id=?2 WHERE id=?1",params![sid,pid])?;
     Ok(())
+}
+
+/// A Space and its sessions have the same owner. The project of the session stays.
+pub(crate) fn add_to_group(db: &Connection, id: &str, sid: &str) -> Result<bool> {
+    let same = one(
+        db,
+        "SELECT g.owner_id=coalesce(s.owner_id,'local') FROM session_group g, session_soul s
+         WHERE g.id=?1 AND s.id=?2",
+        params![id, sid],
+        |r| r.get::<_, bool>(0),
+    )?;
+    if same != Some(true) {
+        return Err(Error::Invalid("Session and Space owners differ."));
+    }
+    Ok(db.execute(
+        "INSERT INTO session_group_member(group_id,session_id,added_at) VALUES(?1,?2,?3)
+         ON CONFLICT DO NOTHING",
+        params![id, sid, now_ms()],
+    )? != 0)
 }
 
 impl NavigationStore for SqliteStore {
@@ -202,14 +220,14 @@ impl NavigationStore for SqliteStore {
 
     fn group_list(
         &self,
-        project_id: Option<&str>,
+        owner: Option<&str>,
         archive: ArchiveFilter,
     ) -> vis_store::Result<Vec<SessionGroup>> {
         self.read(|db| {
             rows(
                 db,
                 &sql::group_list(),
-                params![project_id, archive.condition()],
+                params![owner, archive.condition()],
                 group,
             )
         })
@@ -217,7 +235,7 @@ impl NavigationStore for SqliteStore {
 
     fn group_create(
         &self,
-        pid: &str,
+        owner: Option<&str>,
         name: &str,
         color: Option<&str>,
     ) -> vis_store::Result<SessionGroup> {
@@ -228,7 +246,7 @@ impl NavigationStore for SqliteStore {
             .unwrap_or("slate");
         self.write(|db| {
             let id=new_id(db)?;
-            db.execute("INSERT INTO session_group(id,project_id,name,color,created_at) VALUES(?1,?2,?3,?4,?5)",params![id,pid,name,color,now_ms()])?;
+            db.execute("INSERT INTO session_group(id,owner_id,name,color,created_at) VALUES(?1,coalesce(?2,'local'),?3,?4,?5)",params![id,owner,name,color,now_ms()])?;
             get_group(db,&id)?.ok_or(Error::Invalid("Missing new group."))
         })
     }
@@ -267,25 +285,16 @@ impl NavigationStore for SqliteStore {
         self.write(|db| Ok(db.execute("DELETE FROM session_group WHERE id=?1", [id])? != 0))
     }
 
-    fn session_set_group(&self, sid: &str, gid: Option<&str>) -> vis_store::Result<String> {
+    fn group_add_session(&self, id: &str, sid: &str) -> vis_store::Result<bool> {
+        self.write(|db| add_to_group(db, id, sid))
+    }
+
+    fn group_remove_session(&self, id: &str, sid: &str) -> vis_store::Result<bool> {
         self.write(|db| {
-            if let Some(gid) = gid {
-                let Some(pid) = one(
-                    db,
-                    "SELECT project_id FROM session_group WHERE id=?1",
-                    [gid],
-                    |r| r.get::<_, String>(0),
-                )?
-                else {
-                    return Ok(sid.into());
-                };
-                assign_project(db, sid, Some(&pid))?;
-            }
-            db.execute(
-                "UPDATE session_soul SET group_id=?2 WHERE id=?1",
-                params![sid, gid],
-            )?;
-            Ok(sid.into())
+            Ok(db.execute(
+                "DELETE FROM session_group_member WHERE group_id=?1 AND session_id=?2",
+                params![id, sid],
+            )? != 0)
         })
     }
 

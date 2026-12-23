@@ -93,12 +93,12 @@ impl NativeStore {
             }
             public.insert("session_access".into(), Value::Object(shown));
         }
-        if let Some(group) = fields
+        if let Some(spaces) = fields
             .get("session_council")
-            .and_then(|v| v.get("default_group_id"))
-            .and_then(Value::as_str)
+            .and_then(|v| v.get("group_ids"))
+            .filter(|v| v.is_array())
         {
-            public.insert("session_council".into(), json!({"default_group_id":group}));
+            public.insert("session_council".into(), json!({"group_ids":spaces}));
         }
         if public.is_empty() {
             self.public.remove(sid);
@@ -668,7 +668,7 @@ mod tests {
         let fields = json!({
             "session_env":{"host":{"os":"linux"}},
             "session_access":{"is_jailed":true,"filesystem":"private"},
-            "session_council":{"default_group_id":"team","pending_replies":["private"]},
+            "session_council":{"group_ids":["team"],"pending_replies":["private"]},
             "session_id":"forged", "private":true
         });
         store.set_session_public(&sid, fields.as_object().unwrap().clone());
@@ -690,7 +690,7 @@ mod tests {
         assert_eq!(warm.get("session_access"), Some(&json!({"is_jailed":true})));
         assert_eq!(
             warm.get("session_council"),
-            Some(&json!({"default_group_id":"team"}))
+            Some(&json!({"group_ids":["team"]}))
         );
         assert!(warm.get("private").is_none());
         assert_eq!(

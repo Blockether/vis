@@ -578,7 +578,7 @@
               "model": "",
               "project_name": "Sample project",
               "project_position": 1,
-              "group_id": null,
+              "group_ids": [],
               "turn_count": 0,
               "id": "e90ac360-aa8d-4304-ae55-00585da64a9f",
               "was_interrupted": false,
@@ -849,7 +849,7 @@
             "json": {
               "origin": null,
               "external_id": null,
-              "group_id": null,
+              "group_ids": [],
               "id": "42c0b6cd-7501-4c92-9854-ce6cb57b0e7e",
               "title": "First session",
               "channel": "api",

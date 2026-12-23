@@ -1,5 +1,5 @@
 pub(crate) use crate::sql::LATEST_STATE;
-use crate::sql::{self, CREATE_SOUL, CREATE_STATE, ROOTS, SESSION_LIST};
+use crate::sql::{self, CREATE_SOUL, CREATE_STATE, ROOTS};
 use crate::types::*;
 use crate::{Error, Result, SqliteStore, json_col, new_id, now_ms, one, payload, rows};
 use rusqlite::{Connection, Row, params};
@@ -30,6 +30,14 @@ fn model_pref(r: &Row<'_>) -> rusqlite::Result<Option<ModelPref>> {
     }))
 }
 
+/// Read a JSON array of IDs.
+pub(crate) fn id_list(r: &Row<'_>, column: &str) -> rusqlite::Result<Vec<String>> {
+    let text: String = r.get(column)?;
+    serde_json::from_str(&text).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+    })
+}
+
 fn session_row(r: &Row<'_>) -> rusqlite::Result<Session> {
     let from: Option<String> = r.get("forked_from_session_id")?;
     let turn_id = r.get("forked_from_turn_id")?;
@@ -47,7 +55,7 @@ fn session_row(r: &Row<'_>) -> rusqlite::Result<Session> {
         owner_id: r.get("owner_id")?,
         project_id: r.get("project_id")?,
         project_position: r.get("project_position")?,
-        group_id: r.get("group_id")?,
+        group_ids: id_list(r, "group_ids")?,
         favorite_rank: r.get("favorite_rank")?,
         archived_at: r.get("archived_at")?,
         origin: json_col(r, "origin")?,
@@ -74,7 +82,7 @@ impl SqliteStore {
         self.read(|db| {
             rows(
                 db,
-                SESSION_LIST,
+                &sql::session_list(),
                 params![
                     f.channel,
                     f.project_id,
@@ -99,7 +107,7 @@ impl SqliteStore {
                         project_id: r.get("project_id")?,
                         project_position: r.get("project_position")?,
                         project_name: r.get("project_name")?,
-                        group_id: r.get("group_id")?,
+                        group_ids: id_list(r, "group_ids")?,
                         favorite_rank: r.get("favorite_rank")?,
                         archived_at: r.get("archived_at")?,
                     })

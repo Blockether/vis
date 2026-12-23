@@ -187,7 +187,7 @@ export interface SessionCreated {
   title: string | null;
   goal: SessionGoal | null;
   external_id: string | null;
-  group_id: string | null;
+  group_ids: string[];
   origin: { kind: 'extension'; extension: string; session_id?: string } | null;
 }
 
@@ -220,11 +220,10 @@ export interface Session {
   project_name?: string | null;
   project_position?: number | null;
   /**
-   * The GROUP the human filed this session under, INSIDE that project — null or
-   * absent while it is ungrouped. Only the id rides here: the group aggregate owns
-   * its name and its colour, so a rename or a recolour lands on every row at once.
+   * The Spaces that hold this session, in the order it joined them. Only the ids ride
+   * here: a Space owns its name and colour, so a rename lands on every row at once.
    */
-  group_id?: string | null;
+  group_ids?: string[];
   /**
    * The human's STAR, owned by the GATEWAY: the order this session was starred in,
    * or null when it is not starred. A RANK — compare it, never show it — and the
@@ -556,7 +555,7 @@ export type PresetsValue = { active: string; custom: CustomPreset[] };
 /** The answer of `POST /v1/settings/:id/preview`. */
 export type SettingPreviewResult = { is_played: boolean };
 
-export type SettingsScope = 'global' | 'project' | 'group' | 'session';
+export type SettingsScope = 'global' | 'project' | 'session';
 
 export interface SettingsTarget {
   scope: SettingsScope;
@@ -1288,18 +1287,17 @@ export interface ProjectOverview {
 }
 
 /**
- * One GROUP inside a project: the human's own division of a project's sessions,
- * as `GET /v1/session-groups` answers it.
+ * One Space, as `GET /v1/session-groups` answers it. It belongs to its owner and not to
+ * a project, and a session can be in many Spaces.
  *
  * `color` is a palette TOKEN out of a closed set the gateway keeps
  * (the session group colors in `contract/schema/gateway.json`), never a hex
- * string: the TUI inks a terminal cell and this app fills a theme colour from the
- * same value. `session_count` is the gateway's own tally for the whole group, not
+ * string: this app fills a theme colour from it. `session_count` is the gateway's own tally for the whole group, not
  * the part of it a page happens to show.
  */
 export interface SessionGroup {
   id: string;
-  project_id: string | null;
+  owner_id: string;
   name: string;
   color: string;
   /** When the group last moved, epoch ms. The gateway lists groups by name. */
@@ -1315,7 +1313,7 @@ export interface SessionGroup {
 }
 
 /**
- * A WINDOW over a project's WALL OF BANDS: `limit` groups starting at `offset`.
+ * A WINDOW over the Spaces of a machine: `limit` groups starting at `offset`.
  *
  * Only the ARCHIVED groups are paged: they keep growing as a human puts groups away. Live
  * groups are never paged, because a group gathers sessions and a band off the page hides
@@ -1328,8 +1326,7 @@ export interface BandWindow {
 }
 
 /**
- * `GET /v1/session-groups?root=[&limit=&offset=]` — one page of a project's groups, in
- * that manual order.
+ * `GET /v1/session-groups[?limit=&offset=]` — one page of the Spaces, by name.
  *
  * `total` counts the whole wall and `has_more` says whether a band stands past this
  * page, which is what a pager over them prints. `session_total` counts the sessions
@@ -1338,7 +1335,6 @@ export interface BandWindow {
  * A read that asks for no window is answered with every band and a null `limit`.
  */
 export interface SessionGroupPage {
-  project_id: string | null;
   groups: SessionGroup[];
   total: number;
   session_total: number;

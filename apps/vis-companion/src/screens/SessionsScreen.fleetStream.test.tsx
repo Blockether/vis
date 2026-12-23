@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, screen } from '@testing-library/react';
+import { act, screen, fireEvent } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { SseEvent } from '../lib/types';
@@ -176,7 +176,9 @@ describe('a session list carried by the fleet stream', () => {
     restore = view.restore;
     fleet.hub.gatewayUrl = view.conns[0]!.url;
     await settle(200);
-    // A project's own reads: its page and its wall of groups, both by `root=`.
+    // Only an open project reads its page.
+    fireEvent.click(screen.getByLabelText('Expand beta'));
+    await settle(200);
     const pageReads = (root: string) =>
       view.requests.filter((request) =>
         request.path.includes(`root=${encodeURIComponent(root)}`)).length;
@@ -401,7 +403,7 @@ describe('a session list carried by the fleet stream', () => {
     const parked = listSession({
       id: 'p1',
       title: 'Parked',
-      group_id: 'g1',
+      group_ids: ['g1'],
       live: true,
       status: 'running',
       current_turn_id: 't1',
@@ -413,7 +415,7 @@ describe('a session list carried by the fleet stream', () => {
         {
           sessions: [parked],
           groups: [
-            { id: 'g1', project_id: null, name: 'Waiting work', color: 'blue', session_count: 1 },
+            { id: 'g1', owner_id: 'local', name: 'Waiting work', color: 'blue', session_count: 1 },
           ],
         },
       ],
@@ -545,7 +547,7 @@ describe('a session list carried by the fleet stream', () => {
     const fleet = fleetHub();
     const original = {
       id: 'g1',
-      project_id: null,
+      owner_id: 'local',
       name: 'Original group',
       color: 'blue',
       position: 0,

@@ -1281,7 +1281,9 @@
       }
     },
     "GET /v1/sessions/:sid/council": {
-      "default_group_id": "workspace:6f67cd9423b4007d490e43f65a1c3e647f9e31aa2b92656a791ef2e36e159340",
+      "group_ids": [
+        "e9428c64-2fef-4f76-a4bc-7a2d893f535e"
+      ],
       "activation_id": null
     },
     "GET /v1/sessions/:sid/council/entries": {
@@ -1746,7 +1748,7 @@
           "is_unread": false,
           "unread_answers": 0,
           "project_position": 0,
-          "group_id": null,
+          "group_ids": [],
           "turn_count": 1,
           "id": "ec50190a-1dfc-4bd3-a9a0-bcf71fafab1d",
           "was_interrupted": false,
@@ -2114,7 +2116,7 @@
     },
     "PATCH /v1/session-groups/:gid": {
       "id": "e9428c64-2fef-4f76-a4bc-7a2d893f535e",
-      "project_id": "3aeb63a5-c1c4-4ec8-b960-83ab009f3558",
+      "owner_id": "local",
       "name": "G2",
       "color": "slate",
       "active_at": 1794928642295,
@@ -2204,7 +2206,7 @@
     },
     "POST /v1/session-groups": {
       "id": "e9428c64-2fef-4f76-a4bc-7a2d893f535e",
-      "project_id": "3aeb63a5-c1c4-4ec8-b960-83ab009f3558",
+      "owner_id": "local",
       "name": "G",
       "color": "slate",
       "active_at": 1794928642295,
@@ -2244,7 +2246,7 @@
         "model": "",
         "project_name": null,
         "project_position": 0,
-        "group_id": null,
+        "group_ids": [],
         "turn_count": 1,
         "id": "910a4112-6617-43c5-8489-7febed0e69d2",
         "was_interrupted": false,
@@ -2439,43 +2441,6 @@
       ],
       "working": [],
       "dry_run": true
-    },
-    "PUT /v1/sessions/:sid/group": {
-      "origin": null,
-      "agent": {
-        "role": "leader",
-        "session_id": "ec50190a-1dfc-4bd3-a9a0-bcf71fafab1d",
-        "leader_id": "ec50190a-1dfc-4bd3-a9a0-bcf71fafab1d",
-        "interactive": true
-      },
-      "model": "",
-      "project_name": "Probe2",
-      "project_position": 0,
-      "group_id": "e9428c64-2fef-4f76-a4bc-7a2d893f535e",
-      "turn_count": 1,
-      "id": "ec50190a-1dfc-4bd3-a9a0-bcf71fafab1d",
-      "was_interrupted": false,
-      "current_turn_id": null,
-      "root": "/tmp/vis487/ws",
-      "status": "idle",
-      "is_awaiting_input": false,
-      "archived_at": null,
-      "title": null,
-      "awaiting_input_count": 0,
-      "project_id": "3aeb63a5-c1c4-4ec8-b960-83ab009f3558",
-      "server_time_ms": 1794928642369,
-      "created_at": 1794928343851,
-      "agent_name": "Vis",
-      "favorite_rank": null,
-      "channel": "api",
-      "team": {
-        "active": 0,
-        "total": 0
-      },
-      "answer_count": 1,
-      "live": false,
-      "was_failed": false,
-      "goal": null
     },
     "PUT /v1/sessions/:sid/read": {
       "session_id": "ec50190a-1dfc-4bd3-a9a0-bcf71fafab1d",
@@ -3163,6 +3128,101 @@
       "expires_at": 1796504392649,
       "code": "[redacted]",
       "gateway_id": "e7ac0786668e0ff0"
+    },
+    "PUT /v1/sessions/:sid/groups/:gid": {
+      "origin": null,
+      "agent": {
+        "role": "leader",
+        "session_id": "ec50190a-1dfc-4bd3-a9a0-bcf71fafab1d",
+        "leader_id": "ec50190a-1dfc-4bd3-a9a0-bcf71fafab1d",
+        "interactive": true
+      },
+      "model": "",
+      "project_name": "Probe2",
+      "project_position": 0,
+      "group_ids": [
+        "e9428c64-2fef-4f76-a4bc-7a2d893f535e"
+      ],
+      "turn_count": 1,
+      "id": "ec50190a-1dfc-4bd3-a9a0-bcf71fafab1d",
+      "was_interrupted": false,
+      "current_turn_id": null,
+      "root": "/tmp/vis487/ws",
+      "status": "idle",
+      "is_awaiting_input": false,
+      "archived_at": null,
+      "title": null,
+      "awaiting_input_count": 0,
+      "project_id": "3aeb63a5-c1c4-4ec8-b960-83ab009f3558",
+      "server_time_ms": 1794928642369,
+      "created_at": 1794928343851,
+      "agent_name": "Vis",
+      "favorite_rank": null,
+      "channel": "api",
+      "team": {
+        "active": 0,
+        "total": 0
+      },
+      "answer_count": 1,
+      "live": false,
+      "was_failed": false,
+      "goal": null
+    },
+    "DELETE /v1/sessions/:sid/groups/:gid": {
+      "origin": null,
+      "agent": {
+        "role": "leader",
+        "session_id": "ec50190a-1dfc-4bd3-a9a0-bcf71fafab1d",
+        "leader_id": "ec50190a-1dfc-4bd3-a9a0-bcf71fafab1d",
+        "interactive": true
+      },
+      "model": "",
+      "project_name": "Probe2",
+      "project_position": 0,
+      "group_ids": [],
+      "turn_count": 1,
+      "id": "ec50190a-1dfc-4bd3-a9a0-bcf71fafab1d",
+      "was_interrupted": false,
+      "current_turn_id": null,
+      "root": "/tmp/vis487/ws",
+      "status": "idle",
+      "is_awaiting_input": false,
+      "archived_at": null,
+      "title": null,
+      "awaiting_input_count": 0,
+      "project_id": "3aeb63a5-c1c4-4ec8-b960-83ab009f3558",
+      "server_time_ms": 1794928642369,
+      "created_at": 1794928343851,
+      "agent_name": "Vis",
+      "favorite_rank": null,
+      "channel": "api",
+      "team": {
+        "active": 0,
+        "total": 0
+      },
+      "answer_count": 1,
+      "live": false,
+      "was_failed": false,
+      "goal": null
+    },
+    "GET /v1/session-groups": {
+      "groups": [
+        {
+          "id": "e9428c64-2fef-4f76-a4bc-7a2d893f535e",
+          "owner_id": "local",
+          "name": "G",
+          "color": "slate",
+          "active_at": 1794928642295,
+          "session_count": 0,
+          "created_at": 1794928642295,
+          "archived_at": null
+        }
+      ],
+      "total": 1,
+      "session_total": 0,
+      "limit": null,
+      "offset": 0,
+      "has_more": false
     }
   },
   "errors": {
@@ -3220,15 +3280,6 @@
         "error": {
           "type": "unknown-job",
           "message": "Decision training job does not exist"
-        }
-      }
-    },
-    "GET /v1/session-groups": {
-      "status": 400,
-      "body": {
-        "error": {
-          "type": "invalid-request",
-          "message": "project or root is required"
         }
       }
     },

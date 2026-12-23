@@ -1,4 +1,4 @@
-//! Group and session definitions use the same SQLite rows as scoped settings.
+//! Session definitions use the same SQLite rows as scoped settings.
 
 use super::{Definition, canonical_name};
 use crate::{
@@ -10,7 +10,7 @@ use serde_json::Value;
 const PREFIX: &str = "config:mcp/servers:";
 
 pub(super) fn applies(owner: &SettingOwner) -> bool {
-    matches!(owner, SettingOwner::Group(_) | SettingOwner::Session(_))
+    matches!(owner, SettingOwner::Session(_))
 }
 
 #[derive(Default)]

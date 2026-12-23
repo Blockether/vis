@@ -61,6 +61,17 @@ async fn a_ping_ends_the_watch_of_a_session_without_children() {
         });
         ids.push(id);
     }
+    let members = ids.clone();
+    store
+        .call(move |w| {
+            let space = w.db.group_create(None, "Peers", None)?.id;
+            for sid in &members {
+                w.db.group_add_session(&space, sid)?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
     let (author, reader) = (&ids[0], &ids[1]);
     let activation = format!("act-{reader}");
     let watch = host_call(&g, reader, &activation, "council.changed", json!({}))
@@ -93,7 +104,7 @@ async fn a_ping_ends_the_watch_of_a_session_without_children() {
     let group = entry["group_id"].as_str().unwrap().to_owned();
     assert!(
         store
-            .council_input(reader.clone(), group.clone())
+            .council_input(reader.clone(), vec![group.clone()])
             .await
             .unwrap()
             .is_empty()
@@ -123,7 +134,7 @@ async fn a_ping_ends_the_watch_of_a_session_without_children() {
     );
     assert!(
         store
-            .council_input(reader.clone(), group)
+            .council_input(reader.clone(), vec![group])
             .await
             .unwrap()
             .is_empty()

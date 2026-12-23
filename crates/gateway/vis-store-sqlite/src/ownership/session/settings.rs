@@ -1,20 +1,17 @@
 //! Resolve private settings and their ancestry under one owner pin.
 use super::{Binding, Connection, Error, SqliteStore, browse::VISIBLE, params};
-use crate::settings::ScopeRows;
-use vis_store::{SettingScope, Settings};
+use crate::settings;
+use vis_store::Settings;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Resource<'a> {
     Project(&'a str),
-    PrivateSpace(&'a str),
     Session(&'a str),
 }
 
 /// IDs come from the verified rows, not from caller-supplied parent IDs.
 pub struct Layers {
     pub project: Option<String>,
-    pub space: Option<String>,
-    pub inherited: Settings,
     pub own: Settings,
 }
 
@@ -24,35 +21,18 @@ impl std::fmt::Debug for Layers {
     }
 }
 
-impl<'a> Resource<'a> {
-    fn scope(self) -> Option<(SettingScope, &'a str)> {
-        match self {
-            Self::Project(_) => None,
-            Self::PrivateSpace(id) => Some((SettingScope::Group, id)),
-            Self::Session(id) => Some((SettingScope::Session, id)),
-        }
-    }
-
+impl Resource<'_> {
     fn resolve(self, db: &Connection, owner: &str) -> crate::Result<Layers> {
-        let row = |r: &rusqlite::Row<'_>| -> rusqlite::Result<(Option<String>, Option<String>)> {
-            Ok((r.get(0)?, r.get(1)?))
-        };
-        let (project, space) = match self {
+        let project: Option<String> = match self {
             Self::Project(id) => db.query_row(
-                "SELECT id,NULL FROM project WHERE owner_id=?1 AND id=?2",
+                "SELECT id FROM project WHERE owner_id=?1 AND id=?2",
                 params![owner, id],
-                row,
-            )?,
-            Self::PrivateSpace(id) => db.query_row(
-                "SELECT p.id,g.id FROM session_group g JOIN project p ON p.id=g.project_id
-                 WHERE p.owner_id=?1 AND g.id=?2",
-                params![owner, id],
-                row,
+                |r| r.get(0),
             )?,
             Self::Session(id) => db.query_row(
-                &format!("{VISIBLE} SELECT project_id,group_id FROM visible"),
+                &format!("{VISIBLE} SELECT project_id FROM visible"),
                 params![owner, None::<&str>, None::<&str>, id],
-                row,
+                |r| r.get(0),
             )?,
         };
         // The root index is unique per owner, not across the gateway.
@@ -66,20 +46,11 @@ impl<'a> Resource<'a> {
         {
             return Err(Error::Invalid("shared project root"));
         }
-        let inherited = match (self, space.as_deref()) {
-            (Self::Session(_), Some(id)) => SettingScope::Group.read(db, id)?,
-            _ => Settings::new(),
+        let own = match self {
+            Self::Project(_) => Settings::new(),
+            Self::Session(id) => settings::read(db, id)?,
         };
-        let own = match self.scope() {
-            Some((scope, id)) => scope.read(db, id)?,
-            None => Settings::new(),
-        };
-        Ok(Layers {
-            project,
-            space,
-            inherited,
-            own,
-        })
+        Ok(Layers { project, own })
     }
 }
 
@@ -104,10 +75,10 @@ impl Binding {
                 let (result, changes) =
                     operation(&layers).map_err(|_| Error::Invalid("private settings denied"))?;
                 for (key, value) in changes {
-                    let (scope, id) = resource
-                        .scope()
-                        .ok_or(Error::Invalid("not a SQLite scope"))?;
-                    scope.write(db, id, &key, value.as_ref())?;
+                    let Resource::Session(id) = resource else {
+                        return Err(Error::Invalid("not a SQLite scope"));
+                    };
+                    settings::write(db, id, &key, value.as_ref())?;
                 }
                 Ok(result)
             })?

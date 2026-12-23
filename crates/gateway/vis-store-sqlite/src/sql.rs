@@ -1,7 +1,7 @@
 //! SQL statements of the SQLite store.
 
 /// The generation of the vendored `schema.sql`.
-pub(crate) const GENERATION: i64 = 51;
+pub(crate) const GENERATION: i64 = 52;
 
 // Older stores keep these nullable columns. Dropping them would rewrite each row.
 pub(crate) const RETIRED_ITERATION_FIELDS: &[&str] = &[
@@ -55,19 +55,43 @@ pub const EMPTY: &str = "SELECT NOT EXISTS(SELECT 1 FROM sqlite_schema)";
 pub const GENERATION_READ: &str = "SELECT generation FROM vis_schema WHERE id=1";
 pub const GENERATION_TABLE: &str = "SELECT 1 FROM sqlite_schema WHERE name='vis_schema'";
 pub const GENERATION_WRITE: &str = "INSERT INTO vis_schema VALUES (1,?1,?2)";
-pub const GROUP: &str = "SELECT g.*,(SELECT count(*) FROM session_soul s WHERE s.group_id=g.id) session_count,
-    max(g.created_at,coalesce((SELECT max(coalesce(t.created_at,s.created_at)) FROM session_soul s
-    LEFT JOIN session_state st ON st.session_soul_id=s.id LEFT JOIN session_turn_soul t ON t.session_state_id=st.id WHERE s.group_id=g.id),0)) active_at FROM session_group g";
+/// Read the old links before the column and the old table go away.
+pub const SPACES_OPEN: &str = "INSERT OR IGNORE INTO session_setting(owner_id,setting_id,value)
+  SELECT s.id,g.setting_id,g.value FROM group_setting g JOIN session_soul s ON s.group_id=g.owner_id;
+DROP TABLE group_setting;
+CREATE TEMP TABLE old_space_member AS
+  SELECT group_id,id AS session_id,created_at FROM session_soul WHERE group_id IS NOT NULL;
+CREATE TEMP TABLE old_space AS
+  SELECT g.id,p.owner_id,g.name,g.color,g.position,g.created_at,g.archived_at
+  FROM session_group g JOIN project p ON p.id=g.project_id;
+DROP INDEX IF EXISTS idx_session_soul_group;
+ALTER TABLE session_soul DROP COLUMN group_id;
+DROP TABLE session_group;";
+pub const SPACES_CLOSE: &str =
+    "INSERT INTO session_group(id,owner_id,name,color,position,created_at,archived_at)
+  SELECT id,owner_id,name,color,position,created_at,archived_at FROM old_space;
+INSERT INTO session_group_member(group_id,session_id,added_at)
+  SELECT group_id,session_id,created_at FROM old_space_member;
+DROP TABLE old_space_member;
+DROP TABLE old_space;";
+/// The Spaces of session `s`, oldest membership first, as a JSON array.
+pub const GROUP_IDS: &str =
+    "(SELECT json_group_array(group_id) FROM (SELECT group_id FROM session_group_member
+    WHERE session_id=s.id ORDER BY added_at,group_id)) group_ids";
+pub const GROUP: &str = "SELECT g.*,(SELECT count(*) FROM session_group_member m WHERE m.group_id=g.id) session_count,
+    max(g.created_at,coalesce((SELECT max(coalesce(t.created_at,s.created_at)) FROM session_group_member m
+    JOIN session_soul s ON s.id=m.session_id
+    LEFT JOIN session_state st ON st.session_soul_id=s.id LEFT JOIN session_turn_soul t ON t.session_state_id=st.id WHERE m.group_id=g.id),0)) active_at FROM session_group g";
 pub fn group_get() -> String {
     format!("{GROUP} WHERE g.id=?1")
 }
 pub fn group_list() -> String {
     format!(
-        "{GROUP} WHERE (?1 IS NULL OR g.project_id=?1) AND (?2 IS NULL OR (g.archived_at IS NOT NULL)=?2) ORDER BY lower(g.name),g.name,g.rowid"
+        "{GROUP} WHERE (?1 IS NULL OR g.owner_id=?1) AND (?2 IS NULL OR (g.archived_at IS NOT NULL)=?2) ORDER BY lower(g.name),g.name,g.created_at,g.id"
     )
 }
-pub const GROUP_MEMBERS: &str =
-    "SELECT id FROM session_soul WHERE group_id=?1 ORDER BY created_at DESC";
+pub const GROUP_MEMBERS: &str = "SELECT m.session_id FROM session_group_member m
+    JOIN session_soul s ON s.id=m.session_id WHERE m.group_id=?1 ORDER BY s.created_at DESC";
 pub const LATEST_STATE: &str =
     "SELECT id FROM session_state WHERE session_soul_id=?1 ORDER BY version DESC LIMIT 1";
 pub const META: &str = "q.id,q.position,q.created_at,q.request_kind,ts.status";
@@ -88,52 +112,37 @@ pub fn project_root() -> String {
 }
 pub const READ_MARKS: &str =
     "SELECT session_id,seen_answers FROM session_read_mark WHERE reader_id=?1";
-pub fn scoped_read(group: bool) -> String {
-    let table = if group {
-        "group_setting"
-    } else {
-        "session_setting"
-    };
-    format!("SELECT setting_id,value FROM {table} WHERE owner_id=?1")
-}
-pub fn scoped_remove(group: bool) -> String {
-    let table = if group {
-        "group_setting"
-    } else {
-        "session_setting"
-    };
-    format!("DELETE FROM {table} WHERE owner_id=?1 AND setting_id=?2")
-}
-pub fn scoped_upsert(group: bool) -> String {
-    let table = if group {
-        "group_setting"
-    } else {
-        "session_setting"
-    };
-    format!(
-        "INSERT INTO {table}(owner_id,setting_id,value) VALUES (?1,?2,?3)
-                ON CONFLICT(owner_id,setting_id) DO UPDATE SET value=excluded.value"
-    )
-}
+pub const SCOPED_READ: &str = "SELECT setting_id,value FROM session_setting WHERE owner_id=?1";
+pub const SCOPED_REMOVE: &str = "DELETE FROM session_setting WHERE owner_id=?1 AND setting_id=?2";
+pub const SCOPED_UPSERT: &str =
+    "INSERT INTO session_setting(owner_id,setting_id,value) VALUES (?1,?2,?3)
+                ON CONFLICT(owner_id,setting_id) DO UPDATE SET value=excluded.value";
 pub fn session_by_id() -> String {
-    format!("{SESSION_SELECT} WHERE s.id=?1")
+    format!("{} WHERE s.id=?1", session_select())
 }
-pub const SESSION_LIST: &str = "SELECT s.id,s.channel,s.external_id,st.title,s.goal,st.version,
+pub fn session_list() -> String {
+    format!("SELECT {GROUP_IDS},s.id,s.channel,s.external_id,st.title,s.goal,st.version,
             (SELECT count(*) FROM session_state child WHERE child.session_soul_id=s.id AND child.parent_state_id IS NOT NULL) fork_count,
-            s.created_at,s.runtime_id,s.claimed_at,s.owner_id,s.project_id,s.project_position,p.name project_name,s.group_id,s.favorite_rank,s.archived_at
+            s.created_at,s.runtime_id,s.claimed_at,s.owner_id,s.project_id,s.project_position,p.name project_name,s.favorite_rank,s.archived_at
             FROM session_soul s JOIN session_state st ON st.id=(SELECT id FROM session_state WHERE session_soul_id=s.id ORDER BY version DESC LIMIT 1)
             LEFT JOIN project p ON p.id=s.project_id
             WHERE s.parent_state_id IS NULL AND s.claimed_at IS NOT NULL
             AND (?1 IS NULL OR ?1='all' OR s.channel=?1) AND (?2 IS NULL OR s.project_id=?2)
-            AND (?3 IS NULL OR s.group_id=?3) AND (?4 IS NULL OR (s.archived_at IS NOT NULL)=?4)
-            ORDER BY s.project_position ASC,s.created_at DESC LIMIT ?5 OFFSET ?6";
-pub fn session_page() -> String {
-    format!("{SESSION_SELECT} WHERE s.id IN (SELECT value FROM json_each(?1))")
+            AND (?3 IS NULL OR EXISTS(SELECT 1 FROM session_group_member m WHERE m.session_id=s.id AND m.group_id=?3)) AND (?4 IS NULL OR (s.archived_at IS NOT NULL)=?4)
+            ORDER BY s.project_position ASC,s.created_at DESC LIMIT ?5 OFFSET ?6")
 }
-pub const SESSION_SELECT: &str = "SELECT s.*,st.id state_id,st.root_id,st.title,st.version,st.llm_root_provider,st.llm_root_model,p.name project_name
+pub fn session_page() -> String {
+    format!(
+        "{} WHERE s.id IN (SELECT value FROM json_each(?1))",
+        session_select()
+    )
+}
+pub fn session_select() -> String {
+    format!("SELECT s.*,{GROUP_IDS},st.id state_id,st.root_id,st.title,st.version,st.llm_root_provider,st.llm_root_model,p.name project_name
         FROM session_soul s LEFT JOIN session_state st ON st.id=(SELECT id FROM session_state
         WHERE session_soul_id=s.id ORDER BY version DESC LIMIT 1)
-        LEFT JOIN project p ON p.id=s.project_id";
+        LEFT JOIN project p ON p.id=s.project_id")
+}
 pub fn session_title() -> String {
     format!("UPDATE session_state SET title=?2 WHERE id=({LATEST_STATE})")
 }
@@ -185,8 +194,8 @@ pub const AGENT_INFO: &str = "SELECT * FROM session_agent WHERE session_id=?1";
 pub const AGENT_LIST: &str = "SELECT * FROM session_agent WHERE ?1 IS NULL OR leader_id=?1 ORDER BY created_at,ordinal,session_id";
 pub const AGENT_ROOT: &str = "INSERT INTO session_root(id,root,created_at)
     SELECT ?2,r.root,?3 FROM session_root r JOIN session_state st ON st.root_id=r.id WHERE st.id=(SELECT id FROM session_state WHERE session_soul_id=?1 ORDER BY version DESC LIMIT 1)";
-pub const AGENT_SOUL: &str = "INSERT INTO session_soul(id,channel,runtime_id,owner_id,created_at,claimed_at,project_id,group_id,project_position,parent_state_id,forked_from_session_id,forked_from_turn_id,llm_pref_provider,llm_pref_model)
-    SELECT ?2,s.channel,s.runtime_id,s.owner_id,?3,?3,s.project_id,s.group_id,
+pub const AGENT_SOUL: &str = "INSERT INTO session_soul(id,channel,runtime_id,owner_id,created_at,claimed_at,project_id,project_position,parent_state_id,forked_from_session_id,forked_from_turn_id,llm_pref_provider,llm_pref_model)
+    SELECT ?2,s.channel,s.runtime_id,s.owner_id,?3,?3,s.project_id,
     coalesce((SELECT max(project_position)+1 FROM session_soul WHERE project_id=s.project_id),0),st.id,s.id,?4,?5,?6
     FROM session_soul s JOIN session_state st ON st.id=(SELECT id FROM session_state WHERE session_soul_id=s.id ORDER BY version DESC LIMIT 1) WHERE s.id=?1";
 pub const AGENT_ADD: &str = "INSERT INTO session_agent(session_id,parent_id,leader_id,team_id,task,role,title,status,depth,inherited_turns,spawn_key,spawn_fingerprint,checkpoint,created_at,ordinal,after)

@@ -38,7 +38,7 @@ facts!(Environment {
     project: Project,
     extensions: Fields
 });
-facts!(Council { default_group_id: String, pending_replies: Vec<Value> });
+facts!(Council { group_ids: Vec<String>, pending_replies: Vec<Value> });
 facts!(Goal {
     status: String,
     objective: String
@@ -164,7 +164,7 @@ impl SessionContext {
             .map(|access| json!({"is_jailed":access.jailed,"changes_require":"reload"}))
     }
 
-    /// The fields saved after a successful configure. Null clears a stale group.
+    /// The fields saved after a successful configure. Null clears stale Spaces.
     pub fn public_update(&self) -> Fields {
         let mut out = Fields::from_iter([
             ("session_env".into(), json!(self.env)),
@@ -193,12 +193,8 @@ impl SessionContext {
         if !self.symbols.is_empty() {
             out.insert("symbols".into(), json!(self.symbols));
         }
-        if let Some(group) = self
-            .council
-            .as_ref()
-            .and_then(|c| c.default_group_id.as_ref())
-        {
-            out.insert("council".into(), json!({"default_group_id":group}));
+        if let Some(spaces) = self.council.as_ref().and_then(|c| c.group_ids.as_ref()) {
+            out.insert("council".into(), json!({"group_ids":spaces}));
         }
         if let Some(agent) = &self.agent {
             out.insert("agent".into(), json!(agent));

@@ -9,7 +9,7 @@ use std::{
 };
 
 pub type Values = BTreeMap<String, Value>;
-pub const SCOPES: [&str; 4] = ["global", "project", "group", "session"];
+pub const SCOPES: [&str; 3] = ["global", "project", "session"];
 
 fn yes() -> bool {
     true
@@ -411,7 +411,6 @@ pub struct Layer<'a> {
 pub fn layers<'a>(
     config: &'a Config,
     project: Option<&'a Value>,
-    group: Option<&'a Values>,
     session: Option<&'a Values>,
 ) -> Vec<Layer<'a>> {
     let mut layers = vec![
@@ -440,14 +439,12 @@ pub fn layers<'a>(
             },
         ]);
     }
-    for (scope, stored) in [("group", group), ("session", session)] {
-        if let Some(stored) = stored {
-            layers.push(Layer {
-                scope,
-                raw: &Value::Null,
-                stored: Some(stored),
-            });
-        }
+    if let Some(stored) = session {
+        layers.push(Layer {
+            scope: "session",
+            raw: &Value::Null,
+            stored: Some(stored),
+        });
     }
     layers
 }
@@ -479,26 +476,15 @@ impl<'a> Layer<'a> {
 /// contents, session IDs or secrets. A missing scope has no override.
 #[derive(Debug, Default)]
 pub struct ShellSwitch {
-    last: Option<([Option<bool>; 6], bool)>,
+    last: Option<([Option<bool>; 5], bool)>,
 }
 
 impl ShellSwitch {
-    pub fn resolve(
-        &mut self,
-        config: &Config,
-        group: Option<&Values>,
-        session: &Values,
-    ) -> Option<bool> {
+    pub fn resolve(&mut self, config: &Config, session: &Values) -> Option<bool> {
         let spec = builtins().iter().find(|spec| spec.id == "bash")?;
         let project = config.project_raw();
-        let empty = Values::new();
-        let layers = layers(
-            config,
-            Some(&project),
-            Some(group.unwrap_or(&empty)),
-            Some(session),
-        );
-        let mut key = [None; 6];
+        let layers = layers(config, Some(&project), Some(session));
+        let mut key = [None; 5];
         for (slot, layer) in key.iter_mut().zip(&layers) {
             if let Some(value) = layer.toggle(spec) {
                 *slot = Some(value.as_bool()?);

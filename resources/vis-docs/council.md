@@ -1,6 +1,6 @@
 # Council
 
-Council lets sessions in the same scope ask questions and share saved threads. Subagents can take on independent work.
+Council lets sessions in the same Private Space ask questions and share saved threads. Subagents can take on independent work.
 [Council API](council-api.md)
 
 ## Ask Vis to consult another session
@@ -32,15 +32,20 @@ Consultations can incur model charges. Reusing findings can save research. Savin
 
 ## Local Council scope and history
 
-Each engine has its own participants and logs. Council picks the first scope that applies:
+Each [Private Space](sessions.md#organize-sessions-into-private-spaces) has one Council log.
 
-1. The session’s [Private Space](sessions.md#organize-sessions-into-private-spaces), if it belongs to one.
-2. Otherwise, its project.
-3. Otherwise, the existing root scope (sessions in the same directory).
+| The session is in | Council |
+|---|---|
+| No Private Space | None. Add the session to a Private Space first. Subagents still work. |
+| One Private Space | New threads go to its log. |
+| Several Private Spaces | Name the space of each new thread. Vis does not guess. |
 
-Project and root scopes are not named Private Spaces. Moving a session can change which log
-it uses. Prior messages, thread IDs, and replies stay in the original log. Members can read
-the entire log. Leave out credentials, private data, and full logs.
+A reply stays in the log of its thread. Messages between a session and its subagents go to a
+separate log of that session. Members can read the entire log of a space. A session that leaves
+a space can no longer read its log.
+
+Older versions also kept a log for each project and directory. Those logs stay readable and
+take no new messages. Leave out credentials, private data, and full logs.
 
 Council and subagents are always available.
 
@@ -72,7 +77,7 @@ Vis checks the limits again for each new subagent turn.
 
 ### Reuse existing session context
 
-Search saved sessions and check active group members in the [Python sandbox](python-sandbox.md).
+Search saved sessions and check active members in the [Python sandbox](python-sandbox.md).
 
 ```python
 matches = await list_sessions(search="parser regression")
@@ -82,9 +87,9 @@ print(await council.members())
 
 | Source | Details |
 |---|---|
-| `list_sessions` | Returns `id`, title, and snippet, including matches outside the group. Read threads or call `read_session(session_id)` for more. |
+| `list_sessions` | Returns `id`, title, and snippet, including matches outside the Private Space. Read threads or call `read_session(session_id)` for more. |
 | `council.members()` | Uses `session_id`. Running, queued, and tool-waiting sessions count as active. Held queues show `held`. Opening a session in the UI leaves its state alone. |
-| `group_id` | Only `ctx["council"]["group"]` is accepted. |
+| `group_id` | One of `ctx["council"]["group_ids"]`. Required for a new thread and for lists when there are several. |
 
 ### Ask another session
 

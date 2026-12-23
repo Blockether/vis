@@ -77,6 +77,14 @@ class Routes:
     def delete_session_group(
         self, group_id: str, *, query: Query = ..., timeout: float | None = ...
     ) -> _types.SessionGroupDeleted: ...
+    def delete_session_group_member(
+        self,
+        session_id: str,
+        group_id: str,
+        *,
+        query: Query = ...,
+        timeout: float | None = ...,
+    ) -> _types.SessionRecord: ...
     def delete_session_secrets(
         self,
         session_id: str,
@@ -1457,10 +1465,10 @@ class Routes:
     def put_session_group(
         self,
         session_id: str,
+        group_id: str,
         *,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.SessionRecord: ...
     def put_session_iteration_attachment_agent_note(
         self,
@@ -1556,6 +1564,14 @@ class AsyncRoutes:
     async def delete_session_group(
         self, group_id: str, *, query: Query = ..., timeout: float | None = ...
     ) -> _types.SessionGroupDeleted: ...
+    async def delete_session_group_member(
+        self,
+        session_id: str,
+        group_id: str,
+        *,
+        query: Query = ...,
+        timeout: float | None = ...,
+    ) -> _types.SessionRecord: ...
     async def delete_session_secrets(
         self,
         session_id: str,
@@ -2936,10 +2952,10 @@ class AsyncRoutes:
     async def put_session_group(
         self,
         session_id: str,
+        group_id: str,
         *,
         query: Query = ...,
         timeout: float | None = ...,
-        body: JSONValue = ...,
     ) -> _types.SessionRecord: ...
     async def put_session_iteration_attachment_agent_note(
         self,

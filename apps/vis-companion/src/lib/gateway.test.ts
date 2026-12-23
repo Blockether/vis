@@ -97,9 +97,8 @@ it('sends the group and launch options from the session create contract', async 
   expect(request.method).toBe('POST');
   const sent = JSON.parse(String(request.body));
   expect(Object.keys(sent).every((key) => Object.hasOwn(fields, key))).toBe(true);
-  expect(sent.group_id).toMatch(new RegExp(fields.group_id.pattern));
   expect(sent).toEqual({
-    channel: 'web', group_id: groupId, sources, extensions: [], tools: ['-sample.read_*'],
+    channel: 'web', group_ids: [groupId], sources, extensions: [], tools: ['-sample.read_*'],
   });
 });
 
@@ -403,9 +402,9 @@ describe('GatewayClient session-list validators', () => {
 
   // Regression, user report in this Vis session: each fleet read was followed by one
   // `/v1/session-groups` read for every project on the screen. The head carries the walls.
-  it('answers every live wall from the head of the list, also after a 304', async () => {
-    const group = (id: string, project_id: string, session_count: number) => ({
-      id, project_id, name: id, color: 'blue', session_count, archived_at: null,
+  it('answers the live Spaces from the head of the list, also after a 304', async () => {
+    const group = (id: string, session_count: number) => ({
+      id, owner_id: 'local', name: id, color: 'blue', session_count, archived_at: null,
     });
     const overview = {
       projects: [
@@ -418,7 +417,7 @@ describe('GatewayClient session-list validators', () => {
       live_count: 0,
       awaiting_count: 0,
     };
-    const session_groups = [group('a1', 'p-alpha', 3), group('b1', 'p-beta', 1), group('a2', 'p-alpha', 2)];
+    const session_groups = [group('a1', 3), group('b1', 1), group('a2', 2)];
     const fetches = vi
       .fn()
       .mockResolvedValueOnce(
@@ -437,25 +436,22 @@ describe('GatewayClient session-list validators', () => {
       .mockResolvedValue(new Response(null, { status: 304 }));
     vi.stubGlobal('fetch', fetches);
     const client = new (await import('./gateway')).GatewayClient(conn);
-    expect(client.headSessionGroups('/Users/dev/alpha')).toBeNull();
+    expect(client.headSessionGroups()).toBeNull();
 
     await client.listSessions();
     await client.listSessions();
     expect(fetches).toHaveBeenCalledTimes(2);
-    const alpha = client.headSessionGroups('/Users/dev/alpha');
-    expect(alpha).toEqual({
-      project_id: 'p-alpha',
-      groups: [session_groups[0], session_groups[2]],
-      total: 2,
-      session_total: 5,
+    const spaces = client.headSessionGroups();
+    expect(spaces).toEqual({
+      groups: session_groups,
+      total: 3,
+      session_total: 6,
       limit: null,
       offset: 0,
       has_more: false,
     });
-    expect(client.headSessionGroups('/Users/dev/loose')?.groups).toEqual([]);
-    expect(client.headSessionGroups('/Users/dev/unknown')).toBeNull();
     // The next cold start names the bands before any read comes back.
-    expect(client.heldSessionGroups('/Users/dev/alpha')).toEqual(alpha);
+    expect(client.heldSessionGroups()).toEqual(spaces);
 
     // A cold start revalidated with a 304 still answers the walls from its saved head.
     (await import('./gateway')).persistGatewayCaches();
@@ -463,7 +459,7 @@ describe('GatewayClient session-list validators', () => {
     const cold = new (await import('./gateway')).GatewayClient(conn);
     await cold.listSessions();
     expect(fetches).toHaveBeenCalledTimes(3);
-    expect(cold.headSessionGroups('/Users/dev/alpha')).toEqual(alpha);
+    expect(cold.headSessionGroups()).toEqual(spaces);
   });
 });
 
@@ -650,7 +646,7 @@ describe('GatewayClient project-page snapshots', () => {
     expect(client.heldProjectPage(root, 15, '', pins)).toBeNull();
 
     // The wall itself is asked for one page at a time, in the same window.
-    await client.listSessionGroups(root, undefined, 'exclude', { limit: 10, offset: 20 });
+    await client.listSessionGroups(undefined, 'exclude', { limit: 10, offset: 20 });
     const wall = String(fetches.mock.calls[2][0]);
     expect(wall).toContain('/v1/session-groups?');
     expect(wall).toContain('limit=10');
@@ -660,16 +656,15 @@ describe('GatewayClient project-page snapshots', () => {
   // THE WALL A PROJECT OPENS ON IS HELD LIKE ITS HEAD. Reported in this Vis session
   // (paraphrased: opening the app painted every band as "Group" until the names arrived).
   // A cold start names the first page of bands before the gateway answers again.
-  it('holds the first page of a project wall across a cold start', async () => {
+  it('holds the first page of the Spaces across a cold start', async () => {
     const wallet = {
       id: 'group-wallet',
-      project_id: 'project-alpha',
+      owner_id: 'local',
       name: 'Wallet work',
       color: 'blue',
       session_count: 2,
     };
     const page = {
-      project_id: 'project-alpha',
       groups: [wallet],
       total: 1,
       session_total: 2,
@@ -693,29 +688,27 @@ describe('GatewayClient project-page snapshots', () => {
     vi.stubGlobal('fetch', fetches);
     const gateway = await import('./gateway');
     const client = new gateway.GatewayClient(conn);
-    const root = '/Users/dev/alpha';
     const bands = { limit: 10, offset: 0 };
-    await client.listSessionGroups(root, undefined, 'exclude', bands);
-    await client.listSessionGroups(root, undefined, 'only', bands);
-    await client.listSessionGroups(root, undefined, 'exclude', { limit: 10, offset: 10 });
+    await client.listSessionGroups(undefined, 'exclude', bands);
+    await client.listSessionGroups(undefined, 'only', bands);
+    await client.listSessionGroups(undefined, 'exclude', { limit: 10, offset: 10 });
     gateway.persistGatewayCaches();
 
     vi.resetModules();
     const cold = new (await import('./gateway')).GatewayClient(conn);
-    expect(cold.heldSessionGroups(root, 'exclude', bands)).toEqual(page);
-    // Only the active first page is held: a reveal, a deeper page, another page size or
-    // another project asked a different question.
-    expect(cold.heldSessionGroups(root, 'only', bands)).toBeNull();
-    expect(cold.heldSessionGroups(root, 'exclude', { limit: 10, offset: 10 })).toBeNull();
-    expect(cold.heldSessionGroups(root, 'exclude', { limit: 20, offset: 0 })).toBeNull();
-    expect(cold.heldSessionGroups('/Users/dev/beta', 'exclude', bands)).toBeNull();
+    expect(cold.heldSessionGroups('exclude', bands)).toEqual(page);
+    // Only the active first page is held: a reveal, a deeper page, another or another page
+    // size asked a different question.
+    expect(cold.heldSessionGroups('only', bands)).toBeNull();
+    expect(cold.heldSessionGroups('exclude', { limit: 10, offset: 10 })).toBeNull();
+    expect(cold.heldSessionGroups('exclude', { limit: 20, offset: 0 })).toBeNull();
 
     // A band changed on this device is never painted back from the wall saved before it.
     await cold.updateSessionGroup(wallet.id, { name: 'Renamed work' });
-    expect(cold.heldSessionGroups(root, 'exclude', bands)).toBeNull();
-    await cold.listSessionGroups(root, undefined, 'exclude', bands);
-    await cold.createSessionGroup(root, 'New work');
-    expect(cold.heldSessionGroups(root, 'exclude', bands)).toBeNull();
+    expect(cold.heldSessionGroups('exclude', bands)).toBeNull();
+    await cold.listSessionGroups(undefined, 'exclude', bands);
+    await cold.createSessionGroup('New work');
+    expect(cold.heldSessionGroups('exclude', bands)).toBeNull();
   });
 
   // Reported in this Vis session: each poll read the wall of each painted project in full
@@ -723,8 +716,7 @@ describe('GatewayClient project-page snapshots', () => {
   // wall again. The gateway gives each wall a validator, so a poll asks with it.
   it('asks for a project wall again with its validator, also after a cold start', async () => {
     const page = {
-      project_id: 'project-alpha',
-      groups: [{ id: 'group-wallet', project_id: 'project-alpha', name: 'Wallet work', session_count: 2 }],
+      groups: [{ id: 'group-wallet', owner_id: 'local', name: 'Wallet work', session_count: 2 }],
       total: 1,
       session_total: 2,
       limit: 10,
@@ -742,18 +734,17 @@ describe('GatewayClient project-page snapshots', () => {
     vi.stubGlobal('fetch', fetches);
     const gateway = await import('./gateway');
     const client = new gateway.GatewayClient(conn);
-    const root = '/Users/dev/alpha';
     const bands = { limit: 10, offset: 0 };
-    const first = await client.listSessionGroups(root, undefined, 'exclude', bands);
+    const first = await client.listSessionGroups(undefined, 'exclude', bands);
     gateway.persistGatewayCaches();
     const writes = vi.spyOn(storage, 'setItem');
-    expect(await client.listSessionGroups(root, undefined, 'exclude', bands)).toBe(first);
+    expect(await client.listSessionGroups(undefined, 'exclude', bands)).toBe(first);
     gateway.persistGatewayCaches();
     expect(writes).not.toHaveBeenCalled();
 
     vi.resetModules();
     const cold = new (await import('./gateway')).GatewayClient(conn);
-    expect(await cold.listSessionGroups(root, undefined, 'exclude', bands)).toEqual(page);
+    expect(await cold.listSessionGroups(undefined, 'exclude', bands)).toEqual(page);
     expect(asked).toEqual([null, 'W/"wall-1"', 'W/"wall-1"']);
   });
 
@@ -840,20 +831,16 @@ describe('GatewayClient project-page snapshots', () => {
   });
 
   // Filing changes membership, never the execution state or the active turn.
-  it('files running, idle and stopped sessions through PUT without stopping a turn', async () => {
+  it('adds and removes running, idle and stopped sessions without stopping a turn', async () => {
     const rows = [
       { id: 'running', status: 'running', live: true, current_turn_id: 'turn-running' },
       { id: 'idle', status: 'idle', live: false, current_turn_id: null },
       { id: 'stopped', status: 'suspended', live: false, current_turn_id: null },
     ];
     const fetches = vi.fn(async (url: string, init: RequestInit) => {
-      const source = rows.find((row) => url.endsWith(`/v1/sessions/${row.id}/group`))!;
+      const source = rows.find((row) => url.endsWith(`/v1/sessions/${row.id}/groups/group%2Fwallet`))!;
       return new Response(
-        JSON.stringify({
-          ...source,
-          group_id: JSON.parse(String(init.body)).group_id,
-          root: '/CryptoSafe',
-        }),
+        JSON.stringify({ ...source, group_ids: init.method === 'PUT' ? ['other', 'group/wallet'] : ['other'], root: '/CryptoSafe' }),
       );
     });
     vi.stubGlobal('fetch', fetches);
@@ -861,19 +848,13 @@ describe('GatewayClient project-page snapshots', () => {
     const client = new GatewayClient(conn);
 
     for (const row of rows) {
-      const filed = await client.assignSessionGroup(row.id, 'group-wallet');
-      expect(filed).toMatchObject({ ...row, group_id: 'group-wallet' });
-      const unfiled = await client.assignSessionGroup(row.id, null);
-      expect(unfiled).toMatchObject({ ...row, group_id: null });
+      const added = await client.setSessionInGroup(row.id, 'group/wallet', true);
+      expect(added).toMatchObject({ ...row, group_ids: ['other', 'group/wallet'] });
+      const removed = await client.setSessionInGroup(row.id, 'group/wallet', false);
+      expect(removed).toMatchObject({ ...row, group_ids: ['other'] });
     }
-    expect(fetches).toHaveBeenCalledTimes(6);
-    for (const [index, [url, init]] of fetches.mock.calls.entries()) {
-      expect(url).toContain(`/v1/sessions/${rows[Math.floor(index / 2)].id}/group`);
-      expect(init.method).toBe('PUT');
-      expect(JSON.parse(String(init.body))).toEqual({
-        group_id: index % 2 === 0 ? 'group-wallet' : null,
-      });
-    }
+    expect(fetches.mock.calls.map(([, init]) => init.method)).toEqual(['PUT', 'DELETE', 'PUT', 'DELETE', 'PUT', 'DELETE']);
+    expect(fetches.mock.calls.every(([, init]) => init.body == null)).toBe(true);
   });
 
   it('never reuses a project validator for a different draft overlay', async () => {

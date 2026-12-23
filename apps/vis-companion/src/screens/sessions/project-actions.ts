@@ -16,7 +16,7 @@ export type MenuStep =
   | { kind: 'root' }
   | { kind: 'bulk'; section: SelectionSection }
   | { kind: 'bulk-move'; section: SelectionSection }
-  | { kind: 'new'; from?: 'project' }
+  | { kind: 'new' }
   | { kind: 'group'; id: string }
   | { kind: 'delete'; id: string }
   | { kind: 'colour'; id: string }
@@ -32,8 +32,7 @@ export function fromProjectMenu(step: MenuStep | undefined): boolean {
     step?.kind === 'manage' ||
     step?.kind === 'drop-project' ||
     step?.kind === 'archive-all' ||
-    step?.kind === 'archived-all' ||
-    (step?.kind === 'new' && step.from === 'project')
+    step?.kind === 'archived-all'
   );
 }
 
@@ -53,7 +52,7 @@ export function useGroupMenu(
   }: ReturnType<typeof useSelectionScope>,
   { selectedIds, selecting, clearPicks, exitSelectMode }: ReturnType<typeof getRowSelection>,
 ) {
-  // Private Space names edit in their bands; the sheet holds only actions that need a choice.
+  // Space names edit in their bands; the sheet holds only actions that need a choice.
   const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null);
   const [settingsTarget, setSettingsTarget] = useState<SettingsTarget | null>(null);
   const [menu, setMenu] = useState<ReturnType<typeof placeMenu>>(null);
@@ -100,8 +99,7 @@ export function useGroupMenu(
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, [isMenuOpen, isBusy, isBulkMenu, setSelection]);
-  // A refused action stays in its sheet. A name collision and a busy member are
-  // different 409s: archiving the whole shelf must explain why it stayed put.
+  // A refused action stays in its sheet, and a busy member says why its Space stayed put.
   const attempt = async (act: () => Promise<unknown>, next: MenuStep | 'close') => {
     setIsBusy(true);
     setFailure(null);
@@ -118,9 +116,7 @@ export function useGroupMenu(
       setFailure(
         errorType === 'session-busy'
           ? 'A session in this Space is still active. Archive it once its turn is done.'
-          : failed instanceof GatewayError && failed.status === 409
-            ? 'This project already has a Space with that name.'
-            : 'That did not reach the machine. Try again.',
+          : 'That did not reach the machine. Try again.',
       );
     }
     setIsBusy(false);

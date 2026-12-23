@@ -469,10 +469,8 @@ fn import(globals: &Globals, args: &Arguments) -> io::Result<Output> {
             return Err(argument(&format!("No folder at {}", path.display())));
         }
         Some(path.canonicalize()?)
-    } else if group.is_none() {
-        Some(env::current_dir()?)
     } else {
-        None
+        Some(env::current_dir()?)
     };
     let mut query = vec![];
     for (key, value) in [

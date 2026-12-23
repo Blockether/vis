@@ -39,7 +39,7 @@ fn facts(id: &str) -> SessionFacts {
             owner_id: None,
             project_id: None,
             project_position: 0,
-            group_id: None,
+            group_ids: Vec::new(),
             favorite_rank: None,
             archived_at: None,
             origin: None,
@@ -65,7 +65,6 @@ fn owner_key(owner: &SettingOwner) -> String {
     match owner {
         SettingOwner::Global => "global".into(),
         SettingOwner::Project(id) => format!("project:{id}"),
-        SettingOwner::Group(id) => format!("group:{id}"),
         SettingOwner::Session(id) => format!("session:{id}"),
     }
 }
