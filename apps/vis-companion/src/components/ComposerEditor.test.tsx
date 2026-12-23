@@ -134,6 +134,25 @@ describe('ComposerEditor', () => {
     expect(editor.selectionStart).toBe(text.length);
   });
 
+  // User report: Backspace on the empty line under a chip drew the caret at the line start.
+  it.each(chips)('anchors the caret after a $kind chip that ends an earlier line', (mark) => {
+    const { editor } = mount(`see ${mark.token}\n\nnext`, { marks: [mark] });
+    const end = 4 + mark.token.length;
+    editor.focus();
+    editor.setSelectionRange(end + 1, end + 1);
+    const text = editor.lastChild as Text;
+    text.deleteData(0, 1);
+    // The browser leaves the caret before the remaining line break.
+    document.getSelection()!.collapse(text, 0);
+    fireEvent.input(editor, { inputType: 'deleteContentBackward' });
+    const stop = editor.querySelector('[data-mark]')!.nextSibling!;
+    expect(stop.textContent).toBe('\u00a0');
+    expect(document.getSelection()!.anchorNode).toBe(stop.firstChild);
+    expect(document.getSelection()!.anchorOffset).toBe(1);
+    expect(editor.value).toBe(`see ${mark.token}\nnext`);
+    expect(editor.selectionStart).toBe(end);
+  });
+
   it.each(chips)('restores the typing position after pressing the $kind chip', (mark) => {
     const { editor, getByRole } = mount(`${mark.token} more text`, { marks: [mark] });
     const at = mark.token.length + 5;
@@ -380,7 +399,7 @@ describe('ComposerEditor', () => {
     editor.focus();
     editor.setSelectionRange(0, 0);
     Object.defineProperty(document, 'caretPositionFromPoint', {
-      configurable: true, value: () => ({ offsetNode: first.nextSibling, offset: 1 }),
+      configurable: true, value: () => ({ offsetNode: first.nextSibling!.nextSibling, offset: 1 }),
     });
     try {
       fireEvent.keyDown(editor, { key: 'ArrowDown' });

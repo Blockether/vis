@@ -590,6 +590,11 @@ class Box {
     if (deletedAt !== undefined) this.select(deletedAt, deletedAt);
     const live = this.live();
     if (live) this.saved = live;
+    // Deleting a line break leaves the native caret beside the stop after a chip. Browsers
+    // draw it at the line start there.
+    if (live && live.start === live.end && inputType?.startsWith('delete') && this.adjacentChip(live.start, true)) {
+      this.select(live.start, live.start);
+    }
     this.latest.current.onEdit(this.root as ComposerEditorElement);
   }
 
@@ -619,7 +624,7 @@ class Box {
         if (!data) continue;
         if (shape.length && shape[shape.length - 1].startsWith('t')) shape[shape.length - 1] += data;
         else shape.push(`t${data}`);
-      } else if (isCaretStop(node) && node.textContent === (node.nextSibling ? '' : caretAnchor)) {
+      } else if (isCaretStop(node) && node.textContent === (isChip(node.nextSibling) ? '' : caretAnchor)) {
         shape.push('s');
       } else if (node instanceof HTMLElement && node.dataset.mark !== undefined && this.hosts.get(node.dataset.key ?? '') === node) {
         shape.push(`m${node.dataset.mark}`);
@@ -834,7 +839,7 @@ function sameShape(left: Shape, right: Shape): boolean {
 }
 
 // Give the iOS caret a character with width instead of a zero-width stop.
-// Only the trailing stop owns this space; editableText keeps it out of the draft.
+// Only a stop after a chip that ends a line owns this space; editableText keeps it out of the draft.
 const caretAnchor = '\u00a0';
 
 function editableText(node: Node, data: string): string {
@@ -844,6 +849,10 @@ function editableText(node: Node, data: string): string {
 
 function isCaretStop(node: Node | null): node is HTMLSpanElement {
   return node instanceof HTMLSpanElement && node.dataset.caretStop !== undefined;
+}
+
+function isChip(node: Node | null): boolean {
+  return node instanceof HTMLElement && node.dataset.mark !== undefined;
 }
 
 type Piece = { text: string; mark?: string; stop?: boolean };
@@ -881,6 +890,8 @@ function piecesOfText(text: string, pattern: RegExp | null): Piece[] {
     if (at === offset || text[at - 1] === '\n') pieces.push({ text: '', stop: true });
     pieces.push({ text: token, mark: token });
     offset = at + token.length;
+    // Browsers draw the caret at the line start or not at all between a chip and a line break.
+    if (text[offset] === '\n') pieces.push({ text: caretAnchor, stop: true });
   }
   if (offset < text.length) pieces.push({ text: text.slice(offset) });
   // WebKit can type before a trailing chip when the selection ends on the editor itself.
