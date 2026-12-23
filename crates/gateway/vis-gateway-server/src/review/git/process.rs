@@ -1,26 +1,36 @@
 use std::{
+    collections::BTreeSet,
     env, fs,
+    io::Read,
     path::{Path, PathBuf},
     process::{Output, Stdio},
+    sync::{Mutex, PoisonError},
     time::Duration,
 };
 
 use tokio::{
-    io::{AsyncRead, AsyncReadExt},
+    io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
     process::Command,
     runtime::Runtime,
 };
-use vis_codec::etag::sha256_hex;
+use vis_codec::etag::sha256;
 
 use super::{NULL, checked};
 
 mod config;
 
+/// Largest repository configuration that Vis reads.
+const MAX_CONFIG: u64 = 1024 * 1024;
+/// Digests of configurations that passed `config::check`. The result depends only
+/// on the bytes, so an unchanged file needs no `git config` process.
+static CHECKED: Mutex<BTreeSet<[u8; 32]>> = Mutex::new(BTreeSet::new());
+const MAX_CHECKED: usize = 256;
+
 pub(super) struct Repository {
     top: PathBuf,
     directory: PathBuf,
     common: PathBuf,
-    config: String,
+    config: Vec<Vec<u8>>,
 }
 
 #[derive(Clone, Copy)]
@@ -46,7 +56,7 @@ impl Repository {
                 top: top.into(),
                 directory,
                 common,
-                config: String::new(),
+                config: Vec::new(),
             };
             repo.check_layout()?;
             return Ok(Some(repo));
@@ -139,7 +149,8 @@ impl<'a> Git<'a> {
         Ok(cmd)
     }
 
-    fn audit(self) -> Result<String, String> {
+    /// Read and check the repository configuration. Return its exact bytes.
+    fn audit(self) -> Result<Vec<Vec<u8>>, String> {
         let mut configs = Vec::new();
         for path in [
             self.1.common.join("config"),
@@ -149,18 +160,42 @@ impl<'a> Git<'a> {
                 configs.push(Vec::new());
                 continue;
             }
-            // --file --no-includes reads only the named file. No repository discovery or
-            // include processing may run before these settings are checked.
-            let mut cmd = self.command()?;
-            cmd.current_dir(&self.1.common)
-                .args(["config", "--no-includes", "--null", "--list", "--file"])
-                .arg(path);
-            let contents = checked(self.output(cmd)?, "Could not read Git configuration")?;
-            config::check(&contents)?;
+            let mut contents = Vec::new();
+            fs::File::open(&path)
+                .and_then(|file| file.take(MAX_CONFIG + 1).read_to_end(&mut contents))
+                .map_err(|error| error.to_string())?;
+            if u64::try_from(contents.len()).map_or(true, |length| length > MAX_CONFIG) {
+                return Err("Git configuration exceeds 1 MiB".into());
+            }
+            self.check(&contents)?;
             configs.push(contents);
         }
-        let bytes = serde_json::to_vec(&configs).map_err(|error| error.to_string())?;
-        Ok(sha256_hex(&bytes))
+        Ok(configs)
+    }
+
+    fn check(self, contents: &[u8]) -> Result<(), String> {
+        let digest = sha256(contents);
+        let known = || CHECKED.lock().unwrap_or_else(PoisonError::into_inner);
+        if known().contains(&digest) {
+            return Ok(());
+        }
+        // Git parses the bytes that Vis read, not the file. No repository discovery or
+        // include processing may run before these settings are checked.
+        let mut cmd = self.command()?;
+        cmd.current_dir(&self.1.common)
+            .args(["config", "--no-includes", "--null", "--list", "--file", "-"])
+            .stdin(Stdio::piped());
+        let settings = checked(
+            self.output(cmd, contents)?,
+            "Could not read Git configuration",
+        )?;
+        config::check(&settings)?;
+        let mut known = known();
+        if known.len() == MAX_CHECKED {
+            known.clear();
+        }
+        known.insert(digest);
+        Ok(())
     }
 
     pub(super) fn top(self) -> &'a Path {
@@ -196,26 +231,36 @@ impl<'a> Git<'a> {
             cmd.args(["-c", &setting]);
         }
         cmd.args(args);
-        self.output(cmd)
+        self.output(cmd, &[])
     }
 
-    fn output(self, cmd: Command) -> Result<Output, String> {
+    fn output(self, cmd: Command, input: &[u8]) -> Result<Output, String> {
         self.2.block_on(async {
-            tokio::time::timeout(Duration::from_secs(60), child_output(cmd))
+            tokio::time::timeout(Duration::from_secs(60), child_output(cmd, input))
                 .await
                 .map_err(|_| "Git operation timed out".to_owned())?
         })
     }
 }
 
-async fn child_output(mut cmd: Command) -> Result<Output, String> {
+async fn child_output(mut cmd: Command, input: &[u8]) -> Result<Output, String> {
     let mut child = cmd
         .spawn()
         .map_err(|error| format!("Could not start Git: {error}"))?;
     let out = child.stdout.take().ok_or("Missing Git stdout")?;
     let err = child.stderr.take().ok_or("Missing Git stderr")?;
+    let stdin = child.stdin.take();
+    let write = async {
+        match stdin {
+            Some(mut pipe) => pipe
+                .write_all(input)
+                .await
+                .map_err(|error| error.to_string()),
+            None => Ok(()),
+        }
+    };
     let wait = async { child.wait().await.map_err(|error| error.to_string()) };
-    let (stdout, stderr, status) = tokio::try_join!(bounded(out), bounded(err), wait)?;
+    let (stdout, stderr, (), status) = tokio::try_join!(bounded(out), bounded(err), write, wait)?;
     Ok(Output {
         status,
         stdout,
