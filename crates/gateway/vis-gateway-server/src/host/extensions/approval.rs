@@ -15,7 +15,10 @@ use std::{
     io::{self, Read},
     path::{Path, PathBuf},
 };
-use vis_codec::{etag::Sha256Hex, wire::ordered_json_str};
+use vis_codec::{
+    etag::Sha256Hex,
+    wire::{ordered_json_str, utf16_cmp},
+};
 
 pub(super) const SOURCE_LIMIT: (usize, u64) = (8190, 64 * 1024 * 1024);
 pub(super) const ARTIFACT_LIMIT: (usize, u64) = (32768, 2 * 1024 * 1024 * 1024);
@@ -151,7 +154,7 @@ pub(super) fn tree_digest(root: &Path) -> io::Result<String> {
         }
         at += 1;
     }
-    entries.sort_unstable_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+    entries.sort_unstable_by(|a, b| utf16_cmp(a, b));
     let mut hash = Sha256Hex::default();
     let mut buffer = vec![0; 65536];
     for name in entries {

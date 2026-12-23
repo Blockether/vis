@@ -4155,6 +4155,7 @@ dependencies = [
  "serde_json",
  "similar",
  "uds_windows",
+ "vis-codec",
  "vis-contract",
  "vis-engine",
  "vis-gateway-core",

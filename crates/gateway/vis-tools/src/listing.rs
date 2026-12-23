@@ -47,7 +47,7 @@ pub(crate) fn sort_and_filter(
     entries.sort_by(|a, b| {
         (!a.directory)
             .cmp(&!b.directory)
-            .then_with(|| a.name.encode_utf16().cmp(b.name.encode_utf16()))
+            .then_with(|| vis_codec::wire::utf16_cmp(&a.name, &b.name))
     });
 }
 

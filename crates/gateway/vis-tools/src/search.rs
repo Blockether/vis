@@ -467,7 +467,7 @@ fn grep_page(
     candidates.content.retain(&visible);
     candidates
         .content
-        .sort_by(|a, b| a.display.encode_utf16().cmp(b.display.encode_utf16()));
+        .sort_by(|a, b| vis_codec::wire::utf16_cmp(&a.display, &b.display));
     candidates.content.dedup_by(|a, b| a.display == b.display);
     let mut scan = Scan {
         spec: &spec,

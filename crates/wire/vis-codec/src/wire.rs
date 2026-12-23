@@ -256,8 +256,15 @@ fn write_aggregate(out: &mut String, value: &EngineValue) -> Result<(), Error> {
     Ok(())
 }
 
-pub(crate) fn utf16_cmp(a: &str, b: &str) -> Ordering {
-    a.encode_utf16().cmp(b.encode_utf16())
+/// Compare by UTF-16 code units. UTF-8 bytes give the same order, except that a
+/// surrogate pair (lead byte F0 or higher) sorts before U+E000 to U+FFFF (EE or EF).
+pub fn utf16_cmp(a: &str, b: &str) -> Ordering {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    match a.iter().zip(b).find(|(a, b)| a != b) {
+        None => a.len().cmp(&b.len()),
+        Some((a, b)) if *a >= 0xee && *b >= 0xee && (*a >= 0xf0) != (*b >= 0xf0) => b.cmp(a),
+        Some((a, b)) => a.cmp(b),
+    }
 }
 
 fn wire_double(v: f64) -> String {
@@ -420,4 +427,41 @@ pub fn text_projection(content: &Value) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::utf16_cmp;
+
+    #[test]
+    fn utf16_order_from_utf8_bytes() {
+        let marks = [
+            "",
+            "\0",
+            "a",
+            "é",
+            "\u{7ff}",
+            "\u{800}",
+            "中",
+            "\u{d7ff}",
+            "\u{e000}",
+            "\u{efff}",
+            "\u{f000}",
+            "\u{ffff}",
+            "\u{10000}",
+            "😀",
+            "\u{40000}",
+            "\u{10ffff}",
+        ];
+        let words: Vec<String> = marks
+            .iter()
+            .flat_map(|a| marks.iter().map(move |b| format!("{a}{b}")))
+            .collect();
+        for a in &words {
+            for b in &words {
+                let units = a.encode_utf16().cmp(b.encode_utf16());
+                assert_eq!(utf16_cmp(a, b), units, "{a:?} {b:?}");
+            }
+        }
+    }
 }

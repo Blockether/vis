@@ -38,7 +38,7 @@ pub fn normalized_aggregate_state(value: &Value) -> Result<Value> {
                 .iter()
                 .map(|(k, v)| Ok((k.clone(), normalized_aggregate_state(v)?)))
                 .collect::<Result<Vec<_>>>()?;
-            out.sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
+            out.sort_by(|a, b| wire::utf16_cmp(&a.0, &b.0));
             Value::Object(out.into_iter().collect::<Map<_, _>>())
         }
         Value::Array(items) => Value::Array(

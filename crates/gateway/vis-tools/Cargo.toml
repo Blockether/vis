@@ -24,6 +24,7 @@ base64 = "=0.22.1"
 regex-automata = { version = "=0.4.19", default-features = false, features = ["std", "meta", "unicode"] }
 regex-syntax = { version = "=0.8.12", default-features = false }
 serde_json = { version = "=1.0.157", features = ["arbitrary_precision"] }
+vis-codec = { path = "../../wire/vis-codec" }
 vis-contract = { path = "../../wire/vis-contract" }
 vis-gateway-core = { path = "../vis-gateway-core" }
 vis-guest = { path = "../vis-guest" }
