@@ -52,6 +52,7 @@ export function councilAccess(call: Call, { session }: CouncilLink, from: string
     return { ticket: text(reply.ticket), sessions: choices(reply.sessions), linked: list(reply.linked).map(text) };
   }
   return {
+    from,
     async check() {
       const reply = record(await call('council/check', { session }));
       return { ticket: text(reply.ticket), sessions: choices(reply.sessions), space: 'Council', from };

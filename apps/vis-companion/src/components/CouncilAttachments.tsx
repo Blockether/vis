@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import type { PendingAttachment } from '../lib/attachments';
+import { Refused } from '../lib/identity-client';
 import { isTextAttachment, sharedAttachment, type SharedAttachment } from '../lib/shared-attachment';
 import { randomUuid } from '../lib/uuid';
 import { ConversationAttachment } from './ChatContent';
@@ -13,6 +14,8 @@ type Options = { ticket: string; sessions: { id: string; name: string }[] };
 type Invitation = Options & { space: string; from: string };
 type Management = Options & { linked: string[] };
 type Access = {
+  /** The person who sent the invitation. Known before the check. */
+  from?: string;
   check: () => Promise<Invitation | null>;
   decide: (ticket: string, sessions: string[] | null) => Promise<string | null>;
   manage?: (space: string) => Promise<Management>;
@@ -85,11 +88,15 @@ function Reader({ access }: { access: Access }) {
     if (started.current) return;
     started.current = true;
     setBusy(true);
-    const failure = state.step === 'check' ? 'Could not check invitations' : 'Could not confirm your choice';
+    const checking = state.step === 'check';
     try {
       setState(await next(accept));
-    } catch {
-      setState({ step: 'check', message: failure });
+    } catch (error) {
+      let message = checking ? 'Could not check invitations' : 'Could not confirm your choice';
+      if (checking && error instanceof Refused) {
+        message = `This invitation is no longer active. Ask ${access.from ?? 'the sender'} to invite you again.`;
+      }
+      setState({ step: 'check', message });
     }
     started.current = false;
     setBusy(false);

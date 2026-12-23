@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, expect, it, vi } from 'vitest';
 import type { PendingAttachment } from '../lib/attachments';
 import { CouncilAttachments } from './CouncilAttachments';
+import { Refused } from '../lib/identity-client';
 
 afterEach(cleanup);
 
@@ -224,6 +225,21 @@ it('blocks duplicate decisions and ignores a late acceptance after login changes
   await act(async () => resolve());
   expect(screen.queryByText('Open shared attachment')).toBeNull();
   expect(screen.queryByText(/Bob/)).toBeNull();
+  expect(access.open).not.toHaveBeenCalled();
+});
+
+it('says that a refused invitation is over and names who can send a new one', async () => {
+  const access = { ...login(), from: 'Bob' };
+  const over = 'This invitation is no longer active. Ask Bob to invite you again.';
+  access.check.mockRejectedValueOnce(new Refused());
+  render(<CouncilAttachments access={access} />);
+  click('Check invitations');
+  await screen.findByText(over);
+  await check();
+  access.decide.mockRejectedValueOnce(new Refused());
+  choose();
+  click('Join Council');
+  await screen.findByText('Could not confirm your choice');
   expect(access.open).not.toHaveBeenCalled();
 });
 
