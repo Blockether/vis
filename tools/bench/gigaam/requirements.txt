@@ -1,9 +1,0 @@
-numpy==2.5.5
-omegaconf==2.4.0
-safetensors==0.8.0
-sentencepiece==0.2.3
-soundfile==0.14.0
-torch==2.10.0
-torchaudio==2.10.0
-tqdm==4.70.2
-transformers==4.57.6
