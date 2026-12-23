@@ -7,8 +7,8 @@
 // which is why the camera never reacted to a code held in front of it.
 // WKWebView is fine with a live preview: Capacitor's WebViewDelegationHandler
 // answers `requestMediaCapturePermissionFor` with `.grant` and its
-// configuration sets `allowsInlineMediaPlayback = true`. ML Kit is still
-// preferred on Android, where it actually links.
+// configuration sets `allowsInlineMediaPlayback = true`. Android uses the
+// native scanner with ZXing; the build leaves ML Kit out of the app.
 import jsQR from 'jsqr';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
@@ -144,6 +144,8 @@ export async function scanWithNativeScanner(): Promise<string | null> {
     scanOrientation: NATIVE_ORIENTATION_ADAPTIVE,
     scanInstructions: 'Point the camera at the Vis QR code',
     scanButton: false,
+    // The app does not ship ML Kit (`scripts/android-unused-libraries.mjs`).
+    android: { scanningLibrary: 'zxing' },
     scanText: ' ',
     cancelButtonAccessibilityLabel: 'Cancel QR scan',
     torchButtonOnAccessibilityLabel: 'Turn flashlight off',

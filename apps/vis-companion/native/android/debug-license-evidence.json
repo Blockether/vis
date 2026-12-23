@@ -406,7 +406,7 @@
     "ui-release.aar": {
       "sha256": "7b2e0aff2b575004536e9c7634b51868545d4873e4627432878835b0a7e56851",
       "license": "Apache-2.0",
-      "source": "https://dl.google.com/dl/android/maven2/androidx/compose/ui/ui-android/1.8.2/ui-android-1.8.2.pom",
+      "source": "https://github.com/protocolbuffers/protobuf/blob/main/LICENSE",
       "embedded": {
         "annotations.zip": {
           "sha256": "e066ba2de300728d25b727cdca74c1304e34569d3c4f9b771d6b1ac8dfe80c19",
@@ -415,6 +415,30 @@
         "lint.jar": {
           "sha256": "32deaf4ecba6b8bd793807459b8726feefb4a87bb0f77a1d133b583fa81fd78b",
           "license": "Apache-2.0"
+        },
+        "inspector.jar": {
+          "sha256": "8cb00c74de8069994009c0d2981625db6be33870fbf5c28eaab514c25b3eea7e",
+          "license": "Apache-2.0 AND BSD-3-Clause"
+        },
+        "inspector.jar!/lib/arm64-v8a/libcompose_inspection_jni.so": {
+          "sha256": "bc6841fc7bfe3e01a3cf017f7323c9f8240875889ff6ad25739f9aac32c9afa2",
+          "license": "Apache-2.0"
+        },
+        "inspector.jar!/lib/armeabi-v7a/libcompose_inspection_jni.so": {
+          "sha256": "6a9c7c5156420acec945b954761f24fcb03b04ecf9465cd245eca2a2f0a341b0",
+          "license": "Apache-2.0"
+        },
+        "inspector.jar!/lib/x86/libcompose_inspection_jni.so": {
+          "sha256": "c2783f1d58007a5876b2f1e928d882cf3d93b742cbb290e98f46f7038f34cc9e",
+          "license": "Apache-2.0"
+        },
+        "inspector.jar!/lib/x86_64/libcompose_inspection_jni.so": {
+          "sha256": "4ee753b7594d89d4a49cd09a31e4761554e6f04f3b2d806f48f0d23b39467b65",
+          "license": "Apache-2.0"
+        },
+        "inspector.jar!/classes.dex": {
+          "sha256": "06bdf05c457f66b74b6f99a650b33f9d6be6f2979786ed4b68500156aecf3370",
+          "license": "Apache-2.0 AND BSD-3-Clause"
         }
       }
     }

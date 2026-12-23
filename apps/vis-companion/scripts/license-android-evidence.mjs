@@ -43,6 +43,16 @@ const reviews = {
     sha256: '433febd3434a45667176c76a64f3f205ca6335a6b544c5b5d57f25a38a375242',
     members: { 'libs/repackaged.jar': 'Apache-2.0' },
   },
+  // The inspector holds only AndroidX and Kotlin (Apache-2.0) and Protocol Buffers (BSD-3-Clause)
+  // classes. Its native library exports one JNI function of the inspector.
+  'androidx.compose.ui:ui-android:1.8.2': {
+    sha256: '7b2e0aff2b575004536e9c7634b51868545d4873e4627432878835b0a7e56851',
+    source: 'https://github.com/protocolbuffers/protobuf/blob/main/LICENSE',
+    members: {
+      'inspector.jar!/lib/': 'Apache-2.0',
+      'inspector.jar': 'Apache-2.0 AND BSD-3-Clause',
+    },
+  },
   // The parent POM states the license.
   'com.google.guava:listenablefuture:1.0': {
     sha256: 'e4ad7607e5c0477c6f890ef26a49cb8d1bb4dffb650bab4502afee64644e3069',
