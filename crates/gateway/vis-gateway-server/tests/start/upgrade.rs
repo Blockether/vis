@@ -121,6 +121,41 @@ fn legacy_access(
     vis_codec::etag::sha256(token.as_bytes())
 }
 
+// The toy runtime cannot run, so this turn fails. Its request is still history.
+fn seed_turn(port: u16, sid: &str) {
+    let path = format!("/v1/sessions/{sid}/turns");
+    send_json(
+        port,
+        "POST",
+        &path,
+        json!({"request":"Keep this request"}),
+        202,
+    );
+}
+
+fn settled_turns(port: u16, sid: &str) -> Vec<Value> {
+    let path = format!("/v1/sessions/{sid}/turns");
+    for _ in 0..500 {
+        let page = send_json(port, "GET", &path, Value::Null, 200);
+        let turns = page["turns"].as_array().unwrap();
+        if turns
+            .iter()
+            .all(|t| matches!(t["status"].as_str(), Some("completed" | "failed")))
+            && turns.iter().any(|t| t["request"] == "Keep this request")
+        {
+            return turns
+                .iter()
+                .map(|t| json!([t["turn_id"], t["request"], t["status"], t["content"]]))
+                .collect();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    panic!(
+        "turns did not settle: {}",
+        send_json(port, "GET", &path, Value::Null, 200)
+    );
+}
+
 fn check_private_read(committed: &Activation, inventory: &Value, session: &Value) {
     use std::collections::BTreeMap;
     use vis_gateway_core::membership::{Action, Actor, Role, allows};
@@ -188,6 +223,16 @@ fn rehearse(prior: Option<&Path>) {
         daemon: None,
     };
     install_toy(&home);
+    // No retry delays: the seeded turn then fails at once.
+    fs::write(
+        home.join("config.yml"),
+        json!({
+            "providers":[{"id":"owned-test","base_url":"http://127.0.0.1:1/v1","api_style":"openai","models":["test-model"]}],
+            "router":{"rate_limit":{"same_provider_delays_ms":[]}},
+        })
+        .to_string(),
+    )
+    .unwrap();
     let ensure = |port| {
         send_json(
             port,
@@ -250,6 +295,7 @@ fn rehearse(prior: Option<&Path>) {
     let thread = topic["entry_id"].as_i64().unwrap();
     let reply = publish(json!({"thread_id":thread, "content":"Original reply"}));
     let reply_id = reply["entry_id"].as_i64().unwrap();
+    seed_turn(port, sid);
     assert_ne!(thread, reply_id);
     let check = |port| {
         let page = send_json(port, "GET", &entries, Value::Null, 200);
@@ -313,6 +359,7 @@ fn rehearse(prior: Option<&Path>) {
         assert_eq!(ensure(port)["id"], pid);
     };
     check(port);
+    let history = settled_turns(port, sid);
     stop(&mut test);
     let token_digest = legacy_access(&mut test, &project, sid, original());
     settings::unchanged(&project);
@@ -339,6 +386,7 @@ fn rehearse(prior: Option<&Path>) {
             settings::awake(port, true);
         }
         check(port);
+        assert_eq!(settled_turns(port, sid), history);
         let denied = send_json(
             port,
             "GET",

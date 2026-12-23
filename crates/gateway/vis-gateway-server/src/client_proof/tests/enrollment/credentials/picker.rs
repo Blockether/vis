@@ -517,3 +517,225 @@ fn host_folders_publish_only_live_allowlisted_attach_choices() {
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn scoped_authority_keeps_to_its_root_and_never_falls_back() {
+    let (_, dir) = crate::host::runtime::scratch::create("vis-scope-").unwrap();
+    std::fs::write(dir.join("host-slot"), empty_seal()).unwrap();
+    let base = dir.canonicalize().unwrap();
+    let work = base.join("work");
+    let keys = work.join("private/keys");
+    for path in [
+        keys.clone(),
+        work.join("public"),
+        base.join("other"),
+        base.join("home"),
+    ] {
+        std::fs::create_dir_all(path).unwrap();
+    }
+    std::fs::write(keys.join("seal"), "kept").unwrap();
+    let gateway = history(Kind::Gateway, 1, 2);
+    let human = history(Kind::Human, 3, 4);
+    let device = history(Kind::Client, 5, 6);
+    let parties = Parties {
+        gateway: &gateway,
+        human: &human,
+        client: &device,
+    };
+    let mut registry = host(&gateway);
+    let mut db = ledger(&dir).unwrap();
+    let target = enroll(&mut db, &mut registry, &parties, 5);
+    let roles = Arc::new(Roles(
+        Mutex::new(Some((Role::Owner, 1))),
+        Mutex::new(None),
+        Directory::pin(&base.join("home")).unwrap(),
+    ));
+    let mut operator = Operator::new(db, registry, roles);
+    operator.protect(&[work.join("private")]).unwrap();
+    let login = restart::login(operator.authority(), &parties, 5, 0, None);
+    macro_rules! device {
+        () => {
+            Client {
+                authority: operator.authority(),
+                credential: &login,
+                target,
+                parties: &parties,
+            }
+        };
+    }
+    macro_rules! open {
+        ($name:expr) => {
+            operator.picker().directory(device!(), $name, Attach)
+        };
+    }
+    let outside = base.join("other");
+    let outside = outside.strip_prefix("/").unwrap().to_str().unwrap();
+
+    // A scope that cannot be pinned leaves no grant at all.
+    for bad in [base.join("missing"), keys.join("seal")] {
+        assert!(operator.approve(target, Scope::Scoped(bad)).is_err());
+        assert!(operator.picker().begin(device!()).is_err());
+    }
+    // A scope inside protected storage opens nothing, not even the rest of the host.
+    for inside in [work.join("private"), keys.clone()] {
+        operator.approve(target, Scope::Scoped(inside)).unwrap();
+        for name in ["", "keys", "public", outside] {
+            assert!(open!(name).is_err(), "{name}");
+        }
+        operator.withdraw(target).unwrap();
+    }
+    operator
+        .approve(target, Scope::Scoped(work.clone()))
+        .unwrap();
+    assert!(open!("public").is_ok());
+    assert!(open!(outside).is_err());
+    assert!(open!("private").is_err());
+    operator.withdraw(target).unwrap();
+    operator.approve(target, Scope::Full).unwrap();
+    assert!(open!(outside).is_ok());
+    assert_eq!(std::fs::read_to_string(keys.join("seal")).unwrap(), "kept");
+    drop(operator);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// The owner keeps one role and epoch. A second person may join later.
+struct Household {
+    owner: IdentityId,
+    member: Mutex<Option<IdentityId>>,
+    home: Directory,
+}
+
+impl Membership for Arc<Household> {
+    fn installation(&self) -> &[Directory] {
+        std::slice::from_ref(&self.home)
+    }
+
+    fn current<T>(
+        &self,
+        _: IdentityId,
+        human: IdentityId,
+        use_role: impl FnOnce(Role, u64) -> Result<T, Invalid>,
+    ) -> Result<T, Invalid> {
+        let member = self.member.try_lock().map_err(|_| Invalid)?;
+        if human == self.owner {
+            use_role(Role::Owner, 1)
+        } else if *member == Some(human) {
+            use_role(Role::Member, 1)
+        } else {
+            Err(Invalid)
+        }
+    }
+}
+
+#[test]
+fn adding_a_member_keeps_the_owner_folder_and_gives_the_member_none() {
+    use crate::client_proof::authority::picker::Folders;
+    let (_, dir) = crate::host::runtime::scratch::create("vis-join-").unwrap();
+    std::fs::write(dir.join("host-slot"), empty_seal()).unwrap();
+    let base = dir.canonicalize().unwrap();
+    for name in ["work", "private", "home"] {
+        std::fs::create_dir(base.join(name)).unwrap();
+    }
+    let gateway = history(Kind::Gateway, 1, 2);
+    let alice = history(Kind::Human, 3, 4);
+    let bob = history(Kind::Human, 7, 8);
+    let devices = [5, 9].map(|key| history(Kind::Client, key, key + 1));
+    let parties = [(&alice, &devices[0]), (&bob, &devices[1])].map(|(human, client)| Parties {
+        gateway: &gateway,
+        human,
+        client,
+    });
+    let mut registry = host(&gateway);
+    let mut db = ledger(&dir).unwrap();
+    let owner = enroll(&mut db, &mut registry, &parties[0], 5);
+    let member = target(&parties[1], Surface::Native);
+    let request = Enrollment::issue(member, [9; 32], &parties[1], &registry).unwrap();
+    let consent = sign(&request, member.human, 7, Purpose::ClientEnrollment);
+    let proof = sign(&request, member.client, 9, Purpose::ClientProof);
+    request
+        .finish(member, &parties[1], &mut registry, &consent, &proof)
+        .unwrap();
+    provision(&mut db, registry.rows.last().unwrap()).unwrap();
+    let roles = Arc::new(Household {
+        owner: owner.human,
+        member: Mutex::new(None),
+        home: Directory::pin(&base.join("home")).unwrap(),
+    });
+    let mut operator = Operator::new(db, registry, roles.clone());
+    operator.protect(&[base.join("private")]).unwrap();
+    operator.approve(owner, Scope::Full).unwrap();
+    let login =
+        [0, 1].map(|i| restart::login(operator.authority(), &parties[i], [5, 9][i], 0, None));
+    macro_rules! device {
+        ($i:expr, $target:expr) => {
+            Client {
+                authority: operator.authority(),
+                credential: &login[$i],
+                target: $target,
+                parties: &parties[$i],
+            }
+        };
+    }
+    let work = base.join("work");
+    let work = work.strip_prefix("/").unwrap().to_str().unwrap();
+    let pending = operator.picker().begin(device!(0, owner)).unwrap();
+    let selected = operator
+        .picker()
+        .directory(device!(0, owner), work, Attach)
+        .unwrap();
+    // Folder names are single components, so offer a child of the temp root.
+    let scoped = |operator: &mut Operator<_, _>| {
+        operator.withdraw(owner).unwrap();
+        operator
+            .approve(owner, Scope::Scoped(base.clone()))
+            .unwrap();
+    };
+    operator
+        .picker()
+        .finish_directory(device!(0, owner), selected, Attach)
+        .unwrap();
+    operator
+        .picker()
+        .confirm(device!(0, owner), &pending)
+        .unwrap();
+    scoped(&mut operator);
+    let folders = Folders::new(&operator.picker(), device!(0, owner), &["work"]).unwrap();
+    let choose = br#"{"chooseFolder":"work"}"#;
+    let mut bound = None;
+    folders
+        .bind(&operator.picker(), device!(0, owner), choose, |folder| {
+            bound = Some(folder);
+            Ok(())
+        })
+        .unwrap();
+    let bound = bound.unwrap();
+    let pending = operator.picker().begin(device!(0, owner)).unwrap();
+
+    *roles.member.lock().unwrap() = Some(member.human);
+
+    // Same login, approval and folder. Nothing is asked again.
+    operator
+        .picker()
+        .confirm(device!(0, owner), &pending)
+        .unwrap();
+    bound.while_current(|| ()).unwrap();
+    assert!(bound.allows(owner, &login[0]));
+    assert!(!bound.allows(member, &login[1]));
+    assert!(operator.approve(member, Scope::Full).is_err());
+    assert!(
+        operator
+            .approve(member, Scope::Scoped(base.clone()))
+            .is_err()
+    );
+    assert!(operator.picker().begin(device!(1, member)).is_err());
+    assert!(operator.picker().begin(device!(1, owner)).is_err());
+    assert!(
+        folders
+            .bind(&operator.picker(), device!(1, member), choose, |_| panic!(
+                "member bound a folder"
+            ))
+            .is_err()
+    );
+    drop(operator);
+    std::fs::remove_dir_all(dir).unwrap();
+}
