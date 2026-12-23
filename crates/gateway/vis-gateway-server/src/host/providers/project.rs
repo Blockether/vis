@@ -96,7 +96,9 @@ async fn inspect(
     let row = lease.provider(id)?;
     row["callbacks"].get(callback.slot())?;
     let cached = lease.cached(id, callback);
-    if probe != Probe::None && (cached.is_none() || probe == Probe::All) {
+    // A cached answer has no age, so a recent check is not known here.
+    let is_live = matches!(probe, Probe::Recent | Probe::All);
+    if probe != Probe::None && (cached.is_none() || is_live) {
         lease.call(id, callback).await.ok().or(cached)
     } else {
         cached

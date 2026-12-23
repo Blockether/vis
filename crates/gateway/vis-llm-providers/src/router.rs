@@ -247,14 +247,21 @@ fn account_routes(
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Probe {
     Live,
+    /// Ask unless a check of this definition succeeded in the last `VERDICT_FRESH_MS`.
+    Recent,
     Changed,
     Cached,
 }
+
+/// The time that a good sign-in check holds, as long as a limits report. A bad one does
+/// not hold: the next read shows whether the person repaired it.
+pub const VERDICT_FRESH_MS: u64 = crate::limits::REFRESH_MS;
 
 #[derive(Clone, Debug)]
 struct Verdict {
     definition: Value,
     status: Value,
+    checked_ms: u64,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -263,15 +270,27 @@ pub struct ProbeCache(BTreeMap<String, Verdict>);
 impl ProbeCache {
     /// A definition is comparable provider data, with opaque functions replaced by a stable marker.
     /// It must not include plaintext credentials.
-    pub fn needs_probe(&self, id: &str, definition: &Value, mode: Probe) -> bool {
+    pub fn needs_probe(&self, id: &str, definition: &Value, mode: Probe, now_ms: u64) -> bool {
+        let known = self.0.get(id).filter(|v| v.definition == *definition);
         match mode {
             Probe::Live => true,
             Probe::Cached => false,
-            Probe::Changed => !self.0.get(id).is_some_and(|v| v.definition == *definition),
+            Probe::Changed => known.is_none(),
+            Probe::Recent => !known.is_some_and(|v| {
+                v.status["auth_state"] == "verified"
+                    && now_ms.saturating_sub(v.checked_ms) < VERDICT_FRESH_MS
+            }),
         }
     }
-    pub fn record(&mut self, id: String, definition: Value, status: Value) {
-        self.0.insert(id, Verdict { definition, status });
+    pub fn record(&mut self, id: String, definition: Value, status: Value, now_ms: u64) {
+        self.0.insert(
+            id,
+            Verdict {
+                definition,
+                status,
+                checked_ms: now_ms,
+            },
+        );
     }
     pub fn cached(&self, id: &str) -> Option<&Value> {
         self.0.get(id).map(|v| &v.status)
@@ -312,10 +331,14 @@ pub fn fleet_row(
     };
     let offered = offered_models(preset.copied(), &p.models);
     let model_details: Vec<_>=offered.iter().map(|m|preset.map_or_else(||json!({"name":m.name,"is_reasoning_effort_configurable":m.effort_configurable.unwrap_or_default(),"reasoning_effort_options":m.effort_options,"verbosity_style":null,"thinking_display_style":null,"modalities":{"input":m.inputs(),"output":m.output_modalities}}),|preset|m.detail(*preset))).collect();
-    json!({"id":p.id,"label":p.label,"is_managed":managed,"auth_kind":auth_kind,"base_url":p.base_url.as_deref().or_else(||preset.map(|p|p.base_url)),
-        "models":offered.iter().map(|m|&m.name).collect::<Vec<_>>(),"model_details":model_details,
+    let names: Vec<_> = offered.iter().map(|m| &m.name).collect();
+    let mut row = json!({"id":p.id,"label":p.label,"is_managed":managed,"auth_kind":auth_kind,"base_url":p.base_url.as_deref().or_else(||preset.map(|p|p.base_url)),
+        "models":names,"model_details":null,
         "is_default":root.is_some(),"default_model":root.map(|p|&p.model),"is_fallback":fallback.is_some(),"fallback_model":fallback.map(|p|&p.model),
-        "reasoning_level":p.reasoning_level,"reasoning_effort":p.reasoning_effort,"status":status,"limits":limits})
+        "reasoning_level":p.reasoning_level,"reasoning_effort":p.reasoning_effort,"status":status,"limits":limits});
+    // `json!` copies each value. A catalog can have hundreds of models: move them.
+    row["model_details"] = Value::Array(model_details);
+    row
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

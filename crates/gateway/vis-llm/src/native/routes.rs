@@ -518,6 +518,11 @@ impl Routes {
             }
             let mode = match probe {
                 Probe::All => router::Probe::Live,
+                // A local server costs nothing to ask, and can stop at any time.
+                Probe::Recent if def.preset_or_custom().auth == AuthKind::Local => {
+                    router::Probe::Live
+                }
+                Probe::Recent => router::Probe::Recent,
                 Probe::Changed => router::Probe::Changed,
                 Probe::None => router::Probe::Cached,
             };
@@ -537,6 +542,11 @@ impl Routes {
     }
     async fn scoped_fleet(&self, probe: Probe, mut project: Vec<ProjectProviderRow>) -> Value {
         self.check_fleet(probe, &mut project).await;
+        if project.is_empty() {
+            return self
+                .driver
+                .with_rows(|rows| self.fleet_rows(rows, &project));
+        }
         let mut fleet = self.driver.fleet();
         for row in &project {
             if let Some(base) = fleet.iter_mut().find(|p| p.id == row.provider.id) {
@@ -545,8 +555,11 @@ impl Routes {
                 fleet.push(row.provider.clone());
             }
         }
+        self.fleet_rows(&fleet, &project)
+    }
+    fn fleet_rows(&self, fleet: &[router::Provider], project: &[ProjectProviderRow]) -> Value {
         let config = self.driver.config();
-        let (primary, fallback) = router::selections(&fleet, config.tags.view());
+        let (primary, fallback) = router::selections(fleet, config.tags.view());
         let rows = fleet
             .iter()
             .map(|row| {
@@ -581,8 +594,11 @@ impl Routes {
                 }
                 wire
             })
-            .collect::<Vec<_>>();
-        json!({"providers":rows})
+            .collect();
+        // Move the rows: `json!` copies them.
+        let mut wire = json!({"providers":null});
+        wire["providers"] = Value::Array(rows);
+        wire
     }
     fn catalog(&self) -> Value {
         // Built-in provider registrations have no :provider/doc.
@@ -613,7 +629,10 @@ impl Routes {
                 rows.push(row);
             }
         }
-        json!({"providers":all,"models":rows})
+        // Move the rows: `json!` copies them.
+        let mut wire = json!({"providers":all,"models":null});
+        wire["models"] = Value::Array(rows);
+        wire
     }
     async fn add(&self, input: &Value) -> Result<Value, ApiError> {
         let id = text(&input["id"])

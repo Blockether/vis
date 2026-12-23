@@ -17,6 +17,8 @@ pub enum Probe {
     #[default]
     None,
     Changed,
+    /// Ask the providers with no good check in the last minutes.
+    Recent,
     All,
 }
 

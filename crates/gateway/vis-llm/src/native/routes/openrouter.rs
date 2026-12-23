@@ -367,6 +367,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_plain_fleet_read_reuses_a_good_check_and_a_forced_one_asks() {
+        use vis_gateway_core::services::{Probe, Routing};
+        let home = tempfile::tempdir().unwrap();
+        let used = |n: u32| json!({"data":{"limit":10,"usage":n}});
+        let models = json!({"data":[{"id":"vendor/one"}]});
+        // The script panics on a request that is not in this list.
+        let script = Script::new([
+            ("models", 200, models),
+            ("key", 200, used(1)),
+            ("key", 200, used(1)),
+            ("key", 401, Value::Null),
+            ("key", 200, used(1)),
+        ]);
+        let (_, routes) = crate::native::host::native_routes(
+            config(),
+            NativeOptions::new(home.path().into()),
+            script.clone(),
+        );
+        let read = async |probe| {
+            let fleet = routes.snapshot(probe).await.unwrap();
+            assert_schema("gateway", "router_fleet", &fleet);
+            fleet["providers"][0]["status"]["auth_state"].clone()
+        };
+        assert_eq!(read(Probe::Recent).await, "verified");
+        assert_eq!(script.0.borrow().len(), 2);
+        assert_eq!(read(Probe::Recent).await, "verified");
+        assert_eq!(script.0.borrow().len(), 2);
+        assert_eq!(read(Probe::All).await, "rejected");
+        // A bad check does not hold.
+        assert_eq!(read(Probe::Recent).await, "verified");
+        assert!(script.0.borrow().is_empty());
+    }
+
+    #[tokio::test]
     async fn concurrent_limits_reads_share_one_refused_usage_call() {
         let home = tempfile::tempdir().unwrap();
         let script = Script::new([("key", 429, Value::Null)]);

@@ -4339,9 +4339,12 @@
               "in": "query",
               "schema": {
                 "type": "string",
-                "const": "changed"
+                "enum": [
+                  "changed",
+                  "all"
+                ]
               },
-              "description": "Send `changed` to probe only the providers that are new or changed."
+              "description": "Send `changed` to probe only the providers that are new or changed, or `all` to probe every provider now."
             },
             {
               "name": "context_session_id",
@@ -4355,7 +4358,7 @@
           ],
           "tag": "observation",
           "summary": "Read the router fleet",
-          "description": "Returns the provider fleet with both explicit tags: the primary provider and model that every turn starts on, and the fallback. With `probe=changed`, the gateway probes new or changed provider entries and uses cached status for the others.",
+          "description": "Returns the provider fleet with both explicit tags: the primary provider and model that every turn starts on, and the fallback. The gateway probes the machine providers that have no good check in the last 3 minutes. With `probe=changed`, it probes new or changed provider entries and uses cached status for the others. With `probe=all`, it probes every provider.",
           "section": "Routing",
           "statuses": {
             "200": {

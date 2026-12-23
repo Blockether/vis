@@ -164,6 +164,12 @@ describe('reading the provider fleet on demand', () => {
     await client.router();
     expect(routerReads()).toHaveLength(1);
     expect(new URL(routerReads()[0]!).searchParams.get('probe')).toBeNull();
+
+    // The reload button wants a new check. The gateway can reuse a recent one for a
+    // plain read, so the button must not join it.
+    client.invalidateRouter();
+    await Promise.all([client.router(), client.router(undefined, { probe: 'all' })]);
+    expect(routerReads().map((url) => new URL(url).searchParams.get('probe'))).toEqual([null, null, 'all']);
   });
 });
 

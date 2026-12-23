@@ -670,8 +670,13 @@ impl ModelDriver {
         })
     }
 
+    /// Keep the models that a provider lists. A list that did not change keeps the rows.
     pub fn live_models(&self, id: &str, models: Vec<Model>) {
-        self.0.live.borrow_mut().insert(id.into(), models);
+        let mut live = self.0.live.borrow_mut();
+        if live.get(id) == Some(&models) {
+            return;
+        }
+        live.insert(id.into(), models);
         self.0.rows.replace(None);
     }
     pub fn invalidate(&self, id: &str) {
@@ -695,10 +700,18 @@ impl ModelDriver {
         self.0.windows.borrow().get(id).cloned().unwrap_or_default()
     }
     pub fn needs_probe(&self, id: &str, definition: &Value, mode: router::Probe) -> bool {
-        self.0.probes.borrow().needs_probe(id, definition, mode)
+        let now = self.0.clock.monotonic_ms();
+        self.0
+            .probes
+            .borrow()
+            .needs_probe(id, definition, mode, now)
     }
     pub fn record_probe(&self, id: String, definition: Value, status: Value) {
-        self.0.probes.borrow_mut().record(id, definition, status);
+        let now = self.0.clock.monotonic_ms();
+        self.0
+            .probes
+            .borrow_mut()
+            .record(id, definition, status, now);
     }
     pub fn probe_status(&self, id: &str) -> Option<Value> {
         self.0.probes.borrow().cached(id).cloned()

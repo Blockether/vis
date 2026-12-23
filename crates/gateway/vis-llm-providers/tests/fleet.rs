@@ -4,8 +4,8 @@ use vis_llm_providers::{
     limits::{parse_usage, present_report, rate_windows, reset_credit_detail},
     presets::{ApiStyle, PRESETS, effective_base, picker, preset},
     router::{
-        Admission, Health, Pick, Probe, ProbeCache, Provider, RoutePolicy, Tags, candidates,
-        fleet_row, model_key, selections,
+        Admission, Health, Pick, Probe, ProbeCache, Provider, RoutePolicy, Tags, VERDICT_FRESH_MS,
+        candidates, fleet_row, model_key, selections,
     },
 };
 use vis_testkit::assert_schema;
@@ -193,24 +193,55 @@ fn custom_models_need_no_capability_declaration_to_offer_tools() {
     assert!(ordered.iter().all(|p| p.provider == "private-api"));
 }
 
+/// A plain read of the fleet asked every provider each time, so it took as long as the
+/// slowest one.
+#[test]
+fn a_recent_probe_asks_again_after_a_bad_check_or_a_long_time() {
+    let definition = json!({"models":["one"]});
+    let mut cache = ProbeCache::default();
+    let recent =
+        |cache: &ProbeCache, now| cache.needs_probe("openai", &definition, Probe::Recent, now);
+    assert!(recent(&cache, 5));
+    cache.record(
+        "openai".into(),
+        definition.clone(),
+        json!({"auth_state":"verified"}),
+        5,
+    );
+    assert!(!recent(&cache, 5));
+    assert!(!recent(&cache, 4 + VERDICT_FRESH_MS));
+    assert!(recent(&cache, 5 + VERDICT_FRESH_MS));
+    assert!(cache.needs_probe("openai", &json!({"models":["two"]}), Probe::Recent, 5));
+    for state in ["rejected", "degraded", "unverified", "signed_out"] {
+        cache.record(
+            "openai".into(),
+            definition.clone(),
+            json!({"auth_state":state}),
+            5,
+        );
+        assert!(recent(&cache, 5), "{state}");
+    }
+}
+
 #[test]
 fn changed_probe_keeps_verdict_for_same_definition_until_auth_change() {
     let definition = json!({"models":["one"],"hook":"opaque"});
     let status = json!({"auth_state":"authenticated","is_authenticated":true});
     let mut cache = ProbeCache::default();
-    assert!(cache.needs_probe("openai", &definition, Probe::Changed));
-    cache.record("openai".into(), definition.clone(), status.clone());
-    assert!(!cache.needs_probe("openai", &definition, Probe::Changed));
-    assert!(cache.needs_probe("openai", &definition, Probe::Live));
+    assert!(cache.needs_probe("openai", &definition, Probe::Changed, 0));
+    cache.record("openai".into(), definition.clone(), status.clone(), 0);
+    assert!(!cache.needs_probe("openai", &definition, Probe::Changed, 0));
+    assert!(cache.needs_probe("openai", &definition, Probe::Live, 0));
     assert!(cache.needs_probe(
         "openai",
         &json!({"models":["two"],"hook":"opaque"}),
-        Probe::Changed
+        Probe::Changed,
+        0
     ));
-    assert!(!cache.needs_probe("openai", &json!({}), Probe::Cached));
+    assert!(!cache.needs_probe("openai", &json!({}), Probe::Cached, 0));
     assert_eq!(cache.cached("openai"), Some(&status));
     cache.forget("openai");
-    assert!(cache.needs_probe("openai", &definition, Probe::Changed));
+    assert!(cache.needs_probe("openai", &definition, Probe::Changed, 0));
     let mut p = provider("openai", &["one"]);
     p.shared = Some("Two projects register this provider.".into());
     let row = fleet_row(&p, None, None, &status, &json!(null));

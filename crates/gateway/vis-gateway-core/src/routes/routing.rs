@@ -10,10 +10,10 @@ pub(super) const ROUTES: super::Area = &[
 
 fn router<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let probe = if req.query_raw("probe").as_deref() == Some("changed") {
-            Probe::Changed
-        } else {
-            Probe::All
+        let probe = match req.query_raw("probe").as_deref() {
+            Some("changed") => Probe::Changed,
+            Some("all") => Probe::All,
+            _ => Probe::Recent,
         };
         let routing = &g.services().routing;
         let fleet = match req

@@ -303,7 +303,7 @@ export function useProviderFleet(
     setErr(null);
   }, [setErr]);
   const reload = useCallback(
-    async (signal?: AbortSignal, opts?: { force?: boolean; live?: boolean }) => {
+    async (signal?: AbortSignal, opts?: { force?: boolean; live?: boolean; probe?: 'all' }) => {
       const request = ++generation.current;
       const options = contextSessionId ? { ...opts, contextSessionId } : opts;
       await client.router(signal, options).then((rows) => {
@@ -322,7 +322,7 @@ export function useProviderFleet(
     setPending('reload');
     setNote(null);
     await (async () => {
-      await reload(undefined, { force: true });
+      await reload(undefined, { probe: 'all' });
     })().finally(() => {
       setPending(null);
     });

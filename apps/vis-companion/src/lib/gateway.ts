@@ -944,8 +944,10 @@ function withEngine(path: string, engine?: string | null): string {
 const openersCache = new Map<string, FileOpeners['openers'][number][]>();
 const routerCache = new Map<string, { at: number; rows: RouterProvider[]; live: boolean }>();
 
-/** The router reads in flight that ask every provider live. */
+/** The router reads in flight that check each provider, or reuse a recent good check. */
 const liveRouterReads = new WeakSet<Promise<RouterProvider[]>>();
+/** The router reads in flight that ask every provider now. */
+const fullRouterReads = new WeakSet<Promise<RouterProvider[]>>();
 
 /**
  * The router cache key of a gateway, or of one session context on it. A session context
@@ -3927,20 +3929,22 @@ export class GatewayClient {
   }
 
   /**
-   * The provider fleet. `force` asks every provider live. `probe: 'changed'` asks
-   * live only the providers without a verdict for their current definition.
-   * `live` accepts a cached or shared answer only when it came from a live read.
+   * The provider fleet. The gateway reuses its good checks of the last minutes.
+   * `probe: 'changed'` asks live only the providers without a verdict for their current
+   * definition, and `probe: 'all'` asks every one. `force` skips the cache of this client.
+   * `live` accepts a cached or shared answer only when it came from a full read.
    */
   async router(
     signal?: AbortSignal,
-    opts?: { force?: boolean; probe?: 'changed'; live?: boolean; contextSessionId?: string },
+    opts?: { force?: boolean; probe?: 'changed' | 'all'; live?: boolean; contextSessionId?: string },
   ): Promise<RouterProvider[]> {
     const context = opts?.contextSessionId;
     const key = routerKey(this.base, context);
     const changedOnly = opts?.probe === 'changed';
+    const askAll = opts?.probe === 'all';
     // A refresh leaves the other sessions and the last good snapshot intact.
     // Credential and fleet mutations invalidate them explicitly.
-    if (!opts?.force && !changedOnly) {
+    if (!opts?.force && !opts?.probe) {
       const entry = routerCache.get(key);
       if (entry && Date.now() - entry.at < ROUTER_TTL_MS && (entry.live || !opts?.live))
         return entry.rows;
@@ -3948,12 +3952,13 @@ export class GatewayClient {
 
     // One shared request per gateway: three screens opening at once cost the
     // daemon one probe, and an aborted caller never cancels the others. A live
-    // read does not join a partial one; it replaces it.
+    // read does not join a partial one, and `all` joins only another `all`.
     let inflight = routerInflight.get(key);
     if (inflight && (opts?.live || opts?.force) && !liveRouterReads.has(inflight)) inflight = undefined;
+    if (inflight && askAll && !fullRouterReads.has(inflight)) inflight = undefined;
     if (!inflight) {
       const at = Date.now();
-      const path = withContextSession(changedOnly ? '/v1/router?probe=changed' : '/v1/router', context);
+      const path = withContextSession(opts?.probe ? `/v1/router?probe=${opts.probe}` : '/v1/router', context);
       const read: Promise<RouterProvider[]> = this.request<{ providers: RouterProvider[] }>('GET', path)
         .then((response) => {
           const rows = response.providers;
@@ -3969,6 +3974,7 @@ export class GatewayClient {
           if (routerInflight.get(key) === read) routerInflight.delete(key);
         });
       if (!changedOnly) liveRouterReads.add(read);
+      if (askAll) fullRouterReads.add(read);
       inflight = read;
       routerInflight.set(key, inflight);
     }
