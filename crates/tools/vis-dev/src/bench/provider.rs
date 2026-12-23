@@ -90,23 +90,28 @@ fn answer(body: &[u8], gate: &Gate) -> (&'static str, &'static str, Vec<u8>) {
     let messages = at(&request, "messages")
         .as_array()
         .map_or(&[][..], Vec::as_slice);
-    let last = messages.last().cloned().unwrap_or(Value::Null);
-    let text = at(&last, "content").to_string();
-    let call = if at(&last, "role") == "tool" {
+    // The gateway can add context after the prompt, so read the whole current turn.
+    let start = messages
+        .iter()
+        .rposition(|row| at(row, "role") == "assistant" && at(row, "tool_calls").is_null())
+        .map_or(0, |index| index.saturating_add(1));
+    let current = messages.get(start..).unwrap_or_default();
+    let has_result = current.iter().any(|row| at(row, "role") == "tool");
+    let says = |marker: &str| {
+        let mut prompts = current.iter().filter(|row| at(row, "role") == "user");
+        prompts.any(|row| at(row, "content").to_string().contains(marker))
+    };
+    let call = if has_result {
         None
-    } else if text.contains(TOOL) {
+    } else if says(TOOL) {
         Some(("call_bench", "py3", r#"{"code":"print(6 * 7)"}"#))
     } else {
-        if text.contains(HOLD) {
+        if says(HOLD) {
             hold(gate);
         }
         None
     };
-    let reply = if at(&last, "role") == "tool" {
-        TOOL_ANSWER
-    } else {
-        ANSWER
-    };
+    let reply = if has_result { TOOL_ANSWER } else { ANSWER };
     ("200 OK", "text/event-stream", chat(call, reply))
 }
 
