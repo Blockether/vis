@@ -674,6 +674,7 @@ impl Installed {
         let (mut definition, source_key, language, prompt) = package_tool(
             lazy.package.descriptor(),
             self.shell_on(&facts.session.id).await,
+            facts.root.as_deref(),
         )
         .ok_or_else(|| runtime_unavailable(&facts.session.runtime_id))?;
         if let Some(text) = &mut definition.description {
@@ -818,10 +819,15 @@ async fn read_shell_on(gateway: &Weak<vis_gateway_core::Gateway>, sid: &str) -> 
 fn package_tool(
     desc: &Descriptor,
     shell_on: bool,
+    root: Option<&str>,
 ) -> Option<(ToolDefinition, String, String, prompt::Runtime)> {
     let session = desc.session.as_ref()?;
     let tool = &session.tool;
     let core = bindings::core_rules(&session.prompts.core);
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let session_root = root.map_or_else(String::new, |root| {
+        crate::store::context::home_relative(Path::new(root), home.as_deref())
+    });
     let prompt = prompt::Runtime {
         id: desc.id.clone(),
         display_name: desc.display_name.clone(),
@@ -830,7 +836,10 @@ fn package_tool(
         sandbox_tag: "sandbox-shims".into(),
         sandbox_body: sandbox_rules::render(
             &session.prompts.capabilities,
-            sandbox_rules::Facts { shell_on },
+            sandbox_rules::Facts {
+                shell_on,
+                session_root: &session_root,
+            },
         ),
         presentation: session
             .presentation

@@ -20,7 +20,7 @@ mod agents;
 mod automation;
 pub(crate) mod backend;
 mod config_env;
-mod context;
+pub(crate) mod context;
 #[cfg(test)]
 mod context_bench;
 mod council;

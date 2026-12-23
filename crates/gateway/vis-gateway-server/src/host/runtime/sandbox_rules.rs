@@ -7,15 +7,18 @@
 //! when it is false. A line that holds only a section tag and blanks is removed, as in
 //! Mustache. Unlike Mustache, nothing is HTML-escaped, and an unknown name or a malformed
 //! tag stays as written, so prompt inspection shows it. Facts: `shell` (the shell verb),
-//! `shell_setting` (the label of its setting), `shell_on` and `windows`.
+//! `shell_setting` (the label of its setting), `session_root` (the directory where
+//! commands start, empty when unknown), `shell_on` and `windows`.
 
 use std::borrow::Cow;
 
 /// The host facts that a sandbox rules template can use.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Facts {
+pub(crate) struct Facts<'a> {
     /// Whether the session lets the model run shell commands.
     pub shell_on: bool,
+    /// The session root as the prompt shows it, or empty when the session has none.
+    pub session_root: &'a str,
 }
 
 /// The value of one name in a template.
@@ -25,8 +28,8 @@ enum Fact<'a> {
     Unknown,
 }
 
-impl Facts {
-    fn get(self, name: &str) -> Fact<'static> {
+impl<'a> Facts<'a> {
+    fn get(self, name: &str) -> Fact<'a> {
         match name {
             "shell" => Fact::Text(super::super::extensions::SHELL_VERB.into()),
             "shell_setting" => Fact::Text(
@@ -37,6 +40,7 @@ impl Facts {
                 }
                 .into(),
             ),
+            "session_root" => Fact::Text(self.session_root.into()),
             "shell_on" => Fact::Flag(self.shell_on),
             "windows" => Fact::Flag(cfg!(windows)),
             _ => Fact::Unknown,
@@ -45,7 +49,7 @@ impl Facts {
 }
 
 /// The rules text for these facts.
-pub(crate) fn render(template: &str, facts: Facts) -> String {
+pub(crate) fn render(template: &str, facts: Facts<'_>) -> String {
     render_with(template, &|name| facts.get(name))
 }
 

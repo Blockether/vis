@@ -58,7 +58,7 @@ fn first_system_message_teaches_bound_verbs_before_worker_start() {
         }
     }))
     .unwrap();
-    let (_, _, _, runtime) = super::package_tool(&desc, false).unwrap();
+    let (_, _, _, runtime) = super::package_tool(&desc, false, None).unwrap();
     for audience in [Audience::Leader, Audience::Subagent] {
         for interactive in [true, false] {
             let sections = assemble(&PromptInput::default(), &runtime, audience, interactive);

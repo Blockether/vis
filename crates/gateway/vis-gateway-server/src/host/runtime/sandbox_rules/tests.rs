@@ -10,9 +10,21 @@ fn a_template_keeps_the_section_for_the_shell_setting() {
     } else {
         ("bash", "Bash commands", "powershell")
     };
-    let on = render(RULES, Facts { shell_on: true });
+    let on = render(
+        RULES,
+        Facts {
+            shell_on: true,
+            session_root: "",
+        },
+    );
     assert_eq!(on, format!("Runtime rules.\nPrefer `{verb}`.\n"));
-    let off = render(RULES, Facts { shell_on: false });
+    let off = render(
+        RULES,
+        Facts {
+            shell_on: false,
+            session_root: "",
+        },
+    );
     assert_eq!(
         off,
         format!("Runtime rules.\nShell is off. Turn on '{setting}'.\n")
@@ -21,8 +33,25 @@ fn a_template_keeps_the_section_for_the_shell_setting() {
 }
 
 #[test]
+fn the_session_root_shows_only_when_known() {
+    let template = "{{#session_root}}Commands start in `{{session_root}}`. {{/session_root}}Run.";
+    let facts = |session_root| Facts {
+        shell_on: true,
+        session_root,
+    };
+    assert_eq!(
+        render(template, facts("~/vis")),
+        "Commands start in `~/vis`. Run."
+    );
+    assert_eq!(render(template, facts("")), "Run.");
+}
+
+#[test]
 fn plain_text_and_malformed_tags_stay_as_written() {
-    let facts = Facts { shell_on: true };
+    let facts = Facts {
+        shell_on: true,
+        session_root: "",
+    };
     assert_eq!(render("No tags {here}.", facts), "No tags {here}.");
     assert_eq!(
         render("{{nope}} {{#nope}}x{{/nope}}", facts),
@@ -42,10 +71,25 @@ fn plain_text_and_malformed_tags_stay_as_written() {
 #[test]
 fn a_line_with_only_a_section_tag_is_removed() {
     let template = "Rules.\n  {{#shell_on}}\nUse `{{shell}}`.\n  {{/shell_on}}\nEnd.";
-    let on = render(template, Facts { shell_on: true });
+    let on = render(
+        template,
+        Facts {
+            shell_on: true,
+            session_root: "",
+        },
+    );
     let verb = if cfg!(windows) { "powershell" } else { "bash" };
     assert_eq!(on, format!("Rules.\nUse `{verb}`.\nEnd."));
-    assert_eq!(render(template, Facts { shell_on: false }), "Rules.\nEnd.");
+    assert_eq!(
+        render(
+            template,
+            Facts {
+                shell_on: false,
+                session_root: ""
+            }
+        ),
+        "Rules.\nEnd."
+    );
 }
 
 /// Spec files from github.com/mustache/spec (MIT, see the LICENSE beside them).

@@ -216,7 +216,8 @@ impl Installed {
         let mut variants: Vec<_> = packages
             .iter()
             .filter_map(|p| {
-                let (_, _, _, runtime) = package_tool(p.descriptor(), shell_on)?;
+                let (_, _, _, runtime) =
+                    package_tool(p.descriptor(), shell_on, facts.root.as_deref())?;
                 Some(runtime)
             })
             .map(|mut runtime| {

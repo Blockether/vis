@@ -494,7 +494,10 @@ async fn reload_during_a_turn() -> std::thread::JoinHandle<()> {
     disable_compiler_workers(&home, &[]);
     fs::create_dir_all(&sources).unwrap();
     let guard = sources.join("guard.py");
-    let tool = package_tool(runtime.descriptor(), true).unwrap().0.name;
+    let tool = package_tool(runtime.descriptor(), true, None)
+        .unwrap()
+        .0
+        .name;
     let guard_text = |version| GUARD.replace("VERSION", version).replace("py3", &tool);
     fs::write(&guard, guard_text("v1")).unwrap();
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.clone()).unwrap();
