@@ -48,7 +48,7 @@ header svg { display: block; margin: auto }
 @media (prefers-color-scheme: dark) {
   header svg { fill: #faf9f5 }
 }
-button, a {
+a {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -69,25 +69,19 @@ button, a {
   cursor: pointer;
 }
 @media (min-width: 40rem) and (pointer: fine) {
-  button, a { min-height: 28px }
+  a { min-height: 28px }
 }
-button::after { content: '×'; font-size: 1rem }
-:is(button, a):focus-visible { outline: 2px solid color-mix(in srgb, var(--primary) 60%, transparent) }
+a:focus-visible { outline: 2px solid color-mix(in srgb, var(--primary) 60%, transparent) }
 @media (prefers-reduced-motion: no-preference) {
-  button, a { transition: transform 150ms }
-  :is(button, a):active { transform: scale(.98) }
+  a { transition: transform 150ms }
+  a:active { transform: scale(.98) }
   body:not(.error) .trail { animation: climb 2.2s .95s cubic-bezier(.45,0,.25,1) both }
   body:not(.error) .impulse { animation: pulse .85s .35s both }
-  @supports (offset-path: url(#route)) {
-    body:not(.error) .point {
-      transform: none;
-      offset-path: url(#route);
-      animation: climb 2.2s .95s cubic-bezier(.45,0,.25,1) both;
-    }
-  }
+  body:not(.error) .moving { display: inline }
+  body:not(.error) .resting { display: none }
   @keyframes climb {
-    from { stroke-dashoffset: 1; offset-distance: 0% }
-    to { stroke-dashoffset: 0; offset-distance: 100% }
+    from { stroke-dashoffset: 1 }
+    to { stroke-dashoffset: 0 }
   }
   @keyframes pulse {
     from { r: 5px; opacity: 1 }
@@ -95,8 +89,10 @@ button::after { content: '×'; font-size: 1rem }
   }
 }
 .figure { display: block; width: min(100%, 78svh); margin: 1.25rem auto 0 }
-.point { transform: translate(360px, 44px); fill: var(--primary) }
-.error .point { transform: translate(112px, 112px); fill: var(--code-error) }
+.point { fill: var(--primary) }
+.moving { display: none }
+.resting { transform: translate(360px, 44px) }
+.error .resting { transform: translate(112px, 112px); fill: var(--code-error) }
 .error .trail { display: none }
 h1 { margin: .5rem 0 0; font-size: clamp(1.5rem, 7vw, 2.5rem); line-height: 1.15; letter-spacing: -.055em }
 p { color: var(--dialog-hint); margin: .8rem auto 0; max-width: 42ch; overflow-wrap: anywhere; text-wrap: pretty }
@@ -125,7 +121,15 @@ p { color: var(--dialog-hint); margin: .8rem auto 0; max-width: 42ch; overflow-w
       <circle cx="360" cy="44" r="5"/>
     </g>
     <circle class="impulse" cx="112" cy="112" stroke="var(--primary)" stroke-width="2"/>
-    <circle class="point" r="9" stroke-width="2"/>
+    <g class="point" stroke-width="2">
+      <circle class="resting" r="9"/>
+      <circle class="moving" r="9">
+        <animateMotion dur="3.15s" fill="freeze" calcMode="spline" keyPoints="0;0;1"
+                       keyTimes="0;0.3015873;1" keySplines="0 0 1 1;.45 0 .25 1">
+          <mpath href="#route"/>
+        </animateMotion>
+      </circle>
+    </g>
     <g fill="currentColor" stroke="none" text-anchor="middle" font-size="14">
       <text x="112" y="239">x₀</text>
       <text x="360" y="239">x*</text>
@@ -133,14 +137,7 @@ p { color: var(--dialog-hint); margin: .8rem auto 0; max-width: 42ch; overflow-w
   </svg>
   <h1>{{title}}</h1>
   <p>{{message}}</p>
-  <!-- desktop -->
-  <button type="button">Close tab</button>
-  <p id="hint" role="status" hidden>Press Ctrl+W (⌘W on Mac) to close this tab, then switch to Vis.</p>
-  <script>document.querySelector('button').addEventListener('click', () => {
-  window.close();
-  document.querySelector('#hint').hidden = false;
-});</script>
-  <!-- /desktop -->
+  <!-- native return -->
 </main>
 </body>
 </html>

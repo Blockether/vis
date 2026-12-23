@@ -3,9 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { embedOAuthPage, prepareAndroidOAuth } from './oauth-native.mjs';
-import { createHash } from 'node:crypto';
 
-it('uses the Companion auto palettes and primary button on the standalone page', () => {
+it('uses the Companion auto palettes and primary link on the standalone page', () => {
   const read = (file) => readFileSync(new URL(file, import.meta.url), 'utf8');
   const catalog = read('../src/lib/themes.generated.css');
   const page = read('../../../resources/oauth-loopback.html');
@@ -18,10 +17,10 @@ it('uses the Companion auto palettes and primary button on the standalone page',
       expect(root).toContain(declaration.trim());
     }
   }
-  const button = page.split('button, a {')[1].split('}')[0];
-  expect(button).toContain('background: var(--primary)');
-  expect(button).toContain('color: var(--primary-fg)');
-  expect(button).toContain('border-radius: 0');
+  const link = page.split('\na {')[1].split('}')[0];
+  expect(link).toContain('background: var(--primary)');
+  expect(link).toContain('color: var(--primary-fg)');
+  expect(link).toContain('border-radius: 0');
 });
 
 it('returns to the app without replaying the authorization callback', () => {
@@ -30,15 +29,12 @@ it('returns to the app without replaying the authorization callback', () => {
   expect(page).not.toContain('<script>');
 });
 
-it('allows the exact close-tab script in the gateway receiver', () => {
-  const read = (file) => readFileSync(new URL(`../../../${file}`, import.meta.url), 'utf8');
-  const script = read('resources/oauth-loopback.html').split('<script>')[1].split('</script>')[0];
-  const digest = createHash('sha256').update(script).digest('base64');
-  for (const file of [
-    'crates/gateway/vis-llm/src/native/oauth_loopback.rs',
-  ]) {
-    expect(read(file)).toContain(`script-src 'sha256-${digest}'`);
-  }
+it('moves the point along the highlighted route without a desktop close control', () => {
+  const page = readFileSync(new URL('../../../resources/oauth-loopback.html', import.meta.url), 'utf8');
+  expect(page).not.toContain('<button');
+  expect(page).not.toContain('<script>');
+  expect(page).toContain('<mpath href="#route"');
+  expect(page).toContain('class="trail" href="#route"');
 });
 
 it('stamps and registers the tested Android receiver idempotently, without release secrets', () => {
