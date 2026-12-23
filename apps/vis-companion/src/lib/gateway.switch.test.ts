@@ -21,7 +21,7 @@ describe('bounded reads during session switches', () => {
     await vi.waitFor(() => expect(fetched).toHaveBeenCalledOnce());
     controller.abort();
     const url = new URL(String(fetched.mock.calls[0][0]));
-    expect(url.searchParams.get('iteration_limit')).toBe('8');
+    expect(url.searchParams.get('iteration_limit')).toBe('16');
     expect(url.searchParams.get('limit')).toBe('2');
     const step = { id: 't1:100', position: 100, revision: 1, status: 'running' };
     const rows = [{ turn_id: 't1', status: 'running', revisions: [step], steps: [{ ...step, blocks: [] }] }];

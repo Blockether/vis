@@ -1187,6 +1187,12 @@ type SessionSource = SessionCreateFields['sources']['items']['enum'][number];
 /** Only fetch what the screen mounts before its first paint. */
 export const FIRST_PAINT_TURNS = 2;
 
+/**
+ * The newest steps of each turn in a transcript read. The gateway also cuts a turn at
+ * 128 KB, and more than 16 steps seldom fit, so a higher limit completes no more turns.
+ */
+const TURN_STEP_LIMIT = 16;
+
 /** Older history and catch-up reads use larger pages. */
 export const TRANSCRIPT_PAGE = 24;
 
@@ -5669,7 +5675,7 @@ export class GatewayClient {
   private async readSessionOpen(sid: string, epoch: unknown, signal: AbortSignal): Promise<SessionOpenSnapshot> {
     const archivedAt = this.cachedSession(sid)?.archived_at;
     const sections = 'queued,transcript,live_views,input_views,model';
-    const path = `/v1/sessions/${encodeURIComponent(sid)}?include=${sections}&limit=${FIRST_PAINT_TURNS}&iteration_limit=8&attachments=descriptors&summary=true`;
+    const path = `/v1/sessions/${encodeURIComponent(sid)}?include=${sections}&limit=${FIRST_PAINT_TURNS}&iteration_limit=${TURN_STEP_LIMIT}&attachments=descriptors&summary=true`;
     const since = this.sessionTranscript(sid).state.seq;
     const answer = await this.request<Session & SessionViewsAnswer & {
       attach: AttachFloor; queued_turns: Turn[]; queue_paused: unknown;
@@ -6197,7 +6203,7 @@ export class GatewayClient {
   ): Promise<TranscriptPage> {
     const search = new URLSearchParams();
     for (const [key, value] of Object.entries(query)) search.set(key, String(value));
-    search.set('iteration_limit', '8');
+    search.set('iteration_limit', String(TURN_STEP_LIMIT));
     search.set('attachments', 'descriptors');
     const suffix = search.toString();
     const response = await this.request<{
