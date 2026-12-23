@@ -3,7 +3,7 @@
 use super::{Entry, EntryRef, ViewRegistry};
 use crate::{ApiError, Gateway, ports::Clock};
 use serde_json::{Value, json};
-use std::rc::{Rc, Weak};
+use std::sync::{Arc, Weak};
 
 /// The host retains this identity while the worker is active. It is not a wire value.
 #[derive(Debug)]
@@ -13,9 +13,9 @@ pub struct WorkerViews {
 }
 
 impl WorkerViews {
-    pub fn new(identity: &Rc<()>, can_listen: bool) -> Self {
+    pub fn new(identity: &Arc<()>, can_listen: bool) -> Self {
         Self {
-            identity: Rc::downgrade(identity),
+            identity: Arc::downgrade(identity),
             can_listen,
         }
     }
@@ -30,14 +30,14 @@ impl WorkerViews {
         let registry = gateway.views();
         let entries: Vec<_> = registry
             .entries
-            .borrow()
+            .lock()
             .values()
             .filter(|entry| {
                 entry.is_open()
                     && entry.sid().as_deref() == Some(sid)
                     && entry
                         .inline_worker
-                        .borrow()
+                        .lock()
                         .as_ref()
                         .is_some_and(|identity| identity.ptr_eq(&self.identity))
             })
@@ -83,7 +83,7 @@ pub struct WorkerListener {
 impl WorkerListener {
     pub(super) fn new(entry: &EntryRef, worker: &WorkerViews) -> Self {
         Self {
-            entry: Rc::downgrade(entry),
+            entry: Arc::downgrade(entry),
             worker: worker.identity.clone(),
         }
     }

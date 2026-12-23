@@ -132,7 +132,7 @@ async fn replay(
     folds: &[(String, String)],
 ) -> (Arc<CanonicalRequest>, Arc<CanonicalRequest>) {
     let home = Home::new();
-    let script = Rc::new(Script {
+    let script = Arc::new(Script {
         input_limit: Some(LIMIT),
         ..Default::default()
     });
@@ -155,8 +155,8 @@ async fn replay(
         .submit(&sid, json!({"request":"Review the checks."}))
         .await;
     let tid = receipt["turn_id"].as_str().unwrap();
-    h.until(async || script.calls.borrow().len() == 1).await;
-    let first = script.calls.borrow()[0].clone();
+    h.until(async || script.calls.lock().len() == 1).await;
+    let first = script.calls.lock()[0].clone();
     for (scope, gist) in folds {
         let (_, saved) = h
             .store
@@ -177,7 +177,7 @@ async fn replay(
     script.reply("Done.");
     complete(&h, &sid, question).await;
     h.stop().await;
-    let calls = script.calls.borrow();
+    let calls = script.calls.lock();
     assert_eq!(calls.len(), 2);
     (first.request, calls[1].request.clone())
 }

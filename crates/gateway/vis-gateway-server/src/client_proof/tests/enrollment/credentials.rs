@@ -17,6 +17,7 @@ use super::*;
 use crate::client_proof::credentials::{
     Approved, Credential, Exchange, client, provision, restore_approval,
 };
+use std::sync::atomic::Ordering;
 use vis_store_sqlite::credentials::{Anchor, Credentials, empty_seal};
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -379,17 +380,17 @@ fn dispatch_excludes_rotation_logout_and_revocation() {
     let proof = sign(&start, 5, 0);
     let token = authority.finish(start, t, &a, &proof).unwrap();
     for monotonic in [true, false] {
-        let prepared = std::cell::Cell::new(false);
+        let prepared = std::sync::atomic::AtomicBool::new(false);
         let result = authority.dispatch_with_clock(
             &token,
             t,
             &a,
             || {
-                prepared.set(true);
+                prepared.store(true, Ordering::SeqCst);
                 Ok(|| -> Result<(), Invalid> { panic!("expired commit") })
             },
             || {
-                assert!(prepared.get());
+                assert!(prepared.load(Ordering::SeqCst));
                 let late = Duration::from_secs(360);
                 let now = crate::client_proof::credentials::ticks()?;
                 if monotonic {
@@ -399,7 +400,7 @@ fn dispatch_excludes_rotation_logout_and_revocation() {
                 }
             },
         );
-        assert!(prepared.get());
+        assert!(prepared.load(Ordering::SeqCst));
         assert!(result.is_err());
     }
     // Wall expiry is sticky for this ticket. Refresh before testing exclusion

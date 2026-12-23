@@ -242,10 +242,10 @@ impl Launcher for TestLauncher<'_> {
 #[test]
 fn package_shell_wait_and_snapshot_require_the_owned_handle() {
     #[derive(Default)]
-    struct Events(std::cell::RefCell<Vec<Value>>);
+    struct Events(vis_codec::lock::Lock<Vec<Value>>);
     impl Activity for Events {
         fn shell(&self, _: &Caller, snapshot: &Value) {
-            self.0.borrow_mut().push(snapshot.clone());
+            self.0.lock().push(snapshot.clone());
         }
     }
     let events = Events::default();
@@ -268,8 +268,8 @@ fn package_shell_wait_and_snapshot_require_the_owned_handle() {
         json!({"options":{"command":r#"printf '%s' "$HOME""#}}),
     );
     assert_eq!(started["snapshot"]["shell"], "bash");
-    assert_eq!(events.0.borrow().len(), 1);
-    assert_eq!(events.0.borrow()[0]["status"], "running");
+    assert_eq!(events.0.lock().len(), 1);
+    assert_eq!(events.0.lock()[0]["status"], "running");
     let handle = json!({"id":started["id"],"token":started["token"]});
     let snapshot = json!({"handle":handle,"operation":"snapshot","options":{}});
     let unowned = tools.call(
@@ -315,7 +315,7 @@ fn package_shell_wait_and_snapshot_require_the_owned_handle() {
         snapshot,
     );
     assert_eq!(same, *finished);
-    let updates = events.0.borrow();
+    let updates = events.0.lock();
     assert_eq!(updates.len(), 2);
     assert_eq!(updates[0]["id"], updates[1]["id"]);
     assert_eq!(updates[1]["status"], "exited");

@@ -97,17 +97,17 @@ fn failed() -> ApiError {
 
 impl Routes {
     pub(super) fn cancel_owner(&self, id: &str) {
-        self.flows.borrow_mut().retain(|_, flow| flow.owner != id);
+        self.flows.lock().retain(|_, flow| flow.owner != id);
     }
     pub(super) fn cancel(&self, input: &Value) -> Value {
         if let Some(id) = text(&input["flow_id"]) {
-            self.flows.borrow_mut().remove(id);
+            self.flows.lock().remove(id);
         }
         json!({"status":"cancelled"})
     }
     fn flow(&self, id: &str) -> Result<(String, Kind), ApiError> {
         self.flows
-            .borrow()
+            .lock()
             .get(id)
             .filter(|f| f.end > self.time.wall_ms())
             .map(|f| (f.owner.clone(), f.kind.clone()))
@@ -118,7 +118,7 @@ impl Routes {
     }
     /// The account of a live flow; `None` is the primary.
     fn flow_account(&self, id: &str) -> Option<String> {
-        self.flows.borrow().get(id).and_then(|f| f.account.clone())
+        self.flows.lock().get(id).and_then(|f| f.account.clone())
     }
     /// Finish, poll or cancel a flow through the path of one account. A flow
     /// of another provider or account is unknown there.
@@ -131,7 +131,7 @@ impl Routes {
     ) -> Result<Value, ApiError> {
         let mine = text(&input["flow_id"]).is_some_and(|flow| {
             self.flows
-                .borrow()
+                .lock()
                 .get(flow)
                 .is_some_and(|f| f.owner == id && f.account.as_deref() == account)
         });
@@ -156,12 +156,10 @@ impl Routes {
         }
         let _guard = self.mutation.lock().await;
         self.flows
-            .borrow_mut()
+            .lock()
             .retain(|_, f| f.owner != id || f.account.as_deref() != account);
-        self.flows
-            .borrow_mut()
-            .retain(|_, f| f.end > self.time.wall_ms());
-        if self.flows.borrow().len() >= 128 {
+        self.flows.lock().retain(|_, f| f.end > self.time.wall_ms());
+        if self.flows.lock().len() >= 128 {
             return Err(ApiError::new(
                 409,
                 "auth-busy",
@@ -186,7 +184,7 @@ impl Routes {
             .saturating_add(lifetime.try_into().unwrap_or(i64::MAX));
         result["expires_at"] = json!(end);
         let job = self.flow_job(&flow_id, &kind, wait, listener);
-        self.flows.borrow_mut().insert(
+        self.flows.lock().insert(
             flow_id,
             Flow {
                 owner: id.into(),
@@ -390,7 +388,7 @@ impl Routes {
                 listener,
             )))
         });
-        self.flows.borrow_mut().insert(
+        self.flows.lock().insert(
             flow_id,
             Flow {
                 owner: id.into(),
@@ -523,7 +521,7 @@ impl Routes {
     pub(super) async fn complete_manual(&self, input: &Value) -> Result<Value, ApiError> {
         let result = self.complete(input).await?;
         if let Some(id) = text(&input["flow_id"])
-            && let Some(flow) = self.flows.borrow_mut().get_mut(id)
+            && let Some(flow) = self.flows.lock().get_mut(id)
         {
             flow.job.take();
         }
@@ -603,7 +601,7 @@ impl Routes {
     async fn save_or_ask(&self, flow: &str, a: OAuth, token: OAuthToken) -> Result<bool, ApiError> {
         let account = self.flow_account(flow);
         if let Some(same) = self.credentials.shared_match(a, account.as_deref(), &token) {
-            if let Some(f) = self.flows.borrow_mut().get_mut(flow) {
+            if let Some(f) = self.flows.lock().get_mut(flow) {
                 f.kind = Kind::Confirm {
                     oauth: a,
                     token,
@@ -663,7 +661,7 @@ impl Routes {
         Ok(())
     }
     fn settle(&self, id: &str, owner: &str) {
-        if let Some(flow) = self.flows.borrow_mut().get_mut(id) {
+        if let Some(flow) = self.flows.lock().get_mut(id) {
             flow.kind = Kind::Done;
         }
         self.driver.configure(self.credentials.fleet());
@@ -761,7 +759,7 @@ impl Routes {
         }
         let _guard = self.mutation.lock().await;
         self.flows
-            .borrow_mut()
+            .lock()
             .retain(|_, f| f.owner != id || f.account.as_deref() != Some(account));
         let cleared = if adapter(id).is_some() {
             self.credentials.logout(id, Some(account)).await
@@ -806,7 +804,7 @@ async fn device_loop(routes: Weak<Routes>, id: String, mut wait: u64) {
             Ok(Some(delay)) => wait = delay,
             Ok(None) => break,
             Err(_) => {
-                if let Some(flow) = routes.flows.borrow_mut().get_mut(&id) {
+                if let Some(flow) = routes.flows.lock().get_mut(&id) {
                     flow.kind = Kind::Error;
                 }
                 break;

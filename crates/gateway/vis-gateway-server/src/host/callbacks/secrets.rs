@@ -29,14 +29,14 @@ pub(super) async fn call(
         LIST_SECRETS => {
             only(&fields, &[])?;
             gw.secrets_load(sid).await?;
-            Ok(json!({"secrets": gw.secrets().borrow().list(sid)}))
+            Ok(json!({"secrets": gw.secrets().lock().list(sid)}))
         }
         GET_SECRET => {
             only(&fields, &["name"])?;
             active(gw, sid, activation)?;
             let name = name("name").ok_or_else(invalid)?;
             gw.secrets_load(sid).await?;
-            if !gw.secrets().borrow().is_jailed(sid) {
+            if !gw.secrets().lock().is_jailed(sid) {
                 return Err(ApiError::new(
                     403,
                     "secret-unjailed",
@@ -51,7 +51,7 @@ pub(super) async fn call(
                     "This turn cannot read secrets directly.",
                 ));
             }
-            let value = gw.secrets().borrow().value(sid, name).map(str::to_owned);
+            let value = gw.secrets().lock().value(sid, name).map(str::to_owned);
             Ok(value.map_or(Value::Null, Value::String))
         }
         _ => Err(invalid()),
@@ -104,7 +104,7 @@ pub(in crate::host) async fn restore(
         .map_err(|_| "Cannot read the secrets of this session.".to_owned())?;
     let door = vis_gateway_core::secrets::Door { tool, hosts };
     gw.secrets()
-        .borrow()
+        .lock()
         .restore(sid, text, door, gw.services().turns.injection_risk(sid))
         .map(|restored| restored.text)
         .map_err(|error| error.to_string())
@@ -144,7 +144,7 @@ pub(in crate::host) async fn restore_value(
 
 #[cfg(test)]
 mod tests {
-    use std::rc::Rc;
+    use std::sync::Arc;
 
     use serde_json::json;
     use vis_gateway_core::{
@@ -166,9 +166,9 @@ mod tests {
         let gw = Gateway::with_services(
             Config::default(),
             Ports {
-                clock: Rc::new(ManualClock::default()),
-                random: Rc::new(CountedIds::default()),
-                spawner: Rc::new(InlineSpawner),
+                clock: Arc::new(ManualClock::default()),
+                random: Arc::new(CountedIds::default()),
+                spawner: Arc::new(InlineSpawner),
             },
             Readiness::Ready,
             services,
@@ -182,7 +182,7 @@ mod tests {
             hosts,
             created_at: 0,
         };
-        gw.secrets().borrow_mut().load(
+        gw.secrets().lock().load(
             SID,
             vec![
                 row("PW", "long-password-1", None),
@@ -193,7 +193,7 @@ mod tests {
                 ),
             ],
         );
-        gw.secrets().borrow_mut().set_jailed(SID, true);
+        gw.secrets().lock().set_jailed(SID, true);
         gw
     }
 
@@ -209,7 +209,7 @@ mod tests {
             }
         }
         let gw = gateway_with(vis_gateway_core::services::Services {
-            turns: Rc::new(Restricted),
+            turns: Arc::new(Restricted),
             ..Default::default()
         });
         let pw = format!("{}PW]", super::MARKER);
@@ -233,7 +233,7 @@ mod tests {
     #[test]
     fn a_block_outside_the_jail_gets_no_value() {
         let gw = gateway();
-        gw.secrets().borrow_mut().set_jailed(SID, false);
+        gw.secrets().lock().set_jailed(SID, false);
         let code = format!("print('{}PW]')", super::MARKER);
         let error = ready(restore(&gw, SID, &code, "block", None)).unwrap_err();
         assert!(

@@ -1,9 +1,8 @@
 //! Only inventory reads schedule work. Never use MCP credentials or dial a private address.
 use image::{ImageFormat, ImageReader, Limits};
 use serde::{Deserialize, Serialize};
-use std::{
-    cell::RefCell, collections::BTreeMap, io::Cursor, path::PathBuf, rc::Rc, time::Duration,
-};
+use std::{collections::BTreeMap, io::Cursor, path::PathBuf, sync::Arc, time::Duration};
+use vis_codec::lock::Lock;
 use vis_codec::{base64::base64_encode, etag::sha256_hex};
 use vis_llm::native::NativeHttp;
 use vis_llm_providers::ports::{Headers, HttpRequest, Method, header};
@@ -25,8 +24,8 @@ struct Entry {
 pub(super) struct Cache {
     root: PathBuf,
     http: NativeHttp,
-    entries: Rc<RefCell<BTreeMap<String, Entry>>>,
-    slots: Rc<tokio::sync::Semaphore>,
+    entries: Arc<Lock<BTreeMap<String, Entry>>>,
+    slots: Arc<tokio::sync::Semaphore>,
 }
 
 fn domain(url: &str) -> Option<String> {
@@ -52,8 +51,8 @@ impl Cache {
         Self {
             root: PathBuf::from(home).join("cache/mcp-icons"),
             http,
-            entries: Rc::default(),
-            slots: Rc::new(tokio::sync::Semaphore::new(4)),
+            entries: Arc::default(),
+            slots: Arc::new(tokio::sync::Semaphore::new(4)),
         }
     }
 
@@ -61,7 +60,7 @@ impl Cache {
         let Some(host) = domain(url) else {
             return (None, false);
         };
-        let mut entries = self.entries.borrow_mut();
+        let mut entries = self.entries.lock();
         let now = crate::server::wall_ms();
         let previous = entries.get(&host);
         if !enabled || previous.is_some_and(|e| e.pending || e.next_at > now) {
@@ -110,7 +109,7 @@ impl Cache {
                 })
                 .await;
             }
-            store.borrow_mut().insert(host, entry);
+            store.lock().insert(host, entry);
         }));
         (icon, true)
     }

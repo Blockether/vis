@@ -8,7 +8,7 @@ use crate::{
 mod stored;
 
 use serde::{Deserialize, Serialize};
-use std::{rc::Rc, sync::Arc};
+use std::sync::Arc;
 use vis_codec::etag::sha256_hex;
 pub use vis_llm_providers::canonical::Fingerprint;
 use vis_llm_providers::canonical::{CanonicalRequest, Content, Message, Route};
@@ -154,7 +154,7 @@ fn fresh(then: u64, now: u64, ttl: u64) -> bool {
 /// The canonical history is still present until a resolved provider proves a hit.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pending {
-    pub prior: Option<Rc<Checkpoint>>,
+    pub prior: Option<Arc<Checkpoint>>,
     pub turn_position: u64,
     pub stable_count: usize,
     pub history_end: usize,

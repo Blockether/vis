@@ -289,7 +289,7 @@ pub(super) fn get_turn<'a>(
             if !req
                 .headers
                 .get("x-vis-client-id")
-                .is_some_and(|id| g.leases.borrow().contains(id))
+                .is_some_and(|id| g.leases.lock().contains(id))
             {
                 return Err(ApiError::new(
                     403,

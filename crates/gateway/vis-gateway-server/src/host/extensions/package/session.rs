@@ -35,8 +35,7 @@ use crate::server::Canonical;
 use crate::store::{NativeStore, guest_files::Active};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    rc::Rc,
-    sync::Arc,
+    sync::{Arc, atomic::Ordering},
 };
 #[cfg(unix)]
 use vis_guest::native::LaunchPurpose;
@@ -110,12 +109,12 @@ impl Snapshot {
 
 /// A started package worker.
 struct Worker {
-    peer: Rc<services::WorkerPeer>,
+    peer: Arc<services::WorkerPeer>,
     discovered: bool,
     owner: String,
-    views: Option<Rc<views::Binding>>,
+    views: Option<Arc<views::Binding>>,
     provider: services::CallProvider,
-    activity: Rc<services::activity::Activity>,
+    activity: Arc<services::activity::Activity>,
 }
 
 #[derive(Clone)]
@@ -123,17 +122,17 @@ pub(in crate::host) struct HostContext {
     pub store: NativeStore,
     pub session: String,
     pub attachments: Active,
-    pub gateway: std::rc::Weak<vis_gateway_core::Gateway>,
+    pub gateway: std::sync::Weak<vis_gateway_core::Gateway>,
 }
 
 #[derive(Default)]
 pub(in crate::host) struct Extensions {
     session: Option<String>,
     active: Active,
-    workers: Vec<Rc<Worker>>,
-    tools: Rc<BTreeMap<String, Export>>,
+    workers: Vec<Arc<Worker>>,
+    tools: Arc<BTreeMap<String, Export>>,
     chains: nested::Chains,
-    activity: Option<Rc<services::activity::Activity>>,
+    activity: Option<Arc<services::activity::Activity>>,
     providers: BTreeMap<String, providers::Provider>,
     prompts: Vec<Prompt>,
     hooks: Vec<OpHook>,
@@ -141,18 +140,17 @@ pub(in crate::host) struct Extensions {
     pub(in crate::host) guidance_roots: Vec<PathBuf>,
     pub(in crate::host) project_names: BTreeSet<String>,
     /// Blocks and commands that still use these workers.
-    holds: std::cell::Cell<usize>,
-    retired: std::cell::Cell<bool>,
+    holds: std::sync::atomic::AtomicUsize,
+    retired: std::sync::atomic::AtomicBool,
 }
 
 /// Keeps the workers of one scope alive. A retired scope stops with its last hold.
-pub(in crate::host) struct Hold(Rc<Extensions>);
+pub(in crate::host) struct Hold(Arc<Extensions>);
 
 impl Drop for Hold {
     fn drop(&mut self) {
-        let left = self.0.holds.get().saturating_sub(1);
-        self.0.holds.set(left);
-        if left == 0 && self.0.retired.get() {
+        let last = self.0.holds.fetch_sub(1, Ordering::SeqCst) == 1;
+        if last && self.0.retired.load(Ordering::SeqCst) {
             self.0.stop();
         }
     }
@@ -897,7 +895,7 @@ async fn hello_settings(
         home: home.into(),
         root: root.map(str::to_owned),
     };
-    if let Ok(config) = Config::read(Rc::new(NativeConfigFiles::default()), paths, sources).await {
+    if let Ok(config) = Config::read(Arc::new(NativeConfigFiles::default()), paths, sources).await {
         crate::host::runtime::worker_settings(&config.raw(), runtime, &mut limits);
     }
     limits
@@ -979,7 +977,7 @@ async fn callback_batch<T>(
     for (key, call) in calls {
         let process = processes
             .entry(key)
-            .or_insert_with(|| Rc::new(Semaphore::new(1)))
+            .or_insert_with(|| Arc::new(Semaphore::new(1)))
             .clone();
         let permit = permits.acquire();
         pending.push(Box::pin(async move {
@@ -1013,13 +1011,13 @@ struct Admitted(Place, Worker, Bound, Value);
 
 /// The facts of one load that each package start uses.
 struct Load<'a> {
-    pool: Rc<pool::Pool>,
+    pool: Arc<pool::Pool>,
     runtime: &'a Arc<Package>,
     resources: &'a Path,
     user: &'a PathBuf,
     host: &'a HostContext,
     dispatcher: Option<&'a nested::Dispatcher>,
-    activity: Option<&'a Rc<services::activity::Activity>>,
+    activity: Option<&'a Arc<services::activity::Activity>>,
     worker_settings: &'a Object,
     realm: ConfigSources,
 }
@@ -1105,7 +1103,7 @@ struct StartOptions {
     sources: ConfigSources,
     nested: Option<nested::Door>,
     automation_input: Option<Arc<std::sync::atomic::AtomicBool>>,
-    activity: Option<Rc<services::activity::Activity>>,
+    activity: Option<Arc<services::activity::Activity>>,
     /// Boolean runtime settings for the worker hello.
     worker_settings: Object,
 }
@@ -1145,7 +1143,7 @@ async fn jail_mode(home: &Path, root: Option<&Path>, sources: ConfigSources) -> 
         home: home.into(),
         root: root.map(str::to_owned),
     };
-    let Ok(config) = Config::read(Rc::new(NativeConfigFiles::default()), paths, sources).await
+    let Ok(config) = Config::read(Arc::new(NativeConfigFiles::default()), paths, sources).await
     else {
         return jailed;
     };
@@ -1322,9 +1320,9 @@ struct Prepared {
     relay_root: Option<PathBuf>,
     owner: String,
     declaration: Value,
-    relay: Rc<services::Relay>,
-    activity: Rc<services::activity::Activity>,
-    view_binding: Option<Rc<views::Binding>>,
+    relay: Arc<services::Relay>,
+    activity: Arc<services::activity::Activity>,
+    view_binding: Option<Arc<views::Binding>>,
     bus: Option<services::Bus>,
     provider: services::CallProvider,
     services: Arc<services::Services>,
@@ -1412,7 +1410,7 @@ fn prepare(
         .and_then(Value::as_str)
         .ok_or_else(|| bad("An extension has no name."))?
         .to_owned();
-    let relay = Rc::new(services::Relay::default());
+    let relay = Arc::new(services::Relay::default());
     let activity = activity.unwrap_or_else(|| {
         services::activity::Activity::new(
             host.gateway.clone(),
@@ -1427,7 +1425,7 @@ fn prepare(
             host.gateway.clone(),
             host.session.clone(),
             owner.clone(),
-            Rc::clone(&relay),
+            Arc::clone(&relay),
             binding.clone(),
             activity.clone(),
         )
@@ -1573,7 +1571,7 @@ async fn finish(
         check_bind(&declaration, &bound)?;
     }
     if let Some(binding) = &view_binding {
-        binding.bind(&(peer.clone() as Rc<dyn RuntimeWorker>), &bound);
+        binding.bind(&(peer.clone() as Arc<dyn RuntimeWorker>), &bound);
     }
     Ok((
         Worker {
@@ -1607,7 +1605,7 @@ fn start_pooled<'a>(
     snapshot: Snapshot,
     host: &'a HostContext,
     options: StartOptions,
-    pool: Option<Rc<pool::Pool>>,
+    pool: Option<Arc<pool::Pool>>,
 ) -> vis_gateway_core::ports::LocalBoxFuture<'a, io::Result<(Worker, Bound, Value)>> {
     Box::pin(async move {
         let mut prepared = prepare(&runtime, user, snapshot, host, options)?;
@@ -1626,7 +1624,7 @@ fn start_pooled<'a>(
                         pool,
                         resources: resources.to_owned(),
                         owner: prepared.owner.clone(),
-                        lanes: std::cell::Cell::new(1),
+                        lanes: std::sync::atomic::AtomicU32::new(1),
                     })
                 }
                 _ => None,
@@ -1676,7 +1674,7 @@ async fn installed_worker(
     runtime: Arc<Package>,
     resources: &Path,
     prepared: &Prepared,
-    pool: Option<Rc<pool::Pool>>,
+    pool: Option<Arc<pool::Pool>>,
     session: &str,
 ) -> io::Result<(Box<dyn RuntimeWorker>, vis_guest::runtime::Capabilities)> {
     #[cfg(unix)]
@@ -1812,7 +1810,7 @@ impl Extensions {
     }
 
     pub(in crate::host) fn for_session(
-        gateway: std::rc::Weak<vis_gateway_core::Gateway>,
+        gateway: std::sync::Weak<vis_gateway_core::Gateway>,
         active: Active,
         session: String,
     ) -> Self {
@@ -1945,7 +1943,7 @@ impl Extensions {
             let mut rows = Vec::new();
             let mut starts = Vec::new();
             let load = Load {
-                pool: Rc::new(pool::Pool::new(&snapshots, &host.session)),
+                pool: Arc::new(pool::Pool::new(&snapshots, &host.session)),
                 runtime: &runtime,
                 resources,
                 user: &user,
@@ -1964,7 +1962,7 @@ impl Extensions {
                     result.admit(&mut tools, row, &mut admitted);
                 }
             }
-            result.tools = Rc::new(tools);
+            result.tools = Arc::new(tools);
             if let Some(dispatcher) = dispatcher {
                 dispatcher.start(&result);
             }
@@ -1978,7 +1976,7 @@ impl Extensions {
         let mut extensions = Self::default();
         let mut tools = BTreeMap::new();
         extensions.add(&mut tools, worker, bound, decl);
-        extensions.tools = Rc::new(tools);
+        extensions.tools = Arc::new(tools);
         extensions
     }
 
@@ -2012,7 +2010,7 @@ impl Extensions {
     ) {
         let index = self.workers.len();
         let loose = worker.discovered;
-        let worker = Rc::new(worker);
+        let worker = Arc::new(worker);
         self.workers.push(worker.clone());
         self.add_providers(index, &bound, decl);
         self.add_commands(&worker, &bound, decl);
@@ -2065,7 +2063,7 @@ impl Extensions {
 
     // Filter the actual export table before either guest bindings or nested calls see it.
     pub(in crate::host) fn filter_tools(&mut self, filters: &[String]) {
-        Rc::make_mut(&mut self.tools)
+        Arc::make_mut(&mut self.tools)
             .retain(|key, export| tool_selected(export.binding.as_deref().unwrap_or(key), filters));
         self.prompts.retain(|row| {
             !built_in::reserved(&row.text.name)
@@ -2175,7 +2173,7 @@ impl Extensions {
 
     /// Run each `after` hook of `op`. An `is_async` hook runs in the background,
     /// so the result does not wait for it, but it holds the workers until it ends.
-    pub(in crate::host) async fn after_op(self: &Rc<Self>, op: &str, payload: &Object) {
+    pub(in crate::host) async fn after_op(self: &Arc<Self>, op: &str, payload: &Object) {
         for hook in self.hooks.iter().filter(|h| !h.is_before && h.covers(op)) {
             let call = self.call_hook(hook, payload.clone());
             if hook.is_async {
@@ -2682,6 +2680,7 @@ fn matches_type(ty: &Value, value: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::Ordering;
 
     #[test]
     fn tool_selection_matches_guest_paths_and_denies_take_priority() {
@@ -2807,7 +2806,7 @@ mod tests {
     #[tokio::test]
     async fn shared_process_callbacks_wait_without_blocking_other_processes() {
         let ready = tokio::sync::Notify::new();
-        let next = std::cell::Cell::new(0);
+        let next = std::sync::atomic::AtomicUsize::new(0);
         let calls = (0..10).map(|index| {
             let (ready, next) = (&ready, &next);
             let other = index == 8;
@@ -2818,8 +2817,8 @@ mod tests {
                     if index == 0 {
                         ready.notified().await;
                     }
-                    assert_eq!(next.get(), index.min(8));
-                    next.set(next.get() + 1);
+                    assert_eq!(next.load(Ordering::SeqCst), index.min(8));
+                    next.fetch_add(1, Ordering::SeqCst);
                 }
                 Some(index)
             })
@@ -2943,7 +2942,7 @@ mod tests {
     async fn a_hook_gets_the_hook_budget_and_not_the_short_request_deadline() {
         // User report: "hooks/before_block failed: The runtime worker did not reply
         // before its deadline", then "The runtime worker stopped" for each later block.
-        struct Slow(Rc<std::cell::Cell<Option<u64>>>);
+        struct Slow(Arc<vis_codec::lock::Lock<Option<u64>>>);
         impl RuntimeWorker for Slow {
             fn abort(&self) {}
             fn request(&self, _op: Frame) -> vis_guest::runtime::RuntimeFuture<'_, Value> {
@@ -2964,7 +2963,7 @@ mod tests {
                 Box::pin(async { Ok(json!({"marker":"block","reason":"Checked."})) })
             }
         }
-        let budget = Rc::new(std::cell::Cell::new(None));
+        let budget = Arc::new(vis_codec::lock::Lock::new(None));
         let decl = json!({"hooks":[{"id":"before_block","handler":"before_block",
             "phase":"before","ops":["py3"]}]});
         let bound = Bound {

@@ -151,18 +151,18 @@ const SOURCES: ConfigSources = ConfigSources {
     project: true,
 };
 
-fn fixture_gateway() -> Rc<vis_gateway_core::Gateway> {
+fn fixture_gateway() -> Arc<vis_gateway_core::Gateway> {
     use vis_gateway_core::{
         Config, Gateway, Ports,
         ports::Readiness,
         testing::{CountedIds, InlineSpawner, ManualClock},
     };
-    Rc::new(Gateway::new(
+    Arc::new(Gateway::new(
         Config::default(),
         Ports {
-            clock: Rc::new(ManualClock::new(1)),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::new(1)),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
     ))
@@ -188,7 +188,7 @@ async fn prove(runtime: Arc<Package>, resources: &Path, jailed: bool, shared: bo
         store,
         session: "mux-proof".into(),
         attachments: Default::default(),
-        gateway: Rc::downgrade(&gateway),
+        gateway: Arc::downgrade(&gateway),
     };
     let id = &runtime.descriptor().id;
     let tool = BTreeMap::from([("true".to_owned(), PathBuf::from("/usr/bin/true"))]);
@@ -197,7 +197,7 @@ async fn prove(runtime: Arc<Package>, resources: &Path, jailed: bool, shared: bo
         snapshot(&home.0, "beta", id, BTreeMap::new()),
         loose(&home.0, &runtime, resources).await,
     ];
-    let pool = Rc::new(pool::Pool::new(&snapshots, &host.session));
+    let pool = Arc::new(pool::Pool::new(&snapshots, &host.session));
     let starts = snapshots
         .into_iter()
         .map(|snapshot| {
@@ -225,7 +225,7 @@ async fn prove(runtime: Arc<Package>, resources: &Path, jailed: bool, shared: bo
         let (worker, bound, declaration) = row.unwrap();
         catalog.add(&mut tools, worker, bound, &declaration);
     }
-    catalog.tools = Rc::new(tools);
+    catalog.tools = Arc::new(tools);
     let [alpha, beta, gamma] = proof_pids(&catalog).await;
     assert_eq!(alpha[0] == beta[0], shared, "{alpha}, {beta}");
     assert_eq!(catalog.live_workers(), 3);

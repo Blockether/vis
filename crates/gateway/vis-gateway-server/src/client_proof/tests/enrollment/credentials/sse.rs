@@ -1,6 +1,13 @@
 use super::*;
 use crate::client_proof::{authority::Authority, sse::Feed};
-use std::{cell::Cell, future::poll_fn, rc::Rc, task::Poll};
+use std::{
+    future::poll_fn,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+    task::Poll,
+};
 use tokio::{io::AsyncReadExt, net::UnixStream, time::timeout};
 use vis_events::{Hub, Sse, StreamClock};
 use vis_gateway_core::events::ByteStream;
@@ -19,8 +26,8 @@ impl StreamClock for Clock {
 #[derive(Default)]
 struct Replay {
     hub: Hub,
-    denied: Cell<bool>,
-    opens: Cell<usize>,
+    denied: AtomicBool,
+    opens: AtomicUsize,
     initial: usize,
 }
 impl Replay {
@@ -39,16 +46,16 @@ impl Replay {
 }
 impl Feed for Replay {
     fn authorize(&self, _: Target) -> Result<(), Invalid> {
-        if self.denied.get() {
+        if self.denied.load(Ordering::SeqCst) {
             Err(Invalid)
         } else {
             Ok(())
         }
     }
     fn subscribe(&self, _: Target) -> Result<ByteStream, Invalid> {
-        self.opens.set(self.opens.get() + 1);
+        self.opens.fetch_add(1, Ordering::SeqCst);
         let subscription = self.hub.subscribe_raw((SID.into(), 0), 100, None);
-        let stream = Sse::raw(subscription, Rc::new(Clock));
+        let stream = Sse::raw(subscription, Arc::new(Clock));
         Ok(Box::pin(if self.initial > 0 {
             stream.with_initial(vec![b'x'; self.initial])
         } else {
@@ -160,7 +167,7 @@ async fn stop(reason: Stop) {
             .await
             .is_err()
     );
-    assert_eq!(feed.opens.get(), 0);
+    assert_eq!(feed.opens.load(Ordering::SeqCst), 0);
     let (writer, mut reader) = UnixStream::pair().unwrap();
     writer.writable().await.unwrap();
     let mut send = Box::pin(auth.serve_sse(t, &p, token.ticket(), &feed, writer));
@@ -202,7 +209,7 @@ async fn stop(reason: Stop) {
         Stop::Refresh => {
             let _fresh = restart::login(&auth, &p, 5, 0, Some(&token));
         }
-        Stop::Policy => feed.denied.set(true),
+        Stop::Policy => feed.denied.store(true, Ordering::SeqCst),
     }
     feed.publish("queued-live");
     assert!(send.await.is_err());
@@ -215,7 +222,7 @@ async fn stop(reason: Stop) {
             .is_err()
     );
     assert_eq!(reader.read(&mut prefix).await.unwrap(), 0);
-    assert_eq!(feed.opens.get(), 1);
+    assert_eq!(feed.opens.load(Ordering::SeqCst), 1);
     drop(auth);
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -268,7 +275,7 @@ async fn refresh_only_ticket_cannot_open_an_sse_subscription() {
         .unwrap()
         .is_err()
     );
-    assert_eq!(feed.opens.get(), 0);
+    assert_eq!(feed.opens.load(Ordering::SeqCst), 0);
     drop(auth);
     std::fs::remove_dir_all(dir).unwrap();
 }

@@ -8,6 +8,7 @@ use std::{
         unix::{fs::DirBuilderExt, net::UnixStream},
     },
     path::Path,
+    sync::atomic::Ordering,
 };
 use vis_crypto::{
     Algorithm, IdentityId, Material, SecretSeed,
@@ -337,9 +338,9 @@ fn exercise(root: &Path, host: &Trial<'_>, activation: Activation, phase: Phase<
         });
         let auth = Authority::new(db, registry);
         let store = vis_store_sqlite::SqliteStore::open(root.join("sessions")).unwrap();
-        let active = std::cell::Cell::new(true);
+        let active = std::sync::atomic::AtomicBool::new(true);
         let pins = SessionPins::open(&root.join("pins"), pair.gateway, |id| {
-            active.get() && people.iter().any(|person| person.0.id() == id)
+            active.load(Ordering::SeqCst) && people.iter().any(|person| person.0.id() == id)
         })
         .unwrap();
         let sessions = Sessions {
@@ -426,10 +427,10 @@ fn exercise(root: &Path, host: &Trial<'_>, activation: Activation, phase: Phase<
             assert!(read(legacy, sid).is_err());
             assert!(read(&tickets[1 - i], sid).is_err());
             assert!(read(&tickets[i], "missing").is_err());
-            active.set(false);
+            active.store(false, Ordering::SeqCst);
             assert!(read(&tickets[i], sid).is_err());
             assert!(sessions.resume(&credential, *t, p, &created[i]).is_err());
-            active.set(true);
+            active.store(true, Ordering::SeqCst);
             let result = read(&tickets[i], sid);
             if i == 0 {
                 let saved = result.unwrap();

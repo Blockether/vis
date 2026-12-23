@@ -5,7 +5,7 @@ use crate::{Event, Kind};
 #[cfg(test)]
 mod fixtures;
 use serde_json::{Value, json};
-use std::rc::Rc;
+use std::sync::Arc;
 use vis_codec::wire::canonical_json_len;
 
 pub use crate::attach_limits::{
@@ -134,7 +134,7 @@ fn cut_prefix(value: &mut Value, budget: usize) {
     }
 }
 
-fn seed(frame: &Rc<Event>, cap: usize) -> Option<(Rc<Event>, usize, bool)> {
+fn seed(frame: &Arc<Event>, cap: usize) -> Option<(Arc<Event>, usize, bool)> {
     let size = bytes(frame.as_wire());
     if size <= cap {
         return Some((frame.clone(), size, false));
@@ -153,7 +153,7 @@ fn seed(frame: &Rc<Event>, cap: usize) -> Option<(Rc<Event>, usize, bool)> {
         value = keep_identity(frame.as_wire(), false);
         size = bytes(&value);
     }
-    Some((Rc::new(Event::from_wire(value)?), size, true))
+    Some((Arc::new(Event::from_wire(value)?), size, true))
 }
 
 fn drop_inline_media(value: &mut Value, size: usize) -> usize {
@@ -311,7 +311,7 @@ impl LiveTurn {
         }
     }
 
-    fn start(event: &Rc<Event>, limits: AttachLimits) -> Option<Self> {
+    fn start(event: &Arc<Event>, limits: AttachLimits) -> Option<Self> {
         let turn = event.as_wire()["turn_id"].as_str()?;
         let (seeded, _, is_start_truncated) = seed(event, limits.max_seed_bytes)?;
         Some(Self {
@@ -325,10 +325,10 @@ impl LiveTurn {
         })
     }
 
-    pub fn apply(state: &mut Option<Rc<Self>>, event: &Rc<Event>, limits: AttachLimits) {
+    pub fn apply(state: &mut Option<Arc<Self>>, event: &Arc<Event>, limits: AttachLimits) {
         if event.kind() == Some(Kind::TurnStarted) {
             if let Some(turn) = Self::start(event, limits) {
-                *state = Some(Rc::new(turn));
+                *state = Some(Arc::new(turn));
             }
             return;
         }
@@ -343,14 +343,14 @@ impl LiveTurn {
         };
         match event.kind() {
             Some(kind) if kind.is_terminal() => *state = None,
-            Some(Kind::StepUpdated) => Rc::make_mut(held).updated(value),
-            Some(Kind::BlockUpdated | Kind::StepText) => Rc::make_mut(held).changed(value),
+            Some(Kind::StepUpdated) => Arc::make_mut(held).updated(value),
+            Some(Kind::BlockUpdated | Kind::StepText) => Arc::make_mut(held).changed(value),
             Some(Kind::TurnProgress)
                 if !["silent_ms", "busy_ms", "deadline_in_ms"]
                     .into_iter()
                     .any(|k| value.get(k).is_some()) =>
             {
-                Rc::make_mut(held).progress = Some(payload(value));
+                Arc::make_mut(held).progress = Some(payload(value));
             }
             _ => {}
         }

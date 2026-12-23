@@ -8,14 +8,14 @@ use std::{fmt::Write as _, future::Future, pin::Pin};
 
 pub type LocalBoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
 
-pub trait Clock {
+pub trait Clock: Send + Sync {
     fn wall_ms(&self) -> u64;
     fn monotonic_ms(&self) -> u64;
     fn sleep(&self, ms: u64) -> LocalBoxFuture<'_, ()>;
 }
 
 /// The host fills random bytes or reports that it cannot do so.
-pub trait Random {
+pub trait Random: Send + Sync {
     fn fill(&self, bytes: &mut [u8]) -> bool;
 
     fn uuid(&self) -> Option<String> {
@@ -36,7 +36,7 @@ pub trait Random {
     }
 }
 
-pub trait Spawner {
+pub trait Spawner: Send + Sync {
     fn spawn(&self, work: LocalBoxFuture<'static, ()>);
 }
 

@@ -1,8 +1,7 @@
 use crate::{Problem, ProviderConfig, schema::removed_runtime_setting, validate};
 use serde_json::{Map, Value, json};
-use std::{
-    cell::RefCell, collections::BTreeMap, fmt, future::Future, path::Path, pin::Pin, rc::Rc,
-};
+use std::{collections::BTreeMap, fmt, future::Future, path::Path, pin::Pin, sync::Arc};
+use vis_codec::lock::Lock;
 
 pub(crate) const ROUTER_KEYS: [&str; 4] = [
     "default_provider",
@@ -150,7 +149,7 @@ impl fmt::Debug for FileEdit {
 }
 
 /// Hosts read a snapshot and compare it under a lock before writing.
-pub trait ConfigFiles {
+pub trait ConfigFiles: Send + Sync {
     fn read(&self, paths: ConfigPaths) -> ConfigFuture<'_, FileSet>;
     fn write(&self, paths: ConfigPaths, expected: FileSet, edit: FileEdit) -> ConfigFuture<'_, ()>;
     /// Decode configuration text as YAML.
@@ -169,13 +168,13 @@ pub trait ConfigFiles {
 /// In-memory files for an offline host or a test.
 #[derive(Debug, Default)]
 pub struct MemoryConfigFiles {
-    pub values: RefCell<FileSet>,
-    pub environment: RefCell<BTreeMap<String, String>>,
+    pub values: Lock<FileSet>,
+    pub environment: Lock<BTreeMap<String, String>>,
 }
 impl ConfigFiles for MemoryConfigFiles {
     fn read(&self, paths: ConfigPaths) -> ConfigFuture<'_, FileSet> {
         Box::pin(async move {
-            let mut r = self.values.borrow().clone();
+            let mut r = self.values.lock().clone();
             let all = paths.all();
             r.text.retain(|p, _| all.contains(p));
             r.overlay_alias |= paths.overlay_dir().is_some_and(|p| p == paths.home);
@@ -187,7 +186,7 @@ impl ConfigFiles for MemoryConfigFiles {
             if self.read(paths).await? != expected {
                 return Err(ConfigError::Conflict);
             }
-            let mut files = self.values.borrow_mut();
+            let mut files = self.values.lock();
             if let Some(text) = edit.text {
                 files.text.insert(edit.path, text);
             } else {
@@ -197,7 +196,7 @@ impl ConfigFiles for MemoryConfigFiles {
         })
     }
     fn env(&self, name: &str) -> Option<String> {
-        self.environment.borrow().get(name).cloned()
+        self.environment.lock().get(name).cloned()
     }
 }
 
@@ -206,7 +205,7 @@ impl ConfigFiles for MemoryConfigFiles {
 pub struct Config {
     pub(crate) paths: ConfigPaths,
     pub(crate) files: FileSet,
-    pub(crate) host: Rc<dyn ConfigFiles>,
+    pub(crate) host: Arc<dyn ConfigFiles>,
     pub(crate) sources: ConfigSources,
     layers: [Value; 4],
 }
@@ -324,7 +323,7 @@ fn deep_merge(left: &mut Value, right: &Value, depth: usize) {
 
 impl Config {
     pub async fn read(
-        host: Rc<dyn ConfigFiles>,
+        host: Arc<dyn ConfigFiles>,
         paths: ConfigPaths,
         sources: ConfigSources,
     ) -> Result<Self, ConfigError> {
@@ -724,7 +723,7 @@ mod tests {
     #[test]
     fn interpolation_keeps_invalid_and_missing_tokens_and_does_not_recurse() {
         let files = MemoryConfigFiles::default();
-        files.environment.borrow_mut().extend([
+        files.environment.lock().extend([
             ("NAME".into(), "${SECOND}".into()),
             ("SECOND".into(), "value".into()),
             ("BLANK".into(), " \u{2003}".into()),

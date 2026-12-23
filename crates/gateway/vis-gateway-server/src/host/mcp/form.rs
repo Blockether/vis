@@ -1,7 +1,7 @@
 //! Bind form elicitation, sampling and roots to the calling turn, not to the server connection.
 
 use serde_json::{Map, Value, json};
-use std::{fmt::Write as _, path::Path, rc::Weak};
+use std::{fmt::Write as _, path::Path, sync::Weak};
 use tokio::sync::oneshot;
 use vis_gateway_core::{Gateway, mcp::CallInput, services::ApiFuture, views::Owner};
 use vis_guest::native::CallbackCancel;

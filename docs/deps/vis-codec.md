@@ -5,6 +5,7 @@
 | `vis-contract` | Generated SSE frame size limit | Constant only |
 | `serde_json` | Keeps wire order and exact large integers | Parser, value types and `indexmap` for order |
 | `ring` | SHA-256 for ETags, payloads and packages. Finds the CPU instructions at run time on macOS, Linux and Windows, x64 and Arm. | Already linked by the gateway for TLS. 16 KB over `sha2` in a test binary without TLS |
+| `parking_lot` | `lock::Lock`, the lock of all state that tasks share: no poison, one word, no system call without a wait | Already linked by the gateway for file search. 3 crates with `lock_api` and `parking_lot_core` |
 | `ruzstd` | Read and write Zstandard frames. Checksum uses `hash`. | Decoder, fastest encoder and xxHash in Rust |
 
 ## SHA-256

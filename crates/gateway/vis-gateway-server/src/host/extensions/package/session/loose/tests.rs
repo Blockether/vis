@@ -322,21 +322,33 @@ async fn pinned_discovery_honors_scope_globs_reload_and_manifest_precedence() {
     let runtime = Arc::new(pinned_package(&staged));
     let (_, user) = crate::host::runtime::host_roots(&home).unwrap();
     let realm = ConfigSources::default();
-    let scan = || pick(&home, &user, Some(&root_dir), realm, &runtime, &resources);
-    let (rows, failures) = scan().await.unwrap();
+    // The cache belongs to the process: a reload in another test clears it.
+    let cached = || {
+        let cache = CACHE.lock();
+        let own = |row: &&(Identity, Value, usize)| row.0.file.starts_with(&scratch.0);
+        (cache.epoch, cache.declarations.iter().filter(own).count())
+    };
+    let scan = async || loop {
+        let (epoch, _) = cached();
+        let found = pick(&home, &user, Some(&root_dir), realm, &runtime, &resources).await;
+        let (after, count) = cached();
+        if after == epoch {
+            return (found.unwrap(), count);
+        }
+    };
+    let ((rows, failures), count) = scan().await;
     assert!(failures.is_empty(), "{failures:?}");
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].declaration["description"], "explicit");
     assert_eq!(rows[0].source_dir.as_ref(), Some(&explicit));
     assert!(rows[0].project);
-    let cached = || CACHE.with_borrow(|cache| cache.declarations.len());
-    assert_eq!(cached(), 3);
-    let (rows, failures) = scan().await.unwrap();
+    assert_eq!(count, 3);
+    let ((rows, failures), count) = scan().await;
     assert_eq!(failures.len(), 0);
     assert_eq!(rows[0].declaration["description"], "explicit");
-    assert_eq!(cached(), 3);
+    assert_eq!(count, 3);
     clear();
-    assert_eq!(cached(), 0);
+    assert_eq!(cached().1, 0);
 
     let manifest = scratch.0.join("manifest");
     source(&manifest, "vis-extension.json", serde_json::to_vec(&json!({
@@ -457,17 +469,17 @@ async fn prove_metadata() {
     let (_, user) = crate::host::runtime::host_roots(&home).unwrap();
     let (store, opened, _) = NativeStore::start(":memory:".into(), scratch.0.clone()).unwrap();
     opened.await.unwrap().unwrap();
-    let gateway = Rc::new(Gateway::with_services(
+    let gateway = Arc::new(Gateway::with_services(
         Default::default(),
         Ports {
-            clock: Rc::new(NativeClock(Instant::now())),
-            random: Rc::new(NativeRandom),
-            spawner: Rc::new(NativeSpawner),
+            clock: Arc::new(NativeClock(Instant::now())),
+            random: Arc::new(NativeRandom),
+            spawner: Arc::new(NativeSpawner),
         },
         Readiness::Ready,
         Services {
-            store: Rc::new(store.clone()),
-            providers: Rc::new(Catalog),
+            store: Arc::new(store.clone()),
+            providers: Arc::new(Catalog),
             ..Default::default()
         },
     ));
@@ -475,7 +487,7 @@ async fn prove_metadata() {
         store,
         session: "metadata-proof".into(),
         attachments: Default::default(),
-        gateway: Rc::downgrade(&gateway),
+        gateway: Arc::downgrade(&gateway),
     };
     let mut runtimes = discover_installed(&home).unwrap();
     let inventory: Value = serde_json::from_str(include_str!(concat!(

@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::atomic::Ordering;
 use vis_llm_providers::{canonical::ToolDefinition, ports::Method};
 
 struct Key(&'static str);
@@ -19,12 +20,12 @@ impl Credentials for Key {
 }
 
 #[derive(Default)]
-struct CountTimeout(Cell<u64>);
+struct CountTimeout(AtomicU64);
 
 impl TimerPort for CountTimeout {
     fn sleep_ms(&self, ms: u64) -> LocalFuture<'_, ()> {
         if ms == 10_000 {
-            Box::pin(async move { self.0.set(ms) })
+            Box::pin(async move { self.0.store(ms, Ordering::SeqCst) })
         } else {
             Box::pin(pending())
         }
@@ -41,8 +42,13 @@ fn fixture(
     chars: usize,
     count: Option<(u16, &'static [u8])>,
     generation: bool,
-    held_count: Option<Rc<Cell<usize>>>,
-) -> (ModelDriver, CallRequest, Rc<ScriptedHttp>, Rc<CountTimeout>) {
+    held_count: Option<Arc<AtomicUsize>>,
+) -> (
+    ModelDriver,
+    CallRequest,
+    Arc<ScriptedHttp>,
+    Arc<CountTimeout>,
+) {
     let (driver, input, transport, timer) =
         unbuilt(provider, limit, chars, count, generation, held_count);
     (driver.build(), input, transport, timer)
@@ -54,12 +60,12 @@ fn unbuilt(
     chars: usize,
     count: Option<(u16, &'static [u8])>,
     generation: bool,
-    held_count: Option<Rc<Cell<usize>>>,
+    held_count: Option<Arc<AtomicUsize>>,
 ) -> (
     ModelDriverBuilder,
     CallRequest,
-    Rc<ScriptedHttp>,
-    Rc<CountTimeout>,
+    Arc<ScriptedHttp>,
+    Arc<CountTimeout>,
 ) {
     let mut replies = VecDeque::new();
     if let Some((status, bytes)) = count {
@@ -73,12 +79,12 @@ fn unbuilt(
             "event: message_stop\ndata: {}\n\n",
         ).as_bytes().to_vec()));
     }
-    let transport = Rc::new(ScriptedHttp {
-        replies: RefCell::new(replies),
+    let transport = Arc::new(ScriptedHttp {
+        replies: Lock::new(replies),
         held_count,
         ..ScriptedHttp::default()
     });
-    let timer = Rc::new(CountTimeout::default());
+    let timer = Arc::new(CountTimeout::default());
     let model = Model {
         input_limit: Some(limit),
         context: Some(limit * 2),
@@ -104,9 +110,9 @@ fn unbuilt(
             ..Configured::default()
         },
         transport.clone(),
-        Rc::new(Time::default()),
+        Arc::new(Time::default()),
         timer.clone(),
-        Rc::new(Key(if provider == "anthropic-coding-plan" {
+        Arc::new(Key(if provider == "anthropic-coding-plan" {
             "sk-ant-oat-test"
         } else {
             "sk-ant-key-test"
@@ -145,7 +151,7 @@ fn sends_count_for_prepared_oauth_request_and_uses_it() {
         })
     );
     assert_eq!(reply.usage.unwrap().input, 81);
-    let sent = transport.calls.borrow();
+    let sent = transport.calls.lock();
     let [count, message] = sent.as_slice() else {
         panic!("expected one count and one generation request")
     };
@@ -217,7 +223,7 @@ fn overflow_stops_before_generation_and_reports_fold_inputs() {
     assert!(!failure.stream.reached_output);
     assert_eq!(failure.recovery.reported_input, Some(101));
     assert_eq!(failure.recovery.reported_limit, Some(100));
-    let sent = transport.calls.borrow();
+    let sent = transport.calls.lock();
     let [count] = sent.as_slice() else {
         panic!("expected only a count request")
     };
@@ -240,7 +246,7 @@ fn small_or_compatible_requests_do_not_call_the_counter() {
                 .exact_input_count
                 .is_none()
         );
-        let sent = transport.calls.borrow();
+        let sent = transport.calls.lock();
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0].url, url);
     }
@@ -261,7 +267,7 @@ fn failed_count_falls_back_to_the_estimate() {
         );
         let urls: Vec<_> = transport
             .calls
-            .borrow()
+            .lock()
             .iter()
             .map(|r| r.url.clone())
             .collect();
@@ -271,7 +277,7 @@ fn failed_count_falls_back_to_the_estimate() {
 
 #[test]
 fn ten_second_cap_includes_body_and_aborts_the_count() {
-    let aborted = Rc::new(Cell::new(0));
+    let aborted = Arc::new(AtomicUsize::new(0));
     let (driver, input, transport, timer) =
         fixture("anthropic", 100, 184, None, true, Some(aborted.clone()));
     assert!(
@@ -280,11 +286,11 @@ fn ten_second_cap_includes_body_and_aborts_the_count() {
             .exact_input_count
             .is_none()
     );
-    assert_eq!(timer.0.get(), 10_000);
-    assert_eq!(aborted.get(), 1);
+    assert_eq!(timer.0.load(Ordering::SeqCst), 10_000);
+    assert_eq!(aborted.load(Ordering::SeqCst), 1);
     let urls: Vec<_> = transport
         .calls
-        .borrow()
+        .lock()
         .iter()
         .map(|r| r.url.clone())
         .collect();

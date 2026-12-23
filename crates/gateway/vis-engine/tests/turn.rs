@@ -1,11 +1,12 @@
 use serde_json::{Value, json};
 use std::{
-    cell::{Cell, RefCell},
     collections::VecDeque,
     future::{Future, pending},
     pin::{Pin, pin},
+    sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
     task::{Context, Poll, Waker},
 };
+use vis_codec::lock::Lock;
 use vis_engine::{
     driver::{
         CallRequest, Cancel, Claim, ClaimRefusal, Clock, Events, Invocation, Journal, Ordinary,
@@ -98,14 +99,14 @@ impl ProviderStream for Stream {
 
 #[derive(Debug, Default)]
 struct Scripted {
-    replies: RefCell<VecDeque<Script>>,
-    requests: RefCell<Vec<CallRequest>>,
-    invocations: RefCell<Vec<Invocation>>,
-    results: RefCell<VecDeque<ToolResult>>,
-    records: RefCell<Vec<Record>>,
-    events: RefCell<Vec<Event>>,
-    order: RefCell<Vec<&'static str>>,
-    now: Cell<u64>,
+    replies: Lock<VecDeque<Script>>,
+    requests: Lock<Vec<CallRequest>>,
+    invocations: Lock<Vec<Invocation>>,
+    results: Lock<VecDeque<ToolResult>>,
+    records: Lock<Vec<Record>>,
+    events: Lock<Vec<Event>>,
+    order: Lock<Vec<&'static str>>,
+    now: AtomicU64,
     wait_tool: bool,
     cancelled_projection: Option<Value>,
     display: Option<String>,
@@ -114,7 +115,7 @@ struct Scripted {
 impl Scripted {
     fn new(replies: Vec<Script>) -> Self {
         Self {
-            replies: RefCell::new(replies.into()),
+            replies: Lock::new(replies.into()),
             ..Self::default()
         }
     }
@@ -135,13 +136,9 @@ impl Provider for Scripted {
         &self,
         request: CallRequest,
     ) -> LocalFuture<'_, Result<Pin<Box<dyn ProviderStream>>, StreamFailure>> {
-        self.order.borrow_mut().push("provider");
-        self.requests.borrow_mut().push(request);
-        let reply = self
-            .replies
-            .borrow_mut()
-            .pop_front()
-            .expect("scripted reply");
+        self.order.lock().push("provider");
+        self.requests.lock().push(request);
+        let reply = self.replies.lock().pop_front().expect("scripted reply");
         Box::pin(async move {
             let (frames, wait) = match reply {
                 Script::Frames(frames) => (frames.into(), false),
@@ -154,7 +151,7 @@ impl Provider for Scripted {
 
 impl Tools for Scripted {
     fn cancelled_activity(&self, run: &Run, iteration: u64, index: usize) -> Option<Value> {
-        let calls = self.invocations.borrow();
+        let calls = self.invocations.lock();
         let call = calls.last().unwrap();
         assert_eq!(
             (run, iteration, index),
@@ -168,17 +165,14 @@ impl Tools for Scripted {
     }
 
     fn run(&self, call: Invocation) -> LocalFuture<'_, ToolResult> {
-        self.order.borrow_mut().push("tool");
-        self.invocations.borrow_mut().push(call);
+        self.order.lock().push("tool");
+        self.invocations.lock().push(call);
         Box::pin(async {
             if self.wait_tool {
                 return pending().await;
             }
-            self.now.set(self.now.get() + 4);
-            self.results
-                .borrow_mut()
-                .pop_front()
-                .expect("scripted result")
+            self.now.fetch_add(4, Ordering::SeqCst);
+            self.results.lock().pop_front().expect("scripted result")
         })
     }
 }
@@ -186,8 +180,8 @@ impl Tools for Scripted {
 impl Events for Scripted {
     fn emit<'a>(&'a self, _: &'a Run, event: Event) -> LocalFuture<'a, Result<(), RunError>> {
         Box::pin(async move {
-            self.order.borrow_mut().push(event.kind);
-            let mut events = self.events.borrow_mut();
+            self.order.lock().push(event.kind);
+            let mut events = self.events.lock();
             assert_event(&event, events.len() + 1);
             events.push(event);
             Ok(())
@@ -224,8 +218,8 @@ impl Journal for Scripted {
                 }
                 Record::Park { .. } => "store.park",
             };
-            self.order.borrow_mut().push(at);
-            self.records.borrow_mut().push(record);
+            self.order.lock().push(at);
+            self.records.lock().push(record);
             Ok(())
         })
     }
@@ -233,7 +227,7 @@ impl Journal for Scripted {
 
 impl Clock for Scripted {
     fn wall_ms(&self) -> u64 {
-        self.now.get()
+        self.now.load(Ordering::SeqCst)
     }
 }
 
@@ -372,7 +366,7 @@ fn streamed_turn_persists_before_terminal_and_uses_utf16() {
     let result =
         terminal(run_ready(run_turn(host.ports(&Snapshot), plan(), &Cancel::default())).unwrap());
     assert_eq!(result.content[0]["markdown"], "a😀b");
-    let events = host.events.borrow();
+    let events = host.events.lock();
     assert_eq!(
         events.iter().map(|e| e.kind).collect::<Vec<_>>(),
         [
@@ -397,7 +391,7 @@ fn streamed_turn_persists_before_terminal_and_uses_utf16() {
     assert!(events[7].payload["step"].get("assistant_prose").is_none());
     assert_eq!(events[8].payload["status"], "completed");
     assert_eq!(events[8].payload["steps"][0]["status"], "done");
-    let order = host.order.borrow();
+    let order = host.order.lock();
     assert!(
         order.iter().position(|v| *v == "store.end")
             < order.iter().position(|v| *v == "turn.completed")
@@ -411,7 +405,7 @@ fn turn_started_shows_the_folded_paste() {
     let host = Scripted::new(vec![reply("ok")]);
     let plan = plan_for(json!({"request":"Look:\nab\ncd","display_request":shown}));
     run_ready(run_turn(host.ports(&Snapshot), plan, &Cancel::default())).unwrap();
-    let events = host.events.borrow();
+    let events = host.events.lock();
     assert_eq!(events[0].kind, "turn.started");
     assert_eq!(events[0].payload["request"], shown);
     assert_eq!(events[0].payload["display_request"], shown);
@@ -453,7 +447,7 @@ fn typed_reply_publishes_only_the_complete_presentation() {
             finish(parts(&format!("{speech}\n{screen}")), FinishReason::Stop),
         ]),
     ]);
-    host.results.borrow_mut().push_back(ToolResult::default());
+    host.results.lock().push_back(ToolResult::default());
     let outcome = terminal(
         run_ready(run_turn(
             host.ports(&TypedPresentation),
@@ -464,7 +458,7 @@ fn typed_reply_publishes_only_the_complete_presentation() {
     );
     assert_eq!(outcome.content[0]["text"], "Ready.");
     assert_eq!(outcome.content[1]["markdown"], "**Details**");
-    let events = host.events.borrow();
+    let events = host.events.lock();
     assert!(!events.iter().any(|e| e.kind == "step.text"));
     let steps = closed_steps(&events);
     assert!(steps[0].get("assistant_prose").is_none());
@@ -492,11 +486,11 @@ fn retries_partial_output_only_and_never_admits_partial_tool_input() {
     ])]);
     let result =
         terminal(run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap());
-    assert_eq!(host.requests.borrow().len(), 1);
-    assert!(host.invocations.borrow().is_empty());
+    assert_eq!(host.requests.lock().len(), 1);
+    assert!(host.invocations.lock().is_empty());
     assert_eq!(result.content[0]["markdown"], "done");
     assert_eq!(result.iteration_count, 1);
-    assert_retry_clears_the_step(&host.events.borrow(), 3);
+    assert_retry_clears_the_step(&host.events.lock(), 3);
 }
 
 /// Before each provider retry the step has no partial text, and its next text starts at 0.
@@ -549,7 +543,7 @@ fn a_provider_retry_clears_the_step_before_it_says_why() {
     let result =
         terminal(run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap());
     assert_eq!(result.content[0]["markdown"], "done");
-    let events = host.events.borrow();
+    let events = host.events.lock();
     assert_retry_clears_the_step(&events, 1);
     let cleared = events
         .iter()
@@ -592,7 +586,7 @@ fn reasoning_only_and_content_filter_do_not_retry() {
             run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap(),
         );
         assert_eq!(result.status, Status::Failed);
-        assert_eq!(host.requests.borrow().len(), 1);
+        assert_eq!(host.requests.lock().len(), 1);
         assert!(
             result.content[0]["code"]
                 .as_str()
@@ -616,7 +610,7 @@ fn stop_during_retry_drops_visible_text_and_late_tool_result_is_not_published() 
     let outcome = terminal(result);
     assert_eq!(outcome.status, Status::Cancelled);
     assert!(outcome.content.is_empty());
-    assert_eq!(host.requests.borrow().len(), 1);
+    assert_eq!(host.requests.lock().len(), 1);
 
     let stop = Cancel::default();
     let host = Scripted {
@@ -633,10 +627,10 @@ fn stop_during_retry_drops_visible_text_and_late_tool_result_is_not_published() 
         panic!("stop wakes tool")
     };
     assert_eq!(terminal(result).status, Status::Cancelled);
-    assert_eq!(host.invocations.borrow().len(), 1);
-    let blocks = sent_blocks(&host.events.borrow());
+    assert_eq!(host.invocations.lock().len(), 1);
+    let blocks = sent_blocks(&host.events.lock());
     assert!(blocks.iter().all(|block| block["status"] == "running"));
-    let events = host.events.borrow();
+    let events = host.events.lock();
     let [step] = &*closed_steps(&events) else {
         panic!("one closed step")
     };
@@ -649,7 +643,7 @@ fn stop_during_retry_drops_visible_text_and_late_tool_result_is_not_published() 
         json!([vis_engine::step_view::revision_of(step)])
     );
     // The journal has the closed step before the end of the turn.
-    let records = host.records.borrow();
+    let records = host.records.lock();
     let kept = records.iter().rev().find_map(|record| match record {
         Record::View(view) => Some(view),
         _ => None,
@@ -695,7 +689,7 @@ fn a_stopped_batch_keeps_the_calls_that_never_ran() {
         assert!(turn.as_mut().poll(&mut cx).is_pending());
         // An open step shows only the calls that started.
         assert!(
-            sent_blocks(&host.events.borrow())
+            sent_blocks(&host.events.lock())
                 .iter()
                 .all(|block| block["index"] == 0)
         );
@@ -705,8 +699,8 @@ fn a_stopped_batch_keeps_the_calls_that_never_ran() {
             stop.stop();
         }
         assert!(turn.as_mut().poll(&mut cx).is_ready());
-        assert_eq!(host.invocations.borrow().len(), 1);
-        let events = host.events.borrow();
+        assert_eq!(host.invocations.lock().len(), 1);
+        let events = host.events.lock();
         let [step] = &*closed_steps(&events) else {
             panic!("one closed step")
         };
@@ -726,14 +720,14 @@ fn a_stopped_batch_keeps_the_calls_that_never_ran() {
 #[test]
 fn a_fatal_result_keeps_the_calls_that_never_ran() {
     let host = Scripted::new(vec![two_calls()]);
-    host.results.borrow_mut().push_back(ToolResult {
+    host.results.lock().push_back(ToolResult {
         error: Some("The runtime stopped.".into()),
         fatal: true,
         ..ToolResult::default()
     });
     run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap();
-    assert_eq!(host.invocations.borrow().len(), 1);
-    let step = closed_steps(&host.events.borrow()).remove(0);
+    assert_eq!(host.invocations.lock().len(), 1);
+    let step = closed_steps(&host.events.lock()).remove(0);
     assert_eq!(step["blocks"][0]["status"], "failed");
     assert_never_ran(&step, "cancelled");
     // The model gets both calls: the one that failed and the one that never ran.
@@ -770,12 +764,12 @@ fn a_stop_after_the_reply_keeps_its_calls_and_usage() {
             stop.stop();
         }
         assert!(turn.as_mut().poll(&mut cx).is_ready());
-        assert!(host.invocations.borrow().is_empty());
+        assert!(host.invocations.lock().is_empty());
         assert_eq!(
             saved_results(&host),
             vec![(Some(Unfinished::NotRun), false); calls]
         );
-        let records = host.records.borrow();
+        let records = host.records.lock();
         let step = records
             .iter()
             .find_map(|record| match record {
@@ -791,7 +785,7 @@ fn a_stop_after_the_reply_keeps_its_calls_and_usage() {
 
 /// How each call of the only saved step ended, and if it has an error of its own.
 fn saved_results(host: &Scripted) -> Vec<(Option<Unfinished>, bool)> {
-    let records = host.records.borrow();
+    let records = host.records.lock();
     let steps: Vec<_> = records
         .iter()
         .filter_map(|record| match record {
@@ -810,28 +804,28 @@ fn saved_results(host: &Scripted) -> Vec<(Option<Unfinished>, bool)> {
 
 #[test]
 fn plain_prose_has_separate_live_and_saved_ids() {
-    struct Ids(Cell<u32>);
+    struct Ids(AtomicU32);
     impl Policy for Ids {
         fn answer_block_id(&self) -> Option<String> {
-            let id = self.0.get() + 1;
-            self.0.set(id);
+            let id = self.0.load(Ordering::SeqCst) + 1;
+            self.0.store(id, Ordering::SeqCst);
             Some(format!("answer-{id}"))
         }
     }
     let host = Scripted::new(vec![reply("The reply.")]);
     let result = terminal(
         run_ready(run_turn(
-            host.ports(&Ids(Cell::new(0))),
+            host.ports(&Ids(AtomicU32::new(0))),
             plan(),
             &Cancel::default(),
         ))
         .unwrap(),
     );
     assert_eq!(result.content[0]["id"], "answer-2");
-    let events = host.events.borrow();
+    let events = host.events.lock();
     let end = events.iter().find(|e| e.kind == "turn.completed").unwrap();
     assert_eq!(end.payload["content"], json!(result.content));
-    let records = host.records.borrow();
+    let records = host.records.lock();
     let saved = records
         .iter()
         .find_map(|record| match record {
@@ -852,7 +846,7 @@ fn saved_progress_prose_is_separate_from_the_final_answer() {
         reply("The reply."),
     ]);
     run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap();
-    let records = host.records.borrow();
+    let records = host.records.lock();
     let prose = records.iter().filter_map(|record| match record {
         Record::Step(step) => Some(step.assistant_prose.as_deref()),
         _ => None,
@@ -882,7 +876,7 @@ fn stop_during_compaction_skips_dispatch() {
         panic!("stop wakes compaction")
     };
     assert_eq!(terminal(result).status, Status::Cancelled);
-    assert!(host.requests.borrow().is_empty());
+    assert!(host.requests.lock().is_empty());
 }
 
 #[test]
@@ -899,7 +893,7 @@ fn stop_while_provider_waits_does_not_run_tools() {
     let outcome = terminal(result);
     assert_eq!(outcome.status, Status::Cancelled);
     assert_eq!(outcome.iteration_count, 0);
-    assert!(host.invocations.borrow().is_empty());
+    assert!(host.invocations.lock().is_empty());
 }
 
 #[test]
@@ -926,7 +920,7 @@ fn cancelled_form_reports_activity_before_the_turn_terminal() {
         panic!("stop wakes the form")
     };
     assert_eq!(terminal(result).status, Status::Cancelled);
-    let events = host.events.borrow();
+    let events = host.events.lock();
     let at = events
         .iter()
         .position(|event| {
@@ -947,7 +941,7 @@ fn cancelled_form_reports_activity_before_the_turn_terminal() {
     assert_eq!(step["blocks"][0]["status"], "cancelled");
     assert_eq!(step["blocks"][0]["activity"], activity);
     assert!(at < closed && closed < end);
-    let order = host.order.borrow();
+    let order = host.order.lock();
     assert!(
         order.iter().rposition(|v| *v == "store.view")
             < order.iter().position(|v| *v == "store.end")
@@ -971,7 +965,7 @@ fn drain_interrupts_provider_wait_without_landing_a_terminal() {
     );
     assert!(
         host.events
-            .borrow()
+            .lock()
             .iter()
             .all(|e| !matches!(e.kind, "turn.completed" | "turn.failed" | "turn.cancelled"))
     );
@@ -999,7 +993,7 @@ fn complete_calls_run_in_order_even_with_duplicates_and_end_finish() {
         Script::Frames(vec![finish(mixed, FinishReason::Stop)]),
         reply("done"),
     ]);
-    host.results.borrow_mut().extend([
+    host.results.lock().extend([
         ToolResult {
             stdout: Some("first output".into()),
             ..ToolResult::default()
@@ -1014,13 +1008,13 @@ fn complete_calls_run_in_order_even_with_duplicates_and_end_finish() {
     let result =
         terminal(run_ready(run_turn(host.ports(&Ordinary), plan, &Cancel::default())).unwrap());
     assert_eq!(result.iteration_count, 2);
-    let calls = host.invocations.borrow();
+    let calls = host.invocations.lock();
     assert_eq!(
         calls.iter().map(|c| c.source.as_str()).collect::<Vec<_>>(),
         ["first", "second"]
     );
     assert_eq!(calls[0].call.input["items"], json!([{"from":"ok"}]));
-    let requests = host.requests.borrow();
+    let requests = host.requests.lock();
     let messages = &requests[1].request.messages;
     assert!(
         !messages
@@ -1053,7 +1047,7 @@ fn guarded_turn_inspects_masked_results_and_invalidates_encoded_history() {
     }
     let host = Scripted::new(vec![reply("done")]);
     run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap();
-    let mut call = host.requests.borrow_mut().pop().unwrap();
+    let mut call = host.requests.lock().pop().unwrap();
     call.request_mut().messages = vec![vis_llm_providers::canonical::Message::new(
         Role::User,
         vec![
@@ -1099,15 +1093,15 @@ fn wrong_tool_never_runs_and_the_error_is_available_on_the_next_request() {
         reply("done"),
     ]);
     run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap();
-    assert!(host.invocations.borrow().is_empty());
-    let blocks = sent_blocks(&host.events.borrow());
+    assert!(host.invocations.lock().is_empty());
+    let blocks = sent_blocks(&host.events.lock());
     assert!(blocks.iter().all(|block| block["status"] != "running"));
     assert!(
         blocks
             .iter()
             .any(|block| block["error"] == "Use the session tool do.")
     );
-    let req = host.requests.borrow();
+    let req = host.requests.lock();
     // The failed call stays a native pair, so the model sees its own call.
     let [.., called, result] = &req[1].request.messages[..] else {
         panic!("a call and its result")
@@ -1119,11 +1113,11 @@ fn wrong_tool_never_runs_and_the_error_is_available_on_the_next_request() {
 }
 
 #[derive(Debug, Default)]
-struct Gate(Cell<u64>);
+struct Gate(AtomicU64);
 impl Policy for Gate {
     async fn answer_gate(&self, _: &[Value]) -> AnswerGate {
-        let count = self.0.get();
-        self.0.set(count + 1);
+        let count = self.0.load(Ordering::SeqCst);
+        self.0.store(count + 1, Ordering::SeqCst);
         if count == 0 {
             AnswerGate::Continue {
                 input: vec![text_message(Role::User, "Correct the answer.")],
@@ -1147,12 +1141,12 @@ fn rejected_answer_has_corrective_input_and_suspension_is_a_completed_event() {
         .unwrap(),
     );
     assert_eq!(result.status, Status::Suspended);
-    assert!(host.invocations.borrow().is_empty());
+    assert!(host.invocations.lock().is_empty());
     assert_eq!(
-        host.requests.borrow()[1].request.messages.last(),
+        host.requests.lock()[1].request.messages.last(),
         Some(&text_message(Role::User, "Correct the answer."))
     );
-    let events = host.events.borrow();
+    let events = host.events.lock();
     assert_eq!(events.last().unwrap().kind, "turn.completed");
     assert_eq!(events.last().unwrap().payload["status"], "suspended");
 }
@@ -1221,18 +1215,18 @@ fn a_call_with_bad_arguments_gets_an_error_result_and_the_turn_goes_on() {
         Script::Frames(vec![ProviderFrame::Reply(bad)]),
         reply("done"),
     ]);
-    host.results.borrow_mut().push_back(ToolResult::default());
+    host.results.lock().push_back(ToolResult::default());
     let result =
         terminal(run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap());
     assert_eq!(result.status, Status::Completed);
     let ran: Vec<_> = host
         .invocations
-        .borrow()
+        .lock()
         .iter()
         .map(|call| call.source.clone())
         .collect();
     assert_eq!(ran, ["good"]);
-    let text = last_tool_text(&host.requests.borrow()[1]);
+    let text = last_tool_text(&host.requests.lock()[1]);
     assert!(text.contains("You sent:\n{\"src\":"), "{text}");
 }
 
@@ -1242,16 +1236,16 @@ fn a_cut_reply_never_runs_its_calls_and_the_turn_goes_on() {
     let result =
         terminal(run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap());
     assert_eq!(result.status, Status::Completed);
-    assert!(host.invocations.borrow().is_empty());
-    let step = closed_steps(&host.events.borrow()).remove(0);
+    assert!(host.invocations.lock().is_empty());
+    let step = closed_steps(&host.events.lock()).remove(0);
     assert_eq!(step["status"], "failed");
     assert_never_ran(&step, "cancelled");
     assert_eq!(step["blocks"][0]["status"], "cancelled");
     assert_eq!(step["blocks"][0].get("started_at"), None);
     // The model gets one result for each call, in order.
-    let text = last_tool_text(&host.requests.borrow()[1]);
+    let text = last_tool_text(&host.requests.lock()[1]);
     assert_eq!(text.matches("was not run").count(), 2, "{text}");
-    let requests = host.requests.borrow();
+    let requests = host.requests.lock();
     let messages = &requests[1].request.messages;
     let results = &messages.last().unwrap().parts;
     assert!(
@@ -1270,7 +1264,7 @@ fn a_cut_answer_is_asked_again_once_and_is_never_the_answer() {
         terminal(run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap());
     assert_eq!(result.status, Status::Completed);
     assert_eq!(result.content[0]["markdown"], "Whole.");
-    let step = closed_steps(&host.events.borrow()).remove(0);
+    let step = closed_steps(&host.events.lock()).remove(0);
     assert_eq!(step["status"], "failed");
     assert_eq!(step["assistant_prose"], "Half an");
     assert!(
@@ -1279,7 +1273,7 @@ fn a_cut_answer_is_asked_again_once_and_is_never_the_answer() {
             .unwrap()
             .contains("output token limit")
     );
-    let requests = host.requests.borrow();
+    let requests = host.requests.lock();
     let [.., partial, notice] = &requests[1].request.messages[..] else {
         panic!("the partial reply and the notice")
     };
@@ -1302,7 +1296,7 @@ fn cut_replies_in_a_row_end_the_turn() {
         terminal(run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap());
     assert_eq!((result.status, result.iteration_count), (Status::Failed, 3));
     assert_eq!(result.content[0]["code"], "output_budget_exhausted");
-    assert!(host.invocations.borrow().is_empty());
+    assert!(host.invocations.lock().is_empty());
 }
 
 #[test]
@@ -1317,7 +1311,7 @@ fn accepted_reply_reads_the_prepared_request_and_never_pollutes_the_projection()
             .count()
     }
     /// Preparation appends parts that belong to this send only: replay images and pressure.
-    struct Prepared(RefCell<Vec<usize>>);
+    struct Prepared(Lock<Vec<usize>>);
     impl Policy for Prepared {
         async fn provider_request(
             &self,
@@ -1330,10 +1324,10 @@ fn accepted_reply_reads_the_prepared_request_and_never_pollutes_the_projection()
             Ok(request)
         }
         async fn accepted_reply(&self, request: &CallRequest, _: &FinalResponse) {
-            self.0.borrow_mut().push(prepared(request));
+            self.0.lock().push(prepared(request));
         }
     }
-    let policy = Prepared(RefCell::default());
+    let policy = Prepared(Lock::default());
     let host = Scripted::new(vec![
         Script::Frames(vec![finish(
             vec![call("a", "do", json!({"src":"ready"}))],
@@ -1341,7 +1335,7 @@ fn accepted_reply_reads_the_prepared_request_and_never_pollutes_the_projection()
         )]),
         reply("done"),
     ]);
-    host.results.borrow_mut().push_back(ToolResult {
+    host.results.lock().push_back(ToolResult {
         stdout: Some("ok".into()),
         ..ToolResult::default()
     });
@@ -1349,9 +1343,9 @@ fn accepted_reply_reads_the_prepared_request_and_never_pollutes_the_projection()
         terminal(run_ready(run_turn(host.ports(&policy), plan(), &Cancel::default())).unwrap());
     assert_eq!(result.iteration_count, 2);
     // The accepted reply sees what the provider saw, once per send.
-    assert_eq!(&*policy.0.borrow(), &[1, 1]);
+    assert_eq!(&*policy.0.lock(), &[1, 1]);
     // The next send replays the logical projection, so the part is never accumulated.
-    let requests = host.requests.borrow();
+    let requests = host.requests.lock();
     assert_eq!(requests.len(), 2);
     assert!(requests.iter().all(|request| prepared(request) == 1));
     assert!(requests[0].request.messages.len() < requests[1].request.messages.len());
@@ -1363,8 +1357,8 @@ fn accepted_reply_reads_the_prepared_request_and_never_pollutes_the_projection()
 struct Compacting {
     before: bool,
     refused: bool,
-    folds: std::cell::Cell<usize>,
-    limits: RefCell<Vec<Option<u64>>>,
+    folds: std::sync::atomic::AtomicUsize,
+    limits: Lock<Vec<Option<u64>>>,
 }
 impl Policy for Compacting {
     async fn compact_before_send(
@@ -1373,7 +1367,8 @@ impl Policy for Compacting {
         request: &CallRequest,
     ) -> Result<bool, RunError> {
         assert_eq!(request.attempt, 0);
-        self.folds.set(self.folds.get() + usize::from(self.before));
+        self.folds
+            .fetch_add(usize::from(self.before), Ordering::SeqCst);
         Ok(self.before)
     }
     async fn compact_overflow(
@@ -1382,12 +1377,13 @@ impl Policy for Compacting {
         _: &CallRequest,
         limit: Option<u64>,
     ) -> Result<bool, RunError> {
-        self.limits.borrow_mut().push(limit);
-        self.folds.set(self.folds.get() + usize::from(self.refused));
+        self.limits.lock().push(limit);
+        self.folds
+            .fetch_add(usize::from(self.refused), Ordering::SeqCst);
         Ok(self.refused)
     }
     fn project(&self, request: &mut CallRequest) {
-        let folds = self.folds.get();
+        let folds = self.folds.load(Ordering::SeqCst);
         if folds > 0 {
             request.request_mut().messages =
                 vec![text_message(Role::User, format!("Folded {folds}"))];
@@ -1409,7 +1405,7 @@ fn a_fold_before_the_send_builds_the_request_again() {
         ..Default::default()
     };
     run_ready(run_turn(host.ports(&policy), plan(), &Cancel::default())).unwrap();
-    let requests = host.requests.borrow();
+    let requests = host.requests.lock();
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].attempt, 0);
     assert_eq!(
@@ -1444,11 +1440,11 @@ fn a_refused_request_is_compacted_once_without_charging_an_iteration() {
             terminal(run_ready(run_turn(host.ports(&policy), plan(), &Cancel::default())).unwrap());
         assert_eq!(result.status, status);
         assert_eq!(result.iteration_count, 1);
-        assert_eq!(policy.limits.borrow().len(), 1, "one summary per request");
-        let requests = host.requests.borrow();
+        assert_eq!(policy.limits.lock().len(), 1, "one summary per request");
+        let requests = host.requests.lock();
         assert_eq!(requests.len(), sent);
         if status == Status::Completed {
-            assert_eq!(*policy.limits.borrow(), [Some(150)]);
+            assert_eq!(*policy.limits.lock(), [Some(150)]);
             assert_eq!(requests[1].attempt, 1);
             assert_eq!(
                 requests[1].request.messages,
@@ -1493,13 +1489,13 @@ fn replay_guard_compares_the_built_requests_after_tool_steps() {
         tool(),
     ]);
     host.results
-        .borrow_mut()
+        .lock()
         .extend([ToolResult::default(), ToolResult::default()]);
     let result =
         terminal(run_ready(run_turn(host.ports(&Frozen), plan(), &Cancel::default())).unwrap());
     assert_eq!(result.status, Status::Failed);
-    assert_eq!(host.invocations.borrow().len(), 2);
-    assert_eq!(host.requests.borrow().len(), 3);
+    assert_eq!(host.invocations.lock().len(), 2);
+    assert_eq!(host.requests.lock().len(), 3);
 }
 
 #[test]
@@ -1513,20 +1509,20 @@ fn blank_source_is_rejected_and_valid_sibling_keeps_its_activity() {
     )]);
     let host = Scripted::new(vec![first, reply("done")]);
     let activity = json!({"state":"succeeded","counts":{"running":0,"succeeded":0,"failed":0,"cancelled":0},"rows":[]});
-    host.results.borrow_mut().push_back(ToolResult {
+    host.results.lock().push_back(ToolResult {
         activity: Some(activity.clone()),
         ..ToolResult::default()
     });
     run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap();
     assert_eq!(
         host.invocations
-            .borrow()
+            .lock()
             .iter()
             .map(|v| v.source.as_str())
             .collect::<Vec<_>>(),
         ["valid"]
     );
-    let events = host.events.borrow();
+    let events = host.events.lock();
     let blocks = sent_blocks(&events);
     assert!(
         blocks
@@ -1534,7 +1530,7 @@ fn blank_source_is_rejected_and_valid_sibling_keeps_its_activity() {
             .any(|block| block["error"] == "do requires non-blank code.")
     );
     assert!(blocks.iter().any(|block| block["activity"] == activity));
-    assert!(host.records.borrow().iter().any(|record|matches!(record,Record::Step(step) if step.forms.get(1).is_some_and(|form|form.result.activity==Some(activity.clone())))));
+    assert!(host.records.lock().iter().any(|record|matches!(record,Record::Step(step) if step.forms.get(1).is_some_and(|form|form.result.activity==Some(activity.clone())))));
 }
 
 #[test]
@@ -1547,12 +1543,12 @@ fn large_tool_stdout_is_stored_whole_and_replayed_as_an_excerpt() {
         reply("done"),
     ]);
     let raw = format!("head {} tail\n", "0123456789abcdef".repeat(65_536));
-    host.results.borrow_mut().push_back(ToolResult {
+    host.results.lock().push_back(ToolResult {
         stdout: Some(raw.clone()),
         ..ToolResult::default()
     });
     run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap();
-    let records = host.records.borrow();
+    let records = host.records.lock();
     let step = records
         .iter()
         .find_map(|r| match r {
@@ -1569,7 +1565,7 @@ fn large_tool_stdout_is_stored_whole_and_replayed_as_an_excerpt() {
         step.forms[0].result.display_stdout().as_deref()
     );
 
-    let requests = host.requests.borrow();
+    let requests = host.requests.lock();
     let model = requests[1]
         .request
         .messages
@@ -1591,7 +1587,7 @@ fn large_tool_stdout_is_stored_whole_and_replayed_as_an_excerpt() {
         model.len() > 8192,
         "the token estimate prices the excerpt, not bytes"
     );
-    let events = host.events.borrow();
+    let events = host.events.lock();
     let output = sent_blocks(&events).pop().unwrap();
     assert!(
         output["stdout"]
@@ -1615,7 +1611,7 @@ fn runtime_label_reaches_running_events_and_the_saved_form() {
     for language in [expected["display_language"].as_str(), None] {
         let mut host = Scripted::new(vec![first(), reply("done")]);
         host.display = Some("set\n".into());
-        host.results.borrow_mut().push_back(ToolResult {
+        host.results.lock().push_back(ToolResult {
             stdout: Some(raw.clone()),
             is_repaired: true,
             ..ToolResult::default()
@@ -1633,7 +1629,7 @@ fn runtime_label_reaches_running_events_and_the_saved_form() {
                 language.is_some()
             );
         };
-        let events = host.events.borrow();
+        let events = host.events.lock();
         for payload in sent_blocks(&events) {
             assert_eq!(payload["block_kind"], expected["block_kind"]);
             assert_eq!(payload["scope"], "t1/i1/f1");
@@ -1655,7 +1651,7 @@ fn runtime_label_reaches_running_events_and_the_saved_form() {
             .unwrap()
             .payload;
         check_language(progress);
-        let records = host.records.borrow();
+        let records = host.records.lock();
         let form = records
             .iter()
             .find_map(|r| match r {
@@ -1694,12 +1690,12 @@ fn a_running_worker_formats_the_display_copy_before_the_block_starts() {
     ] {
         let mut host = Scripted::new(vec![first(), reply("done")]);
         host.display = display.map(str::to_owned);
-        host.results.borrow_mut().push_back(ToolResult {
+        host.results.lock().push_back(ToolResult {
             stdout: Some("1\n".into()),
             ..ToolResult::default()
         });
         run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap();
-        let events = host.events.borrow();
+        let events = host.events.lock();
         let blocks = sent_blocks(&events);
         assert_eq!(blocks.len(), 2);
         for block in blocks {
@@ -1710,7 +1706,7 @@ fn a_running_worker_formats_the_display_copy_before_the_block_starts() {
                 block["status"]
             );
         }
-        let records = host.records.borrow();
+        let records = host.records.lock();
         let form = records
             .iter()
             .find_map(|r| match r {
@@ -1740,12 +1736,12 @@ fn a_fold_hides_same_route_thinking_and_the_entire_tool_pair_without_touching_st
         )]),
         reply("done"),
     ]);
-    host.results.borrow_mut().push_back(ToolResult {
+    host.results.lock().push_back(ToolResult {
         stdout: Some("payload".repeat(500)),
         ..Default::default()
     });
     run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap();
-    let records = host.records.borrow();
+    let records = host.records.lock();
     let step = records
         .iter()
         .find_map(|r| match r {
@@ -1794,13 +1790,13 @@ fn folds_from_a_block_reach_the_saved_form() {
             )]),
             reply("done"),
         ]);
-        host.results.borrow_mut().push_back(ToolResult {
+        host.results.lock().push_back(ToolResult {
             stdout: Some("folded\n".into()),
             fold_count: folds,
             ..ToolResult::default()
         });
         run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap();
-        let records = host.records.borrow();
+        let records = host.records.lock();
         let form = records
             .iter()
             .find_map(|r| match r {
@@ -1850,7 +1846,7 @@ fn initial_media_shows_only_image_parts_and_recording_words() {
         &Cancel::default(),
     ))
     .unwrap();
-    let requests = host.requests.borrow();
+    let requests = host.requests.lock();
     let req = &requests[0].request;
     assert_eq!(
         req.cache_key,
@@ -1868,13 +1864,13 @@ fn initial_media_shows_only_image_parts_and_recording_words() {
 
 /// Answers with `granted` steps, then with `end`.
 struct Child {
-    granted: Cell<u64>,
+    granted: AtomicU64,
     end: fn() -> Result<Claim, RunError>,
 }
 impl Policy for Child {
     async fn claim_iteration(&self) -> Result<Claim, RunError> {
-        let left = self.granted.get();
-        self.granted.set(left.saturating_sub(1));
+        let left = self.granted.load(Ordering::SeqCst);
+        self.granted.store(left.saturating_sub(1), Ordering::SeqCst);
         if left == 0 {
             (self.end)()
         } else {
@@ -1901,7 +1897,7 @@ fn child_claim_refusal_ends_the_turn_with_its_reason() {
     ] {
         let host = Scripted::new(vec![reply("Found the cause.")]);
         let policy = Child {
-            granted: Cell::new(granted),
+            granted: AtomicU64::new(granted),
             end: match refusal {
                 ClaimRefusal::Cancelled => || Ok(Claim::Refused(ClaimRefusal::Cancelled)),
                 ClaimRefusal::Missing => || Ok(Claim::Refused(ClaimRefusal::Missing)),
@@ -1917,7 +1913,7 @@ fn child_claim_refusal_ends_the_turn_with_its_reason() {
             result.error.as_deref(),
             (status == Status::Failed).then_some(reason)
         );
-        assert_eq!(host.requests.borrow().len() as u64, granted);
+        assert_eq!(host.requests.lock().len() as u64, granted);
     }
 }
 
@@ -1925,18 +1921,18 @@ fn child_claim_refusal_ends_the_turn_with_its_reason() {
 fn a_store_error_at_the_child_claim_stops_the_run() {
     let host = Scripted::new(vec![reply("Found the cause.")]);
     let policy = Child {
-        granted: Cell::new(1),
+        granted: AtomicU64::new(1),
         end: || Err(RunError::Store("Disk full.".into())),
     };
     let result = run_ready(run_turn(host.ports(&policy), plan(), &Cancel::default()));
     assert!(matches!(result, Err(RunError::Store(_))));
-    assert_eq!(host.requests.borrow().len(), 1);
+    assert_eq!(host.requests.lock().len(), 1);
 }
 
 #[derive(Debug)]
 struct GoalFixture {
     started: vis_engine::goal::Goal,
-    current: RefCell<vis_engine::goal::Goal>,
+    current: Lock<vis_engine::goal::Goal>,
     declare: Option<&'static str>,
 }
 impl GoalFixture {
@@ -1945,18 +1941,18 @@ impl GoalFixture {
             .unwrap();
         Self {
             started: goal.clone(),
-            current: RefCell::new(goal),
+            current: Lock::new(goal),
             declare,
         }
     }
 }
 impl Policy for GoalFixture {
     async fn goal_halt(&self) -> Option<vis_engine::driver::Halt> {
-        let next = self.current.borrow().check_budget(&self.started, 5);
+        let next = self.current.lock().check_budget(&self.started, 5);
         if let Some(next) = next {
             self.current.replace(next);
         }
-        vis_engine::goal::halt(&self.started, Some(&self.current.borrow())).map(|halt| {
+        vis_engine::goal::halt(&self.started, Some(&self.current.lock())).map(|halt| {
             vis_engine::driver::Halt {
                 status: halt.status,
                 content: vec![json!({"id":"t:goal","type":"prose","markdown":halt.answer})],
@@ -1967,20 +1963,20 @@ impl Policy for GoalFixture {
     async fn accepted_reply(&self, _: &CallRequest, reply: &FinalResponse) {
         let next = self
             .current
-            .borrow()
+            .lock()
             .account_reply(&self.started, reply.usage.as_ref(), 3);
         if let Some(next) = next {
             self.current.replace(next);
         }
     }
     fn active_goal(&self) -> bool {
-        self.current.borrow().status == vis_engine::goal::Status::Active
+        self.current.lock().status == vis_engine::goal::Status::Active
     }
     async fn input(&self, _: &Run, index: u64) -> Vec<vis_llm_providers::canonical::Message> {
         if index == 2
             && let Some(status) = self.declare
         {
-            let next = self.current.borrow().update_goal(status, 4).unwrap();
+            let next = self.current.lock().update_goal(status, 4).unwrap();
             self.current.replace(next);
         }
         Vec::new()
@@ -1988,7 +1984,7 @@ impl Policy for GoalFixture {
     async fn finished_goal(&self, _: &Run, status: Status) {
         let next = self
             .current
-            .borrow()
+            .lock()
             .pause_on_failure(&self.started, status, 6);
         if let Some(next) = next {
             self.current.replace(next);
@@ -2007,10 +2003,10 @@ fn goal_progress_adds_continuation_and_completion_and_blocking_get_a_final_reply
         let result =
             terminal(run_ready(run_turn(host.ports(&goals), plan(), &Cancel::default())).unwrap());
         assert_eq!(result.content[0]["markdown"], "Final evidence");
-        assert_eq!(goals.current.borrow().status, status);
-        assert_eq!(goals.current.borrow().iterations_used, 1);
+        assert_eq!(goals.current.lock().status, status);
+        assert_eq!(goals.current.lock().iterations_used, 1);
         assert_eq!(
-            host.requests.borrow()[1].request.messages.last(),
+            host.requests.lock()[1].request.messages.last(),
             Some(
                 &text_message(Role::User, vis_engine::goal::CONTINUATION)
                     .with_kind(MessageKind::RuntimeNotice)
@@ -2030,13 +2026,13 @@ fn goal_budget_wins_over_the_empty_limit_and_unlimited_empty_goal_pauses() {
         if budget.is_some() {
             assert_eq!(result.status, Status::Completed);
             assert_eq!(
-                goals.current.borrow().status,
+                goals.current.lock().status,
                 vis_engine::goal::Status::BudgetLimited
             );
         } else {
             assert_eq!(result.status, Status::Failed);
             assert_eq!(
-                goals.current.borrow().status,
+                goals.current.lock().status,
                 vis_engine::goal::Status::Paused
             );
         }
@@ -2067,12 +2063,12 @@ fn an_overflow_after_output_folds_and_asks_again() {
     let result =
         terminal(run_ready(run_turn(host.ports(&policy), plan(), &Cancel::default())).unwrap());
     assert_eq!(result.content[0]["markdown"], "done");
-    let requests = host.requests.borrow();
+    let requests = host.requests.lock();
     assert_eq!(
         requests[1].request.messages,
         [text_message(Role::User, "Folded 1")]
     );
-    let steps = closed_steps(&host.events.borrow());
+    let steps = closed_steps(&host.events.lock());
     assert!(steps[0].get("thinking").is_none(), "{}", steps[0]);
 }
 
@@ -2115,12 +2111,12 @@ fn a_call_that_fails_again_with_the_same_error_gets_a_guard_and_then_ends_the_tu
         reply("never asked"),
     ]);
     host.results
-        .borrow_mut()
+        .lock()
         .extend([failing(UID_MAP), failing(UID_MAP), failing(UID_MAP)]);
     let result =
         terminal(run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap());
-    assert_eq!(host.invocations.borrow().len(), 3);
-    let requests = host.requests.borrow();
+    assert_eq!(host.invocations.lock().len(), 3);
+    let requests = host.requests.lock();
     assert_eq!(requests.len(), 3);
     // The first failure reaches the model as it is.
     let first = last_tool_text(&requests[1]);
@@ -2137,7 +2133,7 @@ fn a_call_that_fails_again_with_the_same_error_gets_a_guard_and_then_ends_the_tu
     let message = result.content[0]["message"].as_str().unwrap();
     assert!(message.contains("same do call 3 times"));
     assert!(message.contains(UID_MAP));
-    let events = host.events.borrow();
+    let events = host.events.lock();
     let last = events.last().unwrap();
     assert_eq!(last.kind, "turn.failed");
     assert!(
@@ -2163,7 +2159,7 @@ fn changed_arguments_or_a_success_keep_the_turn_going() {
         stdout: Some("1".into()),
         ..ToolResult::default()
     };
-    host.results.borrow_mut().extend([
+    host.results.lock().extend([
         failing(UID_MAP),
         failing("PermissionError: gid_map"),
         failing("FileNotFoundError: uid_map"),
@@ -2175,7 +2171,7 @@ fn changed_arguments_or_a_success_keep_the_turn_going() {
         terminal(run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap());
     assert_eq!(result.status, Status::Completed);
     assert_eq!(result.content[0]["markdown"], "done");
-    let requests = host.requests.borrow();
+    let requests = host.requests.lock();
     assert_eq!(requests.len(), 7);
     for request in &requests[1..] {
         assert!(!last_tool_text(request).contains("already failed"));
@@ -2201,7 +2197,7 @@ impl Policy for Masking {
 fn a_tool_result_reaches_the_transcript_and_the_model_as_a_marker() {
     let token = github_token();
     let host = Scripted::new(vec![tool_reply("a", "printenv"), reply("done")]);
-    host.results.borrow_mut().push_back(ToolResult {
+    host.results.lock().push_back(ToolResult {
         stdout: Some(format!("GITHUB_TOKEN={token}")),
         ..ToolResult::default()
     });
@@ -2209,7 +2205,7 @@ fn a_tool_result_reaches_the_transcript_and_the_model_as_a_marker() {
         terminal(run_ready(run_turn(host.ports(&Masking), plan(), &Cancel::default())).unwrap());
     assert_eq!(result.status, Status::Completed);
     // The model sees the marker, never the value.
-    let requests = host.requests.borrow();
+    let requests = host.requests.lock();
     assert_eq!(requests.len(), 2);
     let sent = last_tool_text(&requests[1]);
     assert!(
@@ -2219,7 +2215,7 @@ fn a_tool_result_reaches_the_transcript_and_the_model_as_a_marker() {
     assert!(!sent.contains(&token), "{sent}");
     drop(requests);
     // So does the saved transcript and the block output of the live wire.
-    let records = host.records.borrow();
+    let records = host.records.lock();
     let step = records
         .iter()
         .find_map(|record| match record {
@@ -2233,7 +2229,7 @@ fn a_tool_result_reaches_the_transcript_and_the_model_as_a_marker() {
         Some("GITHUB_TOKEN=[secret:GITHUB_TOKEN]")
     );
     assert!(!format!("{records:?}").contains(&token));
-    let events = host.events.borrow();
+    let events = host.events.lock();
     assert!(!sent_blocks(&events).is_empty());
     assert!(
         events
@@ -2251,67 +2247,62 @@ fn a_turn_has_no_limit_of_model_calls() {
     script.push(reply("done"));
     let host = Scripted::new(script);
     host.results
-        .borrow_mut()
+        .lock()
         .extend((0..calls).map(|_| ToolResult::default()));
     let result =
         terminal(run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap());
-    assert_eq!(host.requests.borrow().len(), calls + 1);
+    assert_eq!(host.requests.lock().len(), calls + 1);
     assert_eq!(result.status, Status::Completed);
 }
 
 #[test]
 fn a_terminal_iteration_stages_input_for_the_next_turn() {
     use vis_llm_providers::canonical::Message;
-    struct Boundary(Cell<bool>);
+    struct Boundary(AtomicBool);
     impl Policy for Boundary {
         async fn iteration_settled(&self, _: &Run) {
-            self.0.set(true);
+            self.0.store(true, Ordering::SeqCst);
         }
         async fn input(&self, _: &Run, _: u64) -> Vec<Message> {
             self.0
-                .replace(false)
+                .swap(false, Ordering::SeqCst)
                 .then(|| text_message(Role::User, "A shell just crossed 30 seconds."))
                 .into_iter()
                 .collect()
         }
     }
-    let policy = Boundary(Cell::new(false));
+    let policy = Boundary(AtomicBool::new(false));
     let first = Scripted::new(vec![reply("First answer")]);
     run_ready(run_turn(first.ports(&policy), plan(), &Cancel::default())).unwrap();
     let next = Scripted::new(vec![reply("Second answer")]);
     run_ready(run_turn(next.ports(&policy), plan(), &Cancel::default())).unwrap();
     let expected = text_message(Role::User, "A shell just crossed 30 seconds.");
     assert!(
-        !first.requests.borrow()[0]
+        !first.requests.lock()[0]
             .request
             .messages
             .contains(&expected)
     );
-    assert!(
-        next.requests.borrow()[0]
-            .request
-            .messages
-            .contains(&expected)
-    );
+    assert!(next.requests.lock()[0].request.messages.contains(&expected));
 }
 
 #[test]
 fn a_prompt_that_fails_preparation_does_not_acknowledge_boundary_input() {
-    struct Staged(Cell<bool>);
+    struct Staged(AtomicBool);
     impl Policy for Staged {
         async fn provider_request(&self, _: CallRequest) -> Result<CallRequest, RunError> {
             Err(RunError::Store("cannot hydrate this prompt".into()))
         }
         fn confirmed(&self, _: u64, _: usize, _: &vis_llm_providers::canonical::CanonicalRequest) {
-            self.0.set(true);
+            self.0.store(true, Ordering::SeqCst);
         }
     }
     let host = Scripted::new(vec![]);
-    let policy = Staged(Cell::new(false));
+    let policy = Staged(AtomicBool::new(false));
     let result = run_ready(run_turn(host.ports(&policy), plan(), &Cancel::default()));
     assert!(matches!(result, Err(RunError::Store(_))));
-    assert!(!policy.0.get());
-    assert!(host.requests.borrow().is_empty());
+    assert!(!policy.0.load(Ordering::SeqCst));
+    assert!(host.requests.lock().is_empty());
 }
 
 /// Four tool steps and an answer, then the call for the next prompt. Every request sends
@@ -2328,7 +2319,7 @@ fn a_turn_measures_each_message_once() {
             Script::Frames(vec![finish(vec![call], FinishReason::ToolCalls)])
         };
         let host = Scripted::new((0..4).map(tool).chain([reply("Done.")]).collect());
-        host.results.borrow_mut().extend((0..4).map(|i| ToolResult {
+        host.results.lock().extend((0..4).map(|i| ToolResult {
             stdout: Some(format!("output {i}")),
             ..ToolResult::default()
         }));
@@ -2340,7 +2331,7 @@ fn a_turn_measures_each_message_once() {
             panic!("expected a reply")
         };
         let sample = title::ThreadSample::from_reply(&calls[4], &last).unwrap();
-        let background = std::rc::Rc::new(Scripted::new(vec![reply("null")]));
+        let background = std::sync::Arc::new(Scripted::new(vec![reply("null")]));
         let titler = title::Titler {
             provider: background.clone(),
             fleet: Vec::new(),
@@ -2348,14 +2339,14 @@ fn a_turn_measures_each_message_once() {
         run_ready(sample.next_prompt(&titler, "t"));
         calls.extend(background.requests.take());
 
-        let (sized, named) = (Cell::new(0), Cell::new(0));
+        let (sized, named) = (AtomicUsize::new(0), AtomicUsize::new(0));
         let mut sent = 0;
         for call in &calls {
             let request = &call.request;
             sent += request.messages.len();
             for message in &request.messages {
                 message.size(|message| {
-                    sized.set(sized.get() + 1);
+                    sized.fetch_add(1, Ordering::SeqCst);
                     // The real measure runs on a message of its own.
                     let own = Message::new(message.role, message.parts.to_vec());
                     Size {
@@ -2364,7 +2355,7 @@ fn a_turn_measures_each_message_once() {
                     }
                 });
                 message.fingerprint(|message| {
-                    named.set(named.get() + 1);
+                    named.fetch_add(1, Ordering::SeqCst);
                     let mut own = Message::new(message.role, message.parts.to_vec());
                     own.origin.clone_from(&message.origin);
                     own.finish.clone_from(&message.finish);
@@ -2382,6 +2373,10 @@ fn a_turn_measures_each_message_once() {
             );
         }
         assert_eq!((calls.len(), sent), (6, 36));
-        assert_eq!((sized.get(), named.get()), (11, 11), "{ttl:?}");
+        assert_eq!(
+            (sized.load(Ordering::SeqCst), named.load(Ordering::SeqCst)),
+            (11, 11),
+            "{ttl:?}"
+        );
     }
 }

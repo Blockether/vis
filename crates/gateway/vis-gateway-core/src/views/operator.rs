@@ -8,7 +8,7 @@ use crate::{ApiError, Gateway, services::ApiFuture};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
-    rc::{Rc, Weak},
+    sync::{Arc, Weak, atomic::Ordering},
 };
 use vis_events::Kind;
 
@@ -27,10 +27,10 @@ struct ValidationTicket<'a> {
 
 impl Drop for ValidationTicket<'_> {
     fn drop(&mut self) {
-        self.entry.validation.borrow_mut().remove(&self.id);
+        self.entry.validation.lock().remove(&self.id);
         self.entry
             .events
-            .borrow_mut()
+            .lock()
             .retain(|v| v["request_id"] != self.id);
     }
 }
@@ -144,7 +144,7 @@ pub(super) fn capture_logs(entry: &Entry, ops: Option<&[Value]>) {
             })
             .collect()
     }
-    let mut row = entry.record.borrow_mut();
+    let mut row = entry.record.lock();
     let ViewRecord {
         view, logs: rows, ..
     } = &mut *row;
@@ -172,7 +172,7 @@ pub(super) fn capture_logs(entry: &Entry, ops: Option<&[Value]>) {
 
 impl Entry {
     pub(crate) fn log(&self, id: &str, from: u64, limit: u64, query: &str) -> Value {
-        let row = self.record.borrow();
+        let row = self.record.lock();
         let empty = Vec::new();
         let all = row.logs.get(id).unwrap_or(&empty);
         let needle = query.to_lowercase();
@@ -212,7 +212,7 @@ fn finish_input(entry: &Entry, reason: &str, values: Option<Value>) -> bool {
     }
     let answer = json!({"is_submitted":reason == "submitted","request_id":entry.id(),"reason":reason,
         "values":values.unwrap_or_else(|| json!({}))});
-    entry.record.borrow_mut().result = Some(answer);
+    entry.record.lock().result = Some(answer);
     if let Some(input) = &entry.worker_input {
         input.end();
     }
@@ -284,23 +284,23 @@ impl ViewRegistry {
         };
         let mut entry = Entry::new(row, true);
         entry.worker_input = input;
-        let entry = Rc::new(entry);
-        self.entries.borrow_mut().retain(|_, e| {
+        let entry = Arc::new(entry);
+        self.entries.lock().retain(|_, e| {
             !e.is_input
                 || e.is_open()
-                || e.record.borrow().view["created_at"]
+                || e.record.lock().view["created_at"]
                     .as_u64()
                     .is_some_and(|at| now.saturating_sub(at) <= 300_000)
         });
-        self.entries.borrow_mut().insert(id.clone(), entry.clone());
+        self.entries.lock().insert(id.clone(), entry.clone());
         if let Err(error) = publish_opened(gw, &entry, view).await {
-            self.entries.borrow_mut().remove(&id);
+            self.entries.lock().remove(&id);
             return Err(error);
         }
         if timeout != 0 {
-            let target = Rc::downgrade(&entry);
+            let target = Arc::downgrade(&entry);
             let clock = gw.ports().clock.clone();
-            let events = Rc::downgrade(&gw.services().events);
+            let events = Arc::downgrade(&gw.services().events);
             let deadline = clock.monotonic_ms().saturating_add(timeout);
             gw.ports().spawner.spawn(Box::pin(async move {
                 clock
@@ -402,7 +402,7 @@ impl ViewRegistry {
         ms: u64,
     ) -> Result<Value, ApiError> {
         let clock = &*gw.ports().clock;
-        let serial = entry.signal.serial.get();
+        let serial = entry.signal.serial.load(Ordering::SeqCst);
         // The form's monotonic timer ends the request. A receipt only waits for it.
         if ms > 0 && entry.is_open() {
             entry.signal.wait(serial, clock, ms).await;
@@ -637,7 +637,7 @@ impl ViewRegistry {
                         return Ok(refuse(reason));
                     }
                     let checked = {
-                        let keys = entry.validators.borrow();
+                        let keys = entry.validators.lock();
                         fields
                             .iter()
                             .filter_map(|field| {
@@ -651,7 +651,7 @@ impl ViewRegistry {
                         let ticket = ValidationTicket { entry, id: id(gw)? };
                         let clock = &*gw.ports().clock;
                         let deadline = clock.monotonic_ms().saturating_add(5_000);
-                        entry.validation.borrow_mut().insert(
+                        entry.validation.lock().insert(
                             ticket.id.clone(),
                             Validation {
                                 fields: checked.clone(),
@@ -666,7 +666,7 @@ impl ViewRegistry {
                         }
                         entry.event("validate", event, now);
                         loop {
-                            let serial = entry.signal.serial.get();
+                            let serial = entry.signal.serial.load(Ordering::SeqCst);
                             if self.current(entry)
                                 && entry.is_open()
                                 && let Some(key) = nonblank(&body["idempotency_key"])
@@ -680,7 +680,7 @@ impl ViewRegistry {
                             }
                             let errors = entry
                                 .validation
-                                .borrow_mut()
+                                .lock()
                                 .get_mut(&ticket.id)
                                 .and_then(|row| row.errors.take());
                             let left = deadline.saturating_sub(clock.monotonic_ms());
@@ -869,8 +869,9 @@ impl ViewRegistry {
         entry: &Entry,
         action: &Value,
     ) -> Result<Option<Value>, ApiError> {
+        let owner = entry.record.lock().owner.clone();
         let call = ViewGuestAction {
-            owner: entry.record.borrow().owner.clone(),
+            owner,
             session: entry.sid(),
             view_id: entry.id(),
             action: action.clone(),
@@ -936,7 +937,7 @@ impl ViewRegistry {
     ) -> Result<Value, ApiError> {
         let key = nonblank(&body["request_id"])
             .ok_or_else(|| invalid_patch("request_id must name a validation"))?;
-        let mut pending = entry.validation.borrow_mut();
+        let mut pending = entry.validation.lock();
         let is_open = self.current(entry) && entry.is_open();
         let accepted = if is_open
             && !entry.is_stale()
@@ -1050,7 +1051,7 @@ impl ViewRegistry {
             let mut messages = target["messages"].clone();
             let message_id = id(gw)?;
             let now = gw.ports().clock.wall_ms();
-            let mut message = json!({"id":message_id,"author":{"kind":"extension","name":entry.record.borrow().owner.name().unwrap_or_else(||"Vis".into())},"body":body["body"],"created_at":now});
+            let mut message = json!({"id":message_id,"author":{"kind":"extension","name":entry.record.lock().owner.name().unwrap_or_else(||"Vis".into())},"body":body["body"],"created_at":now});
             let mut answer = json!({"view_id":entry.id(),"is_open":true,"node_id":node_id,"thread_id":node_id,"message_id":message_id});
             let mut receipt = None;
             if let Some(id) = nonblank(&body["submission_id"]) {
@@ -1093,7 +1094,7 @@ async fn wait_input(
 ) -> Option<Value> {
     let response = async {
         loop {
-            let serial = entry.signal.serial.get();
+            let serial = entry.signal.serial.load(Ordering::SeqCst);
             if let Some(answer) = entry.result() {
                 return answer;
             }

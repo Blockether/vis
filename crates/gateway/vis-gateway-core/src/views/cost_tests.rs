@@ -21,7 +21,7 @@ fn tree(n: usize) -> Value {
 fn rule_calls(run: impl FnOnce()) -> u64 {
     CALLS.with(|c| c.set(0));
     run();
-    CALLS.with(std::cell::Cell::get)
+    CALLS.get()
 }
 
 #[test]

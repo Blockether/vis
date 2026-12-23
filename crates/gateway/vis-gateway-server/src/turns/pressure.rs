@@ -143,7 +143,7 @@ impl TurnPolicy {
         }
         let store = self.host.0.store.clone();
         let run = run.clone();
-        Some(Rc::new(move |tokens| {
+        Some(Arc::new(move |tokens| {
             let store = store.clone();
             let run = run.clone();
             Box::pin(async move {
@@ -180,8 +180,11 @@ impl TurnPolicy {
         request: &driver::CallRequest,
     ) -> Utilization {
         context::utilization(budget, Some(measured), self.runtime.is_some(), || {
-            let folds = self.folds.as_ref().map(|folds| folds.borrow());
-            let ledger = folds.as_deref().map(Vec::as_slice).unwrap_or_default();
+            let folds = self.folds.as_ref().map(|folds| folds.snapshot());
+            let ledger = folds
+                .as_ref()
+                .map(|folds| folds.intents())
+                .unwrap_or_default();
             let prior = self
                 .prior
                 .iter()
@@ -235,7 +238,8 @@ impl TurnPolicy {
             Ok(true) => {
                 let manual = self.folds.as_ref().is_some_and(|ledger| {
                     ledger
-                        .borrow()
+                        .snapshot()
+                        .intents()
                         .last()
                         .is_some_and(|intent| intent.compaction.is_none())
                 });

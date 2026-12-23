@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
-    rc::Rc,
+    sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::net::TcpListener;
@@ -102,7 +102,7 @@ pub struct ProjectProviderRow {
 
 /// The config owner keeps file keys and the store owner commits model pins.
 /// The SDK view owner supplies opaque vault handles, not environment names.
-pub trait HostHooks {
+pub trait HostHooks: Send + Sync {
     fn change(&self, _change: ConfigChange) -> ApiFuture<'_, ()> {
         Box::pin(async {
             Err(ApiError::new(
@@ -158,7 +158,7 @@ pub trait HostHooks {
     fn project_bindings<'a>(
         &'a self,
         _session: &'a str,
-    ) -> ApiFuture<'a, Option<Rc<dyn ProviderBindings>>> {
+    ) -> ApiFuture<'a, Option<Arc<dyn ProviderBindings>>> {
         Box::pin(async { Ok(None) })
     }
 
@@ -169,7 +169,7 @@ pub trait HostHooks {
         &'a self,
         session: &'a str,
         id: &'a str,
-    ) -> ApiFuture<'a, Option<Rc<dyn ProviderRoutes>>> {
+    ) -> ApiFuture<'a, Option<Arc<dyn ProviderRoutes>>> {
         Box::pin(async move {
             let Some(bindings) = self.project_bindings(session).await? else {
                 return Ok(None);
@@ -187,17 +187,17 @@ pub trait HostHooks {
 impl HostHooks for () {}
 
 /// Supplies an IPv4 loopback listener for a registered callback port.
-pub type BindCallback = Rc<dyn Fn(u16) -> LocalFuture<'static, Option<TcpListener>>>;
+pub type BindCallback = Arc<dyn Fn(u16) -> LocalFuture<'static, Option<TcpListener>> + Send + Sync>;
 
 /// Read an existing Copilot CLI sign-in. This port never writes it.
-pub type CopilotKeychain = Rc<dyn Fn() -> LocalFuture<'static, Option<String>>>;
+pub type CopilotKeychain = Arc<dyn Fn() -> LocalFuture<'static, Option<String>> + Send + Sync>;
 
 #[derive(Clone)]
 pub struct NativeOptions {
     pub vis_home: PathBuf,
     pub oauth_clients: BTreeMap<String, OAuthClient>,
-    pub hooks: Rc<dyn HostHooks>,
-    pub observer: Rc<dyn Observer>,
+    pub hooks: Arc<dyn HostHooks>,
+    pub observer: Arc<dyn Observer>,
     pub timeouts: Timeouts,
     pub retry: RetryPolicy,
     pub bind_callback: BindCallback,
@@ -212,14 +212,14 @@ impl NativeOptions {
         Self {
             vis_home,
             oauth_clients: BTreeMap::new(),
-            hooks: Rc::new(()),
-            observer: Rc::new(()),
+            hooks: Arc::new(()),
+            observer: Arc::new(()),
             timeouts: Timeouts::default(),
             retry: RetryPolicy::default(),
             app_callbacks: BTreeSet::new(),
             copilot_enterprise_domain: None,
             copilot_keychain: None,
-            bind_callback: Rc::new(|port| {
+            bind_callback: Arc::new(|port| {
                 Box::pin(async move {
                     TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port))
                         .await
@@ -238,10 +238,10 @@ impl std::fmt::Debug for NativeOptions {
 #[derive(Clone)]
 pub struct NativeProviders {
     pub driver: ModelDriver,
-    pub routing: Rc<dyn Routing>,
-    pub routes: Rc<dyn ProviderRoutes>,
+    pub routing: Arc<dyn Routing>,
+    pub routes: Arc<dyn ProviderRoutes>,
     /// Speech engines of the configured providers.
-    pub speech: Rc<dyn vis_gateway_core::ports::RemoteSpeech>,
+    pub speech: Arc<dyn vis_gateway_core::ports::RemoteSpeech>,
 }
 impl std::fmt::Debug for NativeProviders {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -250,14 +250,14 @@ impl std::fmt::Debug for NativeProviders {
 }
 
 pub fn native_providers(config: ProviderConfig, options: NativeOptions) -> NativeProviders {
-    native_providers_with_http(config, options, Rc::new(NativeHttp::default()))
+    native_providers_with_http(config, options, Arc::new(NativeHttp::default()))
 }
 
 /// Share the outbound transport with the other services that the host installs.
 pub fn native_providers_with_http(
     config: ProviderConfig,
     options: NativeOptions,
-    http: Rc<dyn HttpPort>,
+    http: Arc<dyn HttpPort>,
 ) -> NativeProviders {
     let (driver, routes) = native_routes(config, options, http);
     NativeProviders {
@@ -272,13 +272,13 @@ pub fn native_providers_with_http(
 pub(crate) fn native_routes(
     config: ProviderConfig,
     options: NativeOptions,
-    http: Rc<dyn HttpPort>,
-) -> (ModelDriver, Rc<Routes>) {
-    let time = Rc::new(NativeTime(Instant::now()));
-    let threads = Rc::new(crate::native::threads::ThreadFiles::new(&options.vis_home));
+    http: Arc<dyn HttpPort>,
+) -> (ModelDriver, Arc<Routes>) {
+    let time = Arc::new(NativeTime(Instant::now()));
+    let threads = Arc::new(crate::native::threads::ThreadFiles::new(&options.vis_home));
     let saved = crate::native::calibration::load(&options.vis_home);
     let home = options.vis_home.clone();
-    let credentials = Rc::new(NativeCredentials::new(
+    let credentials = Arc::new(NativeCredentials::new(
         options.vis_home,
         options.oauth_clients,
         options.copilot_enterprise_domain,
@@ -300,10 +300,10 @@ pub(crate) fn native_routes(
     .with_thread_cursors(threads)
     .with_calibration(
         saved,
-        Rc::new(move |calibration| crate::native::calibration::save(&home, calibration)),
+        Arc::new(move |calibration| crate::native::calibration::save(&home, calibration)),
     );
     #[cfg(feature = "native-websocket")]
-    let driver = driver.with_websocket(Rc::new(crate::native::NativeWebSocket::default()));
+    let driver = driver.with_websocket(Arc::new(crate::native::NativeWebSocket::default()));
     let driver = driver.build();
     let routes = Routes::new(
         driver.clone(),

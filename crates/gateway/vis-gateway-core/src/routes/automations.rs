@@ -218,7 +218,7 @@ async fn hook(g: &Gateway, req: &Request, id: String, now: i64) -> Result<Respon
     let key = webhook::delivery_id(&req.headers)
         .map(str::to_owned)
         .map_or_else(|| auto::id(g), Ok)?;
-    if !g.automation_rate.borrow_mut().allow(&id, now) {
+    if !g.automation_rate.lock().allow(&id, now) {
         return Err(ApiError::new(
             429,
             "rate-limited",

@@ -175,7 +175,7 @@ pub(super) fn local(name: &str, make: Make, door: Door) -> vis_guest::native::Lo
     Arc::new(move || {
         let door = door.clone();
         let local = vis_extension::serve_local(&name, move || {
-            vis_lang::fs::enter(Rc::new(door));
+            vis_lang::fs::enter(std::rc::Rc::new(door));
             make()
         })?;
         Ok(vis_guest::native::ControlPipes::new(

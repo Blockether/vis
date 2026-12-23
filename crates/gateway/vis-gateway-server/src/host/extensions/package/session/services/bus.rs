@@ -3,12 +3,9 @@
 use super::{gateway_stream, speech};
 use crate::host::extensions::package::sdk_response;
 use serde_json::Value;
-use std::{
-    rc::{Rc, Weak},
-    sync::{
-        Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, Ordering},
-    },
+use std::sync::{
+    Arc, Mutex, PoisonError, Weak,
+    atomic::{AtomicBool, Ordering},
 };
 use tokio::sync::{mpsc, oneshot};
 use vis_codec::base64::base64_decode;
@@ -46,8 +43,8 @@ struct Request {
     call: Option<CallId>,
     payload: Value,
     cancel: CallbackCancel,
-    closed: std::sync::Weak<AtomicBool>,
-    generation: std::sync::Weak<AtomicBool>,
+    closed: Weak<AtomicBool>,
+    generation: Weak<AtomicBool>,
     reply: oneshot::Sender<HostResult>,
 }
 
@@ -57,7 +54,7 @@ impl Request {
     }
 }
 
-fn generation_current(flag: &std::sync::Weak<AtomicBool>) -> bool {
+fn generation_current(flag: &Weak<AtomicBool>) -> bool {
     flag.upgrade()
         .is_some_and(|flag| !flag.load(Ordering::Acquire))
 }
@@ -94,7 +91,7 @@ impl Bus {
         let shell = Arc::new(Mutex::new(shell));
         let shared = shell.clone();
         crate::server::spawn_local(Box::pin(async move {
-            let binding = Rc::new(Binding {
+            let binding = Arc::new(Binding {
                 name,
                 peer,
                 session,
@@ -128,10 +125,10 @@ impl Bus {
                     if !request.current() {
                         return;
                     }
-                    let current: Rc<dyn Fn() -> bool> = {
+                    let current: Arc<dyn Fn() -> bool + Send + Sync> = {
                         let generation = request.generation.clone();
                         let cancel = request.cancel.clone();
-                        Rc::new(move || generation_current(&generation) && !cancel.is_cancelled())
+                        Arc::new(move || generation_current(&generation) && !cancel.is_cancelled())
                     };
                     if matches!(request.door, Door::SpeechWorkflow) {
                         // Let the workflow delete its job after cancellation.

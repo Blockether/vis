@@ -7,23 +7,22 @@ use crate::{ApiError, Gateway, Params, Request, Response, services::ApiFuture};
 use futures_core::Stream;
 use serde_json::{Value, json};
 use std::{
-    cell::RefCell,
     collections::{BTreeMap, VecDeque},
     future::poll_fn,
     pin::Pin,
-    rc::{Rc, Weak},
     sync::{
-        Weak as SharedWeak,
+        Arc, Weak,
         atomic::{AtomicBool, Ordering},
     },
     task::{Context, Poll, Waker},
 };
+use vis_codec::lock::Lock;
 
 const BACKLOG: usize = 1000;
 const MAX_TOPIC: usize = 200;
 const MAX_DATA: usize = 65_536;
 
-type Waiter = RefCell<Option<Waker>>;
+type Waiter = Lock<Option<Waker>>;
 
 #[derive(Debug)]
 enum Owner {
@@ -32,7 +31,7 @@ enum Owner {
         name: String,
         peer: String,
         call: Option<String>,
-        closed: Option<SharedWeak<AtomicBool>>,
+        closed: Option<Weak<AtomicBool>>,
     },
 }
 
@@ -49,7 +48,7 @@ impl Owner {
     }
 }
 
-fn stopped(flag: Option<&SharedWeak<AtomicBool>>) -> bool {
+fn stopped(flag: Option<&Weak<AtomicBool>>) -> bool {
     flag.is_some_and(|flag| {
         flag.upgrade()
             .is_none_or(|flag| flag.load(Ordering::Acquire))
@@ -62,7 +61,7 @@ struct Row {
     topic: String,
     scope: Option<String>,
     session: Option<String>,
-    queue: VecDeque<Rc<Value>>,
+    queue: VecDeque<Arc<Value>>,
     dropped: usize,
     waiters: Vec<Weak<Waiter>>,
 }
@@ -75,12 +74,12 @@ impl Drop for Row {
 impl Row {
     fn wake(&self) {
         for waiter in self.waiters.iter().filter_map(Weak::upgrade) {
-            if let Some(task) = waiter.borrow_mut().take() {
+            if let Some(task) = waiter.lock().take() {
                 task.wake();
             }
         }
     }
-    fn deliver(&mut self, signal: Rc<Value>) {
+    fn deliver(&mut self, signal: Arc<Value>) {
         if self.queue.len() < BACKLOG {
             self.queue.push_back(signal);
         } else {
@@ -91,15 +90,15 @@ impl Row {
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct Subscriptions(Rc<RefCell<BTreeMap<String, Row>>>);
+pub(crate) struct Subscriptions(Arc<Lock<BTreeMap<String, Row>>>);
 impl Subscriptions {
     pub(crate) fn release(&self, ids: &[String]) {
         self.0
-            .borrow_mut()
+            .lock()
             .retain(|_, row| !matches!(&row.owner, Owner::Lease(lease) if ids.contains(lease)));
     }
     fn sweep(&self) {
-        self.0.borrow_mut().retain(|_, row| !row.owner.closed());
+        self.0.lock().retain(|_, row| !row.owner.closed());
     }
     async fn read(
         &self,
@@ -110,22 +109,22 @@ impl Subscriptions {
     ) -> Result<Value, ApiError> {
         let clock = &g.ports().clock;
         let mut sleep = clock.sleep(ms);
-        let waiter = Rc::new(Waiter::default());
+        let waiter = Arc::new(Waiter::default());
         let mut first = true;
         poll_fn(|cx| {
-            let mut rows = self.0.borrow_mut();
+            let mut rows = self.0.lock();
             let Some(row) = rows.get_mut(id).filter(|r| owned(r)) else {
                 return Poll::Ready(Err(missing()));
             };
             if !row.queue.is_empty() || ms == 0 || sleep.as_mut().poll(cx).is_ready() {
                 return Poll::Ready(Ok(
-                    json!({"signal":row.queue.pop_front().map(Rc::unwrap_or_clone)}),
+                    json!({"signal":row.queue.pop_front().map(Arc::unwrap_or_clone)}),
                 ));
             }
-            *waiter.borrow_mut() = Some(cx.waker().clone());
+            *waiter.lock() = Some(cx.waker().clone());
             if std::mem::take(&mut first) {
                 row.waiters.retain(|w| w.strong_count() > 0);
-                row.waiters.push(Rc::downgrade(&waiter));
+                row.waiters.push(Arc::downgrade(&waiter));
             }
             Poll::Pending
         })
@@ -140,11 +139,11 @@ impl Gateway {
             return;
         }
         self.subscriptions.sweep();
-        let signal = Rc::new(json!({
+        let signal = Arc::new(json!({
             "topic": topic, "data": data, "scope": "global",
             "published_at": self.ports().clock.wall_ms(),
         }));
-        for row in self.subscriptions.0.borrow_mut().values_mut() {
+        for row in self.subscriptions.0.lock().values_mut() {
             if row.scope.as_deref() != Some("session") && matches(&row.topic, topic) {
                 row.deliver(signal.clone());
             }
@@ -260,8 +259,8 @@ pub(super) async fn stream(
         ApiError::new(500, "internal-error", "Cannot allocate a subscription id.")
     })?;
     let rows = g.subscriptions.0.clone();
-    let waiter = Rc::new(Waiter::default());
-    rows.borrow_mut().insert(
+    let waiter = Arc::new(Waiter::default());
+    rows.lock().insert(
         id.clone(),
         Row {
             owner: Owner::Lease(owner.into()),
@@ -270,21 +269,21 @@ pub(super) async fn stream(
             session,
             queue: VecDeque::new(),
             dropped: 0,
-            waiters: vec![Rc::downgrade(&waiter)],
+            waiters: vec![Arc::downgrade(&waiter)],
         },
     );
     Ok(Box::pin(TopicStream { rows, id, waiter }))
 }
 
 struct TopicStream {
-    rows: Rc<RefCell<BTreeMap<String, Row>>>,
+    rows: Arc<Lock<BTreeMap<String, Row>>>,
     id: String,
-    waiter: Rc<Waiter>,
+    waiter: Arc<Waiter>,
 }
 
 impl Drop for TopicStream {
     fn drop(&mut self) {
-        self.rows.borrow_mut().remove(&self.id);
+        self.rows.lock().remove(&self.id);
     }
 }
 
@@ -292,7 +291,7 @@ impl Stream for TopicStream {
     type Item = Vec<u8>;
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        let mut rows = self.rows.borrow_mut();
+        let mut rows = self.rows.lock();
         let Some(row) = rows.get_mut(&self.id) else {
             return Poll::Ready(None);
         };
@@ -304,7 +303,7 @@ impl Stream for TopicStream {
             let frame = vis_codec::sse::encode_signal_frame(&signal.to_string()).ok();
             return Poll::Ready(frame);
         }
-        *self.waiter.borrow_mut() = Some(cx.waker().clone());
+        *self.waiter.lock() = Some(cx.waker().clone());
         Poll::Pending
     }
 }
@@ -343,11 +342,11 @@ pub(super) async fn call(g: &Gateway, request: &Request) -> Result<Response, Api
     if vis_codec::wire::canonical_json_str(data).len() > MAX_DATA {
         return Err(refused());
     }
-    let signal = Rc::new(
+    let signal = Arc::new(
         json!({"topic":topic,"data":data,"scope":scope,"published_at":g.ports().clock.wall_ms()}),
     );
     let mut delivered = 0;
-    for row in g.subscriptions.0.borrow_mut().values_mut() {
+    for row in g.subscriptions.0.lock().values_mut() {
         if row.owner.lease(lease)
             && row.scope.as_deref().is_none_or(|s| s == scope)
             && (scope != "session" || row.session == session)
@@ -391,7 +390,7 @@ pub(super) fn notify<'a>(g: &'a Gateway, r: &'a Request, _: Params<'a>) -> ApiFu
         let session = session(g, raw).await?;
         let owner = g
             .leases
-            .borrow()
+            .lock()
             .owner(id, g.ports().clock.monotonic_ms())
             .unwrap_or_default();
         publish_notice(g, &owner, session.as_deref(), scope, level, text, obj).await?;

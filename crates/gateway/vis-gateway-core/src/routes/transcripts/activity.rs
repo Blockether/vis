@@ -7,7 +7,7 @@ use crate::{
 use futures_core::Stream;
 use std::{
     pin::Pin,
-    rc::Rc,
+    sync::Arc,
     task::{Context, Poll},
 };
 
@@ -127,7 +127,7 @@ pub(super) fn export<'a>(
 type ReadPage = LocalBoxFuture<'static, StoreResult<Option<ActivityPage>>>;
 
 struct Export {
-    store: Rc<dyn Store>,
+    store: Arc<dyn Store>,
     sid: String,
     aid: String,
     revision: i64,

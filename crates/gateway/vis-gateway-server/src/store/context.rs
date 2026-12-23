@@ -406,10 +406,9 @@ pub(crate) fn home_relative(path: &Path, home: Option<&Path>) -> String {
 #[cfg(test)]
 mod revision_tests {
     use super::*;
-    use std::cell::Cell;
 
     thread_local! {
-        static WRITES: Cell<usize> = const { Cell::new(0) };
+        static WRITES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
 
     // Commit on this worker between the fact reads and the revision check.

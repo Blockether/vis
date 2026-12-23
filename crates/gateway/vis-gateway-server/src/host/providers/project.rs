@@ -217,10 +217,10 @@ pub(in crate::host) async fn fleet(
 }
 
 pub(in crate::host) async fn driver(
-    host: &Rc<crate::host::runtime::Installed>,
+    host: &Arc<crate::host::runtime::Installed>,
     base: &vis_llm::ModelDriver,
     project: &str,
-    lease: Rc<Lease>,
+    lease: Arc<Lease>,
 ) -> vis_llm::ModelDriver {
     let mut definitions = Vec::new();
     for id in lease.ids() {
@@ -234,9 +234,9 @@ pub(in crate::host) async fn driver(
         base.scoped(
             project,
             definitions,
-            Rc::new(ScopedCredentials {
-                host: Rc::downgrade(host),
-                lease: std::cell::RefCell::new(lease),
+            Arc::new(ScopedCredentials {
+                host: Arc::downgrade(host),
+                lease: vis_codec::lock::Lock::new(lease),
                 gate: Default::default(),
             }),
         )
@@ -244,15 +244,15 @@ pub(in crate::host) async fn driver(
 }
 
 struct ScopedCredentials {
-    host: std::rc::Weak<crate::host::runtime::Installed>,
-    lease: std::cell::RefCell<Rc<Lease>>,
+    host: std::sync::Weak<crate::host::runtime::Installed>,
+    lease: vis_codec::lock::Lock<Arc<Lease>>,
     gate: tokio::sync::Mutex<()>,
 }
 
 impl ScopedCredentials {
     /// The lease of the session. A reload ends it, so a running turn takes the new one.
-    async fn lease(&self) -> Result<Rc<Lease>, CredentialError> {
-        let held = self.lease.borrow().clone();
+    async fn lease(&self) -> Result<Arc<Lease>, CredentialError> {
+        let held = self.lease.lock().clone();
         if held.live() {
             return Ok(held);
         }
@@ -293,7 +293,7 @@ impl Credentials for ScopedCredentials {
             let _guard = self.gate.lock().await;
             let first = self.read(id, rejected).await;
             // A reload can end the lease in the middle of a call.
-            if first.is_err() && !self.lease.borrow().live() {
+            if first.is_err() && !self.lease.lock().live() {
                 return self.read(id, rejected).await;
             }
             first

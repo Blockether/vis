@@ -142,20 +142,20 @@ fn language_calls_bind_once_and_validate_only_the_selected_runner() {
 #[test]
 fn declarations_follow_the_scope_and_the_enabled_services() {
     let mut bindings = Bindings::default();
-    bindings.installed = Some(Rc::default());
+    bindings.installed = Some(Arc::default());
     let saved = Declarations::capture(&bindings, None);
     let next = |b: &Bindings| Declarations::capture(b, Some(&saved));
-    assert!(Rc::ptr_eq(&saved, &next(&bindings)));
+    assert!(Arc::ptr_eq(&saved, &next(&bindings)));
     bindings.history = true;
     assert!(!saved.same_rows(&next(&bindings)));
     bindings.history = false;
-    bindings.installed = Some(Rc::default());
+    bindings.installed = Some(Arc::default());
     let changed = next(&bindings);
-    assert!(!Rc::ptr_eq(&saved, &changed));
+    assert!(!Arc::ptr_eq(&saved, &changed));
     assert!(saved.same_rows(&changed));
     bindings.installed = None;
     let dynamic = next(&bindings);
-    assert!(!Rc::ptr_eq(
+    assert!(!Arc::ptr_eq(
         &dynamic,
         &Declarations::capture(&bindings, Some(&dynamic))
     ));
@@ -171,7 +171,7 @@ fn reuse_requires_the_same_tool_surface() {
     };
     let mut bindings = Bindings::default();
     let a = resolve(&bindings, true);
-    assert!(Rc::ptr_eq(&a, &resolve(&bindings, true)));
+    assert!(Arc::ptr_eq(&a, &resolve(&bindings, true)));
     let b = resolve(&bindings, false);
     assert_ne!(a.tools(), b.tools());
     bindings.subagents = true;
@@ -180,5 +180,5 @@ fn reuse_requires_the_same_tool_surface() {
     bindings.goal = true;
     let d = resolve(&bindings, false);
     assert_ne!(c.tools(), d.tools());
-    assert!(Rc::ptr_eq(&d, &resolve(&bindings, false)));
+    assert!(Arc::ptr_eq(&d, &resolve(&bindings, false)));
 }

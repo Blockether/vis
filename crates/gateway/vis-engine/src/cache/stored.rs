@@ -226,7 +226,7 @@ fn stored_part(part: &Part) -> Option<Value> {
 mod tests {
     use super::*;
     use crate::{cache::Pending, transcript::text_message};
-    use std::rc::Rc;
+    use std::sync::Arc;
     use vis_llm_providers::canonical::{CanonicalRequest, MessageKind};
 
     #[test]
@@ -268,7 +268,7 @@ mod tests {
             },
             standing_ctx: standing.clone(),
         };
-        let old = Rc::new(Checkpoint::from_stored(&old.to_stored().unwrap()).unwrap());
+        let old = Arc::new(Checkpoint::from_stored(&old.to_stored().unwrap()).unwrap());
         let canonical = vec![stable, gist, tail, next.clone()];
         let mut pending = Pending {
             prior: Some(old.clone()),
@@ -368,7 +368,7 @@ mod tests {
             },
             "standing-ctx":{"block":"<context>exact</context>","baseline":{"session":{"root":"/fixture"}}},
         });
-        let old = Rc::new(Checkpoint::from_stored(&row).unwrap());
+        let old = Arc::new(Checkpoint::from_stored(&row).unwrap());
         assert_eq!(old.to_stored().unwrap(), row);
         let canonical = vec![
             old.messages[0].clone(),

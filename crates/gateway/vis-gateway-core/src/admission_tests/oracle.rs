@@ -2,6 +2,7 @@
 //! trusted fixture rows, never request headers. No production credential parser.
 use super::*;
 use crate::membership::{Action, Actor, Role, allows};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 // Expected subjects are fixture data, not derived from the membership map.
 const ROLES: [(&str, Option<Role>, bool); 6] = [
@@ -67,10 +68,10 @@ fn readmission_starts_a_new_subscription_after_the_gap() {
             let id = format!("sse.readmit.{label}.{direction}");
             let (mut gw, source) = sessions();
             gw.verify_actor = Some(check);
-            let generation = Rc::new(Cell::new(1));
+            let generation = Arc::new(AtomicUsize::new(1));
             let current = |expected| {
                 let generation = generation.clone();
-                Rc::new(move || generation.get() == expected)
+                Arc::new(move || generation.load(Ordering::SeqCst) == expected)
             };
             let old = gw.extension_session(sid, current(1)).unwrap();
             let mut ended = ready(old.stream(0)).unwrap();
@@ -79,9 +80,9 @@ fn readmission_starts_a_new_subscription_after_the_gap() {
             assert_eq!(next_event(&mut ended)["seq"], 1, "{id}");
 
             // Do not poll between removal and readmission.
-            generation.set(0);
+            generation.store(0, Ordering::SeqCst);
             assert_eq!(publish_title(&gw, sid, "gap"), 2, "{id}");
-            generation.set(2);
+            generation.store(2, Ordering::SeqCst);
             let fresh = gw.extension_session(sid, current(2)).unwrap();
             let mut live = ready(fresh.stream(2)).unwrap();
             assert_eq!(next_event(&mut live)["type"], "subscription.ready", "{id}");
@@ -112,14 +113,14 @@ fn readmission_starts_a_new_subscription_after_the_gap() {
                 ),
                 "policy: {id}"
             );
-            let before = source.reads.get();
+            let before = source.reads.load(Ordering::SeqCst);
             let path = format!("/v1/sessions/{sid}/events-since?cursor=1");
             assert_eq!(
                 ready(gw.handle(event_request("GET", &path, proof))).status,
                 401,
                 "HTTP: {id}"
             );
-            assert_eq!(source.reads.get(), before, "effect: {id}");
+            assert_eq!(source.reads.load(Ordering::SeqCst), before, "effect: {id}");
             eprintln!("policy-case: {id}");
         }
     }
@@ -148,10 +149,10 @@ fn revocation_discards_queued_events_only_for_the_scoped_reader() {
                 "{id}"
             );
             gw.verify_actor = Some(check);
-            let grant = Rc::new(Cell::new(label != "unrelated"));
+            let grant = Arc::new(Lock::new(label != "unrelated"));
             let current = {
                 let grant = grant.clone();
-                Rc::new(move || grant.get())
+                Arc::new(move || grant.get())
             };
             let scope = gw.extension_session(sid, current);
             if label == "unrelated" {
@@ -208,13 +209,13 @@ fn revocation_discards_queued_events_only_for_the_scoped_reader() {
                 ),
                 "policy: {id}"
             );
-            let before = source.reads.get();
+            let before = source.reads.load(Ordering::SeqCst);
             assert_eq!(
                 ready(gw.handle(event_request("GET", &path, proof))).status,
                 401,
                 "HTTP: {id}"
             );
-            assert_eq!(source.reads.get(), before, "effect: {id}");
+            assert_eq!(source.reads.load(Ordering::SeqCst), before, "effect: {id}");
             assert_eq!(gw.events().activity_counts().0, 1, "{id}");
             publish_title(&gw, sid, "after");
             for seq in 1..=3 {
@@ -267,13 +268,17 @@ fn claimed_role_never_transfers_a_private_session() {
                     credential,
                 );
                 req.headers.insert("x-vis-role", "owner");
-                let before = source.reads.get();
+                let before = source.reads.load(Ordering::SeqCst);
                 assert_eq!(
                     ready(gw.handle(req)).status,
                     if allow { 200 } else { 401 },
                     "{id}"
                 );
-                assert_eq!(source.reads.get(), before + usize::from(allow), "{id}");
+                assert_eq!(
+                    source.reads.load(Ordering::SeqCst),
+                    before + usize::from(allow),
+                    "{id}"
+                );
             }
             eprintln!("policy-case: {id}");
         }

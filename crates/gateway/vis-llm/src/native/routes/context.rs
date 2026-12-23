@@ -3,7 +3,7 @@ use super::*;
 
 #[derive(Clone)]
 pub(super) struct Flow {
-    adapter: Rc<dyn ProviderRoutes>,
+    adapter: Arc<dyn ProviderRoutes>,
     owner: String,
     upstream_id: String,
     expires: i64,
@@ -23,7 +23,7 @@ impl Routes {
                     return Ok(None);
                 };
                 let flow = {
-                    let mut flows = self.project_flows.borrow_mut();
+                    let mut flows = self.project_flows.lock();
                     flows.retain(|_, flow| flow.expires > self.time.wall_ms());
                     // A follow-up uses the worker of the flow, not the query context.
                     if flows.get(key).is_some_and(|flow| flow.owner == id) {
@@ -65,7 +65,7 @@ impl Routes {
                 }
                 let _guard = self.mutation.lock().await;
                 {
-                    let mut flows = self.project_flows.borrow_mut();
+                    let mut flows = self.project_flows.lock();
                     flows.retain(|_, flow| flow.expires > self.time.wall_ms());
                     if flows.len() >= 128 {
                         return Err(ApiError::new(
@@ -91,7 +91,7 @@ impl Routes {
                     .as_i64()
                     .filter(|at| *at > now)
                     .ok_or_else(unavailable)?;
-                self.project_flows.borrow_mut().insert(
+                self.project_flows.lock().insert(
                     key.clone(),
                     Flow {
                         adapter,
@@ -113,9 +113,9 @@ use vis_gateway_core::extensions::{ProviderBindings, ProviderCallback};
 
 struct BoundProvider {
     id: String,
-    bindings: Rc<dyn ProviderBindings>,
-    auth: RefCell<Option<tokio::task::JoinHandle<Result<Value, ApiError>>>>,
-    authorized: std::cell::Cell<Option<bool>>,
+    bindings: Arc<dyn ProviderBindings>,
+    auth: Lock<Option<tokio::task::JoinHandle<Result<Value, ApiError>>>>,
+    authorized: Lock<Option<bool>>,
     auth_lines: Arc<Mutex<Vec<String>>>,
 }
 
@@ -128,14 +128,14 @@ impl Drop for BoundProvider {
 }
 
 pub(crate) fn bound_provider(
-    bindings: Rc<dyn ProviderBindings>,
+    bindings: Arc<dyn ProviderBindings>,
     id: &str,
-) -> Option<Rc<dyn ProviderRoutes>> {
+) -> Option<Arc<dyn ProviderRoutes>> {
     bindings.provider(id)?;
-    Some(Rc::new(BoundProvider {
+    Some(Arc::new(BoundProvider {
         id: id.into(),
         bindings,
-        auth: RefCell::default(),
+        auth: Lock::default(),
         authorized: Default::default(),
         auth_lines: Default::default(),
     }))
@@ -246,7 +246,7 @@ impl ProviderRoutes for BoundProvider {
             };
             let id = &self.id;
             if op == ProviderOp::AuthCancel {
-                if let Some(task) = self.auth.borrow_mut().take() {
+                if let Some(task) = self.auth.lock().take() {
                     task.abort();
                 }
                 return Ok(json!({"status":"cancelled"}));
@@ -337,13 +337,13 @@ impl ProviderRoutes for BoundProvider {
                 ProviderOp::AuthPoll => {
                     let finished = self
                         .auth
-                        .borrow()
+                        .lock()
                         .as_ref()
                         .is_none_or(|task| task.is_finished());
                     if !finished {
                         return Ok(self.with_auth_lines(json!({"status":"pending"})));
                     }
-                    let task = self.auth.borrow_mut().take();
+                    let task = self.auth.lock().take();
                     if let Some(task) = task {
                         let allowed = task.await.ok().and_then(Result::ok).is_some_and(|result| {
                             result == true

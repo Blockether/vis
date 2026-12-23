@@ -2,12 +2,14 @@
 
 use crate::ApiError;
 use serde_json::{Value, json};
-use std::{cell::OnceCell, collections::HashSet};
+use std::{collections::HashSet, sync::OnceLock};
 
+static VIEW: OnceLock<Value> = OnceLock::new();
+
+// One count per thread: each test counts only its own calls.
+#[cfg(test)]
 thread_local! {
-    #[cfg(test)]
     pub(super) static CALLS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    static VIEW: OnceCell<Value> = const { OnceCell::new() };
 }
 
 #[expect(
@@ -15,18 +17,14 @@ thread_local! {
     reason = "the View rules are embedded at build time"
 )]
 pub(super) fn contract<T>(read: impl FnOnce(&Value) -> T) -> T {
-    VIEW.with(|schema| {
-        read(schema.get_or_init(|| {
-            let bytes = vis_codec::compression::decompress(
-                include_bytes!("rules.gen.json.zst"),
-                128 * 1024,
-            )
-            .expect("compressed View rules");
-            let mut rules = serde_json::from_slice(&bytes).expect("generated View rules");
-            index_tags(&mut rules);
-            rules
-        }))
-    })
+    read(VIEW.get_or_init(|| {
+        let bytes =
+            vis_codec::compression::decompress(include_bytes!("rules.gen.json.zst"), 128 * 1024)
+                .expect("compressed View rules");
+        let mut rules = serde_json::from_slice(&bytes).expect("generated View rules");
+        index_tags(&mut rules);
+        rules
+    }))
 }
 
 fn component_properties<'a>(defs: &'a Value, kind: &str) -> Option<&'a Value> {

@@ -10,13 +10,18 @@ const CALL_MS: u64 = 60_000;
 const COMMAND_SECONDS: u64 = 90;
 
 pub(super) struct Command {
-    worker: Rc<Worker>,
+    worker: Arc<Worker>,
     target: String,
     row: Value,
 }
 
 impl Extensions {
-    pub(super) fn add_commands(&mut self, worker: &Rc<Worker>, bound: &Bound, declaration: &Value) {
+    pub(super) fn add_commands(
+        &mut self,
+        worker: &Arc<Worker>,
+        bound: &Bound,
+        declaration: &Value,
+    ) {
         if worker.discovered {
             return;
         }
@@ -65,7 +70,7 @@ impl Extensions {
     }
 
     pub(in crate::host) fn resolve_command(
-        self: &Rc<Self>,
+        self: &Arc<Self>,
         facts: &SessionFacts,
         name: &str,
         raw: &str,
@@ -128,7 +133,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_stuck_command_ends_and_frees_the_old_workers() {
-        let extensions = Rc::new(Extensions::default());
+        let extensions = Arc::new(Extensions::default());
         let call = bounded(
             extensions.hold(),
             std::future::pending(),

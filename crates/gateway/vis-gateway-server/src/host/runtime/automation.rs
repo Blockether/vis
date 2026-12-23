@@ -15,14 +15,14 @@ pub(super) type RuntimeCatalog = BTreeMap<String, Owned>;
 impl AutomationRunner for Installed {
     fn runtime<'a>(&'a self, owner: &'a Owner) -> ApiFuture<'a, Option<String>> {
         Box::pin(async move {
-            if !self.automation_runtimes.borrow().contains_key(&owner.root) {
+            if !self.automation_runtimes.lock().contains_key(&owner.root) {
                 let root = (!owner.root.is_empty()).then(|| owner.root.clone());
                 // Only learn the catalog: sessions in this root may be mid-turn.
                 let _ = self.reload_extensions(root, false).await;
             }
             Ok(self
                 .automation_runtimes
-                .borrow()
+                .lock()
                 .get(&owner.root)
                 .and_then(|rows| {
                     rows.get(&(owner.extension.clone(), owner.key.clone()))
@@ -58,7 +58,7 @@ impl Installed {
         self.store
             .register_automation_callbacks(root.clone(), stored, complete, now)
             .await?;
-        let mut runtimes = self.automation_runtimes.borrow_mut();
+        let mut runtimes = self.automation_runtimes.lock();
         let known = runtimes.entry(root).or_default();
         known.retain(|(extension, _), _| !complete && !catalog.contains_key(extension));
         for (name, (runtime, extension)) in catalog {
@@ -147,7 +147,7 @@ impl Installed {
                 store: self.store.clone(),
                 session: session.id.clone(),
                 attachments: Default::default(),
-                gateway: self.gateway.borrow().clone(),
+                gateway: self.gateway.lock().clone(),
             };
             let home = self.home.clone();
             let turn = turn.clone();

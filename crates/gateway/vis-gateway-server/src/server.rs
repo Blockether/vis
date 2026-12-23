@@ -16,14 +16,13 @@ use hyper::{
 use hyper_util::rt::TokioIo;
 use serde_json::Value;
 use std::{
-    cell::RefCell,
     collections::HashMap,
     convert::Infallible,
     future::pending,
     io::{self, Write},
     net::SocketAddr,
     pin::Pin,
-    rc::Rc,
+    sync::{Arc, atomic::Ordering},
     task::{Context, Poll},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -32,10 +31,21 @@ use tokio::{
     sync::watch,
     task::JoinSet,
 };
+use vis_codec::lock::Lock;
 use vis_gateway_core::{
     Body, BuildKind, Config, DEFAULT_HOST, Gateway, Peer, Ports, Request, Response,
     ports::{Clock, LocalBoxFuture, Random, Readiness, Spawner},
     services::{ApiFuture, Services, SessionHost},
+};
+
+// The build stops when the state of the gateway cannot be shared between threads.
+const _: () = {
+    const fn shared<T: Send + Sync>() {}
+    shared::<Gateway>();
+    shared::<NativeEvents>();
+    shared::<NativeStore>();
+    shared::<crate::turns::NativeTurns>();
+    shared::<vis_llm::ModelDriver>();
 };
 
 /// Milliseconds since the Unix epoch. A clock before 1970 gives 0.
@@ -76,9 +86,9 @@ impl Spawner for NativeSpawner {
 }
 
 thread_local! {
-    /// The detached host tasks of this thread. Shutdown stops them, so that no task keeps the
-    /// store open after the gateway stops.
-    static DETACHED: RefCell<JoinSet<()>> = RefCell::new(JoinSet::new());
+    /// The detached host tasks of this thread: a local task runs only on the thread that started
+    /// it. Shutdown stops them, so that no task keeps the store open after the gateway stops.
+    static DETACHED: std::cell::RefCell<JoinSet<()>> = std::cell::RefCell::new(JoinSet::new());
 }
 
 /// How often the gateway deletes expired secrets and checks the age of their key.
@@ -180,7 +190,7 @@ pub(crate) struct NativeSessionHost {
         ),
         all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
-    pub(crate) runtime: Option<Rc<crate::host::runtime::Installed>>,
+    pub(crate) runtime: Option<Arc<crate::host::runtime::Installed>>,
 }
 impl NativeSessionHost {
     /// Run `read` on the log tree in a blocking thread; no log tree reads as `empty`.
@@ -696,10 +706,10 @@ async fn open(host: &str, port: u16) -> io::Result<(TcpListener, Option<TcpListe
 }
 
 #[derive(Default)]
-struct PidCache(RefCell<HashMap<i64, (u64, bool)>>);
+struct PidCache(Lock<HashMap<i64, (u64, bool)>>);
 impl PidCache {
     fn alive(&self, pid: i64, now: u64) -> bool {
-        let mut cache = self.0.borrow_mut();
+        let mut cache = self.0.lock();
         let (at, live) = cache
             .entry(pid)
             .or_insert_with(|| (now, discovery::pid_alive(pid)));
@@ -711,15 +721,15 @@ impl PidCache {
 
     fn trim(&self, now: u64) {
         self.0
-            .borrow_mut()
+            .lock()
             .retain(|_, (at, _)| now.saturating_sub(*at) <= 5000);
     }
 }
 
 /// Refresh the local model settings from `config.yml` and `state.yml`.
 async fn model_settings(
-    port: std::rc::Weak<vis_inference::NativeInference>,
-    files: Rc<dyn vis_config::ConfigFiles>,
+    port: std::sync::Weak<vis_inference::NativeInference>,
+    files: Arc<dyn vis_config::ConfigFiles>,
     paths: vis_config::ConfigPaths,
 ) {
     use vis_config::settings::{builtins, global_value};
@@ -754,16 +764,16 @@ pub(crate) async fn build_gateway(
     config: Config,
     options: &Options,
     store: NativeStore,
-    clock: Rc<NativeClock>,
+    clock: Arc<NativeClock>,
     owned_stdio: bool,
-    voice: Option<Rc<voice::Registry>>,
-) -> io::Result<(Rc<Gateway>, Rc<NativeEvents>, Rc<NativeStore>)> {
+    voice: Option<Arc<voice::Registry>>,
+) -> io::Result<(Arc<Gateway>, Arc<NativeEvents>, Arc<NativeStore>)> {
     let home = &options.home;
-    let store = Rc::new(store);
+    let store = Arc::new(store);
     let producer = NativeRandom
         .uuid()
         .ok_or_else(|| io::Error::other("Cannot generate an event producer ID"))?;
-    let events = Rc::new(NativeEvents::new(
+    let events = Arc::new(NativeEvents::new(
         home,
         producer,
         store.clone(),
@@ -780,46 +790,46 @@ pub(crate) async fn build_gateway(
     #[cfg(feature = "turn-fixture")]
     let (services, turns) = if let Some(fixture) = crate::turns::fixture::from_env(&config.host)? {
         let mut services = services;
-        services.routing = Rc::new(crate::turns::fixture::FixtureRouting);
+        services.routing = Arc::new(crate::turns::fixture::FixtureRouting);
         let turns = crate::turns::NativeTurns::with_factories(
             store.clone(),
             events.clone(),
             clock.clone(),
             fixture,
         );
-        services.turns = Rc::new(turns.clone());
+        services.turns = Arc::new(turns.clone());
         (services, turns)
     } else {
         (services, turns)
     };
-    let inference = Rc::new(vis_inference::NativeInference::open(home));
+    let inference = Arc::new(vis_inference::NativeInference::open(home));
     if config.kind == BuildKind::Dev {
         inference.record_to(home.join("dictation-debug"));
     }
     inference.bind_dictation_languages((*store).clone());
     inference.bind_remote(speech);
     spawn_local(Box::pin(model_settings(
-        Rc::downgrade(&inference),
+        Arc::downgrade(&inference),
         services.configuration.files.clone(),
         services.configuration.paths.clone(),
     )));
     let voice_media = voice.map(|voice| {
         voice.bind_store(store.clone());
         voice.bind(inference.clone());
-        voice as Rc<dyn vis_gateway_core::services::VoiceMedia>
+        voice as Arc<dyn vis_gateway_core::services::VoiceMedia>
     });
-    let gateway = Rc::new(Gateway::with_services(
+    let gateway = Arc::new(Gateway::with_services(
         config,
         Ports {
             clock,
-            random: Rc::new(NativeRandom),
-            spawner: Rc::new(NativeSpawner),
+            random: Arc::new(NativeRandom),
+            spawner: Arc::new(NativeSpawner),
         },
         Readiness::Starting,
         Services {
             voice_media,
             inference: Some(inference),
-            site: Some(Rc::new(crate::site::NativeSite::new(home))),
+            site: Some(Arc::new(crate::site::NativeSite::new(home))),
             snapshots: Some(store.clone()),
             ..services
         },
@@ -884,7 +894,7 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
     );
     let port = listeners.0.local_addr()?.port();
     crate::runtime_dir::log_service_start(port)?;
-    let clock = Rc::new(NativeClock(Instant::now()));
+    let clock = Arc::new(NativeClock(Instant::now()));
     let registry = Registry::new(
         &options.home,
         &options.db,
@@ -893,7 +903,7 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
         &token,
         clock.wall_ms(),
     )?
-    .map(Rc::new);
+    .map(Arc::new);
     let addresses = reachable_addresses(&options.host, port);
     let pairing = if options.pair && !options.managed {
         Some(crate::client::launch::pairing(
@@ -937,7 +947,7 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
         machine_name: None,
         addresses,
     };
-    let voice = Rc::new(voice::Registry::default());
+    let voice = Arc::new(voice::Registry::default());
     if config.kind == BuildKind::Dev {
         voice.record_to(options.home.join("voice-debug"));
     }
@@ -994,7 +1004,7 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
     let mut reaper = tokio::time::interval(Duration::from_secs(1));
     reaper.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let pids = PidCache::default();
-    let automation_busy = Rc::new(std::cell::Cell::new(false));
+    let automation_busy = Arc::new(std::sync::atomic::AtomicBool::new(false));
     loop {
         tokio::select! {
             biased;
@@ -1068,7 +1078,7 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
                                 }
                             });
                         }
-                        let automation_running = Rc::new(std::cell::Cell::new(false));
+                        let automation_running = Arc::new(std::sync::atomic::AtomicBool::new(false));
                         event_tasks.spawn_local(crate::awake::monitor(gateway.clone(), automation_running.clone()));
                         let automation_busy=automation_busy.clone();
                         let gateway = gateway.clone();
@@ -1079,9 +1089,9 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
                             let mut scheduler = vis_gateway_core::automation::Scheduler::default();
                             loop {
                                 let pass = scheduler.pass(&gateway).await;
-                                automation_running.set(pass.as_ref().is_ok_and(|pass| pass.running));
+                                automation_running.store(pass.as_ref().is_ok_and(|pass| pass.running), Ordering::SeqCst);
                                 let wait = pass.map_or(1000, |pass| {
-                                    automation_busy.set(pass.keep_awake);
+                                    automation_busy.store(pass.keep_awake, Ordering::SeqCst);
                                     pass.sleep_ms
                                 });
                                 gateway.ports().clock.sleep(wait).await;
@@ -1116,9 +1126,9 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
                 let removed = gateway.reap_leases(&|pid| pids.alive(pid, now));
                 gateway.release_lease_resources(removed).await;
                 if let Some(registry) = &registry { let _ = registry.repair(); }
-                if !automation_busy.get() && gateway.managed_idle() {
+                if !automation_busy.load(Ordering::SeqCst) && gateway.managed_idle() {
                     tokio::time::sleep(Duration::from_millis(25)).await;
-                    if !automation_busy.get() && gateway.managed_idle() { break; }
+                    if !automation_busy.load(Ordering::SeqCst) && gateway.managed_idle() { break; }
                 }
             }
             _ = tasks.join_next(), if !tasks.is_empty() => (),
@@ -1183,7 +1193,7 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
 }
 
 /// Interrupt the running turns of an old gateway once it exits, for at most 24 seconds.
-async fn settle_old_owners(store: Rc<NativeStore>) {
+async fn settle_old_owners(store: Arc<NativeStore>) {
     let message = match store.settle_owners(Duration::from_secs(2), 12).await {
         Ok(left) if left.is_empty() => return,
         Ok(left) => format!(
@@ -1207,11 +1217,11 @@ async fn accept(
 async fn connection(
     socket: TcpStream,
     peer: SocketAddr,
-    gateway: Rc<Gateway>,
-    registry: Option<Rc<Registry>>,
+    gateway: Arc<Gateway>,
+    registry: Option<Arc<Registry>>,
     mut stop: watch::Receiver<bool>,
     requested: watch::Sender<bool>,
-    voice: Rc<voice::Registry>,
+    voice: Arc<voice::Registry>,
 ) {
     // stand-in: native jail lookup supplies jailed and denies a jailed socket before HTTP.
     let peer = Peer {
@@ -1259,10 +1269,10 @@ pub(crate) mod identity;
 async fn answer(
     raw: HttpRequest<Incoming>,
     peer: Peer,
-    gateway: Rc<Gateway>,
-    registry: Option<Rc<Registry>>,
+    gateway: Arc<Gateway>,
+    registry: Option<Arc<Registry>>,
     requested: watch::Sender<bool>,
-    voice: Rc<voice::Registry>,
+    voice: Arc<voice::Registry>,
 ) -> Result<HttpResponse<WireBody>, hyper::Error> {
     if matches!(*raw.method(), hyper::Method::GET | hyper::Method::HEAD)
         && let Some(response) =
@@ -1443,18 +1453,18 @@ mod detached_tests {
             .build()
             .unwrap();
         tokio::task::LocalSet::new().block_on(&runtime, async {
-            let held = Rc::new(());
+            let held = Arc::new(());
             let task = held.clone();
             spawn_local(Box::pin(async move {
                 pending::<()>().await;
                 drop(task);
             }));
             tokio::task::yield_now().await;
-            assert_eq!(Rc::strong_count(&held), 2);
+            assert_eq!(Arc::strong_count(&held), 2);
             tokio::time::timeout(Duration::from_secs(1), stop_detached())
                 .await
                 .expect("the detached task stops within 1 s");
-            assert_eq!(Rc::strong_count(&held), 1);
+            assert_eq!(Arc::strong_count(&held), 1);
         });
     }
 }

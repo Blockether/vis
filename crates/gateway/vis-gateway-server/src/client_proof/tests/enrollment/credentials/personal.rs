@@ -4,7 +4,7 @@ use crate::{
     client_proof::{authority::Authority, session},
     identity_files::bootstrap::personal::{Membership, Personal, Policy},
 };
-use std::{fs, os::unix::fs::DirBuilderExt, path::Path};
+use std::{fs, os::unix::fs::DirBuilderExt, path::Path, sync::atomic::Ordering};
 use vis_gateway_core::membership::Role;
 use vis_store::{NavigationStore, NewSession, SessionStore};
 use vis_store_sqlite::SqliteStore;
@@ -204,10 +204,10 @@ fn two_devices_one_project_no_guest_or_implicit_restoration() {
     ] {
         assert!(enter(denied).is_err());
     }
-    struct Revocable(std::cell::Cell<bool>);
+    struct Revocable(std::sync::atomic::AtomicBool);
     impl Policy for Revocable {
         fn active(&self, gateway: IdentityId, human: IdentityId) -> Result<Membership, Invalid> {
-            if !self.0.get() {
+            if !self.0.load(Ordering::SeqCst) {
                 return Err(Invalid);
             }
             LIVE.active(gateway, human)
@@ -229,13 +229,13 @@ fn two_devices_one_project_no_guest_or_implicit_restoration() {
             LIVE.isolated(gateway, human, path)
         }
     }
-    let policy = Revocable(std::cell::Cell::new(true));
+    let policy = Revocable(std::sync::atomic::AtomicBool::new(true));
     let session = Personal::create_session(client(), &base, &policy, &other.id).unwrap();
     let result = Personal::history(client(), &base, &policy, &other.id, &session, |_, _| {
-        policy.0.set(false);
+        policy.0.store(false, Ordering::SeqCst);
         || panic!("published after removal")
     });
-    assert!(!policy.0.get());
+    assert!(!policy.0.load(Ordering::SeqCst));
     assert!(result.is_err());
     let key = root(b).join("sessions/secret.key");
     fs::remove_file(&key).unwrap();

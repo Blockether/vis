@@ -1,6 +1,7 @@
 //! One local turn owner per session. The store thread owns all SQLite calls.
 
 use std::collections::BTreeMap;
+use vis_codec::lock::Lock;
 use vis_llm::pricing as cost;
 mod audio;
 #[cfg(test)]
@@ -31,9 +32,11 @@ mod voice;
 use crate::{events::NativeEvents, server::NativeRandom, store::NativeStore};
 use serde_json::{Value, json};
 use std::{
-    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
-    rc::{Rc, Weak},
+    sync::{
+        Arc, Weak,
+        atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering},
+    },
 };
 use tokio::{
     sync::{Mutex, Notify, oneshot},
@@ -67,7 +70,7 @@ use vis_llm_providers::{
     ports::LocalFuture,
 };
 
-pub(crate) type LiveCapabilities = RefCell<Option<String>>;
+pub(crate) type LiveCapabilities = Lock<Option<String>>;
 
 /// A child that cannot read the context it inherited stops before the model.
 const CHECKPOINT_ERROR: &str = "Cannot read the context inherited from the parent session. No request was sent to the model. Try again.";
@@ -102,9 +105,9 @@ async fn parent_context(
 pub(crate) struct RuntimePrompt {
     pub(crate) runtime: vis_engine::prompt::Runtime,
     pub(crate) input: vis_engine::prompt::PromptInput,
-    pub(crate) live: Rc<LiveCapabilities>,
-    pub(crate) audit: Rc<FoldAudit>,
-    pub(crate) folds: Rc<vis_engine::fold::Ledger>,
+    pub(crate) live: Arc<LiveCapabilities>,
+    pub(crate) audit: Arc<FoldAudit>,
+    pub(crate) folds: Arc<vis_engine::fold::Ledger>,
 }
 
 /// The facts of one turn. A `/skill:` turn of a skill of a nested project runs
@@ -130,8 +133,8 @@ fn turn_root<'a>(session: &str, root: &'a str) -> Option<&'a str> {
     (plain && path != Path::new(session) && path.starts_with(session)).then_some(root)
 }
 
-pub(crate) trait Factories {
-    fn attach(&self, _gateway: &Rc<Gateway>) {}
+pub(crate) trait Factories: Send + Sync {
+    fn attach(&self, _gateway: &Arc<Gateway>) {}
     fn sweep_session_caches(&self) {}
     fn input_limit(&self, _: &canonical::Route, _: &driver::CallRequest) -> Option<i64> {
         None
@@ -154,8 +157,8 @@ pub(crate) use vis_engine::title::Titler;
 pub(crate) struct Execution {
     pub accepts_audio: Box<dyn Fn(&str) -> bool>,
     pub(crate) extension_command: Option<host_commands::ExtensionCommand>,
-    pub provider: Rc<dyn driver::Provider>,
-    pub tools: Rc<dyn driver::Tools>,
+    pub provider: Arc<dyn driver::Provider>,
+    pub tools: Arc<dyn driver::Tools>,
     pub request: canonical::CanonicalRequest,
     pub route: Option<canonical::Route>,
     pub source_key: String,
@@ -168,13 +171,13 @@ pub(crate) struct Execution {
 const SESSION_IDLE_MS: i64 = 5 * 60 * 1000;
 
 struct SessionSlot {
-    state: Rc<Mutex<Session>>,
+    state: Arc<Mutex<Session>>,
     released: bool,
 }
 
 impl SessionSlot {
     fn idle(&self) -> bool {
-        Rc::strong_count(&self.state) == 1
+        Arc::strong_count(&self.state) == 1
             && self.state.try_lock().is_ok_and(|session| {
                 session.live.is_none()
                     && session.goal.is_none()
@@ -187,11 +190,11 @@ impl SessionSlot {
 struct Session {
     loaded: bool,
     queue: SessionQueue,
-    live: Option<(String, Rc<Cancel>)>,
+    live: Option<(String, Arc<Cancel>)>,
     prediction: Option<tokio::task::AbortHandle>,
-    goal: Option<Rc<RefCell<goals::Active>>>,
-    settling: Option<Rc<Notify>>,
-    changed: Rc<Notify>,
+    goal: Option<Arc<Lock<goals::Active>>>,
+    settling: Option<Arc<Notify>>,
+    changed: Arc<Notify>,
     observations: HashMap<String, Observation>,
     cache: vis_engine::cache::Samples,
     cache_meter: usage::CacheMeter,
@@ -274,7 +277,7 @@ impl Session {
             prediction: None,
             goal: None,
             settling: None,
-            changed: Rc::new(Notify::new()),
+            changed: Arc::new(Notify::new()),
             observations: HashMap::new(),
             cache: Default::default(),
             cache_meter: Default::default(),
@@ -304,49 +307,49 @@ struct ActiveRun {
     automation: bool,
     turn_id: String,
     run_id: String,
-    cancel: Rc<Cancel>,
+    cancel: Arc<Cancel>,
     landed: bool,
     inspection: injection::Run,
 }
 
 struct Inner {
-    store: Rc<NativeStore>,
-    events: Rc<NativeEvents>,
-    clock: Rc<dyn WallClock>,
-    factories: Rc<dyn Factories>,
-    sessions: RefCell<HashMap<String, SessionSlot>>,
-    warmers: RefCell<HashMap<String, CacheWarmer>>,
-    injection: std::cell::OnceCell<injection::Guard>,
-    contexts: RefCell<HashMap<String, CouncilRun>>,
-    suspended: RefCell<HashMap<String, String>>,
-    gateway: RefCell<Weak<Gateway>>,
-    tasks: RefCell<JoinSet<()>>,
-    draining: Cell<bool>,
-    parked: Cell<usize>,
-    active: RefCell<HashMap<String, ActiveRun>>,
+    store: Arc<NativeStore>,
+    events: Arc<NativeEvents>,
+    clock: Arc<dyn WallClock>,
+    factories: Arc<dyn Factories>,
+    sessions: Lock<HashMap<String, SessionSlot>>,
+    warmers: Lock<HashMap<String, CacheWarmer>>,
+    injection: std::sync::OnceLock<injection::Guard>,
+    contexts: Lock<HashMap<String, CouncilRun>>,
+    suspended: Lock<HashMap<String, String>>,
+    gateway: Lock<Weak<Gateway>>,
+    tasks: Lock<JoinSet<()>>,
+    draining: AtomicBool,
+    parked: AtomicUsize,
+    active: Lock<HashMap<String, ActiveRun>>,
     /// Activations of direct blocks (POST /v1/sessions/:sid/run), as (session, activation).
-    blocks: RefCell<HashSet<(String, String)>>,
-    reserving: Cell<usize>,
-    force_park: Cell<bool>,
+    blocks: Lock<HashSet<(String, String)>>,
+    reserving: AtomicUsize,
+    force_park: AtomicBool,
     owner: vis_store::PendingOwner,
-    waiting_for_owner: Cell<bool>,
-    titling: Rc<vis_engine::title::Titling>,
-    vc: Rc<crate::host::vc::VcWatch>,
+    waiting_for_owner: AtomicBool,
+    titling: Arc<vis_engine::title::Titling>,
+    vc: Arc<crate::host::vc::VcWatch>,
 }
 #[derive(Clone)]
-pub(crate) struct NativeTurns(Rc<Inner>);
+pub(crate) struct NativeTurns(Arc<Inner>);
 impl NativeTurns {
-    pub(crate) fn vc(&self) -> &Rc<crate::host::vc::VcWatch> {
+    pub(crate) fn vc(&self) -> &Arc<crate::host::vc::VcWatch> {
         &self.0.vc
     }
 
     pub(crate) fn with_factories(
-        store: Rc<NativeStore>,
-        events: Rc<NativeEvents>,
-        clock: Rc<dyn WallClock>,
-        factories: Rc<dyn Factories>,
+        store: Arc<NativeStore>,
+        events: Arc<NativeEvents>,
+        clock: Arc<dyn WallClock>,
+        factories: Arc<dyn Factories>,
     ) -> Self {
-        Self(Rc::new(Inner {
+        Self(Arc::new(Inner {
             store,
             vc: crate::host::vc::VcWatch::new(events.clone()),
             events,
@@ -363,18 +366,18 @@ impl NativeTurns {
             suspended: Default::default(),
             gateway: Default::default(),
             tasks: Default::default(),
-            draining: Cell::new(false),
-            parked: Cell::new(0),
+            draining: AtomicBool::new(false),
+            parked: AtomicUsize::new(0),
             active: Default::default(),
             blocks: Default::default(),
-            reserving: Cell::new(0),
-            force_park: Cell::new(false),
-            waiting_for_owner: Cell::new(false),
-            titling: Rc::default(),
+            reserving: AtomicUsize::new(0),
+            force_park: AtomicBool::new(false),
+            waiting_for_owner: AtomicBool::new(false),
+            titling: Arc::default(),
         }))
     }
-    pub(crate) fn attach(&self, gateway: &Rc<Gateway>) {
-        self.0.gateway.replace(Rc::downgrade(gateway));
+    pub(crate) fn attach(&self, gateway: &Arc<Gateway>) {
+        self.0.gateway.replace(Arc::downgrade(gateway));
         self.0.factories.attach(gateway);
     }
     async fn open_council_context(
@@ -390,7 +393,7 @@ impl NativeTurns {
         {
             glog!(session = sid; "Cannot recover queued subagents: {error:?}");
         }
-        self.0.contexts.borrow_mut().insert(
+        self.0.contexts.lock().insert(
             sid.into(),
             CouncilRun {
                 parent: ParentContext {
@@ -414,14 +417,14 @@ impl NativeTurns {
         }
     }
 
-    fn gateway(&self) -> Option<Rc<Gateway>> {
-        self.0.gateway.borrow().upgrade()
+    fn gateway(&self) -> Option<Arc<Gateway>> {
+        self.0.gateway.lock().upgrade()
     }
-    fn session(&self, id: &str) -> Rc<Mutex<Session>> {
+    fn session(&self, id: &str) -> Arc<Mutex<Session>> {
         self.0.events.touch_session(id);
-        let mut sessions = self.0.sessions.borrow_mut();
+        let mut sessions = self.0.sessions.lock();
         let slot = sessions.entry(id.into()).or_insert_with(|| SessionSlot {
-            state: Rc::new(Mutex::new(Session::new(id))),
+            state: Arc::new(Mutex::new(Session::new(id))),
             released: false,
         });
         slot.state.clone()
@@ -431,7 +434,7 @@ impl NativeTurns {
         self.release_cache_warmer(sid);
         self.0.events.clear_session_metrics(sid);
         let idle = {
-            let mut sessions = self.0.sessions.borrow_mut();
+            let mut sessions = self.0.sessions.lock();
             sessions.get_mut(sid).is_none_or(|slot| {
                 slot.released = true;
                 slot.idle()
@@ -440,18 +443,18 @@ impl NativeTurns {
         // A root change can release host resources during a turn. Only a deleted
         // session may discard a queue slot that is still in use.
         let deleted = !idle && matches!(self.0.store.session_scope(sid.into()).await, Ok(None));
-        if deleted && let Some(run) = self.0.active.borrow().get(sid) {
+        if deleted && let Some(run) = self.0.active.lock().get(sid) {
             run.cancel.stop();
         }
         if deleted || (idle && self.0.events.release_session(sid)) {
-            self.0.suspended.borrow_mut().remove(sid);
+            self.0.suspended.lock().remove(sid);
             self.drop_session(sid);
         }
     }
 
     fn drop_session(&self, sid: &str) {
-        self.0.sessions.borrow_mut().remove(sid);
-        self.0.contexts.borrow_mut().remove(sid);
+        self.0.sessions.lock().remove(sid);
+        self.0.contexts.lock().remove(sid);
         self.0.events.touch_session(sid);
         self.release_cache_warmer(sid);
     }
@@ -466,7 +469,7 @@ impl NativeTurns {
         self.0.factories.sweep_session_caches();
         let now = self.0.clock.monotonic_ms();
         let mut ids = self.0.events.hub().tracked_sessions();
-        ids.extend(self.0.sessions.borrow().keys().cloned());
+        ids.extend(self.0.sessions.lock().keys().cloned());
         ids.sort_unstable();
         ids.dedup();
         for sid in ids {
@@ -475,7 +478,7 @@ impl NativeTurns {
     }
 
     fn reap_session(&self, sid: &str, now: u64, ttl_ms: u64) {
-        let sessions = self.0.sessions.borrow();
+        let sessions = self.0.sessions.lock();
         let slot = sessions.get(sid);
         if slot.is_some_and(|slot| !slot.idle()) {
             self.0.events.touch_session(sid);
@@ -487,7 +490,7 @@ impl NativeTurns {
             && self.0.events.release_session(sid)
         {
             if released {
-                self.0.suspended.borrow_mut().remove(sid);
+                self.0.suspended.lock().remove(sid);
             }
             self.drop_session(sid);
         }
@@ -495,12 +498,12 @@ impl NativeTurns {
 
     pub(crate) fn start_retention(&self) {
         let ttl = crate::host::retention_duration("VIS_SESSION_IDLE_TTL_MS", SESSION_IDLE_MS);
-        crate::server::spawn_local(Box::pin(Self::retention_loop(Rc::downgrade(&self.0), ttl)));
+        crate::server::spawn_local(Box::pin(Self::retention_loop(Arc::downgrade(&self.0), ttl)));
         let ttl = crate::host::retention_duration("VIS_FILE_INDEX_IDLE_TTL_MS", 600_000);
         let period = crate::host::retention_duration("VIS_FILE_INDEX_REAPER_INTERVAL_MS", 60_000);
         if !ttl.is_zero() && !period.is_zero() {
             crate::server::spawn_local(Box::pin(Self::index_retention_loop(
-                Rc::downgrade(&self.0),
+                Arc::downgrade(&self.0),
                 period,
                 ttl,
             )));
@@ -533,16 +536,11 @@ impl NativeTurns {
     }
 
     pub(crate) fn warmer(&self, sid: &str) -> CacheWarmer {
-        self.0
-            .warmers
-            .borrow_mut()
-            .entry(sid.into())
-            .or_default()
-            .clone()
+        self.0.warmers.lock().entry(sid.into()).or_default().clone()
     }
 
     pub(crate) fn release_cache_warmer(&self, sid: &str) {
-        if let Some(warmer) = self.0.warmers.borrow_mut().remove(sid) {
+        if let Some(warmer) = self.0.warmers.lock().remove(sid) {
             warmer.close();
         }
     }
@@ -596,7 +594,7 @@ impl NativeTurns {
     fn launch(
         &self,
         facts: SessionFacts,
-        state: Rc<Mutex<Session>>,
+        state: Arc<Mutex<Session>>,
         mut turn: Turn,
         run_id: String,
         mut execution: Execution,
@@ -607,15 +605,15 @@ impl NativeTurns {
         let sid = facts.session.id.clone();
         // Both normal launches and recovered turns pass through this boundary.
         if let Some(gw) = self.gateway() {
-            execution.provider = guard::guarded(execution.provider, Rc::downgrade(&gw), &sid);
+            execution.provider = guard::guarded(execution.provider, Arc::downgrade(&gw), &sid);
         }
         let warmer = self.warmer(&sid);
         warmer.disarm();
-        let cancel = Rc::new(Cancel::default());
-        if self.0.force_park.get() {
+        let cancel = Arc::new(Cancel::default());
+        if self.0.force_park.load(Ordering::SeqCst) {
             cancel.force_park()
         }
-        self.0.active.borrow_mut().insert(
+        self.0.active.lock().insert(
             sid.clone(),
             ActiveRun {
                 automation: turn.input.automation,
@@ -626,15 +624,15 @@ impl NativeTurns {
                 inspection: Default::default(),
             },
         );
-        let mut tasks = self.0.tasks.borrow_mut();
+        let mut tasks = self.0.tasks.lock();
         while tasks.try_join_next().is_some() {}
         tasks.spawn_local(async move {
             let id = turn.turn_id.clone();
-            let goal = Rc::new(RefCell::new(goals::Active::default()));
+            let goal = Arc::new(Lock::new(goals::Active::default()));
             {
                 let mut slot = state.lock().await;
                 if slot.queue.running() != Some(&id) || slot.live.is_some() {
-                    this.0.active.borrow_mut().remove(&sid);
+                    this.0.active.lock().remove(&sid);
                     return;
                 }
                 if slot
@@ -666,14 +664,14 @@ impl NativeTurns {
             // Council can label work for the leader without asking the user for input.
             let leader = child.as_ref().and_then(|row| row["leader_id"].as_str());
             let automated = turn.input.automation || leader.is_some_and(|id| {
-                this.0.active.borrow().get(id).is_some_and(|run| run.automation)
+                this.0.active.lock().get(id).is_some_and(|run| run.automation)
             });
             let public_work = !automated
                 && vis_gateway_core::store::context::interactive(&facts.session.channel, false);
             let interactive = public_work && child.is_none();
             let runtime = execution.runtime_prompt.as_ref().map(|prompt| prompt.runtime.clone());
-            let folds = execution.runtime_prompt.as_ref().map(|prompt| Rc::clone(&prompt.folds))
-                .or_else(|| execution.route.as_ref().map(|_| Rc::default()));
+            let folds = execution.runtime_prompt.as_ref().map(|prompt| Arc::clone(&prompt.folds))
+                .or_else(|| execution.route.as_ref().map(|_| Arc::default()));
             if let Some(folds) = &folds {
                 context_failed = context_failed.or(this.load_folds(&sid, folds).await.err());
             }
@@ -771,7 +769,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                 };
             turn.input.turn_features.get_or_insert_with(Default::default)
                 .entry("thinking_display").or_insert_with(|| json!(thinking_display(interactive && summaries)));
-            let base = std::sync::Arc::new(base);
+            let base = Arc::new(base);
             let (cache_state, cache) = if let Some(position) = turn.position
                 && let Some(baseline) = standing_fields
                 && execution.route.is_some()
@@ -783,12 +781,12 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                 let (state_id, prior) = this.0.store.prompt_cache(sid.clone(), id.clone()).await.unwrap_or_default();
                 let stable_count = base.messages.iter().take_while(|m| m.role == Role::System).count();
                 let cache = (stable_count > 0).then(|| Pending {
-                    prior: prior.map(Rc::new),
+                    prior: prior.map(Arc::new),
                     turn_position: position,
                     stable_count,
                     history_end,
                     summaries: Vec::new(),
-                    base: std::sync::Arc::clone(&base),
+                    base: Arc::clone(&base),
                     standing: Standing {block: standing.clone().unwrap_or_default(), baseline},
                 });
                 (state_id, cache)
@@ -806,41 +804,41 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
             audit.start(measured.as_ref());
             let policy = TurnPolicy {
                 turn_id: turn.turn_id.clone(),
-                sample: Cell::default(),
+                sample: Lock::default(),
                 accepts_audio: execution.accepts_audio,
                 turn_position: turn.position.unwrap_or(1),
-                measured: Cell::new(pressure::Measurement::load(measured, folds.as_ref().map(|f| f.revision()))),
+                measured: Lock::new(pressure::Measurement::load(measured, folds.as_ref().map(|f| f.revision()))),
                 audit,
                 host: this.clone(),
                 state: state.clone(),
                 sid: sid.clone(),
-                started: Cell::new(Some(ready)),
-                sent_at: Cell::default(),
+                started: Lock::new(Some(ready)),
+                sent_at: Lock::default(),
                 child: child.is_some(),
                 interactive,
                 logs,
                 voice,
-                claimed: Cell::new(false),
-                cursor: Cell::new(turn.council_entry_id.unwrap_or_default().saturating_sub(1)),
+                claimed: AtomicBool::new(false),
+                cursor: AtomicI64::new(turn.council_entry_id.unwrap_or_default().saturating_sub(1)),
                 trusted_task,
-                unacked: RefCell::default(),
-                context_sync: RefCell::new(vis_engine::context::ContextSync::new(replay.is_some())),
-                view_revision: RefCell::default(),
-                due: RefCell::default(),
-                delivered: RefCell::default(),
-                refused_requests: RefCell::default(),
+                unacked: Lock::default(),
+                context_sync: Lock::new(vis_engine::context::ContextSync::new(replay.is_some())),
+                view_revision: Lock::default(),
+                due: Lock::default(),
+                delivered: Lock::default(),
+                refused_requests: Lock::default(),
                 resumed: replay.is_some(),
                 sections,
                 roots,
-                turn_prompt: RefCell::default(),
+                turn_prompt: Lock::default(),
                 runtime,
                 cache_state,
                 cache,
                 goal,
                 folds,
-                images: RefCell::default(),
+                images: Lock::default(),
                 context_failed,
-                extension_command: RefCell::new(execution.extension_command.take()),
+                extension_command: Lock::new(execution.extension_command.take()),
                 prior,
             };
             let mut running = json!({
@@ -949,11 +947,11 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
             drop(execution.tools);
             drop(permit);
             this.0.events.clear_running_turn(&sid);
-            this.0.contexts.borrow_mut().remove(&sid);
+            this.0.contexts.lock().remove(&sid);
             let mut slot = state.lock().await;
             slot.live = None;
             slot.goal = None;
-            this.0.active.borrow_mut().remove(&sid);
+            this.0.active.lock().remove(&sid);
             let (landing, count, content) = match result {
                 Ok(RunResult::Terminal(value)) => (
                     match value.status {
@@ -967,7 +965,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                 ),
                 Ok(RunResult::Parked { .. }) => {
                     this.0.events.hub().park_started_attach_turn(&sid, &id);
-                    this.0.parked.set(this.0.parked.get() + 1);
+                    this.0.parked.fetch_add(1, Ordering::SeqCst);
                     return;
                 }
                 Err(error) => {
@@ -987,7 +985,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
             };
             this.0.events.clear_resumed(&sid);
             if landing != Landing::Suspended {
-                this.0.suspended.borrow_mut().remove(&sid);
+                this.0.suspended.lock().remove(&sid);
                 let _ = this
                     .0
                     .store
@@ -1003,7 +1001,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                 gw.team().end_watches(&sid);
             }
             if child.is_none()
-                && !this.0.draining.get()
+                && !this.0.draining.load(Ordering::SeqCst)
                 && let Some(source) = match landing {
                     Landing::UserCancelled => Some("parent-cancel"),
                     Landing::Failed => Some("parent-failed"),
@@ -1015,7 +1013,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                 slot = state.lock().await;
             }
             let mut queue = slot.queue.clone();
-            queue.set_draining(this.0.draining.get());
+            queue.set_draining(this.0.draining.load(Ordering::SeqCst));
             let answer = content.iter().rev().find(|part| part["type"] == "prose")
                 .and_then(|part| part["markdown"].as_str())
                 .map(|text| text.chars().take(3000).collect::<String>());
@@ -1153,11 +1151,11 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
         mut queue: SessionQueue,
         mut effects: QueueEffects,
         facts: &SessionFacts,
-        state: Rc<Mutex<Session>>,
+        state: Arc<Mutex<Session>>,
     ) -> Result<Option<oneshot::Receiver<()>>, ApiError> {
         let sid = &facts.session.id;
         let launch = effects.launch.as_deref().and_then(|id| queue.get(id));
-        if launch.is_some() && !self.0.draining.get() {
+        if launch.is_some() && !self.0.draining.load(Ordering::SeqCst) {
             self.follow_leader_root(sid).await?;
         }
         let current = if launch.is_some() {
@@ -1169,12 +1167,12 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
         let rooted = launch.and_then(|turn| turn_facts(facts, turn));
         let facts = rooted.as_ref().unwrap_or(facts);
         let execution = match launch.cloned() {
-            Some(turn) if !self.0.draining.get() => {
+            Some(turn) if !self.0.draining.load(Ordering::SeqCst) => {
                 Some(self.prepare_execution(facts, turn).await?)
             }
             _ => None,
         };
-        if self.0.draining.get() {
+        if self.0.draining.load(Ordering::SeqCst) {
             queue.defer_launch(self.wall_ms(), &mut effects);
         }
         let checkpoint = effects
@@ -1223,16 +1221,16 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
     }
 }
 
-struct Reserve<'a>(&'a Cell<usize>);
+struct Reserve<'a>(&'a AtomicUsize);
 impl<'a> Reserve<'a> {
-    fn new(count: &'a Cell<usize>) -> Self {
-        count.set(count.get() + 1);
+    fn new(count: &'a AtomicUsize) -> Self {
+        count.fetch_add(1, Ordering::SeqCst);
         Self(count)
     }
 }
 impl Drop for Reserve<'_> {
     fn drop(&mut self) {
-        self.0.set(self.0.get() - 1);
+        self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -1428,7 +1426,7 @@ impl Turns for NativeTurns {
     fn injection_risk(&self, sid: &str) -> bool {
         self.0
             .active
-            .borrow()
+            .lock()
             .get(sid)
             .is_some_and(|run| run.inspection.restricted())
     }
@@ -1440,7 +1438,7 @@ impl Turns for NativeTurns {
     fn parent_context(&self, sid: &str) -> Option<ParentContext> {
         self.0
             .contexts
-            .borrow()
+            .lock()
             .get(sid)
             .map(|ctx| ctx.parent.clone())
     }
@@ -1465,46 +1463,43 @@ impl Turns for NativeTurns {
     }
 
     fn waits_for_person(&self, sid: &str) -> bool {
-        self.0.suspended.borrow().contains_key(sid)
+        self.0.suspended.lock().contains_key(sid)
     }
 
     fn begin_block(&self, sid: &str, activation: &str) {
-        self.0
-            .blocks
-            .borrow_mut()
-            .insert((sid.into(), activation.into()));
+        self.0.blocks.lock().insert((sid.into(), activation.into()));
     }
 
     fn end_block(&self, sid: &str, activation: &str) {
         self.0
             .blocks
-            .borrow_mut()
+            .lock()
             .remove(&(sid.into(), activation.into()));
     }
 
     fn active_activation(&self, sid: &str, activation: &str) -> bool {
         self.0
             .active
-            .borrow()
+            .lock()
             .get(sid)
             .is_some_and(|active| active.turn_id == activation)
             || self
                 .0
                 .blocks
-                .borrow()
+                .lock()
                 .iter()
                 .any(|(session, held)| session == sid && held == activation)
     }
 
     fn council_source(&self, sid: &str, activation: &str) -> Option<Value> {
-        self.0.contexts.borrow().get(sid)?.source(activation)
+        self.0.contexts.lock().get(sid)?.source(activation)
     }
 
     fn council_members(&self) -> Vec<council::Member> {
-        let active = self.0.active.borrow();
+        let active = self.0.active.lock();
         self.0
             .contexts
-            .borrow()
+            .lock()
             .iter()
             // A stopped turn reads no more pings, although its tool can still unwind.
             .filter(|(sid, _)| active.get(*sid).is_none_or(|run| !run.cancel.stopped()))
@@ -1536,17 +1531,17 @@ impl Turns for NativeTurns {
     }
 
     fn running_count(&self) -> usize {
-        self.0.active.borrow().len() + self.0.reserving.get()
+        self.0.active.lock().len() + self.0.reserving.load(Ordering::SeqCst)
     }
 
     fn status_running_count(&self) -> usize {
         self.0
             .active
-            .borrow()
+            .lock()
             .values()
             .filter(|run| !run.landed)
             .count()
-            + self.0.reserving.get()
+            + self.0.reserving.load(Ordering::SeqCst)
     }
 
     fn drain(&self, timeout_ms: u64, grace_ms: u64) -> ApiFuture<'_, Drain> {
@@ -1621,7 +1616,7 @@ impl NativeTurns {
             .uuid()
             .ok_or_else(|| ApiError::new(500, "internal-error", "Cannot generate a turn ID."))?;
         let mut queue = slot.queue.clone();
-        queue.set_draining(self.0.draining.get());
+        queue.set_draining(self.0.draining.load(Ordering::SeqCst));
         let accepted = queue
             .submit_council(
                 Admission {
@@ -1701,9 +1696,9 @@ impl NativeTurns {
     /// Wake when a queued turn's edit hold runs out, so a closed editor never
     /// blocks the queue. A refreshed hold wakes the later watcher instead.
     fn watch_edit_hold(&self, sid: &str, expires_at: u64) {
-        let host = Rc::downgrade(&self.0);
+        let host = Arc::downgrade(&self.0);
         let sid = sid.to_owned();
-        self.0.tasks.borrow_mut().spawn_local(async move {
+        self.0.tasks.lock().spawn_local(async move {
             let Some(inner) = host.upgrade() else { return };
             Self(inner).sleep_until(expires_at).await;
             let Some(inner) = host.upgrade() else { return };
@@ -1733,7 +1728,7 @@ impl NativeTurns {
         }
         let now = self.wall_ms();
         let mut queue = slot.queue.clone();
-        queue.set_draining(self.0.draining.get());
+        queue.set_draining(self.0.draining.load(Ordering::SeqCst));
         let effects = queue.expire_edits(now);
         if effects.is_empty() {
             return Ok(());
@@ -1823,7 +1818,7 @@ impl NativeTurns {
         }
         let now = self.wall_ms();
         let mut queue = slot.queue.clone();
-        queue.set_draining(self.0.draining.get());
+        queue.set_draining(self.0.draining.load(Ordering::SeqCst));
         let mut effects = QueueEffects::default();
         let mut signal = None;
         let mut status = 200;
@@ -2098,7 +2093,7 @@ impl NativeTurns {
         // A queued turn that cannot be saved is not accepted.
         let queued = op == Operation::Submit
             && (value.get("status").and_then(Value::as_str) == Some("queued")
-                || self.0.draining.get());
+                || self.0.draining.load(Ordering::SeqCst));
         let started = self
             .transition(&mut slot, queue, effects, &session, state.clone())
             .await
@@ -2240,7 +2235,7 @@ impl driver::Journal for NativeTurns {
             for price in side.iter().filter_map(compaction::usage::SideCall::cost) {
                 cost.get_or_insert_default().add(price);
             }
-            let warmer = self.0.warmers.borrow().get(&run.session_id).cloned();
+            let warmer = self.0.warmers.lock().get(&run.session_id).cloned();
             let warms = if matches!(&record, Record::Step(step) if step.usage.is_some()) {
                 warmer
                     .as_ref()
@@ -2312,7 +2307,7 @@ impl driver::Journal for NativeTurns {
             if suspended {
                 self.0
                     .suspended
-                    .borrow_mut()
+                    .lock()
                     .insert(run.session_id.clone(), run.turn_id.clone());
             }
             if let Some(finish) = finish {
@@ -2346,7 +2341,7 @@ impl driver::Events for NativeTurns {
             let current = self
                 .0
                 .active
-                .borrow()
+                .lock()
                 .get(&run.session_id)
                 .is_some_and(|active| {
                     active.turn_id == run.turn_id && active.run_id == run.run_id && !active.landed
@@ -2370,7 +2365,7 @@ impl driver::Events for NativeTurns {
                 event.kind,
                 "turn.completed" | "turn.failed" | "turn.cancelled" | "turn.interrupted"
             ) {
-                if let Some(active) = self.0.active.borrow_mut().get_mut(&run.session_id)
+                if let Some(active) = self.0.active.lock().get_mut(&run.session_id)
                     && active.turn_id == run.turn_id
                 {
                     active.landed = true;
@@ -2534,11 +2529,7 @@ impl NativeTurns {
     }
 
     fn is_suspended(&self, sid: &str, tid: &str) -> bool {
-        self.0
-            .suspended
-            .borrow()
-            .get(sid)
-            .is_some_and(|id| id == tid)
+        self.0.suspended.lock().get(sid).is_some_and(|id| id == tid)
     }
 
     fn wall_ms(&self) -> u64 {
@@ -2547,7 +2538,7 @@ impl NativeTurns {
 }
 impl RuntimePrompt {
     fn render(&self, audience: prompt::Audience) -> Vec<prompt::Section> {
-        let override_runtime = self.live.borrow().as_ref().map(|body| {
+        let override_runtime = self.live.lock().as_ref().map(|body| {
             let mut runtime = self.runtime.clone();
             runtime.add_catalog(body);
             runtime
@@ -2562,47 +2553,47 @@ impl RuntimePrompt {
 
 struct TurnPolicy {
     turn_id: String,
-    sample: Cell<Option<vis_engine::title::ThreadSample>>,
+    sample: Lock<Option<vis_engine::title::ThreadSample>>,
     accepts_audio: Box<dyn Fn(&str) -> bool>,
     turn_position: u64,
     /// Token count and the fold revision the provider actually saw.
-    measured: Cell<pressure::Measurement>,
-    audit: Rc<FoldAudit>,
+    measured: Lock<pressure::Measurement>,
+    audit: Arc<FoldAudit>,
     host: NativeTurns,
-    state: Rc<Mutex<Session>>,
+    state: Arc<Mutex<Session>>,
     sid: String,
-    started: Cell<Option<oneshot::Sender<()>>>,
-    sent_at: Cell<Option<u64>>,
+    started: Lock<Option<oneshot::Sender<()>>>,
+    sent_at: Lock<Option<u64>>,
     child: bool,
     interactive: bool,
     /// The Council logs whose pings reach this turn.
     logs: Vec<String>,
     voice: bool,
-    claimed: Cell<bool>,
-    cursor: Cell<i64>,
+    claimed: AtomicBool,
+    cursor: AtomicI64,
     trusted_task: Option<i64>,
     /// The turn that showed these pings, and their entry ids.
-    unacked: RefCell<(String, Vec<i64>)>,
-    context_sync: RefCell<vis_engine::context::ContextSync>,
-    view_revision: RefCell<Option<crate::view_store::NotesRevision>>,
-    due: RefCell<Vec<i64>>,
+    unacked: Lock<(String, Vec<i64>)>,
+    context_sync: Lock<vis_engine::context::ContextSync>,
+    view_revision: Lock<Option<crate::view_store::NotesRevision>>,
+    due: Lock<Vec<i64>>,
     /// The queued input of the next step, and that step's position.
-    delivered: RefCell<(u64, Vec<Value>)>,
+    delivered: Lock<(u64, Vec<Value>)>,
     /// Open requests the answer gate refused once; the same set passes.
-    refused_requests: RefCell<Option<Vec<i64>>>,
+    refused_requests: Lock<Option<Vec<i64>>>,
     resumed: bool,
     sections: Vec<prompt::Section>,
     roots: Vec<Value>,
-    turn_prompt: RefCell<Option<prompt::Section>>,
+    turn_prompt: Lock<Option<prompt::Section>>,
     runtime: Option<Runtime>,
     cache_state: Option<String>,
     cache: Option<vis_engine::cache::Pending>,
-    goal: Rc<RefCell<goals::Active>>,
-    folds: Option<Rc<vis_engine::fold::Ledger>>,
-    images: RefCell<crate::store::ImageReplay>,
+    goal: Arc<Lock<goals::Active>>,
+    folds: Option<Arc<vis_engine::fold::Ledger>>,
+    images: Lock<crate::store::ImageReplay>,
     /// Stop before the provider if any required context could not be read.
     context_failed: Option<&'static str>,
-    extension_command: RefCell<Option<host_commands::ExtensionCommand>>,
+    extension_command: Lock<Option<host_commands::ExtensionCommand>>,
     prior: Option<crate::store::folds::Prior>,
 }
 impl TurnPolicy {
@@ -2625,7 +2616,7 @@ impl TurnPolicy {
             let mut fields = usage::health(
                 request,
                 &self.sections,
-                self.turn_prompt.borrow().as_ref(),
+                self.turn_prompt.lock().as_ref(),
                 budget,
                 tokens.input,
                 reply.continuation.exact_input_count.as_ref(),
@@ -2872,7 +2863,7 @@ impl driver::Policy for TurnPolicy {
     }
 
     fn park_requested(&self) -> bool {
-        self.host.0.draining.get()
+        self.host.0.draining.load(Ordering::SeqCst)
     }
 
     fn mask<'a>(&'a self, session: &'a str, text: &'a str) -> LocalFuture<'a, String> {
@@ -2892,7 +2883,7 @@ impl driver::Policy for TurnPolicy {
         run: &Run,
         turn: &Turn,
     ) -> Result<Option<vis_engine::reducer::Outcome>, RunError> {
-        let command = self.extension_command.borrow_mut().take();
+        let command = self.extension_command.lock().take();
         if let Some(command) = command {
             return host_commands::run_extension(self, run, turn, command)
                 .await
@@ -2989,7 +2980,7 @@ impl driver::Policy for TurnPolicy {
                 .await
                 .is_ok()
         {
-            self.cursor.set(self.cursor.get().max(after));
+            self.cursor.fetch_max(after, Ordering::SeqCst);
         }
     }
 
@@ -3043,8 +3034,10 @@ impl driver::Policy for TurnPolicy {
         // Only accepted requests with bound thinking retain the reminder in this turn.
         let count = request.request.messages.len();
         self.project_pressure(&mut request);
-        self.audit.hint.set(request.request.messages.len() > count);
-        self.images.borrow().project(&mut request);
+        self.audit
+            .hint
+            .store(request.request.messages.len() > count, Ordering::SeqCst);
+        self.images.lock().project(&mut request);
         if !request
             .request
             .messages
@@ -3074,7 +3067,7 @@ impl driver::Policy for TurnPolicy {
         provider: &dyn driver::Provider,
         request: &driver::CallRequest,
     ) -> Result<bool, RunError> {
-        if self.view_revision.borrow().is_none() {
+        if self.view_revision.lock().is_none() {
             return Err(RunError::Store("Cannot read app notes.".into()));
         }
         // The driver runs this once per iteration, outside the retry loop.
@@ -3110,7 +3103,7 @@ impl driver::Policy for TurnPolicy {
 
     fn before_send(&self, request: &driver::CallRequest) {
         self.sent_at.set(Some(self.host.wall_ms()));
-        if let Some(value) = self.host.0.contexts.borrow_mut().get_mut(&self.sid) {
+        if let Some(value) = self.host.0.contexts.lock().get_mut(&self.sid) {
             value.iteration = Some(request.iteration);
             value.parent.route = request.route.as_ref().map(|route| ModelPin {
                 provider: route.provider.clone(),
@@ -3139,7 +3132,7 @@ impl driver::Policy for TurnPolicy {
             AgentClaim::Cancelled => return Ok(Claim::Refused(ClaimRefusal::Cancelled)),
             AgentClaim::Missing => return Ok(Claim::Refused(ClaimRefusal::Missing)),
         }
-        if !self.claimed.replace(true)
+        if !self.claimed.swap(true, Ordering::SeqCst)
             && let Some(gw) = self.host.gateway()
             && let Ok(Some(row)) = store.agent_get(self.sid.clone()).await
             && let Err(error) = agents::child_started(&gw, &row).await
@@ -3152,10 +3145,10 @@ impl driver::Policy for TurnPolicy {
     async fn answer_gate(&self, _candidate: &[Value]) -> AnswerGate {
         if self.interactive
             && !self.child
-            && self
-                .host
-                .gateway()
-                .is_some_and(|gw| gw.team().has_open_question(&self.sid, self.cursor.get()))
+            && self.host.gateway().is_some_and(|gw| {
+                gw.team()
+                    .has_open_question(&self.sid, self.cursor.load(Ordering::SeqCst))
+            })
         {
             return AnswerGate::Suspend;
         }
@@ -3181,11 +3174,11 @@ impl driver::Policy for TurnPolicy {
             self.host
                 .0
                 .active
-                .borrow()
+                .lock()
                 .get(sid)
                 .map(|active| !active.cancel.stopped())
         });
-        let turn = self.unacked.borrow().0.clone();
+        let turn = self.unacked.lock().0.clone();
         if !matches!(gate, AnswerGate::Accept) || self.logs.is_empty() || turn.is_empty() {
             return gate;
         }
@@ -3199,7 +3192,7 @@ impl driver::Policy for TurnPolicy {
             return gate;
         };
         let open: Vec<i64> = rows.iter().filter_map(|r| r["entry_id"].as_i64()).collect();
-        open_requests_gate(&open, &mut self.refused_requests.borrow_mut())
+        open_requests_gate(&open, &mut self.refused_requests.lock())
     }
 
     fn answer_block_id(&self) -> Option<String> {
@@ -3213,7 +3206,7 @@ impl driver::Policy for TurnPolicy {
 
     fn confirmed(&self, iteration: u64, _: usize, wire: &canonical::CanonicalRequest) {
         self.audit.images.replace(self.images.take());
-        let sent = self.context_sync.borrow_mut().confirm(iteration, |note| {
+        let sent = self.context_sync.lock().confirm(iteration, |note| {
             includes_context(&wire.messages, iteration, note)
         });
         if let (Some(gw), Some(update)) = (self.host.gateway(), sent) {
@@ -3225,7 +3218,7 @@ impl driver::Policy for TurnPolicy {
         let checked_at = std::time::Instant::now();
         if self
             .view_revision
-            .borrow()
+            .lock()
             .as_ref()
             .is_none_or(|revision| !revision.is_current(checked_at))
         {
@@ -3233,19 +3226,15 @@ impl driver::Policy for TurnPolicy {
                 self.view_revision.take();
                 return Err(RunError::Store("Cannot read app notes.".into()));
             };
-            self.context_sync.borrow_mut().replace_apps(rows);
+            self.context_sync.lock().replace_apps(rows);
             self.view_revision
                 .replace(Some(crate::view_store::NotesRevision::new(
                     revision, checked_at,
                 )));
         }
-        let sample = index == 1
-            || self
-                .context_sync
-                .borrow()
-                .needs_sample(self.folds.as_deref());
+        let sample = index == 1 || self.context_sync.lock().needs_sample(self.folds.as_deref());
         let update = self.shell_update(sample).await;
-        let note = self.context_sync.borrow_mut().prepare(
+        let note = self.context_sync.lock().prepare(
             self.turn_position,
             index,
             self.folds.as_deref(),
@@ -3275,7 +3264,7 @@ impl driver::Policy for TurnPolicy {
         {
             let mut previews = Vec::new();
             let mut ids = Vec::new();
-            let last_due = self.due.borrow().clone();
+            let last_due = self.due.lock().clone();
             let mut candidates = last_due.clone();
             let mut bytes = 2;
             let now = i64::try_from(self.host.wall_ms()).unwrap_or(i64::MAX);
@@ -3502,15 +3491,15 @@ mod tests {
             .facts
             .session
             .id;
-        let store = Rc::new(store);
-        let clock = Rc::new(ManualClock::new(900));
-        let events = Rc::new(NativeEvents::new(
+        let store = Arc::new(store);
+        let clock = Arc::new(ManualClock::new(900));
+        let events = Arc::new(NativeEvents::new(
             &home,
             "local".into(),
             store.clone(),
             clock.clone(),
         ));
-        let turns = NativeTurns::with_factories(store, events, clock, Rc::new(NoExecution));
+        let turns = NativeTurns::with_factories(store, events, clock, Arc::new(NoExecution));
         let before = turns.active_activation(&sid, "block");
         turns.begin_block(&sid, "block");
         let held = (
@@ -3560,39 +3549,40 @@ mod tests {
             .facts
             .session
             .id;
-        let store = Rc::new(store);
-        let clock = Rc::new(ManualClock::new(900));
-        let events = Rc::new(NativeEvents::new(
+        let store = Arc::new(store);
+        let clock = Arc::new(ManualClock::new(900));
+        let events = Arc::new(NativeEvents::new(
             &home,
             "local".into(),
             store.clone(),
             clock.clone(),
         ));
-        let turns = NativeTurns::with_factories(store, events, clock.clone(), Rc::new(NoExecution));
+        let turns =
+            NativeTurns::with_factories(store, events, clock.clone(), Arc::new(NoExecution));
         drop(turns.session("idle"));
         drop(turns.session("released"));
         turns.release_session("released").await;
-        assert!(!turns.0.sessions.borrow().contains_key("released"));
+        assert!(!turns.0.sessions.lock().contains_key("released"));
         let held = turns.session("deleted");
         turns.release_session("deleted").await;
-        assert!(!turns.0.sessions.borrow().contains_key("deleted"));
+        assert!(!turns.0.sessions.lock().contains_key("deleted"));
         drop(held);
         turns.sweep_idle();
         clock.advance(SESSION_IDLE_MS.unsigned_abs());
         turns.sweep_idle();
-        assert!(turns.0.sessions.borrow().is_empty());
+        assert!(turns.0.sessions.lock().is_empty());
         let run = Run {
             session_id: sid.clone(),
             turn_id: "turn".into(),
             run_id: "run".into(),
         };
-        turns.0.active.borrow_mut().insert(
+        turns.0.active.lock().insert(
             sid.clone(),
             ActiveRun {
                 automation: false,
                 turn_id: run.turn_id.clone(),
                 run_id: run.run_id.clone(),
-                cancel: Rc::new(Cancel::default()),
+                cancel: Arc::new(Cancel::default()),
                 landed: false,
                 inspection: Default::default(),
             },
@@ -3624,7 +3614,7 @@ mod tests {
     #[test]
     fn idle_session_does_not_evict_a_borrowed_slot_or_running_turn() {
         let slot = SessionSlot {
-            state: Rc::new(Mutex::new(Session::new("session"))),
+            state: Arc::new(Mutex::new(Session::new("session"))),
             released: false,
         };
         assert!(slot.idle());
@@ -3732,7 +3722,7 @@ mod tests {
     #[test]
     fn runtime_prompt_renders_with_the_capabilities_at_turn_start() {
         use vis_engine::prompt::{Audience, PromptInput, Runtime};
-        let live = Rc::new(RefCell::new(None));
+        let live = Arc::new(Lock::new(None));
         let prompt = RuntimePrompt {
             runtime: Runtime {
                 id: "sample".into(),
@@ -3745,8 +3735,8 @@ mod tests {
             },
             input: PromptInput::default(),
             live: live.clone(),
-            audit: Rc::default(),
-            folds: Rc::default(),
+            audit: Arc::default(),
+            folds: Arc::default(),
         };
         let initial = prompt.render(Audience::Leader);
         live.replace(Some("Live tool rules".into()));
@@ -3904,7 +3894,7 @@ mod wire_tests {
 /// Mask with what this gateway holds when the store fails. Without the jail nothing
 /// is masked.
 fn fallback_mask(gateway: &Gateway, session: &str, text: &str) -> String {
-    let mut secrets = gateway.secrets().borrow_mut();
+    let mut secrets = gateway.secrets().lock();
     if !secrets.is_jailed(session) {
         return text.to_owned();
     }

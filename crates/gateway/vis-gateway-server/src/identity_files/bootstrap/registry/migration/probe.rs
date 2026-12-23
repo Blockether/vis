@@ -23,7 +23,7 @@ struct Probe<'a> {
     source: &'a Migration<'a>,
     target: Target,
     session: &'a str,
-    result: std::cell::OnceCell<MigratedSession>,
+    result: std::sync::OnceLock<MigratedSession>,
 }
 
 impl ActivationHost for Probe<'_> {
@@ -100,7 +100,7 @@ impl Migration<'_> {
                 source: self,
                 target,
                 session,
-                result: std::cell::OnceCell::new(),
+                result: std::sync::OnceLock::new(),
             };
             startup.activated(self.home, &probe).map_err(|_| Invalid)?;
             Ok(move || probe.result.into_inner().ok_or(Invalid))

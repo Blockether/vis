@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use std::{fs, rc::Rc};
+use std::{fs, sync::Arc};
 use vis_contract::{Method, routes::ROUTES};
 use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request, Response, handler_for,
@@ -10,21 +10,21 @@ use vis_gateway_core::{
 const VERSION: &str = "26";
 const TOKEN: &str = "sekret";
 
-fn fixture(config: Config, readiness: Readiness) -> (Gateway, Rc<ManualClock>) {
-    let clock = Rc::new(ManualClock::new(1_000));
+fn fixture(config: Config, readiness: Readiness) -> (Gateway, Arc<ManualClock>) {
+    let clock = Arc::new(ManualClock::new(1_000));
     let gateway = Gateway::new(
         config,
         Ports {
             clock: clock.clone(),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         readiness,
     );
     (gateway, clock)
 }
 
-fn open() -> (Gateway, Rc<ManualClock>) {
+fn open() -> (Gateway, Arc<ManualClock>) {
     fixture(
         Config {
             token: TOKEN.into(),
@@ -705,7 +705,7 @@ fn managed_idle_requires_readiness_and_either_age_or_a_released_lease() {
 
 #[test]
 fn ended_leases_release_host_and_store_resources_once() {
-    use std::cell::RefCell;
+    use vis_codec::lock::Lock;
     use vis_gateway_core::{
         ports::LocalBoxFuture,
         services::{Services, SessionHost},
@@ -713,12 +713,12 @@ fn ended_leases_release_host_and_store_resources_once() {
     };
 
     #[derive(Default)]
-    struct Cleanup(RefCell<Vec<(&'static str, String)>>);
+    struct Cleanup(Lock<Vec<(&'static str, String)>>);
     impl Store for Cleanup {
         fn release_leases(&self, ids: Vec<String>) -> LocalBoxFuture<'_, ()> {
             Box::pin(async move {
                 self.0
-                    .borrow_mut()
+                    .lock()
                     .extend(ids.into_iter().map(|id| ("store", id)));
             })
         }
@@ -726,20 +726,18 @@ fn ended_leases_release_host_and_store_resources_once() {
     impl SessionHost for Cleanup {
         fn release_leases(&self, ids: Vec<String>) -> LocalBoxFuture<'_, ()> {
             Box::pin(async move {
-                self.0
-                    .borrow_mut()
-                    .extend(ids.into_iter().map(|id| ("host", id)));
+                self.0.lock().extend(ids.into_iter().map(|id| ("host", id)));
             })
         }
     }
 
-    let cleanup = Rc::new(Cleanup::default());
+    let cleanup = Arc::new(Cleanup::default());
     let gateway = Gateway::with_services(
         Config::default(),
         Ports {
-            clock: Rc::new(ManualClock::new(1_000)),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::new(1_000)),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
@@ -766,7 +764,7 @@ fn ended_leases_release_host_and_store_resources_once() {
         ready(gateway.release_lease_resources(ids));
     }
     assert_eq!(
-        *cleanup.0.borrow(),
+        *cleanup.0.lock(),
         [replaced, removed, reaped]
             .into_iter()
             .flat_map(|id| [("store", id.clone()), ("host", id)])
@@ -920,7 +918,7 @@ impl vis_gateway_core::store::Store for TicketStore {
 
 #[test]
 fn media_tickets_admit_only_the_signed_action_and_path() {
-    let clock = Rc::new(ManualClock::new(1_000));
+    let clock = Arc::new(ManualClock::new(1_000));
     let open = || {
         Gateway::with_services(
             Config {
@@ -930,12 +928,12 @@ fn media_tickets_admit_only_the_signed_action_and_path() {
             },
             Ports {
                 clock: clock.clone(),
-                random: Rc::new(CountedIds::default()),
-                spawner: Rc::new(InlineSpawner),
+                random: Arc::new(CountedIds::default()),
+                spawner: Arc::new(InlineSpawner),
             },
             Readiness::Ready,
             vis_gateway_core::services::Services {
-                store: Rc::new(TicketStore),
+                store: Arc::new(TicketStore),
                 ..Default::default()
             },
         )

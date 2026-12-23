@@ -5,7 +5,8 @@ use super::{
     WrappingKey, Zeroizing,
 };
 use argon2::{Algorithm, Argon2, Block, Params, Version};
-use std::{cell::Cell, sync::Mutex};
+use std::sync::Mutex;
+use vis_codec::lock::Lock;
 use zeroize::Zeroize;
 
 #[cfg(test)]
@@ -38,7 +39,7 @@ pub struct Passphrase {
     slot: Slot,
     salt: [u8; SALT],
     key: WrappingKey,
-    state: Cell<State>,
+    state: Lock<State>,
 }
 
 impl std::fmt::Debug for Passphrase {
@@ -128,7 +129,7 @@ impl Passphrase {
             slot,
             salt,
             key,
-            state: Cell::new(state),
+            state: Lock::new(state),
         })
     }
 }

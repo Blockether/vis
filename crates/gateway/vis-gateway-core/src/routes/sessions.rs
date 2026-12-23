@@ -158,8 +158,8 @@ fn runtimes<'a>(g: &'a Gateway, request: &'a Request, _: Params<'a>) -> ApiFutur
 /// Authority for one direct block. Only request admission can produce it.
 /// The binding identifies a credential; it never contains the credential itself.
 pub struct VerifiedBlock {
-    instance: std::rc::Weak<()>,
-    live: std::rc::Weak<()>,
+    instance: std::sync::Weak<()>,
+    live: std::sync::Weak<()>,
     gateway: String,
     subject: String,
     client: String,
@@ -178,7 +178,7 @@ impl VerifiedBlock {
     ) -> Result<(), ApiError> {
         if self
             .instance
-            .ptr_eq(&std::rc::Rc::downgrade(&gateway.block_instance))
+            .ptr_eq(&std::sync::Arc::downgrade(&gateway.block_instance))
             && self.live.strong_count() != 0
             && self.session == session
             && self.activation == activation
@@ -273,10 +273,10 @@ fn run_block<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a,
             activation: &activation,
         };
         let (result, is_error) = if let Some((gateway, subject, client, credential_id)) = actor {
-            let live = std::rc::Rc::new(());
+            let live = std::sync::Arc::new(());
             let authority = VerifiedBlock {
-                instance: std::rc::Rc::downgrade(&g.block_instance),
-                live: std::rc::Rc::downgrade(&live),
+                instance: std::sync::Arc::downgrade(&g.block_instance),
+                live: std::sync::Arc::downgrade(&live),
                 gateway,
                 subject,
                 client,
@@ -868,7 +868,7 @@ pub(super) async fn remove_tree(g: &Gateway, id: String) -> Result<(), ApiError>
     g.services().events.deleted(&deleted).await;
     for id in deleted {
         // The store deleted the secrets of the session with it.
-        g.secrets().borrow_mut().unload(&id);
+        g.secrets().lock().unload(&id);
         release_deleted(g, id).await;
     }
     Ok(())
@@ -1781,17 +1781,17 @@ mod usage_tests {
             services::Services,
             testing::{CountedIds, InlineSpawner, ManualClock},
         };
-        use std::rc::Rc;
+        use std::sync::Arc;
         Gateway::with_services(
             Config::default(),
             Ports {
-                clock: Rc::new(ManualClock::default()),
-                random: Rc::new(CountedIds::default()),
-                spawner: Rc::new(InlineSpawner),
+                clock: Arc::new(ManualClock::default()),
+                random: Arc::new(CountedIds::default()),
+                spawner: Arc::new(InlineSpawner),
             },
             Readiness::Ready,
             Services {
-                store: Rc::new(Child),
+                store: Arc::new(Child),
                 ..Services::default()
             },
         )

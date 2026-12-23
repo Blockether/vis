@@ -3676,6 +3676,7 @@ version = "1.10.0"
 name = "vis-codec"
 version = "1.10.0"
 dependencies = [
+ "parking_lot",
  "ring",
  "ruzstd",
  "serde_json",

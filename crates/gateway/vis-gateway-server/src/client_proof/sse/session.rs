@@ -2,7 +2,7 @@
 //! never share the global journal or let a peer choose the publication SID.
 use super::{Approved, Feed, Invalid, Parties, Target};
 use crate::client_proof::{credentials::Credential, session::Sessions};
-use std::rc::Rc;
+use std::sync::{Arc, atomic::Ordering};
 use tokio::net::UnixStream;
 use vis_events::{Hub, Kind, Sse, StreamClock};
 use vis_gateway_core::events::ByteStream;
@@ -15,11 +15,11 @@ pub struct Attachment<'a, R> {
     credential: &'a Credential,
     target: Target,
     sid: String,
-    detached: std::cell::Cell<bool>,
-    generation: Rc<()>,
+    detached: std::sync::atomic::AtomicBool,
+    generation: Arc<()>,
     access: &'a Live,
     hub: Hub,
-    clock: Rc<dyn StreamClock>,
+    clock: Arc<dyn StreamClock>,
 }
 impl<R> std::fmt::Debug for Attachment<'_, R> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -35,7 +35,7 @@ impl<R: Approved> Sessions<'_, R> {
         parties: &Parties<'_>,
         sid: &str,
         access: &'a Live,
-        clock: Rc<dyn StreamClock>,
+        clock: Arc<dyn StreamClock>,
     ) -> Result<Attachment<'a, R>, Invalid> {
         self.authority.dispatch(credential, target, parties, || {
             self.binding(target)?
@@ -54,7 +54,7 @@ impl<R: Approved> Sessions<'_, R> {
                     credential,
                     target,
                     sid: sid.into(),
-                    detached: std::cell::Cell::new(false),
+                    detached: std::sync::atomic::AtomicBool::new(false),
                     generation,
                     access,
                     hub,
@@ -68,13 +68,13 @@ impl<R: Approved> Sessions<'_, R> {
 impl<R: Approved> Attachment<'_, R> {
     /// Permanently retire this watch, including already queued replay frames.
     pub fn detach(&self) {
-        self.detached.set(true);
+        self.detached.store(true, Ordering::SeqCst);
     }
 
     fn check(&self, target: Target) -> Result<(), Invalid> {
-        if self.detached.get()
+        if self.detached.load(Ordering::SeqCst)
             || self.target != target
-            || !Rc::ptr_eq(&self.access.epoch(target)?, &self.generation)
+            || !Arc::ptr_eq(&self.access.epoch(target)?, &self.generation)
         {
             return Err(Invalid);
         }

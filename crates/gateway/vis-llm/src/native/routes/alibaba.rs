@@ -73,7 +73,7 @@ impl Routes {
     ) -> Value {
         let previous = self
             .reports
-            .borrow()
+            .lock()
             .get(id)
             .and_then(|entry| entry.last_good.clone());
         // Bound both attempts together, including sign-in and the retry delay.
@@ -114,7 +114,7 @@ impl Routes {
             };
             let answer = alibaba_console::parse_usage(id, code, &body);
             if answer == Answer::SignedOut {
-                self.console.borrow_mut().remove(id);
+                self.console.lock().remove(id);
             }
             if answer == Answer::SignedOut && was_cached {
                 continue;
@@ -135,7 +135,7 @@ impl Routes {
     ) -> Result<(String, bool), Value> {
         let cached = self
             .console
-            .borrow()
+            .lock()
             .get(id)
             .filter(|(minted_by, token)| *minted_by == key.id && wall < token.expires_at_ms)
             .map(|(_, token)| token.token.clone());
@@ -151,7 +151,7 @@ impl Routes {
         let token = alibaba_console::parse_token(code, &body, wall)
             .ok_or_else(|| limits::console_report(id, Answer::Rejected(code), wall))?;
         self.console
-            .borrow_mut()
+            .lock()
             .insert(id.into(), (key.id.clone(), token.clone()));
         Ok((token.token, false))
     }
@@ -168,7 +168,7 @@ impl Routes {
         let _gate = self.console_gate.lock().await;
         let cached = self
             .sts
-            .borrow()
+            .lock()
             .get(id)
             .filter(|(_, ends)| wall < ends.saturating_sub(STS_EARLY_MS))
             .map(|(key, _)| key.clone());
@@ -194,7 +194,7 @@ impl Routes {
                 .map_err(|_| empty_report(id, "error", wall))?;
             match oauth::parse_sts(code, &body, wall) {
                 Ok((key, ends)) => {
-                    self.sts.borrow_mut().insert(id.into(), (key.clone(), ends));
+                    self.sts.lock().insert(id.into(), (key.clone(), ends));
                     return Ok(key);
                 }
                 Err(401) if attempt == 0 => {}
@@ -240,7 +240,7 @@ impl Routes {
     /// sign-out. They share one Alibaba Cloud sign-in.
     pub(super) fn forget_console(&self) {
         for id in PROVIDERS {
-            self.sts.borrow_mut().remove(id);
+            self.sts.lock().remove(id);
             self.flush(id);
         }
     }

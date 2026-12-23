@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use std::rc::Rc;
+use std::sync::{Arc, atomic::Ordering};
 use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request,
     extensions::{Channel, Host, Keybinding, Reload, ReloadTarget, client},
@@ -116,14 +116,14 @@ fn setup() -> Gateway {
             ..Config::default()
         },
         Ports {
-            clock: Rc::new(ManualClock::default()),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::default()),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
-            store: Rc::new(Sessions),
-            extensions: Rc::new(Extensions),
+            store: Arc::new(Sessions),
+            extensions: Arc::new(Extensions),
             ..Services::default()
         },
     )
@@ -153,9 +153,9 @@ fn call(g: &Gateway, method: &str, path: &str, lease: &str, body: Value, status:
 
 #[derive(Default)]
 struct AppHost {
-    gateway: std::cell::RefCell<std::rc::Weak<Gateway>>,
-    title_changed: std::cell::Cell<bool>,
-    launches: std::cell::Cell<usize>,
+    gateway: vis_codec::lock::Lock<std::sync::Weak<Gateway>>,
+    title_changed: std::sync::atomic::AtomicBool,
+    launches: std::sync::atomic::AtomicUsize,
 }
 
 #[derive(Debug)]
@@ -179,7 +179,7 @@ impl vis_gateway_core::views::ViewHost for AppHost {
     ) -> ApiFuture<'a, Vec<vis_gateway_core::views::AppLauncher>> {
         assert_eq!(facts.session.id, SID);
         assert_eq!(role, "leader");
-        let title = if self.title_changed.get() {
+        let title = if self.title_changed.load(Ordering::SeqCst) {
             "Updated Studio"
         } else {
             "Studio"
@@ -200,15 +200,15 @@ impl vis_gateway_core::views::ViewHost for AppHost {
             assert_eq!(call.extension, "fixture");
             assert_eq!(call.hook, "apps/studio");
             assert!(call.view_id.is_empty());
-            self.launches.set(self.launches.get() + 1);
-            let gateway = self.gateway.borrow().upgrade().unwrap();
+            self.launches.fetch_add(1, Ordering::SeqCst);
+            let gateway = self.gateway.lock().upgrade().unwrap();
             gateway
                 .views()
                 .extension_live(
                     &gateway,
                     Some(SID),
                     &call.extension,
-                    Rc::new(AppBinding),
+                    Arc::new(AppBinding),
                     json!({"op":"open", "view":{"title":"Studio", "key":call.key,
                     "placement":"attachment", "nodes":load_fixture("view")["live"]["nodes"]}}),
                 )
@@ -220,32 +220,32 @@ impl vis_gateway_core::views::ViewHost for AppHost {
 
 #[test]
 fn a_declared_session_app_lists_before_opening_and_reuses_its_view() {
-    let host = Rc::new(AppHost::default());
-    let gateway = Rc::new(Gateway::with_services(
+    let host = Arc::new(AppHost::default());
+    let gateway = Arc::new(Gateway::with_services(
         Config {
             token: "test-token".into(),
             ..Config::default()
         },
         Ports {
-            clock: Rc::new(ManualClock::new(10_000)),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::new(10_000)),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
-            store: Rc::new(Sessions),
+            store: Arc::new(Sessions),
             views: host.clone(),
             ..Services::default()
         },
     ));
-    *host.gateway.borrow_mut() = Rc::downgrade(&gateway);
+    *host.gateway.lock() = Arc::downgrade(&gateway);
     let route = format!("/v1/sessions/{SID}/app-launchers");
     let list = || call(&gateway, "GET", &route, "", Value::Null, 200);
     let first = list();
     assert_schema("gateway", "session_app_launchers", &first);
     assert_eq!(first["apps"][0]["title"], "Studio");
     assert!(first["apps"][0]["view_id"].is_null());
-    assert_eq!(host.launches.get(), 0);
+    assert_eq!(host.launches.load(Ordering::SeqCst), 0);
     call(
         &gateway,
         "POST",
@@ -267,8 +267,8 @@ fn a_declared_session_app_lists_before_opening_and_reuses_its_view() {
     let opened = open();
     assert_schema("gateway", "session_app_launched", &opened);
     assert_eq!(open(), opened);
-    assert_eq!(host.launches.get(), 1);
-    host.title_changed.set(true);
+    assert_eq!(host.launches.load(Ordering::SeqCst), 1);
+    host.title_changed.store(true, Ordering::SeqCst);
     let refreshed = list();
     assert_eq!(refreshed["apps"][0]["title"], "Updated Studio");
     assert_eq!(refreshed["apps"][0]["view_id"], opened["view_id"]);

@@ -111,7 +111,7 @@ pub struct Account {
     pub is_primary: bool,
 }
 
-pub trait Credentials {
+pub trait Credentials: Send + Sync {
     /// A rejected lease is given only for a forced refresh. Do not refresh it
     /// twice if another caller already replaced it.
     fn resolve<'a>(

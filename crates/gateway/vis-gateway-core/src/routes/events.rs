@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
     pin::Pin,
-    rc::Rc,
+    sync::Arc,
     task::{Context, Poll},
 };
 use vis_codec::sse;
@@ -57,7 +57,7 @@ pub type ValueStream = Pin<Box<dyn Stream<Item = Value>>>;
 
 /// The producer must check ownership, including the named SDK lease for View
 /// and topic streams. Authorization cannot be replaced with a path check.
-pub trait Sources: std::fmt::Debug {
+pub trait Sources: std::fmt::Debug + Send + Sync {
     /// Cancel private streams, subscriptions and input receipts of this lease.
     fn release_client(&self, _id: &str) {}
 
@@ -76,7 +76,7 @@ pub trait Sources: std::fmt::Debug {
         _request: &'a Request,
         _sid: Option<&'a str>,
         _id: &'a str,
-    ) -> LocalBoxFuture<'a, Result<Rc<dyn ViewReader>, ApiError>> {
+    ) -> LocalBoxFuture<'a, Result<Arc<dyn ViewReader>, ApiError>> {
         Box::pin(async {
             Err(ApiError::new(
                 501,
@@ -97,7 +97,7 @@ pub trait Sources: std::fmt::Debug {
     }
 }
 
-pub trait ViewReader {
+pub trait ViewReader: Send + Sync {
     /// A page has events, cursor, is_open, seq, and optional result. A timed
     /// read must return promptly on change, close, or when timeout_ms expires.
     fn read(
@@ -122,7 +122,7 @@ impl std::fmt::Debug for JobWatch {
 }
 
 #[derive(Clone)]
-struct EventClock(Rc<dyn Clock>);
+struct EventClock(Arc<dyn Clock>);
 
 impl StreamClock for EventClock {
     fn wall_ms(&self) -> u64 {
@@ -230,7 +230,7 @@ impl Request {
 pub struct ExtensionSession<'a> {
     gateway: &'a Gateway,
     sid: &'a str,
-    current: Rc<dyn Fn() -> bool>,
+    current: Arc<dyn Fn() -> bool + Send + Sync>,
 }
 
 impl Gateway {
@@ -239,7 +239,7 @@ impl Gateway {
     pub fn extension_session<'a>(
         &'a self,
         sid: &'a str,
-        current: Rc<dyn Fn() -> bool>,
+        current: Arc<dyn Fn() -> bool + Send + Sync>,
     ) -> Result<ExtensionSession<'a>, ApiError> {
         if !crate::routes::common::valid_uuid(sid) || !current() {
             return Err(crate::unauthorized());
@@ -311,7 +311,7 @@ impl ExtensionSession<'_> {
         if !known {
             return Err(unknown_session(Some(self.sid)));
         }
-        let clock = Rc::new(EventClock(gw.ports().clock.clone()));
+        let clock = Arc::new(EventClock(gw.ports().clock.clone()));
         let subscription =
             gw.events()
                 .subscribe_raw((self.sid.to_owned(), cursor), clock.wall_ms(), None);
@@ -419,7 +419,7 @@ pub fn events<'a>(
         if !service.load_session(&sid).await? {
             gw.events().forget(&sid);
         }
-        let clock = Rc::new(EventClock(gw.ports().clock.clone()));
+        let clock = Arc::new(EventClock(gw.ports().clock.clone()));
         let stamp = clock.wall_ms();
         let client = request.event_client();
         let subscription = gw
@@ -761,7 +761,7 @@ impl Stream for JobFrames {
 }
 
 struct ViewStream {
-    reader: Rc<dyn ViewReader>,
+    reader: Arc<dyn ViewReader>,
     public_only: bool,
     after: u64,
     read: Option<LocalBoxFuture<'static, Result<Value, ApiError>>>,

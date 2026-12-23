@@ -1,15 +1,16 @@
 use super::*;
 use crate::store::devices::NativeDevices;
-use std::cell::RefCell;
+use std::sync::atomic::{AtomicBool, Ordering};
+use vis_codec::lock::Lock;
 use vis_gateway_core::{
     automation::{AutomationIo, Scheduler, deliver_due, webhook},
     turns::{Call, Operation, Turns},
 };
 
 struct FakeTurns {
-    store: Rc<NativeStore>,
-    requests: RefCell<Vec<Value>>,
-    silent: Cell<bool>,
+    store: Arc<NativeStore>,
+    requests: Lock<Vec<Value>>,
+    silent: AtomicBool,
 }
 
 impl Turns for FakeTurns {
@@ -17,7 +18,7 @@ impl Turns for FakeTurns {
         Box::pin(async move {
             assert_eq!(call.op, Operation::Submit);
             assert!(call.query.automation);
-            self.requests.borrow_mut().push(call.body.clone());
+            self.requests.lock().push(call.body.clone());
             let id = call.body["idempotency_key"]
                 .as_str()
                 .unwrap()
@@ -25,7 +26,7 @@ impl Turns for FakeTurns {
                 .unwrap()
                 .to_owned();
             let db_id = id.clone();
-            let answer = if self.silent.get() {
+            let answer = if self.silent.load(Ordering::SeqCst) {
                 "[SILENT] receipt"
             } else {
                 "receipt"
@@ -66,8 +67,8 @@ struct CallbackRequest {
 
 #[derive(Default)]
 struct Callback {
-    calls: RefCell<Vec<CallbackRequest>>,
-    topics: RefCell<Vec<String>>,
+    calls: Lock<Vec<CallbackRequest>>,
+    topics: Lock<Vec<String>>,
 }
 
 impl AutomationIo for Callback {
@@ -79,7 +80,7 @@ impl AutomationIo for Callback {
         signature: Option<String>,
         payload: String,
     ) -> ApiFuture<'_, Option<u16>> {
-        let mut calls = self.calls.borrow_mut();
+        let mut calls = self.calls.lock();
         calls.push(CallbackRequest {
             url,
             id,
@@ -91,7 +92,7 @@ impl AutomationIo for Callback {
         Box::pin(async move { Ok(Some(status)) })
     }
     fn signal(&self, topic: &str, _: Value) {
-        self.topics.borrow_mut().push(topic.into());
+        self.topics.lock().push(topic.into());
     }
 }
 
@@ -101,20 +102,20 @@ async fn automation_hook_claim_turn_and_callback_use_the_same_durable_run() {
     let db_path = home.0.join("run.mdb").to_string_lossy().into_owned();
     let (store, opened, worker) = NativeStore::start(db_path.clone(), home.0.clone()).unwrap();
     opened.await.unwrap().unwrap();
-    let clock = Rc::new(ManualClock::new(1_750_000_000_000));
-    let store = Rc::new(store);
-    let turns = Rc::new(FakeTurns {
+    let clock = Arc::new(ManualClock::new(1_750_000_000_000));
+    let store = Arc::new(store);
+    let turns = Arc::new(FakeTurns {
         store: store.clone(),
         requests: Default::default(),
-        silent: Cell::new(false),
+        silent: AtomicBool::new(false),
     });
-    let callback = Rc::new(Callback::default());
+    let callback = Arc::new(Callback::default());
     let g = Gateway::with_services(
         Config::default(),
         Ports {
             clock: clock.clone(),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
@@ -202,9 +203,9 @@ async fn automation_hook_claim_turn_and_callback_use_the_same_durable_run() {
     )
     .await;
     assert_eq!(running["status"], "running");
-    assert_eq!(turns.requests.borrow().len(), 1);
-    assert_eq!(turns.requests.borrow()[0]["display_request"], "read opened");
-    let sent = turns.requests.borrow()[0]["request"]
+    assert_eq!(turns.requests.lock().len(), 1);
+    assert_eq!(turns.requests.lock()[0]["display_request"], "read opened");
+    let sent = turns.requests.lock()[0]["request"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -233,12 +234,12 @@ async fn automation_hook_claim_turn_and_callback_use_the_same_durable_run() {
     assert!(
         callback
             .topics
-            .borrow()
+            .lock()
             .iter()
             .any(|topic| topic == "vis.automation.run.completed")
     );
     deliver_due(&g).await.unwrap();
-    let first = callback.calls.borrow()[0].clone();
+    let first = callback.calls.lock()[0].clone();
     assert_eq!(first.url, "https://callback.invalid/");
     let outbound_secret = outbound["secret"].as_str().unwrap();
     assert_eq!(
@@ -256,10 +257,10 @@ async fn automation_hook_claim_turn_and_callback_use_the_same_durable_run() {
     assert_ne!(replacement, outbound_secret);
     clock.advance(29_999);
     deliver_due(&g).await.unwrap();
-    assert_eq!(callback.calls.borrow().len(), 1);
+    assert_eq!(callback.calls.lock().len(), 1);
     clock.advance(1);
     deliver_due(&g).await.unwrap();
-    let second = callback.calls.borrow()[1].clone();
+    let second = callback.calls.lock()[1].clone();
     assert_eq!(second.id, first.id);
     assert_eq!(
         webhook::standard_signature(
@@ -273,7 +274,7 @@ async fn automation_hook_claim_turn_and_callback_use_the_same_durable_run() {
     );
     clock.advance(600_000);
     deliver_due(&g).await.unwrap();
-    assert_eq!(callback.calls.borrow().len(), 2);
+    assert_eq!(callback.calls.lock().len(), 2);
     let public = call(
         &g,
         "GET",
@@ -320,7 +321,7 @@ async fn automation_extension_run_does_not_start_a_model_turn() {
     let home = Shadow::new();
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
     opened.await.unwrap().unwrap();
-    let store = Rc::new(store);
+    let store = Arc::new(store);
     let aid = "00000000-0000-4000-8000-000000000042";
     store
         .call(move |w| {
@@ -346,17 +347,17 @@ async fn automation_extension_run_does_not_start_a_model_turn() {
         })
         .await
         .unwrap();
-    let turns = Rc::new(FakeTurns {
+    let turns = Arc::new(FakeTurns {
         store: store.clone(),
         requests: Default::default(),
-        silent: Cell::new(false),
+        silent: AtomicBool::new(false),
     });
     let g = Gateway::with_services(
         Config::default(),
         Ports {
-            clock: Rc::new(ManualClock::new(1000)),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::new(1000)),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
@@ -392,7 +393,7 @@ async fn automation_extension_run_does_not_start_a_model_turn() {
             .unwrap()
             .contains("extension automation host")
     );
-    assert!(turns.requests.borrow().is_empty());
+    assert!(turns.requests.lock().is_empty());
     drop(g);
     drop(turns);
     drop(store);
@@ -404,14 +405,14 @@ async fn automation_device_refresh_keeps_the_first_date_and_never_gives_a_grant(
     let home = Shadow::new();
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
     opened.await.unwrap().unwrap();
-    let clock = Rc::new(ManualClock::new(1000));
-    let host = Rc::new(NativeDevices::new(Rc::new(store), home.0.clone(), None));
+    let clock = Arc::new(ManualClock::new(1000));
+    let host = Arc::new(NativeDevices::new(Arc::new(store), home.0.clone(), None));
     let g = Gateway::with_services(
         Config::default(),
         Ports {
             clock: clock.clone(),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
@@ -567,13 +568,13 @@ async fn callback_link_commits_once_and_recovery_only_settles_terminal_turns() {
     let g = Gateway::with_services(
         Config::default(),
         Ports {
-            clock: Rc::new(ManualClock::new(43)),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::new(43)),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
-            store: Rc::new(store.clone()),
+            store: Arc::new(store.clone()),
             ..Default::default()
         },
     );

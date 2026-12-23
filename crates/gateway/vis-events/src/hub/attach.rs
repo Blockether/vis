@@ -16,15 +16,15 @@ pub(crate) struct Capture {
     pub request: AttachRequest,
     pub head: u64,
     pub floor: u64,
-    pub step: Option<Rc<LiveTurn>>,
+    pub step: Option<Arc<LiveTurn>>,
 }
 
 #[derive(Debug)]
 pub(crate) enum AttachItem {
     Wire(Value),
-    Live(Rc<Event>),
+    Live(Arc<Event>),
     Reference(Weak<Event>, Event),
-    Fleet(Rc<Value>),
+    Fleet(Arc<Value>),
     Snapshot(Capture),
     Forget(String),
 }
@@ -41,7 +41,7 @@ impl AttachItem {
     }
 }
 
-type Waiter = RefCell<Option<Waker>>;
+type Waiter = Lock<Option<Waker>>;
 
 /// A lease label and an authenticated binding are separate namespaces.
 #[derive(PartialEq, Eq)]
@@ -63,7 +63,7 @@ impl std::fmt::Debug for AttachOwner {
 
 #[derive(Debug)]
 pub(super) struct AttachQueue {
-    epoch: Rc<str>,
+    epoch: Arc<str>,
     owner: Option<AttachOwner>,
     fleet: bool,
     first: Option<Value>,
@@ -93,20 +93,20 @@ impl AttachQueue {
         self.watches.clear();
         self.waiters
             .drain(..)
-            .filter_map(|waiter| waiter.upgrade()?.borrow_mut().take())
+            .filter_map(|waiter| waiter.upgrade()?.lock().take())
             .chain(self.writer.take())
             .collect()
     }
 
     /// Queue a session event for a watch of its session.
-    fn offer_session(&mut self, event: &Rc<Event>, reference: Option<&Event>) -> Vec<Waker> {
+    fn offer_session(&mut self, event: &Arc<Event>, reference: Option<&Event>) -> Vec<Waker> {
         let Some(&id) = self.watches.get(event.sid()) else {
             return Vec::new();
         };
         if event.kind() != Some(Kind::SessionDeleted) {
             let item = reference.map_or_else(
                 || AttachItem::Live(event.clone()),
-                |stub| AttachItem::Reference(Rc::downgrade(event), stub.clone()),
+                |stub| AttachItem::Reference(Arc::downgrade(event), stub.clone()),
             );
             return self.push(id, item);
         }
@@ -132,7 +132,7 @@ impl AttachQueue {
 pub struct Attachment {
     key: String,
     hub: Hub,
-    queue: Rc<RefCell<AttachQueue>>,
+    queue: Arc<Lock<AttachQueue>>,
 }
 
 // These handles must not expose the capability or include the queue in logs.
@@ -156,12 +156,12 @@ impl Attachment {
         &self.hub
     }
 
-    pub(crate) fn epoch(&self) -> Rc<str> {
-        self.queue.borrow().epoch.clone()
+    pub(crate) fn epoch(&self) -> Arc<str> {
+        self.queue.lock().epoch.clone()
     }
 
     pub(crate) fn current(&self, cx: &Context<'_>, sid: &str, id: u64) -> bool {
-        let mut queue = self.queue.borrow_mut();
+        let mut queue = self.queue.lock();
         if queue.closed || queue.watches.get(sid) != Some(&id) {
             return false;
         }
@@ -170,7 +170,7 @@ impl Attachment {
     }
 
     pub(crate) fn poll_item(&mut self, cx: &mut Context<'_>) -> Poll<Option<(u64, AttachItem)>> {
-        let mut queue = self.queue.borrow_mut();
+        let mut queue = self.queue.lock();
         if let Some(first) = queue.first.take() {
             return Poll::Ready(Some((0, AttachItem::Wire(first))));
         }
@@ -193,35 +193,35 @@ impl Attachment {
 
 impl Drop for Attachment {
     fn drop(&mut self) {
-        let mut state = self.hub.state.borrow_mut();
+        let mut state = self.hub.state.lock();
         if state
             .attach
             .get(&self.key)
-            .is_some_and(|queue| queue.ptr_eq(&Rc::downgrade(&self.queue)))
+            .is_some_and(|queue| queue.ptr_eq(&Arc::downgrade(&self.queue)))
         {
             state.attach.remove(&self.key);
         }
         drop(state);
-        let wakes = self.queue.borrow_mut().close();
+        let wakes = self.queue.lock().close();
         wake(wakes);
     }
 }
 
 /// An authenticated, non-owning handle to one open stream.
 pub struct AttachHandle {
-    queue: Weak<RefCell<AttachQueue>>,
+    queue: Weak<Lock<AttachQueue>>,
 }
 
 impl AttachHandle {
     /// Serialize the validation and registration of control requests on this stream.
     pub async fn control(&self) -> Result<AttachControl, AttachError> {
-        let waiter = Rc::new(Waiter::default());
+        let waiter = Arc::new(Waiter::default());
         let mut listed = false;
         poll_fn(|cx| {
             let Some(queue) = self.queue.upgrade() else {
                 return Poll::Ready(Err(AttachError::Closed));
             };
-            let mut queue = queue.borrow_mut();
+            let mut queue = queue.lock();
             if queue.closed {
                 return Poll::Ready(Err(AttachError::Closed));
             }
@@ -231,10 +231,10 @@ impl AttachHandle {
                     queue: self.queue.clone(),
                 }));
             }
-            *waiter.borrow_mut() = Some(cx.waker().clone());
+            *waiter.lock() = Some(cx.waker().clone());
             if !listed {
                 queue.waiters.retain(|w| w.strong_count() > 0);
-                queue.waiters.push_back(Rc::downgrade(&waiter));
+                queue.waiters.push_back(Arc::downgrade(&waiter));
                 listed = true;
             }
             Poll::Pending
@@ -244,7 +244,7 @@ impl AttachHandle {
 }
 
 pub struct AttachControl {
-    queue: Weak<RefCell<AttachQueue>>,
+    queue: Weak<Lock<AttachQueue>>,
 }
 
 impl Drop for AttachControl {
@@ -253,13 +253,13 @@ impl Drop for AttachControl {
             return;
         };
         let wakes: Vec<_> = {
-            let mut queue = queue.borrow_mut();
+            let mut queue = queue.lock();
             queue.control = false;
             queue.waiters.retain(|w| w.strong_count() > 0);
             queue
                 .waiters
                 .iter()
-                .filter_map(|w| w.upgrade()?.borrow_mut().take())
+                .filter_map(|w| w.upgrade()?.lock().take())
                 .collect()
         };
         wake(wakes);
@@ -267,10 +267,10 @@ impl Drop for AttachControl {
 }
 
 impl AttachControl {
-    fn queue(&self) -> Result<Rc<RefCell<AttachQueue>>, AttachError> {
+    fn queue(&self) -> Result<Arc<Lock<AttachQueue>>, AttachError> {
         self.queue
             .upgrade()
-            .filter(|queue| !queue.borrow().closed)
+            .filter(|queue| !queue.lock().closed)
             .ok_or(AttachError::Closed)
     }
 
@@ -285,7 +285,7 @@ impl AttachControl {
         detach: &[String],
     ) -> Result<Vec<String>, AttachError> {
         let queue = self.queue()?;
-        let mut queue = queue.borrow_mut();
+        let mut queue = queue.lock();
         let mut last_id = queue.last_id;
         let mut count = queue.watches.len();
         let detached: Vec<_> = detach
@@ -323,7 +323,7 @@ impl AttachControl {
     /// Invalidate a replaced generation before doing any asynchronous host work.
     pub fn prepare(&self, request: &AttachRequest) -> Result<bool, AttachError> {
         let queue = self.queue()?;
-        let mut queue = queue.borrow_mut();
+        let mut queue = queue.lock();
         if queue.watches.get(&request.session_id) == Some(&request.attach_id) {
             return Ok(true);
         }
@@ -347,8 +347,8 @@ impl AttachControl {
         retry: bool,
     ) -> Result<bool, AttachError> {
         let queue = self.queue()?;
-        let mut queue = queue.borrow_mut();
-        let state = hub.state.borrow();
+        let state = hub.state.lock();
+        let mut queue = queue.lock();
         let sid = &request.session_id;
         let session = state
             .sessions
@@ -397,7 +397,7 @@ impl AttachControl {
 
 /// The detail producer may wait for host data, but cannot keep a stream alive.
 pub struct AttachGeneration {
-    queue: Weak<RefCell<AttachQueue>>,
+    queue: Weak<Lock<AttachQueue>>,
     sid: String,
     id: u64,
 }
@@ -409,18 +409,18 @@ impl AttachGeneration {
     pub fn current(&self) -> bool {
         self.queue
             .upgrade()
-            .is_some_and(|queue| queue.borrow().watches.get(&self.sid) == Some(&self.id))
+            .is_some_and(|queue| queue.lock().watches.get(&self.sid) == Some(&self.id))
     }
     pub fn emit(&self, hub: &Hub) {
         let (sid, id) = (self.sid(), self.id);
         let Some(queue) = self.queue.upgrade() else {
             return;
         };
-        let mut queue = queue.borrow_mut();
+        let state = hub.state.lock();
+        let mut queue = queue.lock();
         if queue.watches.get(sid) != Some(&id) {
             return;
         }
-        let state = hub.state.borrow();
         let Some(session) = state.sessions.get(sid) else {
             return;
         };
@@ -452,30 +452,26 @@ impl AttachGeneration {
 
 impl Hub {
     /// Return the epoch shared by attach streams and HTTP snapshots.
-    pub fn snapshot_epoch(&self, fresh: Rc<str>) -> Rc<str> {
-        self.state
-            .borrow_mut()
-            .attach_epoch
-            .get_or_insert(fresh)
-            .clone()
+    pub fn snapshot_epoch(&self, fresh: Arc<str>) -> Arc<str> {
+        self.state.lock().attach_epoch.get_or_insert(fresh).clone()
     }
 
     /// Open with an opaque secret supplied by the host. A collision never replaces a stream.
     pub fn open_attach(
         &self,
         key: String,
-        fresh_epoch: Rc<str>,
+        fresh_epoch: Arc<str>,
         owner: Option<AttachOwner>,
         fleet: bool,
         ts: u64,
     ) -> Option<Attachment> {
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state.lock();
         if state.attach.get(&key).is_some_and(|q| q.strong_count() > 0) {
             return None;
         }
         let epoch = state.attach_epoch.get_or_insert(fresh_epoch).clone();
         let first = json!({"type":"stream.ready","stream_id":key,"epoch":&*epoch,"server_time_ms":ts,"max_sessions":ATTACH_MAX_SESSIONS});
-        let queue = Rc::new(RefCell::new(AttachQueue {
+        let queue = Arc::new(Lock::new(AttachQueue {
             epoch,
             owner,
             fleet,
@@ -489,7 +485,7 @@ impl Hub {
             control: false,
             waiters: VecDeque::new(),
         }));
-        state.attach.insert(key.clone(), Rc::downgrade(&queue));
+        state.attach.insert(key.clone(), Arc::downgrade(&queue));
         Some(Attachment {
             key,
             hub: self.clone(),
@@ -498,10 +494,10 @@ impl Hub {
     }
 
     pub fn attach_handle(&self, key: &str, owner: Option<&AttachOwner>) -> Option<AttachHandle> {
-        let state = self.state.borrow();
+        let state = self.state.lock();
         let queue = state.attach.get(key)?;
         let live = queue.upgrade()?;
-        let live = live.borrow();
+        let live = live.lock();
         // A private unleased stream accepts a lease, never an unrelated actor.
         let matches = match (&live.owner, owner) {
             (None, None | Some(AttachOwner::Lease(_))) => true,
@@ -513,7 +509,7 @@ impl Hub {
     }
 
     pub fn attach_fenced(&self, sid: &str) -> bool {
-        self.state.borrow().fenced.contains_key(sid)
+        self.state.lock().fenced.contains_key(sid)
     }
 
     pub(super) fn offer_attach(
@@ -526,7 +522,7 @@ impl Hub {
             let Some(queue) = entry.upgrade() else {
                 return false;
             };
-            let mut queue = queue.borrow_mut();
+            let mut queue = queue.lock();
             match message {
                 Message::Session(event) => wakes.extend(queue.offer_session(event, reference)),
                 Message::Fleet(value) if queue.fleet => {
@@ -544,7 +540,7 @@ impl Hub {
             .attach
             .values()
             .filter_map(Weak::upgrade)
-            .flat_map(|queue| queue.borrow_mut().unwatch(sid))
+            .flat_map(|queue| queue.lock().unwatch(sid))
             .collect()
     }
 
@@ -554,7 +550,7 @@ impl Hub {
             let Some(queue) = entry.upgrade() else {
                 return false;
             };
-            let mut queue = queue.borrow_mut();
+            let mut queue = queue.lock();
             if matches!(&queue.owner, Some(AttachOwner::Lease(id)) if id == client) {
                 wakes.extend(queue.close());
             }
@@ -565,14 +561,14 @@ impl Hub {
 
     pub(super) fn has_attach_fleet(state: &State) -> bool {
         state.attach.values().filter_map(Weak::upgrade).any(|q| {
-            let q = q.borrow();
+            let q = q.lock();
             !q.closed && q.fleet
         })
     }
 
     pub(super) fn has_attach_watcher(state: &State, sid: &str) -> bool {
         state.attach.values().filter_map(Weak::upgrade).any(|q| {
-            let q = q.borrow();
+            let q = q.lock();
             !q.closed && q.watches.contains_key(sid)
         })
     }
@@ -582,13 +578,13 @@ impl Hub {
             .attach
             .values()
             .filter_map(Weak::upgrade)
-            .filter(|q| !q.borrow().closed)
+            .filter(|q| !q.lock().closed)
             .count()
     }
 
     /// Fence a known tree across a host delete. Overlapping deletes own separate references.
     pub fn attach_delete_fence(&self, sids: &[String]) -> AttachDeleteFence {
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state.lock();
         for sid in sids {
             let count = state.fenced.entry(sid.clone()).or_default();
             *count = count.saturating_add(1);
@@ -607,7 +603,7 @@ pub struct AttachDeleteFence {
 
 impl Drop for AttachDeleteFence {
     fn drop(&mut self) {
-        let mut state = self.hub.state.borrow_mut();
+        let mut state = self.hub.state.lock();
         for sid in &self.sids {
             let Some(count) = state.fenced.get_mut(sid) else {
                 continue;

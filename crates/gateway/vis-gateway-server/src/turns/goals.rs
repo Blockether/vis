@@ -13,7 +13,7 @@ pub(super) struct Active {
     current: Option<Goal>,
 }
 
-type State = Rc<RefCell<Active>>;
+type State = Arc<Lock<Active>>;
 
 fn command(turn: &Turn) -> Option<Result<Command<'_>, GoalError>> {
     (turn.council_entry_id.is_none())
@@ -132,7 +132,7 @@ pub(super) async fn start(
             current = Some(updated);
         }
     }
-    let mut live = policy.goal.borrow_mut();
+    let mut live = policy.goal.lock();
     live.owner = current
         .as_ref()
         .filter(|g| g.status == goal::Status::Active)
@@ -142,7 +142,7 @@ pub(super) async fn start(
 }
 
 pub(super) fn is_active(state: &State) -> bool {
-    let state = state.borrow();
+    let state = state.lock();
     state.owner.is_some()
         && state
             .current
@@ -151,7 +151,7 @@ pub(super) fn is_active(state: &State) -> bool {
 }
 
 pub(super) async fn halt(policy: &TurnPolicy) -> Result<Option<driver::Halt>, RunError> {
-    let owned = policy.goal.borrow().owner.clone();
+    let owned = policy.goal.lock().owner.clone();
     let Some(owner) = owned else { return Ok(None) };
     let mut current = load(&policy.host, &policy.sid).await?;
     if let Some(mut updated) = current
@@ -162,7 +162,7 @@ pub(super) async fn halt(policy: &TurnPolicy) -> Result<Option<driver::Halt>, Ru
         current = Some(updated);
     }
     let halt = goal::halt(&owner, current.as_ref());
-    policy.goal.borrow_mut().current = current;
+    policy.goal.lock().current = current;
     Ok(halt.map(|halt| driver::Halt {
         status: halt.status,
         content: vec![json!({"type":"prose","markdown":halt.answer})],
@@ -174,19 +174,19 @@ pub(super) async fn account(
     policy: &TurnPolicy,
     update: impl FnOnce(&Goal, &Goal, u64) -> Option<Goal>,
 ) -> Result<(), RunError> {
-    let owned = policy.goal.borrow().owner.clone();
+    let owned = policy.goal.lock().owner.clone();
     if let Some(owner) = owned
         && let Some(current) = load(&policy.host, &policy.sid).await?
         && let Some(mut next) = update(&current, &owner, policy.host.wall_ms())
     {
         save(&policy.host, &policy.sid, &mut next, &policy.turn_id).await?;
-        policy.goal.borrow_mut().current = Some(next);
+        policy.goal.lock().current = Some(next);
     }
     Ok(())
 }
 
 pub(super) fn project(policy: &TurnPolicy, request: &mut driver::CallRequest) {
-    let live = policy.goal.borrow();
+    let live = policy.goal.lock();
     let goal_rules = goal::prompt(policy.interactive, live.current.as_ref().map(|g| g.status));
     let voice_rules = policy.voice.then_some(super::voice::PROMPT);
     let combined;
@@ -203,7 +203,7 @@ pub(super) fn project(policy: &TurnPolicy, request: &mut driver::CallRequest) {
 }
 
 pub(super) fn snapshot(policy: &TurnPolicy) -> Option<String> {
-    let live = policy.goal.borrow();
+    let live = policy.goal.lock();
     let mut fields = context::Fields::new();
     context_fields(&mut fields, &json!(live.current.as_ref()?));
     context::session_snapshot(&fields, None)
@@ -249,7 +249,7 @@ pub(super) async fn update(
             "No goal is active. Check goal_status in the session context; do not update stale work.",
         )
     };
-    let owner = live.borrow().owner.clone().ok_or_else(no_goal)?;
+    let owner = live.lock().owner.clone().ok_or_else(no_goal)?;
     let current = load(host, &sid)
         .await
         .map_err(run_error)?
@@ -264,6 +264,6 @@ pub(super) async fn update(
         .await
         .map_err(run_error)?;
     let result = json!({"goal_status":next.status});
-    live.borrow_mut().current = Some(next);
+    live.lock().current = Some(next);
     Ok(result)
 }

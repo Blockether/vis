@@ -3,7 +3,7 @@
 use crate::config::NativeConfigFiles;
 use crate::{Options, argument};
 use serde_json::{Value, json};
-use std::{io, rc::Rc};
+use std::{io, sync::Arc};
 use vis_cli::{Arguments, Globals, Output};
 use vis_config::{Config, ConfigPaths, ConfigSources, Tier};
 
@@ -41,7 +41,7 @@ pub(super) fn read_at(
         .build()?;
     let config = rt
         .block_on(Config::read(
-            Rc::new(NativeConfigFiles::default()),
+            Arc::new(NativeConfigFiles::default()),
             paths,
             ConfigSources::default(),
         ))

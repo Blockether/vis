@@ -11,14 +11,14 @@ use std::{
     fmt,
     future::Future,
     pin::Pin,
-    rc::Rc,
+    sync::Arc,
     task::{Context, Poll},
 };
 use vis_codec::sse;
 
 pub type Sleep = Pin<Box<dyn Future<Output = ()>>>;
 
-pub trait StreamClock {
+pub trait StreamClock: Send + Sync {
     fn wall_ms(&self) -> u64;
     fn monotonic_ms(&self) -> u64 {
         self.wall_ms()
@@ -26,7 +26,7 @@ pub trait StreamClock {
     fn sleep(&self, ms: u64) -> Sleep;
 }
 
-pub type IsApp = Rc<dyn Fn(Option<&str>, &str) -> bool>;
+pub type IsApp = Arc<dyn Fn(Option<&str>, &str) -> bool + Send + Sync>;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct StreamOptions {
@@ -36,7 +36,7 @@ pub struct StreamOptions {
 
 pub struct Sse<T = Subscription> {
     source: T,
-    clock: Rc<dyn StreamClock>,
+    clock: Arc<dyn StreamClock>,
     heartbeat: Option<Sleep>,
     initial: Option<Vec<u8>>,
     closed: bool,
@@ -52,11 +52,11 @@ impl<T> fmt::Debug for Sse<T> {
 
 impl Sse {
     /// Stream the session log without the repeated live close picture.
-    pub fn raw(subscription: Subscription, clock: Rc<dyn StreamClock>) -> Self {
+    pub fn raw(subscription: Subscription, clock: Arc<dyn StreamClock>) -> Self {
         Self::from_source(subscription, clock)
     }
 
-    pub fn attach(attachment: Attachment, clock: Rc<dyn StreamClock>) -> Sse<AttachSource> {
+    pub fn attach(attachment: Attachment, clock: Arc<dyn StreamClock>) -> Sse<AttachSource> {
         Sse::from_source(
             AttachSource {
                 attachment,
@@ -64,7 +64,7 @@ impl Sse {
                 active: None,
                 outbound: Outbound::default(),
                 options: StreamOptions::default(),
-                is_app: Rc::new(|_, _| false),
+                is_app: Arc::new(|_, _| false),
             },
             clock,
         )
@@ -72,7 +72,7 @@ impl Sse {
 }
 
 impl<T> Sse<T> {
-    fn from_source(source: T, clock: Rc<dyn StreamClock>) -> Self {
+    fn from_source(source: T, clock: Arc<dyn StreamClock>) -> Self {
         Self {
             source,
             clock,
@@ -293,7 +293,7 @@ impl Sse<AttachSource> {
             Work::Snapshot(capture) => {
                 let missed = rows
                     .filter(|rows| self.covers(&capture, rows))
-                    .map(|rows| rows.into_iter().map(Rc::new).collect());
+                    .map(|rows| rows.into_iter().map(Arc::new).collect());
                 self.snapshot(&capture, missed, deadline, now)
             }
             Work::Reference(fallback) => self.finish_reference(fallback, rows, deadline),
@@ -345,7 +345,7 @@ impl Sse<AttachSource> {
     /// Project the missed rows, or give `None` past the byte limit or the deadline.
     fn project_missed(
         &mut self,
-        rows: Vec<Rc<Event>>,
+        rows: Vec<Arc<Event>>,
         limits: AttachLimits,
         deadline: u64,
     ) -> Option<Vec<Value>> {
@@ -368,7 +368,7 @@ impl Sse<AttachSource> {
     fn snapshot(
         &mut self,
         capture: &Capture,
-        rows: Option<Vec<Rc<Event>>>,
+        rows: Option<Vec<Arc<Event>>>,
         deadline: u64,
         now: u64,
     ) -> Value {

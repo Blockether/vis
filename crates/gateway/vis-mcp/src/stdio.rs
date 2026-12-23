@@ -6,11 +6,14 @@ use super::{
 };
 use serde_json::Value;
 use std::{
-    cell::{Cell, RefCell},
     future::poll_fn,
-    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
     task::{Poll, Waker},
 };
+use vis_codec::lock::Lock;
 use vis_gateway_core::{
     ApiError,
     mcp::{CallInput, Connection, Definition, fault, rpc},
@@ -20,7 +23,7 @@ use vis_gateway_core::{
 
 /// The host supplies only MCP protocol output here. It owns stderr and the
 /// confined process tree. Dropping this pipe must stop that tree.
-pub trait ChildPipe {
+pub trait ChildPipe: Send {
     fn write(&mut self, frame: Vec<u8>) -> ApiFuture<'_, ()>;
     /// Dropping an incomplete read must leave unread bytes on the pipe.
     fn read(&mut self) -> ApiFuture<'_, Option<Vec<u8>>>;
@@ -28,15 +31,15 @@ pub trait ChildPipe {
 
 /// Resolve the executable and environment through explicit policy and spawn the
 /// process with pipes. Never run shell source or fall back to an ambient child.
-pub trait Jail {
+pub trait Jail: Send + Sync {
     fn open(&self, definition: Definition) -> ApiFuture<'_, Box<dyn ChildPipe>>;
 }
 
 #[derive(Clone)]
 pub struct StdioMcp {
-    jail: Rc<dyn Jail>,
-    clock: Rc<dyn Clock>,
-    spawner: Option<Rc<dyn Spawner>>,
+    jail: Arc<dyn Jail>,
+    clock: Arc<dyn Clock>,
+    spawner: Option<Arc<dyn Spawner>>,
 }
 
 impl std::fmt::Debug for StdioMcp {
@@ -46,7 +49,7 @@ impl std::fmt::Debug for StdioMcp {
 }
 
 impl StdioMcp {
-    pub fn new(jail: Rc<dyn Jail>, clock: Rc<dyn Clock>) -> Self {
+    pub fn new(jail: Arc<dyn Jail>, clock: Arc<dyn Clock>) -> Self {
         Self {
             jail,
             clock,
@@ -54,12 +57,12 @@ impl StdioMcp {
         }
     }
 
-    pub fn with_spawner(mut self, spawner: Rc<dyn Spawner>) -> Self {
+    pub fn with_spawner(mut self, spawner: Arc<dyn Spawner>) -> Self {
         self.spawner = Some(spawner);
         self
     }
 
-    pub async fn connect(&self, definition: Definition) -> Result<Rc<dyn Connection>, ApiError> {
+    pub async fn connect(&self, definition: Definition) -> Result<Arc<dyn Connection>, ApiError> {
         if definition.spec["transport"] != "stdio" {
             return Err(fault(
                 400,
@@ -79,14 +82,14 @@ impl StdioMcp {
             features: features.clone(),
         };
         let (modern, info) = wire.negotiate(&*self.clock, timeout).await?;
-        let client = Rc::new(StdioRpc {
+        let client = Arc::new(StdioRpc {
             client: stateless::Client::new(self.clock.clone(), self.spawner.clone()),
             clock: self.clock.clone(),
             timeout,
             modern,
             features,
-            id: Cell::new(2),
-            slot: Rc::new(Slot::new(wire)),
+            id: AtomicU64::new(2),
+            slot: Arc::new(Slot::new(wire)),
         });
         let connection = if modern {
             let catalog = read_catalog(&*client, &info).await;
@@ -104,12 +107,12 @@ impl StdioMcp {
 
 struct StdioRpc {
     client: stateless::Client,
-    clock: Rc<dyn Clock>,
+    clock: Arc<dyn Clock>,
     timeout: u64,
     modern: bool,
-    features: Rc<Features>,
-    id: Cell<u64>,
-    slot: Rc<Slot>,
+    features: Arc<Features>,
+    id: AtomicU64,
+    slot: Arc<Slot>,
 }
 
 impl Drop for StdioRpc {
@@ -119,36 +122,36 @@ impl Drop for StdioRpc {
 }
 
 struct Slot {
-    wire: RefCell<Option<Wire>>,
-    calling: Cell<bool>,
-    listening: Cell<bool>,
-    closed: Cell<bool>,
-    listener: RefCell<Option<Waker>>,
-    caller: RefCell<Option<Waker>>,
+    wire: Lock<Option<Wire>>,
+    calling: AtomicBool,
+    listening: AtomicBool,
+    closed: AtomicBool,
+    listener: Lock<Option<Waker>>,
+    caller: Lock<Option<Waker>>,
 }
 
 impl Slot {
     fn new(wire: Wire) -> Self {
         Self {
-            wire: RefCell::new(Some(wire)),
-            calling: Cell::new(false),
-            listening: Cell::new(false),
-            closed: Cell::new(false),
-            listener: RefCell::new(None),
-            caller: RefCell::new(None),
+            wire: Lock::new(Some(wire)),
+            calling: AtomicBool::new(false),
+            listening: AtomicBool::new(false),
+            closed: AtomicBool::new(false),
+            listener: Lock::new(None),
+            caller: Lock::new(None),
         }
     }
 
     fn close(&self) {
-        self.closed.set(true);
-        self.wire.borrow_mut().take();
+        self.closed.store(true, Ordering::SeqCst);
+        self.wire.lock().take();
         wake(&self.listener);
         wake(&self.caller);
     }
 }
 
-fn wake(waker: &RefCell<Option<Waker>>) {
-    let waker = waker.borrow_mut().take();
+fn wake(waker: &Lock<Option<Waker>>) {
+    let waker = waker.lock().take();
     if let Some(waker) = waker {
         waker.wake();
     }
@@ -156,18 +159,18 @@ fn wake(waker: &RefCell<Option<Waker>>) {
 
 // Only one owner reads or writes the pipe. A call interrupts the idle read
 // before it writes, so that the idle reader cannot take its reply.
-async fn listen(slot: Rc<Slot>, clock: Rc<dyn Clock>, timeout: u64) {
+async fn listen(slot: Arc<Slot>, clock: Arc<dyn Clock>, timeout: u64) {
     while let Some(mut wire) = poll_fn(|cx| {
-        if slot.closed.get() {
+        if slot.closed.load(Ordering::SeqCst) {
             return Poll::Ready(None);
         }
-        if !slot.calling.get()
-            && let Some(wire) = slot.wire.borrow_mut().take()
+        if !slot.calling.load(Ordering::SeqCst)
+            && let Some(wire) = slot.wire.lock().take()
         {
-            slot.listening.set(true);
+            slot.listening.store(true, Ordering::SeqCst);
             return Poll::Ready(Some(wire));
         }
-        *slot.listener.borrow_mut() = Some(cx.waker().clone());
+        *slot.listener.lock() = Some(cx.waker().clone());
         Poll::Pending
     })
     .await
@@ -175,10 +178,10 @@ async fn listen(slot: Rc<Slot>, clock: Rc<dyn Clock>, timeout: u64) {
         let frame = {
             let mut input = std::pin::pin!(wire.frame());
             poll_fn(|cx| {
-                if slot.calling.get() || slot.closed.get() {
+                if slot.calling.load(Ordering::SeqCst) || slot.closed.load(Ordering::SeqCst) {
                     return Poll::Ready(None);
                 }
-                *slot.listener.borrow_mut() = Some(cx.waker().clone());
+                *slot.listener.lock() = Some(cx.waker().clone());
                 input.as_mut().poll(cx).map(Some)
             })
             .await
@@ -193,9 +196,9 @@ async fn listen(slot: Rc<Slot>, clock: Rc<dyn Clock>, timeout: u64) {
             Some(Err(_)) => false,
             None => true,
         };
-        slot.listening.set(false);
-        if ok && !slot.closed.get() {
-            *slot.wire.borrow_mut() = Some(wire);
+        slot.listening.store(false, Ordering::SeqCst);
+        if ok && !slot.closed.load(Ordering::SeqCst) {
+            *slot.wire.lock() = Some(wire);
             wake(&slot.caller);
         } else {
             slot.close();
@@ -207,7 +210,7 @@ async fn listen(slot: Rc<Slot>, clock: Rc<dyn Clock>, timeout: u64) {
 struct Wire {
     child: Box<dyn ChildPipe>,
     buffered: Vec<u8>,
-    features: Rc<Features>,
+    features: Arc<Features>,
 }
 
 impl Wire {
@@ -353,7 +356,7 @@ impl Rpc for StdioRpc {
         &self.features
     }
     fn is_closed(&self) -> bool {
-        self.slot.closed.get()
+        self.slot.closed.load(Ordering::SeqCst)
     }
     fn close(&self) -> ApiFuture<'_, ()> {
         Box::pin(async move {
@@ -400,7 +403,7 @@ impl StdioRpc {
                     "MCP stdio transport is busy or closed",
                 )
             };
-            if self.slot.calling.get() || self.slot.closed.get() {
+            if self.slot.calling.load(Ordering::SeqCst) || self.slot.closed.load(Ordering::SeqCst) {
                 return Err(unavailable());
             }
             let mut lease = Lease {
@@ -408,7 +411,7 @@ impl StdioRpc {
                 wire: None,
                 reusable: true,
             };
-            self.slot.calling.set(true);
+            self.slot.calling.store(true, Ordering::SeqCst);
             wake(&self.slot.listener);
             let result = deadline(
                 &*self.clock,
@@ -416,14 +419,14 @@ impl StdioRpc {
                 Box::pin(async {
                     lease.wire = Some(
                         poll_fn(|cx| {
-                            if self.slot.closed.get() {
+                            if self.slot.closed.load(Ordering::SeqCst) {
                                 return Poll::Ready(Err(unavailable()));
                             }
-                            if self.slot.listening.get() {
-                                *self.slot.caller.borrow_mut() = Some(cx.waker().clone());
+                            if self.slot.listening.load(Ordering::SeqCst) {
+                                *self.slot.caller.lock() = Some(cx.waker().clone());
                                 return Poll::Pending;
                             }
-                            Poll::Ready(self.slot.wire.borrow_mut().take().ok_or_else(unavailable))
+                            Poll::Ready(self.slot.wire.lock().take().ok_or_else(unavailable))
                         })
                         .await?,
                     );
@@ -458,14 +461,14 @@ struct Lease<'a> {
 impl Drop for Lease<'_> {
     fn drop(&mut self) {
         let slot = &self.rpc.slot;
-        slot.calling.set(false);
-        slot.caller.borrow_mut().take();
+        slot.calling.store(false, Ordering::SeqCst);
+        slot.caller.lock().take();
         if !self.reusable {
             slot.close();
-        } else if !slot.closed.get()
+        } else if !slot.closed.load(Ordering::SeqCst)
             && let Some(wire) = self.wire.take()
         {
-            *slot.wire.borrow_mut() = Some(wire);
+            *slot.wire.lock() = Some(wire);
         }
         wake(&slot.listener);
     }

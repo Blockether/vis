@@ -76,7 +76,7 @@ impl NativeTurns {
         let run = self
             .0
             .active
-            .borrow()
+            .lock()
             .get(sid)
             .map(|r| r.inspection.clone())
             .unwrap_or_default();

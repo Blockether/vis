@@ -3,7 +3,7 @@
 //! a value stored after it reached the transcript, a session title or an MCP sampling
 //! request. Markers stay as they are.
 
-use std::rc::{Rc, Weak};
+use std::sync::{Arc, Weak};
 
 use serde_json::Value;
 use vis_engine::driver::{CallRequest, Provider, ProviderStream};
@@ -14,7 +14,7 @@ use vis_llm_providers::ports::LocalFuture;
 
 /// A provider whose requests are masked with the secrets of one session.
 pub(crate) struct Guarded {
-    inner: Rc<dyn Provider>,
+    inner: Arc<dyn Provider>,
     gateway: Weak<Gateway>,
     sid: String,
     sampling: bool,
@@ -22,29 +22,29 @@ pub(crate) struct Guarded {
 
 /// `provider`, masked with the secrets of `sid`.
 pub(crate) fn guarded(
-    provider: Rc<dyn Provider>,
+    provider: Arc<dyn Provider>,
     gateway: Weak<Gateway>,
     sid: &str,
-) -> Rc<dyn Provider> {
+) -> Arc<dyn Provider> {
     wrap(provider, gateway, sid, false)
 }
 
 /// The server supplies all text of a sampling request, including the system prompt.
 pub(crate) fn sampling(
-    provider: Rc<dyn Provider>,
+    provider: Arc<dyn Provider>,
     gateway: Weak<Gateway>,
     sid: &str,
-) -> Rc<dyn Provider> {
+) -> Arc<dyn Provider> {
     wrap(provider, gateway, sid, true)
 }
 
 fn wrap(
-    provider: Rc<dyn Provider>,
+    provider: Arc<dyn Provider>,
     gateway: Weak<Gateway>,
     sid: &str,
     sampling: bool,
-) -> Rc<dyn Provider> {
-    Rc::new(Guarded {
+) -> Arc<dyn Provider> {
+    Arc::new(Guarded {
         sampling,
         inner: provider,
         gateway,
@@ -79,22 +79,22 @@ impl Provider for Guarded {
 }
 
 /// Mask `call` in place. New secrets are stored after the call leaves.
-fn guard_call(gw: &Rc<Gateway>, sid: &str, call: &mut CallRequest, redact: bool) {
+fn guard_call(gw: &Arc<Gateway>, sid: &str, call: &mut CallRequest, redact: bool) {
     // Without the jail nothing is masked.
-    if !redact || !gw.secrets().borrow().is_jailed(sid) {
+    if !redact || !gw.secrets().lock().is_jailed(sid) {
         return;
     }
     let now = i64::try_from(gw.ports().clock.wall_ms()).unwrap_or(i64::MAX);
     let mut found = Vec::new();
     {
-        let mut secrets = gw.secrets().borrow_mut();
+        let mut secrets = gw.secrets().lock();
         let mut guard = |text: &str| {
             let masked = secrets.guard(sid, text, now);
             found.extend(masked.found);
             (masked.text != text).then_some(masked.text)
         };
         if let Some(request) = guard_request(&mut guard, &call.request) {
-            call.request = std::sync::Arc::new(request);
+            call.request = Arc::new(request);
         }
         if let Some(text) = call.standing_context.as_deref().and_then(&mut guard) {
             call.standing_context = Some(text);
@@ -103,11 +103,11 @@ fn guard_call(gw: &Rc<Gateway>, sid: &str, call: &mut CallRequest, redact: bool)
     announce(gw, sid, found);
 }
 
-fn announce(gw: &Rc<Gateway>, sid: &str, found: Vec<SecretRow>) {
+fn announce(gw: &Arc<Gateway>, sid: &str, found: Vec<SecretRow>) {
     if found.is_empty() {
         return;
     }
-    let weak = Rc::downgrade(gw);
+    let weak = Arc::downgrade(gw);
     let sid = sid.to_owned();
     gw.ports().spawner.spawn(Box::pin(async move {
         if let Some(gw) = weak.upgrade() {

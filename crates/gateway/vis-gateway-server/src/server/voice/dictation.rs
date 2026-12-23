@@ -5,7 +5,7 @@ use super::{
     socket::{self, Frames, Message},
 };
 use serde_json::{Value, json};
-use std::{future::Future, io, pin::Pin, rc::Rc, time::Duration};
+use std::{future::Future, io, pin::Pin, sync::Arc, time::Duration};
 use tokio::io::{AsyncRead, AsyncWrite};
 use vis_gateway_core::ports::{DictationSession, Inference};
 use vis_inference::NativeInference;
@@ -83,8 +83,8 @@ async fn finish(
 
 pub(super) async fn run(
     mut io: impl AsyncRead + AsyncWrite + Unpin,
-    lease: Rc<Lease>,
-    port: Rc<NativeInference>,
+    lease: Arc<Lease>,
+    port: Arc<NativeInference>,
 ) {
     let session = DictationSession {
         id: lease.sid.clone(),

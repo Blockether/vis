@@ -15,14 +15,17 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::{
-    cell::{Cell, RefCell},
     collections::BTreeMap,
     future::{Future, poll_fn},
     pin::{Pin, pin},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     task::{Context, Poll, Waker},
 };
 use vis_codec::etag::sha256_hex;
+use vis_codec::lock::Lock;
 use vis_llm_providers::{
     canonical::{
         CacheTtl, CanonicalRequest, Content, FinalResponse, FinishReason, Message, MessageKind,
@@ -32,11 +35,11 @@ use vis_llm_providers::{
     ports::LocalFuture,
 };
 
-pub trait Clock {
+pub trait Clock: Send + Sync {
     fn wall_ms(&self) -> u64;
 }
 
-pub trait Provider {
+pub trait Provider: Send + Sync {
     /// A dropped request or stream must stop work. Terminate with one Reply or Failure.
     fn request(
         &self,
@@ -45,7 +48,7 @@ pub trait Provider {
 }
 
 /// Prepared input for a pending fold. May change on rerouting or repair.
-pub type InputObserver = std::rc::Rc<dyn Fn(u64) -> LocalFuture<'static, ()>>;
+pub type InputObserver = Arc<dyn Fn(u64) -> LocalFuture<'static, ()> + Send + Sync>;
 
 pub trait ProviderStream {
     fn observe_input(self: Pin<&mut Self>, _observer: InputObserver) {}
@@ -122,7 +125,7 @@ impl CallRequest {
     }
 }
 
-pub trait Tools {
+pub trait Tools: Send + Sync {
     /// Return a preflight error without entering the tool. A missing error allows the call.
     fn preflight(&self, _call: &Invocation) -> Option<String> {
         None
@@ -219,7 +222,7 @@ pub trait Journal {
     fn write<'a>(&'a self, run: &'a Run, record: Record) -> LocalFuture<'a, Result<(), RunError>>;
 }
 
-pub trait Events {
+pub trait Events: Send + Sync {
     /// The host adds the session envelope and suppresses writes after run replacement.
     /// Only turn.progress is transient in this slice.
     fn emit<'a>(&'a self, run: &'a Run, event: Event) -> LocalFuture<'a, Result<(), RunError>>;
@@ -408,20 +411,20 @@ pub enum RunResult {
 /// A one-run local stop token. Do not reuse it for another execution.
 #[derive(Debug, Default)]
 pub struct Cancel {
-    stopped: Cell<bool>,
-    draining: Cell<bool>,
-    waiter: RefCell<Option<Waker>>,
+    stopped: AtomicBool,
+    draining: AtomicBool,
+    waiter: Lock<Option<Waker>>,
 }
 
 impl Cancel {
     pub fn stop(&self) {
-        self.draining.set(false);
+        self.draining.store(false, Ordering::SeqCst);
         self.interrupt();
     }
 
     fn interrupt(&self) {
-        self.stopped.set(true);
-        let wake = self.waiter.borrow_mut().take();
+        self.stopped.store(true, Ordering::SeqCst);
+        let wake = self.waiter.lock().take();
         if let Some(wake) = wake {
             wake.wake();
         }
@@ -430,18 +433,18 @@ impl Cancel {
     /// Interrupt a wait to park at the last durable step, not to end the turn.
     pub fn force_park(&self) {
         if !self.stopped() {
-            self.draining.set(true);
+            self.draining.store(true, Ordering::SeqCst);
             self.interrupt();
         }
     }
 
     pub fn stopped(&self) -> bool {
-        self.stopped.get()
+        self.stopped.load(Ordering::SeqCst)
     }
 
     /// Forced parking returns to the last durable step, not live partial state.
     pub fn parking(&self) -> bool {
-        self.draining.get()
+        self.draining.load(Ordering::SeqCst)
     }
 
     /// Wait for one operation until this run stops. A run has only one active wait.
@@ -495,7 +498,7 @@ pub async fn run_turn<P: Policy>(
         .prior_steps
         .last()
         .and_then(|step| step["position"].as_u64());
-    let steps: Steps = std::rc::Rc::new(std::cell::RefCell::new(StepViews::new(
+    let steps: Steps = Arc::new(Lock::new(StepViews::new(
         plan.turn.turn_id.clone(),
         &plan.prior_steps,
     )));
@@ -538,7 +541,7 @@ pub async fn run_turn<P: Policy>(
         driver.drive().await?
     };
     if let RunResult::Terminal(outcome) = &mut result {
-        if cancel.draining.get() && outcome.status == Status::Cancelled {
+        if cancel.draining.load(Ordering::SeqCst) && outcome.status == Status::Cancelled {
             return driver.park(false).await;
         }
         driver.finish(outcome).await?;
@@ -602,7 +605,7 @@ impl<P: Policy> Driver<'_, P> {
     }
     /// Drop the partial reply of the open step before the request goes out again.
     async fn clear_step(&self) -> Result<(), RunError> {
-        let change = self.steps.borrow_mut().clear();
+        let change = self.steps.lock().clear();
         self.step(change).await
     }
     /// Drop the partial reply, then say that the provider layer asks again.
@@ -625,21 +628,18 @@ impl<P: Policy> Driver<'_, P> {
         } else {
             status
         };
-        let change = self
-            .steps
-            .borrow_mut()
-            .close(status, self.ports.clock.wall_ms());
+        let change = self.steps.lock().close(status, self.ports.clock.wall_ms());
         self.step(change).await
     }
     fn has_step_error(&self) -> bool {
         self.steps
-            .borrow()
+            .lock()
             .current()
             .is_some_and(|step| step.get("error").is_some())
     }
     /// Give the open step the facts of the settled reply.
     fn describe(&self, step: &Step) {
-        let mut steps = self.steps.borrow_mut();
+        let mut steps = self.steps.lock();
         steps.set("thinking", step.thinking().map(Value::String));
         steps.set(
             "assistant_prose",
@@ -783,7 +783,7 @@ impl<P: Policy> Driver<'_, P> {
                 .ports
                 .policy
                 .delivered_input(&self.run, self.state.iteration());
-            let change = self.steps.borrow_mut().open(
+            let change = self.steps.lock().open(
                 self.state.iteration(),
                 self.ports.clock.wall_ms(),
                 user_input,
@@ -1019,10 +1019,10 @@ impl<P: Policy> Driver<'_, P> {
                                     .stream(event, self.ports.policy.expose_reply_prose());
                                 let change = match streamed {
                                     Some(Streamed::Text(field, text)) => {
-                                        self.steps.borrow_mut().append(field, &text)
+                                        self.steps.lock().append(field, &text)
                                     }
                                     Some(Streamed::Preview) => {
-                                        self.steps.borrow_mut().block(0, json!({}), false)
+                                        self.steps.lock().block(0, json!({}), false)
                                     }
                                     None => None,
                                 };
@@ -1104,7 +1104,7 @@ impl<P: Policy> Driver<'_, P> {
         } else {
             "provider/failure"
         };
-        self.steps.borrow_mut().set(
+        self.steps.lock().set(
             "error",
             Some(json!({"type":kind,"message":bounded(&error),
                 "data":failure.details()})),
@@ -1243,7 +1243,7 @@ impl<P: Policy> Driver<'_, P> {
             );
         }
         if let Some(text) = &step.assistant_prose {
-            let change = self.steps.borrow_mut().replace("assistant_prose", text);
+            let change = self.steps.lock().replace("assistant_prose", text);
             self.step(change).await?;
         }
         let start = self.ports.clock.wall_ms();
@@ -1303,7 +1303,7 @@ impl<P: Policy> Driver<'_, P> {
         }
         step.error = Some(error.into());
         self.describe(&step);
-        self.steps.borrow_mut().set(
+        self.steps.lock().set(
             "error",
             Some(json!({"type":"provider/failure","message":error})),
         );
@@ -1357,7 +1357,7 @@ impl<P: Policy> Driver<'_, P> {
         });
         let language = self.plan.display_language.as_deref();
         self.steps
-            .borrow_mut()
+            .lock()
             .wait(calls.enumerate().map(|(index, call)| {
                 let mut input = call.input.clone();
                 if input.is_object() {
@@ -1589,7 +1589,7 @@ impl<P: Policy> Driver<'_, P> {
                     .as_ref()
                     .map(|route| route.model.as_str());
                 let block = self.starting_block(&call, started, formatted.as_deref(), model);
-                let change = self.steps.borrow_mut().block(index, block, true);
+                let change = self.steps.lock().block(index, block, true);
                 self.step(change).await?;
                 let mut progress = json!({"progress":"running-block"});
                 if let Some(language) = language.filter(|value| !crate::queue::blank(value)) {
@@ -1606,13 +1606,13 @@ impl<P: Policy> Driver<'_, P> {
                     !is_cut
                 }) else {
                     cut.get_or_insert((started, None));
-                    if !self.cancel.draining.get()
+                    if !self.cancel.draining.load(Ordering::SeqCst)
                         && let Some(activity) = self
                             .ports
                             .tools
                             .cancelled_activity(&self.run, iteration, index)
                     {
-                        let change = self.steps.borrow_mut().activity(iteration, index, activity);
+                        let change = self.steps.lock().activity(iteration, index, activity);
                         self.step(change).await?;
                     }
                     return Ok(false);
@@ -1642,7 +1642,7 @@ impl<P: Policy> Driver<'_, P> {
                     .as_ref()
                     .map(|route| route.model.as_str()),
             );
-            let change = self.steps.borrow_mut().block(index, block, true);
+            let change = self.steps.lock().block(index, block, true);
             self.step(change).await?;
             step.forms.push(form);
             if fatal || stop {
@@ -1697,10 +1697,7 @@ impl<P: Policy> Driver<'_, P> {
                 }
             }
         };
-        let change = self
-            .steps
-            .borrow_mut()
-            .close(status, self.ports.clock.wall_ms());
+        let change = self.steps.lock().close(status, self.ports.clock.wall_ms());
         self.store_view(change.as_ref().and_then(|change| change.store.clone()))
             .await?;
         self.ports
@@ -1746,7 +1743,7 @@ impl<P: Policy> Driver<'_, P> {
         if let Some(position) = turn.position {
             payload["position"] = json!(position);
         }
-        payload["steps"] = json!(self.steps.borrow().revisions());
+        payload["steps"] = json!(self.steps.lock().revisions());
         if let Some(key) = &turn.presentation.idempotency_key {
             payload["idempotency_key"] = json!(key);
         }

@@ -1,5 +1,5 @@
 use StoreError::{Conflict, Corrupt, EntropyUnavailable, Locked, Unreadable};
-use std::cell::Cell;
+use vis_codec::lock::Lock;
 use vis_gateway_core::{
     ports::{
         Random,
@@ -9,7 +9,7 @@ use vis_gateway_core::{
 };
 
 type Slot = Result<Option<u8>, StoreError>;
-struct Files(Cell<Slot>);
+struct Files(Lock<Slot>);
 impl IdentityFiles for Files {
     type Envelope = u8;
     type Prepared = u8;
@@ -39,7 +39,7 @@ impl IdentitySecrets<u8> for Secrets {
     }
 }
 fn inspect(file: Slot, key: Slot) -> Slot {
-    let files = Files(Cell::new(file));
+    let files = Files(Lock::new(file));
     let result = IdentityStorage {
         files: &files,
         secrets: &Secrets(key),
@@ -67,7 +67,7 @@ fn only_two_confirmed_absences_mean_an_empty_slot() {
 }
 #[test]
 fn creation_cannot_replace_the_first_writer_or_repair_a_failed_read() {
-    let files = Files(Cell::new(Ok(None)));
+    let files = Files(Lock::new(Ok(None)));
     files.create(&7).unwrap();
     assert_eq!(files.create(&8), Err(Conflict));
     assert_eq!(files.load(), Ok(Some(7)));
@@ -87,7 +87,7 @@ impl Random for Partial {
 #[test]
 fn metadata_uses_host_time_and_rejects_partial_entropy() {
     let storage = IdentityStorage {
-        files: &Files(Cell::new(Ok(None))),
+        files: &Files(Lock::new(Ok(None))),
         secrets: &Secrets(Ok(None)),
         clock: &ManualClock::new(1234),
         entropy: &CountedIds::default(),

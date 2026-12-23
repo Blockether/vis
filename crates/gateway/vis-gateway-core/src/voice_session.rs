@@ -1,25 +1,25 @@
 //! Shared live voice public state and media controls.
 
 use serde_json::{Value, json};
-use std::cell::Cell;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The host supplies expiry and verifies the keyed tag without storing the raw ticket.
 #[derive(Debug)]
 pub struct TicketAdmission {
     origin: Option<String>,
-    claimed: Cell<bool>,
+    claimed: AtomicBool,
 }
 
 impl TicketAdmission {
     pub fn new(origin: Option<String>) -> Self {
         Self {
             origin,
-            claimed: Cell::new(false),
+            claimed: AtomicBool::new(false),
         }
     }
 
     pub fn is_claimed(&self) -> bool {
-        self.claimed.get()
+        self.claimed.load(Ordering::SeqCst)
     }
 
     pub fn claim(
@@ -35,7 +35,7 @@ impl TicketAdmission {
             && self.origin.as_deref() == origin
             && ticket.len() == 43
             && verify(ticket)
-            && !self.claimed.replace(true)
+            && !self.claimed.swap(true, Ordering::SeqCst)
     }
 }
 

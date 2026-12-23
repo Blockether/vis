@@ -5,11 +5,11 @@ use vis_gateway_core::agents::{GuestTask, ParentContext, guest_task, host_call};
 use vis_gateway_core::council::{Host, Member};
 
 #[derive(Default)]
-struct Active(std::cell::RefCell<Vec<Member>>);
+struct Active(vis_codec::lock::Lock<Vec<Member>>);
 impl Host for Active {}
 impl vis_gateway_core::turns::Turns for Active {
     fn council_members(&self) -> Vec<Member> {
-        self.0.borrow().clone()
+        self.0.lock().clone()
     }
     fn parent_context(&self, session: &str) -> Option<ParentContext> {
         Some(ParentContext {
@@ -32,21 +32,21 @@ async fn a_ping_ends_the_watch_of_a_session_without_children() {
     let home = Shadow::new();
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
     opened.await.unwrap().unwrap();
-    let store = Rc::new(store);
-    let host = Rc::new(Active::default());
+    let store = Arc::new(store);
+    let host = Arc::new(Active::default());
     let g = Gateway::with_services(
         Config::default(),
         Ports {
-            clock: Rc::new(ManualClock::new(1_750_000_000_000)),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::new(1_750_000_000_000)),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
             store: store.clone(),
             council: host.clone(),
             turns: host.clone(),
-            routing: Rc::new(TestRouting),
+            routing: Arc::new(TestRouting),
             ..Default::default()
         },
     );
@@ -54,7 +54,7 @@ async fn a_ping_ends_the_watch_of_a_session_without_children() {
     for number in 0..2 {
         let session = call(&g,"POST","/v1/sessions",json!({"title":format!("Peer {number}"),"root":home.0,"channel":"tui","runtime_id":"guest"}),201,None).await;
         let id = session["id"].as_str().unwrap().to_string();
-        host.0.borrow_mut().push(Member {
+        host.0.lock().push(Member {
             session_id: id.clone(),
             activation_id: format!("act-{id}"),
             state: "running",

@@ -3,7 +3,7 @@
 use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
-    rc::Weak,
+    sync::Weak,
 };
 use tokio::sync::{mpsc, oneshot};
 use vis_config::{

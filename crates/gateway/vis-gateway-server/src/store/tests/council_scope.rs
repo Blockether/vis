@@ -5,11 +5,11 @@ use vis_gateway_core::agents::NewAgent;
 use vis_gateway_core::council::{Host, Member};
 
 #[derive(Default)]
-struct Active(std::cell::RefCell<Vec<Member>>);
+struct Active(vis_codec::lock::Lock<Vec<Member>>);
 impl Host for Active {}
 impl vis_gateway_core::turns::Turns for Active {
     fn council_members(&self) -> Vec<Member> {
-        self.0.borrow().clone()
+        self.0.lock().clone()
     }
 }
 
@@ -17,7 +17,7 @@ impl vis_gateway_core::turns::Turns for Active {
 #[derive(Default)]
 struct TeamEvents {
     hub: vis_events::Hub,
-    seen: std::cell::RefCell<Vec<(String, Value)>>,
+    seen: vis_codec::lock::Lock<Vec<(String, Value)>>,
 }
 impl vis_gateway_core::services::Events for TeamEvents {
     fn hub(&self) -> &vis_events::Hub {
@@ -33,7 +33,7 @@ impl vis_gateway_core::services::Events for TeamEvents {
     ) -> vis_gateway_core::services::ApiFuture<'a, ()> {
         if kind == vis_events::Kind::SessionTeamUpdated {
             let row = (sid.unwrap_or_default().to_owned(), Value::Object(fields));
-            self.seen.borrow_mut().push(row);
+            self.seen.lock().push(row);
         }
         Box::pin(async { Ok(()) })
     }
@@ -61,27 +61,27 @@ fn child(id: &str, parent: &str, status: &str) -> NewAgent {
     }
 }
 
-fn gateway(store: &Rc<NativeStore>, host: &Rc<Active>) -> Gateway {
+fn gateway(store: &Arc<NativeStore>, host: &Arc<Active>) -> Gateway {
     Gateway::with_services(
         Config::default(),
         Ports {
-            clock: Rc::new(ManualClock::new(1_750_000_000_000)),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::new(1_750_000_000_000)),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
             store: store.clone(),
             council: host.clone(),
             turns: host.clone(),
-            routing: Rc::new(TestRouting),
+            routing: Arc::new(TestRouting),
             ..Default::default()
         },
     )
 }
 
 fn join(host: &Active, id: &str) {
-    host.0.borrow_mut().push(Member {
+    host.0.lock().push(Member {
         session_id: id.into(),
         activation_id: format!("act-{id}"),
         state: "running",
@@ -139,12 +139,12 @@ async fn a_published_vault_secret_is_masked_before_it_is_stored() {
             .unwrap();
         ids.push(id);
     }
-    let host = Rc::new(Active::default());
+    let host = Arc::new(Active::default());
     for id in &ids {
         join(&host, id);
     }
     space(&store, "Keys", &ids).await;
-    let store = Rc::new(store);
+    let store = Arc::new(store);
     let g = gateway(&store, &host);
     // Reading the list loads the vis.yml secret into the author's vault.
     let listed = format!("/v1/sessions/{}/secrets", ids[0]);
@@ -179,8 +179,8 @@ async fn ping_all_reaches_the_space_or_the_own_team() {
     let home = Shadow::new();
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
     opened.await.unwrap().unwrap();
-    let store = Rc::new(store);
-    let host = Rc::new(Active::default());
+    let store = Arc::new(store);
+    let host = Arc::new(Active::default());
     let g = gateway(&store, &host);
     let mut leaders = Vec::new();
     for number in 0..2 {
@@ -265,8 +265,8 @@ async fn a_session_counts_its_subagents() {
     let home = Shadow::new();
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
     opened.await.unwrap().unwrap();
-    let store = Rc::new(store);
-    let g = gateway(&store, &Rc::new(Active::default()));
+    let store = Arc::new(store);
+    let g = gateway(&store, &Arc::new(Active::default()));
     let mut roots = Vec::new();
     for title in ["Lead", "Alone"] {
         let body = json!({"title":title,"root":home.0,"channel":"tui","runtime_id":"guest"});
@@ -317,15 +317,15 @@ async fn a_deleted_subagent_leaves_the_team_of_its_leader_once() {
     let home = Shadow::new();
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
     opened.await.unwrap().unwrap();
-    let store = Rc::new(store);
-    let events = Rc::new(TeamEvents::default());
-    let host = Rc::new(Active::default());
+    let store = Arc::new(store);
+    let events = Arc::new(TeamEvents::default());
+    let host = Arc::new(Active::default());
     let g = Gateway::with_services(
         Config::default(),
         Ports {
-            clock: Rc::new(ManualClock::new(1_750_000_000_000)),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::new(1_750_000_000_000)),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
@@ -333,7 +333,7 @@ async fn a_deleted_subagent_leaves_the_team_of_its_leader_once() {
             council: host.clone(),
             turns: host.clone(),
             events: events.clone(),
-            routing: Rc::new(TestRouting),
+            routing: Arc::new(TestRouting),
             ..Default::default()
         },
     );
@@ -441,8 +441,8 @@ async fn council_follows_the_spaces_of_the_session_across_a_restart() {
         })
         .await
         .unwrap();
-    let store = Rc::new(store);
-    let host = Rc::new(Active::default());
+    let store = Arc::new(store);
+    let host = Arc::new(Active::default());
     join(&host, &sid);
     let g = gateway(&store, &host);
     let news = json!({"title":"Original","content":"Private"});
@@ -480,7 +480,7 @@ async fn council_follows_the_spaces_of_the_session_across_a_restart() {
 
     let (store, opened, worker) = NativeStore::start(path, home.0.clone()).unwrap();
     opened.await.unwrap().unwrap();
-    let store = Rc::new(store);
+    let store = Arc::new(store);
     let g = gateway(&store, &host);
     let endpoint = format!("/v1/sessions/{sid}/council/entries/{}", entry["entry_id"]);
     let read = async |status| {
@@ -544,8 +544,8 @@ async fn old_project_and_root_logs_stay_readable_and_take_no_entries() {
         })
         .await
         .unwrap();
-    let store = Rc::new(store);
-    let host = Rc::new(Active::default());
+    let store = Arc::new(store);
+    let host = Arc::new(Active::default());
     join(&host, &sid);
     let g = gateway(&store, &host);
     for (group, id) in old {

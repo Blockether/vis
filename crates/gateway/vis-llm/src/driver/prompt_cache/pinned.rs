@@ -167,7 +167,7 @@ fn string(value: &str) -> Option<String> {
 mod tests {
     use super::*;
     use serde_json::Value;
-    use std::rc::Rc;
+    use std::sync::Arc;
     use vis_engine::{driver::Run, transcript::text_message};
     use vis_llm_providers::canonical::{CacheTtl, ToolDefinition};
 
@@ -177,7 +177,7 @@ mod tests {
             "../../../tests/fixtures/pinned-cache-row.json"
         ))
         .unwrap();
-        let prior = Rc::new(Checkpoint::from_stored(&row).unwrap());
+        let prior = Arc::new(Checkpoint::from_stored(&row).unwrap());
         let stable = text_message(Role::System, "Shared rules.");
         let input = text_message(Role::User, "Turn two.");
         let messages = vec![

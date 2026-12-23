@@ -8,6 +8,7 @@ use crate::{
 };
 use std::{
     future::{Future, poll_fn},
+    sync::atomic::{AtomicUsize, Ordering},
     task::{Context, Poll, Waker},
 };
 
@@ -128,19 +129,19 @@ fn bob(audience: &str) -> Principal {
 
 #[derive(Debug, Default)]
 struct Source {
-    reads: Cell<usize>,
-    pause: Cell<bool>,
-    context_reads: Cell<usize>,
-    pause_notice: Cell<bool>,
-    published: Cell<usize>,
-    block_scope: RefCell<Option<VerifiedBlock>>,
-    pause_block: Cell<bool>,
+    reads: AtomicUsize,
+    pause: AtomicBool,
+    context_reads: AtomicUsize,
+    pause_notice: AtomicBool,
+    published: AtomicUsize,
+    block_scope: Lock<Option<VerifiedBlock>>,
+    pause_block: AtomicBool,
 }
 
 impl Source {
     async fn read(&self, req: &Request) -> Result<Vec<u8>, ApiError> {
         poll_fn(|cx| {
-            if self.pause.replace(false) {
+            if self.pause.swap(false, Ordering::SeqCst) {
                 cx.waker().wake_by_ref();
                 Poll::Pending
             } else {
@@ -159,7 +160,7 @@ impl Source {
         if actor != &owner {
             return Err(unauthorized());
         }
-        self.reads.set(self.reads.get() + 1);
+        self.reads.fetch_add(1, Ordering::SeqCst);
         Ok(data.to_vec())
     }
 }
@@ -233,7 +234,7 @@ impl store::Store for Source {
         })
     }
     fn session_context(&self, id: String) -> store::StoreFuture<'_, Option<Value>> {
-        self.context_reads.set(self.context_reads.get() + 1);
+        self.context_reads.fetch_add(1, Ordering::SeqCst);
         Box::pin(async move { Ok(Some(json!({"session_id": id}))) })
     }
 }
@@ -241,7 +242,7 @@ impl store::Store for Source {
 #[derive(Default)]
 struct Bus {
     hub: vis_events::Hub,
-    source: Rc<Source>,
+    source: Arc<Source>,
 }
 impl Events for Bus {
     fn publish_view<'a>(
@@ -254,7 +255,7 @@ impl Events for Bus {
     ) -> services::ApiFuture<'a, ()> {
         Box::pin(async move {
             poll_fn(|cx| {
-                if self.source.pause_notice.replace(false) {
+                if self.source.pause_notice.swap(false, Ordering::SeqCst) {
                     cx.waker().wake_by_ref();
                     Poll::Pending
                 } else {
@@ -262,24 +263,24 @@ impl Events for Bus {
                 }
             })
             .await;
-            self.source.published.set(self.source.published.get() + 1);
+            self.source.published.fetch_add(1, Ordering::SeqCst);
             Ok(())
         })
     }
 
     fn load_session<'a>(&'a self, sid: &'a str) -> services::ApiFuture<'a, bool> {
-        self.source.reads.set(self.source.reads.get() + 1);
+        self.source.reads.fetch_add(1, Ordering::SeqCst);
         Box::pin(async move { Ok(self.hub.head(sid).is_some()) })
     }
     fn hub(&self) -> &vis_events::Hub {
         &self.hub
     }
-    fn sources(&self) -> Option<Rc<dyn events::Sources>> {
+    fn sources(&self) -> Option<Arc<dyn events::Sources>> {
         Some(self.source.clone())
     }
 }
 
-fn fixture() -> (Gateway, Rc<Source>) {
+fn fixture() -> (Gateway, Arc<Source>) {
     fixture_with(false)
 }
 
@@ -307,7 +308,7 @@ impl services::SessionHost for Source {
         assert_eq!(code, "pass");
         self.block_scope.replace(Some(authority));
         Box::pin(async {
-            if self.pause_block.get() {
+            if self.pause_block.load(Ordering::SeqCst) {
                 std::future::pending::<()>().await;
             }
             Ok(("fixture block".into(), false))
@@ -315,15 +316,15 @@ impl services::SessionHost for Source {
     }
 }
 
-fn fixture_with(blocks: bool) -> (Gateway, Rc<Source>) {
-    let bus = Rc::new(Bus::default());
+fn fixture_with(blocks: bool) -> (Gateway, Arc<Source>) {
+    let bus = Arc::new(Bus::default());
     let source = bus.source.clone();
     let mut gateway = Gateway::with_services(
         Config::default(),
         Ports {
-            clock: Rc::new(ManualClock::default()),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::default()),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
@@ -381,7 +382,7 @@ fn a_target_or_host_transport_cannot_replace_the_actor() {
             }
         }
     }
-    assert_eq!(source.reads.get(), 0);
+    assert_eq!(source.reads.load(Ordering::SeqCst), 0);
     for method in ["POST", "GET"] {
         for (proof, target) in [("a", "one"), ("b", "two")] {
             for native in [false, true] {
@@ -392,13 +393,13 @@ fn a_target_or_host_transport_cannot_replace_the_actor() {
             }
         }
     }
-    assert_eq!(source.reads.get(), 8);
+    assert_eq!(source.reads.load(Ordering::SeqCst), 8);
 }
 
 #[test]
 fn a_pending_stream_keeps_its_actor_across_a_native_call() {
     let (gateway, source) = fixture();
-    source.pause.set(true);
+    source.pause.store(true, Ordering::SeqCst);
     let mut first = std::pin::pin!(gateway.handle(request("GET", "one", "a")));
     let mut cx = Context::from_waker(Waker::noop());
     assert!(first.as_mut().poll(&mut cx).is_pending());
@@ -415,13 +416,13 @@ fn a_pending_stream_keeps_its_actor_across_a_native_call() {
         stream.as_mut().poll_next(&mut cx),
         Poll::Ready(Some(b"data: one\n\n".to_vec()))
     );
-    assert_eq!(source.reads.get(), 2);
+    assert_eq!(source.reads.load(Ordering::SeqCst), 2);
 }
 
 const A: &str = "00000000-0000-0000-0000-000000000001";
 const B: &str = "00000000-0000-0000-0000-000000000002";
 
-fn sessions() -> (Gateway, Rc<Source>) {
+fn sessions() -> (Gateway, Arc<Source>) {
     let (gw, source) = fixture();
     for sid in [A, B] {
         gw.events().ensure_session(sid, 0);
@@ -438,7 +439,7 @@ fn replay_checks_the_session_before_loading_or_subscribing() {
             format!("/v1/sessions/{sid}/events-since?cursor=1"),
             format!("/v1/sessions/{sid}/events-since?tasks=true&cursor=1"),
         ] {
-            let before = source.reads.get();
+            let before = source.reads.load(Ordering::SeqCst);
             for proof in [
                 other,
                 "other-client",
@@ -451,12 +452,12 @@ fn replay_checks_the_session_before_loading_or_subscribing() {
                 req.headers.insert("last-event-id", "1");
                 assert_eq!(ready(gw.handle(req)).status, 401);
             }
-            assert_eq!(source.reads.get(), before);
+            assert_eq!(source.reads.load(Ordering::SeqCst), before);
             assert_eq!(
                 ready(gw.handle(event_request("GET", &path, owner))).status,
                 200
             );
-            assert_eq!(source.reads.get(), before + 1);
+            assert_eq!(source.reads.load(Ordering::SeqCst), before + 1);
         }
     }
 }
@@ -464,11 +465,11 @@ fn replay_checks_the_session_before_loading_or_subscribing() {
 #[test]
 fn extension_reader_is_limited_to_one_live_session() {
     let (gw, source) = sessions();
-    let live = Rc::new(Cell::new(true));
+    let live = Arc::new(AtomicBool::new(true));
     let scope = gw
         .extension_session(A, {
             let live = live.clone();
-            Rc::new(move || live.get())
+            Arc::new(move || live.load(Ordering::SeqCst))
         })
         .unwrap();
     for path in [
@@ -479,7 +480,7 @@ fn extension_reader_is_limited_to_one_live_session() {
         assert_eq!(ready(scope.read(&path)).unwrap_err().status, 401);
     }
     let own = format!("/v1/sessions/{A}/context");
-    assert_eq!(source.context_reads.get(), 0);
+    assert_eq!(source.context_reads.load(Ordering::SeqCst), 0);
     let Body::Bytes(bytes) = ready(scope.read(&own)).unwrap().body else {
         panic!("expected context")
     };
@@ -487,15 +488,15 @@ fn extension_reader_is_limited_to_one_live_session() {
         serde_json::from_slice::<Value>(&bytes).unwrap()["session_id"],
         A
     );
-    assert_eq!(source.context_reads.get(), 1);
+    assert_eq!(source.context_reads.load(Ordering::SeqCst), 1);
     let mut stream = ready(scope.stream(0)).unwrap();
-    assert_eq!(source.reads.get(), 1);
+    assert_eq!(source.reads.load(Ordering::SeqCst), 1);
     assert_eq!(gw.events().activity_counts().0, 1);
-    live.set(false);
+    live.store(false, Ordering::SeqCst);
     assert_eq!(ready(scope.read(&own)).unwrap_err().status, 401);
-    assert_eq!(source.context_reads.get(), 1);
+    assert_eq!(source.context_reads.load(Ordering::SeqCst), 1);
     assert!(matches!(ready(scope.stream(0)), Err(error) if error.status == 401));
-    assert_eq!(source.reads.get(), 1);
+    assert_eq!(source.reads.load(Ordering::SeqCst), 1);
     assert_eq!(
         stream
             .as_mut()
@@ -508,11 +509,11 @@ fn extension_reader_is_limited_to_one_live_session() {
 #[test]
 fn revocation_stops_a_suspended_extension_stream_open() {
     let (gw, source) = sessions();
-    let live = Rc::new(Cell::new(true));
+    let live = Arc::new(AtomicBool::new(true));
     let scope = gw
         .extension_session(A, {
             let live = live.clone();
-            Rc::new(move || live.get())
+            Arc::new(move || live.load(Ordering::SeqCst))
         })
         .unwrap();
     assert!(
@@ -520,18 +521,18 @@ fn revocation_stops_a_suspended_extension_stream_open() {
             .hold_notice(A, vis_events::Fields::new())
             .is_none()
     );
-    source.pause_notice.set(true);
+    source.pause_notice.store(true, Ordering::SeqCst);
     let mut open = std::pin::pin!(scope.stream(0));
     let mut cx = Context::from_waker(Waker::noop());
     assert!(open.as_mut().poll(&mut cx).is_pending());
-    assert_eq!(source.published.get(), 0);
-    live.set(false);
+    assert_eq!(source.published.load(Ordering::SeqCst), 0);
+    live.store(false, Ordering::SeqCst);
     assert!(matches!(open.as_mut().poll(&mut cx), Poll::Ready(Err(error)) if error.status == 401));
-    assert_eq!(source.published.get(), 0);
+    assert_eq!(source.published.load(Ordering::SeqCst), 0);
     assert_eq!(gw.events().activity_counts().0, 0);
-    let next = gw.extension_session(A, Rc::new(|| true)).unwrap();
+    let next = gw.extension_session(A, Arc::new(|| true)).unwrap();
     let _stream = ready(next.stream(0)).unwrap();
-    assert_eq!(source.published.get(), 1);
+    assert_eq!(source.published.load(Ordering::SeqCst), 1);
 }
 
 #[test]
@@ -594,7 +595,7 @@ fn a_direct_block_authority_ends_when_its_request_is_dropped() {
     let (gw, source) = fixture_with(true);
     let (other, _) = fixture_with(true);
     assert_eq!(gw.instance_id(), other.instance_id());
-    source.pause_block.set(true);
+    source.pause_block.store(true, Ordering::SeqCst);
     let authority = {
         let mut pending = std::pin::pin!(gw.handle(block_request(A, "a")));
         assert!(
@@ -674,7 +675,7 @@ fn a_stream_id_is_not_authority_to_control_it() {
     let lease = vis_events::AttachOwner::Lease("phone".into());
     assert!(gw.events().attach_handle(id, Some(&lease)).is_none());
     assert!(gw.events().attach_handle(id, None).is_none());
-    assert_eq!(source.reads.get(), 0);
+    assert_eq!(source.reads.load(Ordering::SeqCst), 0);
 }
 
 #[test]
@@ -689,9 +690,9 @@ fn check_every_session_before_applying_control() {
     let other = json!({"session_id":B,"attach_id":2,"after":0,"epoch":"copied"});
     assert_eq!(send(json!({"attach":[own,other]})), 401);
     assert_eq!(send(json!({"attach":[own],"detach":[B]})), 401);
-    assert_eq!(source.reads.get(), 0);
+    assert_eq!(source.reads.load(Ordering::SeqCst), 0);
     assert_eq!(send(json!({"attach":[own]})), 200);
-    assert_eq!(source.reads.get(), 1);
+    assert_eq!(source.reads.load(Ordering::SeqCst), 1);
     assert_eq!(send(json!({"detach":[A]})), 200);
     assert_eq!(
         ready(gw.handle(event_request("GET", "/v1/attach?fleet=true", "a"))).status,

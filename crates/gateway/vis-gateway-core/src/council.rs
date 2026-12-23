@@ -48,7 +48,7 @@ pub struct Member {
 }
 
 /// The runtime owns active sessions, child controls and turn scheduling.
-pub trait Host {
+pub trait Host: Send + Sync {
     fn members(&self) -> Vec<Member> {
         Vec::new()
     }

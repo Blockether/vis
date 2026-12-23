@@ -98,7 +98,7 @@ pub type AuthPrint = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// One lease of the approved registrations for an admitted session. The host
 /// supplies trusted callback context, enforces revocation, and bounds calls.
-pub trait ProviderBindings {
+pub trait ProviderBindings: Send + Sync {
     fn live(&self) -> bool {
         true
     }
@@ -119,7 +119,7 @@ pub type CommandCall = ApiFuture<'static, Value>;
 
 /// The host controls package trust, loading and code execution. A catalog read
 /// never evaluates a declaration. Errors must not include package credentials.
-pub trait Host {
+pub trait Host: Send + Sync {
     /// Installed, model-free automation callbacks. An absent runner must not
     /// fall back to a model request.
     fn automation_runner(&self) -> Option<&dyn AutomationRunner> {

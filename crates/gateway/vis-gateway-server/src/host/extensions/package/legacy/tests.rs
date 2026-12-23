@@ -1,5 +1,6 @@
 use super::*;
-use std::cell::{Cell, RefCell};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use vis_codec::lock::Lock;
 
 const ID: &str = "test";
 
@@ -91,10 +92,10 @@ impl Fixture {
 
 #[derive(Default)]
 struct Fake {
-    calls: Cell<usize>,
-    managed: Cell<bool>,
+    calls: AtomicUsize,
+    managed: AtomicBool,
     /// Point the old version link at this directory after the checks and before the switch.
-    tamper: RefCell<Option<PathBuf>>,
+    tamper: Lock<Option<PathBuf>>,
 }
 
 impl Installer for Fake {
@@ -111,8 +112,8 @@ impl Installer for Fake {
         cutover: Cutover<'_>,
     ) -> io::Result<()> {
         assert!(git.is_none());
-        self.calls.set(self.calls.get() + 1);
-        self.managed.set(managed);
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.managed.store(managed, Ordering::SeqCst);
         // The steps of `install_with` that use the cutover, in the same order.
         let container = create_dir(&store.join("hello")).unwrap();
         check_conflict(
@@ -125,7 +126,7 @@ impl Installer for Fake {
         check_stage(Some(&cutover), project)?;
         create_dir(&container.join("1.0.0"))?;
         symlink("1.0.0", container.join("current"))?;
-        if let Some(target) = self.tamper.borrow().as_ref() {
+        if let Some(target) = self.tamper.lock().as_ref() {
             let old = store.ancestors().nth(2).unwrap().join("hello/1.0.0");
             fs::remove_file(&old).unwrap();
             symlink(target, &old).unwrap();
@@ -150,12 +151,12 @@ fn an_old_source_link_is_migrated_once_and_its_files_stay() {
     let fake = Fake::default();
     let rows = f.scope(true).migrate_all(&f.specs(), &fake);
     assert_eq!(row(rows), ("would-migrate", Some("1.0.0".into()), None));
-    assert_eq!(fake.calls.get(), 0);
+    assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
     assert!(migration(&f.catalog, &f.directory, "hello").is_none());
 
     let rows = f.scope(false).migrate_all(&f.specs(), &fake);
     assert_eq!(row(rows), ("migrated", Some("1.0.0".into()), None));
-    assert!(fake.managed.get());
+    assert!(fake.managed.load(Ordering::SeqCst));
     let key = ordered_json_str(&json!([f.directory, "hello"]));
     let marker = f
         .catalog
@@ -181,7 +182,7 @@ fn an_old_source_link_is_migrated_once_and_its_files_stay() {
     // The next sync reconciles the declaration in the runtime store only.
     assert!(f.scope(false).pending().is_empty());
     assert!(f.scope(false).migrate_all(&f.specs(), &fake).is_empty());
-    assert_eq!(fake.calls.get(), 1);
+    assert_eq!(fake.calls.load(Ordering::SeqCst), 1);
     drop(f.base);
 }
 
@@ -204,7 +205,7 @@ fn a_failed_check_keeps_the_old_package() {
             error.as_deref(),
             Some(format!("Kept the legacy extension. {expected}").as_str())
         );
-        assert_eq!(fake.calls.get(), 0);
+        assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
         assert!(migration(&f.catalog, &f.directory, "hello").is_none());
         assert!(f.directory.join("hello/current").read_link().is_ok());
     };

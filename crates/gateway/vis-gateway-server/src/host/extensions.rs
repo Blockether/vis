@@ -83,7 +83,7 @@ pub(super) struct NativeExtensions {
         ),
         all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
-    pub runtime: std::rc::Rc<super::runtime::Installed>,
+    pub runtime: std::sync::Arc<super::runtime::Installed>,
 }
 
 impl extensions::Host for NativeExtensions {

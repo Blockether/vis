@@ -1,5 +1,8 @@
 use serde_json::{Value, json};
-use std::{cell::Cell, rc::Rc};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request,
     ports::Readiness,
@@ -7,7 +10,7 @@ use vis_gateway_core::{
     testing::{CountedIds, InlineSpawner, ManualClock, ready},
 };
 
-struct Host(Cell<bool>);
+struct Host(AtomicBool);
 
 impl SessionHost for Host {
     fn runtimes(&self) -> ApiFuture<'_, Vec<Value>> {
@@ -15,7 +18,7 @@ impl SessionHost for Host {
             Ok(vec![json!({
                 "id": "example", "display_name": "Example", "language": "example",
                 "version": "1.0.0", "guest_protocol": 1, "tool_name": "eval",
-                "persistence": "persistent", "available": self.0.get()
+                "persistence": "persistent", "available": self.0.load(Ordering::SeqCst)
             })])
         })
     }
@@ -23,7 +26,7 @@ impl SessionHost for Host {
 
 #[test]
 fn runtime_cache_revalidates_current_availability_after_auth() {
-    let host = Rc::new(Host(Cell::new(true)));
+    let host = Arc::new(Host(AtomicBool::new(true)));
     let gateway = Gateway::with_services(
         Config {
             token: "secret".into(),
@@ -31,9 +34,9 @@ fn runtime_cache_revalidates_current_availability_after_auth() {
             ..Config::default()
         },
         Ports {
-            clock: Rc::new(ManualClock::new(1000)),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::new(1000)),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
@@ -79,7 +82,7 @@ fn runtime_cache_revalidates_current_availability_after_auth() {
     assert_eq!(denied.status, 401);
     assert_eq!(denied.headers.get("etag"), None);
 
-    host.0.set(false);
+    host.0.store(false, Ordering::SeqCst);
     let changed = get(auth, Some(tag));
     assert_eq!(changed.status, 200);
     assert_ne!(changed.headers.get("etag").unwrap(), tag);

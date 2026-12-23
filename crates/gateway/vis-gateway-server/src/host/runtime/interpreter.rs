@@ -341,7 +341,7 @@ pub(in crate::host) async fn machine_config(home: &Path) -> io::Result<Value> {
     };
     // Probing runs outside the jail. Never take an executable from a project file.
     Config::read(
-        std::rc::Rc::new(crate::config::NativeConfigFiles::default()),
+        Arc::new(crate::config::NativeConfigFiles::default()),
         paths,
         ConfigSources::default(),
     )

@@ -1,6 +1,6 @@
 use crate::native::{Session, files::denied};
 use serde_json::Value;
-use std::{path::PathBuf, rc::Rc};
+use std::{path::PathBuf, sync::Arc};
 use vis_gateway_core::{
     ApiError, Request,
     services::{ApiFuture, ShellCall, ShellHost, WorkCall},
@@ -10,7 +10,7 @@ use vis_gateway_core::{
 /// The trusted root list is extension write grants plus session scratch.
 #[derive(Clone, Debug)]
 pub struct SdkSession {
-    pub actor: Rc<Session>,
+    pub actor: Arc<Session>,
     pub extension_write_roots: Vec<PathBuf>,
 }
 
@@ -21,7 +21,7 @@ pub struct SdkSession {
 pub struct SdkShell<F>(pub F);
 impl<F> ShellHost for SdkShell<F>
 where
-    F: Fn(&Request, &str) -> Result<SdkSession, ApiError>,
+    F: Fn(&Request, &str) -> Result<SdkSession, ApiError> + Send + Sync,
 {
     fn shell<'a>(
         &'a self,
@@ -73,7 +73,7 @@ pub struct ManagedShell<B, F> {
 impl<B, F> ShellHost for ManagedShell<B, F>
 where
     B: ShellHost,
-    F: Fn(&str) -> Option<Rc<Session>>,
+    F: Fn(&str) -> Option<Arc<Session>> + Send + Sync,
 {
     fn shell<'a>(
         &'a self,

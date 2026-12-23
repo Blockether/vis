@@ -18,8 +18,8 @@ fn credentials(home: &Path) -> NativeCredentials {
         BTreeMap::new(),
         None,
         None,
-        Rc::new(NoHttp),
-        Rc::new(NativeTime(std::time::Instant::now())),
+        Arc::new(NoHttp),
+        Arc::new(NativeTime(std::time::Instant::now())),
     )
 }
 

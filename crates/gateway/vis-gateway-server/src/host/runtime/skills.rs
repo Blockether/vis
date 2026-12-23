@@ -4,14 +4,14 @@ use super::*;
 use vis_gateway_core::skills::Skill;
 use vis_tools::native::{SkillGate, SkillView};
 
-type WeakSkillGate = std::sync::Weak<std::sync::RwLock<SkillView>>;
+type WeakSkillGate = Weak<std::sync::RwLock<SkillView>>;
 
 #[derive(Default)]
-pub(super) struct SkillGates(RefCell<BTreeMap<String, WeakSkillGate>>);
+pub(super) struct SkillGates(Lock<BTreeMap<String, WeakSkillGate>>);
 
 impl SkillGates {
     fn current(&self, sid: &str) -> Option<SkillGate> {
-        self.0.borrow().get(sid)?.upgrade()
+        self.0.lock().get(sid)?.upgrade()
     }
 
     fn for_worker(&self, sid: &str) -> SkillGate {
@@ -19,20 +19,16 @@ impl SkillGates {
             return gate;
         }
         let gate = SkillGate::default();
-        self.0
-            .borrow_mut()
-            .insert(sid.to_owned(), Arc::downgrade(&gate));
+        self.0.lock().insert(sid.to_owned(), Arc::downgrade(&gate));
         gate
     }
 
     pub(super) fn sweep(&self) {
-        self.0
-            .borrow_mut()
-            .retain(|_, gate| gate.strong_count() != 0);
+        self.0.lock().retain(|_, gate| gate.strong_count() != 0);
     }
 
     pub(super) fn release(&self, sid: &str) {
-        self.0.borrow_mut().remove(sid);
+        self.0.lock().remove(sid);
     }
 }
 
@@ -112,7 +108,7 @@ impl Installed {
         &self,
         facts: &SessionFacts,
     ) -> Option<(Option<String>, SkillView)> {
-        let gateway = self.gateway.borrow().upgrade()?;
+        let gateway = self.gateway.lock().upgrade()?;
         let (found, mut view) = self.skills(facts).await.ok()?;
         let usable = vis_gateway_core::skills::switched(&gateway, facts, found.clone())
             .await
@@ -153,9 +149,9 @@ mod tests {
         let worker = gates.for_worker("live");
         drop(gates.for_worker("gone"));
         gates.sweep();
-        assert_eq!(gates.0.borrow().len(), 1);
+        assert_eq!(gates.0.lock().len(), 1);
         assert!(Arc::ptr_eq(&worker, &gates.for_worker("live")));
         gates.release("live");
-        assert!(gates.0.borrow().is_empty());
+        assert!(gates.0.lock().is_empty());
     }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "vis-codec"
-description = "Vis wire JSON, hashes, storage frames and SSE. No I/O."
+description = "Vis wire JSON, hashes, storage frames, SSE and the shared lock. No I/O."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,6 +11,7 @@ vis-contract = { path = "../vis-contract" }
 serde_json = { version = "=1.0.157", features = ["arbitrary_precision", "preserve_order", "float_roundtrip"] }
 ring = { version = "=0.17.14", default-features = false, features = ["alloc"] }
 ruzstd = "=0.9.1"
+parking_lot = "=0.12.5"
 
 [lints]
 workspace = true

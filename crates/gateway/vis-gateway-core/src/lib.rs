@@ -60,10 +60,13 @@ pub use vis_contract::{Method, refs, relay, routes::Params};
 use ports::{Clock, LocalBoxFuture, Random, Readiness, Spawner};
 use serde_json::{Value, json};
 use std::{
-    cell::{Cell, RefCell},
     fmt,
-    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
+use vis_codec::lock::Lock;
 use vis_contract::{
     Route,
     routes::{Audience, ROUTES, Security, match_path},
@@ -126,9 +129,9 @@ impl fmt::Debug for Config {
 }
 
 pub struct Ports {
-    pub clock: Rc<dyn Clock>,
-    pub random: Rc<dyn Random>,
-    pub spawner: Rc<dyn Spawner>,
+    pub clock: Arc<dyn Clock>,
+    pub random: Arc<dyn Random>,
+    pub spawner: Arc<dyn Spawner>,
 }
 
 impl fmt::Debug for Ports {
@@ -154,7 +157,7 @@ pub enum AwakeStatus {
 
 #[derive(Debug)]
 pub struct Gateway {
-    block_instance: Rc<()>,
+    block_instance: Arc<()>,
     #[cfg(test)]
     verify_actor: Option<admission_tests::Verifier>,
     config: Config,
@@ -162,20 +165,20 @@ pub struct Gateway {
     services: services::Services,
     id: String,
     started_at: u64,
-    web_opened: Cell<bool>,
-    readiness: Cell<Readiness>,
-    awake: Cell<AwakeStatus>,
-    leases: RefCell<leases::Leases>,
+    web_opened: AtomicBool,
+    readiness: Lock<Readiness>,
+    awake: Lock<AwakeStatus>,
+    leases: Lock<leases::Leases>,
     subscriptions: routes::events::Subscriptions,
-    views: Rc<views::ViewRegistry>,
-    settings_secret_key: Cell<Option<[u8; 32]>>,
-    automation_rate: RefCell<automation::Rate>,
+    views: Arc<views::ViewRegistry>,
+    settings_secret_key: Lock<Option<[u8; 32]>>,
+    automation_rate: Lock<automation::Rate>,
     team: agents::Team,
-    launches: RefCell<std::collections::BTreeMap<String, u64>>,
+    launches: Lock<std::collections::BTreeMap<String, u64>>,
     ticket_key: routes::tickets::Key,
     uploads: routes::transcripts::Uploads,
-    secrets: RefCell<secrets::Secrets>,
-    secrets_redact: Cell<bool>,
+    secrets: Lock<secrets::Secrets>,
+    secrets_redact: AtomicBool,
 }
 
 // Single-user admission only. No transport or gateway secret identifies a person.
@@ -215,7 +218,7 @@ impl Gateway {
         let started_at = ports.clock.monotonic_ms();
         let ticket_key = routes::tickets::key(&config.token, ports.random.as_ref());
         Self {
-            block_instance: Rc::new(()),
+            block_instance: Arc::new(()),
             #[cfg(test)]
             verify_actor: None,
             config,
@@ -223,20 +226,20 @@ impl Gateway {
             services,
             id,
             started_at,
-            readiness: Cell::new(readiness),
-            awake: Cell::new(AwakeStatus::Inactive),
-            leases: RefCell::default(),
+            readiness: Lock::new(readiness),
+            awake: Lock::new(AwakeStatus::Inactive),
+            leases: Lock::default(),
             subscriptions: Default::default(),
-            views: Rc::new(views::ViewRegistry::default()),
-            settings_secret_key: Cell::new(None),
-            automation_rate: RefCell::default(),
+            views: Arc::new(views::ViewRegistry::default()),
+            settings_secret_key: Lock::new(None),
+            automation_rate: Lock::default(),
             team: agents::Team::default(),
-            web_opened: Cell::new(false),
-            launches: RefCell::default(),
+            web_opened: AtomicBool::new(false),
+            launches: Lock::default(),
             ticket_key,
             uploads: Default::default(),
-            secrets: RefCell::default(),
-            secrets_redact: Cell::new(true),
+            secrets: Lock::default(),
+            secrets_redact: AtomicBool::new(true),
         }
     }
 
@@ -268,7 +271,7 @@ impl Gateway {
         &self.services
     }
 
-    pub fn views(&self) -> &Rc<views::ViewRegistry> {
+    pub fn views(&self) -> &Arc<views::ViewRegistry> {
         &self.views
     }
 
@@ -280,7 +283,7 @@ impl Gateway {
         request.can_use_lease()
             && request.headers.get("x-vis-client-id").is_some_and(|id| {
                 self.leases
-                    .borrow()
+                    .lock()
                     .named(id, self.ports.clock.monotonic_ms())
             })
     }
@@ -323,7 +326,7 @@ impl Gateway {
     /// Sweep expired leases. Return their ids so a host can release their resources.
     pub fn reap_leases(&self, alive: &dyn Fn(i64) -> bool) -> Vec<String> {
         self.leases
-            .borrow_mut()
+            .lock()
             .step(leases::Input::Reap {
                 now: self.ports.clock.monotonic_ms(),
                 alive,
@@ -333,15 +336,15 @@ impl Gateway {
 
     /// A managed gateway stays up while a client or a live turn needs it.
     pub fn managed_idle(&self) -> bool {
-        let leases = self.leases.borrow();
+        let leases = self.leases.lock();
         self.config.managed
-            && !self.web_opened.get()
+            && !self.web_opened.load(Ordering::SeqCst)
             && self.ready()
             && leases.len() == 0
             && self.services.turns.running_count() == 0
             && !self
                 .launches
-                .borrow()
+                .lock()
                 .values()
                 .any(|expiry| *expiry > self.ports.clock.wall_ms())
             && (leases.registrations != 0
@@ -494,7 +497,7 @@ impl Gateway {
             .filter(|id| request.can_use_lease() && !id.is_empty())
             .filter(|id| {
                 self.leases
-                    .borrow_mut()
+                    .lock()
                     .step(leases::Input::Touch {
                         id,
                         now: self.ports.clock.monotonic_ms(),
@@ -580,8 +583,9 @@ impl Gateway {
         .await
         .ok()
         .and_then(|config| vis_config::settings::effective_machine_name(&config));
-        let leases = self.leases.borrow();
         let (sse, _) = self.services.events.hub().activity_counts();
+        let running_turns = self.services.turns.status_running_count();
+        let leases = self.leases.lock();
         let mut result = json!({
             "status": "running", "id": self.id, "protocol": self.protocol(), "pid": self.config.pid,
             "host": self.config.host, "port": self.config.port, "db": self.config.db,
@@ -590,8 +594,9 @@ impl Gateway {
             "client_registrations_total": leases.registrations, "client_releases_total": leases.releases,
             "client_replacements_total": leases.replacements, "client_leases_reaped_total": leases.reaped,
             "keep_awake": self.awake.get(),
-            "running_turns": self.services.turns.status_running_count(), "speech_models": {"models": [], "bytes": 0, "limit_bytes": 4294967296u64}
+            "running_turns": running_turns, "speech_models": {"models": [], "bytes": 0, "limit_bytes": 4294967296u64}
         });
+        drop(leases);
         if let Some(models) = self
             .services
             .inference

@@ -38,8 +38,8 @@ pub(crate) fn collect(tools: &Tools<'_>, session: &str) -> Samples {
         return samples;
     };
     let now = clock.wall_ms();
-    let tasks = tools.tasks.0.borrow();
-    tools.tasks.2.borrow_mut().retain(|key| {
+    let tasks = tools.tasks.0.lock();
+    tools.tasks.2.lock().retain(|key| {
         if key.0 != session {
             return true;
         }

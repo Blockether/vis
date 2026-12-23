@@ -2,7 +2,7 @@
 use super::{DelegationCheckpoint, MessageKind, Role, pressure_message, text_message};
 use crate::turns::behavior_tests::{Harness, Home, Script, Scripted, TOOL, child_of, run, status};
 use serde_json::json;
-use std::rc::Rc;
+use std::sync::Arc;
 use vis_engine::context::{Budget, utilization};
 use vis_gateway_core::store::Store;
 use vis_llm_providers::canonical::Content;
@@ -30,14 +30,14 @@ async fn resume(h: &Harness, sid: &str, at: i64) {
 }
 
 fn sent(script: &Script, index: usize) -> String {
-    serde_json::to_string(&script.calls.borrow()[index].request.messages).unwrap()
+    serde_json::to_string(&script.calls.lock()[index].request.messages).unwrap()
 }
 
 #[test]
 fn child_discards_parent_pressure_and_uses_its_own_warning_after_resume() {
     run(async {
         let home = Home::new();
-        let script = Rc::new(Script::default());
+        let script = Arc::new(Script::default());
         script.measured.set(Some(300));
         let h = Harness::start(
             &home,
@@ -98,7 +98,7 @@ fn child_discards_parent_pressure_and_uses_its_own_warning_after_resume() {
             assert!(!prompt.contains("Relevant parent work"));
             assert!(!prompt.contains("Saved parent fact"));
             assert!(!prompt.contains("PARENT_SCOPE"));
-            let calls = script.calls.borrow();
+            let calls = script.calls.lock();
             let hints: Vec<_> = calls[index]
                 .request
                 .messages
@@ -127,7 +127,7 @@ fn child_discards_parent_pressure_and_uses_its_own_warning_after_resume() {
 fn resumed_child_rescues_its_own_history_without_writing_parent_folds() {
     run(async {
         let home = Home::new();
-        let script = Rc::new(Script {
+        let script = Arc::new(Script {
             overflow_first: true,
             compact: Some("CHILD_RESCUE_GIST"),
             ..Default::default()
@@ -198,7 +198,7 @@ fn resumed_child_rescues_its_own_history_without_writing_parent_folds() {
         );
         script.reply("Rescue done");
         completed(&h, &child, "Recover").await;
-        assert_eq!(script.summaries.borrow().len(), 1);
+        assert_eq!(script.summaries.lock().len(), 1);
         assert!(sent(&script, 0).contains("all tests pass"));
         assert!(!sent(&script, 0).contains("PARENT_CHECKPOINT_ONLY"));
         assert!(sent(&script, 1).contains("CHILD_RESCUE_GIST"));

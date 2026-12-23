@@ -643,6 +643,7 @@ pub fn place_cache_breakpoints(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::Ordering;
 
     #[test]
     fn message_kind_survives_copy_on_write_but_not_serialization() {
@@ -680,14 +681,14 @@ mod tests {
 
     #[test]
     fn a_message_is_measured_once_until_a_write() {
-        let runs = std::cell::Cell::new(0);
+        let runs = std::sync::atomic::AtomicUsize::new(0);
         let length = |text: String| {
-            runs.set(runs.get() + 1);
+            runs.fetch_add(1, Ordering::SeqCst);
             text.len() as u64
         };
         // The size, the fingerprint and how many of them ran.
         let measure = |message: &Message| {
-            runs.set(0);
+            runs.store(0, Ordering::SeqCst);
             let size = message.size(|m| Size {
                 tokens: length(serde_json::to_string(&m.parts).unwrap()),
                 images: 0,
@@ -696,7 +697,7 @@ mod tests {
                 hash: [0; 32],
                 weight: length(serde_json::to_string(m).unwrap()),
             });
-            (size.tokens, name.weight, runs.get())
+            (size.tokens, name.weight, runs.load(Ordering::SeqCst))
         };
         let text = |text: &str| {
             let content = Content::Text { text: text.into() };

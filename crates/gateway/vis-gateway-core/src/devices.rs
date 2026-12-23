@@ -110,11 +110,11 @@ pub struct Verdict {
     pub environment: Option<String>,
 }
 
-pub trait PushSender {
+pub trait PushSender: Send + Sync {
     fn send(&self, device: Device, alert: Alert) -> ApiFuture<'_, Verdict>;
 }
 
-pub trait Devices {
+pub trait Devices: Send + Sync {
     fn devices(&self) -> ApiFuture<'_, Vec<Device>>;
     fn register(&self, device: Device) -> ApiFuture<'_, Device>;
     fn remove(&self, id: String) -> ApiFuture<'_, bool>;

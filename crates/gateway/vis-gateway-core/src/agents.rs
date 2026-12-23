@@ -8,14 +8,17 @@ use crate::{
 };
 use serde_json::{Map, Value, json};
 use std::{
-    cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
     fmt,
     future::Future,
     pin::Pin,
-    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicI64, AtomicU64, Ordering},
+    },
     task::{Context, Poll, Waker},
 };
+use vis_codec::lock::Lock;
 use vis_codec::{etag::sha256_hex, wire::canonical_json_str};
 use vis_contract::{MAX_ACTIVE_CHILDREN, refs::Ref};
 
@@ -51,11 +54,11 @@ pub struct ParentContext {
 
 /// The host can keep the exact sent input without converting it to JSON on each call.
 #[derive(Clone)]
-pub struct ParentCheckpoint(Rc<dyn Fn() -> Option<Value>>);
+pub struct ParentCheckpoint(Arc<dyn Fn() -> Option<Value> + Send + Sync>);
 
 impl ParentCheckpoint {
-    pub fn defer(project: impl Fn() -> Option<Value> + 'static) -> Self {
-        Self(Rc::new(project))
+    pub fn defer(project: impl Fn() -> Option<Value> + Send + Sync + 'static) -> Self {
+        Self(Arc::new(project))
     }
 
     fn project(&self) -> Option<Value> {
@@ -108,16 +111,16 @@ struct ChildProgress {
 
 #[derive(Debug, Default)]
 pub struct Team {
-    progress: RefCell<BTreeMap<String, ChildProgress>>,
-    epoch: RefCell<Option<String>>,
-    sequence: Cell<i64>,
-    requests: RefCell<BTreeMap<String, OpenRequest>>,
-    watches: RefCell<BTreeMap<(String, String), Watch>>,
-    stopping: RefCell<BTreeSet<String>>,
-    advancing: RefCell<BTreeMap<String, bool>>,
-    attempts: RefCell<BTreeMap<String, Attempt>>,
-    generation: Cell<u64>,
-    wakers: RefCell<Vec<Waker>>,
+    progress: Lock<BTreeMap<String, ChildProgress>>,
+    epoch: Lock<Option<String>>,
+    sequence: AtomicI64,
+    requests: Lock<BTreeMap<String, OpenRequest>>,
+    watches: Lock<BTreeMap<(String, String), Watch>>,
+    stopping: Lock<BTreeSet<String>>,
+    advancing: Lock<BTreeMap<String, bool>>,
+    attempts: Lock<BTreeMap<String, Attempt>>,
+    generation: AtomicU64,
+    wakers: Lock<Vec<Waker>>,
 }
 
 /// Resolves when a Council Task may have changed after `since`.
@@ -131,10 +134,10 @@ impl Future for Woken<'_> {
     type Output = ();
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
-        if self.team.generation.get() != self.since {
+        if self.team.generation.load(Ordering::SeqCst) != self.since {
             return Poll::Ready(());
         }
-        let mut wakers = self.team.wakers.borrow_mut();
+        let mut wakers = self.team.wakers.lock();
         if !wakers.iter().any(|waker| waker.will_wake(cx.waker())) {
             wakers.push(cx.waker().clone());
         }
@@ -145,7 +148,7 @@ impl Future for Woken<'_> {
 impl Team {
     /// The change count that `woken` compares against.
     pub fn generation(&self) -> u64 {
-        self.generation.get()
+        self.generation.load(Ordering::SeqCst)
     }
 
     /// Wait until a Task, a watch or a child request changes after `since`.
@@ -154,7 +157,7 @@ impl Team {
     }
 
     fn wake(&self) {
-        self.generation.set(self.generation.get().wrapping_add(1));
+        self.generation.fetch_add(1, Ordering::SeqCst);
         for waker in self.wakers.take() {
             waker.wake();
         }
@@ -164,20 +167,20 @@ impl Team {
     /// Whether a leader continued without the running attempt of this child session.
     pub fn is_detached(&self, child: &str) -> bool {
         self.attempts
-            .borrow()
+            .lock()
             .values()
             .any(|a| a.child == child && a.detached && a.record.is_none())
     }
 
     pub fn has_open_question(&self, parent: &str, through: i64) -> bool {
         self.requests
-            .borrow()
+            .lock()
             .values()
             .any(|request| request.parent == parent && request.entry <= through)
     }
 
     fn epoch(&self, gw: &Gateway) -> Result<String, ApiError> {
-        if let Some(epoch) = self.epoch.borrow().as_ref() {
+        if let Some(epoch) = self.epoch.lock().as_ref() {
             return Ok(epoch.clone());
         }
         let epoch = council::call_id(gw)?;
@@ -186,7 +189,7 @@ impl Team {
     }
 
     fn batch(&self, epoch: &str, parent: &str, since: i64) -> (Value, bool) {
-        let rows = self.requests.borrow();
+        let rows = self.requests.lock();
         let mut rows: Vec<_> = rows
             .iter()
             .filter(|(_, r)| r.parent == parent && r.sequence > since)
@@ -235,9 +238,7 @@ impl Team {
             council: !logs.is_empty(),
             children,
         };
-        self.watches
-            .borrow_mut()
-            .insert((session.into(), id), watch);
+        self.watches.lock().insert((session.into(), id), watch);
         self.settle_watches(session, false);
         Ok(reply)
     }
@@ -249,9 +250,11 @@ impl Team {
     }
 
     pub fn open(&self, parent: &str, child: &str, entry: i64, question: &str) {
-        let sequence = self.sequence.get().saturating_add(1);
-        self.sequence.set(sequence);
-        self.requests.borrow_mut().insert(
+        let sequence = self
+            .sequence
+            .fetch_add(1, Ordering::SeqCst)
+            .saturating_add(1);
+        self.requests.lock().insert(
             child.into(),
             OpenRequest {
                 parent: parent.into(),
@@ -264,11 +267,11 @@ impl Team {
     }
 
     fn settle_watches(&self, parent: &str, children_ended: bool) {
-        let epoch = self.epoch.borrow();
+        let epoch = self.epoch.lock();
         let Some(epoch) = epoch.as_deref() else {
             return;
         };
-        for ((owner, _), watch) in self.watches.borrow_mut().iter_mut() {
+        for ((owner, _), watch) in self.watches.lock().iter_mut() {
             if owner == parent && watch.ready.is_none() {
                 let (batch, any) = self.batch(epoch, owner, watch.since);
                 if any || children_ended {
@@ -281,7 +284,7 @@ impl Team {
 
     pub fn end_watches(&self, owner: &str) {
         self.watches
-            .borrow_mut()
+            .lock()
             .retain(|(session, _), _| session != owner);
         self.wake();
     }
@@ -289,12 +292,12 @@ impl Team {
     pub fn published(&self, entry: &Value) {
         if let Some(id) = entry["reply_to"].as_i64() {
             self.requests
-                .borrow_mut()
+                .lock()
                 .retain(|_, request| request.entry != id);
         }
         // The pinged owner of an open watch takes the ping when it reads the watch.
         let pinged = entry["ping"].as_array().is_some_and(|ids| {
-            self.watches.borrow().iter().any(|((owner, _), watch)| {
+            self.watches.lock().iter().any(|((owner, _), watch)| {
                 watch.ready.is_none() && watch.council && ids.iter().any(|id| id == owner.as_str())
             })
         });
@@ -305,7 +308,7 @@ impl Team {
 
     /// Track a new run of the child `id` (`a2`). A follow-up replaces its last run.
     fn new_attempt(&self, gw: &Gateway, owner: &str, child: &str, id: &str) {
-        self.attempts.borrow_mut().insert(
+        self.attempts.lock().insert(
             format!("{owner}:{id}"),
             Attempt {
                 owner: owner.into(),
@@ -788,7 +791,7 @@ pub(crate) async fn departed(gw: &Gateway, members: Vec<TeamMember>) -> Result<(
         let rows = gw.services().store.agent_list(leader.clone()).await?;
         let summary = team_summary(&rows);
         {
-            let mut children = gw.team().progress.borrow_mut();
+            let mut children = gw.team().progress.lock();
             children.retain(|sid, _| !gone.contains(sid));
             for child in children.values_mut().filter(|child| child.leader == leader) {
                 child.team = summary.clone();
@@ -864,7 +867,7 @@ async fn changed_row(gw: &Gateway, row: &Value) -> Result<(), ApiError> {
     let summary = team_summary(&rows);
     let sid = needed(row, "session_id")?;
     {
-        let mut children = gw.team().progress.borrow_mut();
+        let mut children = gw.team().progress.lock();
         if terminal(&row["status"]) {
             children.remove(sid);
         }
@@ -886,7 +889,7 @@ async fn changed_row(gw: &Gateway, row: &Value) -> Result<(), ApiError> {
 /// Claiming the first iteration changes the persisted status and starts the clock.
 pub async fn child_started(gw: &Gateway, row: &Value) -> Result<(), ApiError> {
     let sid = needed(row, "session_id")?;
-    gw.team().progress.borrow_mut().insert(
+    gw.team().progress.lock().insert(
         sid.into(),
         ChildProgress {
             leader: needed(row, "leader_id")?.into(),
@@ -950,7 +953,7 @@ pub fn progress_field(
 
 impl Team {
     pub fn tracks_progress(&self, sid: &str) -> bool {
-        self.progress.borrow().contains_key(sid)
+        self.progress.lock().contains_key(sid)
     }
 }
 
@@ -962,7 +965,7 @@ pub async fn child_progress(
     text: String,
 ) -> Result<(), ApiError> {
     let (leader, summary, full) = {
-        let mut children = gw.team().progress.borrow_mut();
+        let mut children = gw.team().progress.lock();
         let Some(child) = children.get_mut(sid) else {
             return Ok(());
         };
@@ -1078,14 +1081,14 @@ async fn agent_view(gw: &Gateway, row: &Value) -> Result<Value, ApiError> {
     }
     out.insert("turn_ids".into(), leader_turns(row));
     let id = needed(row, "session_id")?;
-    if let Some(progress) = gw.team().progress.borrow().get(id) {
+    if let Some(progress) = gw.team().progress.lock().get(id) {
         for (key, text) in [("note", &progress.note), ("activity", &progress.activity)] {
             if let Some(text) = text {
                 out.insert(key.into(), json!(text));
             }
         }
     }
-    if let Some(open) = gw.team().requests.borrow().get(id) {
+    if let Some(open) = gw.team().requests.lock().get(id) {
         out.insert("question".into(), open.question.clone().into());
         out.insert("question_entry_id".into(), open.entry.into());
     }
@@ -1361,7 +1364,7 @@ async fn record(gw: &Gateway, row: &Value) -> Result<Value, ApiError> {
             result.insert("error".into(), failure);
         }
     }
-    if let Some(open) = gw.team().requests.borrow().get(sid) {
+    if let Some(open) = gw.team().requests.lock().get(sid) {
         result.insert("status".into(), "asking".into());
         result.insert("question_entry_id".into(), open.entry.into());
         result.insert("question".into(), open.question.clone().into());
@@ -1431,7 +1434,7 @@ async fn reply_request(
     child: &str,
     text: &str,
 ) -> Result<bool, ApiError> {
-    let open = gw.team().requests.borrow().get(child).cloned();
+    let open = gw.team().requests.lock().get(child).cloned();
     let Some(open) = open else { return Ok(false) };
     let activation = gw
         .services()
@@ -1556,7 +1559,7 @@ async fn cancel_child(gw: &Gateway, id: String, row: Value) -> Result<Value, Api
         .agent_patch(id.clone(), json!({"status":"cancelled"}))
         .await?
         .ok_or_else(|| unknown("Unknown subagent of this session"))?;
-    gw.team().requests.borrow_mut().remove(&id);
+    gw.team().requests.lock().remove(&id);
     let stopped = if let Some(session) = store.session_get(id.clone()).await? {
         gw.services()
             .turns
@@ -1646,8 +1649,8 @@ pub async fn finish(
     if row.as_ref().is_some_and(is_continued) {
         return Ok(());
     }
-    gw.team().requests.borrow_mut().remove(sid);
-    gw.team().progress.borrow_mut().remove(sid);
+    gw.team().requests.lock().remove(sid);
+    gw.team().progress.lock().remove(sid);
     let Some(mut row) = row else {
         return Ok(());
     };
@@ -1702,13 +1705,13 @@ pub async fn finish(
 #[inline(never)]
 pub async fn stop_children(gw: &Gateway, leader: &str) -> Result<(), ApiError> {
     let stopping = &gw.team().stopping;
-    if !stopping.borrow_mut().insert(leader.into()) {
+    if !stopping.lock().insert(leader.into()) {
         return Ok(());
     }
-    struct Stop<'a>(&'a RefCell<BTreeSet<String>>, &'a str);
+    struct Stop<'a>(&'a Lock<BTreeSet<String>>, &'a str);
     impl Drop for Stop<'_> {
         fn drop(&mut self) {
-            self.0.borrow_mut().remove(self.1);
+            self.0.lock().remove(self.1);
         }
     }
     let _stop = Stop(stopping, leader);
@@ -1771,16 +1774,16 @@ pub async fn recover_queued(gw: &Gateway, leader: &str) -> Result<(), ApiError> 
 
 /// Move waiting tasks into slots freed by completed or refused attempts.
 pub async fn advance_waiting(gw: &Gateway, leader: &str) -> Result<(), ApiError> {
-    struct Pass<'a>(&'a RefCell<BTreeMap<String, bool>>, &'a str);
+    struct Pass<'a>(&'a Lock<BTreeMap<String, bool>>, &'a str);
     impl Drop for Pass<'_> {
         fn drop(&mut self) {
-            self.0.borrow_mut().remove(self.1);
+            self.0.lock().remove(self.1);
         }
     }
 
     let passes = &gw.team().advancing;
     {
-        let mut passes = passes.borrow_mut();
+        let mut passes = passes.lock();
         if let Some(recheck) = passes.get_mut(leader) {
             *recheck = true;
             return Ok(());
@@ -1789,12 +1792,12 @@ pub async fn advance_waiting(gw: &Gateway, leader: &str) -> Result<(), ApiError>
     }
     let _pass = Pass(passes, leader);
     loop {
-        if gw.team().stopping.borrow().contains(leader) {
+        if gw.team().stopping.lock().contains(leader) {
             return Ok(());
         }
         promote_waiting(gw, leader).await?;
         if !passes
-            .borrow_mut()
+            .lock()
             .insert(leader.into(), false)
             .unwrap_or_default()
         {
@@ -2045,7 +2048,7 @@ async fn ask(
     if gw.services().turns.parent_context(parent).is_none() {
         return Ok(Value::Null);
     }
-    if gw.team().requests.borrow().contains_key(sid) {
+    if gw.team().requests.lock().contains_key(sid) {
         return Err(conflict(
             "pending-request",
             "The subagent already has an open request",
@@ -2076,7 +2079,7 @@ async fn ask(
         fn drop(&mut self) {
             self.0
                 .requests
-                .borrow_mut()
+                .lock()
                 .retain(|sid, req| sid != self.1 || req.entry != self.2);
         }
     }
@@ -2138,7 +2141,7 @@ async fn announce_attempt(gw: &Gateway, owner: &str, id: &str) -> Result<(), Api
     let entry = gw
         .team()
         .attempts
-        .borrow()
+        .lock()
         .get(&format!("{owner}:{id}"))
         .cloned();
     if let Some(a) = entry {
@@ -2180,7 +2183,7 @@ async fn settle_attempts(gw: &Gateway, row: &Value) -> Result<(), ApiError> {
     if !gw
         .team()
         .attempts
-        .borrow()
+        .lock()
         .values()
         .any(|a| a.child == child && a.record.is_none())
     {
@@ -2188,7 +2191,7 @@ async fn settle_attempts(gw: &Gateway, row: &Value) -> Result<(), ApiError> {
     }
     let rec = record(gw, row).await?;
     let events = {
-        let mut attempts = gw.team().attempts.borrow_mut();
+        let mut attempts = gw.team().attempts.lock();
         attempts
             .iter_mut()
             .filter(|(_, a)| a.child == child && a.record.is_none())
@@ -2208,7 +2211,7 @@ async fn settle_attempts(gw: &Gateway, row: &Value) -> Result<(), ApiError> {
 
 async fn ready_watch(gw: &Gateway, sid: &str, id: &str) -> Result<Option<Value>, ApiError> {
     let key = (sid.into(), id.into());
-    let Some(watch) = gw.team().watches.borrow().get(&key).cloned() else {
+    let Some(watch) = gw.team().watches.lock().get(&key).cloned() else {
         return Err(invalid("No task has that id"));
     };
     if watch.ready.is_some() {
@@ -2220,7 +2223,7 @@ async fn ready_watch(gw: &Gateway, sid: &str, id: &str) -> Result<Option<Value>,
         return Ok(None);
     }
     let (mut batch, _) = gw.team().batch(&gw.team().epoch(gw)?, sid, watch.since);
-    let mut watches = gw.team().watches.borrow_mut();
+    let mut watches = gw.team().watches.lock();
     let w = watches
         .get_mut(&key)
         .ok_or_else(|| invalid("No task has that id"))?;
@@ -2276,7 +2279,7 @@ pub async fn cancelled_turn(gw: &Gateway, sid: &str, id: &str) -> Result<Option<
     let child = gw
         .team()
         .attempts
-        .borrow()
+        .lock()
         .get(&format!("{sid}:{id}"))
         .map(|a| a.child.clone());
     let Some(child) = child else {
@@ -2320,12 +2323,7 @@ pub async fn cancel_task(
     id: &str,
 ) -> Result<bool, ApiError> {
     require_activation(gw, sid, activation)?;
-    if let Some(watch) = gw
-        .team()
-        .watches
-        .borrow_mut()
-        .get_mut(&(sid.into(), id.into()))
-    {
+    if let Some(watch) = gw.team().watches.lock().get_mut(&(sid.into(), id.into())) {
         let cancelled = watch.ready.is_none();
         if cancelled {
             watch.ready = Some(Value::Null);
@@ -2336,7 +2334,7 @@ pub async fn cancel_task(
     let attempt = gw
         .team()
         .attempts
-        .borrow()
+        .lock()
         .get(&format!("{sid}:{id}"))
         .cloned()
         .ok_or_else(|| invalid("No subagent task has that id"))?;
@@ -2368,14 +2366,14 @@ pub async fn guest_task(
     let Some(a) = gw
         .team()
         .attempts
-        .borrow()
+        .lock()
         .get(&format!("{sid}:{id}"))
         .cloned()
     else {
         return if gw
             .team()
             .watches
-            .borrow()
+            .lock()
             .contains_key(&(sid.into(), id.into()))
         {
             Ok(match ready_watch(gw, sid, id).await? {
@@ -2406,13 +2404,8 @@ pub async fn guest_task(
         Ok(inspected(mode, state, value))
     } else if terminal(&row["status"]) {
         Ok(guest_outcome(record(gw, &row).await?))
-    } else if mode == GuestTask::Await && gw.team().requests.borrow().contains_key(&a.child) {
-        if let Some(a) = gw
-            .team()
-            .attempts
-            .borrow_mut()
-            .get_mut(&format!("{sid}:{id}"))
-        {
+    } else if mode == GuestTask::Await && gw.team().requests.lock().contains_key(&a.child) {
+        if let Some(a) = gw.team().attempts.lock().get_mut(&format!("{sid}:{id}")) {
             a.detached = true;
         }
         Ok(json!({"state":"detached"}))
@@ -2447,7 +2440,7 @@ pub(crate) async fn task_status(
     let a = gw
         .team()
         .attempts
-        .borrow()
+        .lock()
         .get(&format!("{owner}:{id}"))
         .cloned();
     let Some(a) = a else {
@@ -2469,6 +2462,7 @@ pub(crate) async fn task_status(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
     fn a_sticky_account_leads_and_keeps_the_same_model_on_the_other_accounts() {
@@ -2518,39 +2512,29 @@ mod tests {
             record: None,
             detached: false,
         };
-        team.attempts
-            .borrow_mut()
-            .insert("leader:a1".into(), attempt);
+        team.attempts.lock().insert("leader:a1".into(), attempt);
         assert!(!team.is_detached("child"));
-        team.attempts
-            .borrow_mut()
-            .get_mut("leader:a1")
-            .unwrap()
-            .detached = true;
+        team.attempts.lock().get_mut("leader:a1").unwrap().detached = true;
         assert!(team.is_detached("child"));
         assert!(!team.is_detached("leader"));
-        let row = attempt_task("a1", &team.attempts.borrow()["leader:a1"]);
+        let row = attempt_task("a1", &team.attempts.lock()["leader:a1"]);
         assert_eq!(row["detached"], true);
-        team.attempts
-            .borrow_mut()
-            .get_mut("leader:a1")
-            .unwrap()
-            .record = Some(json!({"status":"done"}));
+        team.attempts.lock().get_mut("leader:a1").unwrap().record = Some(json!({"status":"done"}));
         assert!(!team.is_detached("child"));
     }
 
     #[test]
     fn parent_checkpoint_projects_only_when_requested() {
-        let reads = Rc::new(Cell::new(0));
+        let reads = Arc::new(AtomicUsize::new(0));
         let tracked = reads.clone();
         let checkpoint = ParentCheckpoint::defer(move || {
-            tracked.set(tracked.get() + 1);
+            tracked.fetch_add(1, Ordering::SeqCst);
             Some(json!([{"role":"user","parts":[{"text":"Keep this input"}]}]))
         });
         let snapshot = checkpoint.clone();
-        assert_eq!(reads.get(), 0);
+        assert_eq!(reads.load(Ordering::SeqCst), 0);
         assert_eq!(snapshot.project().unwrap()[0]["role"], "user");
-        assert_eq!(reads.get(), 1);
+        assert_eq!(reads.load(Ordering::SeqCst), 1);
     }
 
     #[test]
@@ -2582,7 +2566,7 @@ mod tests {
         let team = Team::default();
         team.epoch.replace(Some("epoch".into()));
         for owner in ["leader", "other"] {
-            team.watches.borrow_mut().insert(
+            team.watches.lock().insert(
                 (owner.into(), "w1".into()),
                 Watch {
                     since: 0,
@@ -2594,7 +2578,7 @@ mod tests {
         }
         team.open("leader", "child", 7, "May I?");
         team.published(&json!({"reply_to":7}));
-        let watches = team.watches.borrow();
+        let watches = team.watches.lock();
         assert_eq!(
             watches[&("leader".into(), "w1".into())].ready,
             Some(
@@ -2604,7 +2588,7 @@ mod tests {
         assert!(watches[&("other".into(), "w1".into())].ready.is_none());
         drop(watches);
         team.end_watches("leader");
-        assert_eq!(team.watches.borrow().len(), 1);
+        assert_eq!(team.watches.lock().len(), 1);
     }
 
     #[test]
@@ -2688,7 +2672,7 @@ mod tests {
             services::{ApiFuture, Routing, Services},
             testing::{CountedIds, InlineSpawner, ManualClock, ready},
         };
-        use std::{collections::BTreeSet, rc::Rc};
+        use std::{collections::BTreeSet, sync::Arc};
 
         struct Fleet;
         impl Routing for Fleet {
@@ -2700,13 +2684,13 @@ mod tests {
         let gw = Gateway::with_services(
             Config::default(),
             Ports {
-                clock: Rc::new(ManualClock::default()),
-                random: Rc::new(CountedIds::default()),
-                spawner: Rc::new(InlineSpawner),
+                clock: Arc::new(ManualClock::default()),
+                random: Arc::new(CountedIds::default()),
+                spawner: Arc::new(InlineSpawner),
             },
             Readiness::Ready,
             Services {
-                routing: Rc::new(Fleet),
+                routing: Arc::new(Fleet),
                 ..Services::default()
             },
         );
@@ -2740,7 +2724,7 @@ mod tests {
             services::{ApiFuture, Routing, Services},
             testing::{CountedIds, InlineSpawner, ManualClock, ready},
         };
-        use std::rc::Rc;
+        use std::sync::Arc;
 
         struct Fleet;
         impl Routing for Fleet {
@@ -2759,13 +2743,13 @@ mod tests {
         let gw = Gateway::with_services(
             Config::default(),
             Ports {
-                clock: Rc::new(ManualClock::default()),
-                random: Rc::new(CountedIds::default()),
-                spawner: Rc::new(InlineSpawner),
+                clock: Arc::new(ManualClock::default()),
+                random: Arc::new(CountedIds::default()),
+                spawner: Arc::new(InlineSpawner),
             },
             Readiness::Ready,
             Services {
-                routing: Rc::new(Fleet),
+                routing: Arc::new(Fleet),
                 ..Services::default()
             },
         );
@@ -2780,21 +2764,21 @@ mod tests {
         assert!(ready(validate_pair(&gw, "unrelated", pair)).is_err());
     }
 
-    fn team_gateway(store: Rc<dyn crate::store::Store>) -> Gateway {
+    fn team_gateway(store: Arc<dyn crate::store::Store>) -> Gateway {
         team_gateway_with_shell(store, crate::services::Services::default().shell)
     }
 
     fn team_gateway_with_shell(
-        store: Rc<dyn crate::store::Store>,
-        shell: Rc<dyn crate::services::ShellHost>,
+        store: Arc<dyn crate::store::Store>,
+        shell: Arc<dyn crate::services::ShellHost>,
     ) -> Gateway {
         team_gateway_with(store, shell, crate::services::Services::default().sessions)
     }
 
     fn team_gateway_with(
-        store: Rc<dyn crate::store::Store>,
-        shell: Rc<dyn crate::services::ShellHost>,
-        sessions: Rc<dyn crate::services::SessionHost>,
+        store: Arc<dyn crate::store::Store>,
+        shell: Arc<dyn crate::services::ShellHost>,
+        sessions: Arc<dyn crate::services::SessionHost>,
     ) -> Gateway {
         use crate::{
             Config, Ports,
@@ -2805,9 +2789,9 @@ mod tests {
         Gateway::with_services(
             Config::default(),
             Ports {
-                clock: Rc::new(ManualClock::default()),
-                random: Rc::new(CountedIds::default()),
-                spawner: Rc::new(InlineSpawner),
+                clock: Arc::new(ManualClock::default()),
+                random: Arc::new(CountedIds::default()),
+                spawner: Arc::new(InlineSpawner),
             },
             Readiness::Ready,
             Services {
@@ -2819,7 +2803,7 @@ mod tests {
         )
     }
 
-    struct Rows(RefCell<Vec<Value>>);
+    struct Rows(Lock<Vec<Value>>);
     impl crate::store::Store for Rows {
         fn session_get(
             &self,
@@ -2830,7 +2814,7 @@ mod tests {
         fn agent_get(&self, id: String) -> crate::store::StoreFuture<'_, Option<Value>> {
             let row = self
                 .0
-                .borrow()
+                .lock()
                 .iter()
                 .find(|r| r["session_id"] == id)
                 .cloned();
@@ -2839,7 +2823,7 @@ mod tests {
         fn agent_list(&self, leader: String) -> crate::store::StoreFuture<'_, Vec<Value>> {
             let rows = self
                 .0
-                .borrow()
+                .lock()
                 .iter()
                 .filter(|r| r["leader_id"] == leader)
                 .cloned()
@@ -2863,16 +2847,14 @@ mod tests {
             id: String,
             patch: Value,
         ) -> crate::store::StoreFuture<'_, Option<Value>> {
-            self.0
-                .borrow_mut()
-                .push(json!({"patched":id,"patch":patch}));
+            self.0.lock().push(json!({"patched":id,"patch":patch}));
             Box::pin(async { Ok(None) })
         }
     }
 
     #[test]
     fn only_a_leader_can_cancel_a_child_by_id() {
-        let store = Rc::new(Rows(RefCell::new(vec![json!({
+        let store = Arc::new(Rows(Lock::new(vec![json!({
             "id":"a1", "session_id":"child", "parent_id":"leader",
             "leader_id":"leader", "status":"queued"
         })])));
@@ -2886,7 +2868,7 @@ mod tests {
             let error = crate::testing::ready(cancel_by_id(&gw, actor, args)).unwrap_err();
             assert_eq!(error.status, status);
         }
-        assert_eq!(store.0.borrow().len(), 1);
+        assert_eq!(store.0.lock().len(), 1);
     }
 
     #[test]
@@ -2894,7 +2876,7 @@ mod tests {
         use crate::testing::ready;
         use vis_events::Kind;
         let row = json!({"session_id":"a","leader_id":"leader","team_id":"t1","status":"running"});
-        let gw = team_gateway(Rc::new(Rows(RefCell::new(vec![row.clone()]))));
+        let gw = team_gateway(Arc::new(Rows(Lock::new(vec![row.clone()]))));
         ready(child_started(&gw, &row)).unwrap();
         let hub = gw.services().events.hub();
         let start = hub.head("leader").unwrap();
@@ -2935,7 +2917,7 @@ mod tests {
                 "task":"check","status":"completed","iterations_used":1,
                 "spawn_key":"k","spawn_fingerprint":"f","turn_ids":turns})
         };
-        let store = Rc::new(Rows(RefCell::new(vec![
+        let store = Arc::new(Rows(Lock::new(vec![
             row("a", "t1", Value::Null),
             row("b", "t1", json!(["t1", "t3"])),
             row("c", "t2", Value::Null),
@@ -2968,48 +2950,48 @@ mod tests {
             testing::ready,
         };
         #[derive(Default)]
-        struct Released(RefCell<Vec<String>>);
+        struct Released(Lock<Vec<String>>);
         impl SessionHost for Released {
             fn release_session(&self, id: String) -> LocalBoxFuture<'_, ()> {
-                self.0.borrow_mut().push(id);
+                self.0.lock().push(id);
                 Box::pin(async {})
             }
         }
         #[derive(Default)]
-        struct Shell(RefCell<Vec<(String, WorkCall)>>);
+        struct Shell(Lock<Vec<(String, WorkCall)>>);
         impl ShellHost for Shell {
             fn work<'a>(&'a self, session: String, call: WorkCall) -> ApiFuture<'a, Value> {
-                self.0.borrow_mut().push((session, call));
+                self.0.lock().push((session, call));
                 Box::pin(async { Ok(json!({})) })
             }
         }
         for status in ["completed", "failed", "cancelled", "blocked"] {
-            let store = Rc::new(Rows(RefCell::new(vec![json!({
+            let store = Arc::new(Rows(Lock::new(vec![json!({
                 "session_id":"a","leader_id":"leader","status":"running"
             })])));
-            let shell = Rc::new(Shell::default());
-            let released = Rc::new(Released::default());
+            let shell = Arc::new(Shell::default());
+            let released = Arc::new(Released::default());
             let gw = team_gateway_with(store, shell.clone(), released.clone());
             ready(finish(&gw, "leader", &json!({}), "completed")).unwrap();
-            assert!(shell.0.borrow().is_empty());
-            assert!(released.0.borrow().is_empty());
+            assert!(shell.0.lock().is_empty());
+            assert!(released.0.lock().is_empty());
             ready(finish(&gw, "a", &json!({}), status)).unwrap();
-            assert_eq!(*shell.0.borrow(), vec![("a".into(), WorkCall::OwnerEnded)]);
+            assert_eq!(*shell.0.lock(), vec![("a".into(), WorkCall::OwnerEnded)]);
             // The finished child gives back its extension workers too.
-            assert_eq!(*released.0.borrow(), vec!["a".to_owned()]);
+            assert_eq!(*released.0.lock(), vec!["a".to_owned()]);
         }
     }
 
     #[test]
     fn finish_keeps_the_leader_turns_of_the_agent() {
         use crate::testing::ready;
-        let store = Rc::new(Rows(RefCell::new(vec![json!({
+        let store = Arc::new(Rows(Lock::new(vec![json!({
             "session_id":"a","leader_id":"leader","team_id":"t1","status":"running",
             "turn_ids":["t1","t3"],"result":null
         })])));
         let gw = team_gateway(store.clone());
         ready(finish(&gw, "a", &json!({}), "completed")).unwrap();
-        let rows = store.0.borrow();
+        let rows = store.0.lock();
         let patch = &rows.last().unwrap()["patch"];
         assert_eq!(patch["status"], "completed");
         assert!(patch.get("turn_ids").is_none(), "{patch}");

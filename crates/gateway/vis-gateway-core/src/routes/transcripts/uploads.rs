@@ -1,7 +1,8 @@
 use super::*;
 use crate::contract_data::{MAX_AUDIO_BYTES, MAX_FILE_BYTES, MAX_FILES, MAX_VIDEO_BYTES};
-use std::{cell::RefCell, collections::VecDeque};
+use std::collections::VecDeque;
 use vis_codec::base64::base64_encode;
+use vis_codec::lock::Lock;
 
 const TTL_MS: u64 = 10 * 60 * 1000;
 const COUNT: usize = 64;
@@ -18,7 +19,7 @@ struct Upload {
 }
 
 #[derive(Default)]
-pub(crate) struct Uploads(RefCell<VecDeque<Upload>>);
+pub(crate) struct Uploads(Lock<VecDeque<Upload>>);
 
 impl std::fmt::Debug for Uploads {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -28,7 +29,7 @@ impl std::fmt::Debug for Uploads {
 
 impl Uploads {
     fn store(&self, upload: Upload) {
-        let mut rows = self.0.borrow_mut();
+        let mut rows = self.0.lock();
         rows.retain(|row| upload.at.saturating_sub(row.at) <= TTL_MS);
         let mut bytes = rows.iter().map(|row| row.bytes.len()).sum::<usize>() + upload.bytes.len();
         while rows.len() >= COUNT || bytes > BUDGET {
@@ -47,7 +48,7 @@ impl Uploads {
         if input.len() > MAX_FILES as usize {
             return Err(invalid("too many attachments"));
         }
-        let rows = self.0.borrow();
+        let rows = self.0.lock();
         let mut missing = vec![];
         for entry in input.iter() {
             if let Some(id) = entry.get("upload_id").and_then(Value::as_str)

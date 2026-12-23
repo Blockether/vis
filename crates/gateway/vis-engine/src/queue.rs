@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, VecDeque},
-    rc::Rc,
+    sync::Arc,
 };
 use vis_gateway_core::ApiError;
 
@@ -364,7 +364,7 @@ fn receipt_size(turn: &Turn) -> usize {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SessionQueue {
-    settled: Rc<Settled>,
+    settled: Arc<Settled>,
     session_id: String,
     turns: BTreeMap<String, Turn>,
     queue: VecDeque<String>,
@@ -779,7 +779,7 @@ impl SessionQueue {
         if done.is_empty() {
             return;
         }
-        let settled = Rc::make_mut(&mut self.settled);
+        let settled = Arc::make_mut(&mut self.settled);
         for (_, id) in done {
             let Some(mut turn) = self.turns.remove(&id) else {
                 continue;
@@ -1528,7 +1528,7 @@ mod staged_tests {
         for n in 1..=3 {
             let mut staged = live.clone();
             assert_eq!(staged.settled.turns.len() as u64, n - 1);
-            assert!(Rc::ptr_eq(&staged.settled, &live.settled));
+            assert!(Arc::ptr_eq(&staged.settled, &live.settled));
             assert!(staged.turns.is_empty());
             let accepted = staged.submit(input(n)).unwrap();
             let id = accepted.turn.turn_id;

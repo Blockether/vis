@@ -5,6 +5,7 @@ use super::super::{
 use super::*;
 use crate::store::backend::council::{Assigned, Ownership, Roster, identity as key};
 use crate::store::backend::project::{Projects, Right};
+use std::sync::atomic::Ordering;
 use vis_crypto::{
     Algorithm, IdentityId, Material, SecretSeed,
     genesis::{Genesis, Kind, Participant, body},
@@ -1330,9 +1331,11 @@ fn check_clients<const N: usize>(
             SqliteStore::memory().unwrap()
         };
         let store = SqliteStore::memory().unwrap();
-        let active = std::cell::Cell::new(true);
-        let pins =
-            SessionPins::open(dir, host.id(), |id| id == owner.id() || active.get()).unwrap();
+        let active = std::sync::atomic::AtomicBool::new(true);
+        let pins = SessionPins::open(dir, host.id(), |id| {
+            id == owner.id() || active.load(Ordering::SeqCst)
+        })
+        .unwrap();
         use vis_store::{NavigationStore, NewProject};
         use vis_store_sqlite::ownership::session::{Binding, CouncilProject, PersonalPin};
         let second = SqliteStore::memory().unwrap();
@@ -2006,14 +2009,14 @@ fn check_clients<const N: usize>(
         );
         assert_eq!(send(&mut db, &mut spaces, &policy, 0).unwrap(), id);
         other_change(&mut spaces, Change::Remove(&target));
-        let reader_generation = std::cell::Cell::new(4);
+        let reader_generation = std::sync::atomic::AtomicU64::new(4);
         let mut read = |client, sid: &str, policy: &Policy, out: &mut Option<Vec<u8>>| {
             db.dispatch(
                 (
                     clients.client(client),
                     Caller {
                         session: sid,
-                        incarnation: n(reader_generation.get()),
+                        incarnation: n(reader_generation.load(Ordering::SeqCst)),
                         access: access(&recipient, 2, Fetch),
                     },
                 ),
@@ -2068,7 +2071,7 @@ fn check_clients<const N: usize>(
             let owners = current.resolve(&host, &writer, assigned).unwrap();
             let rejoined = owners.iter().find(|row| row.session == receiving).unwrap();
             assert_ne!(rejoined.incarnation, rows[1].incarnation);
-            reader_generation.set(rejoined.incarnation.get());
+            reader_generation.store(rejoined.incarnation.get(), Ordering::SeqCst);
             let mut renewed = Policy::default();
             renewed
                 .replace(&host, [review(&rows[0], rejoined)])
@@ -2098,9 +2101,9 @@ fn check_clients<const N: usize>(
                 .is_err()
             );
         };
-        active.set(false);
+        active.store(false, Ordering::SeqCst);
         reject(&mut db, &mut spaces, &rows);
-        active.set(true);
+        active.store(true, Ordering::SeqCst);
         change(&mut spaces, Change::Remove(&target));
         reject(&mut db, &mut spaces, &rows);
         change(&mut spaces, Change::Join(&target, Role::Member));

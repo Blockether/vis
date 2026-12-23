@@ -6,7 +6,7 @@ use super::{
     invalid, limit,
 };
 use serde_json::{Map, Value, json};
-use std::{collections::BTreeSet, rc::Rc};
+use std::{collections::BTreeSet, sync::Arc};
 use vis_gateway_core::{
     ApiError,
     mcp::{CallInput, fault},
@@ -54,18 +54,18 @@ pub(super) fn annotate(mut params: Value, features: &Features) -> Result<Value, 
 }
 
 pub(super) struct Client {
-    clock: Rc<dyn Clock>,
-    spawner: Option<Rc<dyn Spawner>>,
+    clock: Arc<dyn Clock>,
+    spawner: Option<Arc<dyn Spawner>>,
 }
 
 impl Client {
-    pub(super) fn new(clock: Rc<dyn Clock>, spawner: Option<Rc<dyn Spawner>>) -> Self {
+    pub(super) fn new(clock: Arc<dyn Clock>, spawner: Option<Arc<dyn Spawner>>) -> Self {
         Self { clock, spawner }
     }
 
     pub(super) async fn call(
         &self,
-        rpc: &Rc<dyn Rpc>,
+        rpc: &Arc<dyn Rpc>,
         method: &str,
         params: Value,
         input: Option<&dyn CallInput>,
@@ -275,7 +275,7 @@ impl Input<'_> {
 }
 
 struct Cancel<'a> {
-    rpc: &'a Rc<dyn Rpc>,
+    rpc: &'a Arc<dyn Rpc>,
     spawner: Option<&'a dyn Spawner>,
     task_id: Option<String>,
 }

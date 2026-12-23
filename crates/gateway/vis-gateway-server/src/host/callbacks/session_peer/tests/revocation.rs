@@ -37,7 +37,7 @@ async fn replay(trace: Trace, cancel: bool) {
         ticket: TICKET,
         block: CallId("block".into()),
         catalog,
-        current: Rc::new(|| true),
+        current: Arc::new(|| true),
     }));
     let (tx, mut rx) = mpsc::unbounded_channel();
     let mut flag = None;

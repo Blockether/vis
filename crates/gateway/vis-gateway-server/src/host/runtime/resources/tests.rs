@@ -1,7 +1,6 @@
 use super::*;
 use serde_json::{Value, json};
 use std::{
-    rc::Rc,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -19,7 +18,7 @@ use vis_gateway_core::{
 struct Host {
     cache: Cache,
     scans: Arc<AtomicUsize>,
-    release: RefCell<Option<mpsc::Receiver<()>>>,
+    release: Lock<Option<mpsc::Receiver<()>>>,
 }
 
 impl ShellHost for Host {
@@ -44,19 +43,19 @@ impl ShellHost for Host {
     }
 }
 
-fn fixture() -> (Gateway, Rc<Host>, mpsc::Sender<()>) {
+fn fixture() -> (Gateway, Arc<Host>, mpsc::Sender<()>) {
     let (release, wait) = mpsc::channel();
-    let host = Rc::new(Host {
+    let host = Arc::new(Host {
         cache: Cache::default(),
         scans: Arc::default(),
-        release: RefCell::new(Some(wait)),
+        release: Lock::new(Some(wait)),
     });
     let gateway = Gateway::with_services(
         Config::default(),
         Ports {
-            clock: Rc::new(ManualClock::default()),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::default()),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
@@ -132,8 +131,8 @@ async fn timeout_never_detaches_a_second_sampler() {
         Poll::Pending
     ));
     drop(first);
-    let mut flight = host.cache.0.borrow().clone().unwrap();
-    host.cache.0.borrow_mut().as_mut().unwrap().deadline = Instant::now();
+    let mut flight = host.cache.0.lock().clone().unwrap();
+    host.cache.0.lock().as_mut().unwrap().deadline = Instant::now();
     let result = body(gateway.handle(request("/v1/resources")).await);
     assert_eq!(result["partial"], true);
     release.send(()).unwrap();

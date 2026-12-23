@@ -2,11 +2,14 @@
 
 use serde_json::{Value, json};
 use std::{
-    cell::{Cell, RefCell},
     future::poll_fn,
-    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     task::{Poll, Waker},
 };
+use vis_codec::lock::Lock;
 use vis_gateway_core::{mcp::CallInput, ports::Clock};
 
 /// How long a call waits for a server to read roots that changed.
@@ -19,28 +22,28 @@ pub(crate) const SAMPLING: &str = "sampling/createMessage";
 pub(crate) struct Features {
     roots: Option<Roots>,
     sampling: bool,
-    clock: Rc<dyn Clock>,
+    clock: Arc<dyn Clock>,
 }
 
 /// One list for each connection: with calls from two sessions at the same
 /// time, the server sees the list of the newest call.
 #[derive(Default)]
 struct Roots {
-    list: RefCell<Vec<Value>>,
-    reads: Cell<u64>,
-    waker: RefCell<Option<Waker>>,
+    list: Lock<Vec<Value>>,
+    reads: AtomicU64,
+    waker: Lock<Option<Waker>>,
 }
 
 impl Features {
     /// Roots default to on for a stdio server only: a remote server has no use
     /// for local paths. Sampling defaults to off.
-    pub(crate) fn new(spec: &Value, clock: Rc<dyn Clock>) -> Rc<Self> {
+    pub(crate) fn new(spec: &Value, clock: Arc<dyn Clock>) -> Arc<Self> {
         let option = |key: &str, default: bool| match spec.get(key) {
             None | Some(Value::Null) => default,
             Some(value) => *value == true,
         };
         let stdio = spec.get("transport").and_then(Value::as_str) == Some("stdio");
-        Rc::new(Self {
+        Arc::new(Self {
             roots: option("roots", stdio).then(Roots::default),
             sampling: option("sampling", false),
             clock,
@@ -86,22 +89,22 @@ impl Features {
     /// The result of `roots/list`, or `None` when the client has no roots.
     pub(crate) fn read_roots(&self) -> Option<Value> {
         let roots = self.roots.as_ref()?;
-        roots.reads.set(roots.reads.get().saturating_add(1));
-        if let Some(waker) = roots.waker.borrow_mut().take() {
+        roots.reads.fetch_add(1, Ordering::SeqCst);
+        if let Some(waker) = roots.waker.lock().take() {
             waker.wake();
         }
-        Some(json!({"roots":roots.list.borrow().clone()}))
+        Some(json!({"roots":roots.list.lock().clone()}))
     }
 
     /// Keep `list` for the next `roots/list`. The value says whether the list
     /// changed and whether the server read the old list before.
     pub(crate) fn set_roots(&self, list: Vec<Value>) -> Option<bool> {
         let roots = self.roots.as_ref()?;
-        if *roots.list.borrow() == list {
+        if *roots.list.lock() == list {
             return None;
         }
-        *roots.list.borrow_mut() = list;
-        Some(roots.reads.get() > 0)
+        *roots.list.lock() = list;
+        Some(roots.reads.load(Ordering::SeqCst) > 0)
     }
 
     /// Give a server that read the old list a short time to read it again.
@@ -109,14 +112,14 @@ impl Features {
         let Some(roots) = self.roots.as_ref() else {
             return;
         };
-        let before = roots.reads.get();
+        let before = roots.reads.load(Ordering::SeqCst);
         let mut timer = self.clock.sleep(ROOTS_GRACE_MS);
         poll_fn(|cx| {
-            if roots.reads.get() != before || timer.as_mut().poll(cx).is_ready() {
-                roots.waker.borrow_mut().take();
+            if roots.reads.load(Ordering::SeqCst) != before || timer.as_mut().poll(cx).is_ready() {
+                roots.waker.lock().take();
                 return Poll::Ready(());
             }
-            *roots.waker.borrow_mut() = Some(cx.waker().clone());
+            *roots.waker.lock() = Some(cx.waker().clone());
             Poll::Pending
         })
         .await;

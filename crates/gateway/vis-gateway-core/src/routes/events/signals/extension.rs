@@ -13,7 +13,7 @@ pub struct ExtensionSignalOwner<'a> {
     /// Legacy peers omit this field and close streams when the connection ends.
     pub call: Option<&'a str>,
     /// When present, a set or dropped flag makes the stream immediately inactive.
-    pub closed: Option<SharedWeak<AtomicBool>>,
+    pub closed: Option<Weak<AtomicBool>>,
 }
 
 impl Gateway {
@@ -58,7 +58,7 @@ impl Gateway {
                     .get("scope")
                     .map(|v| parse_scope(v, session))
                     .transpose()?;
-                let mut rows = self.subscriptions.0.borrow_mut();
+                let mut rows = self.subscriptions.0.lock();
                 if rows
                     .values()
                     .filter(|row| extension_peer(row, peer, None))
@@ -101,7 +101,7 @@ impl Gateway {
                     .map(|value| value.as_u64().filter(|n| *n <= 60_000).ok_or_else(invalid))
                     .transpose()?
                     .unwrap_or_default();
-                if !self.subscriptions.0.borrow().get(id).is_some_and(&owned) {
+                if !self.subscriptions.0.lock().get(id).is_some_and(&owned) {
                     return Err(not_owned());
                 }
                 // A poll that started before close returns no signal.
@@ -113,7 +113,7 @@ impl Gateway {
             Some("close") => {
                 let obj = object(&body, &["op", "id"])?;
                 let id = optional(obj, "id", usize::MAX)?.ok_or_else(invalid)?;
-                let mut rows = self.subscriptions.0.borrow_mut();
+                let mut rows = self.subscriptions.0.lock();
                 if !rows.get(id).is_some_and(owned) {
                     return Err(not_owned());
                 }
@@ -128,7 +128,7 @@ impl Gateway {
     pub fn close_extension_signals(&self, peer: &str, call: Option<&str>) {
         self.subscriptions
             .0
-            .borrow_mut()
+            .lock()
             .retain(|_, row| !extension_peer(row, peer, call));
     }
 
@@ -165,10 +165,10 @@ impl Gateway {
             }
             data.clone()
         };
-        let signal = Rc::new(json!({"topic": topic, "data": data, "scope": scope,
+        let signal = Arc::new(json!({"topic": topic, "data": data, "scope": scope,
             "published_at": self.ports().clock.wall_ms()}));
         let mut delivered = 0;
-        for row in self.subscriptions.0.borrow_mut().values_mut() {
+        for row in self.subscriptions.0.lock().values_mut() {
             if !row.owner.closed()
                 && matches!(&row.owner, Owner::Extension { name: owner, .. } if owner == name)
                 && row.scope.as_deref().is_none_or(|s| s == scope)

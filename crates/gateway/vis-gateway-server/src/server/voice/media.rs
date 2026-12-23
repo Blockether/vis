@@ -18,7 +18,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     future::{pending, poll_fn},
     io,
-    rc::Rc,
+    sync::Arc,
 };
 use tokio::{
     io::{AsyncRead, AsyncWrite},
@@ -120,9 +120,9 @@ fn str_field<'a>(value: &'a Value, key: &str) -> &'a str {
 }
 
 struct Media {
-    lease: Rc<Lease>,
-    gateway: Rc<Gateway>,
-    store: Rc<NativeStore>,
+    lease: Arc<Lease>,
+    gateway: Arc<Gateway>,
+    store: Arc<NativeStore>,
     input: Input,
     output: Output,
     turns: BTreeMap<String, Turn>,
@@ -158,13 +158,13 @@ fn error_event(code: &str, message: &str, fatal: bool) -> Value {
 
 impl Media {
     fn state(&self, field: &str, value: impl Into<Value>) {
-        if let Some(state) = self.lease.state.borrow_mut().as_object_mut() {
+        if let Some(state) = self.lease.state.lock().as_object_mut() {
             state.insert(field.into(), value.into());
         }
     }
 
     fn generation(&self) -> u32 {
-        integer(&self.lease.state.borrow()["capture_generation"]).unwrap_or_default()
+        integer(&self.lease.state.lock()["capture_generation"]).unwrap_or_default()
     }
 
     async fn publish(&self, kind: Kind, fields: Value) {
@@ -215,7 +215,7 @@ impl Media {
                 }
             }
             Control::MuteInput(muted) => {
-                if (self.lease.state.borrow()["capture"] == "muted") == muted {
+                if (self.lease.state.lock()["capture"] == "muted") == muted {
                     return Ok(());
                 }
                 self.input.reset_capture();
@@ -296,7 +296,7 @@ impl Media {
             return Err(BAD_MEDIA);
         }
         if generation != self.generation()
-            || self.lease.state.borrow()["capture"] != "live"
+            || self.lease.state.lock()["capture"] != "live"
             || offset < self.input.received
         {
             return Ok(());
@@ -454,7 +454,7 @@ impl Media {
                     "The transcript exceeds the text limit",
                 ));
             }
-            if self.lease.receipts.borrow().len() >= MAX_ADMISSIONS {
+            if self.lease.receipts.lock().len() >= MAX_ADMISSIONS {
                 return Err(Fault(
                     "session_limit",
                     "Start a new voice session to continue",
@@ -537,7 +537,7 @@ impl Media {
                         "The voice admission receipt could not be stored",
                     )
                 })?;
-            self.lease.receipts.borrow_mut().insert(id, receipt.clone());
+            self.lease.receipts.lock().insert(id, receipt.clone());
             self.publish(Kind::VoiceAdmission, receipt).await;
         }
         events.push(state_event(&self.lease));
@@ -546,7 +546,7 @@ impl Media {
 
     fn refresh_agent(&self) {
         if self.lease.live() {
-            update_agent(&mut self.lease.state.borrow_mut(), &self.turns, &self.views);
+            update_agent(&mut self.lease.state.lock(), &self.turns, &self.views);
         }
     }
 
@@ -858,8 +858,8 @@ fn asr_id(lease: &Lease, id: u32) -> String {
 }
 
 async fn asr(
-    lease: Rc<Lease>,
-    port: Rc<dyn Inference>,
+    lease: Arc<Lease>,
+    port: Arc<dyn Inference>,
     mut input: mpsc::Receiver<(u32, LiveWork)>,
     updates: mpsc::Sender<(u32, Result<LiveUpdate>)>,
 ) {
@@ -912,10 +912,10 @@ async fn asr(
 
 pub(super) async fn run(
     io: impl AsyncRead + AsyncWrite + Unpin,
-    lease: Rc<Lease>,
-    port: Rc<vis_inference::NativeInference>,
-    gateway: Rc<Gateway>,
-    store: Rc<NativeStore>,
+    lease: Arc<Lease>,
+    port: Arc<vis_inference::NativeInference>,
+    gateway: Arc<Gateway>,
+    store: Arc<NativeStore>,
     record: Option<std::path::PathBuf>,
 ) {
     if !gateway

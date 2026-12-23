@@ -3,13 +3,13 @@
 //! The digest detects a torn or misplaced record, not malicious host writes.
 use super::{Custodian, LocalFiles, READ, open_at, private};
 use std::{
-    cell::Cell,
     ffi::CStr,
     io::{self, Read},
     os::fd::AsRawFd,
     path::Path,
 };
 use vis_codec::etag::sha256;
+use vis_codec::lock::Lock;
 use vis_crypto::jws::Invalid;
 use zeroize::Zeroizing;
 
@@ -20,7 +20,7 @@ const NEXT: &CStr = c"worker.next";
 pub(crate) struct State {
     files: LocalFiles,
     scope: [u8; 32],
-    current: Cell<Option<[u8; 32]>>,
+    current: Lock<Option<[u8; 32]>>,
 }
 
 impl State {
@@ -30,7 +30,7 @@ impl State {
         let slot = Self {
             files,
             scope,
-            current: Cell::new(None),
+            current: Lock::new(None),
         };
         slot.clean()?;
         if fresh {

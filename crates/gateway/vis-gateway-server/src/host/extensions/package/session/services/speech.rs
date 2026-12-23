@@ -184,7 +184,7 @@ mod tests {
 
     #[test]
     fn inference_routes_keep_the_public_result_without_a_backend() {
-        use std::rc::Rc;
+        use std::sync::Arc;
         use vis_gateway_core::{
             Config, Ports,
             ports::Readiness,
@@ -196,9 +196,9 @@ mod tests {
                 ..Config::default()
             },
             Ports {
-                clock: Rc::new(ManualClock::new(1)),
-                random: Rc::new(CountedIds::default()),
-                spawner: Rc::new(InlineSpawner),
+                clock: Arc::new(ManualClock::new(1)),
+                random: Arc::new(CountedIds::default()),
+                spawner: Arc::new(InlineSpawner),
             },
             Readiness::Ready,
         );

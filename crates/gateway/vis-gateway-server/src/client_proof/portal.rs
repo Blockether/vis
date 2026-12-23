@@ -69,7 +69,7 @@ pub(crate) enum Reply {
     Later(Later),
 }
 
-pub(crate) trait Portal {
+pub(crate) trait Portal: Send {
     fn call(
         &mut self,
         operation: &str,
@@ -229,7 +229,7 @@ fn text(document: Vec<u8>) -> Result<String, Invalid> {
     String::from_utf8(document).map_err(|_| Invalid)
 }
 
-impl<I: Installation> Portal for Site<I> {
+impl<I: Installation + Send> Portal for Site<I> {
     fn call(
         &mut self,
         operation: &str,

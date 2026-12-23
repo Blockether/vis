@@ -1,13 +1,13 @@
 //! An explicit fixture process tests the pipe without a production jail.
 use serde_json::{Value, json};
 use std::{
-    cell::RefCell,
     collections::VecDeque,
     io::{self, BufRead, Read, Write},
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
-    rc::Rc,
+    sync::Arc,
     task::{Context, Poll, Waker},
 };
+use vis_codec::lock::Lock;
 use vis_gateway_core::{
     ApiError,
     mcp::Definition,
@@ -137,8 +137,8 @@ fn main() {
 }
 
 fn check(modern: bool) {
-    let clock = Rc::new(ManualClock::default());
-    let client = StdioMcp::new(Rc::new(Fixture(modern)), clock.clone());
+    let clock = Arc::new(ManualClock::default());
+    let client = StdioMcp::new(Arc::new(Fixture(modern)), clock.clone());
     let server = ready(client.connect(Definition {
         name: "fixture".into(),
         managed: true,
@@ -172,7 +172,7 @@ fn check(modern: bool) {
 #[derive(Default)]
 struct TaskPipe {
     replies: VecDeque<Vec<u8>>,
-    methods: Rc<RefCell<Vec<String>>>,
+    methods: Arc<Lock<Vec<String>>>,
     late_id: Option<Value>,
 }
 
@@ -192,7 +192,7 @@ impl ChildPipe for TaskPipe {
         Box::pin(async move {
             let frame: Value = serde_json::from_slice(&frame).unwrap();
             let method = frame["method"].as_str().unwrap();
-            self.methods.borrow_mut().push(method.into());
+            self.methods.lock().push(method.into());
             let result = match method {
                 "server/discover" => json!({"supportedVersions":["2026-07-28"],"capabilities":{}}),
                 "tools/call" => {
@@ -231,9 +231,9 @@ fn push_reply(replies: &mut VecDeque<Vec<u8>>, id: Value, result: Value) {
 }
 
 fn drop_during_poll() {
-    let clock = Rc::new(ManualClock::default());
-    let jail = Rc::new(TaskPipe::default());
-    let client = StdioMcp::new(jail.clone(), clock.clone()).with_spawner(Rc::new(InlineSpawner));
+    let clock = Arc::new(ManualClock::default());
+    let jail = Arc::new(TaskPipe::default());
+    let client = StdioMcp::new(jail.clone(), clock.clone()).with_spawner(Arc::new(InlineSpawner));
     let peer = ready(client.connect(Definition {
         name: "fixture".into(),
         managed: true,
@@ -247,47 +247,53 @@ fn drop_during_poll() {
     assert!(call.as_mut().poll(&mut cx).is_pending());
     drop(call);
     assert_eq!(
-        &*jail.methods.borrow(),
+        &*jail.methods.lock(),
         &["server/discover", "tools/call", "tasks/get", "tasks/cancel"]
     );
     assert!(!peer.is_closed());
 }
 
-#[derive(Default)]
-struct LocalTask(RefCell<Option<LocalBoxFuture<'static, ()>>>);
+// The listener is not Send. This test runs it on its own thread.
+thread_local! {
+    static TASK: std::cell::RefCell<Option<LocalBoxFuture<'static, ()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+struct LocalTask;
 impl Spawner for LocalTask {
     fn spawn(&self, work: LocalBoxFuture<'static, ()>) {
-        assert!(self.0.borrow_mut().replace(work).is_none());
+        assert!(TASK.replace(Some(work)).is_none());
     }
 }
 impl LocalTask {
     fn step(&self) -> Poll<()> {
-        let mut task = self.0.borrow_mut();
-        let result = task
-            .as_mut()
-            .expect("listener task")
-            .as_mut()
-            .poll(&mut Context::from_waker(Waker::noop()));
-        if result.is_ready() {
-            task.take();
-        }
-        result
+        TASK.with_borrow_mut(|task| {
+            let result = task
+                .as_mut()
+                .expect("listener task")
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()));
+            if result.is_ready() {
+                task.take();
+            }
+            result
+        })
     }
 }
 
 #[derive(Default)]
 struct IdlePeer {
-    reads: RefCell<VecDeque<Value>>,
-    replies: RefCell<Vec<Value>>,
+    reads: Lock<VecDeque<Value>>,
+    replies: Lock<Vec<Value>>,
 }
 
 impl IdlePeer {
     fn push(&self, frame: Value) {
-        self.reads.borrow_mut().push_back(frame);
+        self.reads.lock().push_back(frame);
     }
 }
 
-struct IdlePipe(Rc<IdlePeer>);
+struct IdlePipe(Arc<IdlePeer>);
 impl Jail for IdlePipe {
     fn open(&self, _: Definition) -> ApiFuture<'_, Box<dyn ChildPipe>> {
         Box::pin(async { Ok(Box::new(Self(self.0.clone())) as Box<dyn ChildPipe>) })
@@ -310,7 +316,7 @@ impl ChildPipe for IdlePipe {
                     "params":{"message":"Which name?","requestedSchema":{"type":"object"}}
                 })),
                 Some("tools/call") => self.0.push(json!({"jsonrpc":"2.0","id":id,"result":{"content":[]}})),
-                None => self.0.replies.borrow_mut().push(frame),
+                None => self.0.replies.lock().push(frame),
                 _ => panic!("unexpected method"),
             }
             Ok(())
@@ -319,7 +325,7 @@ impl ChildPipe for IdlePipe {
 
     fn read(&mut self) -> ApiFuture<'_, Option<Vec<u8>>> {
         Box::pin(std::future::poll_fn(|_| {
-            let Some(frame) = self.0.reads.borrow_mut().pop_front() else {
+            let Some(frame) = self.0.reads.lock().pop_front() else {
                 return Poll::Pending;
             };
             Poll::Ready(Ok(Some(format!("{frame}\n").into_bytes())))
@@ -328,10 +334,10 @@ impl ChildPipe for IdlePipe {
 }
 
 fn unsolicited_idle() {
-    let (peer, tasks) = (Rc::new(IdlePeer::default()), Rc::new(LocalTask::default()));
+    let (peer, tasks) = (Arc::new(IdlePeer::default()), Arc::new(LocalTask));
     let host = StdioMcp::new(
-        Rc::new(IdlePipe(peer.clone())),
-        Rc::new(ManualClock::default()),
+        Arc::new(IdlePipe(peer.clone())),
+        Arc::new(ManualClock::default()),
     )
     .with_spawner(tasks.clone());
     let connection = ready(host.connect(Definition {
@@ -342,7 +348,7 @@ fn unsolicited_idle() {
     .unwrap();
     assert!(tasks.step().is_pending());
     assert_eq!(
-        *peer.replies.borrow(),
+        *peer.replies.lock(),
         [json!({"jsonrpc":"2.0","id":"person-1","result":{"action":"cancel"}})]
     );
     assert!(!connection.is_closed());
@@ -363,15 +369,15 @@ fn unsolicited_idle() {
 /// A legacy stdio server that asks `roots/list` in the middle of each call.
 #[derive(Default)]
 struct RootsPeer {
-    reads: RefCell<VecDeque<Value>>,
-    capabilities: RefCell<Value>,
-    methods: RefCell<Vec<String>>,
-    replies: RefCell<Vec<Value>>,
-    pending: RefCell<Option<Value>>,
+    reads: Lock<VecDeque<Value>>,
+    capabilities: Lock<Value>,
+    methods: Lock<Vec<String>>,
+    replies: Lock<Vec<Value>>,
+    pending: Lock<Option<Value>>,
     ask: Option<Value>,
 }
 
-struct RootsPipe(Rc<RootsPeer>);
+struct RootsPipe(Arc<RootsPeer>);
 impl Jail for RootsPipe {
     fn open(&self, _: Definition) -> ApiFuture<'_, Box<dyn ChildPipe>> {
         Box::pin(async { Ok(Box::new(Self(self.0.clone())) as Box<dyn ChildPipe>) })
@@ -384,12 +390,12 @@ impl ChildPipe for RootsPipe {
             let frame: Value = serde_json::from_slice(&data).unwrap();
             let id = frame["id"].clone();
             let peer = &self.0;
-            let mut reads = peer.reads.borrow_mut();
+            let mut reads = peer.reads.lock();
             match frame["method"].as_str() {
-                Some(method) => peer.methods.borrow_mut().push(method.into()),
+                Some(method) => peer.methods.lock().push(method.into()),
                 None => {
-                    peer.replies.borrow_mut().push(frame);
-                    let call = peer.pending.borrow_mut().take().unwrap();
+                    peer.replies.lock().push(frame);
+                    let call = peer.pending.lock().take().unwrap();
                     reads.push_back(json!({"jsonrpc":"2.0","id":call,"result":{"content":[]}}));
                     return Ok(());
                 }
@@ -397,12 +403,12 @@ impl ChildPipe for RootsPipe {
             match frame["method"].as_str() {
                 Some("server/discover") => reads.push_back(json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Method not found"}})),
                 Some("initialize") => {
-                    *peer.capabilities.borrow_mut() = frame["params"]["capabilities"].clone();
+                    *peer.capabilities.lock() = frame["params"]["capabilities"].clone();
                     reads.push_back(json!({"jsonrpc":"2.0","id":id,"result":{"capabilities":{}}}));
                 }
                 Some("notifications/initialized" | "notifications/roots/list_changed") => (),
                 Some("tools/call") => {
-                    *peer.pending.borrow_mut() = Some(id);
+                    *peer.pending.lock() = Some(id);
                     let mut ask = peer.ask.clone().unwrap_or_else(|| json!({"method":"roots/list"}));
                     ask["jsonrpc"] = json!("2.0");
                     ask["id"] = json!("roots-1");
@@ -416,7 +422,7 @@ impl ChildPipe for RootsPipe {
 
     fn read(&mut self) -> ApiFuture<'_, Option<Vec<u8>>> {
         Box::pin(std::future::poll_fn(|_| {
-            let Some(frame) = self.0.reads.borrow_mut().pop_front() else {
+            let Some(frame) = self.0.reads.lock().pop_front() else {
                 return Poll::Pending;
             };
             Poll::Ready(Ok(Some(format!("{frame}\n").into_bytes())))
@@ -443,11 +449,11 @@ impl vis_gateway_core::mcp::CallInput for Roots {
 }
 
 fn roots_connection(
-    peer: &Rc<RootsPeer>,
-    clock: Rc<ManualClock>,
+    peer: &Arc<RootsPeer>,
+    clock: Arc<ManualClock>,
     spec: Value,
-) -> Rc<dyn vis_gateway_core::mcp::Connection> {
-    let host = StdioMcp::new(Rc::new(RootsPipe(peer.clone())), clock);
+) -> Arc<dyn vis_gateway_core::mcp::Connection> {
+    let host = StdioMcp::new(Arc::new(RootsPipe(peer.clone())), clock);
     ready(host.connect(Definition {
         name: "roots".into(),
         managed: true,
@@ -457,24 +463,24 @@ fn roots_connection(
 }
 
 fn roots_answer_the_roots_of_the_calling_session() {
-    let peer = Rc::new(RootsPeer::default());
-    let clock = Rc::new(ManualClock::default());
+    let peer = Arc::new(RootsPeer::default());
+    let clock = Arc::new(ManualClock::default());
     let connection = roots_connection(
         &peer,
         clock.clone(),
         json!({"transport":"stdio","command":"fixture"}),
     );
     assert_eq!(
-        peer.capabilities.borrow()["roots"],
+        peer.capabilities.lock()["roots"],
         json!({"listChanged":true})
     );
-    assert!(peer.capabilities.borrow().get("sampling").is_none());
+    assert!(peer.capabilities.lock().get("sampling").is_none());
     let first = vec![json!({"uri":"file:///work/app","name":"app"})];
     let input = Roots(first.clone());
     let call = connection.call_with_input("tools/call", json!({"name":"echo"}), Some(&input));
     assert_eq!(ready(call).unwrap(), json!({"content":[]}));
     assert_eq!(
-        *peer.replies.borrow(),
+        *peer.replies.lock(),
         [json!({"jsonrpc":"2.0","id":"roots-1","result":{"roots":first}})]
     );
     // The same roots again: the server hears of no change.
@@ -491,9 +497,9 @@ fn roots_answer_the_roots_of_the_calling_session() {
     );
     clock.advance(500);
     assert_eq!(ready(call).unwrap(), json!({"content":[]}));
-    assert_eq!(peer.replies.borrow()[2]["result"]["roots"], json!(second));
+    assert_eq!(peer.replies.lock()[2]["result"]["roots"], json!(second));
     assert_eq!(
-        *peer.methods.borrow(),
+        *peer.methods.lock(),
         [
             "server/discover",
             "initialize",
@@ -508,15 +514,15 @@ fn roots_answer_the_roots_of_the_calling_session() {
 }
 
 fn roots_off_offers_no_roots() {
-    let peer = Rc::new(RootsPeer::default());
+    let peer = Arc::new(RootsPeer::default());
     let spec = json!({"transport":"stdio","command":"fixture","roots":false});
-    let connection = roots_connection(&peer, Rc::new(ManualClock::default()), spec);
-    assert!(peer.capabilities.borrow().get("roots").is_none());
+    let connection = roots_connection(&peer, Arc::new(ManualClock::default()), spec);
+    assert!(peer.capabilities.lock().get("roots").is_none());
     let input = Roots(vec![json!({"uri":"file:///work/app","name":"app"})]);
     let call = connection.call_with_input("tools/call", json!({"name":"echo"}), Some(&input));
     assert_eq!(ready(call).unwrap(), json!({"content":[]}));
     assert_eq!(
-        *peer.replies.borrow(),
+        *peer.replies.lock(),
         [
             json!({"jsonrpc":"2.0","id":"roots-1","error":{"code":-32601,"message":"Method not found: roots/list"}})
         ]
@@ -524,7 +530,7 @@ fn roots_off_offers_no_roots() {
     assert!(
         !peer
             .methods
-            .borrow()
+            .lock()
             .iter()
             .any(|m| m == "notifications/roots/list_changed")
     );
@@ -533,20 +539,17 @@ fn roots_off_offers_no_roots() {
 fn sampling_goes_to_the_calling_turn() {
     let ask = json!({"method":"sampling/createMessage","params":{"messages":[{"role":"user","content":{"type":"text","text":"Hi"}}]}});
     for sampling in [true, false] {
-        let peer = Rc::new(RootsPeer {
+        let peer = Arc::new(RootsPeer {
             ask: Some(ask.clone()),
             ..RootsPeer::default()
         });
         let spec = json!({"transport":"stdio","command":"fixture","sampling":sampling});
-        let connection = roots_connection(&peer, Rc::new(ManualClock::default()), spec);
-        assert_eq!(
-            peer.capabilities.borrow().get("sampling").is_some(),
-            sampling
-        );
+        let connection = roots_connection(&peer, Arc::new(ManualClock::default()), spec);
+        assert_eq!(peer.capabilities.lock().get("sampling").is_some(), sampling);
         let input = Roots(vec![]);
         let call = connection.call_with_input("tools/call", json!({"name":"echo"}), Some(&input));
         assert_eq!(ready(call).unwrap(), json!({"content":[]}));
-        let reply = peer.replies.borrow()[0].clone();
+        let reply = peer.replies.lock()[0].clone();
         if sampling {
             assert_eq!(reply["result"]["content"]["text"], "Hello");
         } else {

@@ -5,16 +5,15 @@ use crate::native::host::{
 use crate::{Configured, CredentialError, Credentials, Resolved, json_request};
 use serde_json::Value;
 use std::{
-    cell::RefCell,
     collections::{BTreeMap, HashSet},
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
     path::{Path, PathBuf},
     process::Stdio,
-    rc::Rc,
-    sync::{LazyLock, Mutex},
+    sync::{Arc, LazyLock, Mutex},
     time::Duration,
 };
+use vis_codec::lock::Lock;
 use vis_llm_providers::{
     alibaba_console::{
         AccessKey, Site,
@@ -143,11 +142,11 @@ impl Drop for ProcessLock {
         }
     }
 }
-struct Lock {
+struct FileLock {
     _file: File,
     _process: ProcessLock,
 }
-async fn lock(path: PathBuf) -> Result<Lock> {
+async fn lock(path: PathBuf) -> Result<FileLock> {
     const WAIT: Duration = Duration::from_millis(50);
     let work = async move {
         let parent = path.parent().ok_or(CredentialError::Unavailable)?;
@@ -191,7 +190,7 @@ async fn lock(path: PathBuf) -> Result<Lock> {
             }
             tokio::time::sleep(WAIT).await;
         }
-        Ok(Lock {
+        Ok(FileLock {
             _file: file,
             _process: process,
         })
@@ -310,7 +309,7 @@ pub fn macos_copilot_keychain(path: PathBuf) -> Option<CopilotKeychain> {
     .into_iter()
     .map(str::to_owned)
     .collect();
-    Some(Rc::new(move || {
+    Some(Arc::new(move || {
         let argv = argv.clone();
         Box::pin(async move {
             tokio::time::timeout(Duration::from_secs(5), command(&argv))
@@ -321,7 +320,7 @@ pub fn macos_copilot_keychain(path: PathBuf) -> Option<CopilotKeychain> {
     }))
 }
 
-type Gate = Rc<tokio::sync::Mutex<()>>;
+type Gate = Arc<tokio::sync::Mutex<()>>;
 /// A provider kind and, for a shared key book, its plan.
 type Target = (&'static str, Option<&'static str>);
 /// The new file of a migration and, for a shared key book, the plan it takes.
@@ -330,20 +329,20 @@ type Move<'a> = (PathBuf, Option<&'a str>);
 pub(crate) struct NativeCredentials {
     home: PathBuf,
     clients: BTreeMap<String, OAuthClient>,
-    pub(crate) config: RefCell<ProviderConfig>,
-    http: Rc<dyn HttpPort>,
-    time: Rc<NativeTime>,
-    command_cache: RefCell<BTreeMap<String, CommandResult>>,
+    pub(crate) config: Lock<ProviderConfig>,
+    http: Arc<dyn HttpPort>,
+    time: Arc<NativeTime>,
+    command_cache: Lock<BTreeMap<String, CommandResult>>,
     /// One gate per purpose and account (or provider, for key commands).
     /// A refresh of one account never waits for another.
-    gates: RefCell<BTreeMap<(&'static str, String), Gate>>,
+    gates: Lock<BTreeMap<(&'static str, String), Gate>>,
     pub(crate) copilot_domain: Option<String>,
     copilot_keychain: Option<CopilotKeychain>,
-    keychain_cache: RefCell<Option<(u64, Option<String>)>>,
+    keychain_cache: Lock<Option<(u64, Option<String>)>>,
     /// Copilot leases by account UUID, with the OAuth hash that minted each.
-    copilot: RefCell<BTreeMap<String, (String, CopilotLease)>>,
+    copilot: Lock<BTreeMap<String, (String, CopilotLease)>>,
     /// Cloud Code projects by account UUID, with the token that found each.
-    project: RefCell<BTreeMap<String, (String, String)>>,
+    project: Lock<BTreeMap<String, (String, String)>>,
 }
 
 /// The Copilot auth file from before accounts. Enterprise domains had their own.
@@ -575,8 +574,8 @@ impl NativeCredentials {
         clients: BTreeMap<String, OAuthClient>,
         copilot_domain: Option<String>,
         copilot_keychain: Option<CopilotKeychain>,
-        http: Rc<dyn HttpPort>,
-        time: Rc<NativeTime>,
+        http: Arc<dyn HttpPort>,
+        time: Arc<NativeTime>,
     ) -> Self {
         let copilot_domain = copilot_domain.map(|domain| domain.trim().to_ascii_lowercase());
         Self {
@@ -584,14 +583,14 @@ impl NativeCredentials {
             clients,
             copilot_domain,
             copilot_keychain,
-            keychain_cache: RefCell::default(),
-            config: RefCell::default(),
+            keychain_cache: Lock::default(),
+            config: Lock::default(),
             http,
             time,
-            command_cache: RefCell::default(),
-            gates: RefCell::default(),
-            copilot: RefCell::default(),
-            project: RefCell::default(),
+            command_cache: Lock::default(),
+            gates: Lock::default(),
+            copilot: Lock::default(),
+            project: Lock::default(),
         }
     }
     pub(crate) fn client(&self, id: &str) -> Option<ClientCredentials<'_>> {
@@ -605,7 +604,7 @@ impl NativeCredentials {
         self.config.replace(config);
     }
     pub(crate) fn fleet(&self) -> Configured {
-        let config = self.config.borrow();
+        let config = self.config.lock().clone();
         let mut fleet = configured(&config);
         for p in PRESETS {
             if fleet.providers.iter().any(|d| d.id == p.id)
@@ -635,7 +634,7 @@ impl NativeCredentials {
     }
     fn entry(&self, id: &str) -> ConfiguredProvider {
         self.config
-            .borrow()
+            .lock()
             .providers
             .iter()
             .find(|p| p.id == id)
@@ -652,9 +651,9 @@ impl NativeCredentials {
             Vec::new()
         }
     }
-    pub(crate) fn gate(&self, purpose: &'static str, key: &str) -> Rc<tokio::sync::Mutex<()>> {
+    pub(crate) fn gate(&self, purpose: &'static str, key: &str) -> Arc<tokio::sync::Mutex<()>> {
         self.gates
-            .borrow_mut()
+            .lock()
             .entry((purpose, key.to_owned()))
             .or_default()
             .clone()
@@ -726,7 +725,7 @@ impl NativeCredentials {
                 .map_err(unavailable)?,
         )
         .map_err(unavailable)?;
-        self.project.borrow_mut().remove(&id);
+        self.project.lock().remove(&id);
         Ok(id)
     }
     /// Save a Copilot sign-in. Returns the account UUID that holds it.
@@ -739,7 +738,7 @@ impl NativeCredentials {
         let id = self.target("github-copilot", account, Some(&person))?;
         let path = self.path("github-copilot", &id);
         let _lock = lock(lock_path(&path)).await?;
-        self.copilot.borrow_mut().remove(&id);
+        self.copilot.lock().remove(&id);
         write(&path, &token.file_bytes()).map_err(unavailable)?;
         Ok(id)
     }
@@ -779,8 +778,8 @@ impl NativeCredentials {
         let id = self.account_id(provider, account)?;
         let path = self.path(provider, &id);
         let _lock = lock(lock_path(&path)).await?;
-        self.copilot.borrow_mut().remove(&id);
-        self.project.borrow_mut().remove(&id);
+        self.copilot.lock().remove(&id);
+        self.project.lock().remove(&id);
         if self
             .ordered_accounts(provider)
             .first()
@@ -799,7 +798,7 @@ impl NativeCredentials {
         let gate = self.gate("command", id);
         let _gate = gate.lock().await;
         let now = self.time.monotonic_ms();
-        if let Some(cached) = self.command_cache.borrow().get(id)
+        if let Some(cached) = self.command_cache.lock().get(id)
             && cached.argv == argv
             && cached.until > now
             && (rejected.is_none() || cached.token.as_deref() != rejected)
@@ -807,7 +806,7 @@ impl NativeCredentials {
             return cached.token.clone().ok_or(CredentialError::Missing);
         }
         let token = command(argv).await;
-        self.command_cache.borrow_mut().insert(
+        self.command_cache.lock().insert(
             id.into(),
             CommandResult {
                 argv: argv.to_vec(),
@@ -893,7 +892,7 @@ impl NativeCredentials {
         let now = self.time.monotonic_ms();
         if let Some((_, token)) = self
             .keychain_cache
-            .borrow()
+            .lock()
             .as_ref()
             .filter(|(until, _)| now < *until)
         {
@@ -925,7 +924,7 @@ impl NativeCredentials {
         let key = auth::copilot_cache_account(&oauth);
         let cached = self
             .copilot
-            .borrow()
+            .lock()
             .get(id)
             .filter(|(k, lease)| {
                 &key == k
@@ -946,7 +945,7 @@ impl NativeCredentials {
                 })
                 .map_err(unavailable)?;
             self.copilot
-                .borrow_mut()
+                .lock()
                 .insert(id.into(), (key.clone(), lease.clone()));
             lease
         };
@@ -1017,7 +1016,7 @@ impl NativeCredentials {
         let _gate = gate.lock().await;
         if let Some((_, project)) = self
             .project
-            .borrow()
+            .lock()
             .get(account)
             .filter(|(key, _)| key == token)
         {
@@ -1064,7 +1063,7 @@ impl NativeCredentials {
             }
         };
         self.project
-            .borrow_mut()
+            .lock()
             .insert(account.into(), (token.into(), project.clone()));
         Ok(project)
     }
@@ -1146,7 +1145,7 @@ impl NativeCredentials {
     pub(crate) fn ordered_accounts(&self, provider: &str) -> Vec<Account> {
         let rows = self
             .config
-            .borrow()
+            .lock()
             .accounts
             .get(provider)
             .cloned()

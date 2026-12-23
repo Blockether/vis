@@ -1,7 +1,7 @@
 //! Automatic session titles: the native host part. The rules are in
 //! `vis_engine::title`.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::NativeTurns;
 
@@ -21,11 +21,11 @@ impl NativeTurns {
     ) -> Option<tokio::task::AbortHandle> {
         let gw = self.gateway()?;
         let mut titler = self.0.factories.titler()?;
-        titler.provider = super::guard::guarded(titler.provider, Rc::downgrade(&gw), sid);
+        titler.provider = super::guard::guarded(titler.provider, Arc::downgrade(&gw), sid);
         let events = self.0.events.clone();
         let sid = sid.to_owned();
         let tid = tid.to_owned();
-        Some(self.0.tasks.borrow_mut().spawn_local(async move {
+        Some(self.0.tasks.lock().spawn_local(async move {
             if let Some(text) = sample.next_prompt(&titler, &tid).await {
                 let fields = vis_events::Fields::from_iter([
                     ("turn_id".into(), tid.into()),
@@ -58,13 +58,13 @@ impl NativeTurns {
         };
         // The title call is masked with the secrets of the session, as a turn is.
         let titler = self.0.factories.titler().map(|mut titler| {
-            titler.provider = super::guard::guarded(titler.provider, Rc::downgrade(&gw), sid);
+            titler.provider = super::guard::guarded(titler.provider, Arc::downgrade(&gw), sid);
             titler
         });
         let work = self
             .0
             .titling
             .after_turn(gw, titler, sid.to_owned(), request, reply);
-        self.0.tasks.borrow_mut().spawn_local(work);
+        self.0.tasks.lock().spawn_local(work);
     }
 }

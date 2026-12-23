@@ -1,14 +1,14 @@
 use serde_json::{Value, json};
 use std::{
-    cell::RefCell,
     fs,
     future::poll_fn,
     io::{BufRead, BufReader},
     path::PathBuf,
     process::{Child, Command, Stdio},
-    rc::Rc,
+    sync::{Arc, atomic::Ordering},
     time::Duration,
 };
+use vis_codec::lock::Lock;
 use vis_engine::{
     driver::{
         CallRequest, Cancel, Clock, Events, Invocation, Journal, Ordinary, Ports, Provider,
@@ -132,14 +132,14 @@ impl Script {
 
 #[derive(Default)]
 struct Turn {
-    records: RefCell<Vec<Record>>,
-    events: RefCell<Vec<Event>>,
-    calls: RefCell<Vec<Invocation>>,
+    records: Lock<Vec<Record>>,
+    events: Lock<Vec<Event>>,
+    calls: Lock<Vec<Invocation>>,
 }
 impl Turn {
     fn retries(&self) -> Vec<Value> {
         self.events
-            .borrow()
+            .lock()
             .iter()
             .filter(|event| event.payload["progress"] == "provider-retry")
             .map(|event| event.payload.clone())
@@ -153,19 +153,19 @@ impl Clock for Turn {
 }
 impl Events for Turn {
     fn emit<'a>(&'a self, _: &'a Run, event: Event) -> LocalFuture<'a, Result<(), RunError>> {
-        self.events.borrow_mut().push(event);
+        self.events.lock().push(event);
         Box::pin(async { Ok(()) })
     }
 }
 impl Journal for Turn {
     fn write<'a>(&'a self, _: &'a Run, record: Record) -> LocalFuture<'a, Result<(), RunError>> {
-        self.records.borrow_mut().push(record);
+        self.records.lock().push(record);
         Box::pin(async { Ok(()) })
     }
 }
 impl Tools for Turn {
     fn run(&self, call: Invocation) -> LocalFuture<'_, ToolResult> {
-        self.calls.borrow_mut().push(call);
+        self.calls.lock().push(call);
         Box::pin(async {
             ToolResult {
                 stdout: Some("42\n".into()),
@@ -268,9 +268,9 @@ async fn text_and_tool_turns_over_all_five_styles() {
                 "{style}: {:?}",
                 out.content
             );
-            assert_eq!(trace.calls.borrow().len(), tools, "{style}");
+            assert_eq!(trace.calls.lock().len(), tools, "{style}");
             if tools == 1 {
-                let calls = trace.calls.borrow();
+                let calls = trace.calls.lock();
                 assert_eq!(calls[0].call.name, "py3");
                 assert_eq!(calls[0].source, "print(6 * 7)");
                 assert_eq!(calls[0].call.input, json!({"code":"print(6 * 7)"}));
@@ -317,7 +317,7 @@ async fn anthropic_thread_miss_replays_full_history_after_a_tool() {
     };
     assert_eq!(out.status, Status::Completed, "{:?}", out.error);
     assert!(json!(out.content).to_string().contains("The result is 42."));
-    assert_eq!(trace.calls.borrow().len(), 1);
+    assert_eq!(trace.calls.lock().len(), 1);
 }
 
 async fn request_thread(
@@ -504,7 +504,7 @@ async fn transient_failures_retry_before_using_the_second_provider() {
                 (&json!(1), &json!(1))
             );
             assert!(retry["error"]["message"].is_string());
-            let records = trace.records.borrow();
+            let records = trace.records.lock();
             let step = records
                 .iter()
                 .find_map(|record| match record {
@@ -543,7 +543,7 @@ async fn transient_failures_retry_before_using_the_second_provider() {
             let again = Turn::default();
             let result = run(&again, &hub, "Script text turn.", &Cancel::default()).await;
             assert!(matches!(result, RunResult::Terminal(_)), "{result:?}");
-            let records = again.records.borrow();
+            let records = again.records.lock();
             let step = records
                 .iter()
                 .find_map(|record| match record {
@@ -612,7 +612,7 @@ async fn rejected_refresh_fails_the_step_with_the_recorded_error() {
                 .collect(),
         },
         NativeOptions::new(home.path().to_owned()),
-        Rc::new(Offline),
+        Arc::new(Offline),
     );
     let trace = Turn::default();
     let RunResult::Terminal(out) = run(&trace, &hub, "Script text turn.", &Cancel::default()).await
@@ -621,7 +621,7 @@ async fn rejected_refresh_fails_the_step_with_the_recorded_error() {
     };
     assert_eq!(out.status, Status::Failed);
     assert_eq!(out.content[0]["title"], "Sign-in required");
-    let events = trace.events.borrow();
+    let events = trace.events.lock();
     let payload = &events
         .iter()
         .rfind(|event| event.kind == "step.updated")
@@ -641,10 +641,10 @@ async fn rejected_refresh_fails_the_step_with_the_recorded_error() {
 }
 
 #[derive(Default)]
-struct Changes(RefCell<Vec<ConfigChange>>);
+struct Changes(Lock<Vec<ConfigChange>>);
 impl HostHooks for Changes {
     fn change(&self, change: ConfigChange) -> ApiFuture<'_, ()> {
-        self.0.borrow_mut().push(change);
+        self.0.lock().push(change);
         Box::pin(async { Ok(()) })
     }
 }
@@ -652,7 +652,7 @@ impl HostHooks for Changes {
 #[tokio::test]
 async fn native_routes_validate_with_the_same_fleet_and_credential_state() {
     let script = Script::start();
-    let changes = Rc::new(Changes::default());
+    let changes = Arc::new(Changes::default());
     let mut options = NativeOptions::new(script.home.clone());
     options.hooks = changes.clone();
     let hub = native_providers(
@@ -755,7 +755,7 @@ async fn native_routes_validate_with_the_same_fleet_and_credential_state() {
         ["lmstudio"]
     );
     assert!(matches!(
-        changes.0.borrow().as_slice(),
+        changes.0.lock().as_slice(),
         [
             ConfigChange::Add(_),
             ConfigChange::Key(_, Some(_)),
@@ -770,11 +770,11 @@ async fn native_routes_validate_with_the_same_fleet_and_credential_state() {
 mod fake {
     use serde_json::Value;
     use std::{
-        cell::RefCell,
         collections::BTreeMap,
         pin::Pin,
         task::{Context, Poll},
     };
+    use vis_codec::lock::Lock;
     use vis_llm_providers::ports::{
         Abort, ByteStream, HttpPort, HttpRequest, HttpResponse, LocalFuture, PortError,
     };
@@ -793,21 +793,21 @@ mod fake {
         fn abort(&self) {}
     }
     pub struct Http<F> {
-        pub seen: RefCell<Vec<HttpRequest>>,
+        pub seen: Lock<Vec<HttpRequest>>,
         answer: F,
     }
     impl<F: Fn(&HttpRequest) -> (u16, Value)> Http<F> {
         pub fn new(answer: F) -> Self {
             Self {
-                seen: RefCell::default(),
+                seen: Lock::default(),
                 answer,
             }
         }
     }
-    impl<F: Fn(&HttpRequest) -> (u16, Value)> HttpPort for Http<F> {
+    impl<F: Fn(&HttpRequest) -> (u16, Value) + Send + Sync> HttpPort for Http<F> {
         fn send(&self, request: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
             let (status, reply) = (self.answer)(&request);
-            self.seen.borrow_mut().push(request);
+            self.seen.lock().push(request);
             Box::pin(async move {
                 Ok(HttpResponse {
                     status,
@@ -831,13 +831,13 @@ fn alibaba_fixture() -> Value {
 async fn alibaba_retries_a_transient_quota_read_once() {
     let home = tempfile::tempdir().unwrap();
     let id = "alibaba-token-plan";
-    let calls = std::cell::Cell::new(0);
-    let http = Rc::new(fake::Http::new(move |request| {
+    let calls = std::sync::atomic::AtomicUsize::new(0);
+    let http = Arc::new(fake::Http::new(move |request| {
         if request.url.contains("/generateAccessToken") {
             return (200, json!({"cliAccessToken":"opaque-token"}));
         }
-        calls.set(calls.get() + 1);
-        match calls.get() {
+        calls.fetch_add(1, Ordering::SeqCst);
+        match calls.load(Ordering::SeqCst) {
             1 => (503, json!({})),
             2 => (200, json!({"per5HourPercentage":0.25})),
             _ => panic!("unexpected retry"),
@@ -866,7 +866,7 @@ async fn alibaba_retries_a_transient_quota_read_once() {
         .await
         .unwrap();
     assert_eq!(limits["report"]["status"], "ok", "{limits}");
-    assert_eq!(http.seen.borrow().len(), 3);
+    assert_eq!(http.seen.lock().len(), 3);
 }
 
 #[tokio::test]
@@ -886,8 +886,8 @@ async fn alibaba_config_access_key_reads_the_plan_quota_and_the_prompt_asks_only
 
     let home = tempfile::tempdir().unwrap();
     let id = "alibaba-coding-plan";
-    let changes = Rc::new(Changes::default());
-    let http = Rc::new(fake::Http::new(console));
+    let changes = Arc::new(Changes::default());
+    let http = Arc::new(fake::Http::new(console));
     let mut options = NativeOptions::new(home.path().to_owned());
     options.hooks = changes.clone();
     let pair = [
@@ -953,7 +953,7 @@ async fn alibaba_config_access_key_reads_the_plan_quota_and_the_prompt_asks_only
         ]
     );
     {
-        let seen = http.seen.borrow();
+        let seen = http.seen.lock();
         let token = seen
             .iter()
             .position(|r| r.url.contains("/generateAccessToken"))
@@ -990,7 +990,7 @@ async fn alibaba_config_access_key_reads_the_plan_quota_and_the_prompt_asks_only
         .unwrap();
     let saved: Vec<_> = changes
         .0
-        .borrow()
+        .lock()
         .iter()
         .filter_map(|change| match change {
             ConfigChange::Key(_, key) => Some(("api_key", key.is_some())),
@@ -1013,11 +1013,11 @@ async fn alibaba_config_access_key_reads_the_plan_quota_and_the_prompt_asks_only
 fn alibaba_hub<H: vis_llm_providers::ports::HttpPort + 'static>(
     home: &std::path::Path,
     id: &str,
-    http: Rc<H>,
+    http: Arc<H>,
 ) -> vis_llm::native::NativeProviders {
     let mut options = NativeOptions::new(home.to_owned());
     // No loopback listener: the person pastes the final browser URL.
-    options.bind_callback = Rc::new(|_| Box::pin(async { None }));
+    options.bind_callback = Arc::new(|_| Box::pin(async { None }));
     vis_llm::native::native_providers_with_http(
         ProviderConfig {
             providers: vec![ConfiguredProvider {
@@ -1050,7 +1050,7 @@ async fn alibaba_cloud_sign_in_reads_the_plan_quota_without_an_access_key() {
     let mut sts = fixture["oauth"]["exchanges"][0]["reply"].clone();
     sts["Expiration"] = json!("2099-01-01T00:00:00Z");
     let usage = fixture["usage"][0]["reply"].clone();
-    let http = Rc::new(fake::Http::new(move |request| {
+    let http = Arc::new(fake::Http::new(move |request| {
         let url = request.url.as_str();
         if url == "https://oauth.alibabacloud.com/v1/token" {
             (200, grant.clone())
@@ -1127,7 +1127,7 @@ async fn alibaba_cloud_sign_in_reads_the_plan_quota_without_an_access_key() {
         3
     );
     {
-        let seen = http.seen.borrow();
+        let seen = http.seen.lock();
         let code = &seen[0];
         assert_eq!(code.url, "https://oauth.alibabacloud.com/v1/token");
         let body = String::from_utf8_lossy(&code.body);
@@ -1152,7 +1152,7 @@ async fn alibaba_cloud_sign_in_reads_the_plan_quota_without_an_access_key() {
         .unwrap();
     assert_eq!(out["status"], "logged-out");
     assert!(!console_intl(home.path()).exists());
-    let revoke = http.seen.borrow().iter().any(|r| {
+    let revoke = http.seen.lock().iter().any(|r| {
         r.url.ends_with("/v1/revoke") && String::from_utf8_lossy(&r.body).contains("token=rt-1")
     });
     assert!(revoke);
@@ -1163,7 +1163,7 @@ async fn alibaba_cloud_sign_in_reads_the_plan_quota_without_an_access_key() {
 #[tokio::test]
 async fn a_revoked_alibaba_cloud_sign_in_asks_to_connect_again() {
     let refused = alibaba_fixture()["oauth"]["tokens"][3]["reply"].clone();
-    let http = Rc::new(fake::Http::new(move |request| {
+    let http = Arc::new(fake::Http::new(move |request| {
         if request.url.ends_with("/v1/token") {
             (400, refused.clone())
         } else {
@@ -1196,7 +1196,7 @@ async fn a_revoked_alibaba_cloud_sign_in_asks_to_connect_again() {
     assert!(
         !http
             .seen
-            .borrow()
+            .lock()
             .iter()
             .any(|r| r.url.ends_with("/v1/exchange"))
     );
@@ -1205,7 +1205,7 @@ async fn a_revoked_alibaba_cloud_sign_in_asks_to_connect_again() {
 /// Both Alibaba plans, alone in a fleet, over the fake HTTP port `http`.
 fn alibaba_plans_hub<H: vis_llm_providers::ports::HttpPort + 'static>(
     home: &std::path::Path,
-    http: Rc<H>,
+    http: Arc<H>,
 ) -> vis_llm::native::NativeProviders {
     let plans = ["alibaba-coding-plan", "alibaba-token-plan"];
     vis_llm::native::native_providers_with_http(
@@ -1240,14 +1240,14 @@ async fn a_console_refresh_on_one_plan_keeps_the_other_plan_signed_in() {
     sts["Expiration"] = json!("2099-01-01T00:00:00Z");
     let usage = fixture["usage"][0]["reply"].clone();
     // The refresh token turns once: after the first refresh only rt-2 works.
-    let live = Rc::new(std::cell::RefCell::new("rt-1".to_owned()));
-    let http = Rc::new(fake::Http::new(move |request| {
+    let live = Arc::new(vis_codec::lock::Lock::new("rt-1".to_owned()));
+    let http = Arc::new(fake::Http::new(move |request| {
         let url = request.url.as_str();
         let body = String::from_utf8_lossy(&request.body).into_owned();
         if url.ends_with("/v1/token") {
-            let token = live.borrow().clone();
+            let token = live.lock().clone();
             if body.contains(&format!("refresh_token={token}")) {
-                *live.borrow_mut() = "rt-2".into();
+                *live.lock() = "rt-2".into();
                 (200, rotated.clone())
             } else {
                 (400, refused.clone())
@@ -1443,10 +1443,10 @@ async fn codex_catalog_and_picker_hide_crossed_out_models() {
 async fn account_routes_add_sign_in_read_and_sign_out_one_account() {
     let home = tempfile::tempdir().unwrap();
     let id = "opencode-go";
-    let http = Rc::new(fake::Http::new(
+    let http = Arc::new(fake::Http::new(
         |_: &vis_llm_providers::ports::HttpRequest| (200, json!({"data":[]})),
     ));
-    let changes = Rc::new(Changes::default());
+    let changes = Arc::new(Changes::default());
     let mut options = NativeOptions::new(home.path().to_owned());
     options.hooks = changes.clone();
     let hub = vis_llm::native::native_providers_with_http(
@@ -1470,7 +1470,7 @@ async fn account_routes_add_sign_in_read_and_sign_out_one_account() {
     assert_eq!(added["status"]["auth_state"], "signed_out");
     let account = added["account"].as_str().unwrap().to_owned();
     assert!(matches!(
-        changes.0.borrow().last(),
+        changes.0.lock().last(),
         Some(ConfigChange::Accounts(kind, rows)) if kind == id && rows.len() == 2 && rows[1].account == account
     ));
     for (label, status) in [("private", 400), ("a/b", 400), (" ", 400)] {

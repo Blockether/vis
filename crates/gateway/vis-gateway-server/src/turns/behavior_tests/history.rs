@@ -2,6 +2,7 @@
 
 use super::steps::{Held, copy_dir, harness, held_turn};
 use super::*;
+use std::sync::atomic::Ordering;
 use vis_llm_providers::canonical::Message;
 
 /// The messages of a request, one line each: the role and what the model reads.
@@ -25,7 +26,7 @@ fn lines(messages: &[Message]) -> Vec<String> {
 }
 
 fn request(script: &Script, index: usize) -> Vec<String> {
-    lines(&script.calls.borrow()[index].request.messages)
+    lines(&script.calls.lock()[index].request.messages)
 }
 
 /// The place of the only line that has `text`.
@@ -74,8 +75,8 @@ async fn cancel(h: &Harness, sid: &str, tid: &str) {
 fn a_message_sent_into_a_turn_stays_in_every_later_request() {
     run(async {
         let home = Home::new();
-        let script = Rc::new(Script {
-            inference: Some(Rc::new(Speech)),
+        let script = Arc::new(Script {
+            inference: Some(Arc::new(Speech)),
             tool_output: Some("read".into()),
             ..Default::default()
         });
@@ -87,7 +88,7 @@ fn a_message_sent_into_a_turn_stays_in_every_later_request() {
         let sid = h.session(Some("Steer")).await;
         let first = h.submit(&sid, json!({"request":"work"})).await;
         let first = first["turn_id"].as_str().unwrap().to_owned();
-        h.until(async || script.calls.borrow().len() == 1).await;
+        h.until(async || script.calls.lock().len() == 1).await;
         let png = vis_codec::base64::base64_encode(&crate::image_fit::tests::png(4, 4));
         send_now(
             &h,
@@ -127,7 +128,7 @@ fn a_message_sent_into_a_turn_stays_in_every_later_request() {
 fn a_message_of_a_stopped_step_stays_in_the_next_turn() {
     run(async {
         let home = Home::new();
-        let script = Rc::new(Script {
+        let script = Arc::new(Script {
             tool_output: Some("read".into()),
             ..Default::default()
         });
@@ -138,10 +139,10 @@ fn a_message_of_a_stopped_step_stays_in_the_next_turn() {
         let sid = h.session(Some("Steer")).await;
         let first = h.submit(&sid, json!({"request":"work"})).await;
         let first = first["turn_id"].as_str().unwrap().to_owned();
-        h.until(async || script.calls.borrow().len() == 1).await;
+        h.until(async || script.calls.lock().len() == 1).await;
         send_now(&h, &sid, json!({"request":"use port 8080"})).await;
         script.release.notify_one();
-        h.until(async || script.calls.borrow().len() == 2).await;
+        h.until(async || script.calls.lock().len() == 2).await;
         cancel(&h, &sid, &first).await;
         submit_and_finish(&h, &sid, "next").await;
         let later = request(&script, 2);
@@ -169,8 +170,8 @@ fn a_resumed_turn_and_the_next_one_name_the_call_that_a_restart_cut() {
     run(async {
         let home = Home::new();
         let (dead, sid, tid) = dead_gateway(&home).await;
-        let script = Rc::new(Script {
-            measured: Cell::new(Some(100)),
+        let script = Arc::new(Script {
+            measured: Lock::new(Some(100)),
             ..Default::default()
         });
         script.reply("Done after the restart.");
@@ -198,7 +199,7 @@ fn a_resumed_turn_and_the_next_one_name_the_call_that_a_restart_cut() {
 fn a_restart_keeps_the_message_of_the_step_that_did_not_finish() {
     run(async {
         let home = Home::new();
-        let script = Rc::new(Script {
+        let script = Arc::new(Script {
             tool_output: Some("read".into()),
             ..Default::default()
         });
@@ -208,7 +209,7 @@ fn a_restart_keeps_the_message_of_the_step_that_did_not_finish() {
         let sid = h.session(Some("Steer")).await;
         let turn = h.submit(&sid, json!({"request":"work"})).await;
         let tid = turn["turn_id"].as_str().unwrap().to_owned();
-        h.until(async || script.calls.borrow().len() == 1).await;
+        h.until(async || script.calls.lock().len() == 1).await;
         let png = vis_codec::base64::base64_encode(&crate::image_fit::tests::png(4, 4));
         send_now(
             &h,
@@ -218,7 +219,7 @@ fn a_restart_keeps_the_message_of_the_step_that_did_not_finish() {
         )
         .await;
         script.release.notify_one();
-        h.until(async || script.calls.borrow().len() == 2).await;
+        h.until(async || script.calls.lock().len() == 2).await;
         let dead = Home::new();
         copy_dir(&home.0, &dead.0);
         let live = request(&script, 1);
@@ -226,13 +227,13 @@ fn a_restart_keeps_the_message_of_the_step_that_did_not_finish() {
         h.stop().await;
 
         // Two restarts: the second one resumes a turn that was resumed before.
-        let script = Rc::new(Script::default());
+        let script = Arc::new(Script::default());
         script.hold("Never sent.");
         let h = harness(&dead, script.clone()).await;
         h.store.disown_pending_turns().await.unwrap();
         h.store.recover_turns(true).await.unwrap();
         h.turns.restore().await.unwrap();
-        h.until(async || !script.calls.borrow().is_empty()).await;
+        h.until(async || !script.calls.lock().is_empty()).await;
         let resumed = request(&script, 0);
         let at = only(&resumed, "use port 8080");
         assert_eq!(resumed[at], live[only(&live, "use port 8080")]);
@@ -241,7 +242,7 @@ fn a_restart_keeps_the_message_of_the_step_that_did_not_finish() {
         cancel(&h, &sid, &tid).await;
         h.stop().await;
 
-        let script = Rc::new(Script::default());
+        let script = Arc::new(Script::default());
         script.reply("Done.");
         script.reply("Second.");
         let h = harness(&again, script.clone()).await;
@@ -263,11 +264,11 @@ fn a_restart_keeps_the_message_of_the_step_that_did_not_finish() {
 fn the_next_turn_names_the_call_that_a_cancel_cut() {
     run(async {
         let home = Home::new();
-        let tools = Rc::<Held>::default();
-        let script = Rc::new(Script {
+        let tools = Arc::<Held>::default();
+        let script = Arc::new(Script {
             tool_output: Some("read".into()),
             tools: Some(tools.clone()),
-            measured: Cell::new(Some(100)),
+            measured: Lock::new(Some(100)),
             ..Default::default()
         });
         script.reply("Start.");
@@ -276,7 +277,8 @@ fn the_next_turn_names_the_call_that_a_cancel_cut() {
         let sid = h.session(Some("Cancel")).await;
         let turn = h.submit(&sid, json!({"request":"work"})).await;
         let tid = turn["turn_id"].as_str().unwrap().to_owned();
-        h.until(async || tools.started.get() == 1).await;
+        h.until(async || tools.started.load(Ordering::SeqCst) == 1)
+            .await;
         cancel(&h, &sid, &tid).await;
         let (_, row) = h
             .call(

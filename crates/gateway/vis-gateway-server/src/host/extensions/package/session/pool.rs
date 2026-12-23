@@ -16,7 +16,7 @@ pub(super) use unix::{Owner, Pool};
 #[cfg(unix)]
 mod unix {
     use super::super::*;
-    use std::cell::Cell;
+    use std::sync::atomic::{AtomicU32, Ordering};
     use tokio::sync::Mutex;
     use vis_guest::native::{
         CallbackCancel, HostCalls, HostFailure, HostRequest, SharedExtension, SharedPackage,
@@ -105,7 +105,7 @@ mod unix {
         }
 
         pub(in super::super) async fn package(
-            self: &Rc<Self>,
+            self: &Arc<Self>,
             runtime: Arc<Package>,
             resources: &Path,
             prepared: &Prepared,
@@ -132,7 +132,7 @@ mod unix {
                 home: prepared.vis_home.clone(),
                 hello_limits: prepared.hello_limits.clone(),
                 name: prepared.owner.clone(),
-                next: Cell::new(0),
+                next: AtomicU32::new(0),
                 services: prepared.services.clone(),
                 namespace: prepared.namespace.clone(),
                 environment,
@@ -140,9 +140,9 @@ mod unix {
             let Some((wire, hello)) = lane.open().await? else {
                 return Ok(None);
             };
-            let lane = Rc::new(lane);
+            let lane = Arc::new(lane);
             let worker = installed::supervise(
-                Rc::new(wire),
+                Arc::new(wire),
                 hello.clone(),
                 self.session.clone(),
                 lane.name.clone(),
@@ -173,21 +173,21 @@ mod unix {
 
     /// The host authority of an installed package.
     struct InstalledLane {
-        pool: Rc<Pool>,
+        pool: Arc<Pool>,
         runtime: Arc<Package>,
         resources: PathBuf,
         user: PathBuf,
         home: Option<PathBuf>,
         hello_limits: Object,
         name: String,
-        next: Cell<u32>,
+        next: AtomicU32,
         services: Arc<dyn HostCalls>,
         namespace: Namespace,
         environment: BTreeMap<String, String>,
     }
 
     impl InstalledLane {
-        async fn reopen(self: Rc<Self>) -> Result<(Rc<dyn RuntimeWorker>, Capabilities), Fault> {
+        async fn reopen(self: Arc<Self>) -> Result<(Arc<dyn RuntimeWorker>, Capabilities), Fault> {
             let (wire, hello) = self
                 .open()
                 .await
@@ -195,12 +195,11 @@ mod unix {
                 .ok_or_else(|| {
                     installed::worker_fault("The replacement worker cannot host packages.")
                 })?;
-            Ok((Rc::new(wire), hello))
+            Ok((Arc::new(wire), hello))
         }
 
         async fn open(&self) -> io::Result<Option<(SharedPackage, Capabilities)>> {
-            let index = self.next.get();
-            self.next.set(index.saturating_add(1));
+            let index = self.next.fetch_add(1, Ordering::SeqCst);
             self.pool
                 .lane(
                     Owner {

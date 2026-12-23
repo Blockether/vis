@@ -10,7 +10,7 @@ const SECOND: &str = "SECOND SUMMARY: short names, all files renamed.";
 
 struct Case {
     h: Harness,
-    script: Rc<Script>,
+    script: Arc<Script>,
     db: vis_store_sqlite::SqliteStore,
     sid: String,
     _home: Home,
@@ -39,7 +39,7 @@ async fn long_steps(count: fn(&canonical::CanonicalRequest) -> u64) -> Case {
 
 async fn start(script: Script) -> Case {
     let home = Home::new();
-    let script = Rc::new(Script {
+    let script = Arc::new(Script {
         input_limit: Some(LIMIT),
         ..script
     });
@@ -119,7 +119,7 @@ impl Case {
     }
 
     fn sent(&self, index: usize) -> CallRequest {
-        self.script.calls.borrow()[index].clone()
+        self.script.calls.lock()[index].clone()
     }
 }
 
@@ -275,8 +275,8 @@ fn compaction_runs_between_the_steps_of_one_turn() {
     run(async {
         let c = long_steps(estimate_input).await;
         c.work(20, "Rename every file").await;
-        assert_eq!(c.script.summaries.borrow().len(), 1);
-        let calls = c.script.calls.borrow().clone();
+        assert_eq!(c.script.summaries.lock().len(), 1);
+        let calls = c.script.calls.lock().clone();
         let at = calls.iter().position(|call| text(call).contains(FIRST));
         let at = at.expect("the running turn was compacted");
         assert!(
@@ -319,7 +319,7 @@ fn a_stop_during_the_summary_saves_nothing() {
         c.script.hold(FIRST);
         let receipt = c.h.submit(&c.sid, json!({"request":"Continue"})).await;
         let tid = receipt["turn_id"].as_str().unwrap().to_owned();
-        c.h.until(async || c.script.calls.borrow().len() == 2).await;
+        c.h.until(async || c.script.calls.lock().len() == 2).await;
         assert!(c.sent(1).request.background);
         let path = format!("/v1/sessions/{}/turns/{tid}/cancel", c.sid);
         let (code, body) = c.h.call("POST", &path, Value::Null).await;
@@ -331,7 +331,7 @@ fn a_stop_during_the_summary_saves_nothing() {
             )
         })
         .await;
-        assert_eq!(c.script.calls.borrow().len(), 2, "no request followed");
+        assert_eq!(c.script.calls.lock().len(), 2, "no request followed");
         assert!(c.folds().await.is_empty());
         c.h.stop().await;
     });
@@ -355,7 +355,7 @@ fn a_model_with_a_smaller_window_compacts_after_the_refusal() {
         c.h.until(async || status(&c.h, &c.sid, &tid).await == "completed")
             .await;
 
-        let summaries = c.script.summaries.borrow().clone();
+        let summaries = c.script.summaries.lock().clone();
         assert!(summaries.len() > 1);
         for (index, call) in summaries.iter().enumerate() {
             assert!(call.request.background);
@@ -399,7 +399,7 @@ fn a_refusal_after_compaction_ends_the_turn() {
         let tid = receipt["turn_id"].as_str().unwrap().to_owned();
         c.h.until(async || status(&c.h, &c.sid, &tid).await == "failed")
             .await;
-        assert_eq!(c.script.calls.borrow().len(), 3);
+        assert_eq!(c.script.calls.lock().len(), 3);
         c.h.stop().await;
     });
 }
@@ -419,8 +419,8 @@ fn a_fold_inside_a_turn_keeps_the_live_context() {
         };
         c.h.store.view_put(row).await.unwrap();
         c.work(20, "Rename every file").await;
-        assert_eq!(c.script.summaries.borrow().len(), 1);
-        let calls = c.script.calls.borrow().clone();
+        assert_eq!(c.script.summaries.lock().len(), 1);
+        let calls = c.script.calls.lock().clone();
         assert!(calls.iter().any(|call| text(call).contains(FIRST)));
         for call in &calls {
             let notes = text(call).matches("REVIEW NOTE").count();
@@ -436,7 +436,7 @@ fn a_large_fixed_part_does_not_pay_for_a_summary_at_each_step() {
     run(async {
         let c = long_steps(estimate_input).await;
         c.work(30, &"word ".repeat(32_000)).await;
-        assert_eq!(c.script.summaries.borrow().len(), 0);
+        assert_eq!(c.script.summaries.lock().len(), 0);
         c.h.stop().await;
     });
 }
@@ -447,14 +447,14 @@ fn a_smaller_recent_part_makes_room_for_the_fixed_part() {
         // 1.6 tokens for each unit of the estimate, as for the newer Claude models.
         let c = long_steps(|request| estimate_input(request) * 8 / 5).await;
         c.work(30, &"word ".repeat(8_000)).await;
-        let calls = c.script.calls.borrow().clone();
+        let calls = c.script.calls.lock().clone();
         let sizes: Vec<_> = calls
             .iter()
             .map(|call| estimate_input(&call.request) * 8 / 5)
             .collect();
         assert!(sizes.iter().all(|size| *size < FULL + 6_000), "{sizes:?}");
         let folds = sizes.windows(2).filter(|pair| pair[1] < pair[0]).count();
-        assert_eq!(folds, c.script.summaries.borrow().len());
+        assert_eq!(folds, c.script.summaries.lock().len());
         assert!((3..=8).contains(&folds), "{folds}: {sizes:?}");
         c.h.stop().await;
     });
@@ -465,7 +465,7 @@ fn a_summary_that_frees_nothing_is_not_repeated() {
     run(async {
         let c = long_steps(|_| FULL).await;
         c.work(30, "Rename every file").await;
-        assert_eq!(c.script.summaries.borrow().len(), 1);
+        assert_eq!(c.script.summaries.lock().len(), 1);
         c.h.stop().await;
     });
 }

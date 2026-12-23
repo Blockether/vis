@@ -2,6 +2,7 @@ use super::*;
 use crate::{server::NativeRandom, store::NativeStore};
 use std::{
     fs,
+    sync::atomic::Ordering,
     task::{Context, Poll, Waker},
 };
 use vis_events::{Sleep, Sse, StreamClock, Subscription};
@@ -44,8 +45,8 @@ async fn setup() -> (NativeEvents, SessionFacts, Home) {
     let native = NativeEvents::new(
         &home.0,
         "local".into(),
-        Rc::new(store),
-        Rc::new(ManualClock::new(900)),
+        Arc::new(store),
+        Arc::new(ManualClock::new(900)),
     );
     (native, facts.facts, home)
 }
@@ -74,7 +75,7 @@ async fn event_session_checks_use_scope_without_loading_transcript_stats() {
 
     let (mut native, facts, _home) = setup().await;
     let sid = facts.session.id.clone();
-    native.store = Rc::new(ScopeOnly(facts));
+    native.store = Arc::new(ScopeOnly(facts));
     assert!(native.session_exists(&sid).await.unwrap());
     assert!(!native.session_exists("unknown").await.unwrap());
     assert!(native.load_session(&sid).await.unwrap());
@@ -111,7 +112,7 @@ fn open_fleet(native: &NativeEvents) -> ByteStream {
         .hub
         .open_attach("fleet".into(), "epoch".into(), None, true, 900)
         .unwrap();
-    Box::pin(Sse::attach(attach, Rc::new(FleetClock)))
+    Box::pin(Sse::attach(attach, Arc::new(FleetClock)))
 }
 
 fn fleet_next(stream: &mut ByteStream) -> Value {
@@ -142,14 +143,14 @@ async fn sdk_notices_wait_for_a_live_stream_and_never_replay() {
     let g = Gateway::with_services(
         Config::default(),
         Ports {
-            clock: Rc::new(ManualClock::new(900)),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::new(900)),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
             store: native.store.clone(),
-            events: Rc::new(native),
+            events: Arc::new(native),
             ..Default::default()
         },
     );
@@ -260,19 +261,19 @@ async fn extension_stream_replays_only_the_bound_session_after_the_cursor() {
     let g = Gateway::with_services(
         Default::default(),
         Ports {
-            clock: Rc::new(ManualClock::new(900)),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::new(900)),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
             store: native.store.clone(),
-            events: Rc::new(native),
+            events: Arc::new(native),
             ..Default::default()
         },
     );
     let mut stream = g
-        .extension_session(sid, Rc::new(|| true))
+        .extension_session(sid, Arc::new(|| true))
         .unwrap()
         .stream(1)
         .await
@@ -381,7 +382,7 @@ async fn deletion_reclaims_session_usage_and_keeps_fleet_totals() {
     assert_eq!(metrics["turns_total"], 164);
     assert_eq!(metrics["sessions_tracked"], 0);
     assert!(rows.is_empty());
-    assert!(native.resumed.borrow().is_empty());
+    assert!(native.resumed.lock().is_empty());
 }
 
 #[tokio::test]
@@ -394,10 +395,10 @@ async fn session_release_drops_usage_but_keeps_live_recovery_state() {
     assert!(!native.release_session(sid));
     assert!(native.metrics()["per_session"][sid].is_null());
     assert_eq!(native.metrics()["turns_total"], 1);
-    assert!(native.resumed.borrow().contains_key(sid));
+    assert!(native.resumed.lock().contains_key(sid));
     native.clear_resumed(sid);
     assert!(native.release_session(sid));
-    assert!(!native.resumed.borrow().contains_key(sid));
+    assert!(!native.resumed.lock().contains_key(sid));
 }
 
 #[tokio::test]
@@ -413,14 +414,14 @@ async fn turn_slots_wait_in_order_and_release_cancelled_waiters() {
     let mut cx = Context::from_waker(Waker::noop());
     assert!(wait_cancelled.as_mut().poll(&mut cx).is_pending());
     assert!(wait_next.as_mut().poll(&mut cx).is_pending());
-    assert_eq!(slots.waiting.get(), 2);
+    assert_eq!(slots.waiting.load(Ordering::SeqCst), 2);
     assert!(slots.try_enter().is_none());
     cancelled.stop();
     assert!(wait_cancelled.await.is_none());
-    assert_eq!(slots.waiting.get(), 1);
+    assert_eq!(slots.waiting.load(Ordering::SeqCst), 1);
     drop(held);
     assert!(wait_next.await.is_some());
-    assert_eq!(slots.waiting.get(), 0);
+    assert_eq!(slots.waiting.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]
@@ -498,8 +499,8 @@ async fn a_dead_turn_ends_with_its_closed_steps_and_its_stored_end() {
     let native = NativeEvents::new(
         &home.0,
         "local".into(),
-        Rc::new(store.clone()),
-        Rc::new(ManualClock::new(900)),
+        Arc::new(store.clone()),
+        Arc::new(ManualClock::new(900)),
     );
     native.recover().await;
     let expected = [
@@ -848,7 +849,7 @@ async fn a_terminal_event_takes_precedence_over_a_stale_fleet_turn() {
         .publish(Kind::TurnStarted, sid, 10, body.clone(), true)
         .unwrap();
     assert_eq!(native.current_turn(sid).as_deref(), Some("old"));
-    native.fleet.borrow_mut().insert(
+    native.fleet.lock().insert(
         sid.clone(),
         vis_events::FleetStatus {
             current_turn_id: Some("old".into()),

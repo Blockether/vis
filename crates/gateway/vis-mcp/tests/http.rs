@@ -1,12 +1,15 @@
 use serde_json::{Value, json};
 use std::{
-    cell::{Cell, RefCell},
     collections::VecDeque,
     future::Future,
     pin::{Pin, pin},
-    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering},
+    },
     task::{Context, Poll, Waker},
 };
+use vis_codec::lock::Lock;
 use vis_gateway_core::{
     mcp::Definition,
     ports::{LocalBoxFuture, Spawner},
@@ -45,8 +48,8 @@ fn response(status: u16, headers: &[(&str, &str)], data: &[u8]) -> HttpResponse 
 
 #[derive(Default)]
 struct Peer {
-    requests: RefCell<Vec<String>>,
-    cursor: Cell<bool>,
+    requests: Lock<Vec<String>>,
+    cursor: AtomicBool,
 }
 impl HttpPort for Peer {
     fn send(&self, r: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
@@ -61,7 +64,7 @@ impl HttpPort for Peer {
             }
             let m: Value = serde_json::from_slice(&r.body).unwrap();
             let method = m["method"].as_str().unwrap();
-            self.requests.borrow_mut().push(method.into());
+            self.requests.lock().push(method.into());
             if method == "server/discover" {
                 assert_eq!(r.headers["mcp-method"], method);
                 return Ok(response(200, &[("content-type", "application/json")],
@@ -78,7 +81,7 @@ impl HttpPort for Peer {
                 "initialize" => json!({"protocolVersion":"2025-06-18","capabilities":{"tools":{}}}),
                 "notifications/initialized" => return Ok(response(202, &[], &[])),
                 "tools/list" => {
-                    if self.cursor.replace(true) {
+                    if self.cursor.swap(true, Ordering::SeqCst) {
                         assert_eq!(m["params"]["cursor"], "more");
                         json!({"tools":[{"name":"second"}]})
                     } else {
@@ -116,8 +119,8 @@ fn def(path: &str, transport: &str) -> Definition {
 
 #[test]
 fn streamable_handshake_catalog_tool_call_and_bearer_refusal() {
-    let peer = Rc::new(Peer::default());
-    let host = HttpMcp::new(peer.clone(), Rc::new(ManualClock::default()));
+    let peer = Arc::new(Peer::default());
+    let host = HttpMcp::new(peer.clone(), Arc::new(ManualClock::default()));
     let c = ready(host.connect(&def("mcp", "streamable_http"))).unwrap();
     assert_eq!(c.catalog().tools.len(), 2);
     let result = ready(c.call(
@@ -127,10 +130,10 @@ fn streamable_handshake_catalog_tool_call_and_bearer_refusal() {
     .unwrap();
     assert_eq!(result["content"][0]["text"], "hello");
     assert_eq!(
-        &peer.requests.borrow()[..2],
+        &peer.requests.lock()[..2],
         ["server/discover", "initialize"]
     );
-    assert_eq!(peer.requests.borrow().len(), 6);
+    assert_eq!(peer.requests.lock().len(), 6);
     let auth = ready(host.connect(&def("auth", "streamable_http"))).unwrap();
     assert!(auth.catalog().needs_auth);
     assert!(auth.catalog().tools.is_empty());
@@ -138,8 +141,8 @@ fn streamable_handshake_catalog_tool_call_and_bearer_refusal() {
 
 #[derive(Default)]
 struct TaskPeer {
-    calls: RefCell<Vec<String>>,
-    wrong_task: Cell<bool>,
+    calls: Lock<Vec<String>>,
+    wrong_task: AtomicBool,
 }
 
 impl HttpPort for TaskPeer {
@@ -161,7 +164,7 @@ impl HttpPort for TaskPeer {
                 json!({})
             );
             assert_eq!(meta["io.modelcontextprotocol/clientInfo"]["name"], "vis");
-            self.calls.borrow_mut().push(method.into());
+            self.calls.lock().push(method.into());
             let result = match method {
                 "server/discover" => {
                     json!({"supportedVersions":["2026-07-28"],"capabilities":{"tools":{}}})
@@ -196,7 +199,7 @@ impl HttpPort for TaskPeer {
                 }
                 "tasks/get" => {
                     assert_eq!(params["taskId"], "fixture");
-                    let id = if self.wrong_task.get() {
+                    let id = if self.wrong_task.load(Ordering::SeqCst) {
                         "other"
                     } else {
                         "fixture"
@@ -221,15 +224,15 @@ impl HttpPort for TaskPeer {
 
 #[test]
 fn stateless_task_polls_with_a_floor_and_returns_only_its_result() {
-    let peer = Rc::new(TaskPeer::default());
-    let clock = Rc::new(ManualClock::default());
-    let host = HttpMcp::new(peer.clone(), clock.clone()).with_spawner(Rc::new(InlineSpawner));
+    let peer = Arc::new(TaskPeer::default());
+    let clock = Arc::new(ManualClock::default());
+    let host = HttpMcp::new(peer.clone(), clock.clone()).with_spawner(Arc::new(InlineSpawner));
     let conn = ready(host.connect(&def("mcp", "streamable_http"))).unwrap();
     assert_eq!(conn.catalog().tools.len(), 1);
     assert_eq!(conn.catalog().tools[0]["name"], "café");
     let mut context = Context::from_waker(Waker::noop());
     for wrong_task in [false, true] {
-        peer.wrong_task.set(wrong_task);
+        peer.wrong_task.store(wrong_task, Ordering::SeqCst);
         let mut call = pin!(conn.call(
             "tools/call",
             json!({"name":"café","arguments":{"settings":{"text":" hi ","count":-2,"enabled":false}}}),
@@ -237,7 +240,7 @@ fn stateless_task_polls_with_a_floor_and_returns_only_its_result() {
         assert!(call.as_mut().poll(&mut context).is_pending());
         clock.advance(99);
         assert!(call.as_mut().poll(&mut context).is_pending());
-        assert_eq!(peer.calls.borrow().last().unwrap(), "tools/call");
+        assert_eq!(peer.calls.lock().last().unwrap(), "tools/call");
         clock.advance(1);
         match call.as_mut().poll(&mut context) {
             Poll::Ready(Ok(result)) if !wrong_task => {
@@ -248,30 +251,24 @@ fn stateless_task_polls_with_a_floor_and_returns_only_its_result() {
             }
             result => panic!("Unexpected task result: {result:?}"),
         }
-        assert_eq!(peer.calls.borrow().last().unwrap(), "tasks/get");
+        assert_eq!(peer.calls.lock().last().unwrap(), "tasks/get");
     }
-    assert_eq!(&peer.calls.borrow()[..2], ["server/discover", "tools/list"]);
-    assert!(
-        !peer
-            .calls
-            .borrow()
-            .iter()
-            .any(|name| name == "tasks/cancel")
-    );
+    assert_eq!(&peer.calls.lock()[..2], ["server/discover", "tools/list"]);
+    assert!(!peer.calls.lock().iter().any(|name| name == "tasks/cancel"));
     let mut pending = conn.call(
         "tools/call",
         json!({"name":"café","arguments":{"settings":{"text":" hi ","count":-2,"enabled":false}}}),
     );
     assert!(pending.as_mut().poll(&mut context).is_pending());
     drop(pending);
-    assert_eq!(peer.calls.borrow().last().unwrap(), "tasks/cancel");
+    assert_eq!(peer.calls.lock().last().unwrap(), "tasks/cancel");
 }
 
-struct CrossOrigin(Cell<usize>);
+struct CrossOrigin(AtomicUsize);
 impl HttpPort for CrossOrigin {
     fn send(&self, r: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
         Box::pin(async move {
-            self.0.set(self.0.get() + 1);
+            self.0.fetch_add(1, Ordering::SeqCst);
             assert_eq!(r.method, Method::Get);
             Ok(response(
                 200,
@@ -284,16 +281,16 @@ impl HttpPort for CrossOrigin {
 
 #[test]
 fn legacy_sse_never_posts_credentials_to_an_endpoint_at_another_origin() {
-    let peer = Rc::new(CrossOrigin(Cell::new(0)));
-    let host = HttpMcp::new(peer.clone(), Rc::new(ManualClock::default()));
+    let peer = Arc::new(CrossOrigin(AtomicUsize::new(0)));
+    let host = HttpMcp::new(peer.clone(), Arc::new(ManualClock::default()));
     let mut definition = def("mcp", "sse");
     definition.spec["headers"] = json!({"Authorization":"Bearer fixture-private"});
     assert!(ready(host.connect(&definition)).is_err());
-    assert_eq!(peer.0.get(), 1);
+    assert_eq!(peer.0.load(Ordering::SeqCst), 1);
 }
 
 struct FormPeer {
-    calls: RefCell<Vec<String>>,
+    calls: Lock<Vec<String>>,
     task_mode: bool,
     asked: Value,
 }
@@ -335,7 +332,7 @@ impl HttpPort for FormPeer {
                 "tasks/get"
                     if self
                         .calls
-                        .borrow()
+                        .lock()
                         .last()
                         .is_some_and(|s| s == "tasks/update") =>
                 {
@@ -344,7 +341,7 @@ impl HttpPort for FormPeer {
                 "tasks/get" => json!({"taskId":"job","status":"completed","result":{"content":[]}}),
                 _ => panic!("Unexpected MCP method: {method}"),
             };
-            self.calls.borrow_mut().push(method.into());
+            self.calls.lock().push(method.into());
             let payload = json!({"jsonrpc":"2.0","id":frame["id"],"result":result}).to_string();
             Ok(response(
                 200,
@@ -356,13 +353,13 @@ impl HttpPort for FormPeer {
 }
 
 #[derive(Default)]
-struct Answers(Cell<usize>);
+struct Answers(AtomicUsize);
 
 impl vis_gateway_core::mcp::CallInput for Answers {
     fn form(&self, params: Value) -> vis_gateway_core::services::ApiFuture<'_, Value> {
         Box::pin(async move {
             assert_eq!(params["message"], "One value");
-            self.0.set(self.0.get() + 1);
+            self.0.fetch_add(1, Ordering::SeqCst);
             Ok(json!({"action":"accept","content":{"value":"d"},"fields":["value"]}))
         })
     }
@@ -371,12 +368,12 @@ impl vis_gateway_core::mcp::CallInput for Answers {
 #[test]
 fn modern_forms_replay_request_state_and_answer_task_inputs_once() {
     for task_mode in [false, true] {
-        let peer = Rc::new(FormPeer {
-            calls: RefCell::default(),
+        let peer = Arc::new(FormPeer {
+            calls: Lock::default(),
             task_mode,
             asked: json!({"method":"elicitation/create","params":{"message":"One value","requestedSchema":{"type":"object"}}}),
         });
-        let clock = Rc::new(ManualClock::default());
+        let clock = Arc::new(ManualClock::default());
         let host = HttpMcp::new(peer.clone(), clock.clone());
         let conn = ready(host.connect(&def("mcp", "streamable_http"))).unwrap();
         let answers = Answers::default();
@@ -389,7 +386,7 @@ fn modern_forms_replay_request_state_and_answer_task_inputs_once() {
         let result = if task_mode {
             assert!(call.as_mut().poll(&mut context).is_pending());
             assert_eq!(
-                &*peer.calls.borrow(),
+                &*peer.calls.lock(),
                 &["server/discover", "tools/call", "tasks/update", "tasks/get"]
             );
             clock.advance(100);
@@ -399,58 +396,64 @@ fn modern_forms_replay_request_state_and_answer_task_inputs_once() {
         }
         .unwrap();
         assert_eq!(result["content"], json!([]));
-        assert_eq!(answers.0.get(), 1);
+        assert_eq!(answers.0.load(Ordering::SeqCst), 1);
     }
 }
 
 #[test]
 fn modern_server_cannot_open_an_undeclared_input() {
-    let peer = Rc::new(FormPeer {
-        calls: RefCell::default(),
+    let peer = Arc::new(FormPeer {
+        calls: Lock::default(),
         task_mode: false,
         asked: json!({"method":"sampling/createMessage","params":{"message":"One value"}}),
     });
-    let host = HttpMcp::new(peer.clone(), Rc::new(ManualClock::default()));
+    let host = HttpMcp::new(peer.clone(), Arc::new(ManualClock::default()));
     let conn = ready(host.connect(&def("mcp", "streamable_http"))).unwrap();
     let answers = Answers::default();
     let error =
         ready(conn.call_with_input("tools/call", json!({"name":"fixture"}), Some(&answers)))
             .unwrap_err();
     assert_eq!(error.envelope()["error"]["type"], "protocol");
-    assert_eq!(answers.0.get(), 0);
-    assert_eq!(&*peer.calls.borrow(), &["server/discover", "tools/call"]);
+    assert_eq!(answers.0.load(Ordering::SeqCst), 0);
+    assert_eq!(&*peer.calls.lock(), &["server/discover", "tools/call"]);
 }
 
-#[derive(Default)]
-struct LocalTask(RefCell<Option<LocalBoxFuture<'static, ()>>>);
+// The listener is not Send. This test runs it on its own thread.
+thread_local! {
+    static TASK: std::cell::RefCell<Option<LocalBoxFuture<'static, ()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+struct LocalTask;
 impl Spawner for LocalTask {
     fn spawn(&self, work: LocalBoxFuture<'static, ()>) {
-        assert!(self.0.borrow_mut().replace(work).is_none());
+        assert!(TASK.replace(Some(work)).is_none());
     }
 }
 impl LocalTask {
     fn step(&self) -> Poll<()> {
-        let mut task = self.0.borrow_mut();
-        let result = task
-            .as_mut()
-            .expect("listener task")
-            .as_mut()
-            .poll(&mut Context::from_waker(Waker::noop()));
-        if result.is_ready() {
-            task.take();
-        }
-        result
+        TASK.with_borrow_mut(|task| {
+            let result = task
+                .as_mut()
+                .expect("listener task")
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()));
+            if result.is_ready() {
+                task.take();
+            }
+            result
+        })
     }
 }
 
 #[derive(Default)]
 struct ListenPeer {
-    replies: RefCell<Vec<Value>>,
-    calls: RefCell<Vec<Value>>,
-    stopped: Rc<Cell<bool>>,
+    replies: Lock<Vec<Value>>,
+    calls: Lock<Vec<Value>>,
+    stopped: Arc<AtomicBool>,
     resume: bool,
     direct: bool,
-    resume_gets: Cell<u8>,
+    resume_gets: AtomicU8,
 }
 
 struct OpenStream(Option<Vec<u8>>);
@@ -465,10 +468,10 @@ impl ByteStream for OpenStream {
     }
 }
 
-struct WatchAbort(Rc<Cell<bool>>);
+struct WatchAbort(Arc<AtomicBool>);
 impl Abort for WatchAbort {
     fn abort(&self) {
-        self.0.set(true);
+        self.0.store(true, Ordering::SeqCst);
     }
 }
 
@@ -481,15 +484,15 @@ impl HttpPort for ListenPeer {
                 assert_eq!(req.headers["mcp-protocol-version"], "2025-11-25");
                 assert_eq!(req.headers["accept"], "text/event-stream");
                 if self.resume {
-                    let attempt = self.resume_gets.get();
-                    self.resume_gets.set(attempt + 1);
+                    let attempt = self.resume_gets.load(Ordering::SeqCst);
+                    self.resume_gets.store(attempt + 1, Ordering::SeqCst);
                     assert_eq!(req.headers["last-event-id"], "call-2");
                     let events = if attempt == 0 {
                         "id: call-2\n\n".to_owned()
                     } else {
                         format!(
                             "data: {}\n\n",
-                            json!({"jsonrpc":"2.0","id":self.calls.borrow()[0],"result":{"content":[]}})
+                            json!({"jsonrpc":"2.0","id":self.calls.lock()[0],"result":{"content":[]}})
                         )
                     };
                     return Ok(response(
@@ -522,7 +525,7 @@ impl HttpPort for ListenPeer {
                 }
                 Some("notifications/initialized") => return Ok(response(202, &[], &[])),
                 Some("tools/call") => {
-                    self.calls.borrow_mut().push(id.clone());
+                    self.calls.lock().push(id.clone());
                     if self.resume {
                         return Ok(response(
                             200,
@@ -543,7 +546,7 @@ impl HttpPort for ListenPeer {
                 None => {
                     assert_eq!(req.url, "http://127.0.0.1:19001/listen");
                     assert_eq!(req.headers["mcp-session-id"], "fixture");
-                    self.replies.borrow_mut().push(frame);
+                    self.replies.lock().push(frame);
                     return Ok(response(202, &[], &[]));
                 }
                 _ => panic!("unexpected method"),
@@ -562,22 +565,19 @@ impl HttpPort for ListenPeer {
 
 #[test]
 fn streamable_listener_cancels_when_no_person_is_waiting() {
-    let (peer, tasks) = (
-        Rc::new(ListenPeer::default()),
-        Rc::new(LocalTask::default()),
-    );
+    let (peer, tasks) = (Arc::new(ListenPeer::default()), Arc::new(LocalTask));
     let transport =
-        HttpMcp::new(peer.clone(), Rc::new(ManualClock::default())).with_spawner(tasks.clone());
+        HttpMcp::new(peer.clone(), Arc::new(ManualClock::default())).with_spawner(tasks.clone());
     let connection = ready(transport.connect(&def("listen", "streamable_http"))).unwrap();
     assert!(tasks.step().is_pending());
-    assert!(!peer.stopped.get());
+    assert!(!peer.stopped.load(Ordering::SeqCst));
     assert_eq!(
-        *peer.replies.borrow(),
+        *peer.replies.lock(),
         [json!({"jsonrpc":"2.0","id":"person-1","result":{"action":"cancel"}})]
     );
     drop(connection);
     assert!(tasks.step().is_ready());
-    assert!(peer.stopped.get());
+    assert!(peer.stopped.load(Ordering::SeqCst));
 }
 
 fn elicitation() -> Value {
@@ -589,36 +589,36 @@ fn elicitation() -> Value {
 
 #[test]
 fn a_stateful_call_resumes_an_id_only_event_without_reposting() {
-    let peer = Rc::new(ListenPeer {
+    let peer = Arc::new(ListenPeer {
         resume: true,
         ..Default::default()
     });
-    let clock = Rc::new(ManualClock::default());
+    let clock = Arc::new(ManualClock::default());
     let transport = HttpMcp::new(peer.clone(), clock.clone());
     let connection = ready(transport.connect(&def("listen", "streamable_http"))).unwrap();
     let mut call = connection.call("tools/call", json!({"name":"fixture"}));
     let context = &mut Context::from_waker(Waker::noop());
     assert!(call.as_mut().poll(context).is_pending());
-    assert_eq!(peer.calls.borrow().len(), 1);
+    assert_eq!(peer.calls.lock().len(), 1);
     clock.advance(24);
     assert!(call.as_mut().poll(context).is_pending());
-    assert_eq!(peer.resume_gets.get(), 0);
+    assert_eq!(peer.resume_gets.load(Ordering::SeqCst), 0);
     clock.advance(1);
     assert!(call.as_mut().poll(context).is_pending());
-    assert_eq!(peer.resume_gets.get(), 1);
+    assert_eq!(peer.resume_gets.load(Ordering::SeqCst), 1);
     clock.advance(25);
     assert_eq!(ready(call).unwrap()["content"], json!([]));
-    assert_eq!(peer.calls.borrow().len(), 1);
-    assert_eq!(peer.resume_gets.get(), 2);
+    assert_eq!(peer.calls.lock().len(), 1);
+    assert_eq!(peer.resume_gets.load(Ordering::SeqCst), 2);
 }
 
 #[test]
 fn a_listener_delivers_input_only_when_one_call_has_an_asker() {
     for count in [1, 2] {
-        let peer = Rc::new(ListenPeer::default());
-        let task = Rc::new(LocalTask::default());
+        let peer = Arc::new(ListenPeer::default());
+        let task = Arc::new(LocalTask);
         let transport =
-            HttpMcp::new(peer.clone(), Rc::new(ManualClock::default())).with_spawner(task.clone());
+            HttpMcp::new(peer.clone(), Arc::new(ManualClock::default())).with_spawner(task.clone());
         let connection = ready(transport.connect(&def("listen", "streamable_http"))).unwrap();
         let answers = Answers::default();
         let mut calls: Vec<_> = (0..count)
@@ -634,29 +634,29 @@ fn a_listener_delivers_input_only_when_one_call_has_an_asker() {
         for call in &mut calls {
             assert!(call.as_mut().poll(context).is_pending());
         }
-        assert_eq!(peer.replies.borrow().len(), 1);
-        assert_eq!(peer.replies.borrow()[0]["id"], "person-1");
+        assert_eq!(peer.replies.lock().len(), 1);
+        assert_eq!(peer.replies.lock()[0]["id"], "person-1");
         if count == 1 {
-            assert_eq!(answers.0.get(), 1);
-            assert_eq!(peer.replies.borrow()[0]["result"]["content"]["value"], "d");
+            assert_eq!(answers.0.load(Ordering::SeqCst), 1);
+            assert_eq!(peer.replies.lock()[0]["result"]["content"]["value"], "d");
         } else {
-            assert_eq!(answers.0.get(), 0);
-            assert_eq!(peer.replies.borrow()[0]["result"]["action"], "cancel");
+            assert_eq!(answers.0.load(Ordering::SeqCst), 0);
+            assert_eq!(peer.replies.lock()[0]["result"]["action"], "cancel");
         }
         drop(calls);
         drop(connection);
         assert!(task.step().is_ready());
-        assert!(peer.stopped.get());
+        assert!(peer.stopped.load(Ordering::SeqCst));
     }
 }
 
 #[test]
 fn a_call_stream_delivers_input_to_its_own_asker() {
-    let peer = Rc::new(ListenPeer {
+    let peer = Arc::new(ListenPeer {
         direct: true,
         ..Default::default()
     });
-    let transport = HttpMcp::new(peer.clone(), Rc::new(ManualClock::default()));
+    let transport = HttpMcp::new(peer.clone(), Arc::new(ManualClock::default()));
     let connection = ready(transport.connect(&def("listen", "streamable_http"))).unwrap();
     let answers = Answers::default();
     let mut call =
@@ -666,14 +666,14 @@ fn a_call_stream_delivers_input_to_its_own_asker() {
             .poll(&mut Context::from_waker(Waker::noop()))
             .is_pending()
     );
-    assert_eq!(answers.0.get(), 1);
-    assert_eq!(peer.replies.borrow()[0]["result"]["action"], "accept");
+    assert_eq!(answers.0.load(Ordering::SeqCst), 1);
+    assert_eq!(peer.replies.lock()[0]["result"]["action"], "accept");
 }
 
 /// A server that wants DPoP proofs with its nonce and refuses `tools/call` for scope.
 #[derive(Default)]
 struct DpopPeer {
-    seen: RefCell<Vec<(String, String, String)>>,
+    seen: Lock<Vec<(String, String, String)>>,
 }
 impl HttpPort for DpopPeer {
     fn send(&self, r: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
@@ -681,7 +681,7 @@ impl HttpPort for DpopPeer {
             let m: Value = serde_json::from_slice(&r.body).unwrap();
             let method = m["method"].as_str().unwrap().to_owned();
             let proof = r.headers.get("dpop").cloned().unwrap_or_default();
-            self.seen.borrow_mut().push((
+            self.seen.lock().push((
                 method.clone(),
                 r.headers["authorization"].clone(),
                 proof.clone(),
@@ -724,14 +724,14 @@ impl HttpPort for DpopPeer {
 
 #[test]
 fn a_bound_token_sends_a_proof_per_request_and_retries_once_for_the_nonce() {
-    let peer = Rc::new(DpopPeer::default());
-    let host = HttpMcp::new(peer.clone(), Rc::new(ManualClock::default()));
+    let peer = Arc::new(DpopPeer::default());
+    let host = HttpMcp::new(peer.clone(), Arc::new(ManualClock::default()));
     let prover: vis_mcp::Prover =
-        Rc::new(|method, url, nonce| Some(format!("{method}|{url}|{}", nonce.unwrap_or("-"))));
+        Arc::new(|method, url, nonce| Some(format!("{method}|{url}|{}", nonce.unwrap_or("-"))));
     let definition = def("mcp", "streamable_http");
     let c = ready(host.connect_bound(&definition, "tok", prover)).unwrap();
     assert_eq!(c.catalog().tools.len(), 1);
-    let seen = peer.seen.borrow().clone();
+    let seen = peer.seen.lock().clone();
     let url = "http://127.0.0.1:19001/mcp";
     assert_eq!(
         seen[..3],
@@ -794,9 +794,9 @@ fn a_challenge_parameter_is_read_quoted_or_bare() {
 struct InputPeer {
     stateless: bool,
     asked: Value,
-    capabilities: RefCell<Vec<Value>>,
-    methods: RefCell<Vec<String>>,
-    replies: RefCell<Vec<Value>>,
+    capabilities: Lock<Vec<Value>>,
+    methods: Lock<Vec<String>>,
+    replies: Lock<Vec<Value>>,
 }
 
 impl HttpPort for InputPeer {
@@ -816,13 +816,13 @@ impl HttpPort for InputPeer {
                 )
             };
             let Some(method) = frame["method"].as_str() else {
-                self.replies.borrow_mut().push(frame.clone());
+                self.replies.lock().push(frame.clone());
                 return Ok(response(202, &[], &[]));
             };
-            self.methods.borrow_mut().push(method.into());
+            self.methods.lock().push(method.into());
             if self.stateless {
                 self.capabilities
-                    .borrow_mut()
+                    .lock()
                     .push(params["_meta"]["io.modelcontextprotocol/clientCapabilities"].clone());
             }
             let result = match method {
@@ -836,7 +836,7 @@ impl HttpPort for InputPeer {
                 }
                 "initialize" => {
                     self.capabilities
-                        .borrow_mut()
+                        .lock()
                         .push(params["capabilities"].clone());
                     json!({"protocolVersion":"2025-11-25","capabilities":{}})
                 }
@@ -848,7 +848,7 @@ impl HttpPort for InputPeer {
                 }
                 "tools/call" if self.stateless => {
                     self.replies
-                        .borrow_mut()
+                        .lock()
                         .push(params["inputResponses"]["ask"].clone());
                     json!({"resultType":"complete","content":[]})
                 }
@@ -884,7 +884,7 @@ impl HttpPort for InputPeer {
 struct SessionInput {
     roots: Vec<Value>,
     sample: Value,
-    sampled: RefCell<Vec<Value>>,
+    sampled: Lock<Vec<Value>>,
 }
 
 impl SessionInput {
@@ -892,7 +892,7 @@ impl SessionInput {
         Self {
             roots: vec![json!({"uri":"file:///work/app","name":"app"})],
             sample,
-            sampled: RefCell::default(),
+            sampled: Lock::default(),
         }
     }
 }
@@ -906,7 +906,7 @@ impl vis_gateway_core::mcp::CallInput for SessionInput {
     }
     fn sample(&self, params: Value) -> vis_gateway_core::services::ApiFuture<'_, Value> {
         Box::pin(async move {
-            self.sampled.borrow_mut().push(params);
+            self.sampled.lock().push(params);
             Ok(self.sample.clone())
         })
     }
@@ -923,30 +923,30 @@ fn input_definition(extra: Value) -> Definition {
 #[test]
 fn http_roots_answer_the_roots_of_the_calling_session() {
     for stateless in [false, true] {
-        let peer = Rc::new(InputPeer {
+        let peer = Arc::new(InputPeer {
             stateless,
             asked: json!({"method":"roots/list"}),
             ..InputPeer::default()
         });
-        let host = HttpMcp::new(peer.clone(), Rc::new(ManualClock::default()));
+        let host = HttpMcp::new(peer.clone(), Arc::new(ManualClock::default()));
         let conn = ready(host.connect(&input_definition(json!({"roots":true})))).unwrap();
         let input = SessionInput::new(Value::Null);
         let result = ready(conn.call_with_input("tools/call", json!({"name":"x"}), Some(&input)));
         assert_eq!(result.unwrap()["content"], json!([]));
         assert!(
             peer.capabilities
-                .borrow()
+                .lock()
                 .iter()
                 .all(|c| c["roots"] == json!({"listChanged":true}) && c.get("sampling").is_none())
         );
         let roots = json!({"roots":[{"uri":"file:///work/app","name":"app"}]});
-        let reply = peer.replies.borrow()[0].clone();
+        let reply = peer.replies.lock()[0].clone();
         if stateless {
             assert_eq!(reply, roots);
             assert!(
                 !peer
                     .methods
-                    .borrow()
+                    .lock()
                     .iter()
                     .any(|m| m.starts_with("notifications/roots"))
             );
@@ -954,7 +954,7 @@ fn http_roots_answer_the_roots_of_the_calling_session() {
             assert_eq!(reply, json!({"jsonrpc":"2.0","id":"ask-1","result":roots}));
             assert!(
                 peer.methods
-                    .borrow()
+                    .lock()
                     .iter()
                     .any(|m| m == "notifications/roots/list_changed")
             );
@@ -965,18 +965,18 @@ fn http_roots_answer_the_roots_of_the_calling_session() {
 #[test]
 fn a_remote_server_gets_no_roots_unless_its_definition_asks() {
     for stateless in [false, true] {
-        let peer = Rc::new(InputPeer {
+        let peer = Arc::new(InputPeer {
             stateless,
             asked: json!({"method":"roots/list"}),
             ..InputPeer::default()
         });
-        let host = HttpMcp::new(peer.clone(), Rc::new(ManualClock::default()));
+        let host = HttpMcp::new(peer.clone(), Arc::new(ManualClock::default()));
         let conn = ready(host.connect(&input_definition(json!({})))).unwrap();
         let input = SessionInput::new(Value::Null);
         let result = ready(conn.call_with_input("tools/call", json!({"name":"x"}), Some(&input)));
         assert!(
             peer.capabilities
-                .borrow()
+                .lock()
                 .iter()
                 .all(|c| c.get("roots").is_none())
         );
@@ -984,7 +984,7 @@ fn a_remote_server_gets_no_roots_unless_its_definition_asks() {
             assert_eq!(result.unwrap_err().envelope()["error"]["type"], "protocol");
         } else {
             assert_eq!(result.unwrap()["content"], json!([]));
-            assert_eq!(peer.replies.borrow()[0]["error"]["code"], -32601);
+            assert_eq!(peer.replies.lock()[0]["error"]["code"], -32601);
         }
     }
 }
@@ -999,12 +999,12 @@ fn sampling_goes_to_the_calling_turn_only_when_the_definition_asks() {
             (true, Value::Null),
             (false, answer.clone()),
         ] {
-            let peer = Rc::new(InputPeer {
+            let peer = Arc::new(InputPeer {
                 stateless,
                 asked: ask.clone(),
                 ..InputPeer::default()
             });
-            let host = HttpMcp::new(peer.clone(), Rc::new(ManualClock::default()));
+            let host = HttpMcp::new(peer.clone(), Arc::new(ManualClock::default()));
             let conn =
                 ready(host.connect(&input_definition(json!({"sampling":sampling})))).unwrap();
             let input = SessionInput::new(sample.clone());
@@ -1015,15 +1015,15 @@ fn sampling_goes_to_the_calling_turn_only_when_the_definition_asks() {
             };
             assert!(
                 peer.capabilities
-                    .borrow()
+                    .lock()
                     .iter()
                     .all(|c| c.get("sampling").is_some() == sampling)
             );
-            assert_eq!(input.sampled.borrow().len(), usize::from(sampling));
+            assert_eq!(input.sampled.lock().len(), usize::from(sampling));
             match (stateless, sampling, sample.is_object()) {
                 (true, true, true) => {
                     assert_eq!(result.unwrap()["content"], json!([]));
-                    assert_eq!(peer.replies.borrow()[0], answer);
+                    assert_eq!(peer.replies.lock()[0], answer);
                 }
                 (true, true, false) => {
                     assert_eq!(
@@ -1035,13 +1035,13 @@ fn sampling_goes_to_the_calling_turn_only_when_the_definition_asks() {
                     assert_eq!(result.unwrap_err().envelope()["error"]["type"], "protocol");
                 }
                 (false, true, true) => {
-                    assert_eq!(peer.replies.borrow()[0]["result"], answer);
+                    assert_eq!(peer.replies.lock()[0]["result"], answer);
                 }
                 (false, true, false) => {
-                    assert_eq!(peer.replies.borrow()[0]["error"]["code"], -1);
+                    assert_eq!(peer.replies.lock()[0]["error"]["code"], -1);
                 }
                 (false, false, _) => {
-                    assert_eq!(peer.replies.borrow()[0]["error"]["code"], -32601);
+                    assert_eq!(peer.replies.lock()[0]["error"]["code"], -32601);
                 }
             }
         }

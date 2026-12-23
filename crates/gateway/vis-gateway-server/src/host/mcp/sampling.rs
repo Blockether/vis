@@ -4,7 +4,7 @@
 //! sends text only: it declares no tools and no context for sampling.
 
 use serde_json::{Value, json};
-use std::{future::poll_fn, rc::Rc, sync::Arc};
+use std::{future::poll_fn, sync::Arc};
 use vis_engine::driver::{CallRequest, Provider, ProviderFrame, Run};
 use vis_llm_providers::canonical::{CanonicalRequest, Content, FinishReason, Message, Role, Route};
 
@@ -13,7 +13,7 @@ const SHOWN_CHARS: usize = 2000;
 
 /// The model of the calling turn.
 pub(in crate::host) struct Model {
-    pub provider: Rc<dyn Provider>,
+    pub provider: Arc<dyn Provider>,
     pub route: Option<Route>,
     pub run: Run,
 }
@@ -184,10 +184,10 @@ fn text_message(role: Role, text: String) -> Message {
 mod tests {
     use super::*;
     use std::{
-        cell::RefCell,
         pin::Pin,
         task::{Context, Poll},
     };
+    use vis_codec::lock::Lock;
     use vis_engine::driver::ProviderStream;
     use vis_llm_providers::canonical::{FinalResponse, StreamFailure};
 
@@ -202,7 +202,7 @@ mod tests {
     }
 
     #[derive(Default)]
-    struct Fake(RefCell<Vec<CallRequest>>, Option<FinishReason>);
+    struct Fake(Lock<Vec<CallRequest>>, Option<FinishReason>);
     impl Provider for Fake {
         fn request(
             &self,
@@ -211,7 +211,7 @@ mod tests {
             '_,
             Result<Pin<Box<dyn ProviderStream>>, StreamFailure>,
         > {
-            self.0.borrow_mut().push(request);
+            self.0.lock().push(request);
             let reply = FinalResponse {
                 parts: vec![
                     Content::Text {
@@ -247,8 +247,8 @@ mod tests {
             view["nodes"][2]["text"],
             "Assistant: Yes?\n[image content left out]"
         );
-        let provider = Rc::new(Fake::default());
-        let model = |provider: &Rc<Fake>| Model {
+        let provider = Arc::new(Fake::default());
+        let model = |provider: &Arc<Fake>| Model {
             provider: provider.clone(),
             route: Some(Route {
                 provider: "local".into(),
@@ -265,10 +265,10 @@ mod tests {
             answer,
             json!({"role":"assistant","content":{"type":"text","text":"Hello"},"model":"small","stopReason":"endTurn"})
         );
-        let cut = Rc::new(Fake(RefCell::default(), Some(FinishReason::MaxTokens)));
+        let cut = Arc::new(Fake(Lock::default(), Some(FinishReason::MaxTokens)));
         let answer = vis_gateway_core::testing::ready(model(&cut).answer(&request)).unwrap();
         assert_eq!(answer["stopReason"], "maxTokens");
-        let sent = provider.0.borrow();
+        let sent = provider.0.lock();
         let messages = &sent[0].request.messages;
         assert_eq!(messages[0].role, Role::System);
         assert_eq!(

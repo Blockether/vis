@@ -1,6 +1,6 @@
 # Architecture
 
-The gateway runs a single-threaded core through host ports.
+The gateway runs its core on one thread, through host ports.
 
 ## Gateway crates
 
@@ -36,11 +36,19 @@ flowchart LR
 | `vis-inference`, `vis-inference-c` | Local speech and decisions in `vis`. |
 | `vis-gateway-server` | Native sockets, timers, files and CLI. Builds `vis`. |
 
-## The core is single-threaded
+## Shared state
 
-`async` core code is `!Send`. Keep state in `Rc<RefCell<..>>` and keep `Arc<Mutex<..>>` out of the core. A Tokio `current_thread` runtime with a `LocalSet` runs it. Host threads handle blocking SQLite, guest FFI, large zstd blobs and file trees. Ports return futures.
+The core runs on one thread, in a Tokio `current_thread` runtime with a `LocalSet`. Host threads handle blocking SQLite, guest FFI, large zstd blobs and file trees. Ports return futures that stay on the thread.
 
-Release `RefCell` borrows before `.await`. Clippy denies `await_holding_refcell_ref`. Core crates avoid `tokio`, `std::fs`, `std::net`, `std::process`, `std::thread`, `std::time::Instant`, `std::time::SystemTime` and `std::env`.
+The state itself is ready for several threads: ports are `Send + Sync`, owners are `Arc`, flags and counters are atomics, and all other shared values are in `vis_codec::lock::Lock`.
+
+- Keep a lock short. Copy a value out, then call other code.
+- Drop the guard before `.await`. Clippy denies `await_holding_invalid_type`.
+- Never take a lock that the thread already holds. A debug build panics with the line of the first holder.
+- Take two locks only in one order: `Hub.state` before the queue of a connection, `ModelDriver` `rows` before `config` before `live`.
+- Keep a thread local only for a value that belongs to one thread. Say why in a comment.
+
+Core crates avoid `tokio`, `std::fs`, `std::net`, `std::process`, `std::thread`, `std::time::Instant`, `std::time::SystemTime` and `std::env`.
 
 ## Ports
 

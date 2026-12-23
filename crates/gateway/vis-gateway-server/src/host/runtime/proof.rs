@@ -134,7 +134,7 @@ async fn staged_fallback_is_saved_only_for_new_extension_free_sessions() {
         .await
         .is_err()
     );
-    host.configuration.files = Rc::new(crate::config::NativeConfigFiles::default());
+    host.configuration.files = Arc::new(crate::config::NativeConfigFiles::default());
     host.configuration.paths.home = home.to_str().unwrap().into();
     fs::write(
         home.join("config.yml"),
@@ -188,16 +188,16 @@ def token():
 "#).unwrap();
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.clone()).unwrap();
     opened.await.unwrap().unwrap();
-    let gw = Rc::new(Gateway::with_services(
+    let gw = Arc::new(Gateway::with_services(
         vis_gateway_core::Config::default(),
         Ports {
-            clock: Rc::new(ManualClock::default()),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::default()),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
-            store: Rc::new(store.clone()),
+            store: Arc::new(store.clone()),
             ..Default::default()
         },
     ));
@@ -218,7 +218,7 @@ def token():
         shells: Default::default(),
         shell_context: Default::default(),
         resource_cache: Default::default(),
-        gateway: RefCell::new(Rc::downgrade(&gw)),
+        gateway: Lock::new(Arc::downgrade(&gw)),
         provider_scopes: Default::default(),
         automation_runtimes: Default::default(),
         extension_reload: Default::default(),
@@ -326,7 +326,7 @@ ext.expose(greet, name="greet")
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.clone()).unwrap();
     opened.await.unwrap().unwrap();
     let id = runtime.descriptor().id.clone();
-    let host = Rc::new(Installed {
+    let host = Arc::new(Installed {
         home,
         store: store.clone(),
         configuration: Default::default(),
@@ -369,15 +369,15 @@ ext.expose(greet, name="greet")
             ..Default::default()
         },
         Ports {
-            clock: Rc::new(NativeClock(Instant::now())),
-            random: Rc::new(NativeRandom),
-            spawner: Rc::new(NativeSpawner),
+            clock: Arc::new(NativeClock(Instant::now())),
+            random: Arc::new(NativeRandom),
+            spawner: Arc::new(NativeSpawner),
         },
         Readiness::Ready,
         Services {
-            store: Rc::new(store.clone()),
-            routing: Rc::new(Offline),
-            sessions: Rc::new(NativeSessionHost {
+            store: Arc::new(store.clone()),
+            routing: Arc::new(Offline),
+            sessions: Arc::new(NativeSessionHost {
                 runtime: Some(host),
                 ..Default::default()
             }),
@@ -504,22 +504,22 @@ async fn reload_during_a_turn() -> std::thread::JoinHandle<()> {
     fs::write(&guard, guard_text("v1")).unwrap();
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.clone()).unwrap();
     opened.await.unwrap().unwrap();
-    let gateway = Rc::new(vis_gateway_core::Gateway::with_services(
+    let gateway = Arc::new(vis_gateway_core::Gateway::with_services(
         Default::default(),
         vis_gateway_core::Ports {
-            clock: Rc::new(crate::server::NativeClock(Instant::now())),
-            random: Rc::new(NativeRandom),
-            spawner: Rc::new(crate::server::NativeSpawner),
+            clock: Arc::new(crate::server::NativeClock(Instant::now())),
+            random: Arc::new(NativeRandom),
+            spawner: Arc::new(crate::server::NativeSpawner),
         },
         vis_gateway_core::ports::Readiness::Ready,
         vis_gateway_core::services::Services {
-            store: Rc::new(store.clone()),
-            turns: Rc::new(Active),
+            store: Arc::new(store.clone()),
+            turns: Arc::new(Active),
             ..Default::default()
         },
     ));
     let id = runtime.descriptor().id.clone();
-    let host = Rc::new(Installed {
+    let host = Arc::new(Installed {
         home,
         store: store.clone(),
         configuration: Default::default(),
@@ -536,7 +536,7 @@ async fn reload_during_a_turn() -> std::thread::JoinHandle<()> {
         shells: Default::default(),
         shell_context: Default::default(),
         resource_cache: Default::default(),
-        gateway: RefCell::new(Rc::downgrade(&gateway)),
+        gateway: Lock::new(Arc::downgrade(&gateway)),
         provider_scopes: Default::default(),
         automation_runtimes: Default::default(),
         extension_reload: Default::default(),
@@ -557,7 +557,7 @@ async fn reload_during_a_turn() -> std::thread::JoinHandle<()> {
         .await
         .unwrap()
         .unwrap();
-    let scope = turn.scope.borrow().clone();
+    let scope = turn.scope.lock().clone();
     let errors = scope.catalog.iter().flat_map(|row| &row.failed);
     let errors: Vec<_> = errors.map(|row| row.error.clone()).collect();
     assert!(scope.catalog.is_some() && errors.is_empty(), "{errors:?}");

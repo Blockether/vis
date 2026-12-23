@@ -6,7 +6,7 @@ use super::{
     input::{Inputs, Secrets},
 };
 use serde_json::{Value, json};
-use std::rc::{Rc, Weak};
+use std::sync::{Arc, Weak};
 use tokio::sync::{mpsc, oneshot};
 use vis_gateway_core::{
     ApiError, Gateway,
@@ -49,16 +49,16 @@ impl Interactive {
         gw: Weak<Gateway>,
         sid: String,
         owner: String,
-        relay: Rc<Relay>,
-        binding: Rc<dyn ExtensionViewBinding>,
-        activity: Rc<Activity>,
+        relay: Arc<Relay>,
+        binding: Arc<dyn ExtensionViewBinding>,
+        activity: Arc<Activity>,
     ) -> Self {
         let (calls, mut recv) = mpsc::channel::<Call>(8);
         let (close, mut next_close) = mpsc::unbounded_channel::<Cleanup>();
         let secrets = Secrets::default();
         let input_secrets = secrets.clone();
         crate::server::spawn_local(Box::pin(async move {
-            let mut inputs = Rc::new(Inputs::new(input_secrets.clone()));
+            let mut inputs = Arc::new(Inputs::new(input_secrets.clone()));
             loop {
                 tokio::select! {
                     biased;
@@ -140,7 +140,7 @@ impl Interactive {
 
 async fn clean(
     cleanup: Cleanup,
-    inputs: &mut Rc<Inputs>,
+    inputs: &mut Arc<Inputs>,
     secrets: &Secrets,
     gateway: &Weak<Gateway>,
     sid: &str,
@@ -154,7 +154,7 @@ async fn clean(
     match cleanup {
         Cleanup::Call(_) => false,
         Cleanup::Reset => {
-            *inputs = Rc::new(Inputs::new(secrets.clone()));
+            *inputs = Arc::new(Inputs::new(secrets.clone()));
             if let Some(gateway) = gateway.upgrade() {
                 relay.close_inline(&gateway, sid).await;
             }
@@ -212,7 +212,7 @@ async fn run(
     sid: &str,
     owner: &str,
     relay: &Relay,
-    binding: Rc<dyn ExtensionViewBinding>,
+    binding: Arc<dyn ExtensionViewBinding>,
     door: Door,
     mut payload: Value,
     cancel: &CallbackCancel,

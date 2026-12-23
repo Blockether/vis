@@ -4,12 +4,12 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::{
-    cell::RefCell,
     collections::{HashMap, VecDeque},
-    rc::{Rc, Weak},
+    sync::{Arc, Weak},
     task::{Context, Poll, Waker},
     time::{Duration, Instant},
 };
+use vis_codec::lock::Lock;
 
 pub(crate) mod attach;
 pub use attach::{
@@ -28,7 +28,8 @@ pub enum SequenceError {
 #[derive(Clone)]
 pub struct Hub {
     limits: Limits,
-    state: Rc<RefCell<State>>,
+    /// Lock it before the queue of a subscriber or of a connection, never after.
+    state: Arc<Lock<State>>,
 }
 
 #[derive(Debug, Default)]
@@ -36,10 +37,10 @@ struct State {
     sessions: HashMap<String, Session>,
     replay_bytes: usize,
     fleet_seq: u64,
-    subscribers: Vec<Weak<RefCell<Queue>>>,
+    subscribers: Vec<Weak<Lock<Queue>>>,
     held_notices: HashMap<String, Vec<Fields>>,
-    attach: HashMap<String, Weak<RefCell<attach::AttachQueue>>>,
-    attach_epoch: Option<Rc<str>>,
+    attach: HashMap<String, Weak<Lock<attach::AttachQueue>>>,
+    attach_epoch: Option<Arc<str>>,
     fenced: HashMap<String, usize>,
 }
 
@@ -60,14 +61,14 @@ impl Hub {
         limits.page_count = limits.page_count.max(1);
         Self {
             limits,
-            state: Rc::default(),
+            state: Arc::default(),
         }
     }
 
     /// Seed a new session from its journal high-water. After a restart the
     /// ring has no older data, so a client below this floor must repair.
     pub fn ensure_session(&self, sid: &str, high_water: u64) {
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state.lock();
         if !state.fenced.contains_key(sid) {
             state
                 .sessions
@@ -77,7 +78,7 @@ impl Hub {
     }
 
     pub fn set_metadata(&self, sid: &str, metadata: ReadyMetadata) -> bool {
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state.lock();
         let Some(session) = state.sessions.get_mut(sid) else {
             return false;
         };
@@ -86,18 +87,18 @@ impl Hub {
     }
 
     pub fn set_recovered_task_ends(&self, sid: &str, mut events: Vec<Event>) -> bool {
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state.lock();
         let Some(session) = state.sessions.get_mut(sid) else {
             return false;
         };
         events.retain(|e| e.sid() == sid && e.kind() == Some(Kind::TaskEnded));
         events.sort_by_key(Event::seq);
-        session.recovered_task_ends = events.into_iter().map(Rc::new).collect();
+        session.recovered_task_ends = events.into_iter().map(Arc::new).collect();
         true
     }
 
     pub fn forget(&self, sid: &str) {
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state.lock();
         if let Some(session) = state.sessions.remove(sid) {
             state.replay_bytes = state.replay_bytes.saturating_sub(session.ring_bytes());
         }
@@ -109,7 +110,7 @@ impl Hub {
 
     /// Drop a settled session's replay. Its sequence head remains valid.
     pub fn discard_replay(&self, sid: &str) {
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state.lock();
         if let Some(session) = state.sessions.get_mut(sid)
             && session.current_turn().is_none()
         {
@@ -120,7 +121,7 @@ impl Hub {
 
     /// Forget a quiet session, but keep notices intended for its next subscriber.
     pub fn forget_idle(&self, sid: &str) {
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state.lock();
         if Self::watched(&state, sid) {
             return;
         }
@@ -145,7 +146,7 @@ impl Hub {
     }
 
     fn trim_replay(&self, expiry: Option<(Instant, Duration)>) {
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state.lock();
         if expiry.is_none() && state.replay_bytes <= self.limits.total_ring_bytes {
             return;
         }
@@ -179,7 +180,7 @@ impl Hub {
     /// Hold a session notice until a live client opens this session.
     /// A live subscriber gets the notice now instead.
     pub fn hold_notice(&self, sid: &str, notice: Fields) -> Option<Fields> {
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state.lock();
         if Self::watched(&state, sid) {
             return Some(notice);
         }
@@ -195,7 +196,7 @@ impl Hub {
     /// The new live stream is registered before these notices are published.
     pub fn take_notices(&self, sid: &str) -> Vec<Fields> {
         self.state
-            .borrow_mut()
+            .lock()
             .held_notices
             .remove(sid)
             .unwrap_or_default()
@@ -203,7 +204,7 @@ impl Hub {
 
     /// Return notices whose flush was interrupted. Newer notices win by ID.
     pub fn restore_notices(&self, sid: &str, mut pending: Vec<Fields>) {
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state.lock();
         if pending.is_empty() || !state.sessions.contains_key(sid) {
             return;
         }
@@ -221,7 +222,7 @@ impl Hub {
 
     /// A live client has the session open: an attach watch or a session stream.
     pub fn is_watched(&self, sid: &str) -> bool {
-        Self::watched(&self.state.borrow(), sid)
+        Self::watched(&self.state.lock(), sid)
     }
 
     fn watched(state: &State, sid: &str) -> bool {
@@ -231,18 +232,18 @@ impl Hub {
                 .iter()
                 .filter_map(Weak::upgrade)
                 .any(|queue| {
-                    let queue = queue.borrow();
+                    let queue = queue.lock();
                     !queue.closed && queue.sid == sid
                 })
     }
 
     pub fn head(&self, sid: &str) -> Option<u64> {
-        Some(self.state.borrow().sessions.get(sid)?.head)
+        Some(self.state.lock().sessions.get(sid)?.head)
     }
 
     /// The open step of the running turn `turn_id`, or its last closed one.
     pub fn live_step(&self, sid: &str, turn_id: &str) -> Option<Value> {
-        let state = self.state.borrow();
+        let state = self.state.lock();
         let turn = state.sessions.get(sid)?.live_turn.as_deref()?;
         (turn.turn_id() == turn_id)
             .then(|| turn.step().cloned())
@@ -251,20 +252,20 @@ impl Hub {
 
     /// Give attach the revisions of the steps that an earlier run of `turn_id` stored.
     pub fn seed_steps(&self, sid: &str, turn_id: &str, revisions: &[Value]) {
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state.lock();
         if let Some(turn) = state
             .sessions
             .get_mut(sid)
             .and_then(|session| session.live_turn.as_mut())
             .filter(|turn| turn.turn_id() == turn_id)
         {
-            Rc::make_mut(turn).seed_steps(revisions);
+            Arc::make_mut(turn).seed_steps(revisions);
         }
     }
 
     pub fn current_turn(&self, sid: &str) -> Option<String> {
         self.state
-            .borrow()
+            .lock()
             .sessions
             .get(sid)?
             .current_turn()
@@ -273,12 +274,12 @@ impl Hub {
 
     /// Sequence of the active turn's start, not the current publication head.
     pub fn turn_start_seq(&self, sid: &str, id: &str) -> Option<u64> {
-        self.state.borrow().sessions.get(sid)?.turn_start_seq(id)
+        self.state.lock().sessions.get(sid)?.turn_start_seq(id)
     }
 
     /// Drop the open step only if it still belongs to the captured publisher.
     pub fn park_attach_turn(&self, sid: &str, turn: &str, start_seq: u64) {
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state.lock();
         if let Some(session) = state.sessions.get_mut(sid) {
             session.park_turn(turn, start_seq);
         }
@@ -292,17 +293,17 @@ impl Hub {
     }
 
     pub fn floor(&self, sid: &str) -> Option<u64> {
-        Some(self.state.borrow().sessions.get(sid)?.floor)
+        Some(self.state.lock().sessions.get(sid)?.floor)
     }
 
     /// Read one unfiltered page with a gap at the storage boundary, without a rewind field.
     pub fn raw_since(&self, sid: &str, cursor: i64, ts: u64) -> Option<Page> {
-        let state = self.state.borrow();
+        let state = self.state.lock();
         Some(state.sessions.get(sid)?.since(sid, cursor, ts, self.limits))
     }
 
     pub fn tasks_since(&self, sid: &str, cursor: i64, ts: u64) -> Option<Page> {
-        let state = self.state.borrow();
+        let state = self.state.lock();
         Some(
             state
                 .sessions
@@ -318,7 +319,7 @@ impl Hub {
         ts: u64,
         fields: Fields,
         store: bool,
-    ) -> Result<Rc<Event>, SequenceError> {
+    ) -> Result<Arc<Event>, SequenceError> {
         let seq = self
             .head(sid)
             .unwrap_or(0)
@@ -329,7 +330,7 @@ impl Hub {
 
     /// Apply an externally reserved number. The publisher must serialize
     /// reserve and publish for one session. Forwarded records must not be re-journaled.
-    pub fn publish_reserved(&self, event: Event, store: bool) -> Result<Rc<Event>, SequenceError> {
+    pub fn publish_reserved(&self, event: Event, store: bool) -> Result<Arc<Event>, SequenceError> {
         let local_title = event.kind() == Some(Kind::SessionTitleUpdated)
             && event.as_wire()["titled_session_id"].is_null();
         let event = self.deliver(event, store)?;
@@ -348,10 +349,10 @@ impl Hub {
         Ok(event)
     }
 
-    fn deliver(&self, event: Event, store: bool) -> Result<Rc<Event>, SequenceError> {
-        let event = Rc::new(event);
+    fn deliver(&self, event: Event, store: bool) -> Result<Arc<Event>, SequenceError> {
+        let event = Arc::new(event);
         let wakes = {
-            let mut state = self.state.borrow_mut();
+            let mut state = self.state.lock();
             let session = state.sessions.entry(event.sid().into()).or_default();
             if event.seq() <= session.head {
                 return Err(SequenceError::NotIncreasing);
@@ -388,7 +389,7 @@ impl Hub {
         mut event: Event,
         store: bool,
         reserved: Option<u64>,
-    ) -> Result<Option<Rc<Event>>, SequenceError> {
+    ) -> Result<Option<Arc<Event>>, SequenceError> {
         let Some(head) = self.head(event.sid()) else {
             return Ok(None);
         };
@@ -409,7 +410,7 @@ impl Hub {
         mut fields: Fields,
     ) -> Result<(), SequenceError> {
         let wakes = {
-            let mut state = self.state.borrow_mut();
+            let mut state = self.state.lock();
             let seq = state
                 .fleet_seq
                 .checked_add(1)
@@ -424,7 +425,7 @@ impl Hub {
             fields.insert("ts".into(), json!(ts));
             fields.insert("scope".into(), json!("fleet"));
             crate::event::hash_map_order(&mut fields);
-            let message = Message::Fleet(Rc::new(Value::Object(fields)));
+            let message = Message::Fleet(Arc::new(Value::Object(fields)));
             Self::offer_attach(&mut state, &message, None)
         };
         wake(wakes);
@@ -432,20 +433,20 @@ impl Hub {
     }
 
     pub fn tracked_sessions(&self) -> Vec<String> {
-        self.state.borrow().sessions.keys().cloned().collect()
+        self.state.lock().sessions.keys().cloned().collect()
     }
 
     pub fn has_fleet_subscriber(&self) -> bool {
-        Self::has_attach_fleet(&self.state.borrow())
+        Self::has_attach_fleet(&self.state.lock())
     }
 
-    fn offer(&self, state: &mut State, event: &Rc<Event>) -> Vec<Waker> {
+    fn offer(&self, state: &mut State, event: &Arc<Event>) -> Vec<Waker> {
         let mut wakes = Vec::new();
         state.subscribers.retain(|weak| {
             let Some(queue) = weak.upgrade() else {
                 return false;
             };
-            let mut queue = queue.borrow_mut();
+            let mut queue = queue.lock();
             if queue.sid == event.sid() {
                 if queue.pending.len() >= self.limits.queue_count {
                     queue.closed = true;
@@ -466,7 +467,7 @@ impl Hub {
         ts: u64,
         client_id: Option<&str>,
     ) -> Subscription {
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state.lock();
         let open = match state.sessions.get(&sid) {
             Some(session) => Open::Replay(session.plan(&sid, cursor, ts, self.limits)),
             None => Open::Deleted(Event::new(
@@ -478,14 +479,14 @@ impl Hub {
             )),
         };
         let known = matches!(open, Open::Replay(_));
-        let queue = Rc::new(RefCell::new(Queue {
+        let queue = Arc::new(Lock::new(Queue {
             sid,
             client_id: client_id.map(str::to_owned),
             ..Queue::default()
         }));
         state.subscribers.retain(|w| w.strong_count() > 0);
         // Track the lease even for a missing session until its final frame is sent.
-        state.subscribers.push(Rc::downgrade(&queue));
+        state.subscribers.push(Arc::downgrade(&queue));
         Subscription {
             queue,
             open: Some(open),
@@ -498,7 +499,7 @@ impl Hub {
 
     /// Count tracked sessions and retained replay frames, not journal rows.
     pub fn retention_counts(&self) -> (usize, usize) {
-        let state = self.state.borrow();
+        let state = self.state.lock();
         (
             state.sessions.len(),
             state.sessions.values().map(Session::retained_count).sum(),
@@ -507,12 +508,12 @@ impl Hub {
 
     /// Count live subscriptions and running turns, not historical weak references.
     pub fn activity_counts(&self) -> (usize, usize) {
-        let state = self.state.borrow();
+        let state = self.state.lock();
         let subscriptions = state
             .subscribers
             .iter()
             .filter_map(Weak::upgrade)
-            .filter(|queue| !queue.borrow().closed)
+            .filter(|queue| !queue.lock().closed)
             .count();
         let running = state
             .sessions
@@ -527,13 +528,13 @@ impl Hub {
 
     /// Wake and close all streams that belong to a released client lease.
     pub fn release_client(&self, id: &str) {
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state.lock();
         let mut wakes = Self::release_attach(&mut state, id);
         state.subscribers.retain(|weak| {
             let Some(queue) = weak.upgrade() else {
                 return false;
             };
-            let mut queue = queue.borrow_mut();
+            let mut queue = queue.lock();
             if queue.client_id.as_deref() == Some(id) {
                 queue.closed = true;
                 queue.pending.clear();
@@ -551,9 +552,9 @@ impl Hub {
         after: u64,
         head: u64,
         limit: usize,
-    ) -> Option<Vec<Rc<Event>>> {
+    ) -> Option<Vec<Arc<Event>>> {
         self.state
-            .borrow()
+            .lock()
             .sessions
             .get(sid)?
             .attach_range(after, head, limit)
@@ -568,13 +569,13 @@ fn wake(wakers: Vec<Waker>) {
 
 #[derive(Clone, Debug)]
 enum Message {
-    Session(Rc<Event>),
-    Fleet(Rc<Value>),
+    Session(Arc<Event>),
+    Fleet(Arc<Value>),
 }
 
 #[derive(Debug, Default)]
 struct Queue {
-    pending: VecDeque<Rc<Event>>,
+    pending: VecDeque<Arc<Event>>,
     sid: String,
     client_id: Option<String>,
     closed: bool,
@@ -590,9 +591,9 @@ enum Open {
 
 #[derive(Debug)]
 pub struct Subscription {
-    queue: Rc<RefCell<Queue>>,
+    queue: Arc<Lock<Queue>>,
     open: Option<Open>,
-    replay: VecDeque<Rc<Event>>,
+    replay: VecDeque<Arc<Event>>,
     last: u64,
     limits: Limits,
     missing: bool,
@@ -609,7 +610,7 @@ impl Subscription {
 
     pub fn poll_event(&mut self, cx: &mut Context<'_>, ts: u64) -> Poll<Option<Value>> {
         loop {
-            if self.queue.borrow().closed {
+            if self.queue.lock().closed {
                 return Poll::Ready(None);
             }
             if let Some(event) = self.replay.pop_front() {
@@ -628,7 +629,7 @@ impl Subscription {
                 return Poll::Ready(None);
             }
             let event = {
-                let mut queue = self.queue.borrow_mut();
+                let mut queue = self.queue.lock();
                 match queue.pending.pop_front() {
                     Some(event) => event,
                     None => {
@@ -652,7 +653,7 @@ impl Subscription {
     fn poll_open(&mut self, open: Open, ts: u64) -> Option<Value> {
         match open {
             Open::Deleted(event) => {
-                self.queue.borrow_mut().closed = true;
+                self.queue.lock().closed = true;
                 Some(event.into_wire())
             }
             Open::Replay(mut plan) => {

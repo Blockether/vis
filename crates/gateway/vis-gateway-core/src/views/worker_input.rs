@@ -8,7 +8,9 @@ use super::{
 };
 use crate::{ApiError, Gateway, ports::Clock};
 use serde_json::{Map, Value, json};
-use std::{cell::RefCell, collections::BTreeMap};
+use std::collections::BTreeMap;
+use std::sync::atomic::Ordering;
+use vis_codec::lock::Lock;
 
 const VALIDATE_MS: u64 = 10_000;
 const REQUEST_BYTES: usize = 256 * 1024;
@@ -27,8 +29,8 @@ struct Round {
 pub(super) struct Input {
     fields: Vec<Value>,
     counts: BTreeMap<String, u8>,
-    round: RefCell<Option<Round>>,
-    handles: RefCell<Vec<(String, String)>>,
+    round: Lock<Option<Round>>,
+    handles: Lock<Vec<(String, String)>>,
 }
 
 impl std::fmt::Debug for Input {
@@ -93,7 +95,7 @@ impl WorkerReceipt {
         let input = self.input();
         let deadline = clock.monotonic_ms().saturating_add(wait_ms.min(60_000));
         loop {
-            let serial = entry.signal.serial.get();
+            let serial = entry.signal.serial.load(Ordering::SeqCst);
             if let Some(answer) = entry.result() {
                 return InputDelivery {
                     value: answer,
@@ -104,7 +106,7 @@ impl WorkerReceipt {
             let now = clock.monotonic_ms();
             if let Some(pending) = input
                 .round
-                .borrow_mut()
+                .lock()
                 .as_mut()
                 .filter(|round| round.deadline > now)
                 .and_then(|round| round.pending.as_mut())
@@ -140,7 +142,7 @@ impl WorkerReceipt {
         if !self.0.is_open() {
             return Err(inactive());
         }
-        let mut state = self.input().round.borrow_mut();
+        let mut state = self.input().round.lock();
         let pending = state
             .as_mut()
             .filter(|round| round.deadline > clock.monotonic_ms())
@@ -183,7 +185,7 @@ impl WorkerReceipt {
     }
 
     pub async fn close(&self, gw: &Gateway, force: bool) -> Result<bool, ApiError> {
-        if !force && self.0.record.borrow().view["is_cancellable"] == false {
+        if !force && self.0.record.lock().view["is_cancellable"] == false {
             return Ok(false);
         }
         gw.views()
@@ -254,8 +256,8 @@ impl Input {
         Ok(Self {
             fields,
             counts,
-            round: RefCell::default(),
-            handles: RefCell::default(),
+            round: Lock::default(),
+            handles: Lock::default(),
         })
     }
 
@@ -289,7 +291,7 @@ impl Input {
             }
             answer
         };
-        if self.round.borrow().is_some() {
+        if self.round.lock().is_some() {
             let errors = self
                 .fields
                 .iter()
@@ -396,7 +398,7 @@ impl Input {
             return Ok(Some("The values exceed the validation size limit.".into()));
         }
         {
-            let mut state = self.round.borrow_mut();
+            let mut state = self.round.lock();
             let Some(round) = state.as_mut() else {
                 return Ok(Some("The form is closed.".into()));
             };
@@ -409,11 +411,11 @@ impl Input {
         entry.signal.notify();
         let clock = &*gw.ports().clock;
         loop {
-            let serial = entry.signal.serial.get();
+            let serial = entry.signal.serial.load(Ordering::SeqCst);
             if !entry.is_open() {
                 return Ok(Some("The form is closed.".into()));
             }
-            let verdict = self.round.borrow_mut().as_mut().and_then(|round| {
+            let verdict = self.round.lock().as_mut().and_then(|round| {
                 if round.pending.as_ref()?.verdict.is_some() {
                     round.pending.take()?.verdict
                 } else {

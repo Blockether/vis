@@ -9,7 +9,7 @@ use hyper::{
 };
 use hyper_util::rt::TokioIo;
 use serde_json::{Value, json};
-use std::{convert::Infallible, rc::Rc, time::Duration};
+use std::{convert::Infallible, sync::Arc, time::Duration};
 use tokio::net::TcpListener;
 use vis_gateway_core::{mcp::Definition, testing::ManualClock};
 use vis_llm::native::NativeHttp;
@@ -77,8 +77,8 @@ async fn native_http_lists_and_calls_tools_and_reports_bearer_refusal() {
         }
     });
     let host = HttpMcp::new(
-        Rc::new(NativeHttp::default()),
-        Rc::new(ManualClock::default()),
+        Arc::new(NativeHttp::default()),
+        Arc::new(ManualClock::default()),
     );
     let definition = |path| Definition {
         name: "fixture".into(),

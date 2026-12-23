@@ -2,7 +2,7 @@
 
 use super::runtime;
 use serde_json::Value;
-use std::{io, path::PathBuf, rc::Rc, sync::Arc};
+use std::{io, path::PathBuf, sync::Arc};
 use vis_config::{Config, ConfigSources};
 use vis_gateway_core::{
     ApiError, Request, Response,
@@ -16,7 +16,7 @@ use vis_tools::native::index;
 use vis_tools::native::{FileGrant, Scope};
 
 pub(super) struct SessionFiles {
-    pub store: Rc<dyn Store>,
+    pub store: Arc<dyn Store>,
     pub configuration: Configuration,
 }
 

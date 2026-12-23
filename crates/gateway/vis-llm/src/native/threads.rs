@@ -3,26 +3,26 @@ use crate::ThreadCursors;
 use crate::native::credentials::{random_tag, write_at};
 use serde_json::Value;
 use std::{
-    cell::Cell,
     fs::{self, File},
     io::Read,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
+use vis_codec::lock::Lock;
 
 const MAX_BYTES: u64 = 4096;
 const PRUNE: Duration = Duration::from_secs(300);
 
 pub(crate) struct ThreadFiles {
     directory: PathBuf,
-    last_prune: Cell<Option<Instant>>,
+    last_prune: Lock<Option<Instant>>,
 }
 
 impl ThreadFiles {
     pub(crate) fn new(home: &Path) -> Self {
         Self {
             directory: home.join("provider-threads"),
-            last_prune: Cell::new(None),
+            last_prune: Lock::new(None),
         }
     }
 

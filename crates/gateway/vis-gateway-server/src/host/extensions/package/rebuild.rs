@@ -8,8 +8,7 @@
 use super::*;
 use std::{
     collections::BTreeSet,
-    rc::Weak,
-    sync::{Mutex, PoisonError},
+    sync::{Mutex, PoisonError, Weak},
 };
 
 /// One store of one runtime in one Vis home.

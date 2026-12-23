@@ -6,18 +6,18 @@ use crate::{
 };
 use serde_json::Value;
 use std::{
-    cell::{Cell, RefCell},
     fmt,
     future::Future,
     io,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
     task::{Poll, Waker},
     thread,
 };
+use vis_codec::lock::Lock;
 use vis_engine::{
     driver::{self, Invocation, Tools as _},
     transcript::ToolResult,
@@ -297,10 +297,10 @@ impl HostCalls for Host {
 }
 
 #[derive(Default)]
-struct Reports(RefCell<Option<Arc<Lease>>>);
+struct Reports(Lock<Option<Arc<Lease>>>);
 impl Reports {
     fn append(&self, record: ActivityRecord) {
-        if let Some(lease) = self.0.borrow().as_ref().filter(|x| !x.revoked()) {
+        if let Some(lease) = self.0.lock().as_ref().filter(|x| !x.revoked()) {
             let waiter = {
                 let mut pending = lease
                     .activity
@@ -351,7 +351,7 @@ impl Attachments for AttachmentOutput<'_> {
     ) -> Result<(Value, Option<String>), Error> {
         let model = draft.audience != "user";
         let result = self.0.record(caller, draft)?;
-        if model && let Some(lease) = self.1.0.borrow().as_ref().filter(|x| !x.revoked()) {
+        if model && let Some(lease) = self.1.0.lock().as_ref().filter(|x| !x.revoked()) {
             lease
                 .attachments
                 .lock()
@@ -405,7 +405,7 @@ impl FileTools {
         request: HostRequest,
         cancel: &CallbackCancel,
     ) -> Result<HostResult, HostFailure> {
-        let reports = Reports(RefCell::new(Some(Arc::clone(lease))));
+        let reports = Reports(Lock::new(Some(Arc::clone(lease))));
         self.with_tools(scope, &reports, |mut tools| {
             run_call(
                 &mut tools,
@@ -660,8 +660,8 @@ pub struct Session {
     worker: Box<dyn RuntimeWorker>,
     dispatcher: Dispatcher,
     active: Active,
-    stopped: Cell<bool>,
-    sequence: Cell<u64>,
+    stopped: AtomicBool,
+    sequence: AtomicU64,
     session: String,
     tool_name: String,
     limits: Object,
@@ -693,8 +693,8 @@ impl Session {
             worker,
             dispatcher,
             active,
-            stopped: Cell::new(false),
-            sequence: Cell::new(0),
+            stopped: AtomicBool::new(false),
+            sequence: AtomicU64::new(0),
             session,
             tool_name,
             limits,
@@ -702,7 +702,7 @@ impl Session {
     }
 
     pub fn is_stopped(&self) -> bool {
-        self.stopped.get()
+        self.stopped.load(Ordering::SeqCst)
     }
 
     /// Evaluate a block and report any source repair made by the peer.
@@ -737,7 +737,7 @@ impl Session {
     }
 
     async fn actor_call(&self, call: ActorCall) -> Result<Value, ApiError> {
-        if self.stopped.get() {
+        if self.stopped.load(Ordering::SeqCst) {
             return Err(unavailable());
         }
         self.dispatcher.request(call).await
@@ -748,7 +748,7 @@ impl Session {
     }
 
     fn stop_now(&self) {
-        if !self.stopped.replace(true) {
+        if !self.stopped.swap(true, Ordering::SeqCst) {
             let _ = self.dispatcher.commands.send(Command::ShutDown);
             self.worker.abort();
         }
@@ -897,7 +897,7 @@ impl driver::Tools for Session {
             return Some("This tool cannot run in this session.".into());
         }
         self.stopped
-            .get()
+            .load(Ordering::SeqCst)
             .then(|| "The session worker was stopped.".into())
     }
 
@@ -919,7 +919,7 @@ impl Session {
             if let Some(error) = self.preflight(&invocation) {
                 return failed(error, true);
             }
-            let Some(sequence) = self.sequence.get().checked_add(1) else {
+            let Some(sequence) = self.sequence.load(Ordering::SeqCst).checked_add(1) else {
                 return failed("Tool call limit reached.".into(), true);
             };
             let lease = Arc::new(Lease {
@@ -944,7 +944,7 @@ impl Session {
                 }
                 *active = Some(Arc::clone(&lease));
             }
-            self.sequence.set(sequence);
+            self.sequence.store(sequence, Ordering::SeqCst);
             let mut guard = InvocationGuard {
                 session: self,
                 lease: Arc::clone(&lease),
@@ -1104,6 +1104,7 @@ mod evaluation_tests {
     #[test]
     fn shell_updates_wake_the_block_and_keep_the_same_rows_through_output() {
         use serde_json::json;
+        use std::sync::atomic::Ordering;
         use std::task::{Context, Wake};
 
         #[derive(Default)]
@@ -1122,11 +1123,11 @@ mod evaluation_tests {
             activity: Mutex::default(),
             attachments: Mutex::default(),
         });
-        let reports = Reports(RefCell::new(Some(lease.clone())));
-        let views = RefCell::new(Vec::new());
-        let done = Cell::new(false);
+        let reports = Reports(Lock::new(Some(lease.clone())));
+        let views = Lock::new(Vec::new());
+        let done = AtomicBool::new(false);
         let evaluation = std::future::poll_fn(|_| {
-            if done.get() {
+            if done.load(Ordering::SeqCst) {
                 Poll::Ready("block output")
             } else {
                 Poll::Pending
@@ -1136,7 +1137,7 @@ mod evaluation_tests {
             &lease.activity,
             evaluation,
             async |view| {
-                views.borrow_mut().push(view);
+                views.lock().push(view);
             }
         ));
         assert!(run.as_mut().poll(&mut cx).is_pending());
@@ -1148,20 +1149,20 @@ mod evaluation_tests {
         event("a", "running");
         assert!(signal.0.load(Ordering::Acquire));
         assert!(run.as_mut().poll(&mut cx).is_pending());
-        assert_eq!(views.borrow()[0]["counts"]["running"], 1);
+        assert_eq!(views.lock()[0]["counts"]["running"], 1);
         event("b", "running");
         event("b", "exited");
         assert!(run.as_mut().poll(&mut cx).is_pending());
-        assert_eq!(views.borrow()[1]["counts"]["running"], 2);
-        assert_eq!(views.borrow()[2]["rows"][0]["state"], "running");
-        assert_eq!(views.borrow()[2]["rows"][1]["state"], "succeeded");
+        assert_eq!(views.lock()[1]["counts"]["running"], 2);
+        assert_eq!(views.lock()[2]["rows"][0]["state"], "running");
+        assert_eq!(views.lock()[2]["rows"][1]["state"], "succeeded");
         event("a", "exited");
-        done.set(true);
+        done.store(true, Ordering::SeqCst);
         let Poll::Ready((output, Some(receipt))) = run.as_mut().poll(&mut cx) else {
             panic!("missing block result");
         };
         assert_eq!(output, "block output");
-        let views = views.borrow();
+        let views = views.lock();
         assert_eq!(views.len(), 4);
         assert_eq!(receipt, views[3]);
         assert_eq!(receipt["counts"]["succeeded"], 2);

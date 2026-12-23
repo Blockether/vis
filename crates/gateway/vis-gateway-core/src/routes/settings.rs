@@ -424,7 +424,7 @@ impl SettingInputs {
     fn refresh_secrets(&self, g: &Gateway) {
         // Redaction is global. Recheck the jail for each session on next use.
         g.set_secrets_redact(crate::secrets::redact_setting(&self.config.global_raw()));
-        g.secrets().borrow_mut().reset();
+        g.secrets().lock().reset();
     }
 
     fn layers<'a>(&'a self, target: &Target, project: &'a Value) -> Vec<Layer<'a>> {
@@ -1566,7 +1566,7 @@ fn preview<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a,
 mod tests {
     use super::*;
     use crate::store::Project;
-    use std::rc::Rc;
+    use std::sync::Arc;
 
     #[test]
     fn effective_builtin_skips_the_extension_catalog() {
@@ -1576,31 +1576,31 @@ mod tests {
             services::{HostSettings, Services, SettingHost},
             testing::{CountedIds, InlineSpawner, ManualClock, ready},
         };
-        use std::cell::Cell;
+        use std::sync::atomic::{AtomicUsize, Ordering};
 
         #[derive(Default)]
-        struct CatalogReads(Cell<usize>);
+        struct CatalogReads(AtomicUsize);
         impl SettingHost for CatalogReads {
             fn catalog<'a>(&'a self, _: SettingTarget<'a>) -> ApiFuture<'a, HostSettings> {
-                self.0.set(self.0.get() + 1);
+                self.0.fetch_add(1, Ordering::SeqCst);
                 Box::pin(async { Ok(HostSettings::default()) })
             }
         }
-        let reads = Rc::new(CatalogReads::default());
+        let reads = Arc::new(CatalogReads::default());
         let mut services = Services::default();
         services.configuration.settings = reads.clone();
         let gateway = Gateway::with_services(
             Config::default(),
             Ports {
-                clock: Rc::new(ManualClock::default()),
-                random: Rc::new(CountedIds::default()),
-                spawner: Rc::new(InlineSpawner),
+                clock: Arc::new(ManualClock::default()),
+                random: Arc::new(CountedIds::default()),
+                spawner: Arc::new(InlineSpawner),
             },
             Readiness::Ready,
             services,
         );
         let effective = ready(effective_setting(&gateway, None, "provider_fallback")).unwrap();
-        assert_eq!(reads.0.get(), 0);
+        assert_eq!(reads.0.load(Ordering::SeqCst), 0);
         let scope = ready(target(&gateway, "global", None)).unwrap();
         let full = ready(Resolved::read(&gateway, scope)).unwrap();
         let fallback = full
@@ -1609,7 +1609,7 @@ mod tests {
             .find(|row| row.spec.id == "provider_fallback")
             .unwrap();
         assert_eq!(effective.as_ref(), Some(&fallback.current().value));
-        assert_eq!(reads.0.get(), 1);
+        assert_eq!(reads.0.load(Ordering::SeqCst), 1);
     }
 
     #[test]
@@ -1621,24 +1621,27 @@ mod tests {
             store::{SessionFacts, Store, StoreFuture},
             testing::{CountedIds, InlineSpawner, ManualClock, ready},
         };
-        use std::{cell::Cell, rc::Rc};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
 
         #[derive(Default)]
-        struct ScopeOnly(Cell<usize>);
+        struct ScopeOnly(AtomicUsize);
         impl Store for ScopeOnly {
             fn session_scope(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
                 assert_eq!(id, "00000000-0000-0000-0000-00000000000a");
-                self.0.set(self.0.get() + 1);
+                self.0.fetch_add(1, Ordering::SeqCst);
                 Box::pin(async { Ok(None) })
             }
         }
-        let store = Rc::new(ScopeOnly::default());
+        let store = Arc::new(ScopeOnly::default());
         let gateway = Gateway::with_services(
             Config::default(),
             Ports {
-                clock: Rc::new(ManualClock::default()),
-                random: Rc::new(CountedIds::default()),
-                spawner: Rc::new(InlineSpawner),
+                clock: Arc::new(ManualClock::default()),
+                random: Arc::new(CountedIds::default()),
+                spawner: Arc::new(InlineSpawner),
             },
             Readiness::Ready,
             Services {
@@ -1650,7 +1653,7 @@ mod tests {
             let missing = ready(target(&gateway, "session", Some(id))).unwrap_err();
             assert_eq!(missing.status, 404);
         }
-        assert_eq!(store.0.get(), 1);
+        assert_eq!(store.0.load(Ordering::SeqCst), 1);
     }
 
     #[test]
@@ -1692,13 +1695,13 @@ mod tests {
         let g = Gateway::with_services(
             crate::Config::default(),
             crate::Ports {
-                clock: Rc::new(ManualClock::default()),
-                random: Rc::new(CountedIds::default()),
-                spawner: Rc::new(InlineSpawner),
+                clock: Arc::new(ManualClock::default()),
+                random: Arc::new(CountedIds::default()),
+                spawner: Arc::new(InlineSpawner),
             },
             crate::ports::Readiness::Ready,
             crate::services::Services {
-                store: Rc::new(RootlessProject),
+                store: Arc::new(RootlessProject),
                 ..Default::default()
             },
         );

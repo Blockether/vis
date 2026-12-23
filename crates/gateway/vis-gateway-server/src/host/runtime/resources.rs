@@ -1,9 +1,10 @@
 //! One in-flight sample per gateway. Dropping a reader never releases the slot.
-use std::{cell::RefCell, time::Duration};
+use std::time::Duration;
 use tokio::{
     sync::watch,
     time::{Instant, timeout_at},
 };
+use vis_codec::lock::Lock;
 use vis_gateway_core::services::ResourceReport;
 
 const TTL: Duration = Duration::from_secs(2);
@@ -18,7 +19,7 @@ struct Flight {
 }
 
 #[derive(Default)]
-pub(super) struct Cache(RefCell<Option<Flight>>);
+pub(super) struct Cache(Lock<Option<Flight>>);
 
 impl Cache {
     // Select the flight synchronously on the gateway's local executor. Never
@@ -28,7 +29,7 @@ impl Cache {
         now: Instant,
         sample: impl FnOnce() -> ResourceReport + Send + 'static,
     ) -> Flight {
-        let mut slot = self.0.borrow_mut();
+        let mut slot = self.0.lock();
         if let Some(flight) = slot.as_ref() {
             let current = flight.result.borrow();
             let reuse = match current.as_ref() {

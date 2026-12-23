@@ -12,18 +12,18 @@ use vis_gateway_core::{
 
 #[derive(Default)]
 pub(super) struct Scopes {
-    rows: RefCell<Vec<ScopeRow>>,
+    rows: Lock<Vec<ScopeRow>>,
     loading: ScopeLoads,
     /// The loads that run now. A reload starts those that it covers again, so it
     /// waits for no load and holds back no other session.
-    running: RefCell<Vec<(Option<PathBuf>, Weak<Notify>)>>,
+    running: Lock<Vec<(Option<PathBuf>, Weak<Notify>)>>,
     /// Scopes that ended while work still held them, and running automations.
     held: Held,
 }
 
 /// Tells the scopes about the workers of a running automation.
-type Watch = Box<dyn Fn(&Rc<Workers>)>;
-type Held = Rc<RefCell<Vec<(Key, Weak<Workers>)>>>;
+type Watch = Box<dyn Fn(&Arc<Workers>)>;
+type Held = Arc<Lock<Vec<(Key, Weak<Workers>)>>>;
 
 #[derive(Clone, PartialEq, Eq)]
 struct Key {
@@ -35,7 +35,7 @@ struct Key {
 
 struct ScopeRow {
     key: Key,
-    catalog: Rc<Catalog>,
+    catalog: Arc<Catalog>,
     used: Instant,
 }
 
@@ -54,11 +54,11 @@ impl Drop for ScopeRow {
 }
 
 pub(super) struct Catalog {
-    pub workers: Rc<Workers>,
+    pub workers: Arc<Workers>,
     pub declarations: Vec<Value>,
     pub failed: Vec<crate::host::extensions::LoadFailure>,
     pub attachments: AttachmentOwner,
-    pub prompts: RefCell<Option<Vec<vis_engine::prompt::Extension>>>,
+    pub prompts: Lock<Option<Vec<vis_engine::prompt::Extension>>>,
     context_digest: Value,
 }
 
@@ -135,11 +135,11 @@ impl Scopes {
     /// that comes back is current until the next await.
     async fn load_current<T>(&self, root: Option<&Path>, load: impl AsyncFn() -> T) -> T {
         loop {
-            let stale = Rc::new(Notify::new());
+            let stale = Arc::new(Notify::new());
             {
-                let mut running = self.running.borrow_mut();
+                let mut running = self.running.lock();
                 running.retain(|(_, load)| load.strong_count() != 0);
-                running.push((root.map(Path::to_owned), Rc::downgrade(&stale)));
+                running.push((root.map(Path::to_owned), Arc::downgrade(&stale)));
             }
             tokio::select! {
                 biased;
@@ -149,8 +149,8 @@ impl Scopes {
         }
     }
 
-    fn keep(&self, key: Key, catalog: Rc<Catalog>) {
-        self.rows.borrow_mut().push(ScopeRow {
+    fn keep(&self, key: Key, catalog: Arc<Catalog>) {
+        self.rows.lock().push(ScopeRow {
             key,
             catalog,
             used: Instant::now(),
@@ -163,9 +163,9 @@ impl Scopes {
         root: Option<&Path>,
         sources: ConfigSources,
         runtime: &Path,
-    ) -> Option<Rc<Catalog>> {
+    ) -> Option<Arc<Catalog>> {
         self.rows
-            .borrow()
+            .lock()
             .iter()
             .find(|row| {
                 row.key.session == sid
@@ -180,7 +180,7 @@ impl Scopes {
     /// Kept scopes and their live workers.
     /// Scopes, worker lanes and worker processes.
     pub(super) fn counts(&self) -> (usize, usize, usize) {
-        let rows = self.rows.borrow();
+        let rows = self.rows.lock();
         let (workers, processes) = rows.iter().fold((0_usize, 0_usize), |(lanes, procs), row| {
             let workers = &row.catalog.workers;
             (
@@ -192,12 +192,12 @@ impl Scopes {
     }
 
     fn discard(&self, mut retain: impl FnMut(&ScopeRow) -> bool) {
-        self.rows.borrow_mut().retain(|row| {
+        self.rows.lock().retain(|row| {
             let keep = retain(row);
             let workers = &row.catalog.workers;
             if !keep && workers.is_held() {
-                let mut held = self.held.borrow_mut();
-                held.push((row.key.clone(), Rc::downgrade(workers)));
+                let mut held = self.held.lock();
+                held.push((row.key.clone(), Arc::downgrade(workers)));
             }
             keep
         });
@@ -219,14 +219,14 @@ impl Scopes {
             sources,
         };
         Box::new(move |workers| {
-            let mut held = held.borrow_mut();
-            held.push((key.clone(), Rc::downgrade(workers)));
+            let mut held = held.lock();
+            held.push((key.clone(), Arc::downgrade(workers)));
         })
     }
 
     pub(super) fn reload(&self, root: Option<&Path>) {
         let root = root.map(|root| root.canonicalize().unwrap_or_else(|_| root.into()));
-        for (held, load) in self.running.borrow().iter() {
+        for (held, load) in self.running.lock().iter() {
             if provider_scope::covers(root.as_deref(), held.as_deref())
                 && let Some(load) = load.upgrade()
             {
@@ -242,7 +242,7 @@ impl Scopes {
     }
 
     fn reap(&self, gateway: &vis_gateway_core::Gateway, ttl: Duration, max: usize) -> bool {
-        let mut rows = self.rows.borrow_mut();
+        let mut rows = self.rows.lock();
         let count = rows.len();
         expire(
             &mut rows,
@@ -253,7 +253,7 @@ impl Scopes {
                 gateway.services().events.working(&row.key.session)
                     || row.catalog.workers.is_busy()
                     || row.catalog.workers.is_held()
-                    || Rc::strong_count(&row.catalog) > 1
+                    || Arc::strong_count(&row.catalog) > 1
             },
             |row| gateway.views().owns_open_extension_view(&row.key.session),
         );
@@ -304,7 +304,7 @@ fn approved_names(rows: &[(Value, bool)]) -> BTreeSet<String> {
 }
 
 impl Installed {
-    pub(super) fn schedule_scope_reaper(self: &Rc<Self>) {
+    pub(super) fn schedule_scope_reaper(self: &Arc<Self>) {
         let limit = |name, default| {
             env::var(name)
                 .ok()
@@ -320,7 +320,7 @@ impl Installed {
         if period.is_zero() || (ttl.is_zero() && max == 0) {
             return;
         }
-        let weak = Rc::downgrade(self);
+        let weak = Arc::downgrade(self);
         crate::server::spawn_local(Box::pin(async move {
             while Self::reap_after(&weak, period, ttl, max).await {}
         }));
@@ -332,7 +332,7 @@ impl Installed {
         let Some(host) = weak.upgrade() else {
             return false;
         };
-        let gateway = host.gateway.borrow().upgrade();
+        let gateway = host.gateway.lock().upgrade();
         let Some(gw) = gateway else {
             return false;
         };
@@ -364,7 +364,7 @@ impl Installed {
     /// read the approvals, no package keeps running.
     pub(super) async fn stop_unapproved(&self) {
         let held = {
-            let mut held = self.extension_scopes.held.borrow_mut();
+            let mut held = self.extension_scopes.held.lock();
             held.retain(|(_, workers)| workers.upgrade().is_some_and(|row| row.is_held()));
             held.clone()
         };
@@ -383,7 +383,7 @@ impl Installed {
         facts: &SessionFacts,
         sources: ConfigSources,
         runtime: Arc<Package>,
-    ) -> io::Result<Rc<Catalog>> {
+    ) -> io::Result<Arc<Catalog>> {
         let root = facts.root.as_ref().map(PathBuf::from);
         self.extension_scope(&facts.session.id, root, sources, runtime)
             .await
@@ -395,7 +395,7 @@ impl Installed {
         root: Option<PathBuf>,
         sources: ConfigSources,
         runtime: Arc<Package>,
-    ) -> vis_gateway_core::ports::LocalBoxFuture<'a, io::Result<Rc<Catalog>>> {
+    ) -> vis_gateway_core::ports::LocalBoxFuture<'a, io::Result<Arc<Catalog>>> {
         Box::pin(async move {
             let resources = self
                 .resources
@@ -411,7 +411,7 @@ impl Installed {
             let _load = scopes.loading.lock(sid).await;
             if let Some(catalog) = scopes
                 .rows
-                .borrow_mut()
+                .lock()
                 .iter_mut()
                 .find(|row| row.key == key && row.catalog.workers.is_active())
                 .map(|row| {
@@ -428,7 +428,7 @@ impl Installed {
                 let held = row.key.root != key.root
                     && row.key.sources == key.sources
                     && row.key.runtime == key.runtime
-                    && Rc::strong_count(&row.catalog) > 1;
+                    && Arc::strong_count(&row.catalog) > 1;
                 row.key != key && (other || held)
             });
             let load = async || {
@@ -441,7 +441,7 @@ impl Installed {
                     gateway: if sid.is_empty() && key.root.is_some() {
                         Weak::new()
                     } else {
-                        self.gateway.borrow().clone()
+                        self.gateway.lock().clone()
                     },
                 };
                 let report = Workers::load_report(
@@ -468,21 +468,21 @@ impl Installed {
                     workers.filter_tools(&filters);
                 }
             }
-            crate::host::extensions::rebuild::start(&self.gateway.borrow());
-            let catalog = Rc::new(Catalog {
-                workers: Rc::new(workers),
+            crate::host::extensions::rebuild::start(&self.gateway.lock());
+            let catalog = Arc::new(Catalog {
+                workers: Arc::new(workers),
                 context_digest: extension_digest(&declarations),
                 declarations,
                 failed,
                 attachments,
-                prompts: RefCell::default(),
+                prompts: Lock::default(),
             });
             scopes.keep(key, catalog.clone());
             Ok(catalog)
         })
     }
 
-    async fn command_scope(&self, facts: &SessionFacts) -> Result<Option<Rc<Catalog>>, ApiError> {
+    async fn command_scope(&self, facts: &SessionFacts) -> Result<Option<Arc<Catalog>>, ApiError> {
         let id = &facts.session.runtime_id;
         let Some(package) = self.package(id) else {
             return Ok(None);
@@ -635,7 +635,7 @@ impl Installed {
     pub(crate) async fn release_extension_session(&self, sid: &str) {
         self.extension_scopes.release(sid).await;
         self.provider_scopes.release(sid);
-        let gateway = self.gateway.borrow().upgrade();
+        let gateway = self.gateway.lock().upgrade();
         if let Some(gw) = gateway {
             gw.views().retire_extension_views(&gw, Some(sid)).await;
         }
@@ -648,7 +648,7 @@ impl Installed {
             };
             if self
                 .gateway
-                .borrow()
+                .lock()
                 .upgrade()
                 .is_some_and(|gw| gw.services().events.working(sid))
             {
@@ -779,12 +779,12 @@ mod tests {
                 runtime: PathBuf::from("/runtime"),
                 sources: ConfigSources::default(),
             },
-            catalog: Rc::new(Catalog {
-                workers: Rc::default(),
+            catalog: Arc::new(Catalog {
+                workers: Arc::default(),
                 declarations: Vec::new(),
                 failed: Vec::new(),
                 attachments: AttachmentOwner::default(),
-                prompts: RefCell::default(),
+                prompts: Lock::default(),
                 context_digest: Value::Null,
             }),
             used,
@@ -814,13 +814,14 @@ mod tests {
 
     #[tokio::test]
     async fn a_reload_starts_a_running_load_again_and_waits_for_none() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
         use std::task::{Context, Poll, Waker};
 
         let scopes = Scopes::default();
-        let (starts, gate) = (Cell::new(0), Notify::new());
+        let (starts, gate) = (AtomicUsize::new(0), Notify::new());
         let load = async || {
-            starts.set(starts.get() + 1);
-            let start = starts.get();
+            starts.fetch_add(1, Ordering::SeqCst);
+            let start = starts.load(Ordering::SeqCst);
             gate.notified().await;
             start
         };
@@ -830,7 +831,7 @@ mod tests {
         assert!(run.as_mut().poll(&mut cx).is_pending());
         scopes.reload(Some(Path::new("/vis-test/two")));
         assert!(run.as_mut().poll(&mut cx).is_pending());
-        assert_eq!(starts.get(), 1);
+        assert_eq!(starts.load(Ordering::SeqCst), 1);
         // The load ends at the same time as the reload: its result is old.
         scopes.reload(Some(root));
         gate.notify_one();
@@ -842,14 +843,11 @@ mod tests {
         let scopes = Scopes::default();
         let root = Some("/tmp/worktree");
         for sid in ["", "one", "two"] {
-            scopes
-                .rows
-                .borrow_mut()
-                .push(row(sid, root, Instant::now()));
+            scopes.rows.lock().push(row(sid, root, Instant::now()));
         }
         scopes.release("one").await;
         let path = Some(Path::new("/tmp/worktree"));
-        assert_eq!(kept(&scopes.rows.borrow()), [("", path), ("two", path)]);
+        assert_eq!(kept(&scopes.rows.lock()), [("", path), ("two", path)]);
     }
 
     #[test]
@@ -926,7 +924,7 @@ mod tests {
             store: store.clone(),
             home: home.clone(),
             configuration: vis_gateway_core::services::Configuration {
-                files: Rc::new(crate::config::NativeConfigFiles::default()),
+                files: Arc::new(crate::config::NativeConfigFiles::default()),
                 paths: vis_config::ConfigPaths {
                     home: home.to_str().unwrap().into(),
                     root: None,
@@ -946,7 +944,7 @@ mod tests {
             shells: Default::default(),
             shell_context: Default::default(),
             resource_cache: Default::default(),
-            gateway: RefCell::default(),
+            gateway: Lock::default(),
             provider_scopes: Default::default(),
             automation_runtimes: Default::default(),
             extension_reload: Default::default(),
@@ -955,11 +953,11 @@ mod tests {
         };
         let held = row("turn", None, Instant::now());
         let catalog = held.catalog.clone();
-        host.extension_scopes.rows.borrow_mut().push(held);
+        host.extension_scopes.rows.lock().push(held);
         // The startup load ran while resumed turns held their scopes and stopped their hooks.
         host.reload_extensions(None, false).await.unwrap();
-        assert!(Rc::ptr_eq(
-            &host.extension_scopes.rows.borrow()[0].catalog,
+        assert!(Arc::ptr_eq(
+            &host.extension_scopes.rows.lock()[0].catalog,
             &catalog
         ));
         let config = home.join("config.yml");
@@ -967,13 +965,13 @@ mod tests {
         fs::write(&config, invalid).unwrap();
         assert!(host.reload_extensions(None, true).await.is_err());
         assert_eq!(fs::read_to_string(&config).unwrap(), invalid);
-        assert!(Rc::ptr_eq(
-            &host.extension_scopes.rows.borrow()[0].catalog,
+        assert!(Arc::ptr_eq(
+            &host.extension_scopes.rows.lock()[0].catalog,
             &catalog
         ));
         fs::remove_file(config).unwrap();
         host.reload_extensions(None, true).await.unwrap();
-        assert!(host.extension_scopes.rows.borrow().is_empty());
+        assert!(host.extension_scopes.rows.lock().is_empty());
         drop(host);
         drop(store);
         worker.join().unwrap();

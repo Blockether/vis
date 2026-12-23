@@ -1,7 +1,7 @@
 //! `session_order` decides how `GET /v1/sessions` sorts and pages.
 
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, rc::Rc};
+use std::{collections::BTreeMap, sync::Arc};
 use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request,
     ports::Readiness,
@@ -94,13 +94,13 @@ fn get(order: Option<&'static str>, path: &str) -> Value {
             ..Config::default()
         },
         Ports {
-            clock: Rc::new(ManualClock::default()),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::default()),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
-            store: Rc::new(Host(order)),
+            store: Arc::new(Host(order)),
             ..Services::default()
         },
     );

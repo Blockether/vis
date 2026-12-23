@@ -1,14 +1,13 @@
 use std::{
-    cell::RefCell,
     fmt::Write as _,
     future::poll_fn,
     net::IpAddr,
     pin::Pin,
-    rc::Rc,
     sync::Arc,
     task::{Context, Poll},
     time::{Duration, Instant},
 };
+use vis_codec::lock::Lock;
 
 use http::{HeaderName, HeaderValue, Uri};
 use hyper_util::client::proxy::matcher::Matcher;
@@ -38,7 +37,7 @@ impl std::fmt::Debug for Client {
     }
 }
 
-type Pool = Rc<RefCell<Vec<Idle>>>;
+type Pool = Arc<Lock<Vec<Idle>>>;
 
 struct Idle {
     origin: String,
@@ -85,7 +84,7 @@ pub(super) struct Lease {
 impl Lease {
     /// Keep the connection. `tail` is what the last reply still has to send.
     pub(super) fn idle(self, tail: Body) {
-        let mut pool = self.pool.borrow_mut();
+        let mut pool = self.pool.lock();
         if pool.len() == POOL_LIMIT {
             pool.remove(0);
         }
@@ -244,7 +243,7 @@ impl Client {
     }
 
     fn checkout(&self, origin: &str) -> Option<Idle> {
-        let mut pool = self.pool.borrow_mut();
+        let mut pool = self.pool.lock();
         pool.retain(|entry| entry.since.elapsed() < IDLE);
         let index = pool.iter().rposition(|entry| entry.origin == origin)?;
         Some(pool.remove(index))

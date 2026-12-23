@@ -250,15 +250,15 @@ mod tests {
         ports::Readiness,
         testing::{CountedIds, InlineSpawner, ManualClock, ready},
     };
-    use std::rc::Rc;
+    use std::sync::Arc;
 
     fn gateway() -> Gateway {
         Gateway::new(
             Config::default(),
             Ports {
-                clock: Rc::new(ManualClock::default()),
-                random: Rc::new(CountedIds::default()),
-                spawner: Rc::new(InlineSpawner),
+                clock: Arc::new(ManualClock::default()),
+                random: Arc::new(CountedIds::default()),
+                spawner: Arc::new(InlineSpawner),
             },
             Readiness::Ready,
         )

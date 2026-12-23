@@ -1,5 +1,6 @@
 use serde_json::{Value, json};
-use std::{cell::RefCell, rc::Rc};
+use std::sync::Arc;
+use vis_codec::lock::Lock;
 use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request, Response,
     ports::Readiness,
@@ -15,7 +16,7 @@ const OTHER: &str = "00000000-0000-4000-8000-000000000066";
 /// The store side: the rows a session saved, kept in memory.
 #[derive(Default)]
 struct Host {
-    rows: RefCell<Vec<SecretRow>>,
+    rows: Lock<Vec<SecretRow>>,
 }
 
 impl Store for Host {
@@ -62,7 +63,7 @@ impl Store for Host {
         Box::pin(async move {
             Ok(self
                 .rows
-                .borrow()
+                .lock()
                 .iter()
                 .filter(|row| row.session.as_deref().is_none_or(|id| id == session))
                 .cloned()
@@ -71,14 +72,14 @@ impl Store for Host {
     }
 
     fn secret_put(&self, row: SecretRow) -> StoreFuture<'_, ()> {
-        let mut rows = self.rows.borrow_mut();
+        let mut rows = self.rows.lock();
         rows.retain(|have| have.session != row.session || have.name != row.name);
         rows.push(row);
         Box::pin(async { Ok(()) })
     }
 
     fn secret_delete(&self, session: Option<String>, name: String) -> StoreFuture<'_, bool> {
-        let mut rows = self.rows.borrow_mut();
+        let mut rows = self.rows.lock();
         let before = rows.len();
         rows.retain(|row| row.session != session || row.name != name);
         let gone = rows.len() != before;
@@ -86,16 +87,16 @@ impl Store for Host {
     }
 }
 
-fn build(host: &Rc<Host>) -> Gateway {
+fn build(host: &Arc<Host>) -> Gateway {
     Gateway::with_services(
         Config {
             token: "test-token".into(),
             ..Config::default()
         },
         Ports {
-            clock: Rc::new(ManualClock::default()),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::default()),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
@@ -133,7 +134,7 @@ fn secrets_route(name: &str) -> String {
 
 #[test]
 fn a_stored_secret_is_listed_without_its_value() {
-    let host = Rc::new(Host::default());
+    let host = Arc::new(Host::default());
     let first = build(&host);
     let (status, info) = call(
         &first,
@@ -154,12 +155,12 @@ fn a_stored_secret_is_listed_without_its_value() {
     assert_eq!(secrets[0]["name"], "API_TOKEN");
     vis_testkit::assert_schema("gateway", "secret_list", &listed.1);
     // The store keeps the value; only answers leave it out.
-    assert_eq!(host.rows.borrow()[0].value, "s3cret-token-value");
+    assert_eq!(host.rows.lock()[0].value, "s3cret-token-value");
 }
 
 #[test]
 fn a_global_secret_reaches_another_session_and_can_be_dropped() {
-    let host = Rc::new(Host::default());
+    let host = Arc::new(Host::default());
     let first = build(&host);
     let (status, info) = call(
         &first,
@@ -178,12 +179,12 @@ fn a_global_secret_reaches_another_session_and_can_be_dropped() {
     assert_eq!(dropped.1, json!(true));
     let again = call(&fresh, "DELETE", &secrets_route("DATABASE_URL"), None);
     assert_eq!(again.1, json!(false));
-    assert!(host.rows.borrow().is_empty());
+    assert!(host.rows.lock().is_empty());
 }
 
 #[test]
 fn bad_requests_are_refused() {
-    let host = Rc::new(Host::default());
+    let host = Arc::new(Host::default());
     let first = build(&host);
     let missing = call(
         &first,

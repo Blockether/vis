@@ -1,5 +1,6 @@
 use crate::{ApiError, Gateway, Method, Params, Request, Response, services::ApiFuture};
 use serde_json::{Value, json};
+use std::sync::atomic::Ordering;
 
 pub(super) const ROUTES: super::Area = &[
     (Method::Post, "/v1/web/launches", mint),
@@ -34,7 +35,7 @@ fn mint<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
             .replace('/', "_");
         let now = g.ports.clock.wall_ms();
         let expires = now.saturating_add(TTL_MS);
-        let mut codes = g.launches.borrow_mut();
+        let mut codes = g.launches.lock();
         codes.retain(|_, expiry| *expiry > now);
         if codes.len() >= 1024 {
             return Err(ApiError::new(
@@ -58,7 +59,7 @@ fn redeem<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
             .await
             .ok()
             .and_then(|body| body["code"].as_str().map(|s| s.trim().to_owned()));
-        let expiry = code.and_then(|code| g.launches.borrow_mut().remove(&code));
+        let expiry = code.and_then(|code| g.launches.lock().remove(&code));
         if !expiry.is_some_and(|expires| expires > g.ports.clock.wall_ms()) {
             return Err(ApiError::new(
                 404,
@@ -68,7 +69,7 @@ fn redeem<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
         }
         // A browser can suspend a tab and has no process lease. Keep its gateway
         // available for reloads until the operator stops it.
-        g.web_opened.set(true);
+        g.web_opened.store(true, Ordering::SeqCst);
         let mut grant =
             json!({"gateway_id":g.id,"token":g.config.token,"require_token":g.requires_token()});
         if let Some(name) = g.status().await.get("machine_name") {
@@ -302,11 +303,11 @@ mod tests {
         ports::Readiness,
         testing::{CountedIds, InlineSpawner, ManualClock, ready},
     };
-    use std::rc::Rc;
+    use std::sync::Arc;
 
     #[test]
     fn launch_needs_a_secret_and_redeems_only_once_before_expiry() {
-        let clock = Rc::new(ManualClock::new(500));
+        let clock = Arc::new(ManualClock::new(500));
         let g = Gateway::new(
             Config {
                 managed: true,
@@ -315,8 +316,8 @@ mod tests {
             },
             Ports {
                 clock: clock.clone(),
-                random: Rc::new(CountedIds::default()),
-                spawner: Rc::new(InlineSpawner),
+                random: Arc::new(CountedIds::default()),
+                spawner: Arc::new(InlineSpawner),
             },
             Readiness::Ready,
         );

@@ -27,7 +27,8 @@ fn a_seal_checks_generation_eval_and_revision() {
     }
 }
 
-use std::cell::Cell;
+use std::sync::atomic::{AtomicBool, Ordering};
+use vis_codec::lock::Lock;
 use vis_gateway_core::{
     Config, Ports as GatewayPorts,
     ports::{LocalBoxFuture, Readiness, Spawner},
@@ -71,7 +72,7 @@ impl Spawner for LocalSpawner {
 
 type ViewLog = Vec<(String, vis_events::Kind, Value, bool)>;
 #[derive(Default)]
-struct Views(vis_events::Hub, RefCell<ViewLog>);
+struct Views(vis_events::Hub, Lock<ViewLog>);
 impl Events for Views {
     fn hub(&self) -> &vis_events::Hub {
         &self.0
@@ -84,7 +85,7 @@ impl Events for Views {
         fields: vis_events::Fields,
         durable: bool,
     ) -> ApiFuture<'a, ()> {
-        self.1.borrow_mut().push((
+        self.1.lock().push((
             sid.unwrap_or_default().into(),
             kind,
             Value::Object(fields),
@@ -94,26 +95,26 @@ impl Events for Views {
     }
 }
 
-fn gateway() -> (Rc<Gateway>, Rc<ManualClock>, Rc<Views>) {
-    gateway_with_store(Rc::new(StoreStub))
+fn gateway() -> (Arc<Gateway>, Arc<ManualClock>, Arc<Views>) {
+    gateway_with_store(Arc::new(StoreStub))
 }
 
-fn gateway_with_store(store: Rc<dyn Store>) -> (Rc<Gateway>, Rc<ManualClock>, Rc<Views>) {
-    gateway_with_turn(store, Rc::new(ActiveTurn::default()))
+fn gateway_with_store(store: Arc<dyn Store>) -> (Arc<Gateway>, Arc<ManualClock>, Arc<Views>) {
+    gateway_with_turn(store, Arc::new(ActiveTurn::default()))
 }
 
 fn gateway_with_turn(
-    store: Rc<dyn Store>,
-    turns: Rc<ActiveTurn>,
-) -> (Rc<Gateway>, Rc<ManualClock>, Rc<Views>) {
-    let clock = Rc::new(ManualClock::new(1));
-    let views = Rc::new(Views::default());
+    store: Arc<dyn Store>,
+    turns: Arc<ActiveTurn>,
+) -> (Arc<Gateway>, Arc<ManualClock>, Arc<Views>) {
+    let clock = Arc::new(ManualClock::new(1));
+    let views = Arc::new(Views::default());
     let gateway = Gateway::with_services(
         Config::default(),
         GatewayPorts {
             clock: clock.clone(),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(LocalSpawner),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(LocalSpawner),
         },
         Readiness::Ready,
         Services {
@@ -123,7 +124,7 @@ fn gateway_with_turn(
             ..Services::default()
         },
     );
-    (Rc::new(gateway), clock, views)
+    (Arc::new(gateway), clock, views)
 }
 
 #[derive(Debug)]
@@ -215,7 +216,7 @@ impl HostCalls for Echo {
     }
 }
 
-fn setup(gw: &Rc<Gateway>, native: Arc<dyn HostCalls>) -> (Bridge, ScopeControl, Rc<Catalog>) {
+fn setup(gw: &Arc<Gateway>, native: Arc<dyn HostCalls>) -> (Bridge, ScopeControl, Arc<Catalog>) {
     let bindings = Bindings::from_client(gw, "session");
     let catalog = crate::host::runtime::catalog::CatalogCache::default()
         .resolve(
@@ -225,7 +226,7 @@ fn setup(gw: &Rc<Gateway>, native: Arc<dyn HostCalls>) -> (Bridge, ScopeControl,
         )
         .unwrap();
     let (bridge, scope) = start(super::Ports {
-        gateway: Rc::downgrade(gw),
+        gateway: Arc::downgrade(gw),
         session: "session".into(),
         activation: "activation".into(),
         namespace: Namespace("ns".into()),
@@ -236,13 +237,13 @@ fn setup(gw: &Rc<Gateway>, native: Arc<dyn HostCalls>) -> (Bridge, ScopeControl,
     (bridge, scope, catalog)
 }
 
-fn worker(gw: &Rc<Gateway>, native: Arc<dyn HostCalls>, active: Rc<Cell<bool>>) -> Bridge {
+fn worker(gw: &Arc<Gateway>, native: Arc<dyn HostCalls>, active: Arc<AtomicBool>) -> Bridge {
     let (bridge, scope, catalog) = setup(gw, native);
     scope.set(Some(EvalScope {
         ticket: TICKET,
         block: CallId("block".into()),
         catalog,
-        current: Rc::new(move || active.get()),
+        current: Arc::new(move || active.load(Ordering::SeqCst)),
     }));
     bridge
 }
@@ -263,9 +264,9 @@ async fn steering_returns_pending_shells_without_cancelling_or_restarting_them()
     }
     tokio::task::LocalSet::new()
         .run_until(async {
-            let turn = Rc::new(ActiveTurn::default());
-            let (gw, _, _) = gateway_with_turn(Rc::new(StoreStub), turn.clone());
-            let bridge = worker(&gw, Arc::new(PendingShell), Rc::new(Cell::new(true)));
+            let turn = Arc::new(ActiveTurn::default());
+            let (gw, _, _) = gateway_with_turn(Arc::new(StoreStub), turn.clone());
+            let bridge = worker(&gw, Arc::new(PendingShell), Arc::new(AtomicBool::new(true)));
             let (tx, mut rx) = mpsc::unbounded_channel();
             let args =
                 json!({"handles":[{"id":"p1", "token":"own"}],"timeout":30,"steerable":true});
@@ -311,7 +312,7 @@ async fn attachment_chunks_fit_the_wire_and_read_the_file_once() {
                     release: SyncMutex::new(held),
                     started,
                 }),
-                Rc::new(Cell::new(true)),
+                Arc::new(AtomicBool::new(true)),
             );
             let (tx, mut rx) = mpsc::unbounded_channel();
             let mut target = json!("large.wav");
@@ -353,7 +354,7 @@ async fn fake_peer_replies_out_of_order_and_rechecks_lost_grants() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let (gw, _, _) = gateway();
-            let active = Rc::new(Cell::new(true));
+            let active = Arc::new(AtomicBool::new(true));
             let (release, held) = std::sync::mpsc::channel();
             let (started, mut running) = mpsc::unbounded_channel();
             let bridge = worker(
@@ -371,7 +372,7 @@ async fn fake_peer_replies_out_of_order_and_rechecks_lost_grants() {
             let (id, result) = finish(&mut rx).await;
             assert_eq!((id, result.unwrap()), (2, json!("fast")));
             assert_eq!(running.recv().await.as_deref(), Some("fast"));
-            active.set(false);
+            active.store(false, Ordering::SeqCst);
             release.send(()).unwrap();
             let (id, result) = finish(&mut rx).await;
             assert_eq!((id, result.unwrap_err().status), (1, 409));
@@ -402,7 +403,7 @@ async fn replacing_eval_scope_does_not_adopt_an_in_flight_result() {
                     ticket: TICKET,
                     block: CallId(block.into()),
                     catalog: catalog.clone(),
-                    current: Rc::new(|| true),
+                    current: Arc::new(|| true),
                 }))
             };
             install("first");
@@ -432,7 +433,7 @@ async fn client_grant_revocation_rejects_later_calls_in_the_same_eval() {
         register("original");
         let (_, held) = std::sync::mpsc::channel();
         let (started, _) = mpsc::unbounded_channel();
-        let bridge = worker(&gw, Arc::new(Echo { release: SyncMutex::new(held), started }), Rc::new(Cell::new(true)));
+        let bridge = worker(&gw, Arc::new(Echo { release: SyncMutex::new(held), started }), Arc::new(AtomicBool::new(true)));
         let (tx, mut rx) = mpsc::unbounded_channel();
         send(&bridge, &tx, 1, "fixture.echo", json!({}));
         assert!(matches!(event(&mut rx).await, Event::Park(1, true)));
@@ -464,7 +465,7 @@ async fn native_mutations_follow_arrival_order_without_blocking_independent_read
                     release: SyncMutex::new(held),
                     started,
                 }),
-                Rc::new(Cell::new(true)),
+                Arc::new(AtomicBool::new(true)),
             );
             let (tx, mut rx) = mpsc::unbounded_channel();
             send(
@@ -539,11 +540,11 @@ async fn full_admission_does_not_open_wait_credit() {
 #[tokio::test]
 async fn steering_returns_the_open_app_without_consuming_events() {
     tokio::task::LocalSet::new().run_until(async {
-        let turn = Rc::new(ActiveTurn::default());
-        let (gw, _, _) = gateway_with_turn(Rc::new(StoreStub), turn.clone());
+        let turn = Arc::new(ActiveTurn::default());
+        let (gw, _, _) = gateway_with_turn(Arc::new(StoreStub), turn.clone());
         let (_, held) = std::sync::mpsc::channel();
         let (started, _) = mpsc::unbounded_channel();
-        let bridge = worker(&gw, Arc::new(Echo { release: SyncMutex::new(held), started }), Rc::new(Cell::new(true)));
+        let bridge = worker(&gw, Arc::new(Echo { release: SyncMutex::new(held), started }), Arc::new(AtomicBool::new(true)));
         let (tx, mut rx) = mpsc::unbounded_channel();
         send(&bridge, &tx, 1, "session.app_open", json!({"view":{"title":"Watcher","placement":"attachment","nodes":[{"id":"label","type":"heading","text":"Hello"}]}}));
         let opened = finish(&mut rx).await.1.unwrap();
@@ -563,7 +564,7 @@ async fn apps_are_generation_owned_and_media_uses_the_view_port() {
         let (gw, _, _) = gateway();
         let (_, held) = std::sync::mpsc::channel();
         let (started, _) = mpsc::unbounded_channel();
-        let bridge = worker(&gw, Arc::new(Echo { release: SyncMutex::new(held), started }), Rc::new(Cell::new(true)));
+        let bridge = worker(&gw, Arc::new(Echo { release: SyncMutex::new(held), started }), Arc::new(AtomicBool::new(true)));
         let (tx, mut rx) = mpsc::unbounded_channel();
         send(&bridge, &tx, 1, "session.app_open", json!({"view":{"title":"A session app","placement":"attachment","nodes":[{"id":"label","type":"heading","text":"Hello"}]}}));
         let opened = finish(&mut rx).await.1.unwrap();
@@ -589,20 +590,20 @@ async fn a_revoked_callback_cannot_close_a_view_after_loading_it() {
 
     #[derive(Default)]
     struct ViewStore {
-        row: RefCell<Option<ViewRecord>>,
-        gate: RefCell<Option<tokio::sync::oneshot::Receiver<()>>>,
+        row: Lock<Option<ViewRecord>>,
+        gate: Lock<Option<tokio::sync::oneshot::Receiver<()>>>,
         entered: Notify,
     }
 
     impl Store for ViewStore {
         fn view_get(&self, _: Option<String>, _: String) -> StoreFuture<'_, Option<ViewRecord>> {
-            let gate = self.gate.borrow_mut().take();
+            let gate = self.gate.lock().take();
             Box::pin(async move {
                 if let Some(gate) = gate {
                     self.entered.notify_one();
                     gate.await.unwrap();
                 }
-                Ok(self.row.borrow().clone())
+                Ok(self.row.lock().clone())
             })
         }
 
@@ -613,14 +614,14 @@ async fn a_revoked_callback_cannot_close_a_view_after_loading_it() {
     }
 
     tokio::task::LocalSet::new().run_until(async {
-        let store = Rc::new(ViewStore::default());
+        let store = Arc::new(ViewStore::default());
         let (original, _, _) = gateway_with_store(store.clone());
         let opened = original.views().guest_app_open(&original, "session", "gen", json!({
             "title":"App", "placement":"attachment", "nodes":[{"id":"label","type":"heading","text":"Hello"}]
         })).await.unwrap();
         let id = opened["view_id"].as_str().unwrap();
         let (gw, _, views) = gateway_with_store(store.clone());
-        let active = Rc::new(Cell::new(true));
+        let active = Arc::new(AtomicBool::new(true));
         let (_, held) = std::sync::mpsc::channel();
         let (started, _) = mpsc::unbounded_channel();
         let bridge = worker(&gw, Arc::new(Echo { release: SyncMutex::new(held), started }), active.clone());
@@ -630,11 +631,11 @@ async fn a_revoked_callback_cannot_close_a_view_after_loading_it() {
         let close = json!({"view_id":id,"operation":"close"});
         send(&bridge, &tx, 1, "session.app_operation", close.clone());
         tokio::time::timeout(Duration::from_secs(2), store.entered.notified()).await.unwrap();
-        active.set(false);
+        active.store(false, Ordering::SeqCst);
         release.send(()).unwrap();
         assert_eq!(finish(&mut rx).await.1.unwrap_err().status, 409);
-        assert!(views.1.borrow().is_empty());
-        assert!(store.row.borrow().as_ref().unwrap().result.is_none());
+        assert!(views.1.lock().is_empty());
+        assert!(store.row.lock().as_ref().unwrap().result.is_none());
         assert_eq!(gw.views().guest_app_operation(&gw, ("session", "activation"), "gen", close, &|_| {}, &|| Ok(())).await.unwrap()["is_open"], false);
     }).await;
 }
@@ -645,16 +646,16 @@ async fn real_input_credits_park_and_closes_on_interrupt() {
         let (gw, clock, views) = gateway();
         let (_, held) = std::sync::mpsc::channel();
         let (started, _) = mpsc::unbounded_channel();
-        let bridge = worker(&gw, Arc::new(Echo { release: SyncMutex::new(held), started }), Rc::new(Cell::new(true)));
+        let bridge = worker(&gw, Arc::new(Echo { release: SyncMutex::new(held), started }), Arc::new(AtomicBool::new(true)));
         let (tx, mut rx) = mpsc::unbounded_channel();
         let request = json!({"request":{"title":"A private question", "nodes":[{"id":"answer","type":"plaintext","label":"Answer"}], "timeout_ms":100}});
         send(&bridge, &tx, 1, "session.ask_form", json!({"request":{"title":false}}));
         let Event::Park(1, false) = event(&mut rx).await else { panic!("invalid input opened park credit") };
         assert_eq!(finish(&mut rx).await.1.unwrap_err().status, 400);
-        assert!(views.1.borrow().is_empty());
+        assert!(views.1.lock().is_empty());
         send(&bridge, &tx, 2, "session.ask_form", request.clone());
         let Event::Park(2, true) = event(&mut rx).await else { panic!("the opened form did not start a wait") };
-        assert_eq!(views.1.borrow().len(), 1);
+        assert_eq!(views.1.lock().len(), 1);
         tokio::task::yield_now().await;
         clock.advance(100);
         let answer = finish(&mut rx).await.1.unwrap();
@@ -664,7 +665,7 @@ async fn real_input_credits_park_and_closes_on_interrupt() {
         assert!(matches!(event(&mut rx).await, Event::Park(3, true)));
         drop(bridge);
         tokio::time::timeout(Duration::from_secs(3), async {
-            while !views.1.borrow().iter().any(|(_, kind, fields, _)| {
+            while !views.1.lock().iter().any(|(_, kind, fields, _)| {
                 *kind == vis_events::Kind::ViewClose && fields["result"]["reason"] == "interrupted"
             }) { tokio::task::yield_now().await; }
         }).await.unwrap();

@@ -8,6 +8,7 @@ use std::{
     fmt,
     sync::Arc,
 };
+use vis_codec::lock::Lock;
 
 #[derive(Debug, Default)]
 struct Snapshot {
@@ -102,7 +103,7 @@ impl FoldSnapshot {
 
 /// Replacing even a same-length selection may change which steps survive.
 #[derive(Debug, Default)]
-pub struct Ledger(std::cell::RefCell<FoldSnapshot>);
+pub struct Ledger(Lock<FoldSnapshot>);
 
 impl Ledger {
     pub fn replace(&self, intents: Vec<Intent>) {
@@ -110,21 +111,20 @@ impl Ledger {
     }
 
     pub fn install(&self, snapshot: FoldSnapshot) {
+        let mut held = self.0.lock();
         // Different branches can have the same stored revision.
-        let revision = self.revision().wrapping_add(1);
-        self.0.replace(FoldSnapshot(snapshot.0, revision));
+        let revision = held.revision().wrapping_add(1);
+        let old = std::mem::replace(&mut *held, FoldSnapshot(snapshot.0, revision));
+        drop(held);
+        drop(old);
     }
 
     pub fn snapshot(&self) -> FoldSnapshot {
-        self.0.borrow().clone()
-    }
-
-    pub fn borrow(&self) -> std::cell::Ref<'_, Vec<Intent>> {
-        std::cell::Ref::map(self.0.borrow(), |snapshot| &snapshot.0.intents)
+        self.0.lock().clone()
     }
 
     pub fn revision(&self) -> u64 {
-        self.0.borrow().revision()
+        self.0.lock().revision()
     }
 }
 
@@ -860,7 +860,7 @@ mod tests {
             assert!(Arc::ptr_eq(&first.visibility().index, &visible.index));
             let last = visible.owner(count, None).unwrap();
             assert_eq!(visible.index(last), Some(visible.intents().len() - 1));
-            let mut next = folds.borrow().clone();
+            let mut next = folds.snapshot().intents().to_vec();
             next[0].turns.clear();
             folds.replace(next);
             let latest = folds.snapshot();

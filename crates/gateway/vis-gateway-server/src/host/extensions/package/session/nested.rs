@@ -2,18 +2,18 @@
 
 use super::*;
 use std::{
-    cell::RefCell,
     collections::HashMap,
-    rc::{Rc, Weak},
+    sync::{Arc, Weak},
 };
 use tokio::sync::{mpsc, oneshot};
+use vis_codec::lock::Lock;
 use vis_gateway_core::ApiError;
 use vis_guest::HostResult;
 use vis_guest::native::{CallbackCancel, HostFailure};
 
 const MAX_DEPTH: usize = 16;
 type Chain = Vec<(usize, CallId)>;
-pub(super) type Chains = Rc<RefCell<HashMap<CallId, Chain>>>;
+pub(super) type Chains = Arc<Lock<HashMap<CallId, Chain>>>;
 
 pub(super) struct Scope<'a> {
     pub session: Option<&'a str>,
@@ -69,7 +69,7 @@ pub(super) async fn invoke(
         .find(|(owner, _)| *owner == export.worker)
         .map(|(_, id)| id.clone());
     ancestors.push((export.worker, call.clone()));
-    scope.chains.borrow_mut().insert(call.clone(), ancestors);
+    scope.chains.lock().insert(call.clone(), ancestors);
     let _guard = ChainGuard(scope.chains, call.clone());
     let mut context =
         vis_engine::context::SessionContext::extension(scope.session.unwrap_or_default());
@@ -128,7 +128,7 @@ pub(super) async fn invoke(
 struct ChainGuard<'a>(&'a Chains, CallId);
 impl Drop for ChainGuard<'_> {
     fn drop(&mut self) {
-        self.0.borrow_mut().remove(&self.1);
+        self.0.lock().remove(&self.1);
     }
 }
 
@@ -156,7 +156,7 @@ struct Session {
     active: Active,
     chains: Chains,
     workers: Vec<Weak<Worker>>,
-    tools: Rc<BTreeMap<String, Export>>,
+    tools: Arc<BTreeMap<String, Export>>,
 }
 
 impl Dispatcher {
@@ -173,12 +173,12 @@ impl Dispatcher {
     }
 
     pub(super) fn start(self, extensions: &Extensions) {
-        let state = Rc::new(Session {
+        let state = Arc::new(Session {
             sid: extensions.session.clone(),
             active: extensions.active.clone(),
-            chains: Rc::clone(&extensions.chains),
-            workers: extensions.workers.iter().map(Rc::downgrade).collect(),
-            tools: Rc::clone(&extensions.tools),
+            chains: Arc::clone(&extensions.chains),
+            workers: extensions.workers.iter().map(Arc::downgrade).collect(),
+            tools: Arc::clone(&extensions.tools),
         });
         let mut rx = self.1;
         crate::server::spawn_local(Box::pin(async move {
@@ -191,7 +191,7 @@ impl Dispatcher {
                 reply,
             }) = rx.recv().await
             {
-                let state = Rc::clone(&state);
+                let state = Arc::clone(&state);
                 crate::server::spawn_local(Box::pin(async move {
                     if cancel.is_cancelled() {
                         return;
@@ -213,8 +213,7 @@ impl Dispatcher {
 impl Door {
     /// Bind the door to the worker at `index` of the session.
     pub(super) fn place(&self, index: usize) {
-        self.worker
-            .store(index, std::sync::atomic::Ordering::Relaxed);
+        self.worker.store(index, Ordering::Relaxed);
     }
 
     pub(super) fn call(
@@ -240,7 +239,7 @@ impl Door {
         let (reply, result) = oneshot::channel();
         self.tx
             .try_send(Invocation {
-                worker: self.worker.load(std::sync::atomic::Ordering::Relaxed),
+                worker: self.worker.load(Ordering::Relaxed),
                 owner,
                 name,
                 args: HostArguments {
@@ -268,7 +267,7 @@ impl Session {
     ) -> Result<Value, ApiError> {
         let chain = self
             .chains
-            .borrow()
+            .lock()
             .get(owner)
             .filter(|c| c.last().is_some_and(|(worker, _)| *worker == worker_index))
             .cloned()

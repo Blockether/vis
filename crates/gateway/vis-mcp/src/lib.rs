@@ -20,7 +20,14 @@ pub mod stdio;
 
 use features::Features;
 use serde_json::{Value, json};
-use std::{cell::Cell, future::poll_fn, rc::Rc, task::Poll};
+use std::{
+    future::poll_fn,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+    task::Poll,
+};
 use vis_gateway_core::mcp::rpc::invalid_response as invalid;
 use vis_gateway_core::{
     ApiError,
@@ -61,7 +68,7 @@ pub fn challenge_param(header: &str, key: &str) -> Option<String> {
 const PROTOCOL: &str = "2025-11-25";
 const WIRE_LIMIT: usize = 4 * 1024 * 1024;
 
-trait Rpc {
+trait Rpc: Send + Sync {
     fn features(&self) -> &Features;
     fn send<'a>(&'a self, method: &'a str, params: Value, answer: bool) -> ApiFuture<'a, Value>;
     fn send_with_input<'a>(
@@ -89,7 +96,7 @@ trait Rpc {
 /// The next frame of a connection: a new ID when an answer is due, and the
 /// stateless annotation for a modern server.
 fn frame(
-    next: &Cell<u64>,
+    next: &AtomicU64,
     modern: Option<&Features>,
     method: &str,
     params: Value,
@@ -100,8 +107,7 @@ fn frame(
     } else {
         params
     };
-    let id = next.get().saturating_add(1);
-    next.set(id);
+    let id = next.fetch_add(1, Ordering::SeqCst).saturating_add(1);
     let frame = if answer {
         vis_gateway_core::mcp::rpc::request(id, method, params)
     } else {
@@ -111,7 +117,7 @@ fn frame(
 }
 
 struct Connected {
-    rpc: Rc<dyn Rpc>,
+    rpc: Arc<dyn Rpc>,
     catalog: Catalog,
 }
 
@@ -178,7 +184,7 @@ impl Connected {
     }
 }
 
-async fn initialize(rpc: Rc<dyn Rpc>) -> Result<Rc<dyn Connection>, ApiError> {
+async fn initialize(rpc: Arc<dyn Rpc>) -> Result<Arc<dyn Connection>, ApiError> {
     let info = initial_request(&*rpc).await;
     connect_initialized(rpc, info).await
 }
@@ -218,17 +224,17 @@ async fn initial_request(rpc: &dyn Rpc) -> Result<Value, ApiError> {
 }
 
 async fn connect_initialized(
-    rpc: Rc<dyn Rpc>,
+    rpc: Arc<dyn Rpc>,
     info: Result<Value, ApiError>,
-) -> Result<Rc<dyn Connection>, ApiError> {
+) -> Result<Arc<dyn Connection>, ApiError> {
     let catalog = handshake(&*rpc, info).await;
     connected(rpc, catalog)
 }
 
 fn connected(
-    rpc: Rc<dyn Rpc>,
+    rpc: Arc<dyn Rpc>,
     catalog: Result<Catalog, ApiError>,
-) -> Result<Rc<dyn Connection>, ApiError> {
+) -> Result<Arc<dyn Connection>, ApiError> {
     let catalog = match catalog {
         Ok(catalog) => catalog,
         Err(e) if e.status == 401 => Catalog {
@@ -237,7 +243,7 @@ fn connected(
         },
         Err(e) => return Err(e),
     };
-    Ok(Rc::new(Connected { rpc, catalog }))
+    Ok(Arc::new(Connected { rpc, catalog }))
 }
 
 async fn handshake(rpc: &dyn Rpc, info: Result<Value, ApiError>) -> Result<Catalog, ApiError> {
@@ -299,16 +305,16 @@ async fn read_catalog(rpc: &dyn Rpc, info: &Value) -> Result<Catalog, ApiError> 
     Ok(catalog)
 }
 
-struct Busy<'a>(&'a Cell<bool>);
+struct Busy<'a>(&'a AtomicBool);
 impl<'a> Busy<'a> {
-    fn mark(flag: &'a Cell<bool>) -> Self {
-        flag.set(true);
+    fn mark(flag: &'a AtomicBool) -> Self {
+        flag.store(true, Ordering::SeqCst);
         Self(flag)
     }
 }
 impl Drop for Busy<'_> {
     fn drop(&mut self) {
-        self.0.set(false);
+        self.0.store(false, Ordering::SeqCst);
     }
 }
 

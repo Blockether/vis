@@ -14,13 +14,16 @@ use crate::{
 };
 use serde_json::Value;
 use std::{
-    cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
     future::{Future, poll_fn},
     pin::Pin,
-    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     task::{Context, Poll},
 };
+use vis_codec::lock::Lock;
 use vis_engine::{
     driver::{CallRequest, InputObserver, Provider, ProviderFrame, ProviderStream, Retry, Run},
     provider_failure::{Failure, Recovery},
@@ -255,7 +258,7 @@ impl Timeouts {
 }
 
 /// Counters of the provider traffic, for the host.
-pub trait Observer {
+pub trait Observer: Send + Sync {
     /// Enable aggregate payload counters. Detailed mode also measures JSON fields.
     fn traffic_detail(&self) -> Option<bool> {
         None
@@ -265,7 +268,7 @@ pub trait Observer {
 impl Observer for () {}
 
 #[derive(Clone)]
-pub struct ModelDriver(Rc<Driver>, Option<Rc<warm::Binding>>);
+pub struct ModelDriver(Arc<Driver>, Option<Arc<warm::Binding>>);
 
 impl core::fmt::Debug for ModelDriver {
     fn fmt(&self, out: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -274,51 +277,51 @@ impl core::fmt::Debug for ModelDriver {
 }
 
 struct Driver {
-    config: RefCell<Configured>,
-    live: RefCell<BTreeMap<String, Vec<Model>>>,
+    config: Lock<Configured>,
+    live: Lock<BTreeMap<String, Vec<Model>>>,
     /// Provider rows without accounts. Every change of `config` or `live` clears them.
-    rows: RefCell<Option<Vec<router::Provider>>>,
-    health: Rc<RefCell<Health>>,
+    rows: Lock<Option<Vec<router::Provider>>>,
+    health: Arc<Lock<Health>>,
     /// The health of this driver's project providers: one map per project, shared by
     /// every scoped driver of that project (rule 6).
-    project_health: Option<(BTreeSet<String>, Rc<RefCell<Health>>)>,
+    project_health: Option<(BTreeSet<String>, Arc<Lock<Health>>)>,
     /// The health maps of all projects, keyed by project. Shared with the scoped drivers.
-    projects: Rc<RefCell<BTreeMap<String, Rc<RefCell<Health>>>>>,
-    probes: RefCell<ProbeCache>,
-    windows: RefCell<BTreeMap<String, BTreeMap<&'static str, RateWindow>>>,
-    descriptions: Rc<vision::Descriptions>,
+    projects: Arc<Lock<BTreeMap<String, Arc<Lock<Health>>>>>,
+    probes: Lock<ProbeCache>,
+    windows: Lock<BTreeMap<String, BTreeMap<&'static str, RateWindow>>>,
+    descriptions: Arc<vision::Descriptions>,
     catalog: Catalog,
-    http: Rc<dyn HttpPort>,
-    clock: Rc<dyn ClockPort>,
-    timer: Rc<dyn TimerPort>,
-    credentials: Rc<dyn Credentials>,
+    http: Arc<dyn HttpPort>,
+    clock: Arc<dyn ClockPort>,
+    timer: Arc<dyn TimerPort>,
+    credentials: Arc<dyn Credentials>,
     #[cfg(any(test, feature = "websocket"))]
-    socket: Option<Rc<dyn vis_llm_providers::ports::WebSocketPort>>,
+    socket: Option<Arc<dyn vis_llm_providers::ports::WebSocketPort>>,
     #[cfg(any(test, feature = "websocket"))]
-    sockets: RefCell<socket::Pool>,
-    image_prefixes: RefCell<replay::Pool>,
-    fields: RefCell<FieldCache>,
-    prefixes: RefCell<traffic::Prefixes>,
-    threads: RefCell<thread::Pool>,
-    observer: Rc<dyn Observer>,
+    sockets: Lock<socket::Pool>,
+    image_prefixes: Lock<replay::Pool>,
+    fields: Lock<FieldCache>,
+    prefixes: Lock<traffic::Prefixes>,
+    threads: Lock<thread::Pool>,
+    observer: Arc<dyn Observer>,
     timeouts: Timeouts,
     retry: RetryPolicy,
     /// Tokens and cost of the accepted responses of this process, for `router.budget`.
     /// Shared with the project-scoped drivers, so the budget covers the process.
-    spend: Rc<RefCell<(u64, f64)>>,
+    spend: Arc<Lock<(u64, f64)>>,
     /// Input tokens per byte-estimate unit of each route, learned from usage.
     /// Shared with the project-scoped drivers, like `spend`.
-    calibration: Rc<Learned>,
+    calibration: Arc<Learned>,
 }
 
-type SaveCalibration = Rc<dyn Fn(&vis_engine::request_health::Calibration)>;
+type SaveCalibration = Arc<dyn Fn(&vis_engine::request_health::Calibration) + Send + Sync>;
 
 /// The learned token factors and where a change goes. The host saves them so
 /// a restart keeps them.
 #[derive(Default)]
 struct Learned {
-    measurements: RefCell<preflight::Measurements>,
-    table: RefCell<vis_engine::request_health::Calibration>,
+    measurements: Lock<preflight::Measurements>,
+    table: Lock<vis_engine::request_health::Calibration>,
     save: Option<SaveCalibration>,
 }
 
@@ -328,10 +331,10 @@ impl Driver {
         let learned = &self.calibration;
         let changed = learned
             .table
-            .borrow_mut()
+            .lock()
             .observe(route, request, estimate, input);
         if changed && let Some(save) = &learned.save {
-            save(&learned.table.borrow());
+            save(&learned.table.lock());
         }
     }
 }
@@ -366,20 +369,20 @@ impl core::fmt::Debug for ModelDriverBuilder {
 
 impl ModelDriverBuilder {
     /// Set the retry notices and the timeouts.
-    pub fn with_policy(mut self, observer: Rc<dyn Observer>, timeouts: Timeouts) -> Self {
+    pub fn with_policy(mut self, observer: Arc<dyn Observer>, timeouts: Timeouts) -> Self {
         self.0.observer = observer;
         self.0.timeouts = timeouts;
         self
     }
 
     pub fn with_retry_policy(mut self, policy: RetryPolicy) -> Self {
-        self.0.health = Rc::new(RefCell::new(Health::new(policy.breaker)));
+        self.0.health = Arc::new(Lock::new(Health::new(policy.breaker)));
         self.0.retry = policy;
         self
     }
 
     /// Install a native thread store.
-    pub fn with_thread_cursors(mut self, store: Rc<dyn thread::ThreadCursors>) -> Self {
+    pub fn with_thread_cursors(mut self, store: Arc<dyn thread::ThreadCursors>) -> Self {
         self.0.threads = thread::Pool::persistent(store, self.0.clock.clone()).into();
         self
     }
@@ -390,9 +393,9 @@ impl ModelDriverBuilder {
         saved: vis_engine::request_health::Calibration,
         save: SaveCalibration,
     ) -> Self {
-        self.0.calibration = Rc::new(Learned {
-            measurements: RefCell::default(),
-            table: RefCell::new(saved),
+        self.0.calibration = Arc::new(Learned {
+            measurements: Lock::default(),
+            table: Lock::new(saved),
             save: Some(save),
         });
         self
@@ -402,7 +405,7 @@ impl ModelDriverBuilder {
     #[cfg(any(test, feature = "websocket"))]
     pub fn with_websocket(
         mut self,
-        socket: Rc<dyn vis_llm_providers::ports::WebSocketPort>,
+        socket: Arc<dyn vis_llm_providers::ports::WebSocketPort>,
     ) -> Self {
         self.0.socket = Some(socket);
         self
@@ -410,7 +413,7 @@ impl ModelDriverBuilder {
 
     /// Share the driver. After this step the options cannot change.
     pub fn build(self) -> ModelDriver {
-        ModelDriver(Rc::new(self.0), None)
+        ModelDriver(Arc::new(self.0), None)
     }
 }
 
@@ -418,20 +421,20 @@ impl ModelDriver {
     /// Start a driver. Set its options on the builder, then call `build`.
     pub fn builder(
         config: Configured,
-        http: Rc<dyn HttpPort>,
-        clock: Rc<dyn ClockPort>,
-        timer: Rc<dyn TimerPort>,
-        credentials: Rc<dyn Credentials>,
+        http: Arc<dyn HttpPort>,
+        clock: Arc<dyn ClockPort>,
+        timer: Arc<dyn TimerPort>,
+        credentials: Arc<dyn Credentials>,
     ) -> ModelDriverBuilder {
         ModelDriverBuilder(Driver {
             config: config.without_duplicate_ids().into(),
-            live: RefCell::default(),
-            rows: RefCell::default(),
-            health: Rc::default(),
+            live: Lock::default(),
+            rows: Lock::default(),
+            health: Arc::default(),
             project_health: None,
-            projects: Rc::default(),
-            probes: RefCell::default(),
-            windows: RefCell::default(),
+            projects: Arc::default(),
+            probes: Lock::default(),
+            windows: Lock::default(),
             catalog: Catalog::default(),
             http,
             clock,
@@ -440,17 +443,17 @@ impl ModelDriver {
             #[cfg(any(test, feature = "websocket"))]
             socket: None,
             #[cfg(any(test, feature = "websocket"))]
-            sockets: RefCell::default(),
-            image_prefixes: RefCell::default(),
-            fields: RefCell::default(),
-            prefixes: RefCell::default(),
-            threads: RefCell::default(),
-            observer: Rc::new(()),
+            sockets: Lock::default(),
+            image_prefixes: Lock::default(),
+            fields: Lock::default(),
+            prefixes: Lock::default(),
+            threads: Lock::default(),
+            observer: Arc::new(()),
             timeouts: Timeouts::default(),
             retry: RetryPolicy::default(),
-            spend: Rc::new(RefCell::new((0, 0.0))),
-            descriptions: Rc::default(),
-            calibration: Rc::default(),
+            spend: Arc::new(Lock::new((0, 0.0))),
+            descriptions: Arc::default(),
+            calibration: Arc::default(),
         })
     }
 
@@ -461,7 +464,7 @@ impl ModelDriver {
         &self,
         key: &str,
         definitions: Vec<Definition>,
-        project: Rc<dyn Credentials>,
+        project: Arc<dyn Credentials>,
     ) -> Self {
         let ids = definitions
             .iter()
@@ -470,7 +473,7 @@ impl ModelDriver {
         let mut config = self.config();
         config.providers.retain(|def| !ids.contains(&def.id));
         config.providers.extend(definitions);
-        let credentials = Rc::new(ScopedCredentials {
+        let credentials = Arc::new(ScopedCredentials {
             ids: ids.clone(),
             project,
             machine: self.0.credentials.clone(),
@@ -488,16 +491,16 @@ impl ModelDriver {
         if let Some(socket) = &self.0.socket {
             driver = driver.with_websocket(socket.clone());
         }
-        if let Some(store) = self.0.threads.borrow().store() {
+        if let Some(store) = self.0.threads.lock().store() {
             driver = driver.with_thread_cursors(store);
         }
         driver.0.health = self.0.health.clone();
         let health = self
             .0
             .projects
-            .borrow_mut()
+            .lock()
             .entry(key.into())
-            .or_insert_with(|| Rc::new(RefCell::new(Health::new(self.0.retry.breaker))))
+            .or_insert_with(|| Arc::new(Lock::new(Health::new(self.0.retry.breaker))))
             .clone();
         driver.0.project_health = Some((ids, health));
         driver.0.projects = self.0.projects.clone();
@@ -508,14 +511,14 @@ impl ModelDriver {
     }
 
     pub fn config(&self) -> Configured {
-        self.0.config.borrow().clone()
+        self.0.config.lock().clone()
     }
     pub fn configure(&self, config: Configured) {
         self.0.config.replace(config.without_duplicate_ids());
         self.0.rows.replace(None);
     }
     /// The health map of a health key: the project's own for its providers.
-    fn health(&self, key: &str) -> &RefCell<Health> {
+    fn health(&self, key: &str) -> &Lock<Health> {
         if let Some((ids, health)) = &self.0.project_health
             && ids.contains(router::key_provider(key))
         {
@@ -527,7 +530,7 @@ impl ModelDriver {
     fn auth_rejected(&self, provider: &str) -> bool {
         self.0
             .probes
-            .borrow()
+            .lock()
             .cached(provider)
             .is_some_and(|status| status["auth_state"] == "rejected")
     }
@@ -537,17 +540,17 @@ impl ModelDriver {
         // A usage report reads the primary account's sign-in.
         let key = self.health_key(id, None);
         self.health(&key)
-            .borrow_mut()
+            .lock()
             .report_quota(&key, until, self.now());
     }
 
     /// The project providers of `project` that cannot take a turn now (rule 6).
     pub fn project_blocked(&self, project: &str) -> Vec<String> {
-        let Some(health) = self.0.projects.borrow().get(project).cloned() else {
+        let Some(health) = self.0.projects.lock().get(project).cloned() else {
             return Vec::new();
         };
         let mut blocked: Vec<String> = health
-            .borrow()
+            .lock()
             .blocked(self.now())
             .iter()
             .filter(|key| !key.contains('#'))
@@ -599,7 +602,7 @@ impl ModelDriver {
         // The sign-in probe checks the primary account only.
         !(is_primary && self.auth_rejected(provider))
             && matches!(
-                self.health(&key).borrow().admission(&key, self.now(), true),
+                self.health(&key).lock().admission(&key, self.now(), true),
                 Admission::Ready | Admission::Trial
             )
     }
@@ -607,7 +610,7 @@ impl ModelDriver {
     /// Whether only the model of `pick` is held: its account is open, the model is not.
     fn model_blocked(&self, pick: &Pick) -> bool {
         let key = self.health_key(&pick.provider, pick.account.as_deref());
-        let health = self.health(&key).borrow();
+        let health = self.health(&key).lock();
         let now = self.now();
         let open = |key: &str, auth| {
             matches!(
@@ -631,10 +634,10 @@ impl ModelDriver {
 
     /// Read the provider rows in place. They do not have their accounts: use `fleet`.
     pub fn with_rows<R>(&self, read: impl FnOnce(&[router::Provider]) -> R) -> R {
-        let mut rows = self.0.rows.borrow_mut();
+        let mut rows = self.0.rows.lock();
         read(rows.get_or_insert_with(|| {
-            let config = self.0.config.borrow();
-            let live = self.0.live.borrow();
+            let config = self.0.config.lock();
+            let live = self.0.live.lock();
             let models = |id| live.get(id).map(Vec::as_slice).unwrap_or_default();
             config
                 .providers
@@ -646,7 +649,7 @@ impl ModelDriver {
 
     pub fn fleet(&self) -> Vec<router::Provider> {
         let mut fleet = self.with_rows(<[router::Provider]>::to_vec);
-        let config = self.0.config.borrow();
+        let config = self.0.config.lock();
         // Accounts can change without a new configuration.
         for (row, def) in fleet.iter_mut().zip(&config.providers) {
             if !def.project {
@@ -657,11 +660,11 @@ impl ModelDriver {
     }
     /// Match the selected model and transport before skipping local transcription.
     pub fn accepts_audio(&self, route: &Route, mime: &str) -> bool {
-        let config = self.0.config.borrow();
+        let config = self.0.config.lock();
         let Some(def) = config.providers.iter().find(|p| p.id == route.provider) else {
             return false;
         };
-        let live = self.0.live.borrow();
+        let live = self.0.live.lock();
         let models = live.get(&def.id).map(Vec::as_slice).unwrap_or_default();
         def.row(&self.0.catalog, models).models.iter().any(|model| {
             model.name == route.model
@@ -672,56 +675,52 @@ impl ModelDriver {
 
     /// Keep the models that a provider lists. A list that did not change keeps the rows.
     pub fn live_models(&self, id: &str, models: Vec<Model>) {
-        let mut live = self.0.live.borrow_mut();
-        if live.get(id) == Some(&models) {
-            return;
+        {
+            let mut live = self.0.live.lock();
+            if live.get(id) == Some(&models) {
+                return;
+            }
+            live.insert(id.into(), models);
         }
-        live.insert(id.into(), models);
         self.0.rows.replace(None);
     }
     pub fn invalidate(&self, id: &str) {
-        self.0.image_prefixes.borrow_mut().clear();
-        let mut health = self.health(id).borrow_mut();
+        self.0.image_prefixes.lock().clear();
+        let mut health = self.health(id).lock();
         health.forget(id);
         for account in self.0.credentials.accounts(id) {
             health.forget(&router::account_key(id, Some(&account.id)));
         }
         drop(health);
-        self.0.probes.borrow_mut().forget(id);
-        self.0.live.borrow_mut().remove(id);
+        self.0.probes.lock().forget(id);
+        self.0.live.lock().remove(id);
         self.0.rows.replace(None);
-        self.0.windows.borrow_mut().remove(id);
+        self.0.windows.lock().remove(id);
         #[cfg(any(test, feature = "websocket"))]
         if id == "openai-codex" {
-            self.0.sockets.borrow_mut().clear();
+            self.0.sockets.lock().clear();
         }
     }
     pub fn rate_windows(&self, id: &str) -> BTreeMap<&'static str, RateWindow> {
-        self.0.windows.borrow().get(id).cloned().unwrap_or_default()
+        self.0.windows.lock().get(id).cloned().unwrap_or_default()
     }
     pub fn needs_probe(&self, id: &str, definition: &Value, mode: router::Probe) -> bool {
         let now = self.0.clock.monotonic_ms();
-        self.0
-            .probes
-            .borrow()
-            .needs_probe(id, definition, mode, now)
+        self.0.probes.lock().needs_probe(id, definition, mode, now)
     }
     pub fn record_probe(&self, id: String, definition: Value, status: Value) {
         let now = self.0.clock.monotonic_ms();
-        self.0
-            .probes
-            .borrow_mut()
-            .record(id, definition, status, now);
+        self.0.probes.lock().record(id, definition, status, now);
     }
     pub fn probe_status(&self, id: &str) -> Option<Value> {
-        self.0.probes.borrow().cached(id).cloned()
+        self.0.probes.lock().cached(id).cloned()
     }
 }
 
 struct ScopedCredentials {
     ids: BTreeSet<String>,
-    project: Rc<dyn Credentials>,
-    machine: Rc<dyn Credentials>,
+    project: Arc<dyn Credentials>,
+    machine: Arc<dyn Credentials>,
 }
 
 impl Credentials for ScopedCredentials {
@@ -761,13 +760,13 @@ impl Credentials for ScopedCredentials {
 
 #[derive(Default)]
 struct Slot {
-    traffic: Option<RefCell<traffic::Traffic>>,
-    frame: RefCell<Option<ProviderFrame>>,
-    observer: std::cell::OnceCell<InputObserver>,
+    traffic: Option<Lock<traffic::Traffic>>,
+    frame: Lock<Option<ProviderFrame>>,
+    observer: std::sync::OnceLock<InputObserver>,
     warm_generation: Option<u64>,
     silent: bool,
     /// The caller got output of the running attempt.
-    shown: Cell<bool>,
+    shown: AtomicBool,
 }
 impl Slot {
     /// Tell the caller to drop what it got, because the request goes out again.
@@ -778,7 +777,7 @@ impl Slot {
         (attempt, max): (usize, usize),
         delay_ms: u64,
     ) {
-        self.shown.set(false);
+        self.shown.store(false, Ordering::SeqCst);
         if self.silent {
             return;
         }
@@ -818,7 +817,7 @@ impl Slot {
         self.frame.replace(Some(frame));
         // Stop reading until the caller consumes this frame.
         poll_fn(|cx| {
-            if self.frame.borrow().is_none() {
+            if self.frame.lock().is_none() {
                 Poll::Ready(())
             } else {
                 cx.waker().wake_by_ref();
@@ -830,7 +829,7 @@ impl Slot {
 }
 
 struct Frames {
-    slot: Rc<Slot>,
+    slot: Arc<Slot>,
     work: Option<LocalFuture<'static, Result<FinalResponse, Failed>>>,
 }
 impl ProviderStream for Frames {
@@ -867,12 +866,12 @@ impl Provider for ModelDriver {
     ) -> LocalFuture<'_, Result<Pin<Box<dyn ProviderStream>>, StreamFailure>> {
         let driver = self.clone();
         Box::pin(async move {
-            let slot = Rc::new(Slot {
+            let slot = Arc::new(Slot {
                 traffic: driver
                     .0
                     .observer
                     .traffic_detail()
-                    .map(|detail| RefCell::new(traffic::Traffic::new(detail))),
+                    .map(|detail| Lock::new(traffic::Traffic::new(detail))),
                 warm_generation: driver.warm_generation(),
                 ..Slot::default()
             });
@@ -880,7 +879,7 @@ impl Provider for ModelDriver {
             let work = Box::pin(async move {
                 let result = driver.run(&call, &output).await;
                 if let Some(stats) = &output.traffic {
-                    let mut stats = stats.borrow_mut();
+                    let mut stats = stats.lock();
                     let mut report = stats.report(result.is_ok());
                     if call.request.evicted_image.is_some() {
                         report["caption_candidate"] = serde_json::json!(true);
@@ -888,7 +887,7 @@ impl Provider for ModelDriver {
                     if let Ok(reply) = &result
                         && report.get("images").is_some()
                     {
-                        driver.0.prefixes.borrow_mut().observe(
+                        driver.0.prefixes.lock().observe(
                             &call.run.session_id,
                             &mut stats,
                             &mut report,
@@ -1012,7 +1011,7 @@ fn fallback_event(
 
 /// Trials held on health keys; each is released unless a result was learned.
 struct Claim<'a> {
-    health: &'a RefCell<Health>,
+    health: &'a Lock<Health>,
     keys: [&'a str; 2],
     trials: [bool; 2],
 }
@@ -1020,7 +1019,7 @@ impl Drop for Claim<'_> {
     fn drop(&mut self) {
         for (key, trial) in self.keys.into_iter().zip(self.trials) {
             if trial {
-                self.health.borrow_mut().release(key);
+                self.health.lock().release(key);
             }
         }
     }
@@ -1449,7 +1448,7 @@ impl ModelDriver {
                             key
                         });
                     }
-                    if slot.shown.get() {
+                    if slot.shown.load(Ordering::SeqCst) {
                         if standby.is_none() {
                             return Err(failed);
                         }
@@ -1611,7 +1610,7 @@ impl ModelDriver {
         let model_key = &router::model_key(key, &model.name);
         let health = self.health(key);
         let start = self.now();
-        let admission = health.borrow_mut().claim_model(key, model_key, start, true);
+        let admission = health.lock().claim_model(key, model_key, start, true);
         let trials = match admission {
             Ok(trials) => trials,
             Err(Admission::WaitUntil(time))
@@ -1622,7 +1621,7 @@ impl ModelDriver {
                 slot.retry(model, &self.cooling(), (1, 1), wait).await;
                 self.0.timer.sleep_ms(wait).await;
                 health
-                    .borrow_mut()
+                    .lock()
                     .claim_model(key, model_key, self.now(), true)
                     .map_err(|_| self.cooling())?
             }
@@ -1727,12 +1726,12 @@ impl ModelDriver {
         loop {
             if needs_preflight {
                 let learned = &self.0.calibration;
-                prediction = learned.measurements.borrow().predict(
+                prediction = learned.measurements.lock().predict(
                     call,
                     &route,
                     &request,
                     call.history.as_ref(),
-                    &learned.table.borrow(),
+                    &learned.table.lock(),
                 );
                 if call.request.max_tokens.is_none() {
                     request.max_tokens = model.output_tokens(style, prediction.tokens);
@@ -1767,13 +1766,10 @@ impl ModelDriver {
                 None
             };
             let restored = image_namespace.as_ref().and_then(|ns| {
-                self.0.image_prefixes.borrow().resume(
-                    thread,
-                    &call.run.turn_id,
-                    ns,
-                    sent,
-                    self.now(),
-                )
+                self.0
+                    .image_prefixes
+                    .lock()
+                    .resume(thread, &call.run.turn_id, ns, sent, self.now())
             });
             let sent = restored.as_ref().unwrap_or(sent);
             let history = call
@@ -1783,12 +1779,12 @@ impl ModelDriver {
             if needs_preflight {
                 if !std::ptr::eq(sent, &request) {
                     let learned = &self.0.calibration;
-                    prediction = learned.measurements.borrow().predict(
+                    prediction = learned.measurements.lock().predict(
                         call,
                         &route,
                         sent,
                         None,
-                        &learned.table.borrow(),
+                        &learned.table.lock(),
                     );
                 }
                 exact_count = self
@@ -1838,10 +1834,10 @@ impl ModelDriver {
                     self.0
                         .calibration
                         .measurements
-                        .borrow_mut()
+                        .lock()
                         .record(prediction, input);
                     reply.continuation.exact_input_count = exact_count;
-                    accept_route(&mut health.borrow_mut(), key, model_key);
+                    accept_route(&mut health.lock(), key, model_key);
                     if can_replay {
                         self.plan_warm(
                             slot.warm_generation,
@@ -1864,7 +1860,7 @@ impl ModelDriver {
                             .as_ref()
                             .is_some_and(|r| r.provider == *id && r.model == model.name)
                     {
-                        self.0.image_prefixes.borrow_mut().save(
+                        self.0.image_prefixes.lock().save(
                             thread,
                             &call.run.turn_id,
                             namespace,
@@ -1900,7 +1896,7 @@ impl ModelDriver {
             let forced = category == Category::Auth
                 && !failed.failure.reached_output
                 && auth_retries == 0
-                && health.borrow_mut().grant_forced_refresh(key, now);
+                && health.lock().grant_forced_refresh(key, now);
             let fresh = if forced {
                 self.changed_credential(id, account, &resolved, timeouts.headers)
                     .await
@@ -1908,7 +1904,7 @@ impl ModelDriver {
                 None
             };
             if forced && fresh.is_none() {
-                health.borrow_mut().auth_failure(key, now);
+                health.lock().auth_failure(key, now);
                 return Err(failed);
             }
             if let Some(next) = fresh {
@@ -1917,12 +1913,12 @@ impl ModelDriver {
                 facts = facts_for(style, &resolved);
                 request.cache_account.clone_from(&resolved.account);
                 needs_preflight = true;
-                health.borrow_mut().refreshed(key, now);
+                health.lock().refreshed(key, now);
             }
             if category == Category::Auth && !failed.failure.reached_output {
                 let delay = AUTH_DELAYS.get(auth_retries).copied();
                 if let Some(delay) = delay
-                    && health.borrow().propagation(key, now)
+                    && health.lock().propagation(key, now)
                 {
                     auth_retries += 1;
                     slot.retry(model, &failed, (auth_retries, AUTH_DELAYS.len()), delay)
@@ -1932,7 +1928,7 @@ impl ModelDriver {
                     }
                     continue;
                 }
-                health.borrow_mut().auth_failure(key, now);
+                health.lock().auth_failure(key, now);
                 return Err(failed);
             }
             if category == Category::QuotaExhausted {
@@ -1943,22 +1939,20 @@ impl ModelDriver {
                     .unwrap_or(60_000);
                 let scope = quota_scope(&failed.failure.message, &model.name, key, model_key);
                 health
-                    .borrow_mut()
+                    .lock()
                     .quota_exhausted(scope, now.saturating_add(delay));
             }
             let rate_limit = category == Category::RateLimited;
             if rate_limit {
-                health.borrow_mut().rate_limited(
-                    key,
-                    now,
-                    failed.class.retry_after_ms.unwrap_or(1000),
-                );
+                health
+                    .lock()
+                    .rate_limited(key, now, failed.class.retry_after_ms.unwrap_or(1000));
             }
             // Only the last failure of this route counts toward the circuit.
             let counts = rate_limit || self.0.retry.transient(&failed.class);
             let give_up = |failed: Failed| {
                 health
-                    .borrow_mut()
+                    .lock()
                     .routed_failure_if(counts, key, now, rate_limit);
                 Err(failed)
             };
@@ -2022,7 +2016,7 @@ impl ModelDriver {
 
     /// As in Vis (`budget-check!`): refuse a call when `router.budget` is spent.
     fn budget_spent(&self) -> Option<&'static str> {
-        let (tokens, cost) = *self.0.spend.borrow();
+        let (tokens, cost) = *self.0.spend.lock();
         let policy = &self.0.retry;
         if policy.max_tokens.is_some_and(|max| tokens >= max) {
             return Some("Token budget exhausted");
@@ -2082,7 +2076,7 @@ impl ModelDriver {
             .or(model.pricing.as_ref())
             .and_then(|rates| crate::pricing::price(rates, usage))
             .map_or(0.0, crate::pricing::Breakdown::total);
-        let mut spend = self.0.spend.borrow_mut();
+        let mut spend = self.0.spend.lock();
         spend.0 = spend
             .0
             .saturating_add(usage.input.saturating_add(usage.output));
@@ -2129,13 +2123,13 @@ impl ModelDriver {
                     && !session_id.is_empty()
                     && body["messages"].is_array()
                 {
-                    plan =
-                        self.0
-                            .threads
-                            .borrow_mut()
-                            .plan_body(session_id, &wire, body, self.now());
+                    plan = self
+                        .0
+                        .threads
+                        .lock()
+                        .plan_body(session_id, &wire, body, self.now());
                 } else {
-                    wire.body = messages::encode_body(&body, &mut self.0.fields.borrow_mut());
+                    wire.body = messages::encode_body(&body, &mut self.0.fields.lock());
                 }
                 wire
             }
@@ -2170,7 +2164,7 @@ impl ModelDriver {
         }
         let result = loop {
             let started = self.now();
-            let next = pending.encode(&wire, &mut self.0.fields.borrow_mut());
+            let next = pending.encode(&wire, &mut self.0.fields.lock());
             slot.encoded(self.now().saturating_sub(started));
             let result = self
                 .send_wire(next, style, request, facts, slot, timeouts)
@@ -2185,7 +2179,7 @@ impl ModelDriver {
             break result;
         };
         let can_replay = pending.can_replay();
-        self.0.threads.borrow_mut().accept(
+        self.0.threads.lock().accept(
             session_id,
             pending,
             result.as_ref().ok(),
@@ -2236,7 +2230,7 @@ impl ModelDriver {
                 if let Some(bytes) = packed {
                     if let Some(stats) = &slot.traffic {
                         stats
-                            .borrow_mut()
+                            .lock()
                             .request(false, &wire.body, bytes.len(), self.now());
                     }
                     let mut headers = wire.headers.clone();
@@ -2261,7 +2255,7 @@ impl ModelDriver {
                 }
                 if let Some(stats) = &slot.traffic {
                     stats
-                        .borrow_mut()
+                        .lock()
                         .request(false, &wire.body, wire.body.len(), self.now());
                 }
                 self.0.http.send(wire).await.map(Body)
@@ -2289,7 +2283,7 @@ impl ModelDriver {
         if !windows.is_empty() {
             self.0
                 .windows
-                .borrow_mut()
+                .lock()
                 .insert(facts.provider.clone(), windows);
         }
         if !(200..300).contains(&status) {
@@ -2488,7 +2482,7 @@ impl ModelDriver {
                     | StreamEvent::ThinkingDelta { .. }
                     | StreamEvent::ToolCallStart { .. }
             ) {
-                slot.shown.set(true);
+                slot.shown.store(true, Ordering::SeqCst);
             }
             slot.emit(ProviderFrame::Event(event)).await;
         }
@@ -2633,8 +2627,9 @@ mod recovery_tests;
 mod duplicate_tests {
     use super::*;
     use crate::Resolved;
-    use std::cell::Cell;
     use std::collections::VecDeque;
+    use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+    use vis_codec::lock::Lock;
     use vis_engine::transcript::text_message;
     use vis_llm_providers::{
         canonical::Role,
@@ -2642,13 +2637,13 @@ mod duplicate_tests {
     };
 
     #[derive(Default)]
-    struct Time(Cell<u64>);
+    struct Time(AtomicU64);
     impl ClockPort for Time {
         fn wall_ms(&self) -> i64 {
             0
         }
         fn monotonic_ms(&self) -> u64 {
-            self.0.get()
+            self.0.load(Ordering::SeqCst)
         }
     }
     impl TimerPort for Time {
@@ -2656,13 +2651,13 @@ mod duplicate_tests {
             Box::pin(async {})
         }
     }
-    struct Chunks(Rc<RefCell<VecDeque<Vec<u8>>>>);
+    struct Chunks(Arc<Lock<VecDeque<Vec<u8>>>>);
     impl ByteStream for Chunks {
         fn poll_chunk(
             self: Pin<&mut Self>,
             _: &mut Context<'_>,
         ) -> Poll<Option<Result<Vec<u8>, PortError>>> {
-            Poll::Ready(self.0.borrow_mut().pop_front().map(Ok))
+            Poll::Ready(self.0.lock().pop_front().map(Ok))
         }
     }
     struct NoAbort;
@@ -2677,7 +2672,7 @@ mod duplicate_tests {
                 Ok(HttpResponse {
                     status: 200,
                     headers: Headers::from([("content-type".into(), "application/json".into())]),
-                    chunks: Box::pin(Chunks(Rc::new(RefCell::new(VecDeque::from([body]))))),
+                    chunks: Box::pin(Chunks(Arc::new(Lock::new(VecDeque::from([body]))))),
                     abort: Box::new(NoAbort),
                 })
             })
@@ -2711,8 +2706,8 @@ mod duplicate_tests {
     #[test]
     fn fallback_spend_uses_each_models_rates_once() {
         use vis_llm_providers::canonical::{ModelFallback, Usage};
-        let http = Rc::new(Http);
-        let time = Rc::new(Time::default());
+        let http = Arc::new(Http);
+        let time = Arc::new(Time::default());
         let driver = ModelDriver::builder(
             Configured::default(),
             http.clone(),
@@ -2758,15 +2753,15 @@ mod duplicate_tests {
             Some(&usage),
             Some(&fallback),
         );
-        let (tokens, cost) = *driver.0.spend.borrow();
+        let (tokens, cost) = *driver.0.spend.lock();
         assert_eq!(tokens, 2_000_000);
         assert!((cost - 9.0).abs() < 1e-10);
     }
 
     #[test]
     fn anthropic_stops_preserve_usage_and_block_partial_results() {
-        let http = Rc::new(Http);
-        let time = Rc::new(Time::default());
+        let http = Arc::new(Http);
+        let time = Arc::new(Time::default());
         let driver = ModelDriver::builder(
             Configured::default(),
             http.clone(),
@@ -2840,8 +2835,8 @@ mod duplicate_tests {
 
     #[test]
     fn a_repeated_provider_id_routes_once() {
-        let http = Rc::new(Http);
-        let time = Rc::new(Time::default());
+        let http = Arc::new(Http);
+        let time = Arc::new(Time::default());
         let config = Configured {
             providers: vec![
                 Definition {
@@ -2911,10 +2906,10 @@ mod duplicate_tests {
     }
 
     /// Streams one text delta, then a frame that is not valid SSE JSON.
-    struct BadFrame(Cell<u32>);
+    struct BadFrame(AtomicU32);
     impl HttpPort for BadFrame {
         fn send(&self, _: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
-            self.0.set(self.0.get() + 1);
+            self.0.fetch_add(1, Ordering::SeqCst);
             // One chunk: the good event and the bad frame arrive together.
             let chunks = VecDeque::from([
                 b"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\ndata: {not json\n\n".to_vec(),
@@ -2923,7 +2918,7 @@ mod duplicate_tests {
                 Ok(HttpResponse {
                     status: 200,
                     headers: Headers::from([("content-type".into(), "text/event-stream".into())]),
-                    chunks: Box::pin(Chunks(Rc::new(RefCell::new(chunks)))),
+                    chunks: Box::pin(Chunks(Arc::new(Lock::new(chunks)))),
                     abort: Box::new(NoAbort),
                 })
             })
@@ -2932,8 +2927,8 @@ mod duplicate_tests {
 
     #[test]
     fn a_bad_sse_frame_after_output_keeps_the_output_and_is_retried() {
-        let http = Rc::new(BadFrame(Cell::new(0)));
-        let time = Rc::new(Time::default());
+        let http = Arc::new(BadFrame(AtomicU32::new(0)));
+        let time = Arc::new(Time::default());
         let config = Configured {
             providers: vec![Definition {
                 id: "p".into(),
@@ -2943,7 +2938,7 @@ mod duplicate_tests {
             ..Configured::default()
         };
         let driver =
-            ModelDriver::builder(config, http.clone(), time.clone(), time, Rc::new(Http)).build();
+            ModelDriver::builder(config, http.clone(), time.clone(), time, Arc::new(Http)).build();
         let call = CallRequest {
             run: Run {
                 run_id: "run".into(),
@@ -2990,6 +2985,6 @@ mod duplicate_tests {
         );
         assert_eq!(failure.stream.code.as_deref(), Some("stream_truncated"));
         assert!(failure.stream.reached_output);
-        assert_eq!((http.0.get(), retries), (4, 3));
+        assert_eq!((http.0.load(Ordering::SeqCst), retries), (4, 3));
     }
 }

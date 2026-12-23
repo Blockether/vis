@@ -177,7 +177,7 @@ pub(in crate::host) async fn read(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::rc::Rc;
+    use std::sync::Arc;
     use vis_gateway_core::{
         mcp::{Catalog, Connection, Definition, Host, MemoryHost},
         services::ApiFuture,
@@ -239,9 +239,9 @@ mod tests {
         fn definitions(&self, owner: SettingOwner) -> ApiFuture<'_, Vec<Definition>> {
             self.0.definitions(owner)
         }
-        fn connect(&self, _: Definition) -> ApiFuture<'_, Rc<dyn Connection>> {
+        fn connect(&self, _: Definition) -> ApiFuture<'_, Arc<dyn Connection>> {
             Box::pin(async {
-                Ok(Rc::new(Docs(Catalog {
+                Ok(Arc::new(Docs(Catalog {
                     tools: vec![
                         json!({"name":"prompts","inputSchema":{"type":"object"}}),
                         json!({"name":"search","inputSchema":{"type":"object"}}),
@@ -254,14 +254,14 @@ mod tests {
                         json!({"name":"review","arguments":[{"name":"code","required":true}]}),
                     ],
                     needs_auth: false,
-                })) as Rc<dyn Connection>)
+                })) as Arc<dyn Connection>)
             })
         }
     }
 
     #[tokio::test]
     async fn resources_and_prompts_reach_the_model_as_in_the_old_client() {
-        let host = Rc::new(Fixture::default());
+        let host = Arc::new(Fixture::default());
         let spec = json!({"transport":"stdio","command":"fixture"});
         host.0
             .write(SettingOwner::Global, "docs".into(), Some(spec.clone()))

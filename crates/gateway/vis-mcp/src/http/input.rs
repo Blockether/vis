@@ -6,19 +6,19 @@ use vis_gateway_core::mcp::CallInput;
 
 #[derive(Default)]
 pub(super) struct Inbox {
-    messages: RefCell<VecDeque<(String, Value)>>,
-    wake: RefCell<Option<Waker>>,
+    messages: Lock<VecDeque<(String, Value)>>,
+    wake: Lock<Option<Waker>>,
 }
 
 impl Inbox {
     pub(super) fn send(&self, endpoint: &str, frame: &Value) -> bool {
-        let mut messages = self.messages.borrow_mut();
+        let mut messages = self.messages.lock();
         if messages.len() == 16 {
             return false;
         }
         messages.push_back((endpoint.into(), frame.clone()));
         drop(messages);
-        if let Some(waker) = self.wake.borrow_mut().take() {
+        if let Some(waker) = self.wake.lock().take() {
             waker.wake();
         }
         true
@@ -26,10 +26,10 @@ impl Inbox {
 
     async fn next(&self) -> (String, Value) {
         poll_fn(|cx| {
-            if let Some(message) = self.messages.borrow_mut().pop_front() {
+            if let Some(message) = self.messages.lock().pop_front() {
                 return Poll::Ready(message);
             }
-            *self.wake.borrow_mut() = Some(cx.waker().clone());
+            *self.wake.lock() = Some(cx.waker().clone());
             Poll::Pending
         })
         .await
@@ -37,25 +37,25 @@ impl Inbox {
 }
 
 #[derive(Default)]
-pub(super) struct Active(RefCell<Vec<std::rc::Weak<Inbox>>>);
+pub(super) struct Active(Lock<Vec<std::sync::Weak<Inbox>>>);
 
 impl Active {
-    pub(super) fn register(&self, inbox: &Rc<Inbox>) {
-        let mut callers = self.0.borrow_mut();
+    pub(super) fn register(&self, inbox: &Arc<Inbox>) {
+        let mut callers = self.0.lock();
         callers.retain(|entry| entry.strong_count() > 0);
-        callers.push(Rc::downgrade(inbox));
+        callers.push(Arc::downgrade(inbox));
     }
 
     pub(super) fn deliver(&self, endpoint: &str, frame: &Value, features: &Features) -> bool {
         if !features.person_input(frame) {
             return false;
         }
-        let mut callers = self.0.borrow_mut();
+        let mut callers = self.0.lock();
         callers.retain(|entry| entry.strong_count() > 0);
         callers.len() == 1
             && callers
                 .first()
-                .and_then(std::rc::Weak::upgrade)
+                .and_then(std::sync::Weak::upgrade)
                 .is_some_and(|inbox| inbox.send(endpoint, frame))
     }
 }

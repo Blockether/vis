@@ -9,7 +9,7 @@ const UNAVAILABLE: &str = "[Image unavailable: no description. Do not infer its 
 #[derive(Default)]
 pub(super) struct Descriptions {
     // A failed attempt rests for a minute; only successful descriptions reach disk.
-    recent: RefCell<BTreeMap<String, Result<String, u64>>>,
+    recent: Lock<BTreeMap<String, Result<String, u64>>>,
     #[cfg(feature = "native")]
     directory: Option<std::path::PathBuf>,
 }
@@ -17,7 +17,7 @@ pub(super) struct Descriptions {
 #[cfg(feature = "native")]
 impl ModelDriverBuilder {
     pub(crate) fn with_descriptions(mut self, directory: std::path::PathBuf) -> Self {
-        self.0.descriptions = Rc::new(Descriptions {
+        self.0.descriptions = Arc::new(Descriptions {
             directory: Some(directory),
             ..Default::default()
         });
@@ -27,7 +27,7 @@ impl ModelDriverBuilder {
 
 impl Descriptions {
     fn get(&self, key: &str, now: u64) -> Option<String> {
-        match self.recent.borrow().get(key) {
+        match self.recent.lock().get(key) {
             Some(Ok(text)) => return Some(text.clone()),
             Some(Err(until)) if now < *until => return Some(UNAVAILABLE.into()),
             _ => {}
@@ -47,7 +47,7 @@ impl Descriptions {
     }
 
     fn remember(&self, key: String, description: Option<String>, now: u64) -> String {
-        let mut recent = self.recent.borrow_mut();
+        let mut recent = self.recent.lock();
         if recent.len() >= 256 {
             recent.clear();
         }

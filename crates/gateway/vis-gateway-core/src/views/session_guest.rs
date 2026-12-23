@@ -1,6 +1,7 @@
 //! The native session app port has no SDK lease, global scope or callbacks.
 
 use super::*;
+use std::sync::atomic::Ordering;
 
 impl ViewRegistry {
     pub async fn guest_app_open(
@@ -132,7 +133,7 @@ async fn wait_app(
         if remaining == 0 {
             break;
         }
-        let serial = entry.signal.serial.get();
+        let serial = entry.signal.serial.load(Ordering::SeqCst);
         waiting(true);
         let mut change = std::pin::pin!(entry.signal.wait(serial, clock, remaining));
         let steered = poll_fn(|cx| {

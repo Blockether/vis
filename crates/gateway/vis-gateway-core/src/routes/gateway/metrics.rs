@@ -68,7 +68,7 @@ pub(super) fn get<'a>(
         for (key, count) in g.services().sessions.gauges() {
             data.insert(key.into(), json!(count));
         }
-        let leases = g.leases.borrow();
+        let leases = g.leases.lock();
         let (sse, turns) = g.services().events.hub().activity_counts();
         for (key, count) in [
             ("gateway_sse_clients", sse as u64),

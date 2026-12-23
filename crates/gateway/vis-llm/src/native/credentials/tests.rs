@@ -108,7 +108,10 @@ fn only_custom_loopback_can_resolve_without_a_credential() {
 
 #[tokio::test]
 async fn copilot_caches_a_fake_keychain_hit_or_miss_without_saving_it() {
-    use std::{cell::Cell, time::Instant};
+    use std::{
+        sync::atomic::{AtomicUsize, Ordering},
+        time::Instant,
+    };
     use vis_llm_providers::ports::{HttpRequest, HttpResponse, PortError};
 
     struct NoHttp;
@@ -122,11 +125,11 @@ async fn copilot_caches_a_fake_keychain_hit_or_miss_without_saving_it() {
     }
     for answer in [Some(" fixture-keychain "), None] {
         let home = tempfile::tempdir().unwrap();
-        let reads = Rc::new(Cell::new(0));
+        let reads = Arc::new(AtomicUsize::new(0));
         let read = {
             let reads = reads.clone();
-            Rc::new(move || -> LocalFuture<'static, Option<String>> {
-                reads.set(reads.get() + 1);
+            Arc::new(move || -> LocalFuture<'static, Option<String>> {
+                reads.fetch_add(1, Ordering::SeqCst);
                 Box::pin(async move { answer.map(str::to_owned) })
             })
         };
@@ -135,8 +138,8 @@ async fn copilot_caches_a_fake_keychain_hit_or_miss_without_saving_it() {
             BTreeMap::new(),
             None,
             Some(read),
-            Rc::new(NoHttp),
-            Rc::new(NativeTime(Instant::now())),
+            Arc::new(NoHttp),
+            Arc::new(NativeTime(Instant::now())),
         );
         for _ in 0..2 {
             assert_eq!(
@@ -144,7 +147,7 @@ async fn copilot_caches_a_fake_keychain_hit_or_miss_without_saving_it() {
                 answer.map(str::trim)
             );
         }
-        assert_eq!(reads.get(), 1);
+        assert_eq!(reads.load(Ordering::SeqCst), 1);
         assert!(fs::read_dir(home.path()).unwrap().next().is_none());
     }
 }

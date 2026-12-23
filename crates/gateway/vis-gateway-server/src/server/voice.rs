@@ -13,12 +13,15 @@ use ring::{
 };
 use serde_json::{Value, json};
 use std::{
-    cell::{Cell, OnceCell, RefCell},
     collections::BTreeMap,
-    rc::Rc,
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 use tokio::{sync::watch, task::JoinSet, time::Instant};
+use vis_codec::lock::Lock;
 use vis_codec::{base64::base64_encode, id::is_uuid};
 use vis_gateway_core::{
     ApiError, Gateway,
@@ -60,11 +63,11 @@ struct Lease {
     ticket_tag: hmac::Tag,
     ticket_until: Instant,
     admission: TicketAdmission,
-    active: Cell<bool>,
-    deadline: Cell<Instant>,
+    active: AtomicBool,
+    deadline: Lock<Instant>,
     closed: watch::Sender<Option<(&'static str, Instant)>>,
-    state: RefCell<Value>,
-    receipts: RefCell<BTreeMap<u32, Value>>,
+    state: Lock<Value>,
+    receipts: Lock<BTreeMap<u32, Value>>,
     capabilities: Value,
     limits: Value,
     /// Recognizer language; `None` detects it.
@@ -84,7 +87,7 @@ impl Lease {
     }
 
     fn state(&self) -> Value {
-        self.state.borrow().clone()
+        self.state.lock().clone()
     }
 
     fn close(&self, reason: &'static str) {
@@ -95,24 +98,24 @@ impl Lease {
             *closed = Some((reason, Instant::now()));
             true
         }) {
-            close_state(&mut self.state.borrow_mut());
+            close_state(&mut self.state.lock());
         }
     }
 
     fn snapshot(&self) -> Value {
-        let receipts: Vec<_> = self.receipts.borrow().values().cloned().collect();
+        let receipts: Vec<_> = self.receipts.lock().values().cloned().collect();
         json!({"state": self.state(), "receipts": receipts})
     }
 }
 
 #[derive(Default)]
 pub(crate) struct Registry {
-    sessions: RefCell<BTreeMap<String, Rc<Lease>>>,
-    media: RefCell<JoinSet<()>>,
-    port: RefCell<Option<Rc<vis_inference::NativeInference>>>,
-    store: OnceCell<Rc<NativeStore>>,
+    sessions: Lock<BTreeMap<String, Arc<Lease>>>,
+    media: Lock<JoinSet<()>>,
+    port: Lock<Option<Arc<vis_inference::NativeInference>>>,
+    store: OnceLock<Arc<NativeStore>>,
     /// Dev builds only: where each live voice session keeps its audio, cuts and timings.
-    record: OnceCell<std::path::PathBuf>,
+    record: OnceLock<std::path::PathBuf>,
 }
 
 impl Registry {
@@ -123,25 +126,25 @@ impl Registry {
         );
     }
 
-    pub(super) fn bind_store(&self, store: Rc<NativeStore>) {
+    pub(super) fn bind_store(&self, store: Arc<NativeStore>) {
         assert!(self.store.set(store).is_ok(), "bind the voice store once");
     }
 
-    pub(super) fn bind(&self, port: Rc<vis_inference::NativeInference>) {
+    pub(super) fn bind(&self, port: Arc<vis_inference::NativeInference>) {
         self.port.replace(Some(port));
     }
 
     fn prune(&self) {
-        while self.media.borrow_mut().try_join_next().is_some() {}
+        while self.media.lock().try_join_next().is_some() {}
         let now = Instant::now();
-        self.sessions.borrow_mut().retain(|_, lease| {
+        self.sessions.lock().retain(|_, lease| {
             if !lease.live() {
                 lease.close("lease_expired");
             }
             if lease.dictation {
-                return lease.active.get() || lease.live();
+                return lease.active.load(Ordering::SeqCst) || lease.live();
             }
-            lease.active.get()
+            lease.active.load(Ordering::SeqCst)
                 || lease
                     .closed
                     .borrow()
@@ -149,17 +152,17 @@ impl Registry {
         });
     }
 
-    fn get(&self, sid: &str, id: &str) -> Option<Rc<Lease>> {
+    fn get(&self, sid: &str, id: &str) -> Option<Arc<Lease>> {
         self.prune();
         self.sessions
-            .borrow()
+            .lock()
             .get(id)
             .filter(|row| row.sid == sid)
             .cloned()
     }
 
     pub(super) async fn stop(&self) {
-        for lease in self.sessions.borrow().values() {
+        for lease in self.sessions.lock().values() {
             lease.close("gateway_stopped");
         }
         let mut tasks = self.media.take();
@@ -170,21 +173,21 @@ impl Registry {
         tasks.shutdown().await;
     }
 
-    pub(super) fn attach(&self, request: Upgrade, gateway: Rc<Gateway>) {
+    pub(super) fn attach(&self, request: Upgrade, gateway: Arc<Gateway>) {
         let Some(lease) = self.get(&request.sid, &request.id) else {
             return;
         };
-        let Some(port) = self.port.borrow().clone() else {
+        let Some(port) = self.port.lock().clone() else {
             return;
         };
         let Some(store) = self.store.get().cloned() else {
             return;
         };
-        if !lease.admission.is_claimed() || lease.active.replace(true) {
+        if !lease.admission.is_claimed() || lease.active.swap(true, Ordering::SeqCst) {
             return;
         }
         let record = self.record.get().cloned();
-        self.media.borrow_mut().spawn_local(async move {
+        self.media.lock().spawn_local(async move {
             let guard = Attachment(lease.clone());
             if let Ok(Ok(socket)) = tokio::time::timeout(LEASE, request.transport).await {
                 if lease.dictation {
@@ -198,12 +201,12 @@ impl Registry {
     }
 }
 
-struct Attachment(Rc<Lease>);
+struct Attachment(Arc<Lease>);
 
 impl Drop for Attachment {
     fn drop(&mut self) {
         self.0.close("connection_closed");
-        self.0.active.set(false);
+        self.0.active.store(false, Ordering::SeqCst);
     }
 }
 
@@ -215,12 +218,11 @@ impl VoiceMedia for Registry {
     fn start(&self, request: LiveStart) -> ApiFuture<'_, Value> {
         Box::pin(async move {
             self.prune();
-            let mut rows = self.sessions.borrow_mut();
+            let mut rows = self.sessions.lock();
             let dictation = request.body["dictation"] == true;
-            if rows
-                .values()
-                .any(|row| (!dictation || !row.dictation) && (row.live() || row.active.get()))
-            {
+            if rows.values().any(|row| {
+                (!dictation || !row.dictation) && (row.live() || row.active.load(Ordering::SeqCst))
+            }) {
                 return Err(refusal(409, "voice_busy"));
             }
             if rows.len() >= MAX_SESSIONS
@@ -251,11 +253,11 @@ impl VoiceMedia for Registry {
                 ticket_tag,
                 ticket_until: now + LEASE,
                 admission: TicketAdmission::new(request.origin),
-                active: Cell::new(false),
-                deadline: Cell::new(now + LEASE),
+                active: AtomicBool::new(false),
+                deadline: Lock::new(now + LEASE),
                 closed: watch::channel(None).0,
-                state: RefCell::new(initial_state(&id, request.body["muted"] == true)),
-                receipts: RefCell::default(),
+                state: Lock::new(initial_state(&id, request.body["muted"] == true)),
+                receipts: Lock::default(),
                 capabilities: request.readiness.capabilities(),
                 limits: LiveReadiness::limits(),
                 asr_engine: provider_engine(&request.body, "asr_engine"),
@@ -272,7 +274,7 @@ impl VoiceMedia for Registry {
                 "media_path": format!("{PATH_PREFIX}{}{PATH_MARKER}{id}/media", lease.sid),
                 "ticket": ticket, "state": lease.state(), "limits": lease.limits,
                 "capabilities": lease.capabilities});
-            rows.insert(id, Rc::new(lease));
+            rows.insert(id, Arc::new(lease));
             Ok(created)
         })
     }

@@ -3,16 +3,19 @@
 use crate::{discovery::pid_alive, store::NativeStore};
 use serde_json::{Value, json};
 use std::{
-    cell::{Cell, RefCell},
     collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
-    rc::{Rc, Weak},
+    sync::{
+        Arc, Weak,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::Duration,
 };
 use tokio::{
     sync::{Mutex, Semaphore, SemaphorePermit},
     time,
 };
+use vis_codec::lock::Lock;
 use vis_events::{
     Event, Fields, FleetSnapshot, Hub, Kind, Limits, ReadyMetadata,
     journal::{JournalCursor, JournalError, JournalRecord},
@@ -59,7 +62,7 @@ type QueueSnapshot = (Vec<Value>, Option<vis_engine::queue::Hold>);
 pub(crate) struct TurnSlots {
     permits: Semaphore,
     limit: usize,
-    waiting: Cell<usize>,
+    waiting: AtomicUsize,
 }
 
 impl TurnSlots {
@@ -73,7 +76,7 @@ impl TurnSlots {
         Self {
             permits: Semaphore::new(limit),
             limit,
-            waiting: Cell::new(0),
+            waiting: AtomicUsize::new(0),
         }
     }
 
@@ -85,13 +88,13 @@ impl TurnSlots {
         &self,
         cancel: &vis_engine::driver::Cancel,
     ) -> Option<SemaphorePermit<'_>> {
-        struct Wait<'a>(&'a Cell<usize>);
+        struct Wait<'a>(&'a AtomicUsize);
         impl Drop for Wait<'_> {
             fn drop(&mut self) {
-                self.0.set(self.0.get() - 1);
+                self.0.fetch_sub(1, Ordering::SeqCst);
             }
         }
-        self.waiting.set(self.waiting.get() + 1);
+        self.waiting.fetch_add(1, Ordering::SeqCst);
         let _wait = Wait(&self.waiting);
         cancel.race(self.permits.acquire()).await?.ok()
     }
@@ -120,23 +123,23 @@ impl EventStore for NativeStore {
 pub(crate) struct NativeEvents {
     hub: Hub,
     journal: FileJournal,
-    store: Rc<dyn EventStore>,
-    clock: Rc<dyn Clock>,
+    store: Arc<dyn EventStore>,
+    clock: Arc<dyn Clock>,
     producer: String,
-    push: RefCell<Weak<vis_gateway_core::Gateway>>,
+    push: Lock<Weak<vis_gateway_core::Gateway>>,
     home: PathBuf,
-    locks: RefCell<HashMap<String, Weak<Mutex<()>>>>,
-    tails: RefCell<HashMap<String, (JournalCursor, FileStamp)>>,
+    locks: Lock<HashMap<String, Weak<Mutex<()>>>>,
+    tails: Lock<HashMap<String, (JournalCursor, FileStamp)>>,
     fleet_refresh: Mutex<()>,
-    fleet: RefCell<FleetSnapshot>,
-    delivered_fleet: RefCell<FleetSnapshot>,
-    queues: RefCell<HashMap<String, QueueSnapshot>>,
-    resumed: RefCell<HashMap<String, String>>,
-    running_turns: RefCell<HashMap<String, Value>>,
+    fleet: Lock<FleetSnapshot>,
+    delivered_fleet: Lock<FleetSnapshot>,
+    queues: Lock<HashMap<String, QueueSnapshot>>,
+    resumed: Lock<HashMap<String, String>>,
+    running_turns: Lock<HashMap<String, Value>>,
     /// The step builder of each running turn, by session.
-    steps: RefCell<HashMap<String, vis_engine::step_view::Steps>>,
-    metrics: RefCell<TurnMetrics>,
-    idle: RefCell<HashMap<String, (Option<u64>, u64)>>,
+    steps: Lock<HashMap<String, vis_engine::step_view::Steps>>,
+    metrics: Lock<TurnMetrics>,
+    idle: Lock<HashMap<String, (Option<u64>, u64)>>,
     pub(crate) turn_slots: TurnSlots,
 }
 
@@ -144,8 +147,8 @@ impl NativeEvents {
     pub(crate) fn new(
         home: &Path,
         producer: String,
-        store: Rc<dyn EventStore>,
-        clock: Rc<dyn Clock>,
+        store: Arc<dyn EventStore>,
+        clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
             hub: Hub::new(Limits {
@@ -164,19 +167,19 @@ impl NativeEvents {
             store,
             clock,
             producer,
-            push: RefCell::default(),
+            push: Lock::default(),
             home: home.to_owned(),
-            locks: RefCell::default(),
-            tails: RefCell::default(),
+            locks: Lock::default(),
+            tails: Lock::default(),
             fleet_refresh: Mutex::default(),
-            fleet: RefCell::default(),
-            delivered_fleet: RefCell::default(),
-            queues: RefCell::default(),
-            resumed: RefCell::default(),
-            running_turns: RefCell::default(),
-            steps: RefCell::default(),
-            metrics: RefCell::default(),
-            idle: RefCell::default(),
+            fleet: Lock::default(),
+            delivered_fleet: Lock::default(),
+            queues: Lock::default(),
+            resumed: Lock::default(),
+            running_turns: Lock::default(),
+            steps: Lock::default(),
+            metrics: Lock::default(),
+            idle: Lock::default(),
             turn_slots: TurnSlots::new(
                 std::env::var("VIS_GATEWAY_MAX_CONCURRENT_TURNS")
                     .ok()
@@ -185,8 +188,8 @@ impl NativeEvents {
         }
     }
 
-    pub(crate) fn attach_push(&self, gateway: &Rc<vis_gateway_core::Gateway>) {
-        self.push.replace(Rc::downgrade(gateway));
+    pub(crate) fn attach_push(&self, gateway: &Arc<vis_gateway_core::Gateway>) {
+        self.push.replace(Arc::downgrade(gateway));
     }
 
     pub(crate) fn record_turn(&self, sid: &str, finish: &vis_store::FinishTurn) {
@@ -199,7 +202,7 @@ impl NativeEvents {
             .as_ref()
             .and_then(|c| c.total_cost)
             .unwrap_or_default();
-        let mut metrics = self.metrics.borrow_mut();
+        let mut metrics = self.metrics.lock();
         metrics.totals.add(input, output, cost);
         metrics
             .per_session
@@ -214,24 +217,24 @@ impl NativeEvents {
     }
 
     pub(crate) fn clear_resumed(&self, sid: &str) {
-        self.resumed.borrow_mut().remove(sid);
+        self.resumed.lock().remove(sid);
     }
 
     pub(crate) fn touch_session(&self, sid: &str) {
-        self.idle.borrow_mut().remove(sid);
+        self.idle.lock().remove(sid);
     }
 
     pub(crate) fn session_busy(&self, sid: &str) -> bool {
         self.hub.current_turn(sid).is_some()
-            || self.resumed.borrow().contains_key(sid)
+            || self.resumed.lock().contains_key(sid)
             || self
                 .fleet
-                .borrow()
+                .lock()
                 .get(sid)
                 .is_some_and(|status| status.is_live)
             || self
                 .locks
-                .borrow()
+                .lock()
                 .get(sid)
                 .is_some_and(|lock| lock.strong_count() != 0)
     }
@@ -243,7 +246,7 @@ impl NativeEvents {
             return 0;
         }
         let head = self.hub.head(sid);
-        let mut idle = self.idle.borrow_mut();
+        let mut idle = self.idle.lock();
         let entry = idle.entry(sid.to_owned()).or_insert((head, now));
         if entry.0 != head {
             *entry = (head, now);
@@ -252,7 +255,7 @@ impl NativeEvents {
     }
 
     pub(crate) fn clear_session_metrics(&self, sid: &str) {
-        self.metrics.borrow_mut().per_session.remove(sid);
+        self.metrics.lock().per_session.remove(sid);
         self.touch_session(sid);
     }
 
@@ -264,8 +267,8 @@ impl NativeEvents {
         self.clear_session_metrics(sid);
         if !self.hub.is_watched(sid) && self.journal.release_reservation(sid) {
             self.hub.forget_idle(sid);
-            self.tails.borrow_mut().remove(sid);
-            self.locks.borrow_mut().remove(sid);
+            self.tails.lock().remove(sid);
+            self.locks.lock().remove(sid);
         } else {
             self.hub.discard_replay(sid);
         }
@@ -273,9 +276,7 @@ impl NativeEvents {
     }
 
     pub(crate) fn resuming(&self, sid: &str, tid: &str) {
-        self.resumed
-            .borrow_mut()
-            .insert(sid.to_owned(), tid.to_owned());
+        self.resumed.lock().insert(sid.to_owned(), tid.to_owned());
     }
 
     pub(crate) fn set_queue(
@@ -284,7 +285,7 @@ impl NativeEvents {
         turns: Vec<Value>,
         held: Option<vis_engine::queue::Hold>,
     ) {
-        let mut queues = self.queues.borrow_mut();
+        let mut queues = self.queues.lock();
         if turns.is_empty() && held.is_none() {
             queues.remove(sid);
         } else {
@@ -293,26 +294,26 @@ impl NativeEvents {
     }
 
     pub(crate) fn set_running_turn(&self, sid: &str, turn: Value) {
-        self.running_turns.borrow_mut().insert(sid.to_owned(), turn);
+        self.running_turns.lock().insert(sid.to_owned(), turn);
     }
 
     pub(crate) fn set_steps(&self, sid: &str, steps: vis_engine::step_view::Steps) {
-        self.steps.borrow_mut().insert(sid.to_owned(), steps);
+        self.steps.lock().insert(sid.to_owned(), steps);
     }
 
     pub(crate) fn clear_running_turn(&self, sid: &str) {
-        self.running_turns.borrow_mut().remove(sid);
-        self.steps.borrow_mut().remove(sid);
+        self.running_turns.lock().remove(sid);
+        self.steps.lock().remove(sid);
     }
 
-    fn lock(&self, sid: &str) -> Rc<Mutex<()>> {
-        let mut locks = self.locks.borrow_mut();
+    fn lock(&self, sid: &str) -> Arc<Mutex<()>> {
+        let mut locks = self.locks.lock();
         locks.retain(|_, lock| lock.strong_count() != 0);
         if let Some(lock) = locks.get(sid).and_then(Weak::upgrade) {
             return lock;
         }
-        let lock = Rc::new(Mutex::new(()));
-        locks.insert(sid.to_owned(), Rc::downgrade(&lock));
+        let lock = Arc::new(Mutex::new(()));
+        locks.insert(sid.to_owned(), Arc::downgrade(&lock));
         lock
     }
 
@@ -342,7 +343,7 @@ impl NativeEvents {
         {
             fields.insert("council".into(), council.take());
         }
-        let gateway = self.push.borrow().upgrade();
+        let gateway = self.push.lock().upgrade();
         let progress = gateway
             .as_ref()
             .filter(|gw| gw.team().tracks_progress(sid))
@@ -411,7 +412,7 @@ impl NativeEvents {
         make: impl FnOnce(u64) -> Event,
     ) -> Result<Option<vis_events::journal::JournalReceipt>, JournalError> {
         self.seed(sid).await?;
-        if !self.tails.borrow().contains_key(sid) {
+        if !self.tails.lock().contains_key(sid) {
             let (mut cursor, mut stamp) = (JournalCursor::default(), FileStamp::default());
             if let Some((new_stamp, snapshot)) =
                 self.journal.read_changed(sid, stamp.clone()).await?
@@ -419,9 +420,7 @@ impl NativeEvents {
                 snapshot.after(&mut cursor, sid, &self.producer);
                 stamp = new_stamp;
             }
-            self.tails
-                .borrow_mut()
-                .insert(sid.to_owned(), (cursor, stamp));
+            self.tails.lock().insert(sid.to_owned(), (cursor, stamp));
         }
         let seq = self
             .journal
@@ -431,7 +430,7 @@ impl NativeEvents {
         self.hub
             .publish_reserved(event.clone(), stored)
             .map_err(|error| JournalError(format!("Event sequence: {error:?}")))?;
-        if let Some(gateway) = self.push.borrow().upgrade() {
+        if let Some(gateway) = self.push.lock().upgrade() {
             crate::push::on_event(gateway, &event);
         }
         if stored || mirror {
@@ -529,12 +528,10 @@ impl NativeEvents {
             let pid = row.pid?;
             (pid > 0 && !pid_alive(pid)).then_some(tid)
         });
-        if dead_turn.is_some_and(|tid| self.resumed.borrow().get(sid).is_some_and(|id| id == tid)) {
+        if dead_turn.is_some_and(|tid| self.resumed.lock().get(sid).is_some_and(|id| id == tid)) {
             // Old input Views and in-flight output belong to the dead process.
             self.seed(sid).await?;
-            self.tails
-                .borrow_mut()
-                .insert(sid.to_owned(), (cursor, stamp));
+            self.tails.lock().insert(sid.to_owned(), (cursor, stamp));
             return Ok(());
         }
         if startup && dead_turn.is_none() {
@@ -545,15 +542,13 @@ impl NativeEvents {
         if let Some(tid) = dead_turn {
             let (kind, fields) = self.dead_turn_end(sid, tid).await;
             let receipt = self.admit(sid, kind, fields, true, true).await?;
-            self.tails
-                .borrow_mut()
-                .insert(sid.to_owned(), (cursor, stamp));
+            self.tails.lock().insert(sid.to_owned(), (cursor, stamp));
             // Keep the claim until the writer has landed the recovery terminal.
             if let Some(receipt) = receipt {
                 receipt.await?;
             }
         } else {
-            if anchor.is_some() && !self.tails.borrow().contains_key(sid) {
+            if anchor.is_some() && !self.tails.lock().contains_key(sid) {
                 self.ingest(
                     sid,
                     records
@@ -565,7 +560,7 @@ impl NativeEvents {
             }
             // An existing cursor may still have unseen rows for the tailer.
             self.tails
-                .borrow_mut()
+                .lock()
                 .entry(sid.to_owned())
                 .or_insert((cursor, stamp));
         }
@@ -590,16 +585,14 @@ impl NativeEvents {
         if self.hub.head(sid).is_none() {
             return Ok(false);
         }
-        let (mut cursor, previous) = self.tails.borrow().get(sid).cloned().unwrap_or_default();
+        let (mut cursor, previous) = self.tails.lock().get(sid).cloned().unwrap_or_default();
         let Some((stamp, snapshot)) = self.journal.read_changed(sid, previous).await? else {
             return Ok(false);
         };
         let records = snapshot.after(&mut cursor, sid, &self.producer);
         let busy = !records.is_empty();
         self.ingest(sid, records).await?;
-        self.tails
-            .borrow_mut()
-            .insert(sid.to_owned(), (cursor, stamp));
+        self.tails.lock().insert(sid.to_owned(), (cursor, stamp));
         Ok(busy)
     }
 
@@ -639,7 +632,7 @@ impl NativeEvents {
         {
             after.retain(|sid, _| known.contains(sid));
         }
-        let mut before = self.delivered_fleet.borrow_mut();
+        let mut before = self.delivered_fleet.lock();
         if self.hub.has_fleet_subscriber() {
             let _ = self
                 .hub
@@ -648,7 +641,7 @@ impl NativeEvents {
         } else {
             before.clear();
         }
-        *self.fleet.borrow_mut() = after;
+        *self.fleet.lock() = after;
     }
 }
 
@@ -725,11 +718,11 @@ fn read_fleet(home: &Path) -> FleetSnapshot {
 
 impl Events for NativeEvents {
     fn metrics(&self) -> Fields {
-        let m = self.metrics.borrow();
+        let m = self.metrics.lock();
         let (sessions, replay) = self.hub.retention_counts();
         let queued: usize = self
             .queues
-            .borrow()
+            .lock()
             .values()
             .map(|(turns, _)| turns.len())
             .sum();
@@ -742,7 +735,10 @@ impl Events for NativeEvents {
                 "turns_executing",
                 json!(self.turn_slots.limit - self.turn_slots.permits.available_permits()),
             ),
-            ("turns_waiting", json!(self.turn_slots.waiting.get())),
+            (
+                "turns_waiting",
+                json!(self.turn_slots.waiting.load(Ordering::SeqCst)),
+            ),
             ("turns_total", json!(m.totals.turns)),
             ("tokens_input", json!(m.totals.tokens_input)),
             ("tokens_output", json!(m.totals.tokens_output)),
@@ -766,7 +762,7 @@ impl Events for NativeEvents {
 
     fn block_activity<'a>(&'a self, sid: &'a str, mut fields: Fields) -> ApiFuture<'a, ()> {
         Box::pin(async move {
-            let Some(steps) = self.steps.borrow().get(sid).cloned() else {
+            let Some(steps) = self.steps.lock().get(sid).cloned() else {
                 return Ok(());
             };
             let change = fields["iteration"]
@@ -778,7 +774,7 @@ impl Events for NativeEvents {
                 )
                 .and_then(|(position, index)| {
                     let activity = fields.remove("activity")?;
-                    steps.borrow_mut().activity(position, index, activity)
+                    steps.lock().activity(position, index, activity)
                 });
             let Some(event) = change.map(|change| change.event) else {
                 return Ok(());
@@ -848,12 +844,12 @@ impl Events for NativeEvents {
         if self.hub.head(sid).is_some() {
             self.hub.current_turn(sid)
         } else {
-            self.fleet.borrow().get(sid)?.current_turn_id.clone()
+            self.fleet.lock().get(sid)?.current_turn_id.clone()
         }
     }
 
     fn running_turn(&self, sid: &str, turn: &str) -> Option<Value> {
-        let rows = self.running_turns.borrow();
+        let rows = self.running_turns.lock();
         let row = rows.get(sid)?;
         (row["turn_id"] == turn).then(|| row.clone())
     }
@@ -867,14 +863,14 @@ impl Events for NativeEvents {
 
     fn queued(&self, sid: &str) -> Value {
         self.queues
-            .borrow()
+            .lock()
             .get(sid)
             .map_or_else(|| json!([]), |(turns, _)| json!(turns))
     }
 
     fn queue_paused(&self, sid: &str) -> Value {
         self.queues
-            .borrow()
+            .lock()
             .get(sid)
             .and_then(|(turns, hold)| hold.map(|hold| hold.marker(turns.len())))
             .unwrap_or(Value::Null)
@@ -882,7 +878,7 @@ impl Events for NativeEvents {
 
     fn awaiting_count(&self, sid: &str) -> usize {
         self.fleet
-            .borrow()
+            .lock()
             .get(sid)
             .map_or(0, |status| status.awaiting_input_count as usize)
     }
@@ -959,7 +955,7 @@ impl Events for NativeEvents {
             self.hydrate(sid, false)
                 .await
                 .map_err(|_| ApiError::new(500, "internal-error", "Event journal unavailable"))?;
-            let gateway = self.push.borrow().upgrade();
+            let gateway = self.push.lock().upgrade();
             let (tasks, (agents, team_clocks)) = match gateway {
                 Some(gateway) => (
                     gateway
@@ -1038,11 +1034,11 @@ impl Events for NativeEvents {
                     Fields::new(),
                 );
                 self.hub.forget(sid);
-                self.queues.borrow_mut().remove(sid);
+                self.queues.lock().remove(sid);
                 self.clear_running_turn(sid);
                 self.clear_resumed(sid);
                 self.clear_session_metrics(sid);
-                self.tails.borrow_mut().remove(sid);
+                self.tails.lock().remove(sid);
                 let _ = self.journal.forget(sid).await;
             }
         })

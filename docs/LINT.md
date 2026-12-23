@@ -55,7 +55,7 @@ Clippy takes any reason text. `.github/scripts/check-reasons` refuses one under 
 
 `Cargo.toml` sets `excessive_nesting` to `allow` because its threshold turns it on in each crate. The ratchet counts it with `-W`.
 
-`clippy.toml` lets tests use `unwrap`, `expect`, `panic!` and indexing. Vis leaves out the style lints `unreadable_literal`, `module_name_repetitions`, `missing_errors_doc` and `must_use_candidate`, plus `future_not_send` for its single-threaded core.
+`clippy.toml` lets tests use `unwrap`, `expect`, `panic!` and indexing. Vis leaves out the style lints `unreadable_literal`, `module_name_repetitions`, `missing_errors_doc` and `must_use_candidate`, plus `future_not_send`, because the core runs on one thread.
 
 ## Structural rules
 

@@ -35,7 +35,7 @@ pub(super) async fn resolve(
 }
 
 pub(super) fn execution() -> Execution {
-    let ports = Rc::new(LocalOnly);
+    let ports = Arc::new(LocalOnly);
     Execution {
         extension_command: None,
         accepts_audio: Box::new(|_| false),

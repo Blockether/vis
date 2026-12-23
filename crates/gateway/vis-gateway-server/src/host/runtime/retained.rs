@@ -5,19 +5,21 @@ use super::{AttachmentOwner, Policy, Session};
 use crate::compat::fs::MetadataExt;
 use crate::host::callbacks::TaskHandles;
 use serde_json::Value;
-#[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::{
-    cell::{Cell, RefCell},
     collections::BTreeMap,
     fs, io,
     ops::{Deref, DerefMut},
     path::{Path, PathBuf},
-    rc::{Rc, Weak},
-    sync::OnceLock,
+    sync::{
+        Arc, OnceLock, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 use tokio::time::Instant;
+#[cfg(unix)]
+use vis_codec::lock::Lock;
 
 const DEFAULT_TTL_MS: i64 = 60_000;
 const DEFAULT_REAPER_MS: u64 = 1_000;
@@ -34,27 +36,27 @@ fn idle_ttl() -> Option<Duration> {
 }
 
 #[derive(Default)]
-pub(super) struct Cache(Rc<RefCell<State>>);
+pub(super) struct Cache(Arc<Lock<State>>);
 
-type Watched = Rc<dyn Fn(&str) -> bool>;
+type Watched = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
 #[derive(Default)]
 struct State {
     /// Whether a client has this session open.
     watched: Option<Watched>,
-    current: BTreeMap<String, Weak<Cell<bool>>>,
+    current: BTreeMap<String, Weak<AtomicBool>>,
     idle: BTreeMap<String, Entry>,
     /// The release mark of each lease. A newer lease does not release an older one.
-    leases: Vec<(String, Weak<Cell<bool>>)>,
+    leases: Vec<(String, Weak<AtomicBool>)>,
     reaping: bool,
 }
 
 #[derive(Clone)]
 pub(super) struct Lease {
-    state: Weak<RefCell<State>>,
+    state: Weak<Lock<State>>,
     id: String,
-    reusable: Rc<Cell<bool>>,
-    released: Rc<Cell<bool>>,
+    reusable: Arc<AtomicBool>,
+    released: Arc<AtomicBool>,
 }
 
 impl State {
@@ -71,20 +73,20 @@ impl State {
 }
 
 impl Cache {
-    pub fn watch(&self, watched: impl Fn(&str) -> bool + 'static) {
-        self.0.borrow_mut().watched = Some(Rc::new(watched));
+    pub fn watch(&self, watched: impl Fn(&str) -> bool + Send + Sync + 'static) {
+        self.0.lock().watched = Some(Arc::new(watched));
     }
 
     pub fn checkout(&self, id: &str) -> (Lease, Option<Entry>) {
-        let mut state = self.0.borrow_mut();
+        let mut state = self.0.lock();
         state.current.retain(|_, mark| mark.strong_count() > 0);
-        let reusable = Rc::new(Cell::new(true));
-        state.current.insert(id.into(), Rc::downgrade(&reusable));
-        let released = Rc::new(Cell::new(false));
+        let reusable = Arc::new(AtomicBool::new(true));
+        state.current.insert(id.into(), Arc::downgrade(&reusable));
+        let released = Arc::new(AtomicBool::new(false));
         state.leases.retain(|(_, mark)| mark.strong_count() > 0);
-        state.leases.push((id.into(), Rc::downgrade(&released)));
+        state.leases.push((id.into(), Arc::downgrade(&released)));
         let lease = Lease {
-            state: Rc::downgrade(&self.0),
+            state: Arc::downgrade(&self.0),
             id: id.into(),
             reusable,
             released,
@@ -94,7 +96,7 @@ impl Cache {
     }
 
     pub fn prompt(&self, facts: &vis_gateway_core::store::SessionFacts) -> Option<String> {
-        let state = self.0.borrow();
+        let state = self.0.lock();
         let entry = state
             .idle
             .get(&facts.session.id)
@@ -110,12 +112,12 @@ impl Cache {
     }
 
     pub fn release(&self, id: &str) {
-        let mut state = self.0.borrow_mut();
+        let mut state = self.0.lock();
         state.current.remove(id);
         state.idle.remove(id);
         for (_, mark) in state.leases.iter().filter(|(owner, _)| owner == id) {
             if let Some(mark) = mark.upgrade() {
-                mark.set(true);
+                mark.store(true, Ordering::SeqCst);
             }
         }
     }
@@ -123,7 +125,7 @@ impl Cache {
     /// Idle sandboxes kept for their next turn.
     pub(super) fn idle(&self) -> usize {
         self.0
-            .borrow()
+            .lock()
             .idle
             .values()
             .filter(|entry| entry.live())
@@ -131,19 +133,19 @@ impl Cache {
     }
 
     pub(super) fn reload_session(&self, sid: &str) {
-        let mut state = self.0.borrow_mut();
+        let mut state = self.0.lock();
         if let Some(reusable) = state.current.get(sid).and_then(Weak::upgrade) {
-            reusable.set(false);
+            reusable.store(false, Ordering::SeqCst);
         }
         state.idle.remove(sid);
     }
 
     pub fn clear(&self) {
-        let mut state = self.0.borrow_mut();
+        let mut state = self.0.lock();
         // Reload also runs after startup restores pending turns. Keep their calls
         // live, but never give the next turn a worker with the old bindings.
         for reusable in state.current.values().filter_map(Weak::upgrade) {
-            reusable.set(false);
+            reusable.store(false, Ordering::SeqCst);
         }
         state.idle.clear();
     }
@@ -152,26 +154,26 @@ impl Cache {
 impl Lease {
     /// True when the session closed or moved after this checkout.
     pub(crate) fn released(&self) -> bool {
-        self.released.get()
+        self.released.load(Ordering::SeqCst)
     }
 
     pub fn current(&self) -> bool {
         self.state.upgrade().is_some_and(|s| {
-            s.borrow()
+            s.lock()
                 .current
                 .get(&self.id)
-                .is_some_and(|mark| std::ptr::eq(mark.as_ptr(), Rc::as_ptr(&self.reusable)))
+                .is_some_and(|mark| std::ptr::eq(mark.as_ptr(), Arc::as_ptr(&self.reusable)))
         })
     }
 
     pub fn park(&self, entry: Entry) {
-        if !self.reusable.get() || !self.current() || !entry.live() {
+        if !self.reusable.load(Ordering::SeqCst) || !self.current() || !entry.live() {
             return;
         }
         let Some(state) = self.state.upgrade() else {
             return;
         };
-        let mut state = state.borrow_mut();
+        let mut state = state.lock();
         state.idle.retain(|_, entry| entry.live());
         state.idle.insert(self.id.clone(), entry);
     }
@@ -180,7 +182,7 @@ impl Lease {
         let Some(state) = self.state.upgrade() else {
             return;
         };
-        let mut state = state.borrow_mut();
+        let mut state = state.lock();
         if !state.reaping && !state.idle.is_empty() && idle_ttl().is_some() {
             state.reaping = true;
             crate::server::spawn_local(Box::pin(reap(self.state.clone())));
@@ -188,7 +190,7 @@ impl Lease {
     }
 }
 
-async fn reap(state: Weak<RefCell<State>>) {
+async fn reap(state: Weak<Lock<State>>) {
     let ms = std::env::var("VIS_ENV_REAPER_INTERVAL_MS")
         .ok()
         .and_then(|ms| ms.trim().parse::<u64>().ok())
@@ -197,7 +199,7 @@ async fn reap(state: Weak<RefCell<State>>) {
     loop {
         tokio::time::sleep(Duration::from_millis(ms)).await;
         let Some(state) = state.upgrade() else { break };
-        let mut state = state.borrow_mut();
+        let mut state = state.lock();
         state.sweep(Instant::now(), idle_ttl());
         if state.idle.is_empty() {
             state.reaping = false;
@@ -217,7 +219,7 @@ pub(super) struct Key {
     pub runtime_id: String,
     pub interpreter: Option<super::interpreter::WorkerIdentity>,
     pub tool: String,
-    pub declarations: Rc<super::catalog::Declarations>,
+    pub declarations: Arc<super::catalog::Declarations>,
     /// The `bash` setting when the worker started; a change starts a new worker.
     pub shell_on: bool,
 }
@@ -266,7 +268,7 @@ pub(super) struct Continuity {
 pub(super) struct Link {
     /// The worker reads attachments through the owner it started with.
     pub owner: AttachmentOwner,
-    pub handles: Rc<TaskHandles>,
+    pub handles: Arc<TaskHandles>,
     pub mcp_roots: Vec<Value>,
     pub shell: bool,
 }
@@ -326,7 +328,7 @@ impl DerefMut for Worker {
 mod tests {
     use super::super::Object;
     use super::*;
-    use std::sync::Arc;
+    use std::sync::{Arc, atomic::Ordering};
     use vis_guest::Namespace;
 
     #[test]
@@ -339,8 +341,8 @@ mod tests {
         assert!(leader.current());
         cache.reload_session("leader");
         assert!(leader.current());
-        assert!(!leader.reusable.get());
-        assert!(child.current() && child.reusable.get());
+        assert!(!leader.reusable.load(Ordering::SeqCst));
+        assert!(child.current() && child.reusable.load(Ordering::SeqCst));
         // A manual block takes the lease, but the turn can still take new extensions.
         assert!(!old.released() && !leader.released());
         cache.release("leader");
@@ -362,34 +364,34 @@ mod tests {
             Descriptor, Operation, Role, Runtime, RuntimeFuture, RuntimeWorker,
         };
 
-        struct Process(Rc<Cell<bool>>);
+        struct Process(Arc<AtomicBool>);
         impl RuntimeWorker for Process {
             fn abort(&self) {
-                self.0.set(false);
+                self.0.store(false, Ordering::SeqCst);
             }
             fn is_active(&self) -> bool {
-                self.0.get()
+                self.0.load(Ordering::SeqCst)
             }
             fn request(&self, _: Operation) -> RuntimeFuture<'_, Value> {
                 panic!("Use only the worker lifetime.")
             }
         }
-        struct Start(Rc<Cell<bool>>);
+        struct Start(Arc<AtomicBool>);
         impl Runtime for Start {
             fn start(&self, _: Descriptor, _: Role) -> RuntimeFuture<'_, Box<dyn RuntimeWorker>> {
                 Box::pin(async {
-                    Ok(Box::new(Process(Rc::clone(&self.0))) as Box<dyn RuntimeWorker>)
+                    Ok(Box::new(Process(Arc::clone(&self.0))) as Box<dyn RuntimeWorker>)
                 })
             }
         }
 
         let cache = Cache::default();
-        let mut alive = Rc::new(Cell::new(true));
+        let mut alive = Arc::new(AtomicBool::new(true));
         let mut starts = 0;
         let root = std::env::temp_dir();
         for turn in 0usize..6 {
             if turn == 3 {
-                alive.set(false);
+                alive.store(false, Ordering::SeqCst);
             }
             let id = if turn == 4 { "other" } else { "session" };
             let (lease, prior) = cache.checkout(id);
@@ -397,8 +399,8 @@ mod tests {
                 entry.worker
             } else {
                 starts += 1;
-                alive = Rc::new(Cell::new(true));
-                let live = Rc::clone(&alive);
+                alive = Arc::new(AtomicBool::new(true));
+                let live = Arc::clone(&alive);
                 let session = Session::start(
                     Scope {
                         session: "session".into(),
@@ -457,7 +459,7 @@ mod tests {
                             runtime_id: "runtime".into(),
                             interpreter: None,
                             tool: "eval".into(),
-                            declarations: Rc::default(),
+                            declarations: Arc::default(),
                             shell_on: true,
                         },
                         context: Default::default(),
@@ -492,7 +494,7 @@ mod tests {
                 assert_eq!(cache.idle(), 2);
                 // An open session keeps its worker. The other one ends on time.
                 cache.watch(|id| id == "session");
-                let mut state = cache.0.borrow_mut();
+                let mut state = cache.0.lock();
                 state.sweep(expires, Some(ttl));
                 assert!(state.idle.keys().eq(["session"]));
             }
@@ -519,7 +521,7 @@ mod tests {
             runtime_id: String::new(),
             interpreter: None,
             tool: String::new(),
-            declarations: Rc::default(),
+            declarations: Arc::default(),
             shell_on: true,
         };
         assert!(key.permits(&home, &root_dir, &policy));

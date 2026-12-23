@@ -10,7 +10,7 @@ use vis_guest::runtime::Object;
 /// so it is kept until the packages or the configuration change.
 #[derive(Default)]
 pub(super) struct CatalogCache {
-    row: RefCell<Option<(Key, HostSettings)>>,
+    row: Lock<Option<(Key, HostSettings)>>,
 }
 
 struct Key {
@@ -41,14 +41,14 @@ impl Key {
 impl CatalogCache {
     fn kept(&self, key: &Key) -> Option<HostSettings> {
         self.row
-            .borrow()
+            .lock()
             .as_ref()
             .filter(|(kept, _)| kept.same(key))
             .map(|(_, rows)| rows.clone())
     }
 
     fn keep(&self, key: Key, rows: HostSettings) {
-        *self.row.borrow_mut() = Some((key, rows));
+        *self.row.lock() = Some((key, rows));
     }
 }
 
@@ -69,7 +69,7 @@ impl Installed {
             store: self.store.clone(),
             session: String::new(),
             attachments: Default::default(),
-            gateway: self.gateway.borrow().clone(),
+            gateway: self.gateway.lock().clone(),
         }
     }
 

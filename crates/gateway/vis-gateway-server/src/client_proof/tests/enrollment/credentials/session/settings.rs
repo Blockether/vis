@@ -4,7 +4,7 @@ use crate::client_proof::{
     enrollment::Target,
     session::settings::{Bounds, Features, Overlay, Policy, Request, Resource},
 };
-use std::cell::{Cell, RefCell};
+use vis_codec::lock::Lock;
 use vis_store::{NavigationStore, NewProject, Settings};
 use vis_store_sqlite::ownership::session::settings::Delta;
 
@@ -15,8 +15,8 @@ const ALL: Features = Features {
 const AUDIO: &str = "audio_transcribe_attachments";
 #[derive(Default)]
 struct Host {
-    overlay: RefCell<Settings>,
-    deny: Cell<&'static str>,
+    overlay: Lock<Settings>,
+    deny: Lock<&'static str>,
 }
 impl Policy for Host {
     fn bounds(
@@ -53,13 +53,13 @@ impl Policy for Host {
 }
 impl Overlay for &Host {
     fn toggles(&self) -> Result<Settings, Invalid> {
-        Ok(self.overlay.borrow().clone())
+        Ok(self.overlay.lock().clone())
     }
     fn update(&mut self, changes: &Delta) -> Result<(), Invalid> {
         if self.deny.get() == "stale" {
             return Err(Invalid);
         }
-        let mut overlay = self.overlay.borrow().clone();
+        let mut overlay = self.overlay.lock().clone();
         for (key, value) in changes {
             if let Some(value) = value {
                 overlay.insert(key.clone(), value.clone());
@@ -174,10 +174,10 @@ fn private_settings_never_grant_access() {
                 assert!(run(Request::Effective(&api)).is_err());
             }
             if matches!(resource, Resource::Project(_)) {
-                let before = host.overlay.borrow().clone();
+                let before = host.overlay.lock().clone();
                 host.deny.set("interrupted");
                 assert!(run(Request::Edit(&both)).is_err());
-                assert_eq!(*host.overlay.borrow(), before);
+                assert_eq!(*host.overlay.lock(), before);
                 host.deny.set("stale");
                 assert!(run(Request::Edit(&off)).is_err());
             }

@@ -1,6 +1,6 @@
 use crate::store::NativeStore;
 use serde_json::{Value, json};
-use std::{io, path::PathBuf, rc::Rc};
+use std::{io, path::PathBuf, sync::Arc};
 
 const REMOVED: &str = "removed_providers";
 use vis_config::{Config, ConfigError, ConfigSources, Tier};
@@ -29,8 +29,8 @@ pub(super) mod project;
 
 pub(super) async fn start(
     mut config: Configuration,
-    store: Rc<NativeStore>,
-    http: Rc<dyn HttpPort>,
+    store: Arc<NativeStore>,
+    http: Arc<dyn HttpPort>,
     owned_stdio: bool,
     #[cfg(any(
         all(
@@ -39,11 +39,11 @@ pub(super) async fn start(
         ),
         all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
-    runtime: Rc<super::runtime::Installed>,
+    runtime: Arc<super::runtime::Installed>,
 ) -> io::Result<NativeProviders> {
     // Provider keys and key commands are machine configuration, never project input.
     let root = config.paths.root.take();
-    let hooks = Rc::new(Hooks {
+    let hooks = Arc::new(Hooks {
         config,
         owned_root: root.filter(|_| owned_stdio),
         store,
@@ -70,10 +70,10 @@ pub(super) async fn start(
         .map_err(io::Error::other)?;
     let mut options = native_options(PathBuf::from(&hooks.config.paths.home), &config);
     options.hooks = hooks;
-    options.observer = Rc::new(Journal);
+    options.observer = Arc::new(Journal);
     let providers = native_providers_with_http(providers, options, http);
     if !owned_stdio {
-        crate::server::spawn_local(Box::pin(refresh_limits(Rc::downgrade(&providers.routing))));
+        crate::server::spawn_local(Box::pin(refresh_limits(Arc::downgrade(&providers.routing))));
     }
     Ok(providers)
 }
@@ -127,7 +127,7 @@ fn native_options(home: PathBuf, config: &Config) -> NativeOptions {
     options
 }
 
-async fn refresh_limits(routing: std::rc::Weak<dyn Routing>) {
+async fn refresh_limits(routing: std::sync::Weak<dyn Routing>) {
     let interval = std::time::Duration::from_millis(vis_llm_providers::limits::REFRESH_MS);
     while let Some(router) = routing.upgrade() {
         let next = tokio::time::sleep(interval);
@@ -267,7 +267,7 @@ pub(in crate::host) fn project_key(facts: &SessionFacts) -> String {
 struct Hooks {
     config: Configuration,
     owned_root: Option<String>,
-    store: Rc<NativeStore>,
+    store: Arc<NativeStore>,
     #[cfg(any(
         all(
             any(target_os = "macos", target_os = "linux"),
@@ -275,7 +275,7 @@ struct Hooks {
         ),
         all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
-    runtime: Rc<super::runtime::Installed>,
+    runtime: Arc<super::runtime::Installed>,
 }
 
 impl Hooks {
@@ -410,13 +410,13 @@ impl HostHooks for Hooks {
     fn project_bindings<'a>(
         &'a self,
         session: &'a str,
-    ) -> ApiFuture<'a, Option<Rc<dyn vis_gateway_core::extensions::ProviderBindings>>> {
+    ) -> ApiFuture<'a, Option<Arc<dyn vis_gateway_core::extensions::ProviderBindings>>> {
         Box::pin(async move {
             Ok(self
                 .runtime
                 .provider_scope(session, false)
                 .await?
-                .map(|lease| lease as Rc<dyn vis_gateway_core::extensions::ProviderBindings>))
+                .map(|lease| lease as Arc<dyn vis_gateway_core::extensions::ProviderBindings>))
         })
     }
 

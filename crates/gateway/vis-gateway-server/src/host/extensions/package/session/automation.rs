@@ -8,7 +8,7 @@ pub(in crate::host) fn cannot_ask() -> &'static str {
     "The automation asked for input. An automation cannot answer questions."
 }
 
-pub(in crate::host) type Watch = Box<dyn Fn(&Rc<Extensions>)>;
+pub(in crate::host) type Watch = Box<dyn Fn(&Arc<Extensions>)>;
 
 pub(in crate::host) struct AutomationCall {
     pub owner: Owner,
@@ -123,9 +123,9 @@ pub(in crate::host) fn run_automation<'a>(
             "The extension \"{}\" could not start for automation \"{}\". Check its runtime and requested paths.",
             owner.extension, owner.key,
         ))?;
-        let scope = Rc::new(Extensions {
+        let scope = Arc::new(Extensions {
             session: Some(host.session.clone()),
-            workers: vec![Rc::new(worker)],
+            workers: vec![Arc::new(worker)],
             ..Extensions::default()
         });
         let _hold = scope.hold();

@@ -9,10 +9,10 @@ use crate::native::{
 use crate::{Credentials, Definition, ModelDriver, Resolved, json_request};
 use serde_json::{Value, json};
 use std::{
-    cell::RefCell,
     collections::{BTreeMap, BTreeSet},
-    rc::{Rc, Weak},
+    sync::{Arc, Weak},
 };
+use vis_codec::lock::Lock;
 use vis_gateway_core::{
     ApiError,
     services::{ApiFuture, Probe, ProviderOp, ProviderRoutes, RouteRow, Routing},
@@ -37,22 +37,22 @@ mod speech;
 pub(crate) struct Routes {
     weak: Weak<Self>,
     driver: ModelDriver,
-    credentials: Rc<NativeCredentials>,
-    http: Rc<dyn HttpPort>,
-    time: Rc<NativeTime>,
-    hooks: Rc<dyn HostHooks>,
+    credentials: Arc<NativeCredentials>,
+    http: Arc<dyn HttpPort>,
+    time: Arc<NativeTime>,
+    hooks: Arc<dyn HostHooks>,
     bind_callback: BindCallback,
     app_callbacks: BTreeSet<String>,
-    flows: RefCell<BTreeMap<String, flows::Flow>>,
-    project_flows: RefCell<BTreeMap<String, context::Flow>>,
+    flows: Lock<BTreeMap<String, flows::Flow>>,
+    project_flows: Lock<BTreeMap<String, context::Flow>>,
     mutation: tokio::sync::Mutex<()>,
-    reports: RefCell<BTreeMap<String, limits::CachedReport>>,
-    fetches: RefCell<BTreeMap<String, Rc<tokio::sync::OnceCell<limits::CachedReport>>>>,
-    catalog_at: RefCell<BTreeMap<String, u64>>,
+    reports: Lock<BTreeMap<String, limits::CachedReport>>,
+    fetches: Lock<BTreeMap<String, Arc<tokio::sync::OnceCell<limits::CachedReport>>>>,
+    catalog_at: Lock<BTreeMap<String, u64>>,
     /// Alibaba console tokens by provider, with the AccessKey ID that minted each.
-    console: RefCell<BTreeMap<String, (String, ConsoleToken)>>,
+    console: Lock<BTreeMap<String, (String, ConsoleToken)>>,
     /// STS keys of the Alibaba Cloud sign-in, by Alibaba plan.
-    sts: RefCell<BTreeMap<String, (AccessKey, i64)>>,
+    sts: Lock<BTreeMap<String, (AccessKey, i64)>>,
     /// One sign-in refresh at a time: a refresh token is used once.
     console_gate: tokio::sync::Mutex<()>,
     openrouter: openrouter::Cache,
@@ -93,15 +93,15 @@ fn unknown_status() -> Value {
 impl Routes {
     pub(crate) fn new(
         driver: ModelDriver,
-        credentials: Rc<NativeCredentials>,
-        http: Rc<dyn HttpPort>,
-        time: Rc<NativeTime>,
-        hooks: Rc<dyn HostHooks>,
+        credentials: Arc<NativeCredentials>,
+        http: Arc<dyn HttpPort>,
+        time: Arc<NativeTime>,
+        hooks: Arc<dyn HostHooks>,
         bind_callback: BindCallback,
         app_callbacks: BTreeSet<String>,
-    ) -> Rc<Self> {
+    ) -> Arc<Self> {
         let openrouter = openrouter::Cache::new(credentials.home());
-        let routes = Rc::new_cyclic(|weak| Self {
+        let routes = Arc::new_cyclic(|weak| Self {
             weak: weak.clone(),
             driver,
             credentials,
@@ -110,14 +110,14 @@ impl Routes {
             hooks,
             bind_callback,
             app_callbacks,
-            flows: RefCell::default(),
-            project_flows: RefCell::default(),
+            flows: Lock::default(),
+            project_flows: Lock::default(),
             mutation: tokio::sync::Mutex::new(()),
-            reports: RefCell::default(),
-            fetches: RefCell::default(),
-            catalog_at: RefCell::default(),
-            console: RefCell::default(),
-            sts: RefCell::default(),
+            reports: Lock::default(),
+            fetches: Lock::default(),
+            catalog_at: Lock::default(),
+            console: Lock::default(),
+            sts: Lock::default(),
             console_gate: tokio::sync::Mutex::new(()),
             openrouter,
         });
@@ -125,7 +125,7 @@ impl Routes {
         routes
     }
     fn current(&self) -> ProviderConfig {
-        self.credentials.config.borrow().clone()
+        self.credentials.config.lock().clone()
     }
     fn configure(&self, config: ProviderConfig) {
         self.credentials.configure(config);
@@ -134,7 +134,7 @@ impl Routes {
     fn flush(&self, id: &str) {
         self.driver.invalidate(id);
         self.forget_usage(id);
-        self.catalog_at.borrow_mut().remove(id);
+        self.catalog_at.lock().remove(id);
         if id == "openrouter" {
             self.load_openrouter();
         }
@@ -238,7 +238,7 @@ impl Routes {
         if let Ok(rows) = catalog::parse_models(preset.catalog, code, &body) {
             self.driver.live_models(&def.id, rows);
             self.catalog_at
-                .borrow_mut()
+                .lock()
                 .insert(def.id.clone(), self.time.monotonic_ms());
         }
         if matches!(code, 401 | 403) {
@@ -250,7 +250,7 @@ impl Routes {
         }
     }
     async fn models(&self, def: &Definition, all: bool) -> Value {
-        let fresh = self.catalog_at.borrow().get(&def.id).is_some_and(|at| {
+        let fresh = self.catalog_at.lock().get(&def.id).is_some_and(|at| {
             self.time.monotonic_ms().saturating_sub(*at) < catalog::LIVE_FRESH_MS
         });
         if openrouter::stock(def) {
@@ -261,7 +261,7 @@ impl Routes {
         {
             self.driver.live_models(&def.id, models);
             self.catalog_at
-                .borrow_mut()
+                .lock()
                 .insert(def.id.clone(), self.time.monotonic_ms());
         }
         let all_models = self
@@ -295,7 +295,7 @@ impl Routes {
             return self.unregistered_report(&def.id);
         }
         self.reports
-            .borrow()
+            .lock()
             .get(&def.id)
             .map(|entry| entry.report.clone())
             .unwrap_or_else(|| {
@@ -318,26 +318,26 @@ impl Routes {
         if preset(&def.id).is_none() {
             return self.unregistered_report(&def.id);
         }
-        if let Some(entry) = self.reports.borrow().get(&key)
+        if let Some(entry) = self.reports.lock().get(&key)
             && entry.is_fresh(self.time.monotonic_ms())
         {
             return entry.report.clone();
         }
         // Readers that miss together share one upstream call. The first reader's
         // budget bounds it, as the shared `delay` in Vis `cached-report` does.
-        let flight = Rc::clone(self.fetches.borrow_mut().entry(key.clone()).or_default());
+        let flight = Arc::clone(self.fetches.lock().entry(key.clone()).or_default());
         let entry = flight
             .get_or_init(|| self.fetch_usage(def, account, budget))
             .await;
         // The first reader back stores the answer. A flush during the fetch drops it.
-        let mut fetches = self.fetches.borrow_mut();
+        let mut fetches = self.fetches.lock();
         if fetches
             .get(&key)
-            .is_some_and(|current| Rc::ptr_eq(current, &flight))
+            .is_some_and(|current| Arc::ptr_eq(current, &flight))
         {
             fetches.remove(&key);
             self.report_quota(&key, entry);
-            self.reports.borrow_mut().insert(key, entry.clone());
+            self.reports.lock().insert(key, entry.clone());
         }
         entry.report.clone()
     }
@@ -488,17 +488,17 @@ impl Routes {
         };
         let last_good = self
             .reports
-            .borrow()
+            .lock()
             .get(&router::account_key(&def.id, account))
             .and_then(|entry| entry.last_good.clone());
         limits::settle(present_report(preset.label, report), started_ms, last_good)
     }
     /// Forget a provider's usage report and any fetch still in flight for it.
     fn forget_usage(&self, id: &str) {
-        self.console.borrow_mut().remove(id);
+        self.console.lock().remove(id);
         self.driver.report_quota(id, 0);
-        self.reports.borrow_mut().remove(id);
-        self.fetches.borrow_mut().remove(id);
+        self.reports.lock().remove(id);
+        self.fetches.lock().remove(id);
     }
     async fn fleet(&self, probe: Probe) -> Value {
         self.scoped_fleet(probe, Vec::new()).await
@@ -507,7 +507,7 @@ impl Routes {
     /// providers that `probe` allows.
     async fn check_fleet(&self, probe: Probe, project: &mut Vec<ProjectProviderRow>) {
         if !project.is_empty() {
-            let config = self.credentials.config.borrow();
+            let config = self.credentials.config.lock();
             project.retain(|row| !config.suppressed.contains(&row.provider.id));
         }
         let config = self.driver.config();
@@ -878,7 +878,7 @@ impl Routes {
     }
     /// The accounts of a machine row, primary first, with cached status and limits.
     fn account_rows(&self, id: &str, primary_status: &Value) -> Value {
-        let reports = self.reports.borrow();
+        let reports = self.reports.lock();
         let rows: Vec<Value> = self
             .credentials
             .ordered_accounts(id)
@@ -920,8 +920,8 @@ impl Routes {
     fn flush_account(&self, id: &str, account: &str) {
         let key = router::account_key(id, Some(account));
         self.driver.invalidate(&key);
-        self.reports.borrow_mut().remove(&key);
-        self.fetches.borrow_mut().remove(&key);
+        self.reports.lock().remove(&key);
+        self.fetches.lock().remove(&key);
         self.driver.report_quota(&key, 0);
         self.driver.configure(self.credentials.fleet());
     }

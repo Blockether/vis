@@ -758,7 +758,7 @@ pub(super) mod background {
                 let pool = Pool::default();
                 let counts = Arc::new(Counts::default());
                 let mut pending = pool.reserve(live(&counts)).unwrap();
-                let calls = std::cell::Cell::new(0);
+                let calls = std::sync::atomic::AtomicUsize::new(0);
                 let failed = pending.commit(|| {
                     calls.set(calls.get() + 1);
                     if calls.get() == 2 {

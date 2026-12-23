@@ -49,7 +49,7 @@ fn list<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Resp
     Box::pin(async move {
         let sid = known(g, &path_id(p, "sid")).await?;
         g.secrets_load(&sid).await?;
-        let secrets = g.secrets().borrow().list(&sid);
+        let secrets = g.secrets().lock().list(&sid);
         answer(200, json!({"secrets": secrets}))
     })
 }
@@ -98,7 +98,7 @@ fn store_secret<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFutur
             created_at: now,
         };
         g.secrets_load(&sid).await?;
-        g.secrets().borrow_mut().put(row.clone()).map_err(refused)?;
+        g.secrets().lock().put(row.clone()).map_err(refused)?;
         g.services().store.secret_put(row.clone()).await?;
         answer(200, row.info())
     })
@@ -111,7 +111,7 @@ fn drop_secret<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'
         g.secrets_load(&sid).await?;
         let own = g
             .secrets()
-            .borrow_mut()
+            .lock()
             .delete(Some(&sid), &name)
             .map_err(refused)?;
         let gone = if own {
@@ -121,11 +121,7 @@ fn drop_secret<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'
                 .await?
         } else {
             // A secret that this session stored for every session goes from here too.
-            let global = g
-                .secrets()
-                .borrow_mut()
-                .delete(None, &name)
-                .map_err(refused)?;
+            let global = g.secrets().lock().delete(None, &name).map_err(refused)?;
             global && g.services().store.secret_delete(None, name.clone()).await?
         };
         answer(200, json!(gone))
@@ -167,7 +163,7 @@ fn secret<'a>(
         if !req
             .headers
             .get("x-vis-client-id")
-            .is_some_and(|id| g.leases.borrow().named(id, g.ports.clock.monotonic_ms()))
+            .is_some_and(|id| g.leases.lock().named(id, g.ports.clock.monotonic_ms()))
         {
             return Err(ApiError::new(
                 403,

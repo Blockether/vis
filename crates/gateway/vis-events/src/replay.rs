@@ -2,7 +2,7 @@ use crate::{Event, Kind, ReadyMetadata, event::raw_ready};
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
-    rc::{Rc, Weak},
+    sync::{Arc, Weak},
     time::Instant,
 };
 
@@ -51,12 +51,12 @@ impl Page {
 
 #[derive(Debug)]
 pub(crate) struct Frame {
-    pub event: Rc<Event>,
+    pub event: Arc<Event>,
     bytes: usize,
 }
 
 impl Frame {
-    fn new(event: Rc<Event>) -> Self {
+    fn new(event: Arc<Event>) -> Self {
         let bytes = vis_codec::wire::canonical_json_len(event.as_wire());
         Self { event, bytes }
     }
@@ -69,9 +69,9 @@ impl Frame {
         }
     }
 
-    fn original_or_marker(&self, limits: Limits) -> Rc<Event> {
+    fn original_or_marker(&self, limits: Limits) -> Arc<Event> {
         if self.bytes > limits.page_bytes {
-            Rc::new(self.event.replay_elision())
+            Arc::new(self.event.replay_elision())
         } else {
             self.event.clone()
         }
@@ -85,7 +85,7 @@ pub(crate) struct ReplayPage {
 }
 
 impl ReplayPage {
-    pub fn read(&self, limits: Limits) -> Option<Vec<Rc<Event>>> {
+    pub fn read(&self, limits: Limits) -> Option<Vec<Arc<Event>>> {
         self.frames
             .iter()
             .map(|frame| Some(frame.upgrade()?.original_or_marker(limits)))
@@ -108,11 +108,11 @@ pub(crate) struct Session {
     pub head: u64,
     pub floor: u64,
     pub metadata: ReadyMetadata,
-    pub recovered_task_ends: Vec<Rc<Event>>,
-    pub live_turn: Option<Rc<crate::LiveTurn>>,
+    pub recovered_task_ends: Vec<Arc<Event>>,
+    pub live_turn: Option<Arc<crate::LiveTurn>>,
     pub attach_deleted: bool,
     pub last_publish: Option<Instant>,
-    ring: VecDeque<Rc<Frame>>,
+    ring: VecDeque<Arc<Frame>>,
     bytes: usize,
     running: Option<(String, u64)>,
 }
@@ -147,7 +147,7 @@ fn same_key(before: &Event, after: &Event) -> bool {
     }
 }
 
-fn retained(event: Rc<Event>, store: bool) -> Option<Rc<Event>> {
+fn retained(event: Arc<Event>, store: bool) -> Option<Arc<Event>> {
     let body = event.as_wire();
     let materialized = match event.kind() {
         Some(Kind::TurnProgress) => !["silent_ms", "busy_ms", "deadline_in_ms"]
@@ -161,7 +161,7 @@ fn retained(event: Rc<Event>, store: bool) -> Option<Rc<Event>> {
     } else if event.name().starts_with("turn.queued") {
         let mut body = body.clone();
         body.as_object_mut()?.shift_remove("attachments");
-        Event::from_wire(body).map(Rc::new)
+        Event::from_wire(body).map(Arc::new)
     } else {
         None
     }
@@ -217,7 +217,7 @@ impl Session {
         }
     }
 
-    pub fn accept(&mut self, event: Rc<Event>, store: bool, limits: Limits) {
+    pub fn accept(&mut self, event: Arc<Event>, store: bool, limits: Limits) {
         self.head = event.seq();
         self.last_publish = Some(Instant::now());
         crate::LiveTurn::apply(&mut self.live_turn, &event, crate::AttachLimits::default());
@@ -238,7 +238,7 @@ impl Session {
         self.retain(event, limits);
     }
 
-    fn retain(&mut self, event: Rc<Event>, limits: Limits) {
+    fn retain(&mut self, event: Arc<Event>, limits: Limits) {
         if matches!(event.kind(), Some(Kind::BlockUpdated | Kind::TurnProgress))
             && let Some(index) = self
                 .ring
@@ -248,7 +248,7 @@ impl Session {
         {
             self.bytes -= removed.bytes;
         }
-        let frame = Rc::new(Frame::new(event));
+        let frame = Arc::new(Frame::new(event));
         self.bytes += frame.bytes;
         self.ring.push_back(frame);
         // The open step keeps its own frames. Evict the oldest raw log row so
@@ -266,7 +266,7 @@ impl Session {
         after: u64,
         head: u64,
         limit: usize,
-    ) -> Option<Vec<Rc<Event>>> {
+    ) -> Option<Vec<Arc<Event>>> {
         if self.floor > after {
             return None;
         }
@@ -292,11 +292,11 @@ impl Session {
             .map(|frame| frame.bytes)
     }
 
-    fn window(&self, after: u64) -> Vec<&Rc<Frame>> {
+    fn window(&self, after: u64) -> Vec<&Arc<Frame>> {
         self.ring.iter().filter(|f| f.event.seq() > after).collect()
     }
 
-    fn select<'a>(frames: &'a [&Rc<Frame>], limits: Limits) -> &'a [&'a Rc<Frame>] {
+    fn select<'a>(frames: &'a [&Arc<Frame>], limits: Limits) -> &'a [&'a Arc<Frame>] {
         let mut bytes = 0;
         let n = frames
             .iter()
@@ -309,7 +309,7 @@ impl Session {
         frames.get(..n).unwrap_or(frames)
     }
 
-    fn page(&self, frames: &[&Rc<Frame>], limits: Limits) -> Page {
+    fn page(&self, frames: &[&Arc<Frame>], limits: Limits) -> Page {
         let selected = Self::select(frames, limits);
         let cursor = if selected.len() < frames.len() {
             selected.last().map_or(self.head, |f| f.event.seq())
@@ -402,7 +402,7 @@ impl Session {
         while !remaining.is_empty() {
             let page = Self::select(remaining, limits);
             pages.push_back(ReplayPage {
-                frames: page.iter().map(|frame| Rc::downgrade(frame)).collect(),
+                frames: page.iter().map(|frame| Arc::downgrade(frame)).collect(),
             });
             let n = page.len();
             remaining = remaining.get(n..).unwrap_or_default();

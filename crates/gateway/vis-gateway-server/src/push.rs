@@ -1,11 +1,11 @@
 //! Native delivery over the provider HTTP port. No credential is logged.
 use serde_json::{Value, json};
 use std::{
-    cell::RefCell,
     path::PathBuf,
-    rc::{Rc, Weak},
+    sync::{Arc, Weak},
     time::Duration,
 };
+use vis_codec::lock::Lock;
 use vis_gateway_core::{
     Gateway,
     devices::{Alert, Device, PushSender, Verdict, usable_relay},
@@ -24,7 +24,7 @@ pub(crate) mod web;
 pub const DEFAULT_RELAY: &str = "https://vis.relay.blockether.com";
 
 pub struct NativePush {
-    http: Rc<dyn HttpPort>,
+    http: Arc<dyn HttpPort>,
     relay: Option<String>,
     state: Option<PathBuf>,
     direct: Option<NativeHttp>,
@@ -39,7 +39,7 @@ impl std::fmt::Debug for NativePush {
 }
 
 impl NativePush {
-    pub fn new(http: Rc<dyn HttpPort>, relay: Option<String>) -> Self {
+    pub fn new(http: Arc<dyn HttpPort>, relay: Option<String>) -> Self {
         Self {
             http,
             relay: relay.and_then(|s| usable_relay(&s).map(str::to_owned)),
@@ -52,7 +52,7 @@ impl NativePush {
 
     pub(crate) fn with_state(http: NativeHttp, state: PathBuf) -> Self {
         Self {
-            http: Rc::new(http.clone()),
+            http: Arc::new(http.clone()),
             relay: None,
             state: Some(state),
             direct: Some(http),
@@ -171,20 +171,20 @@ impl PushSender for NativePush {
 
 /// The host can share this HTTP port with the native push sender and the model client.
 pub struct NativeCallbacks {
-    http: Rc<dyn HttpPort>,
-    gateway: RefCell<Weak<Gateway>>,
+    http: Arc<dyn HttpPort>,
+    gateway: Lock<Weak<Gateway>>,
 }
 
 impl NativeCallbacks {
-    pub fn new(http: Rc<dyn HttpPort>) -> Self {
+    pub fn new(http: Arc<dyn HttpPort>) -> Self {
         Self {
             http,
-            gateway: RefCell::default(),
+            gateway: Lock::default(),
         }
     }
 
-    pub(crate) fn attach(&self, gateway: &Rc<Gateway>) {
-        self.gateway.replace(Rc::downgrade(gateway));
+    pub(crate) fn attach(&self, gateway: &Arc<Gateway>) {
+        self.gateway.replace(Arc::downgrade(gateway));
     }
 }
 
@@ -196,7 +196,7 @@ impl std::fmt::Debug for NativeCallbacks {
 
 impl vis_gateway_core::automation::AutomationIo for NativeCallbacks {
     fn signal(&self, topic: &str, payload: Value) {
-        if let Some(gateway) = self.gateway.borrow().upgrade() {
+        if let Some(gateway) = self.gateway.lock().upgrade() {
             gateway.publish_automation_signal(topic, payload);
         }
     }
@@ -292,7 +292,7 @@ mod tests {
                     .await;
             }
         });
-        let sender = NativePush::new(Rc::new(vis_llm::native::NativeHttp::default()), Some(url));
+        let sender = NativePush::new(Arc::new(vis_llm::native::NativeHttp::default()), Some(url));
         let verdict = sender
             .send(
                 Device {

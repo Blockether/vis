@@ -1,13 +1,13 @@
 //! Send alerts for new operator events, not journal replay.
 use serde_json::{Value, json};
-use std::rc::Rc;
+use std::sync::Arc;
 use vis_events::{Event, Kind};
 use vis_gateway_core::{
     Gateway,
     devices::{Alert, answer_banner, question_banner},
 };
 
-pub(crate) fn on_event(gateway: Rc<Gateway>, event: &Event) {
+pub(crate) fn on_event(gateway: Arc<Gateway>, event: &Event) {
     let Some(kind) = event.kind() else { return };
     let wire = event.as_wire();
     let input = kind == Kind::ViewOpen && wire["kind"] == "input";

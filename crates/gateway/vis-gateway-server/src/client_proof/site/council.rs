@@ -14,12 +14,11 @@ use crate::{
     },
 };
 use std::{
-    cell::{Cell, RefCell},
     collections::HashMap,
     path::{Path, PathBuf},
-    rc::Rc,
     sync::{Arc, Mutex},
 };
+use vis_codec::lock::Lock;
 use vis_crypto::genesis::HumanId;
 use vis_store::Error;
 use vis_store_sqlite::SqliteStore;
@@ -70,9 +69,9 @@ struct Members {
 pub(crate) struct Council {
     projects: Projects,
     places: Places,
-    owner: Rc<Cell<Option<HumanId>>>,
-    desk: Rc<RefCell<Option<Arc<Mutex<Desk>>>>>,
-    members: Rc<RefCell<Members>>,
+    owner: Arc<Lock<Option<HumanId>>>,
+    desk: Arc<Lock<Option<Arc<Mutex<Desk>>>>>,
+    members: Arc<Lock<Members>>,
 }
 
 impl Council {
@@ -80,9 +79,9 @@ impl Council {
         Self {
             projects,
             places,
-            owner: Rc::default(),
-            desk: Rc::default(),
-            members: Rc::default(),
+            owner: Arc::default(),
+            desk: Arc::default(),
+            members: Arc::default(),
         }
     }
 
@@ -91,7 +90,7 @@ impl Council {
         &self,
         installed: impl FnOnce() -> Result<(Genesis, HumanId), Invalid>,
     ) -> Result<(), Invalid> {
-        let mut desk = self.desk.borrow_mut();
+        let mut desk = self.desk.lock();
         if desk.is_none() {
             let (host, owner) = installed()?;
             let open = |path: &Path| SqliteStore::open(path).map_err(|_| Invalid);
@@ -113,7 +112,7 @@ impl Council {
         } = entered;
         let owner = files.owner_pin();
         let mut admin = self.projects.admin.lock().await;
-        let held = self.members.borrow().open.get(&person.id()).cloned();
+        let held = self.members.lock().open.get(&person.id()).cloned();
         if let Some(outbox) = held {
             return Ok(Member {
                 person,
@@ -122,17 +121,17 @@ impl Council {
                 outbox,
             });
         }
-        if !self.members.borrow().protected {
+        if !self.members.lock().protected {
             let base = std::fs::File::open(base).map_err(|_| Invalid)?;
             admin.protect_personal(base).await.map_err(|_| Invalid)?;
-            self.members.borrow_mut().protected = true;
+            self.members.lock().protected = true;
         }
-        let bound = self.members.borrow().bound.get(&person.id()).cloned();
+        let bound = self.members.lock().bound.get(&person.id()).cloned();
         let project = match bound {
             Some(project) => project,
             None => {
                 let project = admin.bind_personal(files).await.map_err(|_| Invalid)?;
-                let mut members = self.members.borrow_mut();
+                let mut members = self.members.lock();
                 members.bound.insert(person.id(), project.clone());
                 project
             }
@@ -154,7 +153,7 @@ impl Council {
             publication,
             publish,
         };
-        let mut members = self.members.borrow_mut();
+        let mut members = self.members.lock();
         members.open.insert(person.id(), outbox.clone());
         Ok(Member {
             person,
@@ -174,7 +173,7 @@ impl Council {
         + Send
         + 'static,
     ) -> Result<T, Invalid> {
-        let desk = self.desk.borrow().clone().ok_or(Invalid)?;
+        let desk = self.desk.lock().clone().ok_or(Invalid)?;
         self.projects
             .store
             .call(move |mut requests| {
@@ -207,7 +206,7 @@ impl Council {
 
     /// Every open invitation or link. The caller filters it for a member.
     pub(crate) fn links(&self) -> Result<Vec<(String, HumanId)>, Invalid> {
-        let desk = self.desk.borrow().clone().ok_or(Invalid)?;
+        let desk = self.desk.lock().clone().ok_or(Invalid)?;
         let desk = desk.lock().map_err(|_| Invalid)?;
         Ok(desk
             .links()
@@ -217,7 +216,7 @@ impl Council {
 
     /// Who is behind one open invitation or link.
     pub(crate) fn person(&self, session: &str) -> Result<IdentityId, Invalid> {
-        let desk = self.desk.borrow().clone().ok_or(Invalid)?;
+        let desk = self.desk.lock().clone().ok_or(Invalid)?;
         let desk = desk.lock().map_err(|_| Invalid)?;
         let found = desk.links().find(|(id, _)| *id == session);
         found.map(|(_, person)| person.id()).ok_or(Invalid)
@@ -226,8 +225,8 @@ impl Council {
     /// End every link and right of a removed person.
     pub(crate) async fn forget(&self, person: HumanId) -> Result<(), Invalid> {
         let mut admin = self.projects.admin.lock().await;
-        let outbox = self.members.borrow_mut().open.remove(&person.id());
-        let desk = self.desk.borrow().clone();
+        let outbox = self.members.lock().open.remove(&person.id());
+        let desk = self.desk.lock().clone();
         if let Some(desk) = desk {
             desk.lock().map_err(|_| Invalid)?.forget(person.id());
         }

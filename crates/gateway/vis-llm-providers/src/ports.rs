@@ -56,7 +56,7 @@ pub enum PortError {
     },
 }
 
-pub trait ByteStream {
+pub trait ByteStream: Send {
     fn poll_chunk(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -67,7 +67,7 @@ pub trait ByteStream {
     fn finish(self: Pin<&mut Self>) {}
 }
 
-pub trait Abort {
+pub trait Abort: Send + Sync {
     fn abort(&self);
 }
 
@@ -86,26 +86,26 @@ impl core::fmt::Debug for HttpResponse {
     }
 }
 
-pub trait HttpPort {
+pub trait HttpPort: Send + Sync {
     /// The host stops a pending send when its future is dropped.
     fn send(&self, request: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>>;
 }
 
-pub trait ClockPort {
+pub trait ClockPort: Send + Sync {
     fn wall_ms(&self) -> i64;
     fn monotonic_ms(&self) -> u64;
 }
 
-pub trait TimerPort {
+pub trait TimerPort: Send + Sync {
     /// Dropping the future cancels the timer.
     fn sleep_ms(&self, duration: u64) -> LocalFuture<'_, ()>;
 }
 
-pub trait EntropyPort {
+pub trait EntropyPort: Send + Sync {
     fn fill(&self, bytes: &mut [u8]) -> Result<(), PortError>;
 }
 
-pub trait WebSocketPort {
+pub trait WebSocketPort: Send + Sync {
     fn connect(
         &self,
         url: String,
@@ -113,7 +113,7 @@ pub trait WebSocketPort {
     ) -> LocalFuture<'_, Result<SocketLease, PortError>>;
 }
 
-pub trait SocketSender {
+pub trait SocketSender: Send + Sync {
     fn send(&mut self, frame: Vec<u8>) -> LocalFuture<'_, Result<(), PortError>>;
 }
 

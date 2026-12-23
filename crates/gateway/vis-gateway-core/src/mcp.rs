@@ -3,10 +3,13 @@
 use crate::{ApiError, services::ApiFuture, store::SettingOwner};
 use serde_json::{Value, json};
 use std::{
-    cell::{Cell, RefCell},
     collections::BTreeMap,
-    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
+use vis_codec::lock::Lock;
 
 pub mod oauth;
 pub mod rpc;
@@ -87,7 +90,7 @@ pub struct Catalog {
 }
 
 /// Input for one MCP call. The connection does not keep this port.
-pub trait CallInput {
+pub trait CallInput: Send + Sync {
     fn form(&self, params: Value) -> ApiFuture<'_, Value>;
     /// The MCP roots of the calling session, each `{"uri","name"}`. `None`
     /// keeps the roots that the connection has.
@@ -101,7 +104,7 @@ pub trait CallInput {
     }
 }
 
-pub trait Connection {
+pub trait Connection: Send + Sync {
     fn catalog(&self) -> &Catalog;
     /// Host-only resource metadata hint from an HTTP authorization challenge.
     fn resource_metadata(&self) -> Option<String> {
@@ -126,7 +129,7 @@ pub trait Connection {
 }
 
 /// The host owns persistent configuration, transport lifetimes, and secrets.
-pub trait Host {
+pub trait Host: Send + Sync {
     /// A cached PNG data URL and whether the native host is refreshing it.
     fn favicon(&self, _url: &str, _enabled: bool) -> (Option<String>, bool) {
         (None, false)
@@ -165,7 +168,7 @@ pub trait Host {
             ))
         })
     }
-    fn connect(&self, _server: Definition) -> ApiFuture<'_, Rc<dyn Connection>> {
+    fn connect(&self, _server: Definition) -> ApiFuture<'_, Arc<dyn Connection>> {
         Box::pin(async {
             Err(fault(
                 400,
@@ -179,7 +182,7 @@ pub trait Host {
         &self,
         _owner: SettingOwner,
         server: Definition,
-    ) -> ApiFuture<'_, Rc<dyn Connection>> {
+    ) -> ApiFuture<'_, Arc<dyn Connection>> {
         self.connect(server)
     }
     fn token_status(&self, name: String, _server: Option<Definition>) -> ApiFuture<'_, Value> {
@@ -224,13 +227,13 @@ pub trait Host {
 }
 
 #[derive(Debug, Default)]
-pub struct MemoryHost(RefCell<BTreeMap<Key, Definition>>);
+pub struct MemoryHost(Lock<BTreeMap<Key, Definition>>);
 impl Host for MemoryHost {
     fn definitions(&self, owner: SettingOwner) -> ApiFuture<'_, Vec<Definition>> {
         Box::pin(async move {
             Ok(self
                 .0
-                .borrow()
+                .lock()
                 .iter()
                 .filter(|((o, _), _)| *o == owner)
                 .map(|(_, def)| def.clone())
@@ -241,7 +244,7 @@ impl Host for MemoryHost {
         Box::pin(async move {
             let key = (owner, name.clone());
             if let Some(spec) = server {
-                self.0.borrow_mut().insert(
+                self.0.lock().insert(
                     key,
                     Definition {
                         name,
@@ -250,7 +253,7 @@ impl Host for MemoryHost {
                     },
                 );
             } else {
-                self.0.borrow_mut().remove(&key);
+                self.0.lock().remove(&key);
             }
             Ok(())
         })
@@ -283,9 +286,9 @@ impl Definition {
 
 enum Link {
     Killed,
-    Connecting(Rc<()>),
+    Connecting(Arc<()>),
     Failed,
-    Connected(Rc<dyn Connection>),
+    Connected(Arc<dyn Connection>),
 }
 
 struct Entry {
@@ -296,15 +299,15 @@ struct Entry {
 
 // A cancelled guest RPC must not leave this definition connecting forever.
 struct ConnectGuard<'a> {
-    links: &'a RefCell<BTreeMap<Key, Entry>>,
+    links: &'a Lock<BTreeMap<Key, Entry>>,
     key: Key,
-    marker: Rc<()>,
+    marker: Arc<()>,
 }
 
 impl Drop for ConnectGuard<'_> {
     fn drop(&mut self) {
-        let mut links = self.links.borrow_mut();
-        if matches!(links.get(&self.key).map(|e| &e.link), Some(Link::Connecting(active)) if Rc::ptr_eq(active, &self.marker))
+        let mut links = self.links.lock();
+        if matches!(links.get(&self.key).map(|e| &e.link), Some(Link::Connecting(active)) if Arc::ptr_eq(active, &self.marker))
         {
             links.remove(&self.key);
         }
@@ -323,11 +326,11 @@ fn link_owner(owners: &[SettingOwner], source: &SettingOwner) -> Option<SettingO
 }
 
 pub struct Registry {
-    host: Rc<dyn Host>,
-    scoped_store: Option<Rc<dyn crate::store::Store>>,
-    links: RefCell<BTreeMap<Key, Entry>>,
-    availability: RefCell<BTreeMap<Key, bool>>,
-    global_revision: Cell<u64>,
+    host: Arc<dyn Host>,
+    scoped_store: Option<Arc<dyn crate::store::Store>>,
+    links: Lock<BTreeMap<Key, Entry>>,
+    availability: Lock<BTreeMap<Key, bool>>,
+    global_revision: AtomicU64,
 }
 
 impl std::fmt::Debug for Registry {
@@ -338,24 +341,24 @@ impl std::fmt::Debug for Registry {
 
 impl Default for Registry {
     fn default() -> Self {
-        Self::new(Rc::new(MemoryHost::default()))
+        Self::new(Arc::new(MemoryHost::default()))
     }
 }
 
 impl Registry {
-    pub fn new(host: Rc<dyn Host>) -> Self {
+    pub fn new(host: Arc<dyn Host>) -> Self {
         Self {
             host,
             scoped_store: None,
-            links: RefCell::default(),
-            availability: RefCell::default(),
-            global_revision: Cell::default(),
+            links: Lock::default(),
+            availability: Lock::default(),
+            global_revision: AtomicU64::default(),
         }
     }
 
     /// Store session overrides in the shared scoped-setting rows.
     /// Global and project definitions still use the host.
-    pub fn with_scoped_store(mut self, store: Rc<dyn crate::store::Store>) -> Self {
+    pub fn with_scoped_store(mut self, store: Arc<dyn crate::store::Store>) -> Self {
         self.scoped_store = Some(store);
         self
     }
@@ -371,7 +374,7 @@ impl Registry {
             .filter(|_| scoped::applies(owner))
         {
             let snapshot = scoped::read(store, owner).await?;
-            let mut availability = self.availability.borrow_mut();
+            let mut availability = self.availability.lock();
             availability.retain(|(source, _), _| source != owner);
             availability.extend(
                 snapshot
@@ -459,21 +462,18 @@ impl Registry {
             .await?;
         }
         self.revise_global(&owner);
-        self.availability
-            .borrow_mut()
-            .insert((owner, key), available);
+        self.availability.lock().insert((owner, key), available);
         Ok(())
     }
 
     fn revise_global(&self, owner: &SettingOwner) {
         if *owner == SettingOwner::Global {
-            self.global_revision
-                .set(self.global_revision.get().wrapping_add(1));
+            self.global_revision.fetch_add(1, Ordering::SeqCst);
         }
     }
 
     pub fn enabled(&self, owners: &[SettingOwner], def: &Definition) -> bool {
-        let flags = self.availability.borrow();
+        let flags = self.availability.lock();
         def.enabled()
             && (flags.is_empty() || {
                 let key = resource_setting(&def.name);
@@ -487,7 +487,7 @@ impl Registry {
 
     pub async fn disconnect(&self, owner: SettingOwner, name: String, killed: bool) {
         let removed = if killed {
-            self.links.borrow_mut().insert(
+            self.links.lock().insert(
                 (owner.clone(), name),
                 Entry {
                     source: owner,
@@ -496,7 +496,7 @@ impl Registry {
                 },
             )
         } else {
-            self.links.borrow_mut().remove(&(owner, name))
+            self.links.lock().remove(&(owner, name))
         };
         if let Some(entry) = removed {
             close(entry.link).await;
@@ -507,14 +507,14 @@ impl Registry {
         let closed =
             |owner: &SettingOwner| matches!(owner, SettingOwner::Session(sid) if sid == id);
         self.availability
-            .borrow_mut()
+            .lock()
             .retain(|(owner, _), _| !closed(owner));
         self.close_matching(|(owner, _), _| closed(owner)).await;
     }
 
     async fn close_matching(&self, select: impl Fn(&Key, &Entry) -> bool) {
         let removed = {
-            let mut links = self.links.borrow_mut();
+            let mut links = self.links.lock();
             let keys: Vec<_> = links
                 .iter()
                 .filter(|(key, entry)| select(key, entry))
@@ -534,9 +534,9 @@ impl Registry {
     pub async fn reconcile_global(&self) -> Result<(), ApiError> {
         let owner = SettingOwner::Global;
         let owners = std::slice::from_ref(&owner);
-        let revision = self.global_revision.get();
+        let revision = self.global_revision.load(Ordering::SeqCst);
         let rows = self.own(&owner).await?;
-        if self.global_revision.get() != revision {
+        if self.global_revision.load(Ordering::SeqCst) != revision {
             return Ok(());
         }
         self.close_matching(|(pool, name), entry| {
@@ -550,7 +550,7 @@ impl Registry {
         })
         .await;
         for def in rows.values() {
-            if self.global_revision.get() != revision {
+            if self.global_revision.load(Ordering::SeqCst) != revision {
                 break;
             }
             if self.enabled(owners, def) {
@@ -586,9 +586,9 @@ impl Registry {
         if !def.enabled() {
             return;
         }
-        let marker = Rc::new(());
+        let marker = Arc::new(());
         let previous = {
-            let mut links = self.links.borrow_mut();
+            let mut links = self.links.lock();
             if links.get(&key).is_some_and(|entry| {
                 matches!(entry.link, Link::Killed)
                     || (entry.source == *source
@@ -624,9 +624,9 @@ impl Registry {
         };
         // A save, kill or replacement that interrupted this handshake wins.
         {
-            let mut links = self.links.borrow_mut();
+            let mut links = self.links.lock();
             if let Some(entry) = links.get_mut(&key)
-                && matches!(&entry.link, Link::Connecting(active) if Rc::ptr_eq(active, &guard.marker))
+                && matches!(&entry.link, Link::Connecting(active) if Arc::ptr_eq(active, &guard.marker))
             {
                 entry.link = link;
                 return;
@@ -715,7 +715,7 @@ impl Registry {
     ) -> Value {
         let scoped = owners.len() > 1;
         let enabled = self.enabled(owners, def);
-        let links = self.links.borrow();
+        let links = self.links.lock();
         let link = link_owner(owners, owner)
             .and_then(|pool| links.get(&(pool, def.name.clone())))
             .filter(|entry| {
@@ -787,12 +787,12 @@ impl Registry {
         owners: &[SettingOwner],
         source: &SettingOwner,
         def: &Definition,
-    ) -> Option<Rc<dyn Connection>> {
+    ) -> Option<Arc<dyn Connection>> {
         if !self.enabled(owners, def) {
             return None;
         }
         let pool = link_owner(owners, source)?;
-        let links = self.links.borrow();
+        let links = self.links.lock();
         let entry = links.get(&(pool, def.name.clone()))?;
         match &entry.link {
             Link::Connected(conn)
@@ -849,7 +849,7 @@ impl Registry {
         self.start_from(pool, &owner, &def).await;
         let conn = self
             .links
-            .borrow()
+            .lock()
             .get(&key)
             .and_then(|entry| match &entry.link {
                 Link::Connected(c)

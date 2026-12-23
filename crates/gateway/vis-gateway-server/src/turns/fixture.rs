@@ -2,14 +2,14 @@
 use super::{Execution, Factories, Gateway, Turn};
 use serde_json::json;
 use std::{
-    cell::RefCell,
     collections::VecDeque,
     io,
     net::IpAddr,
     pin::Pin,
-    rc::{Rc, Weak},
+    sync::{Arc, Weak},
     task::{Context, Poll},
 };
+use vis_codec::lock::Lock;
 use vis_engine::{
     driver::{CallRequest, Invocation, Provider, ProviderFrame, ProviderStream, Tools},
     transcript::ToolResult,
@@ -54,7 +54,7 @@ impl vis_gateway_core::services::Routing for FixtureRouting {
     }
 }
 
-pub(crate) fn from_env(host: &str) -> io::Result<Option<Rc<dyn Factories>>> {
+pub(crate) fn from_env(host: &str) -> io::Result<Option<Arc<dyn Factories>>> {
     let Some(port) = std::env::var_os("VIS_TEST_PROVIDER_PORT") else {
         return Ok(None);
     };
@@ -68,9 +68,9 @@ pub(crate) fn from_env(host: &str) -> io::Result<Option<Rc<dyn Factories>>> {
         .and_then(|p| p.parse::<u16>().ok())
         .filter(|p| *p > 0 && *p != 7890)
         .ok_or_else(invalid)?;
-    let fallback = Rc::new(FixtureTools::default());
-    Ok(Some(Rc::new(Fixture(
-        Rc::new(Chat {
+    let fallback = Arc::new(FixtureTools::default());
+    Ok(Some(Arc::new(Fixture(
+        Arc::new(Chat {
             http: NativeHttp::default(),
             facts: ProviderFacts {
                 provider: "script".into(),
@@ -81,10 +81,10 @@ pub(crate) fn from_env(host: &str) -> io::Result<Option<Rc<dyn Factories>>> {
         fallback,
     ))))
 }
-struct Fixture(Rc<Chat>, Rc<FixtureTools>);
+struct Fixture(Arc<Chat>, Arc<FixtureTools>);
 impl Factories for Fixture {
-    fn attach(&self, gateway: &Rc<Gateway>) {
-        self.1.gateway.replace(Rc::downgrade(gateway));
+    fn attach(&self, gateway: &Arc<Gateway>) {
+        self.1.gateway.replace(Arc::downgrade(gateway));
     }
 
     fn build<'a>(
@@ -153,12 +153,12 @@ async fn await_task(
 
 #[derive(Default)]
 struct FixtureTools {
-    gateway: RefCell<Weak<Gateway>>,
+    gateway: Lock<Weak<Gateway>>,
 }
 impl Tools for FixtureTools {
     fn run(&self, call: Invocation) -> LocalFuture<'_, ToolResult> {
         Box::pin(async move {
-            let gateway = self.gateway.borrow().upgrade();
+            let gateway = self.gateway.lock().upgrade();
             // Interpret only fixture data. Never run source code here.
             if let Some(script) = call.source.strip_prefix("fixture council ")
                 && let Some(gw) = gateway

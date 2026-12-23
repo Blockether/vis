@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use std::{
     future::Future,
     pin::Pin,
-    rc::Rc,
+    sync::Arc,
     task::{Context, Poll, Waker},
 };
 use vis_codec::sse::{self, Decoder, Item};
@@ -18,18 +18,18 @@ use vis_testkit::{assert_schema, load_fixture};
 const A: &str = "00000000-0000-0000-0000-000000000001";
 const B: &str = "00000000-0000-0000-0000-000000000002";
 
-fn setup() -> (Gateway, Rc<ManualClock>) {
+fn setup() -> (Gateway, Arc<ManualClock>) {
     setup_with(vis_gateway_core::services::Services::default())
 }
 
-fn setup_with(services: vis_gateway_core::services::Services) -> (Gateway, Rc<ManualClock>) {
-    let clock = Rc::new(ManualClock::new(10_000));
+fn setup_with(services: vis_gateway_core::services::Services) -> (Gateway, Arc<ManualClock>) {
+    let clock = Arc::new(ManualClock::new(10_000));
     let gw = Gateway::with_services(
         Config::default(),
         Ports {
             clock: clock.clone(),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         services,
@@ -304,7 +304,7 @@ fn a_cold_raw_page_uses_the_durable_replay_floor() {
         }
     }
     let (gw, _) = setup_with(vis_gateway_core::services::Services {
-        events: Rc::new(ColdEvents::default()),
+        events: Arc::new(ColdEvents::default()),
         ..Default::default()
     });
     let path = format!("/v1/sessions/{A}/events-since?cursor=0");
@@ -389,13 +389,13 @@ fn gzip_flushes_ready_and_live_frames_without_waiting_for_close() {
 
 #[derive(Debug, Default)]
 struct Producers {
-    reader: Rc<TestView>,
+    reader: Arc<TestView>,
 }
 
 #[derive(Default)]
 struct ProducerEvents {
     hub: vis_events::Hub,
-    source: Rc<Producers>,
+    source: Arc<Producers>,
 }
 
 impl vis_gateway_core::services::Events for ProducerEvents {
@@ -403,14 +403,14 @@ impl vis_gateway_core::services::Events for ProducerEvents {
         &self.hub
     }
 
-    fn sources(&self) -> Option<Rc<dyn vis_gateway_core::events::Sources>> {
+    fn sources(&self) -> Option<Arc<dyn vis_gateway_core::events::Sources>> {
         Some(self.source.clone())
     }
 }
 
-fn producer_gateway(source: Rc<Producers>) -> Gateway {
+fn producer_gateway(source: Arc<Producers>) -> Gateway {
     setup_with(vis_gateway_core::services::Services {
-        events: Rc::new(ProducerEvents {
+        events: Arc::new(ProducerEvents {
             source,
             ..ProducerEvents::default()
         }),
@@ -420,7 +420,7 @@ fn producer_gateway(source: Rc<Producers>) -> Gateway {
 }
 
 #[derive(Debug, Default)]
-struct TestView(std::cell::RefCell<Vec<(u64, u64, bool)>>);
+struct TestView(vis_codec::lock::Lock<Vec<(u64, u64, bool)>>);
 
 impl vis_gateway_core::events::ViewReader for TestView {
     fn read(
@@ -430,7 +430,7 @@ impl vis_gateway_core::events::ViewReader for TestView {
         public_only: bool,
     ) -> vis_gateway_core::ports::LocalBoxFuture<'_, Result<Value, vis_gateway_core::ApiError>>
     {
-        self.0.borrow_mut().push((after, timeout_ms, public_only));
+        self.0.lock().push((after, timeout_ms, public_only));
         Box::pin(async move {
             Ok(json!({
                 "events": [{"type":"submit", "seq":after + 1, "at":10_000}],
@@ -468,10 +468,10 @@ impl vis_gateway_core::events::Sources for Producers {
         _: &'a str,
     ) -> vis_gateway_core::ports::LocalBoxFuture<
         'a,
-        Result<Rc<dyn vis_gateway_core::events::ViewReader>, vis_gateway_core::ApiError>,
+        Result<Arc<dyn vis_gateway_core::events::ViewReader>, vis_gateway_core::ApiError>,
     > {
         Box::pin(
-            async move { Ok(self.reader.clone() as Rc<dyn vis_gateway_core::events::ViewReader>) },
+            async move { Ok(self.reader.clone() as Arc<dyn vis_gateway_core::events::ViewReader>) },
         )
     }
 
@@ -518,7 +518,7 @@ fn producer_frame(stream: &mut Pin<Box<dyn Stream<Item = Vec<u8>>>>, name: &str)
 
 #[test]
 fn view_json_bounds_wait_and_sse_closes_after_last_event() {
-    let source = Rc::new(Producers::default());
+    let source = Arc::new(Producers::default());
     let gw = producer_gateway(source.clone());
     let path = "/v1/apps/app/events";
     let response = ready(gw.handle(get(
@@ -529,7 +529,7 @@ fn view_json_bounds_wait_and_sse_closes_after_last_event() {
     let page = json_body(response);
     assert_schema("gateway.json", "sdk_view_events", &page);
     assert_eq!(page["cursor"], 4);
-    assert_eq!(&*source.reader.0.borrow(), &[(3, 30_000, false)]);
+    assert_eq!(&*source.reader.0.lock(), &[(3, 30_000, false)]);
     for wait in ["-1", "bad", ""] {
         assert_eq!(
             ready(gw.handle(get(&format!("{path}?wait_ms={wait}"), &[]))).status,
@@ -548,14 +548,14 @@ fn view_json_bounds_wait_and_sse_closes_after_last_event() {
     assert_eq!(event["seq"], 5);
     assert_eq!(poll(&mut stream), Poll::Ready(None));
     assert_eq!(
-        &*source.reader.0.borrow(),
+        &*source.reader.0.lock(),
         &[(3, 30_000, false), (4, sse::HEARTBEAT_MS, true)]
     );
 }
 
 #[test]
 fn voice_stream_sends_current_and_terminal_snapshots() {
-    let gw = producer_gateway(Rc::new(Producers::default()));
+    let gw = producer_gateway(Arc::new(Producers::default()));
     let mut stream = open(ready(gw.handle(get("/v1/voice/jobs/job/events", &[]))));
     for done in [false, true] {
         let event = producer_frame(&mut stream, "voice.job");

@@ -1,21 +1,22 @@
 use super::tests::{Ids, TestPolicy, args, caller};
 use super::*;
-use std::cell::{Cell, RefCell};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use vis_codec::lock::Lock;
 use vis_contract::shell::ShellStart;
 use vis_gateway_core::ports::LocalBoxFuture;
 use vis_testkit::{assert_schema, load_fixture};
 
-struct Time(Cell<u64>);
+struct Time(AtomicU64);
 impl Clock for Time {
     fn wall_ms(&self) -> u64 {
-        self.0.get()
+        self.0.load(Ordering::SeqCst)
     }
     fn monotonic_ms(&self) -> u64 {
-        self.0.get()
+        self.0.load(Ordering::SeqCst)
     }
     fn sleep(&self, ms: u64) -> LocalBoxFuture<'_, ()> {
         Box::pin(async move {
-            self.0.set(self.0.get() + ms);
+            self.0.fetch_add(ms, Ordering::SeqCst);
         })
     }
 }
@@ -24,18 +25,18 @@ struct Fake<'a> {
     log: Vec<u8>,
     stdout: Vec<u8>,
     exits_at: u64,
-    last_output_at: Cell<Option<u64>>,
-    stop: Cell<bool>,
-    timeout_ms: Cell<Option<u64>>,
-    retires: Cell<usize>,
-    removal: Cell<Removal>,
-    removed: RefCell<Vec<String>>,
-    gone: Cell<bool>,
-    unreadable_log: Cell<bool>,
-    input: RefCell<Vec<u8>>,
+    last_output_at: Lock<Option<u64>>,
+    stop: AtomicBool,
+    timeout_ms: Lock<Option<u64>>,
+    retires: AtomicUsize,
+    removal: Lock<Removal>,
+    removed: Lock<Vec<String>>,
+    gone: AtomicBool,
+    unreadable_log: AtomicBool,
+    input: Lock<Vec<u8>>,
     has_bridge: bool,
-    request: RefCell<Option<ShellRequest>>,
-    snapshots: Cell<usize>,
+    request: Lock<Option<ShellRequest>>,
+    snapshots: AtomicUsize,
 }
 impl Processes for Fake<'_> {
     fn start(&self, _: &Caller, r: &ShellRequest) -> Result<Started, Error> {
@@ -61,12 +62,12 @@ impl Processes for Fake<'_> {
         })
     }
     fn process_state(&self, _: &str) -> Result<ProcessState, Error> {
-        if self.gone.get() {
+        if self.gone.load(Ordering::SeqCst) {
             return Err(Error::tool("The host no longer holds this process."));
         }
         let at = self.clock.wall_ms();
         let timed_out = self.timeout_ms.get().is_some_and(|ms| at >= ms);
-        let state = if timed_out || self.stop.get() {
+        let state = if timed_out || self.stop.load(Ordering::SeqCst) {
             ProcessState::Stopped {
                 exit: Some(143),
                 finished_at: at,
@@ -83,8 +84,8 @@ impl Processes for Fake<'_> {
         Ok(state)
     }
     fn snapshot(&self, process: &str) -> Result<ProcessSnapshot, Error> {
-        self.snapshots.set(self.snapshots.get() + 1);
-        if self.unreadable_log.get() {
+        self.snapshots.fetch_add(1, Ordering::SeqCst);
+        if self.unreadable_log.load(Ordering::SeqCst) {
             return Err(Error::tool("Log unavailable or too large."));
         }
         Ok(ProcessSnapshot {
@@ -100,21 +101,23 @@ impl Processes for Fake<'_> {
         })
     }
     fn cancel(&self, _: &str) -> Result<bool, Error> {
-        Ok(!self.stop.replace(true))
+        Ok(!self.stop.swap(true, Ordering::SeqCst))
     }
     fn send(&self, _: &str, data: &[u8], last: bool) -> Result<(), Error> {
         assert!(!last, "TTY input must stay open");
-        self.input.borrow_mut().extend_from_slice(data);
+        self.input.lock().extend_from_slice(data);
         Ok(())
     }
     fn pause(&self, ms: u64) {
-        self.clock.0.set(self.clock.wall_ms() + ms);
+        self.clock
+            .0
+            .store(self.clock.wall_ms() + ms, Ordering::SeqCst);
     }
     fn retire(&self, _: &str) {
-        self.retires.set(self.retires.get() + 1);
+        self.retires.fetch_add(1, Ordering::SeqCst);
     }
     fn remove(&self, process: &str) -> Result<Removal, Error> {
-        self.removed.borrow_mut().push(process.into());
+        self.removed.lock().push(process.into());
         Ok(self.removal.get())
     }
 }
@@ -125,18 +128,18 @@ fn rig(clock: &Time, log: Vec<u8>) -> Fake<'_> {
         log,
         stdout: Vec::new(),
         exits_at: 1500,
-        last_output_at: Cell::new(None),
-        stop: Cell::new(false),
-        timeout_ms: Cell::new(None),
-        retires: Cell::new(0),
-        removal: Cell::new(Removal::Gone),
-        removed: RefCell::new(Vec::new()),
-        gone: Cell::new(false),
-        unreadable_log: Cell::new(false),
-        input: RefCell::new(Vec::new()),
+        last_output_at: Lock::new(None),
+        stop: AtomicBool::new(false),
+        timeout_ms: Lock::new(None),
+        retires: AtomicUsize::new(0),
+        removal: Lock::new(Removal::Gone),
+        removed: Lock::new(Vec::new()),
+        gone: AtomicBool::new(false),
+        unreadable_log: AtomicBool::new(false),
+        input: Lock::new(Vec::new()),
         has_bridge: false,
-        request: RefCell::new(None),
-        snapshots: Cell::new(0),
+        request: Lock::new(None),
+        snapshots: AtomicUsize::new(0),
     }
 }
 
@@ -227,9 +230,9 @@ fn task_lifecycle_checks_capability_schema_and_timeout() {
     let other = caller("other");
     for (options, expect) in [(json!({}), "done"), (json!({"timeout":1}), "cancelled")] {
         let id = Ids::default();
-        let clock = Time(Cell::new(0));
+        let clock = Time(AtomicU64::new(0));
         let processes = rig(&clock, b"one\ntwo\n".to_vec());
-        let file = TestFile(RefCell::new(Vec::new()), None);
+        let file = TestFile(Lock::new(Vec::new()), None);
         let mut tools = Tools::new(&file, &TestPolicy, &id).with_processes(&processes, &clock);
         let start = call(&mut tools, &owner, "bash", json!(["test"]), options);
         assert_eq!(start["id"], "p1");
@@ -239,7 +242,7 @@ fn task_lifecycle_checks_capability_schema_and_timeout() {
             tools.call(&other, "snapshot", args(json!([start]), Value::Null)),
             Some(HostResult::Error { .. })
         ));
-        let before = processes.snapshots.get();
+        let before = processes.snapshots.load(Ordering::SeqCst);
         let v = call(
             &mut tools,
             &owner,
@@ -249,8 +252,8 @@ fn task_lifecycle_checks_capability_schema_and_timeout() {
         );
         assert_eq!(v, json!({"state":"running"}));
         // A wait polls the state and reads the logs once, not on every poll.
-        assert_eq!(processes.snapshots.get() - before, 1);
-        assert!(!processes.stop.get());
+        assert_eq!(processes.snapshots.load(Ordering::SeqCst) - before, 1);
+        assert!(!processes.stop.load(Ordering::SeqCst));
         let again = call(
             &mut tools,
             &owner,
@@ -283,7 +286,7 @@ fn task_lifecycle_checks_capability_schema_and_timeout() {
         );
         assert_eq!(next["__vis_page__"]["data"]["out"], "two\n");
         tools.close();
-        assert_eq!(processes.retires.get(), 1);
+        assert_eq!(processes.retires.load(Ordering::SeqCst), 1);
     }
 }
 
@@ -294,9 +297,9 @@ fn a_start_with_other_words_or_env_does_not_attach_to_a_running_task() {
     use super::tests::{TestFile, call};
     let owner = caller("owner");
     let id = Ids::default();
-    let clock = Time(Cell::new(0));
+    let clock = Time(AtomicU64::new(0));
     let processes = rig(&clock, b"one\n".to_vec());
-    let file = TestFile(RefCell::new(Vec::new()), None);
+    let file = TestFile(Lock::new(Vec::new()), None);
     let mut tools = Tools::new(&file, &TestPolicy, &id).with_processes(&processes, &clock);
     let wrapper = json!(["vis_run"]);
     let first = call(
@@ -339,11 +342,11 @@ fn a_start_with_other_words_or_env_does_not_attach_to_a_running_task() {
 fn private_binary_shell_operations() {
     use super::tests::{TestFile, call};
     let id = Ids::default();
-    let clock = Time(Cell::new(0));
+    let clock = Time(AtomicU64::new(0));
     let mut process = rig(&clock, Vec::new());
     process.stdout = vec![0xff; 65537];
     let owner = caller("binary");
-    let file = TestFile(RefCell::new(Vec::new()), None);
+    let file = TestFile(Lock::new(Vec::new()), None);
     let mut tools = Tools::new(&file, &TestPolicy, &id).with_processes(&process, &clock);
     let started = call(
         &mut tools,
@@ -372,7 +375,7 @@ fn private_binary_shell_operations() {
     }
     let send = op("send", json!({"data":{"base64":"AP8="}}));
     call(&mut tools, &owner, service, json!([]), send);
-    assert_eq!(process.input.borrow().as_slice(), &[0, 255]);
+    assert_eq!(process.input.lock().as_slice(), &[0, 255]);
     for data in [
         json!({"base64":"?"}),
         json!({"base64":"AAAA".repeat(21846)}),
@@ -388,7 +391,7 @@ fn private_binary_shell_operations() {
         call(&mut tools, &owner, service, json!([]), err),
         json!({"base64":"","next":0,"eof":false})
     );
-    clock.0.set(process.exits_at);
+    clock.0.store(process.exits_at, Ordering::SeqCst);
     let page = call(&mut tools, &owner, service, json!([]), read);
     assert_eq!(page["next"], 65536);
     assert_eq!(page["eof"], false);
@@ -403,10 +406,10 @@ fn private_binary_shell_operations() {
 fn send_defaults_to_enter_and_labels_control_keys() {
     use super::tests::{TestFile, call};
     let id = Ids::default();
-    let clock = Time(Cell::new(0));
+    let clock = Time(AtomicU64::new(0));
     let process = rig(&clock, Vec::new());
     let owner = caller("send");
-    let file = TestFile(RefCell::new(Vec::new()), None);
+    let file = TestFile(Lock::new(Vec::new()), None);
     let mut tools = Tools::new(&file, &TestPolicy, &id).with_processes(&process, &clock);
     let started = call(
         &mut tools,
@@ -424,7 +427,7 @@ fn send_defaults_to_enter_and_labels_control_keys() {
     );
     assert_schema("shell-result", "shell_result", &sent);
     assert_eq!(sent["keys"], "\"y\" C-c ↵");
-    assert_eq!(process.input.borrow().as_slice(), b"y\x03\n");
+    assert_eq!(process.input.lock().as_slice(), b"y\x03\n");
     let sent = call(
         &mut tools,
         &owner,
@@ -433,17 +436,17 @@ fn send_defaults_to_enter_and_labels_control_keys() {
         json!({"text":"n","is_enter":false,"is_last":true}),
     );
     assert_eq!(sent["keys"], "\"n\"");
-    assert_eq!(process.input.borrow().as_slice(), b"y\x03\nn");
+    assert_eq!(process.input.lock().as_slice(), b"y\x03\nn");
 }
 
 #[test]
 fn bash_takes_stdin_bytes_a_terminal_flag_and_words() {
     use super::tests::{TestFile, call};
     let id = Ids::default();
-    let clock = Time(Cell::new(0));
+    let clock = Time(AtomicU64::new(0));
     let process = rig(&clock, Vec::new());
     let owner = caller("stdin");
-    let file = TestFile(RefCell::new(Vec::new()), None);
+    let file = TestFile(Lock::new(Vec::new()), None);
     let mut tools = Tools::new(&file, &TestPolicy, &id).with_processes(&process, &clock);
     let refused = |tools: &mut Tools<'_>, opts: Value| {
         format!(
@@ -466,7 +469,7 @@ fn bash_takes_stdin_bytes_a_terminal_flag_and_words() {
         json!({"args": ["ok", 1]}),
     ] {
         assert!(refused(&mut tools, bad.clone()).contains("bash"), "{bad}");
-        assert!(process.request.borrow().is_none(), "{bad}");
+        assert!(process.request.lock().is_none(), "{bad}");
     }
     assert!(
         refused(
@@ -482,7 +485,7 @@ fn bash_takes_stdin_bytes_a_terminal_flag_and_words() {
         json!(["cat"]),
         json!({"stdin": {"base64": "AP8K"}, "args": ["a b", "$x"], "start_new_session": true}),
     );
-    let request = process.request.borrow().clone().unwrap();
+    let request = process.request.lock().clone().unwrap();
     assert_eq!(request.stdin.as_deref(), Some(&b"\0\xff\n"[..]));
     assert_eq!(request.args, ["a b", "$x"]);
     assert_eq!(request.environment, crate::ShellEnvironment::Inherit);
@@ -490,7 +493,7 @@ fn bash_takes_stdin_bytes_a_terminal_flag_and_words() {
     assert!(!request.tty);
     let sent = tools.call(&owner, "send", args(json!([started]), json!({"text": "y"})));
     assert!(format!("{sent:?}").contains("stdin is closed"));
-    assert!(process.input.borrow().is_empty());
+    assert!(process.input.lock().is_empty());
     call(
         &mut tools,
         &owner,
@@ -498,7 +501,7 @@ fn bash_takes_stdin_bytes_a_terminal_flag_and_words() {
         json!(["read x"]),
         json!({"stdin": "x\n", "is_tty": true, "inherit_env": false, "env": {"FOO": "bar"}}),
     );
-    let request = process.request.borrow().clone().unwrap();
+    let request = process.request.lock().clone().unwrap();
     assert_eq!(request.stdin.as_deref(), Some(&b"x\n"[..]));
     assert_eq!(request.environment, crate::ShellEnvironment::Replace);
     assert_eq!(request.session, ShellSession::Default);
@@ -511,10 +514,10 @@ fn bash_checks_launch_ops_and_pass_fds() {
     use super::tests::{TestFile, call};
     use crate::{RlimitResource, ShellLaunchOp};
     let id = Ids::default();
-    let clock = Time(Cell::new(0));
+    let clock = Time(AtomicU64::new(0));
     let process = rig(&clock, Vec::new());
     let owner = caller("launch");
-    let file = TestFile(RefCell::new(Vec::new()), None);
+    let file = TestFile(Lock::new(Vec::new()), None);
     let mut tools = Tools::new(&file, &TestPolicy, &id).with_processes(&process, &clock);
     let many_ops: Vec<_> = (0..17).map(|_| json!({"op": "setpgid"})).collect();
     let many_fds: Vec<_> = (3..68).collect();
@@ -545,7 +548,7 @@ fn bash_checks_launch_ops_and_pass_fds() {
             tools.call(&owner, "bash", args(json!(["cat"]), bad.clone()))
         );
         assert!(answer.contains("Error"), "{bad}: {answer}");
-        assert!(process.request.borrow().is_none(), "{bad}");
+        assert!(process.request.lock().is_none(), "{bad}");
     }
     call(
         &mut tools,
@@ -560,7 +563,7 @@ fn bash_checks_launch_ops_and_pass_fds() {
             {"op": "reset_signal", "signal": 13}
         ], "pass_fds": [3, 9]}),
     );
-    let request = process.request.borrow().clone().unwrap();
+    let request = process.request.lock().clone().unwrap();
     assert_eq!(
         request.launch_ops,
         [
@@ -583,10 +586,10 @@ fn shell_sdk_uses_the_admitted_generation_and_different_origin_does_not_attach()
     use super::tests::TestFile;
     use vis_gateway_core::services::ShellCall;
     let id = Ids::default();
-    let clock = Time(Cell::new(0));
+    let clock = Time(AtomicU64::new(0));
     let process = rig(&clock, b"one\ntwo\n".to_vec());
     let owner = caller("extension");
-    let file = TestFile(RefCell::new(Vec::new()), None);
+    let file = TestFile(Lock::new(Vec::new()), None);
     let mut tools = Tools::new(&file, &TestPolicy, &id).with_processes(&process, &clock);
     let first = tools
         .sdk_shell(
@@ -648,9 +651,9 @@ fn sdk_shell_missing_cwd_is_public() {
         }
     }
     let id = Ids::default();
-    let clock = Time(Cell::new(0));
+    let clock = Time(AtomicU64::new(0));
     let process = rig(&clock, vec![]);
-    let file = TestFile(RefCell::new(Vec::new()), None);
+    let file = TestFile(Lock::new(Vec::new()), None);
     let mut tools = Tools::new(&file, &MissingCwd, &id).with_processes(&process, &clock);
     let error = tools
         .sdk_shell(
@@ -678,9 +681,9 @@ fn sdk_shell_missing_program_names_the_program() {
     use super::tests::TestFile;
     use vis_gateway_core::services::ShellCall;
     let id = Ids::default();
-    let clock = Time(Cell::new(0));
+    let clock = Time(AtomicU64::new(0));
     let process = rig(&clock, vec![]);
-    let file = TestFile(RefCell::new(Vec::new()), None);
+    let file = TestFile(Lock::new(Vec::new()), None);
     let mut tools =
         Tools::new(&file, &super::tests::TestPolicy, &id).with_processes(&process, &clock);
     let start = ShellStart::new("vis-no-such-program");
@@ -701,9 +704,9 @@ fn sdk_shell_launch_failure_keeps_its_message() {
     use super::tests::TestFile;
     use vis_gateway_core::services::ShellCall;
     let id = Ids::default();
-    let clock = Time(Cell::new(0));
+    let clock = Time(AtomicU64::new(0));
     let process = rig(&clock, vec![]);
-    let file = TestFile(RefCell::new(Vec::new()), None);
+    let file = TestFile(Lock::new(Vec::new()), None);
     let mut tools =
         Tools::new(&file, &super::tests::TestPolicy, &id).with_processes(&process, &clock);
     let start = ShellStart::new("vis-no-jail-profile");
@@ -721,11 +724,11 @@ fn sdk_shell_start_reports_the_current_snapshot() {
     use super::tests::TestFile;
     use vis_gateway_core::services::ShellCall;
     let id = Ids::default();
-    let clock = Time(Cell::new(20));
+    let clock = Time(AtomicU64::new(20));
     let mut process = rig(&clock, b"ready\n".to_vec());
     process.has_bridge = true;
     let owner = caller("extension");
-    let file = TestFile(RefCell::new(Vec::new()), None);
+    let file = TestFile(Lock::new(Vec::new()), None);
     let mut tools = Tools::new(&file, &TestPolicy, &id).with_processes(&process, &clock);
     let start = |id: &str| {
         ShellCall::Start(ShellStart {
@@ -745,7 +748,7 @@ fn sdk_shell_start_reports_the_current_snapshot() {
     assert_eq!(live["is_eof"], false);
     assert_eq!(live["attach"], "vis-agent extension bash attach live");
 
-    clock.0.set(1500);
+    clock.0.store(1500, Ordering::SeqCst);
     let done = tools.sdk_shell(&owner, start("done"), || false).unwrap();
     assert_schema("gateway", "sdk_shell", &done);
     assert_eq!(done["id"], "p2");
@@ -760,9 +763,9 @@ fn shell_task_names_the_tool_without_exposing_its_arguments() {
     use super::tests::TestFile;
     use vis_gateway_core::services::{ShellCall, WorkCall};
     let owner = caller("extension");
-    let clock = Time(Cell::new(0));
+    let clock = Time(AtomicU64::new(0));
     let processes = rig(&clock, Vec::new());
-    let file = TestFile(RefCell::new(Vec::new()), None);
+    let file = TestFile(Lock::new(Vec::new()), None);
     let ids = Ids::default();
     let mut tools = Tools::new(&file, &TestPolicy, &ids).with_processes(&processes, &clock);
     let mut start = ShellStart::new(r#"exec >"$VIS_LANG_OUT" 2>"$VIS_LANG_ERR";"#);
@@ -786,9 +789,9 @@ fn shell_task_names_the_repl_without_exposing_its_arguments() {
     use super::tests::TestFile;
     use vis_gateway_core::services::{ShellCall, WorkCall};
     let owner = caller("extension");
-    let clock = Time(Cell::new(0));
+    let clock = Time(AtomicU64::new(0));
     let processes = rig(&clock, Vec::new());
-    let file = TestFile(RefCell::new(Vec::new()), None);
+    let file = TestFile(Lock::new(Vec::new()), None);
     let ids = Ids::default();
     let mut tools = Tools::new(&file, &TestPolicy, &ids).with_processes(&processes, &clock);
     let mut start = ShellStart::new("exec");
@@ -806,9 +809,9 @@ fn managed_resources_and_tasks_share_the_session_process() {
     use super::tests::{TestFile, call};
     use vis_gateway_core::services::WorkCall;
     let owner = caller("owner");
-    let clock = Time(Cell::new(0));
+    let clock = Time(AtomicU64::new(0));
     let processes = rig(&clock, b"one\r\ntwo\r\n".to_vec());
-    let file = TestFile(RefCell::new(Vec::new()), None);
+    let file = TestFile(Lock::new(Vec::new()), None);
     let id = Ids::default();
     let mut tools = Tools::new(&file, &TestPolicy, &id).with_processes(&processes, &clock);
     let start = call(
@@ -840,7 +843,7 @@ fn managed_resources_and_tasks_share_the_session_process() {
             .managed_work("another-session", WorkCall::TaskCancel(id.clone()))
             .is_err()
     );
-    assert!(!processes.stop.get());
+    assert!(!processes.stop.load(Ordering::SeqCst));
     assert_eq!(
         work(WorkCall::TaskAcknowledge(id.clone())),
         json!({"acknowledged":false})
@@ -848,7 +851,7 @@ fn managed_resources_and_tasks_share_the_session_process() {
     let stop = work(WorkCall::ResourceStop("resource".into()));
     assert_schema("gateway", "session_resource_stop", &stop);
     assert_eq!(stop["result"], "stopped");
-    assert!(processes.stop.get());
+    assert!(processes.stop.load(Ordering::SeqCst));
     let row = work(WorkCall::Task {
         id: id.clone(),
         include_record: true,
@@ -874,9 +877,9 @@ fn owner_ended_stops_only_its_live_shells_and_keeps_the_task() {
     use super::tests::{TestFile, call};
     use vis_gateway_core::services::WorkCall;
     let owner = caller("child");
-    let clock = Time(Cell::new(0));
+    let clock = Time(AtomicU64::new(0));
     let processes = rig(&clock, b"ready\n".to_vec());
-    let file = TestFile(RefCell::new(Vec::new()), None);
+    let file = TestFile(Lock::new(Vec::new()), None);
     let ids = Ids::default();
     let mut tools = Tools::new(&file, &TestPolicy, &ids).with_processes(&processes, &clock);
     call(
@@ -887,11 +890,11 @@ fn owner_ended_stops_only_its_live_shells_and_keeps_the_task() {
         json!({"id":"long"}),
     );
     tools.managed_work("leader", WorkCall::OwnerEnded).unwrap();
-    assert!(!processes.stop.get());
+    assert!(!processes.stop.load(Ordering::SeqCst));
     tools
         .managed_work(&owner.session, WorkCall::OwnerEnded)
         .unwrap();
-    assert!(processes.stop.get());
+    assert!(processes.stop.load(Ordering::SeqCst));
     let list = tools.managed_work(&owner.session, WorkCall::Tasks).unwrap();
     assert_schema("gateway", "task_list", &list);
     assert_eq!(list["tasks"][0]["state"], "cancelled");
@@ -911,11 +914,11 @@ fn shell_context_tracks_a_long_task_without_exposing_inputs() {
     use super::tests::{TestFile, call};
     use vis_gateway_core::services::WorkCall;
     let owner = caller("owner");
-    let clock = Time(Cell::new(0));
+    let clock = Time(AtomicU64::new(0));
     let mut processes = rig(&clock, b"onetwo".to_vec());
     processes.exits_at = 80_000;
     processes.last_output_at.set(Some(500));
-    let file = TestFile(RefCell::new(Vec::new()), None);
+    let file = TestFile(Lock::new(Vec::new()), None);
     let ids = Ids::default();
     let mut tools = Tools::new(&file, &TestPolicy, &ids).with_processes(&processes, &clock);
     let command = "x".repeat(125);
@@ -929,11 +932,11 @@ fn shell_context_tracks_a_long_task_without_exposing_inputs() {
         }),
     );
     let view = super::shell::context::collect;
-    clock.0.set(29_999);
+    clock.0.store(29_999, Ordering::SeqCst);
     let early = view(&tools, "owner").running;
     assert_eq!(early[0].id, "p1");
     assert!(!early[0].prompt);
-    clock.0.set(30_000);
+    clock.0.store(30_000, Ordering::SeqCst);
     let running = view(&tools, "owner").running;
     assert_eq!(running[0].id, "p1");
     assert!(running[0].prompt);
@@ -958,7 +961,7 @@ fn shell_context_tracks_a_long_task_without_exposing_inputs() {
     );
     assert_eq!(page["__vis_page__"]["data"]["next_offset"], 3);
     assert_eq!(view(&tools, "owner").running[0].row["new_bytes"], 3);
-    clock.0.set(60_500);
+    clock.0.store(60_500, Ordering::SeqCst);
     let row = view(&tools, "owner").running[0].row.clone();
     assert_eq!(row["uptime_ms"], 60_000);
     assert_eq!(row["idle_ms"], 60_000);
@@ -980,11 +983,11 @@ fn shell_context_reports_a_long_exit_even_if_never_listed() {
     use super::tests::{TestFile, call};
     for (finished_at, expect_notice) in [(29_999, false), (30_000, true)] {
         let owner = caller("owner");
-        let clock = Time(Cell::new(0));
+        let clock = Time(AtomicU64::new(0));
         let log = (0..30).map(|i| format!("line {i}\n")).collect::<String>();
         let mut processes = rig(&clock, log.into_bytes());
         processes.exits_at = finished_at;
-        let file = TestFile(RefCell::new(Vec::new()), None);
+        let file = TestFile(Lock::new(Vec::new()), None);
         let ids = Ids::default();
         let mut tools = Tools::new(&file, &TestPolicy, &ids).with_processes(&processes, &clock);
         call(
@@ -1047,16 +1050,16 @@ fn extension(owner: &str) -> Caller {
 fn shell_list_filters_before_paging_without_consuming_exits() {
     use super::tests::{TestFile, call};
     let owner = caller("owner");
-    let clock = Time(Cell::new(0));
+    let clock = Time(AtomicU64::new(0));
     let mut processes = rig(&clock, b"private".to_vec());
     processes.exits_at = 30_000;
-    let file = TestFile(RefCell::new(Vec::new()), None);
+    let file = TestFile(Lock::new(Vec::new()), None);
     let ids = Ids::default();
     let mut tools = Tools::new(&file, &TestPolicy, &ids).with_processes(&processes, &clock);
     for command in ["first", "second"] {
         call(&mut tools, &owner, "bash", json!([command]), json!({}));
     }
-    clock.0.set(30_000);
+    clock.0.store(30_000, Ordering::SeqCst);
     assert_eq!(
         answered(&mut tools, &owner, "list", json!({"status":"running"})),
         json!([])
@@ -1086,9 +1089,9 @@ fn shell_list_filters_before_paging_without_consuming_exits() {
 fn shell_service_lists_and_gets_by_exact_id() {
     use super::tests::{TestFile, call};
     let owner = caller("owner");
-    let clock = Time(Cell::new(0));
+    let clock = Time(AtomicU64::new(0));
     let processes = rig(&clock, b"one\n".to_vec());
-    let file = TestFile(RefCell::new(Vec::new()), None);
+    let file = TestFile(Lock::new(Vec::new()), None);
     let ids = Ids::default();
     let mut tools = Tools::new(&file, &TestPolicy, &ids).with_processes(&processes, &clock);
     let first = call(&mut tools, &owner, "bash", json!(["test"]), json!({}));
@@ -1124,7 +1127,7 @@ fn shell_service_lists_and_gets_by_exact_id() {
     }
     assert_eq!(got["snapshot"]["status"], "running");
     assert!(got["snapshot"].get("log_path").is_none());
-    assert_eq!(clock.0.get(), 0);
+    assert_eq!(clock.0.load(Ordering::SeqCst), 0);
     let text = got.to_string();
     assert!(!text.contains("tail"), "{text}");
     // Exact IDs only. A foreign session, another namespace and an unknown id all refuse.
@@ -1175,11 +1178,11 @@ fn shell_service_lists_and_gets_by_exact_id() {
 fn removing_a_shell_is_explicit_and_reports_retention() {
     use super::tests::{TestFile, call};
     let owner = caller("owner");
-    let clock = Time(Cell::new(0));
+    let clock = Time(AtomicU64::new(0));
     let mut processes = rig(&clock, Vec::new());
     // Every task is already finished, so only a live refusal is simulated.
     processes.exits_at = 0;
-    let file = TestFile(RefCell::new(Vec::new()), None);
+    let file = TestFile(Lock::new(Vec::new()), None);
     let ids = Ids::default();
     let mut tools = Tools::new(&file, &TestPolicy, &ids).with_processes(&processes, &clock);
     let first = call(&mut tools, &owner, "bash", json!(["test"]), json!({}));
@@ -1192,7 +1195,7 @@ fn removing_a_shell_is_explicit_and_reports_retention() {
         json!(["p1"])
     );
     // The host decides liveness, so it was asked before the refusal.
-    assert_eq!(processes.removed.borrow().as_slice(), ["job".to_owned()]);
+    assert_eq!(processes.removed.lock().as_slice(), ["job".to_owned()]);
     // A finished task removes its record and log, and the id stays dead.
     processes.removal.set(Removal::Gone);
     assert_eq!(
@@ -1242,19 +1245,19 @@ fn removing_a_shell_is_explicit_and_reports_retention() {
 fn alias_checks_ignore_oversized_logs_and_pending_deletions() {
     use super::tests::{TestFile, call};
     let owner = caller("owner");
-    let clock = Time(Cell::new(0));
+    let clock = Time(AtomicU64::new(0));
     let processes = rig(&clock, vec![]);
-    let file = TestFile(RefCell::new(Vec::new()), None);
+    let file = TestFile(Lock::new(Vec::new()), None);
     let ids = Ids::default();
     let mut tools = Tools::new(&file, &TestPolicy, &ids).with_processes(&processes, &clock);
     let opts = json!({"id":"build"});
     call(&mut tools, &owner, "bash", json!(["first"]), opts.clone());
-    processes.unreadable_log.set(true);
+    processes.unreadable_log.store(true, Ordering::SeqCst);
     assert!(matches!(
         tools.call(&owner, "bash", args(json!(["second"]), opts.clone())),
         Some(HostResult::Error { error, .. }) if error.contains("already running")
     ));
-    clock.0.set(processes.exits_at);
+    clock.0.store(processes.exits_at, Ordering::SeqCst);
     processes.removal.set(Removal::Partial);
     assert!(refused(&mut tools, &owner, "remove", json!({"id":"p1"})));
     let next = call(&mut tools, &owner, "bash", json!(["second"]), opts);
@@ -1265,16 +1268,16 @@ fn alias_checks_ignore_oversized_logs_and_pending_deletions() {
 fn a_shell_the_host_dropped_is_unavailable_and_still_removable() {
     use super::tests::{TestFile, call};
     let owner = caller("owner");
-    let clock = Time(Cell::new(0));
+    let clock = Time(AtomicU64::new(0));
     let mut processes = rig(&clock, b"one\n".to_vec());
     processes.exits_at = 0;
-    let file = TestFile(RefCell::new(Vec::new()), None);
+    let file = TestFile(Lock::new(Vec::new()), None);
     let ids = Ids::default();
     let mut tools = Tools::new(&file, &TestPolicy, &ids).with_processes(&processes, &clock);
     let first = call(&mut tools, &owner, "bash", json!(["test"]), json!({}));
     let handle = json!({"id":first["id"],"token":first["token"]});
     // A restart keeps the record and the log, but no process to look at.
-    processes.gone.set(true);
+    processes.gone.store(true, Ordering::SeqCst);
     let got = answered(&mut tools, &owner, "get", json!({"id":"p1"}));
     assert_eq!(got["snapshot"]["status"], "unavailable");
     assert_eq!(got["snapshot"]["is_eof"], true);
@@ -1306,19 +1309,17 @@ fn a_shell_the_host_dropped_is_unavailable_and_still_removable() {
 #[test]
 fn bash_reports_start_before_wait_and_exit_for_the_same_handle() {
     use super::tests::{TestFile, call};
-    struct Log<'a>(&'a Time, RefCell<Vec<(u64, Value)>>);
+    struct Log<'a>(&'a Time, Lock<Vec<(u64, Value)>>);
     impl Activity for Log<'_> {
         fn shell(&self, _: &Caller, snapshot: &Value) {
-            self.1
-                .borrow_mut()
-                .push((self.0.wall_ms(), snapshot.clone()));
+            self.1.lock().push((self.0.wall_ms(), snapshot.clone()));
         }
     }
-    let clock = Time(Cell::new(0));
-    let log = Log(&clock, RefCell::default());
+    let clock = Time(AtomicU64::new(0));
+    let log = Log(&clock, Lock::default());
     let mut process = rig(&clock, b"finished".to_vec());
     process.exits_at = 250;
-    let file = TestFile(RefCell::default(), None);
+    let file = TestFile(Lock::default(), None);
     let id = Ids::default();
     let mut tools = Tools::new(&file, &TestPolicy, &id)
         .with_processes(&process, &clock)
@@ -1330,7 +1331,7 @@ fn bash_reports_start_before_wait_and_exit_for_the_same_handle() {
         json!(["cargo test"]),
         json!({"wait":1}),
     );
-    let events = log.1.borrow();
+    let events = log.1.lock();
     assert_eq!(events.len(), 2);
     assert_eq!(events[0].0, 0);
     assert_eq!(events[0].1["status"], "running");

@@ -1,19 +1,20 @@
 use super::*;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::Map;
-use std::cell::{Cell, RefCell};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use vis_codec::lock::Lock;
 use vis_testkit::load_fixture;
 
-pub(crate) struct Ids(Cell<u64>);
+pub(crate) struct Ids(AtomicU64);
 impl Default for Ids {
     fn default() -> Self {
-        Self(Cell::new(0))
+        Self(AtomicU64::new(0))
     }
 }
 impl Random for Ids {
     fn fill(&self, bytes: &mut [u8]) -> bool {
-        let n = self.0.get() + 1;
-        self.0.set(n);
+        let n = self.0.load(Ordering::SeqCst) + 1;
+        self.0.store(n, Ordering::SeqCst);
         bytes.fill(0);
         bytes[..8].copy_from_slice(&n.to_le_bytes());
         true
@@ -33,13 +34,13 @@ impl Policy for TestPolicy {
     }
 }
 
-pub(crate) struct TestFile(pub RefCell<Vec<u8>>, pub Option<Error>);
+pub(crate) struct TestFile(pub Lock<Vec<u8>>, pub Option<Error>);
 struct Edit<'a>(&'a TestFile, Vec<u8>);
 impl Files for TestFile {
     fn read(&self, _: &Caller, _: &PathGrant, _: usize) -> Result<Vec<u8>, Error> {
         self.1
             .clone()
-            .map_or_else(|| Ok(self.0.borrow().clone()), Err)
+            .map_or_else(|| Ok(self.0.lock().clone()), Err)
     }
     fn open_edit(
         &self,
@@ -76,7 +77,7 @@ fn file(spec: &Value, error: Option<Error>) -> TestFile {
             .or_else(|| spec["base64"].as_str().map(|s| STANDARD.decode(s).unwrap()))
             .unwrap_or_default(),
     };
-    TestFile(RefCell::new(data), error)
+    TestFile(Lock::new(data), error)
 }
 
 pub(crate) fn caller(id: &str) -> Caller {
@@ -112,13 +113,13 @@ pub(crate) fn call(
 
 #[test]
 fn edit_reports_only_this_write_and_sends_the_patch_even_when_quiet() {
-    struct Log(RefCell<Value>);
+    struct Log(Lock<Value>);
     impl Activity for Log {
         fn call(&self, _: &Caller, row: Value) {
             self.0.replace(row);
         }
     }
-    let log = Log(RefCell::default());
+    let log = Log(Lock::default());
     let file = file(&json!({"text":"a\nb\nc\nd\nold\ne\nf\ng\nh\n"}), None);
     let ids = Ids::default();
     let mut tools = Tools::new(&file, &TestPolicy, &ids).with_activity(&log);
@@ -167,7 +168,7 @@ fn verbose_edit_preserves_wide_utf8_lines_and_crlf() {
         json!(["x", "x", wide, true]),
         Value::Null,
     );
-    assert_eq!(*file.0.borrow(), format!("lead\r\n{wide}\n").as_bytes());
+    assert_eq!(*file.0.lock(), format!("lead\r\n{wide}\n").as_bytes());
     assert_eq!(
         result["value"],
         format!("--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n lead\r\n-x\n+{wide}\n")
@@ -176,7 +177,7 @@ fn verbose_edit_preserves_wide_utf8_lines_and_crlf() {
 
 #[test]
 fn show_ranks_the_granted_path_without_resolving_it_again() {
-    struct Count(Cell<usize>);
+    struct Count(AtomicUsize);
     impl Policy for Count {
         fn tool(&self, _: &Caller, _: &str) -> Result<(), Error> {
             Ok(())
@@ -187,13 +188,13 @@ fn show_ranks_the_granted_path_without_resolving_it_again() {
             access: Access,
             requested: &str,
         ) -> Result<PathGrant, Error> {
-            self.0.set(self.0.get() + 1);
+            self.0.fetch_add(1, Ordering::SeqCst);
             TestPolicy.path(caller, access, requested)
         }
     }
-    let file = TestFile(RefCell::new(b"ok".to_vec()), None);
+    let file = TestFile(Lock::new(b"ok".to_vec()), None);
     let ids = Ids::default();
-    let policy = Count(Cell::new(0));
+    let policy = Count(AtomicUsize::new(0));
     let mut tools = Tools::new(&file, &policy, &ids).with_search(&Index, &TestClock);
     let result = call(
         &mut tools,
@@ -203,7 +204,7 @@ fn show_ranks_the_granted_path_without_resolving_it_again() {
         Value::Null,
     );
     assert_eq!(result["__vis_page__"]["text"], "source  1-1 of 1\n1│ ok");
-    assert_eq!(policy.0.get(), 1);
+    assert_eq!(policy.0.load(Ordering::SeqCst), 1);
 }
 
 #[test]
@@ -220,7 +221,7 @@ fn show_counts_the_unseen_tail_with_mixed_line_endings() {
         "a\n\rb\r\n",
         "a\r\r",
     ] {
-        let file = TestFile(RefCell::new(source.as_bytes().to_vec()), None);
+        let file = TestFile(Lock::new(source.as_bytes().to_vec()), None);
         let mut tools = Tools::new(&file, &TestPolicy, &ids);
         let rows: Vec<_> = crate::file::lines(source).map(|(_, row)| row).collect();
         for start in [1, 2, 4] {
@@ -332,7 +333,7 @@ fn file_verb_fixture() {
         }
         if let Some(expected_file) = expect.get("file") {
             assert_eq!(
-                *file.0.borrow(),
+                *file.0.lock(),
                 super::tests::file(expected_file, None).0.into_inner(),
                 "{name}"
             );
@@ -342,7 +343,7 @@ fn file_verb_fixture() {
 
 #[test]
 fn replay_refreshes_state_and_checks_namespace_and_token() {
-    let file = TestFile(RefCell::new(b"a\nb\nc\n".to_vec()), None);
+    let file = TestFile(Lock::new(b"a\nb\nc\n".to_vec()), None);
     let ids = Ids::default();
     let mut tools = Tools::new(&file, &TestPolicy, &ids);
     let owner = caller("one");
@@ -452,7 +453,7 @@ fn grep_pages_do_not_repeat_or_lose_matches() {
         .map(|i| format!("needle {i}\n"))
         .collect::<String>()
         .into_bytes();
-    let file = TestFile(RefCell::new(bytes), None);
+    let file = TestFile(Lock::new(bytes), None);
     let ids = Ids::default();
     let mut tools = Tools::new(&file, &TestPolicy, &ids).with_search(&Index, &TestClock);
     let caller = caller("session");
@@ -482,7 +483,7 @@ fn grep_pages_do_not_repeat_or_lose_matches() {
 
 #[test]
 fn grep_defaults_to_hits_and_accepts_explicit_context() {
-    let file = TestFile(RefCell::new(b"before\nneedle\nafter\n".to_vec()), None);
+    let file = TestFile(Lock::new(b"before\nneedle\nafter\n".to_vec()), None);
     let ids = Ids::default();
     let mut tools = Tools::new(&file, &TestPolicy, &ids).with_search(&Index, &TestClock);
     for (spec, shown) in [
@@ -506,7 +507,7 @@ fn grep_defaults_to_hits_and_accepts_explicit_context() {
 #[test]
 fn grep_keeps_literal_smart_case_and_unicode_regex_classes() {
     let file = TestFile(
-        RefCell::new(
+        Lock::new(
             "Key\nKEY\nkeymap\nſum\nsum\na+b\nαβ\nΣ\nς\nσ\n"
                 .as_bytes()
                 .to_vec(),
@@ -546,7 +547,7 @@ fn grep_keeps_literal_smart_case_and_unicode_regex_classes() {
 
 #[test]
 fn grep_shows_few_file_names_only_without_line_hits() {
-    let file = TestFile(RefCell::new(b"needle\n".to_vec()), None);
+    let file = TestFile(Lock::new(b"needle\n".to_vec()), None);
     let ids = Ids::default();
     let mut tools = Tools::new(&file, &TestPolicy, &ids).with_search(&Index, &TestClock);
     let caller = caller("session");
@@ -570,7 +571,7 @@ fn grep_shows_few_file_names_only_without_line_hits() {
 
 #[test]
 fn grep_refuses_is_regex_and_names_is_literal() {
-    let file = TestFile(RefCell::new(Vec::new()), None);
+    let file = TestFile(Lock::new(Vec::new()), None);
     let ids = Ids::default();
     let mut tools = Tools::new(&file, &TestPolicy, &ids).with_search(&Index, &TestClock);
     let result = tools.call(
@@ -615,7 +616,7 @@ fn grep_doc_names_every_key_that_the_search_reads() {
 
 #[test]
 fn ls_reopens_parent_on_next_page_and_preserves_input_root_for_paths() {
-    let file = TestFile(RefCell::new(Vec::new()), None);
+    let file = TestFile(Lock::new(Vec::new()), None);
     let ids = Ids::default();
     let mut tools = Tools::new(&file, &TestPolicy, &ids).with_search(&Index, &TestClock);
     let caller = caller("session");

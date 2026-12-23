@@ -9,17 +9,17 @@ async fn reset_fences_queued_call_owned_requests() {
                 ports::Readiness,
                 testing::{CountedIds, InlineSpawner, ManualClock},
             };
-            let gateway = Rc::new(Gateway::new(
+            let gateway = Arc::new(Gateway::new(
                 Config::default(),
                 Ports {
-                    clock: Rc::new(ManualClock::default()),
-                    random: Rc::new(CountedIds::default()),
-                    spawner: Rc::new(InlineSpawner),
+                    clock: Arc::new(ManualClock::default()),
+                    random: Arc::new(CountedIds::default()),
+                    spawner: Arc::new(InlineSpawner),
                 },
                 Readiness::Ready,
             ));
             let bus = Bus::start(
-                Rc::downgrade(&gateway),
+                Arc::downgrade(&gateway),
                 "test".into(),
                 "peer".into(),
                 Some("session".into()),

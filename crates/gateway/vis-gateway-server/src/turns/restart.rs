@@ -4,6 +4,7 @@ use super::*;
 use crate::discovery::pid_alive;
 use crate::store::{restart::Replay, turns::stored_step};
 use std::collections::BTreeSet;
+use std::sync::atomic::Ordering;
 use vis_engine::transcript::Step;
 use vis_store::PendingKind;
 
@@ -22,20 +23,20 @@ impl NativeTurns {
     }
 
     pub(super) async fn drain_turns(&self, timeout: u64, grace: u64) -> Result<Drain, ApiError> {
-        self.0.draining.set(true);
+        self.0.draining.store(true, Ordering::SeqCst);
         let forced = self.wait_until_idle(timeout).await;
         if forced != 0 {
-            self.0.force_park.set(true);
+            self.0.force_park.store(true, Ordering::SeqCst);
         }
-        for warmer in self.0.warmers.borrow().values() {
+        for warmer in self.0.warmers.lock().values() {
             warmer.disarm();
         }
-        for active in self.0.active.borrow().values() {
+        for active in self.0.active.lock().values() {
             active.cancel.force_park()
         }
         let running = self.wait_until_idle(grace).await;
         Ok(Drain {
-            parked: self.0.parked.get(),
+            parked: self.0.parked.load(Ordering::SeqCst),
             forced,
             running,
         })
@@ -43,14 +44,16 @@ impl NativeTurns {
 
     pub(super) async fn restore_turns(&self) -> Result<(), ApiError> {
         self.load_pending().await?;
-        if self.0.waiting_for_owner.get() {
-            let host = Rc::downgrade(&self.0);
-            self.0.tasks.borrow_mut().spawn_local(async move {
+        if self.0.waiting_for_owner.load(Ordering::SeqCst) {
+            let host = Arc::downgrade(&self.0);
+            self.0.tasks.lock().spawn_local(async move {
                 loop {
                     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
                     let Some(inner) = host.upgrade() else { return };
                     let this = Self(inner);
-                    if this.0.draining.get() || !this.0.waiting_for_owner.get() {
+                    if this.0.draining.load(Ordering::SeqCst)
+                        || !this.0.waiting_for_owner.load(Ordering::SeqCst)
+                    {
                         return;
                     }
                     if let Err(error) = this.load_pending().await {
@@ -71,10 +74,12 @@ impl NativeTurns {
             .filter(|row| row.owner != self.0.owner && row.owner.owner_pid.is_some_and(pid_alive))
             .map(|row| row.session_id.clone())
             .collect();
-        self.0.waiting_for_owner.set(!live_foreign.is_empty());
+        self.0
+            .waiting_for_owner
+            .store(!live_foreign.is_empty(), Ordering::SeqCst);
         let mut queued = BTreeSet::new();
         for row in pending.turns {
-            if live_foreign.contains(&row.session_id) || self.0.draining.get() {
+            if live_foreign.contains(&row.session_id) || self.0.draining.load(Ordering::SeqCst) {
                 if row.kind == PendingKind::Parked && row.owner.owner_pid.is_some_and(pid_alive) {
                     self.0.events.resuming(&row.session_id, &row.turn_id);
                 }

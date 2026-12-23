@@ -8,9 +8,7 @@ mod tasks;
 
 use serde_json::{Map, Value, json};
 use std::{
-    cell::RefCell,
-    rc::{Rc, Weak},
-    sync::Arc,
+    sync::{Arc, Weak},
     time::Duration,
 };
 
@@ -213,9 +211,9 @@ pub(super) struct Bindings {
     /// The MCP roots of the session, each `{"uri","name"}`.
     pub mcp_roots: Vec<Value>,
     /// The model of the turn, for an MCP sampling request.
-    pub mcp_sampling: Option<Rc<super::mcp::SamplingModel>>,
-    pub installed: Option<Rc<super::extensions::Installed>>,
-    pub handles: Rc<TaskHandles>,
+    pub mcp_sampling: Option<Arc<super::mcp::SamplingModel>>,
+    pub installed: Option<Arc<super::extensions::Installed>>,
+    pub handles: Arc<TaskHandles>,
     client: Option<Binding>,
     tools: Vec<ToolBinding>,
 }
@@ -297,9 +295,9 @@ impl McpTool {
 pub(super) struct FoldBinding {
     pub store: crate::store::NativeStore,
     pub active: crate::store::guest_files::Active,
-    pub audit: Rc<crate::turns::FoldAudit>,
-    pub ledger: Rc<vis_engine::fold::Ledger>,
-    pub block: Rc<crate::store::folds::BlockFolds>,
+    pub audit: Arc<crate::turns::FoldAudit>,
+    pub ledger: Arc<vis_engine::fold::Ledger>,
+    pub block: Arc<crate::store::folds::BlockFolds>,
 }
 
 impl Bindings {
@@ -344,7 +342,7 @@ impl Bindings {
 
     /// The installed exports are immutable for the life of this scope.
     /// Client and MCP tools can change independently of it.
-    pub(super) fn fixed_exports(&self) -> Option<&Rc<super::extensions::Installed>> {
+    pub(super) fn fixed_exports(&self) -> Option<&Arc<super::extensions::Installed>> {
         if !self.tools.is_empty() || !self.mcp_tools.is_empty() {
             return None;
         }
@@ -573,7 +571,7 @@ fn fold_refusal(error: vis_engine::fold::FoldError) -> ApiError {
 }
 
 async fn dispatch(
-    gw: &Rc<Gateway>,
+    gw: &Arc<Gateway>,
     sid: &str,
     activation: &str,
     name: &str,
@@ -695,7 +693,7 @@ async fn dispatch(
                 return super::mcp::prompt_call(&gw.services().mcp, owners, tool, arguments).await;
             }
             let context = super::mcp::FormContext {
-                gateway: Rc::downgrade(gw),
+                gateway: Arc::downgrade(gw),
                 sid,
                 activation,
                 cancel: control.cancel,
@@ -825,8 +823,8 @@ mod tests {
         tokio::task::LocalSet::new()
             .run_until(async {
                 use crate::store::folds::publication;
-                let ledger = Rc::new(vis_engine::fold::Ledger::default());
-                let block = Rc::new(crate::store::folds::BlockFolds::default());
+                let ledger = Arc::new(vis_engine::fold::Ledger::default());
+                let block = Arc::new(crate::store::folds::BlockFolds::default());
                 let intent = |gist: &str| vis_engine::fold::Intent {
                     compaction: None,
                     issued_turn: 2,
@@ -861,7 +859,7 @@ mod tests {
                     .unwrap();
                 let guard = settle.await;
                 assert_eq!(ledger.revision(), 1);
-                assert_eq!(*ledger.borrow(), vec![intent("one")]);
+                assert_eq!(ledger.snapshot().intents(), [intent("one")]);
                 assert_eq!(block.take(), (1, Some(1..4)));
 
                 // A cancelled rescue must publish before the next callback too.
@@ -878,8 +876,8 @@ mod tests {
                 drop(rescue);
                 let guard = publication(&ledger).await;
                 assert_eq!(ledger.revision(), 2);
-                assert_eq!(*ledger.borrow(), vec![intent("two")]);
-                assert_eq!(block.count.get(), 0);
+                assert_eq!(ledger.snapshot().intents(), [intent("two")]);
+                assert_eq!(block.0.lock().0, 0);
 
                 guard
                     .publish(Some(block.issued(Some(1..4))), async move {
@@ -889,8 +887,8 @@ mod tests {
                     .unwrap()
                     .unwrap();
                 assert_eq!(ledger.revision(), 3);
-                assert_eq!(*ledger.borrow(), vec![intent("three")]);
-                assert_eq!(block.count.get(), 1);
+                assert_eq!(ledger.snapshot().intents(), [intent("three")]);
+                assert_eq!(block.0.lock().0, 1);
 
                 let reply = publication(&ledger)
                     .await
@@ -902,8 +900,8 @@ mod tests {
                     .unwrap();
                 assert_eq!(reply, "nothing to fold");
                 assert_eq!(ledger.revision(), 3);
-                assert_eq!(*ledger.borrow(), vec![intent("three")]);
-                assert_eq!(block.count.get(), 1);
+                assert_eq!(ledger.snapshot().intents(), [intent("three")]);
+                assert_eq!(block.0.lock().0, 1);
 
                 let guard = publication(&ledger).await;
                 let failed = guard.publish(Some(block.issued(Some(7..10))), async {
@@ -911,10 +909,10 @@ mod tests {
                 });
                 assert!(failed.await.unwrap().is_err());
                 assert_eq!(ledger.revision(), 3);
-                assert_eq!(block.count.get(), 1);
+                assert_eq!(block.0.lock().0, 1);
 
                 assert_eq!(block.take(), (1, Some(1..4)));
-                block.count.set(u64::MAX);
+                block.0.set((u64::MAX, None));
                 publication(&ledger)
                     .await
                     .publish(Some(block.issued(Some(7..10))), async move {
@@ -924,7 +922,7 @@ mod tests {
                     .unwrap()
                     .unwrap();
                 assert_eq!(ledger.revision(), 4);
-                assert_eq!(*ledger.borrow(), vec![intent("four")]);
+                assert_eq!(ledger.snapshot().intents(), [intent("four")]);
                 assert_eq!(block.take(), (u64::MAX, None));
             })
             .await;
@@ -933,7 +931,7 @@ mod tests {
     #[test]
     fn client_and_mcp_tools_bypass_fixed_exports() {
         let mut bindings = Bindings {
-            installed: Some(Rc::default()),
+            installed: Some(Arc::default()),
             ..Bindings::default()
         };
         assert!(bindings.fixed_exports().is_some());
@@ -1118,9 +1116,9 @@ mod tests {
         let gw = Gateway::with_services(
             Config::default(),
             Ports {
-                clock: Rc::new(ManualClock::default()),
-                random: Rc::new(CountedIds::default()),
-                spawner: Rc::new(InlineSpawner),
+                clock: Arc::new(ManualClock::default()),
+                random: Arc::new(CountedIds::default()),
+                spawner: Arc::new(InlineSpawner),
             },
             Readiness::Ready,
             Services::default(),

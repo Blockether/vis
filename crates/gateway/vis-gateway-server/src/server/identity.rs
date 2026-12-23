@@ -8,10 +8,10 @@ use crate::{
 };
 use http_body_util::{BodyExt, Limited};
 use std::{
-    cell::RefCell,
     io,
     path::{Path, PathBuf},
 };
+use vis_codec::lock::Lock;
 
 const PREFIX: &str = "/v1/identity/";
 /// Public code that signs with the keys in the browser. It holds no secret.
@@ -22,10 +22,8 @@ const SIGNER: Option<&[u8]> = None;
 /// Two genesis records of at most 64 KiB and their JSON escapes.
 const LIMIT: usize = 384 * 1024;
 
-thread_local! {
-    // The gateway runs on one thread. No borrow crosses an await.
-    static PORTAL: RefCell<Option<Box<dyn Portal>>> = const { RefCell::new(None) };
-}
+// A process runs one gateway. No holder waits while it has the lock.
+static PORTAL: Lock<Option<Box<dyn Portal>>> = Lock::new(None);
 
 pub(crate) fn install(portal: Box<dyn Portal>) {
     PORTAL.set(Some(portal));
@@ -41,7 +39,7 @@ pub(super) struct Opening {
 /// of the main store. A gateway without a portal prepares nothing.
 pub(super) fn prepare(home: &Path, main: Option<PathBuf>) -> io::Result<Option<Opening>> {
     use std::os::unix::fs::DirBuilderExt;
-    if PORTAL.with_borrow(Option::is_none) {
+    if PORTAL.lock().is_none() {
         return Ok(None);
     }
     let main = main.ok_or_else(|| io::Error::other("Identity needs a store on disk"))?;
@@ -69,17 +67,15 @@ pub(super) async fn attach(
         .finish(store.clone())
         .await
         .map_err(|_| io::Error::other("Cannot open project sharing"))?;
-    PORTAL.with_borrow_mut(|slot| {
-        if let Some(portal) = slot {
-            portal.attach(Projects::new(projects, admin), places);
-            portal.reach(addresses);
-        }
-    });
+    if let Some(portal) = PORTAL.lock().as_mut() {
+        portal.attach(Projects::new(projects, admin), places);
+        portal.reach(addresses);
+    }
     Ok(())
 }
 
 pub(crate) fn accepts(path: &str) -> bool {
-    path.starts_with(PREFIX) && PORTAL.with_borrow(Option::is_some)
+    path.starts_with(PREFIX) && PORTAL.lock().is_some()
 }
 
 fn denied() -> HttpResponse<WireBody> {
@@ -157,7 +153,10 @@ where
     };
     let body = body.to_bytes();
     let operation = parts.uri.path().strip_prefix(PREFIX).unwrap_or_default();
-    let result = PORTAL.with_borrow_mut(|slot| Some(slot.as_mut()?.call(operation, bearer, &body)));
+    let result = PORTAL
+        .lock()
+        .as_mut()
+        .map(|portal| portal.call(operation, bearer, &body));
     // The portal is released here. Later work never holds it.
     let value = match result {
         Some(Ok(Reply::Ready(value))) => Ok(value),
@@ -187,6 +186,15 @@ pub(crate) fn close() {
     PORTAL.set(None);
 }
 
+/// The portal belongs to the process. One test at a time may install one, and starts without one.
+#[cfg(test)]
+pub(crate) async fn alone() -> tokio::sync::MutexGuard<'static, ()> {
+    static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let turn = TURN.lock().await;
+    close();
+    turn
+}
+
 /// Send one request through the real entry: status, headers and body.
 #[cfg(test)]
 pub(crate) async fn probe(
@@ -207,16 +215,19 @@ pub(crate) async fn probe(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{cell::Cell, rc::Rc};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
     use vis_crypto::jws::Invalid;
 
-    struct Slow(Rc<Cell<bool>>);
+    struct Slow(Arc<AtomicBool>);
     impl Portal for Slow {
         fn call(&mut self, _: &str, _: Option<Bearer>, _: &[u8]) -> Result<Reply, Invalid> {
             let finished = self.0.clone();
             Ok(Reply::Later(Box::pin(async move {
                 tokio::task::yield_now().await;
-                finished.set(true);
+                finished.store(true, Ordering::SeqCst);
                 Ok(serde_json::json!({}))
             })))
         }
@@ -228,7 +239,8 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn a_dropped_request_still_finishes_its_work() {
-        let finished = Rc::new(Cell::new(false));
+        let _turn = alone().await;
+        let finished = Arc::new(AtomicBool::new(false));
         tokio::task::LocalSet::new()
             .run_until(async {
                 install(Box::new(Slow(finished.clone())));
@@ -245,7 +257,7 @@ mod tests {
                 for _ in 0..5 {
                     tokio::task::yield_now().await;
                 }
-                assert!(finished.get());
+                assert!(finished.load(Ordering::SeqCst));
                 close();
             })
             .await;

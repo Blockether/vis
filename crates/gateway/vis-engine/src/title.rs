@@ -9,14 +9,13 @@
 use crate::driver::{CallRequest, Provider, ProviderFrame, Run};
 use serde_json::{Value, json};
 use std::{
-    cell::RefCell,
     collections::HashSet,
     future::{Future, poll_fn},
     pin::pin,
-    rc::Rc,
     sync::Arc,
     task::Poll,
 };
+use vis_codec::lock::Lock;
 use vis_gateway_core::{
     Gateway,
     store::{SessionPatch, SettingOwner},
@@ -93,7 +92,7 @@ impl Settings {
     reason = "The provider is a transport handle."
 )]
 pub struct Titler {
-    pub provider: Rc<dyn Provider>,
+    pub provider: Arc<dyn Provider>,
     pub fleet: Vec<vis_llm_providers::router::Provider>,
 }
 
@@ -101,7 +100,7 @@ pub struct Titler {
 /// that a model title can replace. It is kept in memory only.
 #[derive(Debug, Default)]
 pub struct Titling {
-    provisional: RefCell<HashSet<String>>,
+    provisional: Lock<HashSet<String>>,
 }
 
 async fn settings(gw: &Gateway, sid: &str) -> Settings {
@@ -153,7 +152,7 @@ async fn set_title(gw: &Gateway, sid: &str, title: String) -> bool {
 
 impl Titling {
     fn mark(&self, sid: &str, provisional: bool) {
-        let mut titles = self.provisional.borrow_mut();
+        let mut titles = self.provisional.lock();
         if provisional {
             titles.insert(sid.to_owned());
         } else {
@@ -162,8 +161,7 @@ impl Titling {
     }
 
     async fn needs_title(&self, gw: &Gateway, sid: &str) -> bool {
-        usable(current(gw, sid).await.as_deref()).is_none()
-            || self.provisional.borrow().contains(sid)
+        usable(current(gw, sid).await.as_deref()).is_none() || self.provisional.lock().contains(sid)
     }
 
     /// One titling pass: the local title when the session has no usable
@@ -210,14 +208,14 @@ impl Titling {
     /// After a successful model turn, ask a model for a better title. The
     /// host runs the future in the background: the turn does not wait for it.
     pub fn after_turn(
-        self: &Rc<Self>,
-        gw: Rc<Gateway>,
+        self: &Arc<Self>,
+        gw: Arc<Gateway>,
         titler: Option<Titler>,
         sid: String,
         request: String,
         reply: String,
     ) -> impl Future<Output = ()> + 'static {
-        let this = Rc::clone(self);
+        let this = Arc::clone(self);
         async move {
             let settings = settings(&gw, &sid).await;
             if settings.mode() == "llm" && this.needs_title(&gw, &sid).await {

@@ -2,10 +2,11 @@
 use super::{Invalid, Target};
 use crate::client_proof::{IdentityId, session::Members};
 use crate::identity_files::bootstrap::SessionPins;
-use std::{cell::RefCell, collections::HashMap, path::Path, rc::Rc};
+use std::{collections::HashMap, path::Path, sync::Arc};
+use vis_codec::lock::Lock;
 use vis_store_sqlite::SqliteStore;
 
-type Epochs = Rc<RefCell<HashMap<IdentityId, Rc<()>>>>;
+type Epochs = Arc<Lock<HashMap<IdentityId, Arc<()>>>>;
 
 /// Host-only mirror of committed admissions. Serialize changes with dispatch.
 /// Invalidate before removal, session deletion, transfer or pin replacement.
@@ -25,7 +26,7 @@ impl Live {
         let active = Epochs::default();
         let members = active.clone();
         let check: Box<dyn Fn(IdentityId) -> bool> =
-            Box::new(move |human| members.borrow().contains_key(&human));
+            Box::new(move |human| members.lock().contains_key(&human));
         Ok(Self {
             gateway,
             active,
@@ -45,17 +46,17 @@ impl Live {
 
     /// Restore a verified active member. Fresh identity even for immediate re-entry.
     pub fn admit(&self, human: IdentityId) {
-        self.active.borrow_mut().insert(human, Rc::new(()));
+        self.active.lock().insert(human, Arc::new(()));
     }
     pub fn revoke(&self, human: IdentityId) {
-        self.active.borrow_mut().remove(&human);
+        self.active.lock().remove(&human);
     }
-    pub(super) fn epoch(&self, target: Target) -> Result<Rc<()>, Invalid> {
+    pub(super) fn epoch(&self, target: Target) -> Result<Arc<()>, Invalid> {
         if target.gateway != self.gateway {
             return Err(Invalid);
         }
         self.active
-            .borrow()
+            .lock()
             .get(&target.human)
             .cloned()
             .ok_or(Invalid)

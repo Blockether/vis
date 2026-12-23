@@ -1,7 +1,7 @@
 use serde_json::json;
 use std::{
     future::Future,
-    rc::Rc,
+    sync::Arc,
     task::{Context, Poll, Waker},
 };
 use vis_config::{
@@ -15,10 +15,10 @@ fn now<T>(future: impl Future<Output = T>) -> T {
     }
 }
 
-fn setup(entries: &[(&str, &str)]) -> (Rc<MemoryConfigFiles>, ConfigPaths) {
-    let host = Rc::new(MemoryConfigFiles::default());
+fn setup(entries: &[(&str, &str)]) -> (Arc<MemoryConfigFiles>, ConfigPaths) {
+    let host = Arc::new(MemoryConfigFiles::default());
     host.values
-        .borrow_mut()
+        .lock()
         .text
         .extend(entries.iter().map(|(p, t)| (p.to_string(), t.to_string())));
     (
@@ -106,7 +106,7 @@ fn keeps_authored_text_and_environment_references_during_writes() {
         ),
     ]);
     host.environment
-        .borrow_mut()
+        .lock()
         .insert("TEST_KEY".into(), "a test value".into());
     let config = now(Config::read(
         host.clone(),
@@ -128,7 +128,7 @@ fn keeps_authored_text_and_environment_references_during_writes() {
         state["toggles"]["sounds"] = false.into()
     }))
     .unwrap();
-    let files = host.values.borrow();
+    let files = host.values.lock();
     assert_eq!(files.text["/home/.vis/config.yml"], authored);
     assert!(files.text["/home/.vis/state.yml"].contains("${TEST_KEY}"));
     assert!(!files.text["/home/.vis/state.yml"].contains("a test value"));
@@ -153,7 +153,7 @@ fn project_edits_remove_an_empty_overlay_and_do_not_create_an_alias() {
         v["toggles"].as_object_mut().unwrap().shift_remove("bash");
     }))
     .unwrap();
-    let files = host.values.borrow();
+    let files = host.values.lock();
     assert_eq!(files.text["/repo/vis.yml"], authored);
     assert!(!files.text.contains_key("/repo/.vis/config.yaml"));
     drop(files);
@@ -265,7 +265,7 @@ workspace:
         v["runtime_settings"]["local-runtime"]["cache"] = json!(true)
     }))
     .unwrap();
-    let written = &host.values.borrow().text["/repo/.vis/config.yml"];
+    let written = &host.values.lock().text["/repo/.vis/config.yml"];
     assert!(!written.contains("python_name"));
     assert!(written.contains("runtime_settings"));
     assert!(!written.contains("workspace"), "{written}");
@@ -596,7 +596,7 @@ fn state_file_gets_the_new_names_of_older_keys() {
     ))
     .unwrap();
     assert_eq!(now(config.migrate_state()), Ok(true));
-    let text = host.values.borrow().text["/home/.vis/state.yml"].clone();
+    let text = host.values.lock().text["/home/.vis/state.yml"].clone();
     assert!(text.contains("is_tools_supported"), "{text}");
     assert!(!text.contains("is_tool_calls_supported"), "{text}");
     assert!(text.contains("${TEST_KEY}"), "{text}");

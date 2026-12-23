@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub trait ExtensionViewBinding: std::fmt::Debug {
+pub trait ExtensionViewBinding: std::fmt::Debug + Send + Sync {
     fn is_active(&self) -> bool;
     fn has_callback(&self, target: &str) -> bool;
     fn event(&self, target: &str, event: Value);
@@ -20,7 +20,7 @@ pub struct ViewReload {
 
 #[derive(Debug)]
 pub(super) struct Generation {
-    pub binding: Rc<dyn ExtensionViewBinding>,
+    pub binding: Arc<dyn ExtensionViewBinding>,
     pub listener: Option<String>,
     pub reload: Option<String>,
 }
@@ -37,7 +37,7 @@ impl ViewRegistry {
     /// Whether a live entry uses the bound-callback protocol.
     pub fn has_extension_generation(&self, id: &str) -> bool {
         self.entries
-            .borrow()
+            .lock()
             .get(id)
             .is_some_and(|entry| entry.extension.is_some())
     }
@@ -47,7 +47,7 @@ impl ViewRegistry {
         gw: &Gateway,
         sid: Option<&str>,
         extension: &str,
-        binding: Rc<dyn ExtensionViewBinding>,
+        binding: Arc<dyn ExtensionViewBinding>,
         envelope: Value,
     ) -> Result<Value, ApiError> {
         if !binding.is_active() {
@@ -139,7 +139,7 @@ impl ViewRegistry {
         if entry
             .extension
             .as_ref()
-            .is_none_or(|generation| !Rc::ptr_eq(&generation.binding, &binding))
+            .is_none_or(|generation| !Arc::ptr_eq(&generation.binding, &binding))
         {
             return Err(stale_owner());
         }
@@ -183,9 +183,9 @@ impl ViewRegistry {
 
     /// A session with a live callback owner is not idle.
     pub fn owns_open_extension_view(&self, sid: &str) -> bool {
-        self.entries.borrow().values().any(|entry| {
+        self.entries.lock().values().any(|entry| {
             entry.is_open()
-                && entry.record.borrow().view["session_id"] == sid
+                && entry.record.lock().view["session_id"] == sid
                 && entry
                     .extension
                     .as_ref()
@@ -197,7 +197,7 @@ impl ViewRegistry {
     pub async fn retire_extension_views(&self, gw: &Gateway, session: Option<&str>) {
         let entries = self
             .entries
-            .borrow()
+            .lock()
             .values()
             .filter(|entry| {
                 session.is_none_or(|sid| entry.sid().as_deref() == Some(sid))
@@ -206,7 +206,7 @@ impl ViewRegistry {
                         .extension
                         .as_ref()
                         .is_some_and(|generation| !generation.binding.is_active())
-                    && entry.record.borrow().view["is_stale"] != true
+                    && entry.record.lock().view["is_stale"] != true
             })
             .cloned()
             .collect::<Vec<_>>();
@@ -215,7 +215,7 @@ impl ViewRegistry {
                 continue;
             }
             if entry.is_app() {
-                entry.record.borrow_mut().view["is_stale"] = json!(true);
+                entry.record.lock().view["is_stale"] = json!(true);
                 entry.clear_validations();
                 self.notify_watches(&entry);
                 let _ = publish_opened(gw, &entry, entry.picture()).await;
@@ -240,18 +240,19 @@ impl ViewRegistry {
         if !entry.is_stale() {
             return Ok(true);
         }
+        let (session, view_id) = (entry.sid(), entry.id());
         let call = {
-            let row = entry.record.borrow();
+            let row = entry.record.lock();
             let (Owner::Extension(extension), Some(hook), Some(key)) =
                 (&row.owner, &row.reload, nonblank(&row.view["key"]))
             else {
                 return Ok(false);
             };
             ViewReload {
-                session: entry.sid(),
+                session,
                 extension: extension.clone(),
                 key: key.into(),
-                view_id: entry.id(),
+                view_id,
                 hook: hook.clone(),
             }
         };

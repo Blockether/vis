@@ -3,6 +3,7 @@ use super::*;
 use crate::Resolved;
 use serde_json::json;
 use std::collections::VecDeque;
+use std::sync::atomic::Ordering;
 use vis_engine::transcript::text_message;
 use vis_llm_providers::{
     canonical::Role,
@@ -23,10 +24,10 @@ impl TimerPort for Time {
         Box::pin(async {})
     }
 }
-struct Chunks(VecDeque<Vec<u8>>, Rc<Cell<bool>>);
+struct Chunks(VecDeque<Vec<u8>>, Arc<AtomicBool>);
 impl ByteStream for Chunks {
     fn finish(self: Pin<&mut Self>) {
-        self.1.set(true);
+        self.1.store(true, Ordering::SeqCst);
     }
 
     fn poll_chunk(
@@ -44,16 +45,16 @@ impl Abort for NoAbort {
 /// Keeps each request body and gives the cut reply of its protocol.
 #[derive(Default)]
 struct Host {
-    sent: RefCell<Vec<Value>>,
+    sent: Lock<Vec<Value>>,
     /// Events to stream instead of the cut reply.
     events: Option<&'static str>,
     /// The driver told the connection that the reply is complete.
-    finished: Rc<Cell<bool>>,
+    finished: Arc<AtomicBool>,
 }
 impl HttpPort for Host {
     fn send(&self, request: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
         self.sent
-            .borrow_mut()
+            .lock()
             .push(serde_json::from_slice(&request.body).unwrap());
         let finished = self.finished.clone();
         if let Some(events) = self.events {
@@ -115,16 +116,16 @@ fn send(
     chars: usize,
     extra: Option<Value>,
 ) -> (Value, FinalResponse) {
-    let host = Rc::new(Host::default());
+    let host = Arc::new(Host::default());
     let Ok(reply) = run(&host, provider, style, model, chars, extra) else {
         panic!("a cut reply is a reply: {provider} {style:?}")
     };
-    let body = host.sent.borrow().last().unwrap().clone();
+    let body = host.sent.lock().last().unwrap().clone();
     (body, reply)
 }
 
 fn run(
-    host: &Rc<Host>,
+    host: &Arc<Host>,
     provider: &str,
     style: ApiStyle,
     model: Model,
@@ -144,8 +145,8 @@ fn run(
     let driver = ModelDriver::builder(
         config,
         host.clone(),
-        Rc::new(Time),
-        Rc::new(Time),
+        Arc::new(Time),
+        Arc::new(Time),
         host.clone(),
     )
     .build();
@@ -187,12 +188,12 @@ fn a_complete_stream_gives_its_connection_back_and_a_cut_one_does_not() {
     const TEXT: &str = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\n";
     const DONE: &str = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
     for (events, complete) in [(DONE, true), (TEXT, false)] {
-        let host = Rc::new(Host {
+        let host = Arc::new(Host {
             events: Some(events),
             ..Host::default()
         });
         let _ = run(&host, "p", ApiStyle::Chat, model(None, None), 1, None);
-        assert_eq!(host.finished.get(), complete, "{events}");
+        assert_eq!(host.finished.load(Ordering::SeqCst), complete, "{events}");
     }
 }
 

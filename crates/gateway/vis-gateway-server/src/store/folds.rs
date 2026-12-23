@@ -2,12 +2,11 @@
 
 use super::*;
 use std::{
-    cell::{Cell, RefCell},
     ops::Range,
-    rc::Rc,
-    sync::Arc,
+    sync::{Arc, Weak},
 };
 use tokio::sync::{Mutex, OwnedMutexGuard};
+use vis_codec::lock::Lock;
 use vis_engine::{
     fold::{self, FoldError, FoldSnapshot, Intent, Scope, Visibility},
     request_health::HistoryEstimate,
@@ -217,30 +216,30 @@ fn ledger(raw: Value) -> Result<Vec<Intent>, FoldError> {
 
 // A runtime can replace its callback bindings while the same ledger is live.
 // Keep one gate per local ledger, only while a publisher holds or awaits it.
-type Gates = BTreeMap<*const fold::Ledger, std::sync::Weak<Mutex<()>>>;
-
-thread_local! {
-    static GATES: RefCell<Gates> = const { RefCell::new(BTreeMap::new()) };
-}
+// The key is the address of the ledger: a live gate keeps its ledger alive.
+static GATES: Lock<BTreeMap<usize, Weak<Mutex<()>>>> = Lock::new(BTreeMap::new());
 
 pub(crate) struct Publication {
-    ledger: Rc<fold::Ledger>,
+    ledger: Arc<fold::Ledger>,
     _guard: OwnedMutexGuard<()>,
 }
 
 /// One evaluation can issue several calls. Only one commit can own a span.
 #[derive(Default)]
-pub(crate) struct BlockFolds {
-    pub(crate) count: Cell<u64>,
-    span: Cell<Option<Range<usize>>>,
-}
+pub(crate) struct BlockFolds(pub(crate) Lock<(u64, Option<Range<usize>>)>);
 
 impl BlockFolds {
     pub(crate) fn take(&self) -> (u64, Option<Range<usize>>) {
-        (self.count.take(), self.span.take())
+        self.0.take()
     }
 
-    pub(crate) fn issued(self: &Rc<Self>, span: Option<Range<usize>>) -> IssuedFold {
+    fn committed(&self, span: Option<Range<usize>>) {
+        let mut folds = self.0.lock();
+        let count = folds.0.saturating_add(1);
+        *folds = (count, if count == 1 { span } else { None });
+    }
+
+    pub(crate) fn issued(self: &Arc<Self>, span: Option<Range<usize>>) -> IssuedFold {
         IssuedFold {
             block: self.clone(),
             span,
@@ -249,20 +248,21 @@ impl BlockFolds {
 }
 
 pub(crate) struct IssuedFold {
-    block: Rc<BlockFolds>,
+    block: Arc<BlockFolds>,
     span: Option<Range<usize>>,
 }
 
-pub(crate) async fn publication(ledger: &Rc<fold::Ledger>) -> Publication {
-    let gate = GATES.with_borrow_mut(|gates| {
+pub(crate) async fn publication(ledger: &Arc<fold::Ledger>) -> Publication {
+    let gate = {
+        let mut gates = GATES.lock();
         gates.retain(|_, gate| gate.strong_count() != 0);
-        let entry = gates.entry(Rc::as_ptr(ledger)).or_default();
+        let entry = gates.entry(Arc::as_ptr(ledger).addr()).or_default();
         entry.upgrade().unwrap_or_else(|| {
             let gate = Arc::new(Mutex::new(()));
             *entry = Arc::downgrade(&gate);
             gate
         })
-    });
+    };
     Publication {
         ledger: ledger.clone(),
         _guard: gate.lock_owned().await,
@@ -277,9 +277,7 @@ impl Publication {
         }
         self.ledger.install(snapshot);
         if let Some(IssuedFold { block, span }) = issued {
-            let count = block.count.get().saturating_add(1);
-            block.count.set(count);
-            block.span.set(if count == 1 { span } else { None });
+            block.committed(span);
         }
     }
 

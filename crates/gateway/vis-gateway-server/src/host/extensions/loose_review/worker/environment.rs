@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::config::NativeConfigFiles;
-use std::rc::Rc;
+use std::sync::Arc;
 use vis_config::{Config, ConfigPaths, ConfigSources};
 
 const MAX_DOTENV_BYTES: u64 = 256 * 1024;
@@ -16,7 +16,7 @@ pub(in crate::host::extensions) struct Environment {
 impl Environment {
     pub async fn load(home: &Path, root: Option<&Path>, sources: ConfigSources) -> Option<Self> {
         let declared = Config::read(
-            Rc::new(NativeConfigFiles::default()),
+            Arc::new(NativeConfigFiles::default()),
             ConfigPaths {
                 home: home.to_str()?.into(),
                 root: root.and_then(Path::to_str).map(str::to_owned),

@@ -10,11 +10,12 @@ use crate::{
     transcript::{Form, Step, Unfinished},
 };
 use serde_json::{Map, Value, json};
-use std::{cell::RefCell, rc::Rc};
+use std::sync::Arc;
+use vis_codec::lock::Lock;
 use vis_gateway_core::trace_run::Runs;
 
 /// The builder of a run. The host keeps it for Activity that arrives while a tool runs.
-pub type Steps = Rc<RefCell<StepViews>>;
+pub type Steps = Arc<Lock<StepViews>>;
 
 /// One change of the open step.
 #[derive(Debug)]

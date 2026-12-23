@@ -418,7 +418,8 @@ pub(in super::super) async fn call(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{cell::RefCell, rc::Rc};
+    use std::sync::Arc;
+    use vis_codec::lock::Lock;
     use vis_gateway_core::{
         Config, Ports,
         ports::{
@@ -434,7 +435,7 @@ mod tests {
 
     #[derive(Default)]
     struct Speech {
-        calls: RefCell<Vec<&'static str>>,
+        calls: Lock<Vec<&'static str>>,
     }
 
     impl Inference for Speech {
@@ -455,14 +456,14 @@ mod tests {
         }
         fn prepare(&self, _: SpeechModel) -> ApiFuture<'_, Value> {
             Box::pin(async {
-                self.calls.borrow_mut().push("prepare");
+                self.calls.lock().push("prepare");
                 Ok(json!({"status":"ready"}))
             })
         }
         fn synthesize(&self, work: SpeechWork) -> ApiFuture<'_, Audio> {
             Box::pin(async move {
                 assert_eq!((work.text.as_str(), work.seed), ("hello", Some(7)));
-                self.calls.borrow_mut().push("speak");
+                self.calls.lock().push("speak");
                 Ok(Audio {
                     bytes: b"fixture wav".to_vec(),
                     media_type: None,
@@ -478,14 +479,14 @@ mod tests {
                         ..
                     }
                 ));
-                self.calls.borrow_mut().push("submit");
+                self.calls.lock().push("submit");
                 Ok(json!({"id":JOB}))
             })
         }
         fn speech_job(&self, id: String) -> ApiFuture<'_, Option<Value>> {
             Box::pin(async move {
                 assert_eq!(id, JOB);
-                self.calls.borrow_mut().push("read");
+                self.calls.lock().push("read");
                 Ok(Some(
                     json!({"id":JOB,"direction":"transcribe","is_done":true,"text":"hello","speech_spans":[{"start_ms":100,"end_ms":800}]}),
                 ))
@@ -494,22 +495,22 @@ mod tests {
         fn forget_speech_job(&self, id: String) -> ApiFuture<'_, ()> {
             Box::pin(async move {
                 assert_eq!(id, JOB);
-                self.calls.borrow_mut().push("delete");
+                self.calls.lock().push("delete");
                 Ok(())
             })
         }
     }
 
-    fn gateway(inference: Option<Rc<dyn Inference>>) -> Gateway {
+    fn gateway(inference: Option<Arc<dyn Inference>>) -> Gateway {
         Gateway::with_services(
             Config {
                 force_token: true,
                 ..Config::default()
             },
             Ports {
-                clock: Rc::new(ManualClock::new(1)),
-                random: Rc::new(CountedIds::default()),
-                spawner: Rc::new(InlineSpawner),
+                clock: Arc::new(ManualClock::new(1)),
+                random: Arc::new(CountedIds::default()),
+                spawner: Arc::new(InlineSpawner),
             },
             Readiness::Ready,
             Services {
@@ -558,7 +559,7 @@ mod tests {
 
     #[tokio::test]
     async fn speech_workflow_prepares_reads_and_deletes_its_job() {
-        let port = Rc::new(Speech::default());
+        let port = Arc::new(Speech::default());
         let gw = gateway(Some(port.clone()));
         let wav = base64_encode(b"RIFF1234WAVE................................");
         for (payload, expected) in [
@@ -583,7 +584,7 @@ mod tests {
             );
         }
         assert_eq!(
-            *port.calls.borrow(),
+            *port.calls.lock(),
             [
                 "prepare", "speak", "prepare", "submit", "read", "read", "delete"
             ]

@@ -44,7 +44,7 @@ impl<'a> AutomationActivation<'a> {
 /// The host must bind the owner in this session, enforce the deadline and refuse
 /// input prompts. Return the durable turn ID once the turn starts. The scheduler
 /// reads its terminal result through the same store as other automation turns.
-pub trait AutomationRunner {
+pub trait AutomationRunner: Send + Sync {
     /// A new session must select the runtime that owns the callback.
     fn runtime<'a>(&'a self, _owner: &'a Owner) -> ApiFuture<'a, Option<String>> {
         Box::pin(async { Ok(None) })

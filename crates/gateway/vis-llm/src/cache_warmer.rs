@@ -2,10 +2,8 @@
 
 use crate::pricing::{self, Breakdown};
 use serde_json::{Value, json};
-use std::{
-    cell::RefCell,
-    rc::{Rc, Weak},
-};
+use std::sync::{Arc, Weak};
+use vis_codec::lock::Lock;
 use vis_engine::driver::Cancel;
 use vis_llm_providers::{
     canonical::{CacheTtl, Route, Usage},
@@ -38,7 +36,7 @@ impl WarmCost {
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct CacheWarmer(Rc<RefCell<State>>);
+pub struct CacheWarmer(Arc<Lock<State>>);
 
 #[derive(Debug, Default)]
 struct State {
@@ -49,7 +47,7 @@ struct State {
 }
 
 #[derive(Debug)]
-struct Active(Rc<Cancel>);
+struct Active(Arc<Cancel>);
 
 impl Drop for Active {
     fn drop(&mut self) {
@@ -116,13 +114,13 @@ impl CacheWarmer {
     }
 
     pub fn close(&self) {
-        self.0.borrow_mut().closed = true;
+        self.0.lock().closed = true;
         self.disarm();
     }
 
     pub(crate) fn request_started(&self) -> u64 {
         let (generation, active) = {
-            let mut state = self.0.borrow_mut();
+            let mut state = self.0.lock();
             state.generation = state.generation.wrapping_add(1);
             (state.generation, state.active.take())
         };
@@ -131,11 +129,11 @@ impl CacheWarmer {
     }
 
     pub fn take_costs(&self) -> Vec<WarmCost> {
-        core::mem::take(&mut self.0.borrow_mut().costs)
+        core::mem::take(&mut self.0.lock().costs)
     }
 
     pub fn restore_costs(&self, mut costs: Vec<WarmCost>) {
-        let mut state = self.0.borrow_mut();
+        let mut state = self.0.lock();
         costs.append(&mut state.costs);
         state.costs = costs;
     }
@@ -144,8 +142,8 @@ impl CacheWarmer {
         &self,
         generation: u64,
         plan: Plan,
-        clock: Rc<dyn ClockPort>,
-        timer: Rc<dyn TimerPort>,
+        clock: Arc<dyn ClockPort>,
+        timer: Arc<dyn TimerPort>,
         send: impl Fn(i64) -> LocalFuture<'static, Option<WarmCost>> + 'static,
     ) -> Option<LocalFuture<'static, ()>> {
         let ttl = match plan.ttl {
@@ -153,7 +151,7 @@ impl CacheWarmer {
             CacheTtl::OneHour => 3_600_000,
         };
         let delay = delay(ttl)?;
-        let mut state = self.0.borrow_mut();
+        let mut state = self.0.lock();
         if state.closed
             || state.generation != generation
             || state.active.is_some()
@@ -161,10 +159,10 @@ impl CacheWarmer {
         {
             return None;
         }
-        let stop = Rc::new(Cancel::default());
+        let stop = Arc::new(Cancel::default());
         let from = clock.wall_ms();
         state.active = Some(Active(stop.clone()));
-        let state = Rc::downgrade(&self.0);
+        let state = Arc::downgrade(&self.0);
         let task = WarmLoop {
             state,
             generation,
@@ -182,10 +180,10 @@ impl CacheWarmer {
 }
 
 struct WarmLoop {
-    state: Weak<RefCell<State>>,
+    state: Weak<Lock<State>>,
     generation: u64,
-    clock: Rc<dyn ClockPort>,
-    timer: Rc<dyn TimerPort>,
+    clock: Arc<dyn ClockPort>,
+    timer: Arc<dyn TimerPort>,
     delay: i64,
     late: i64,
     until: i64,
@@ -195,7 +193,7 @@ impl WarmLoop {
     fn clear(&self) {
         if let Some(state) = self.state.upgrade() {
             let active = {
-                let mut state = state.borrow_mut();
+                let mut state = state.lock();
                 (state.generation == self.generation)
                     .then(|| state.active.take())
                     .flatten()
@@ -206,7 +204,7 @@ impl WarmLoop {
 
     fn allowed(&self, now: i64, due: i64) -> Option<()> {
         let state = self.state.upgrade()?;
-        let state = state.borrow();
+        let state = state.lock();
         (state.generation == self.generation
             && state.active.is_some()
             && now <= self.until
@@ -226,7 +224,7 @@ impl WarmLoop {
             let now = self.clock.wall_ms();
             self.allowed(now, due)?;
             let cost = send(now).await?;
-            self.state.upgrade()?.borrow_mut().costs.push(cost);
+            self.state.upgrade()?.lock().costs.push(cost);
             from = now;
         }
     }

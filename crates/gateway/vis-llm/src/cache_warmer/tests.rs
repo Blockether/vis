@@ -1,28 +1,28 @@
 use super::*;
 use std::{
-    cell::Cell,
     future::{Future, poll_fn},
     pin::Pin,
+    sync::atomic::{AtomicBool, AtomicI64, Ordering},
     task::{Context, Poll, Waker},
 };
 
 #[derive(Default)]
 pub(crate) struct ManualTime {
-    now: Cell<i64>,
+    now: AtomicI64,
 }
 
 impl ManualTime {
     pub(crate) fn set(&self, ms: i64) {
-        self.now.set(ms);
+        self.now.store(ms, Ordering::SeqCst);
     }
 }
 
 impl ClockPort for ManualTime {
     fn wall_ms(&self) -> i64 {
-        self.now.get()
+        self.now.load(Ordering::SeqCst)
     }
     fn monotonic_ms(&self) -> u64 {
-        self.now.get() as u64
+        self.now.load(Ordering::SeqCst) as u64
     }
 }
 
@@ -61,14 +61,14 @@ fn charged(at: i64) -> WarmCost {
 
 struct Harness {
     warmer: CacheWarmer,
-    time: Rc<ManualTime>,
+    time: Arc<ManualTime>,
     task: LocalFuture<'static, ()>,
 }
 
 impl Harness {
     fn new(tokens: u64) -> Self {
         let warmer = CacheWarmer::default();
-        let time = Rc::new(ManualTime::default());
+        let time = Arc::new(ManualTime::default());
         let task = warmer
             .schedule(
                 warmer.request_started(),
@@ -148,7 +148,7 @@ fn running_warms_repeat_from_start_and_stop_at_the_window() {
 fn invalidated_generation_cannot_send_or_rearm() {
     let mut h = Harness::new(100_000);
     assert_eq!(h.tick(0), Poll::Pending);
-    let old = h.warmer.0.borrow().generation;
+    let old = h.warmer.0.lock().generation;
     h.warmer.disarm();
     assert_eq!(h.tick(270_000), Poll::Ready(()));
     let try_schedule = |generation| {
@@ -172,14 +172,14 @@ fn invalidated_generation_cannot_send_or_rearm() {
 
 #[test]
 fn starting_a_real_request_drops_an_in_flight_warm() {
-    struct NotifyDrop(Rc<Cell<bool>>);
+    struct NotifyDrop(Arc<AtomicBool>);
     impl Drop for NotifyDrop {
         fn drop(&mut self) {
-            self.0.set(true);
+            self.0.store(true, Ordering::SeqCst);
         }
     }
     let mut h = Harness::new(100_000);
-    let dropped = Rc::new(Cell::new(false));
+    let dropped = Arc::new(AtomicBool::new(false));
     let watch = dropped.clone();
     h.task = h
         .warmer
@@ -203,9 +203,9 @@ fn starting_a_real_request_drops_an_in_flight_warm() {
         .unwrap();
     assert_eq!(h.tick(0), Poll::Pending);
     assert_eq!(h.tick(270_000), Poll::Pending);
-    assert!(!dropped.get());
+    assert!(!dropped.load(Ordering::SeqCst));
     h.warmer.request_started();
     assert_eq!(h.tick(270_000), Poll::Ready(()));
-    assert!(dropped.get());
+    assert!(dropped.load(Ordering::SeqCst));
     assert!(h.warmer.take_costs().is_empty());
 }

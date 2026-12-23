@@ -11,3 +11,7 @@ cognitive-complexity-threshold = 15
 too-many-lines-threshold = 60
 excessive-nesting-threshold = 4
 max-struct-bools = 2
+# The shared lock of the gateway. A holder never waits.
+await-holding-invalid-types = [
+  { path = "vis_codec::lock::Guard", reason = "drop the guard before the await" },
+]

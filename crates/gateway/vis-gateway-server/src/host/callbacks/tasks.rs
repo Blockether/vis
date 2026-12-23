@@ -1,13 +1,14 @@
 //! Council Task handles issued to this guest.
 
 use serde_json::Value;
-use std::{cell::RefCell, collections::BTreeMap};
+use std::collections::BTreeMap;
+use vis_codec::lock::Lock;
 use vis_gateway_core::{ApiError, Gateway};
 
 const MAX_HANDLES: usize = 1024;
 
 #[derive(Default)]
-pub(in crate::host) struct Handles(RefCell<BTreeMap<String, Value>>);
+pub(in crate::host) struct Handles(Lock<BTreeMap<String, Value>>);
 
 impl Handles {
     pub(super) fn issue(&self, gw: &Gateway, mut row: Value) -> Result<Value, ApiError> {
@@ -19,7 +20,7 @@ impl Handles {
             )
         })?;
         let id = row["id"].as_str().ok_or_else(invalid)?.to_owned();
-        let mut handles = self.0.borrow_mut();
+        let mut handles = self.0.lock();
         if handles.len() >= MAX_HANDLES && !handles.contains_key(&id) {
             return Err(ApiError::new(
                 409,
@@ -38,7 +39,7 @@ impl Handles {
     }
 
     pub(super) fn resolve(&self, handle: &Value) -> Option<Value> {
-        let handles = self.0.borrow();
+        let handles = self.0.lock();
         let row = handles.get(handle["id"].as_str()?)?;
         (handle["token"].is_string() && row["restore_key"] == handle["token"]).then(|| row.clone())
     }
@@ -61,7 +62,7 @@ impl Handles {
             } else if value.is_string()
                 && self
                     .0
-                    .borrow()
+                    .lock()
                     .values()
                     .any(|row| row["restore_key"] == *value)
             {
@@ -122,7 +123,7 @@ mod tests {
 
     #[test]
     fn council_ping_resolves_owned_children_only() {
-        let handles = Handles(RefCell::new(BTreeMap::from([
+        let handles = Handles(Lock::new(BTreeMap::from([
             (
                 "a1".into(),
                 json!({"restore_key":"owned", "child_session_id":"child"}),
@@ -158,7 +159,7 @@ mod tests {
 
     #[test]
     fn council_task_references_require_the_bound_handle() {
-        let handles = Handles(RefCell::new(BTreeMap::from([(
+        let handles = Handles(Lock::new(BTreeMap::from([(
             "a1".into(),
             json!({
                 "restore_key":"owned-token", "child_session_id":"owned-child"

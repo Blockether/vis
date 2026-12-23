@@ -1,5 +1,8 @@
 //! One idle sleep assertion per gateway. The display can still sleep.
-use std::{cell::Cell, rc::Rc};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use vis_gateway_core::{AwakeStatus, Gateway};
 
 fn requested(mode: &str, turns: usize, automation: bool) -> bool {
@@ -10,7 +13,7 @@ fn requested(mode: &str, turns: usize, automation: bool) -> bool {
     }
 }
 
-pub(crate) async fn monitor(gateway: Rc<Gateway>, automation: Rc<Cell<bool>>) {
+pub(crate) async fn monitor(gateway: Arc<Gateway>, automation: Arc<AtomicBool>) {
     let service = &gateway.services().configuration;
     let mut paths = service.paths.clone();
     paths.root = None;
@@ -34,7 +37,11 @@ pub(crate) async fn monitor(gateway: Rc<Gateway>, automation: Rc<Cell<bool>>) {
         }
         refresh = refresh.saturating_sub(1);
         let turns = gateway.services().turns.status_running_count();
-        gateway.set_awake_status(awake.set(requested(&mode, turns, automation.get())).await);
+        gateway.set_awake_status(
+            awake
+                .set(requested(&mode, turns, automation.load(Ordering::SeqCst)))
+                .await,
+        );
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     }
 }

@@ -2,6 +2,7 @@
 //! against a fake provider with two accounts.
 use super::*;
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicU64, Ordering};
 use vis_gateway_core::services::{ProviderOp, ProviderRoutes};
 use vis_llm::{
     Account, Configured, CredentialError, Credentials, Definition, ModelDriver, Resolved,
@@ -18,21 +19,21 @@ const B: &str = "00000000-0000-4000-8000-00000000000b";
 /// a quota error and a one-minute reset. `sent` lists the account of each request.
 #[derive(Default)]
 struct Fake {
-    added: RefCell<Option<String>>,
-    signed_in: RefCell<Vec<String>>,
-    spent: RefCell<BTreeSet<String>>,
-    sent: RefCell<Vec<String>>,
-    now: Cell<u64>,
+    added: Lock<Option<String>>,
+    signed_in: Lock<Vec<String>>,
+    spent: Lock<BTreeSet<String>>,
+    sent: Lock<Vec<String>>,
+    now: AtomicU64,
 }
 
 impl Fake {
     fn order(&self) -> Vec<String> {
         let mut order = vec![A.to_owned()];
-        order.extend(self.added.borrow().iter().map(|_| B.to_owned()));
+        order.extend(self.added.lock().iter().map(|_| B.to_owned()));
         order
     }
     fn sent(&self) -> Vec<String> {
-        core::mem::take(&mut *self.sent.borrow_mut())
+        core::mem::take(&mut *self.sent.lock())
     }
 }
 
@@ -57,8 +58,8 @@ impl HttpPort for Fake {
             .trim_start_matches("Bearer ")
             .to_owned();
         let account = if token == "B" { B } else { A }.to_owned();
-        self.sent.borrow_mut().push(account.clone());
-        let (status, body) = if self.spent.borrow().contains(&account) {
+        self.sent.lock().push(account.clone());
+        let (status, body) = if self.spent.lock().contains(&account) {
             (
                 429,
                 br#"{"error":{"type":"insufficient_quota","code":"insufficient_quota","message":"You exceeded your current quota."}}"#.to_vec(),
@@ -85,10 +86,10 @@ impl HttpPort for Fake {
 
 impl ClockPort for Fake {
     fn wall_ms(&self) -> i64 {
-        i64::try_from(self.now.get()).unwrap_or(i64::MAX)
+        i64::try_from(self.now.load(Ordering::SeqCst)).unwrap_or(i64::MAX)
     }
     fn monotonic_ms(&self) -> u64 {
-        self.now.get()
+        self.now.load(Ordering::SeqCst)
     }
 }
 impl TimerPort for Fake {
@@ -139,7 +140,7 @@ impl Credentials for Fake {
 }
 
 /// Builds each turn on the one driver, as the host does.
-struct Driven(Rc<ModelDriver>);
+struct Driven(Arc<ModelDriver>);
 impl Factories for Driven {
     fn build<'a>(
         &'a self,
@@ -154,7 +155,7 @@ impl Factories for Driven {
                 extension_command: None,
                 accepts_audio: Box::new(|_| false),
                 provider: self.0.clone(),
-                tools: Rc::new(ScriptTools(None)),
+                tools: Arc::new(ScriptTools(None)),
                 request: CanonicalRequest {
                     model: model.clone(),
                     stream: false,
@@ -171,7 +172,7 @@ impl Factories for Driven {
 }
 
 /// Router and provider routes of the host, read from the same driver and fake.
-struct Host(Rc<ModelDriver>, Rc<Fake>, Rc<NativeStore>);
+struct Host(Arc<ModelDriver>, Arc<Fake>, Arc<NativeStore>);
 impl Routing for Host {
     fn validate_pin(&self, pin: ModelPin) -> ApiFuture<'_, ModelPin> {
         Box::pin(async move { Ok(pin) })
@@ -213,13 +214,13 @@ impl ProviderRoutes for Host {
         Box::pin(async move {
             match op {
                 ProviderOp::AddAccount => {
-                    *self.1.added.borrow_mut() = input["label"].as_str().map(Into::into);
+                    *self.1.added.lock() = input["label"].as_str().map(Into::into);
                     Ok(json!({"account":B,"label":input["label"]}))
                 }
                 ProviderOp::AuthStart => Ok(json!({"flow_id":"flow","account":input["account"]})),
                 ProviderOp::AuthComplete => {
                     let account = input["account"].as_str().unwrap_or_default().to_owned();
-                    self.1.signed_in.borrow_mut().push(account);
+                    self.1.signed_in.lock().push(account);
                     Ok(json!({"is_authenticated":true}))
                 }
                 _ => Err(ApiError::new(404, "unsupported", "Not in this fake.")),
@@ -246,7 +247,7 @@ async fn turn(h: &Harness, fake: &Fake, sid: &str, text: &str) -> Vec<String> {
         status(h, sid, &tid).await,
         "completed",
         "{:?}",
-        fake.sent.borrow()
+        fake.sent.lock()
     );
     fake.sent()
 }
@@ -257,7 +258,7 @@ async fn turn(h: &Harness, fake: &Fake, sid: &str, text: &str) -> Vec<String> {
 fn a_second_account_takes_over_and_the_session_stays_on_it() {
     run(async {
         let home = Home::new();
-        let fake = Rc::new(Fake::default());
+        let fake = Arc::new(Fake::default());
         let config = Configured {
             providers: vec![Definition {
                 id: "test".into(),
@@ -270,7 +271,7 @@ fn a_second_account_takes_over_and_the_session_stays_on_it() {
             }],
             ..Configured::default()
         };
-        let driver = Rc::new(
+        let driver = Arc::new(
             ModelDriver::builder(
                 config,
                 fake.clone(),
@@ -286,7 +287,7 @@ fn a_second_account_takes_over_and_the_session_stays_on_it() {
             Driven(driver.clone()),
             "toggles:\n  model_routing: {mode: custom, preset: balanced, custom: [{provider: test, model: first}, {provider: test, model: second}]}\n",
             |store| {
-                let host = Rc::new(Host(driver.clone(), fake.clone(), store));
+                let host = Arc::new(Host(driver.clone(), fake.clone(), store));
                 (host.clone(), host)
             },
         )
@@ -312,11 +313,11 @@ fn a_second_account_takes_over_and_the_session_stays_on_it() {
             )
             .await;
         assert_eq!(code, 200, "{done}");
-        assert_eq!(*fake.signed_in.borrow(), [B]);
+        assert_eq!(*fake.signed_in.lock(), [B]);
 
         let sid = h.session(Some("Accounts")).await;
         // Rule 2: A refuses with quota, the same model runs on B.
-        fake.spent.borrow_mut().insert(A.into());
+        fake.spent.lock().insert(A.into());
         assert_eq!(turn(&h, &fake, &sid, "one").await, [A, B]);
         let (route, account) = h
             .store
@@ -344,8 +345,8 @@ fn a_second_account_takes_over_and_the_session_stays_on_it() {
             json!({"provider":"test","model":"first","account":B})
         );
         // A resets; the session still stays on B.
-        fake.spent.borrow_mut().clear();
-        fake.now.set(fake.now.get() + 120_000);
+        fake.spent.lock().clear();
+        fake.now.fetch_add(120_000, Ordering::SeqCst);
         assert!(driver.account_available("test", Some(A)));
         assert_eq!(turn(&h, &fake, &sid, "three").await, [B]);
 

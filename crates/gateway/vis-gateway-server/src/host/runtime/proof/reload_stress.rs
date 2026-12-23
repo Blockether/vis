@@ -42,13 +42,13 @@ impl vis_gateway_core::turns::Turns for Active {
 }
 
 struct Rig {
-    turn: Rc<LazyWorker>,
-    host: Rc<Installed>,
+    turn: Arc<LazyWorker>,
+    host: Arc<Installed>,
     facts: SessionFacts,
     tool: String,
     run: vis_engine::driver::Run,
     root: PathBuf,
-    _gateway: Rc<vis_gateway_core::Gateway>,
+    _gateway: Arc<vis_gateway_core::Gateway>,
     _scratch: Scratch,
 }
 
@@ -69,22 +69,22 @@ impl Rig {
         write_probe(&root, "guard", "v0");
         let (store, opened, _) = NativeStore::start(":memory:".into(), home.clone()).unwrap();
         opened.await.unwrap().unwrap();
-        let gateway = Rc::new(vis_gateway_core::Gateway::with_services(
+        let gateway = Arc::new(vis_gateway_core::Gateway::with_services(
             Default::default(),
             vis_gateway_core::Ports {
-                clock: Rc::new(crate::server::NativeClock(Instant::now())),
-                random: Rc::new(NativeRandom),
-                spawner: Rc::new(crate::server::NativeSpawner),
+                clock: Arc::new(crate::server::NativeClock(Instant::now())),
+                random: Arc::new(NativeRandom),
+                spawner: Arc::new(crate::server::NativeSpawner),
             },
             vis_gateway_core::ports::Readiness::Ready,
             vis_gateway_core::services::Services {
-                store: Rc::new(store.clone()),
-                turns: Rc::new(Active),
+                store: Arc::new(store.clone()),
+                turns: Arc::new(Active),
                 ..Default::default()
             },
         ));
         let id = runtime.descriptor().id.clone();
-        let host = Rc::new(Installed {
+        let host = Arc::new(Installed {
             home,
             store: store.clone(),
             configuration: Default::default(),
@@ -101,7 +101,7 @@ impl Rig {
             shells: Default::default(),
             shell_context: Default::default(),
             resource_cache: Default::default(),
-            gateway: RefCell::new(Rc::downgrade(&gateway)),
+            gateway: Lock::new(Arc::downgrade(&gateway)),
             provider_scopes: Default::default(),
             automation_runtimes: Default::default(),
             extension_reload: Default::default(),
@@ -203,7 +203,7 @@ impl Rig {
     }
 
     fn scope_closed(&self) -> bool {
-        let scope = self.turn.scope.borrow();
+        let scope = self.turn.scope.lock();
         scope.catalog.as_ref().is_some_and(|row| row.is_closed())
     }
 }
@@ -337,7 +337,7 @@ async fn a_session_reload_refreshes_the_automations() {
     run(Box::pin(async {
         let rig = Rig::new().await;
         let known = || {
-            let rows = rig.host.automation_runtimes.borrow();
+            let rows = rig.host.automation_runtimes.lock();
             rows.get("").map_or(0, |rows| rows.len())
         };
         rig.reload_session().await;
@@ -384,7 +384,7 @@ def tick(event):
         assert!(
             rig.host
                 .automation_runtimes
-                .borrow()
+                .lock()
                 .get(rig.root.to_str().unwrap())
                 .is_some_and(|rows| rows.contains_key(&("clock".into(), "tick".into()))),
             "{:?}",
@@ -394,7 +394,7 @@ def tick(event):
             store: rig.host.store.clone(),
             session: rig.facts.session.id.clone(),
             attachments: Default::default(),
-            gateway: rig.host.gateway.borrow().clone(),
+            gateway: rig.host.gateway.lock().clone(),
         };
         let invoke = |project, change| {
             let path = file.clone();
@@ -450,7 +450,7 @@ async fn a_loose_file_registers_its_automation() {
             format!("from blockether import vis\next = vis.Extension(\"clock\", description=\"Run on time.\")\n@ext.automation(key=\"tick\", triggers=[{trigger}])\ndef tick(event):\n    \"\"\"Do one tick.\"\"\"\n")
         };
         let known = || {
-            let rows = rig.host.automation_runtimes.borrow();
+            let rows = rig.host.automation_runtimes.lock();
             rows.get("").map_or(0, |rows| rows.len())
         };
         for trigger in [
@@ -465,7 +465,7 @@ async fn a_loose_file_registers_its_automation() {
         rig.reload_session().await;
         rig.block("print('next')").await;
         let failure = {
-            let scope = rig.turn.scope.borrow();
+            let scope = rig.turn.scope.lock();
             let rows = &scope.catalog.as_ref().unwrap().failed;
             rows.iter().map(|row| row.error.clone()).collect::<String>()
         };
@@ -706,7 +706,7 @@ async fn a_revoked_package_never_comes_back() {
             let rows = rig
                 .turn
                 .scope
-                .borrow()
+                .lock()
                 .catalog
                 .as_ref()
                 .unwrap()

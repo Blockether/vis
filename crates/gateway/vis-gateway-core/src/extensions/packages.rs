@@ -73,7 +73,7 @@ pub struct Revision {
 
 /// The host verifies a separate approval receipt before it returns grants.
 /// The result is bound to the exact package key and snapshot digest.
-pub trait Approvals {
+pub trait Approvals: Send + Sync {
     fn grants(&self, key: &Key, revision: &Revision) -> Option<BTreeSet<String>>;
 }
 

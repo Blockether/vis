@@ -1,6 +1,12 @@
 use super::*;
 use crate::server::NativeRandom;
-use std::{cell::Cell, path::PathBuf, rc::Rc};
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
 use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request, Response,
     ports::Readiness,
@@ -26,7 +32,7 @@ fn full_disk_explains_how_to_retry() {
 
 #[derive(Default)]
 struct CreationEvents {
-    calls: Cell<usize>,
+    calls: AtomicUsize,
     hub: vis_events::Hub,
 }
 
@@ -36,7 +42,7 @@ impl Events for CreationEvents {
     }
 
     fn created(&self, _: &SessionFacts) {
-        self.calls.set(self.calls.get() + 1);
+        self.calls.fetch_add(1, Ordering::SeqCst);
     }
 }
 
@@ -524,15 +530,15 @@ async fn large_tool_output_stays_in_an_expiring_log_not_the_transcript() {
         })
         .await
         .unwrap();
-    let store = Rc::new(store);
-    let hub = Rc::new(vis_events::Hub::default());
+    let store = Arc::new(store);
+    let hub = Arc::new(vis_events::Hub::default());
     hub.ensure_session(&sid, 0);
     let g = Gateway::with_services(
         Config::default(),
         Ports {
-            clock: Rc::new(ManualClock::new(0)),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::new(0)),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
@@ -681,22 +687,22 @@ async fn large_tool_output_stays_in_an_expiring_log_not_the_transcript() {
 
 #[tokio::test]
 async fn m1_schema_answers_and_store_writes() {
-    let events = Rc::new(CreationEvents::default());
+    let events = Arc::new(CreationEvents::default());
     let home = Shadow::new();
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
     assert_eq!(opened.await.unwrap(), Ok(()));
-    let store = Rc::new(store);
+    let store = Arc::new(store);
     let g = Gateway::with_services(
         Config::default(),
         Ports {
-            clock: Rc::new(ManualClock::new(1_750_000_000_000)),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::new(1_750_000_000_000)),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Starting,
         Services {
             store: store.clone(),
-            routing: Rc::new(TestRouting),
+            routing: Arc::new(TestRouting),
             events: events.clone(),
             ..Default::default()
         },
@@ -811,7 +817,7 @@ async fn m1_schema_answers_and_store_writes() {
         assert_eq!(controls[id]["id"], id);
     }
     assert_eq!(created["runtime_id"], "alt-guest7");
-    assert_eq!(events.calls.get(), 1);
+    assert_eq!(events.calls.load(Ordering::SeqCst), 1);
     let sid = created["id"].as_str().unwrap();
     let path = format!("/v1/sessions/{sid}");
     let missing = call(
@@ -1184,7 +1190,7 @@ async fn m1_schema_answers_and_store_writes() {
     .await;
     assert_eq!(replay["id"], sid);
     assert_eq!(replay["title"], "First");
-    assert_eq!(events.calls.get(), 1);
+    assert_eq!(events.calls.load(Ordering::SeqCst), 1);
     for _ in 0..2 {
         let blank = call(
             &g,
@@ -1252,22 +1258,22 @@ async fn session_create_rejects_bad_manifests_before_writing_and_attaches_valid_
     let home = Shadow::new();
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
     assert_eq!(opened.await.unwrap(), Ok(()));
-    let store = Rc::new(store);
-    let events = Rc::new(CreationEvents::default());
+    let store = Arc::new(store);
+    let events = Arc::new(CreationEvents::default());
     let g = Gateway::with_services(
         Config {
             token: "manifest-test-token".into(),
             ..Config::default()
         },
         Ports {
-            clock: Rc::new(ManualClock::default()),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::default()),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
             store: store.clone(),
-            routing: Rc::new(TestRouting),
+            routing: Arc::new(TestRouting),
             events: events.clone(),
             ..Default::default()
         },
@@ -1315,7 +1321,7 @@ async fn session_create_rejects_bad_manifests_before_writing_and_attaches_valid_
     let error: Value = serde_json::from_slice(&bytes).unwrap();
     assert_schema("gateway", "error_response", &error);
     assert_eq!(error["error"]["type"], "invalid_client_extension");
-    assert_eq!(events.calls.get(), 0);
+    assert_eq!(events.calls.load(Ordering::SeqCst), 0);
     let response = g
         .handle(authorize(
             "GET",
@@ -1338,7 +1344,7 @@ async fn session_create_rejects_bad_manifests_before_writing_and_attaches_valid_
     let sid = body["id"].as_str().unwrap();
     let attached = g.services().client_extensions.declarations(sid);
     assert_eq!(attached, valid["extensions"].as_array().unwrap().clone());
-    assert_eq!(events.calls.get(), 1);
+    assert_eq!(events.calls.load(Ordering::SeqCst), 1);
     drop(g);
     drop(store);
     worker.join().unwrap();
@@ -1364,18 +1370,18 @@ async fn session_creation_uses_the_prepared_scope_before_the_global_router() {
     let home = Shadow::new();
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
     assert_eq!(opened.await.unwrap(), Ok(()));
-    let store = Rc::new(store);
+    let store = Arc::new(store);
     let g = Gateway::with_services(
         Config::default(),
         Ports {
-            clock: Rc::new(ManualClock::new(1_750_000_000_000)),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::new(1_750_000_000_000)),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
             store: store.clone(),
-            sessions: Rc::new(Scoped),
+            sessions: Arc::new(Scoped),
             ..Default::default()
         },
     );
@@ -1413,9 +1419,9 @@ async fn session_creation_uses_the_prepared_scope_before_the_global_router() {
 
 #[tokio::test]
 async fn archived_and_deleted_sessions_give_back_their_host_resources() {
-    use std::cell::RefCell;
+    use vis_codec::lock::Lock;
     #[derive(Default)]
-    struct Released(RefCell<Vec<String>>);
+    struct Released(Lock<Vec<String>>);
     impl vis_gateway_core::services::SessionHost for Released {
         fn prepare(&self, mut input: NewSession) -> ApiFuture<'_, NewSession> {
             Box::pin(async move {
@@ -1427,7 +1433,7 @@ async fn archived_and_deleted_sessions_give_back_their_host_resources() {
             })
         }
         fn release_session(&self, id: String) -> vis_gateway_core::ports::LocalBoxFuture<'_, ()> {
-            self.0.borrow_mut().push(id);
+            self.0.lock().push(id);
             Box::pin(async {})
         }
     }
@@ -1435,14 +1441,14 @@ async fn archived_and_deleted_sessions_give_back_their_host_resources() {
     let home = Shadow::new();
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
     assert_eq!(opened.await.unwrap(), Ok(()));
-    let store = Rc::new(store);
-    let released = Rc::new(Released::default());
+    let store = Arc::new(store);
+    let released = Arc::new(Released::default());
     let g = Gateway::with_services(
         Config::default(),
         Ports {
-            clock: Rc::new(ManualClock::new(1_750_000_000_000)),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::new(1_750_000_000_000)),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
@@ -1461,7 +1467,7 @@ async fn archived_and_deleted_sessions_give_back_their_host_resources() {
             created["id"].as_str().unwrap().to_owned()
         }
     };
-    let taken = || std::mem::take(&mut *released.0.borrow_mut());
+    let taken = || std::mem::take(&mut *released.0.lock());
 
     // One archived session.
     let one = create(None).await;
@@ -1537,7 +1543,7 @@ async fn cancel_child_case(by_id: bool) {
     }
 
     #[derive(Default)]
-    struct CancelChild(std::cell::RefCell<Vec<String>>);
+    struct CancelChild(vis_codec::lock::Lock<Vec<String>>);
     impl Turns for CancelChild {
         fn parent_context(&self, _: &str) -> Option<ParentContext> {
             Some(ParentContext {
@@ -1550,7 +1556,7 @@ async fn cancel_child_case(by_id: bool) {
         fn call(&self, call: Call) -> ApiFuture<'_, Response> {
             assert!(matches!(call.op, Operation::CancelActiveChild));
 
-            self.0.borrow_mut().push(call.session.session.id);
+            self.0.lock().push(call.session.session.id);
             Box::pin(async { Ok(Response::empty(204)) })
         }
     }
@@ -1596,19 +1602,19 @@ async fn cancel_child_case(by_id: bool) {
             .await
             .unwrap();
     }
-    let store = Rc::new(store);
-    let turns = Rc::new(CancelChild::default());
+    let store = Arc::new(store);
+    let turns = Arc::new(CancelChild::default());
     let g = Gateway::with_services(
         Config::default(),
         Ports {
-            clock: Rc::new(ManualClock::default()),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::default()),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
             store: store.clone(),
-            routing: Rc::new(NoRouter),
+            routing: Arc::new(NoRouter),
             turns: turns.clone(),
             ..Default::default()
         },
@@ -1639,11 +1645,11 @@ async fn cancel_child_case(by_id: bool) {
             .unwrap();
         assert_eq!(reply["state"], "done");
         assert_eq!(reply["value"]["requests"], json!([]));
-        assert_eq!(*turns.0.borrow(), ["queued", "waiting", "child"]);
+        assert_eq!(*turns.0.lock(), ["queued", "waiting", "child"]);
     } else {
         stop_children(&g, &parent).await.unwrap();
         stop_children(&g, &parent).await.unwrap();
-        assert_eq!(*turns.0.borrow(), ["child"]);
+        assert_eq!(*turns.0.lock(), ["child"]);
     }
     assert_eq!(
         store.agent_get("child".into()).await.unwrap().unwrap()["status"],
@@ -1659,18 +1665,18 @@ async fn transcript_hydrates_visible_artifacts_and_exports_markdown() {
     let home = Shadow::new();
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
     assert_eq!(opened.await.unwrap(), Ok(()));
-    let store = Rc::new(store);
+    let store = Arc::new(store);
     let g = Gateway::with_services(
         Config::default(),
         Ports {
-            clock: Rc::new(ManualClock::default()),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::default()),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
             store: store.clone(),
-            routing: Rc::new(TestRouting),
+            routing: Arc::new(TestRouting),
             snapshots: Some(store.clone()),
             ..Default::default()
         },
@@ -2140,14 +2146,14 @@ async fn project_routes_move_adopt_and_delete_stored_sessions() {
     let g = Gateway::with_services(
         Config::default(),
         Ports {
-            clock: Rc::new(ManualClock::default()),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::default()),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
-            store: Rc::new(store),
-            routing: Rc::new(TestRouting),
+            store: Arc::new(store),
+            routing: Arc::new(TestRouting),
             ..Default::default()
         },
     );
@@ -2247,15 +2253,15 @@ toggles: {provider_fallback: true}
     let g = Gateway::with_services(
         Config::default(),
         Ports {
-            clock: Rc::new(ManualClock::default()),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::default()),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
-            store: Rc::new(store),
+            store: Arc::new(store),
             configuration: vis_gateway_core::services::Configuration {
-                files: Rc::new(crate::config::NativeConfigFiles::default()),
+                files: Arc::new(crate::config::NativeConfigFiles::default()),
                 paths: vis_config::ConfigPaths {
                     home: home.0.to_string_lossy().into_owned(),
                     root: None,
@@ -2313,18 +2319,18 @@ async fn activity_pages_are_scoped_and_export_never_mixes_revisions() {
     let home = Shadow::new();
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
     assert_eq!(opened.await.unwrap(), Ok(()));
-    let store = Rc::new(store);
+    let store = Arc::new(store);
     let g = Gateway::with_services(
         Config::default(),
         Ports {
-            clock: Rc::new(ManualClock::new(1_750_000_000_000)),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::new(1_750_000_000_000)),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
             store: store.clone(),
-            routing: Rc::new(TestRouting),
+            routing: Arc::new(TestRouting),
             ..Default::default()
         },
     );
@@ -2470,29 +2476,38 @@ async fn input_receipt_stays_private_and_never_reaches_durable_rows() {
     let home = Shadow::new();
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
     assert_eq!(opened.await.unwrap(), Ok(()));
-    let store = Rc::new(store);
-    #[derive(Default)]
-    struct Timers(std::cell::RefCell<Vec<LocalBoxFuture<'static, ()>>>);
+    let store = Arc::new(store);
+    // A timer is not Send. The test runs them on its own thread.
+    thread_local! {
+        static TIMERS: std::cell::RefCell<Vec<LocalBoxFuture<'static, ()>>> =
+            const { std::cell::RefCell::new(Vec::new()) };
+    }
+    struct Timers;
     impl vis_gateway_core::ports::Spawner for Timers {
         fn spawn(&self, work: LocalBoxFuture<'static, ()>) {
-            self.0.borrow_mut().push(work);
+            TIMERS.with_borrow_mut(|timers| timers.push(work));
         }
     }
     impl Timers {
         fn tick(&self) {
             let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
-            self.0
-                .borrow_mut()
-                .retain_mut(|work| work.as_mut().poll(&mut cx).is_pending());
+            TIMERS.with_borrow_mut(|timers| {
+                timers.retain_mut(|work| work.as_mut().poll(&mut cx).is_pending());
+            });
+        }
+    }
+    impl Drop for Timers {
+        fn drop(&mut self) {
+            TIMERS.take();
         }
     }
     struct FormClock {
         elapsed: ManualClock,
-        wall_offset: std::cell::Cell<u64>,
+        wall_offset: std::sync::atomic::AtomicU64,
     }
     impl vis_gateway_core::ports::Clock for FormClock {
         fn wall_ms(&self) -> u64 {
-            self.elapsed.wall_ms() + self.wall_offset.get()
+            self.elapsed.wall_ms() + self.wall_offset.load(Ordering::SeqCst)
         }
         fn monotonic_ms(&self) -> u64 {
             self.elapsed.monotonic_ms()
@@ -2501,11 +2516,11 @@ async fn input_receipt_stays_private_and_never_reaches_durable_rows() {
             self.elapsed.sleep(ms)
         }
     }
-    let clock = Rc::new(FormClock {
+    let clock = Arc::new(FormClock {
         elapsed: ManualClock::new(10_000),
         wall_offset: Default::default(),
     });
-    let timers = Rc::new(Timers::default());
+    let timers = Arc::new(Timers);
     let g = Gateway::with_services(
         Config {
             token: "test-token".into(),
@@ -2513,13 +2528,13 @@ async fn input_receipt_stays_private_and_never_reaches_durable_rows() {
         },
         Ports {
             clock: clock.clone(),
-            random: Rc::new(CountedIds::default()),
+            random: Arc::new(CountedIds::default()),
             spawner: timers.clone(),
         },
         Readiness::Ready,
         Services {
             store: store.clone(),
-            routing: Rc::new(TestRouting),
+            routing: Arc::new(TestRouting),
             ..Default::default()
         },
     );
@@ -2582,7 +2597,7 @@ async fn input_receipt_stays_private_and_never_reaches_durable_rows() {
     let requests = call(&g, "GET", &input_views, Value::Null, 200, Some("session")).await;
     assert_eq!(requests["input_views"]["requests"][0]["id"], id);
     // Reading a receipt after a wall clock change must not close an open form.
-    clock.wall_offset.set(6_000);
+    clock.wall_offset.store(6_000, Ordering::SeqCst);
     assert_eq!(
         answer(
             owned("GET", &path, a, Value::Null).await,
@@ -2624,7 +2639,7 @@ async fn input_receipt_stays_private_and_never_reaches_durable_rows() {
         Some("sdk_input_wait"),
     );
     assert_eq!(result["answer"]["values"]["name"], "Robin");
-    clock.wall_offset.set(0);
+    clock.wall_offset.store(0, Ordering::SeqCst);
     let next = answer(open().await, 201, Some("sdk_input_created"));
     let next = format!("{root}/{}", next["request_id"].as_str().unwrap());
     answer(
@@ -2727,15 +2742,15 @@ async fn settings_preserve_scope_lineage_and_session_sources() {
     use vis_gateway_core::services::{HostSettings, SettingHost, SettingTarget};
 
     #[derive(Default)]
-    struct CatalogReads(Cell<usize>);
+    struct CatalogReads(AtomicUsize);
     impl SettingHost for CatalogReads {
         fn catalog<'a>(&'a self, _: SettingTarget<'a>) -> ApiFuture<'a, HostSettings> {
-            self.0.set(self.0.get() + 1);
+            self.0.fetch_add(1, Ordering::SeqCst);
             Box::pin(async { Ok(HostSettings::default()) })
         }
     }
 
-    let reads = Rc::new(CatalogReads::default());
+    let reads = Arc::new(CatalogReads::default());
     let home = Shadow::new();
     let root = home.0.join("project");
     std::fs::create_dir(&root).unwrap();
@@ -2743,21 +2758,21 @@ async fn settings_preserve_scope_lineage_and_session_sources() {
     std::fs::write(root.join("vis.yml"), authored).unwrap();
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
     assert_eq!(opened.await.unwrap(), Ok(()));
-    let store = Rc::new(store);
+    let store = Arc::new(store);
     let g = Gateway::with_services(
         Config::default(),
         Ports {
-            clock: Rc::new(ManualClock::default()),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::default()),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
             store: store.clone(),
-            routing: Rc::new(TestRouting),
+            routing: Arc::new(TestRouting),
             configuration: vis_gateway_core::services::Configuration {
                 settings: reads.clone(),
-                files: Rc::new(crate::config::NativeConfigFiles::default()),
+                files: Arc::new(crate::config::NativeConfigFiles::default()),
                 paths: vis_config::ConfigPaths {
                     home: home.0.to_string_lossy().into_owned(),
                     root: None,
@@ -2806,7 +2821,7 @@ async fn settings_preserve_scope_lineage_and_session_sources() {
     .await;
     let sid = normal["id"].as_str().unwrap();
     let isolated_id = isolated["id"].as_str().unwrap();
-    let cached = std::cell::RefCell::new(vis_config::settings::ShellSwitch::default());
+    let cached = vis_codec::lock::Lock::new(vis_config::settings::ShellSwitch::default());
     let check_shell = async |id: &str, expected: bool| {
         let inputs = store.block_inputs(id.into()).await.unwrap();
         let service = &g.services().configuration;
@@ -2817,7 +2832,7 @@ async fn settings_preserve_scope_lineage_and_session_sources() {
         let config = vis_config::Config::read(service.files.clone(), paths, sources)
             .await
             .unwrap();
-        let value = cached.borrow_mut().resolve(&config, &inputs.session);
+        let value = cached.lock().resolve(&config, &inputs.session);
         assert_eq!(value, Some(expected));
         assert_eq!(
             vis_gateway_core::session_setting(&g, id, "bash")
@@ -2826,12 +2841,12 @@ async fn settings_preserve_scope_lineage_and_session_sources() {
             expected
         );
     };
-    let before = reads.0.get();
+    let before = reads.0.load(Ordering::SeqCst);
     for (id, expected) in [(sid, false), (sid, false), (isolated_id, true)] {
         check_shell(id, expected).await;
     }
     assert_eq!(
-        reads.0.get(),
+        reads.0.load(Ordering::SeqCst),
         before,
         "a scalar read loaded the host catalog"
     );
@@ -2959,16 +2974,16 @@ async fn council_ignores_saved_off_switches() {
     let g = Gateway::with_services(
         Config::default(),
         Ports {
-            clock: Rc::new(ManualClock::default()),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::default()),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
-            store: Rc::new(store),
-            routing: Rc::new(TestRouting),
+            store: Arc::new(store),
+            routing: Arc::new(TestRouting),
             configuration: vis_gateway_core::services::Configuration {
-                files: Rc::new(crate::config::NativeConfigFiles::default()),
+                files: Arc::new(crate::config::NativeConfigFiles::default()),
                 paths: vis_config::ConfigPaths {
                     home: home.0.to_string_lossy().into_owned(),
                     root: None,
@@ -3043,14 +3058,14 @@ async fn sdk_input_secret_is_returned_only_by_its_handle() {
             ..Config::default()
         },
         Ports {
-            clock: Rc::new(ManualClock::new(10_000)),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::new(10_000)),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
-            store: Rc::new(store),
-            routing: Rc::new(TestRouting),
+            store: Arc::new(store),
+            routing: Arc::new(TestRouting),
             ..Default::default()
         },
     );
@@ -3124,37 +3139,37 @@ async fn sdk_input_secret_is_returned_only_by_its_handle() {
 async fn council_scopes_ping_reply_and_replay_to_its_group() {
     use vis_gateway_core::council::{Host, Member};
     #[derive(Default)]
-    struct Active(std::cell::RefCell<Vec<Member>>);
+    struct Active(vis_codec::lock::Lock<Vec<Member>>);
     impl Host for Active {}
     impl vis_gateway_core::turns::Turns for Active {
         fn council_members(&self) -> Vec<Member> {
-            self.0.borrow().clone()
+            self.0.lock().clone()
         }
         fn council_source(&self, session: &str, activation: &str) -> Option<Value> {
             self.0
-                .borrow()
+                .lock()
                 .iter()
                 .any(|row| row.session_id == session && row.activation_id == activation)
                 .then(|| json!({"scope":{"turn":1,"iter":2,"next_form":1}}))
         }
     }
     let home = Shadow::new();
-    let host = Rc::new(Active::default());
+    let host = Arc::new(Active::default());
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
     assert_eq!(opened.await.unwrap(), Ok(()));
     let g = Gateway::with_services(
         Config::default(),
         Ports {
-            clock: Rc::new(ManualClock::new(1_750_000_000_000)),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::new(1_750_000_000_000)),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
-            store: Rc::new(store),
+            store: Arc::new(store),
             council: host.clone(),
             turns: host.clone(),
-            routing: Rc::new(TestRouting),
+            routing: Arc::new(TestRouting),
             ..Default::default()
         },
     );
@@ -3164,7 +3179,7 @@ async fn council_scopes_ping_reply_and_replay_to_its_group() {
     for (number, dir) in [&home.0, &home.0, &elsewhere].into_iter().enumerate() {
         let session = call(&g,"POST","/v1/sessions",json!({"title":format!("Council {number}"),"root":dir,"channel":"tui","runtime_id":"python"}),201,None).await;
         let id = session["id"].as_str().unwrap().to_string();
-        host.0.borrow_mut().push(Member {
+        host.0.lock().push(Member {
             session_id: id.clone(),
             activation_id: format!("act-{number}"),
             state: "running",
@@ -3280,26 +3295,26 @@ async fn cache_warm_cost_is_durable_without_an_executable_iteration() {
     let home = Shadow::new();
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
     assert_eq!(opened.await.unwrap(), Ok(()));
-    let store = Rc::new(store);
-    let clock = Rc::new(ManualClock::default());
-    let events = Rc::new(NativeEvents::new(
+    let store = Arc::new(store);
+    let clock = Arc::new(ManualClock::default());
+    let events = Arc::new(NativeEvents::new(
         &home.0,
         "local".into(),
         store.clone(),
         clock.clone(),
     ));
-    let turns = NativeTurns::with_factories(store.clone(), events, clock.clone(), Rc::new(Rates));
+    let turns = NativeTurns::with_factories(store.clone(), events, clock.clone(), Arc::new(Rates));
     let g = Gateway::with_services(
         Config::default(),
         Ports {
             clock,
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
             store: store.clone(),
-            routing: Rc::new(TestRouting),
+            routing: Arc::new(TestRouting),
             snapshots: Some(store.clone()),
             ..Default::default()
         },
@@ -3483,19 +3498,19 @@ async fn a_routing_trace_goes_to_the_log_files_and_the_trace_reads_it_back() {
     let (store, opened, worker) =
         NativeStore::start(db.to_string_lossy().into_owned(), home.0.clone()).unwrap();
     assert_eq!(opened.await.unwrap(), Ok(()));
-    let store = Rc::new(store);
+    let store = Arc::new(store);
     let g = Gateway::with_services(
         Config::default(),
         Ports {
-            clock: Rc::new(ManualClock::default()),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::default()),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
             store: store.clone(),
-            routing: Rc::new(TestRouting),
-            sessions: Rc::new(crate::server::NativeSessionHost {
+            routing: Arc::new(TestRouting),
+            sessions: Arc::new(crate::server::NativeSessionHost {
                 logs: Some(home.0.join("logs")),
                 ..Default::default()
             }),
@@ -3717,18 +3732,18 @@ async fn the_trace_and_the_transcript_carry_the_run_of_each_step() {
     let home = Shadow::new();
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
     assert_eq!(opened.await.unwrap(), Ok(()));
-    let store = Rc::new(store);
+    let store = Arc::new(store);
     let g = Gateway::with_services(
         Config::default(),
         Ports {
-            clock: Rc::new(ManualClock::default()),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::default()),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
             store: store.clone(),
-            routing: Rc::new(TestRouting),
+            routing: Arc::new(TestRouting),
             ..Default::default()
         },
     );
@@ -4025,13 +4040,13 @@ async fn transcript_search_wire_is_scoped_and_paginated() {
     let g = Gateway::with_services(
         Config::default(),
         Ports {
-            clock: Rc::new(ManualClock::new(1_000)),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::new(1_000)),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
-            store: Rc::new(store.clone()),
+            store: Arc::new(store.clone()),
             ..Default::default()
         },
     );
@@ -4147,13 +4162,13 @@ async fn a_vis_yml_reference_is_a_config_secret_that_http_cannot_change() {
     let g = Gateway::with_services(
         Config::default(),
         Ports {
-            clock: Rc::new(ManualClock::new(0)),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::new(0)),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
-            store: Rc::new(store),
+            store: Arc::new(store),
             ..Default::default()
         },
     );
@@ -4207,7 +4222,7 @@ async fn a_vis_yml_reference_is_a_config_secret_that_http_cannot_change() {
         .unwrap();
     assert_eq!(masked, "use [secret:API_TOKEN] now");
     assert_eq!(
-        g.secrets().borrow().value(&sid, "API_TOKEN"),
+        g.secrets().lock().value(&sid, "API_TOKEN"),
         Some("s3cr3t-value-123")
     );
     drop(g);

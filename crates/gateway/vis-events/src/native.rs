@@ -160,7 +160,7 @@ impl FileJournal {
     /// read keeps its slot until the blocking closure returns.
     pub fn attach_reader(&self) -> AttachReader {
         let dir = self.dir.clone();
-        std::rc::Rc::new(move |read, permit| {
+        Arc::new(move |read, permit| {
             // Snapshots use the complete rows in the in-memory ring.
             let AttachRead::Reference { sid, seq } = read else {
                 return None;

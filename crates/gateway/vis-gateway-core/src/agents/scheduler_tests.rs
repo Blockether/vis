@@ -7,6 +7,7 @@ use crate::{
     testing::{CountedIds, InlineSpawner, ManualClock, ready},
     turns::Turns,
 };
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 const LEADER: &str = "00000000-0000-4000-8000-000000000001";
 
@@ -50,12 +51,12 @@ fn facts(id: String) -> SessionFacts {
 #[derive(Default)]
 struct Scheduler {
     scope: Option<(bool, String)>,
-    rows: RefCell<Vec<Value>>,
-    sequence: Cell<i64>,
-    admitted: RefCell<Vec<String>>,
-    pending: RefCell<BTreeSet<String>>,
-    entries: RefCell<BTreeMap<String, council::Replay>>,
-    ended: Cell<usize>,
+    rows: Lock<Vec<Value>>,
+    sequence: AtomicI64,
+    admitted: Lock<Vec<String>>,
+    pending: Lock<BTreeSet<String>>,
+    entries: Lock<BTreeMap<String, council::Replay>>,
+    ended: AtomicUsize,
     /// Cancel every agent while a finish stops the shells.
     cancels_at_end: bool,
 }
@@ -63,9 +64,9 @@ struct Scheduler {
 impl crate::services::ShellHost for Scheduler {
     fn work<'a>(&'a self, _: String, call: crate::services::WorkCall) -> ApiFuture<'a, Value> {
         if call == crate::services::WorkCall::OwnerEnded {
-            self.ended.set(self.ended.get() + 1);
+            self.ended.fetch_add(1, Ordering::SeqCst);
             if self.cancels_at_end {
-                for row in self.rows.borrow_mut().iter_mut() {
+                for row in self.rows.lock().iter_mut() {
                     row["status"] = "cancelled".into();
                 }
             }
@@ -85,7 +86,7 @@ impl Turns for Scheduler {
     }
 
     fn council_members(&self) -> Vec<council::Member> {
-        let rows = self.rows.borrow();
+        let rows = self.rows.lock();
         let running = rows.iter().filter(|row| row["status"] == "running");
         std::iter::once(LEADER)
             .chain(running.filter_map(|row| row["session_id"].as_str()))
@@ -105,12 +106,12 @@ impl Turns for Scheduler {
             if entry["content"] == "error" {
                 return Err(conflict("inactive-session", "fixture admission error"));
             }
-            self.admitted.borrow_mut().push(session.session.id);
+            self.admitted.lock().push(session.session.id);
             Ok(true)
         })
     }
     fn has_pending_turn<'a>(&'a self, sid: &'a str) -> ApiFuture<'a, bool> {
-        Box::pin(async move { Ok(self.pending.borrow().contains(sid)) })
+        Box::pin(async move { Ok(self.pending.lock().contains(sid)) })
     }
 }
 
@@ -128,7 +129,7 @@ impl Routing for Scheduler {
 impl Store for Scheduler {
     fn session_get(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
         Box::pin(async move {
-            let turn_count = i64::from(self.admitted.borrow().contains(&id));
+            let turn_count = i64::from(self.admitted.lock().contains(&id));
             let mut row = facts(id);
             row.turn_count = turn_count;
             if let Some((project, scope)) = &self.scope {
@@ -148,7 +149,7 @@ impl Store for Scheduler {
     }
 
     fn agent_list(&self, _: String) -> StoreFuture<'_, Vec<Value>> {
-        Box::pin(async { Ok(self.rows.borrow().clone()) })
+        Box::pin(async { Ok(self.rows.lock().clone()) })
     }
 
     fn secret_rows(&self, _: String) -> StoreFuture<'_, Vec<crate::secrets::SecretRow>> {
@@ -159,7 +160,7 @@ impl Store for Scheduler {
         Box::pin(async move {
             Ok(self
                 .rows
-                .borrow()
+                .lock()
                 .iter()
                 .find(|row| row["session_id"] == id)
                 .cloned())
@@ -168,7 +169,7 @@ impl Store for Scheduler {
 
     fn agent_create(&self, spec: NewAgent) -> StoreFuture<'_, Value> {
         Box::pin(async move {
-            let mut rows = self.rows.borrow_mut();
+            let mut rows = self.rows.lock();
             let row = json!({"session_id":spec.id,"id":format!("a{}", rows.len()+1),
                 "leader_id":spec.parent,"parent_id":spec.parent,"team_id":spec.turn,"task":spec.task,
                 "status":spec.status,"iterations_used":0,
@@ -180,7 +181,7 @@ impl Store for Scheduler {
 
     fn agent_patch(&self, id: String, patch: Value) -> StoreFuture<'_, Option<Value>> {
         Box::pin(async move {
-            let mut rows = self.rows.borrow_mut();
+            let mut rows = self.rows.lock();
             Ok(rows
                 .iter_mut()
                 .find(|row| row["session_id"] == id)
@@ -205,8 +206,8 @@ impl Store for Scheduler {
     }
 
     fn agent_task_number(&self, _: String) -> StoreFuture<'_, i64> {
-        let n = self.sequence.get() + 1;
-        self.sequence.set(n);
+        let n = self.sequence.load(Ordering::SeqCst) + 1;
+        self.sequence.store(n, Ordering::SeqCst);
         Box::pin(async move { Ok(n) })
     }
 
@@ -219,12 +220,12 @@ impl Store for Scheduler {
     }
 
     fn council_replay(&self, _: String, key: String) -> StoreFuture<'_, Option<council::Replay>> {
-        Box::pin(async move { Ok(self.entries.borrow().get(&key).cloned()) })
+        Box::pin(async move { Ok(self.entries.lock().get(&key).cloned()) })
     }
 
     fn council_insert(&self, p: council::Publication) -> StoreFuture<'_, council::Replay> {
         Box::pin(async move {
-            let mut entries = self.entries.borrow_mut();
+            let mut entries = self.entries.lock();
             let record = council::Replay {
                 fingerprint: p.fingerprint,
                 inserted: true,
@@ -247,13 +248,13 @@ impl Store for Scheduler {
     }
 }
 
-fn gateway(scheduler: Rc<Scheduler>) -> Gateway {
+fn gateway(scheduler: Arc<Scheduler>) -> Gateway {
     Gateway::with_services(
         Config::default(),
         Ports {
-            clock: Rc::new(ManualClock::default()),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::default()),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
@@ -269,14 +270,14 @@ fn gateway(scheduler: Rc<Scheduler>) -> Gateway {
 #[test]
 fn explicit_space_id_never_selects_a_local_council() {
     let id = "space:0123456789abcdef0123456789abcdef";
-    let gw = gateway(Rc::default());
+    let gw = gateway(Arc::default());
     assert_eq!(
         ready(council::space(&gw, LEADER, None, None)).unwrap(),
         "space"
     );
     assert!(ready(council::space(&gw, LEADER, Some(id), None)).is_err());
     for project in [false, true] {
-        let gw = gateway(Rc::new(Scheduler {
+        let gw = gateway(Arc::new(Scheduler {
             scope: Some((project, id.into())),
             ..Default::default()
         }));
@@ -288,7 +289,7 @@ fn explicit_space_id_never_selects_a_local_council() {
 
 #[test]
 fn run_rejects_controls_before_creating_any_child() {
-    let scheduler = Rc::<Scheduler>::default();
+    let scheduler = Arc::<Scheduler>::default();
     let gw = gateway(scheduler.clone());
     let parent = facts(LEADER.into());
     let error = ready(run(
@@ -298,10 +299,10 @@ fn run_rejects_controls_before_creating_any_child() {
     ))
     .unwrap_err();
     assert!(error.message().contains("contains controls"), "{error:?}");
-    assert!(scheduler.rows.borrow().is_empty());
-    assert!(scheduler.admitted.borrow().is_empty());
+    assert!(scheduler.rows.lock().is_empty());
+    assert!(scheduler.admitted.lock().is_empty());
     ready(run(&gw, &parent, json!({"tasks":["boom"]}))).unwrap();
-    assert_eq!(scheduler.admitted.borrow().len(), 1);
+    assert_eq!(scheduler.admitted.lock().len(), 1);
 }
 
 #[test]
@@ -315,7 +316,7 @@ fn refused_promotion_fails_and_leaves_the_slot_for_the_next_sibling() {
 }
 
 fn assert_promotion_failure(task: &str, message: &str) {
-    let scheduler = Rc::<Scheduler>::default();
+    let scheduler = Arc::<Scheduler>::default();
     let gw = gateway(scheduler.clone());
     let parent = facts(LEADER.into());
     let batch = ready(run(
@@ -324,18 +325,18 @@ fn assert_promotion_failure(task: &str, message: &str) {
         json!({"tasks":["1","2","3","4","5","6","7","8",task,"next"]}),
     ))
     .unwrap();
-    let rows = scheduler.rows.borrow();
+    let rows = scheduler.rows.lock();
     assert_eq!(rows[8]["status"], "waiting");
     assert_eq!(rows[9]["status"], "waiting");
     let first = rows[0]["session_id"].as_str().unwrap().to_owned();
     drop(rows);
     ready(scheduler.agent_patch(first, json!({"status":"completed"}))).unwrap();
     ready(advance_waiting(&gw, LEADER)).unwrap();
-    let rows = scheduler.rows.borrow();
+    let rows = scheduler.rows.lock();
     assert_eq!(rows[8]["status"], "failed");
     assert_eq!(rows[9]["status"], "queued");
     assert_eq!(
-        scheduler.admitted.borrow().last().unwrap(),
+        scheduler.admitted.lock().last().unwrap(),
         rows[9]["session_id"].as_str().unwrap()
     );
     let task = batch[8]["id"].as_str().unwrap();
@@ -352,7 +353,7 @@ fn assert_promotion_failure(task: &str, message: &str) {
 
 #[test]
 fn a_new_leader_activation_recovers_orphans_without_touching_admitted_turns() {
-    let scheduler = Rc::<Scheduler>::default();
+    let scheduler = Arc::<Scheduler>::default();
     let gw = gateway(scheduler.clone());
     let parent = facts(LEADER.into());
     let batch = ready(run(
@@ -365,12 +366,12 @@ fn a_new_leader_activation_recovers_orphans_without_touching_admitted_turns() {
     // Leave one orphan at each boundary, and two real turns to preserve.
     scheduler
         .entries
-        .borrow_mut()
+        .lock()
         .remove(&format!("agent-task:{}:null", child(0)));
-    scheduler.admitted.borrow_mut().retain(|id| id == &child(3));
-    scheduler.pending.borrow_mut().insert(child(2));
+    scheduler.admitted.lock().retain(|id| id == &child(3));
+    scheduler.pending.lock().insert(child(2));
     ready(recover_queued(&gw, LEADER)).unwrap();
-    let rows = scheduler.rows.borrow();
+    let rows = scheduler.rows.lock();
     assert_eq!(rows[0]["status"], "failed");
     assert_eq!(rows[1]["status"], "failed");
     assert_eq!(rows[2]["status"], "queued");
@@ -379,7 +380,7 @@ fn a_new_leader_activation_recovers_orphans_without_touching_admitted_turns() {
 
 #[test]
 fn a_second_run_adds_a_child_to_the_active_team() {
-    let scheduler = Rc::<Scheduler>::default();
+    let scheduler = Arc::<Scheduler>::default();
     let gw = gateway(scheduler.clone());
     let parent = facts(LEADER.into());
     let first = ready(run(&gw, &parent, json!({"tasks":["first"]}))).unwrap();
@@ -389,15 +390,15 @@ fn a_second_run_adds_a_child_to_the_active_team() {
         (first[0]["id"].as_str(), next[0]["id"].as_str()),
         (Some("a1"), Some("a2"))
     );
-    let rows = scheduler.rows.borrow();
+    let rows = scheduler.rows.lock();
     assert_eq!(rows.len(), 2);
     assert!(rows.iter().all(|row| row["team_id"] == "parent-turn"));
-    assert_eq!(scheduler.admitted.borrow().len(), 2);
+    assert_eq!(scheduler.admitted.lock().len(), 2);
 }
 
 #[test]
 fn a_ping_continues_a_failed_child_under_the_same_task_id() {
-    let scheduler = Rc::<Scheduler>::default();
+    let scheduler = Arc::<Scheduler>::default();
     let gw = gateway(scheduler.clone());
     let batch = ready(run(&gw, &facts(LEADER.into()), json!({"tasks":["first"]}))).unwrap();
     let child = batch[0]["session_id"].as_str().unwrap().to_owned();
@@ -416,13 +417,13 @@ fn a_ping_continues_a_failed_child_under_the_same_task_id() {
     .unwrap();
     assert_eq!(entry["tasks"][0]["session_id"], child.as_str(), "{entry}");
     assert_eq!(entry["tasks"][0], json!({"id":"a1","session_id":child}));
-    assert_eq!(scheduler.rows.borrow()[0]["status"], "queued");
-    assert_eq!(scheduler.admitted.borrow().len(), 2);
+    assert_eq!(scheduler.rows.lock()[0]["status"], "queued");
+    assert_eq!(scheduler.admitted.lock().len(), 2);
 }
 
 #[test]
 fn ending_a_task_wakes_its_waiter() {
-    let scheduler = Rc::<Scheduler>::default();
+    let scheduler = Arc::<Scheduler>::default();
     let gw = gateway(scheduler.clone());
     let batch = ready(run(&gw, &facts(LEADER.into()), json!({"tasks":["first"]}))).unwrap();
     let task = batch[0]["id"].as_str().unwrap();
@@ -434,7 +435,7 @@ fn ending_a_task_wakes_its_waiter() {
     assert!(woken.as_mut().poll(&mut cx).is_pending());
     let child = batch[0]["session_id"].as_str().unwrap().to_owned();
     ready(scheduler.agent_patch(child, json!({"status":"failed"}))).unwrap();
-    let row = scheduler.rows.borrow()[0].clone();
+    let row = scheduler.rows.lock()[0].clone();
     ready(settle_attempts(&gw, &row)).unwrap();
     assert!(woken.as_mut().poll(&mut cx).is_ready());
     let ended = ready(guest_task(&gw, LEADER, "active", task, GuestTask::Inspect)).unwrap();
@@ -445,7 +446,7 @@ fn ending_a_task_wakes_its_waiter() {
 
 #[test]
 fn run_returns_a_failed_attempt_when_the_first_dispatch_is_refused() {
-    let scheduler = Rc::<Scheduler>::default();
+    let scheduler = Arc::<Scheduler>::default();
     let gw = gateway(scheduler.clone());
     let batch = ready(run(
         &gw,
@@ -463,14 +464,14 @@ fn run_returns_a_failed_attempt_when_the_first_dispatch_is_refused() {
     .unwrap();
     assert_eq!(result["value"]["status"], "failed");
     assert_eq!(result["state"], "done");
-    assert_eq!(scheduler.admitted.borrow().len(), 1);
+    assert_eq!(scheduler.admitted.lock().len(), 1);
 }
 
 /// Keeps the agents of each team event.
 #[derive(Default)]
 struct TeamEvents {
     hub: vis_events::Hub,
-    seen: RefCell<Vec<Value>>,
+    seen: Lock<Vec<Value>>,
 }
 
 impl crate::services::Events for TeamEvents {
@@ -486,27 +487,27 @@ impl crate::services::Events for TeamEvents {
         _: bool,
     ) -> ApiFuture<'a, ()> {
         if kind == vis_events::Kind::SessionTeamUpdated {
-            self.seen.borrow_mut().push(fields["agents"][0].clone());
+            self.seen.lock().push(fields["agents"][0].clone());
         }
         Box::pin(async { Ok(()) })
     }
 }
 
 /// One running subagent, the events that its team gets, and the clock.
-fn asking() -> (Gateway, Rc<TeamEvents>, Rc<ManualClock>) {
-    let scheduler = Rc::<Scheduler>::default();
-    scheduler.rows.borrow_mut().push(json!({
+fn asking() -> (Gateway, Arc<TeamEvents>, Arc<ManualClock>) {
+    let scheduler = Arc::<Scheduler>::default();
+    scheduler.rows.lock().push(json!({
         "session_id":"child","id":"a1","parent_id":LEADER,"leader_id":LEADER,"team_id":"t1",
         "task":"check","status":"running","iterations_used":1
     }));
-    let events = Rc::<TeamEvents>::default();
-    let clock = Rc::<ManualClock>::default();
+    let events = Arc::<TeamEvents>::default();
+    let clock = Arc::<ManualClock>::default();
     let gw = Gateway::with_services(
         Config::default(),
         Ports {
             clock: clock.clone(),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
@@ -528,13 +529,13 @@ fn the_team_sees_a_question_while_it_is_open() {
     let mut context = std::task::Context::from_waker(std::task::Waker::noop());
     let early = question.as_mut().poll(&mut context);
     assert!(early.is_pending(), "{early:?}");
-    let first = events.seen.borrow().last().cloned().unwrap();
+    let first = events.seen.lock().last().cloned().unwrap();
     assert_eq!(first["question"], "Which port?");
     assert_eq!(first["question_entry_id"], 1);
 
     clock.advance(1000);
     assert_eq!(ready(question).unwrap(), Value::Null);
-    let last = events.seen.borrow().last().cloned().unwrap();
+    let last = events.seen.lock().last().cloned().unwrap();
     assert_eq!(last["session_id"], "child");
     assert!(last.get("question").is_none() && last.get("question_entry_id").is_none());
 }
@@ -558,11 +559,11 @@ fn a_leader_runs_as_many_children_as_the_contract_allows() {
         serde_json::from_slice(&std::fs::read(root.join("contract/schema/agents.json")).unwrap())
             .unwrap();
     let limit = usize::try_from(schema["x-vis-max-active-children"].as_u64().unwrap()).unwrap();
-    let scheduler = Rc::<Scheduler>::default();
+    let scheduler = Arc::<Scheduler>::default();
     let gw = gateway(scheduler.clone());
     let tasks: Vec<_> = (0..=limit).map(|n| format!("task {n}")).collect();
     ready(run(&gw, &facts(LEADER.into()), json!({"tasks":tasks}))).unwrap();
-    let rows = scheduler.rows.borrow();
+    let rows = scheduler.rows.lock();
     assert_eq!(
         rows.iter().filter(|row| row["status"] == "queued").count(),
         limit
@@ -572,32 +573,32 @@ fn a_leader_runs_as_many_children_as_the_contract_allows() {
 
 #[test]
 fn a_late_finish_keeps_the_follow_up() {
-    let scheduler = Rc::<Scheduler>::default();
+    let scheduler = Arc::<Scheduler>::default();
     let gw = gateway(scheduler.clone());
     let batch = ready(run(&gw, &facts(LEADER.into()), json!({"tasks":["first"]}))).unwrap();
     let id = batch[0]["session_id"].as_str().unwrap().to_owned();
-    let previous = scheduler.rows.borrow()[0].clone();
+    let previous = scheduler.rows.lock()[0].clone();
     ready(scheduler.agent_patch(id.clone(), json!({"status":"cancelled"}))).unwrap();
     ready(scheduler.agent_resume(id.clone(), 1, 2000)).unwrap();
     ready(finish(&gw, &id, &previous, "cancelled")).unwrap();
-    let row = scheduler.rows.borrow()[0].clone();
+    let row = scheduler.rows.lock()[0].clone();
     assert_eq!(row["status"], "queued", "{row}");
     assert!(row["finished_at"].is_null(), "{row}");
-    assert_eq!(scheduler.ended.get(), 0);
+    assert_eq!(scheduler.ended.load(Ordering::SeqCst), 0);
 }
 
 #[test]
 fn a_cancel_during_a_finish_is_kept() {
-    let scheduler = Rc::new(Scheduler {
+    let scheduler = Arc::new(Scheduler {
         cancels_at_end: true,
         ..Default::default()
     });
     let gw = gateway(scheduler.clone());
     let batch = ready(run(&gw, &facts(LEADER.into()), json!({"tasks":["first"]}))).unwrap();
     let id = batch[0]["session_id"].as_str().unwrap();
-    let previous = scheduler.rows.borrow()[0].clone();
+    let previous = scheduler.rows.lock()[0].clone();
     ready(finish(&gw, id, &previous, "completed")).unwrap();
-    let row = scheduler.rows.borrow()[0].clone();
+    let row = scheduler.rows.lock()[0].clone();
     assert_eq!(row["status"], "cancelled", "{row}");
     assert!(row["finished_at"].is_number(), "{row}");
 }

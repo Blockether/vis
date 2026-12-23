@@ -6,7 +6,7 @@ use super::{
     protection::{Policy, Protection, Secrets},
 };
 use crate::{IdentityMode, KeyStore};
-use std::{cell::Cell, collections::BTreeMap, fs, os::unix::fs::DirBuilderExt, path::Path};
+use std::{collections::BTreeMap, fs, os::unix::fs::DirBuilderExt, path::Path};
 use vis_store::{NavigationStore, NewProject};
 use vis_store_sqlite::SqliteStore;
 
@@ -18,7 +18,8 @@ pub(super) enum Point {
 }
 
 thread_local! {
-    static FAIL: Cell<Option<(Point, usize)>> = const { Cell::new(None) };
+    // Each test sets the failure of its own thread.
+    static FAIL: std::cell::Cell<Option<(Point, usize)>> = const { std::cell::Cell::new(None) };
 }
 
 pub(super) fn check(point: Point) -> Result<(), StoreError> {

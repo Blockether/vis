@@ -1,7 +1,13 @@
 use super::*;
 use crate::Resolved;
 use serde_json::{Value, json};
-use std::{cell::Cell, collections::VecDeque, future::pending, task::Waker};
+use std::{
+    collections::VecDeque,
+    future::pending,
+    sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+    task::Waker,
+};
+use vis_codec::lock::Lock;
 use vis_engine::transcript::text_message;
 use vis_llm_providers::{
     canonical::Part,
@@ -9,19 +15,19 @@ use vis_llm_providers::{
 };
 
 #[derive(Default)]
-struct Time(Cell<u64>, Cell<bool>);
+struct Time(AtomicU64, AtomicBool);
 impl ClockPort for Time {
     fn wall_ms(&self) -> i64 {
         0
     }
     fn monotonic_ms(&self) -> u64 {
-        self.0.get()
+        self.0.load(Ordering::SeqCst)
     }
 }
 impl TimerPort for Time {
     fn sleep_ms(&self, ms: u64) -> LocalFuture<'_, ()> {
-        if self.1.get() && ms == 1000 {
-            self.0.set(self.0.get() + ms);
+        if self.1.load(Ordering::SeqCst) && ms == 1000 {
+            self.0.fetch_add(ms, Ordering::SeqCst);
             Box::pin(async {})
         } else {
             Box::pin(pending())
@@ -31,13 +37,13 @@ impl TimerPort for Time {
 
 /// A clock whose backoff sleeps end at once and are recorded; deadlines never end.
 #[derive(Default)]
-struct Sleeps(Cell<u64>, RefCell<Vec<u64>>);
+struct Sleeps(AtomicU64, Lock<Vec<u64>>);
 impl ClockPort for Sleeps {
     fn wall_ms(&self) -> i64 {
         0
     }
     fn monotonic_ms(&self) -> u64 {
-        self.0.get()
+        self.0.load(Ordering::SeqCst)
     }
 }
 impl TimerPort for Sleeps {
@@ -45,36 +51,33 @@ impl TimerPort for Sleeps {
         if ms >= 10_000 {
             return Box::pin(pending());
         }
-        self.0.set(self.0.get() + ms);
-        self.1.borrow_mut().push(ms);
+        self.0.fetch_add(ms, Ordering::SeqCst);
+        self.1.lock().push(ms);
         Box::pin(async {})
     }
 }
 
 /// Socket frames that first yield the scripted read errors.
-struct SocketFrames(
-    Rc<RefCell<VecDeque<Vec<u8>>>>,
-    Rc<RefCell<VecDeque<PortError>>>,
-);
+struct SocketFrames(Arc<Lock<VecDeque<Vec<u8>>>>, Arc<Lock<VecDeque<PortError>>>);
 impl ByteStream for SocketFrames {
     fn poll_chunk(
         self: Pin<&mut Self>,
         _: &mut Context<'_>,
     ) -> Poll<Option<Result<Vec<u8>, PortError>>> {
-        if let Some(error) = self.1.borrow_mut().pop_front() {
+        if let Some(error) = self.1.lock().pop_front() {
             return Poll::Ready(Some(Err(error)));
         }
-        Poll::Ready(self.0.borrow_mut().pop_front().map(Ok))
+        Poll::Ready(self.0.lock().pop_front().map(Ok))
     }
 }
 
-struct Chunks(Rc<RefCell<VecDeque<Vec<u8>>>>);
+struct Chunks(Arc<Lock<VecDeque<Vec<u8>>>>);
 impl ByteStream for Chunks {
     fn poll_chunk(
         self: Pin<&mut Self>,
         _: &mut Context<'_>,
     ) -> Poll<Option<Result<Vec<u8>, PortError>>> {
-        Poll::Ready(self.0.borrow_mut().pop_front().map(Ok))
+        Poll::Ready(self.0.lock().pop_front().map(Ok))
     }
 }
 struct Holding;
@@ -86,14 +89,14 @@ impl ByteStream for Holding {
         Poll::Pending
     }
 }
-struct Pings(Rc<Time>, bool);
+struct Pings(Arc<Time>, bool);
 impl ByteStream for Pings {
     fn poll_chunk(
         self: Pin<&mut Self>,
         _: &mut Context<'_>,
     ) -> Poll<Option<Result<Vec<u8>, PortError>>> {
         let at = self.0.monotonic_ms() + if self.1 { 7 } else { 1 };
-        self.0.0.set(at);
+        self.0.0.store(at, Ordering::SeqCst);
         let data = if !self.1 && at < 10 {
             b": ping\n\n".to_vec()
         } else {
@@ -102,52 +105,52 @@ impl ByteStream for Pings {
         Poll::Ready(Some(Ok(data)))
     }
 }
-struct AbortCount(Rc<Cell<usize>>);
+struct AbortCount(Arc<AtomicUsize>);
 impl Abort for AbortCount {
     fn abort(&self) {
-        self.0.set(self.0.get() + 1);
+        self.0.fetch_add(1, Ordering::SeqCst);
     }
 }
 
 #[derive(Default)]
 struct Mock {
-    handshakes: Cell<usize>,
-    reject: Cell<bool>,
-    reject_cursor: Cell<bool>,
-    reject_encoding: Cell<bool>,
-    sent_bodies: RefCell<Vec<Vec<u8>>>,
-    connect_errors: RefCell<VecDeque<PortError>>,
-    send_errors: Rc<RefCell<VecDeque<PortError>>>,
-    read_errors: Rc<RefCell<VecDeque<PortError>>>,
-    hold_body: Cell<bool>,
-    untyped_body: Cell<bool>,
-    ping_clock: RefCell<Option<Rc<Time>>>,
+    handshakes: AtomicUsize,
+    reject: AtomicBool,
+    reject_cursor: AtomicBool,
+    reject_encoding: AtomicBool,
+    sent_bodies: Lock<Vec<Vec<u8>>>,
+    connect_errors: Lock<VecDeque<PortError>>,
+    send_errors: Arc<Lock<VecDeque<PortError>>>,
+    read_errors: Arc<Lock<VecDeque<PortError>>>,
+    hold_body: AtomicBool,
+    untyped_body: AtomicBool,
+    ping_clock: Lock<Option<Arc<Time>>>,
     late_first_byte: bool,
-    late_headers: Option<Rc<Time>>,
-    http: Cell<usize>,
+    late_headers: Option<Arc<Time>>,
+    http: AtomicUsize,
     opencode_style: Option<ApiStyle>,
-    sent: Rc<RefCell<Vec<Value>>>,
-    aborted: Rc<Cell<usize>>,
-    response: Rc<RefCell<VecDeque<Vec<u8>>>>,
+    sent: Arc<Lock<Vec<Value>>>,
+    aborted: Arc<AtomicUsize>,
+    response: Arc<Lock<VecDeque<Vec<u8>>>>,
 }
 struct ReplyTo {
     reject_cursor: bool,
-    send_errors: Rc<RefCell<VecDeque<PortError>>>,
-    sent: Rc<RefCell<Vec<Value>>>,
-    response: Rc<RefCell<VecDeque<Vec<u8>>>>,
+    send_errors: Arc<Lock<VecDeque<PortError>>>,
+    sent: Arc<Lock<Vec<Value>>>,
+    response: Arc<Lock<VecDeque<Vec<u8>>>>,
 }
 fn terminal(text: &str) -> Value {
     json!({"type":"response.completed","response":{"id":"resp_first","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":text}]}]}})
 }
 impl SocketSender for ReplyTo {
     fn send(&mut self, frame: Vec<u8>) -> LocalFuture<'_, Result<(), PortError>> {
-        if let Some(error) = self.send_errors.borrow_mut().pop_front() {
+        if let Some(error) = self.send_errors.lock().pop_front() {
             return Box::pin(async { Err(error) });
         }
         let sent: Value = serde_json::from_slice(&frame).unwrap();
         let continuation = sent["previous_response_id"].is_string();
-        self.sent.borrow_mut().push(sent);
-        let response = if self.sent.borrow().len() == 1 {
+        self.sent.lock().push(sent);
+        let response = if self.sent.lock().len() == 1 {
             terminal("first")
         } else if self.reject_cursor && continuation {
             json!({"type":"error","error":{"code":"previous_response_not_found","message":"Previous response not found."}})
@@ -155,7 +158,7 @@ impl SocketSender for ReplyTo {
             terminal("second")
         };
         self.response
-            .borrow_mut()
+            .lock()
             .push_back(serde_json::to_vec(&response).unwrap());
         Box::pin(async { Ok(()) })
     }
@@ -166,21 +169,21 @@ impl WebSocketPort for Mock {
         _: String,
         headers: Headers,
     ) -> LocalFuture<'_, Result<SocketLease, PortError>> {
-        self.handshakes.set(self.handshakes.get() + 1);
+        self.handshakes.fetch_add(1, Ordering::SeqCst);
         assert_eq!(headers["chatgpt-account-id"], "account");
         Box::pin(async {
-            if self.reject.get() {
+            if self.reject.load(Ordering::SeqCst) {
                 return Err(PortError::Rejected {
                     status: 426,
                     headers: Headers::new(),
                 });
             }
-            if let Some(error) = self.connect_errors.borrow_mut().pop_front() {
+            if let Some(error) = self.connect_errors.lock().pop_front() {
                 return Err(error);
             }
             Ok(SocketLease {
                 sender: Box::new(ReplyTo {
-                    reject_cursor: self.reject_cursor.get(),
+                    reject_cursor: self.reject_cursor.load(Ordering::SeqCst),
                     send_errors: self.send_errors.clone(),
                     sent: self.sent.clone(),
                     response: self.response.clone(),
@@ -196,24 +199,24 @@ impl WebSocketPort for Mock {
 }
 impl HttpPort for Mock {
     fn send(&self, request: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
-        self.http.set(self.http.get() + 1);
+        self.http.fetch_add(1, Ordering::SeqCst);
         let mut status = 200;
-        if self.reject_encoding.get() {
-            if self.http.get() == 1 {
+        if self.reject_encoding.load(Ordering::SeqCst) {
+            if self.http.load(Ordering::SeqCst) == 1 {
                 assert_eq!(request.headers["content-encoding"], "zstd");
                 self.sent_bodies
-                    .borrow_mut()
+                    .lock()
                     .push(vis_codec::compression::decompress(&request.body, 200_000).unwrap());
                 status = 415;
             } else {
                 assert!(!request.headers.contains_key("content-encoding"));
-                self.sent_bodies.borrow_mut().push(request.body.clone());
+                self.sent_bodies.lock().push(request.body.clone());
             }
         }
-        if self.http.get() == 1
+        if self.http.load(Ordering::SeqCst) == 1
             && let Some(time) = &self.late_headers
         {
-            time.0.set(time.0.get() + 6);
+            time.0.fetch_add(6, Ordering::SeqCst);
         }
         let bytes = match self.opencode_style {
             Some(style) => {
@@ -239,17 +242,17 @@ impl HttpPort for Mock {
         Box::pin(async move {
             Ok(HttpResponse {
                 status,
-                headers: if self.untyped_body.get() {
+                headers: if self.untyped_body.load(Ordering::SeqCst) {
                     Headers::new()
                 } else {
                     Headers::from([("content-type".into(), "text/event-stream".into())])
                 },
-                chunks: if self.hold_body.get() {
+                chunks: if self.hold_body.load(Ordering::SeqCst) {
                     Box::pin(Holding) as Pin<Box<dyn ByteStream>>
-                } else if let Some(time) = self.ping_clock.borrow().clone() {
+                } else if let Some(time) = self.ping_clock.lock().clone() {
                     Box::pin(Pings(time, self.late_first_byte))
                 } else {
-                    Box::pin(Chunks(Rc::new(RefCell::new(VecDeque::from([bytes])))))
+                    Box::pin(Chunks(Arc::new(Lock::new(VecDeque::from([bytes])))))
                 },
                 abort: Box::new(AbortCount(self.aborted.clone())),
             })
@@ -279,12 +282,12 @@ fn ready<T>(work: impl std::future::Future<Output = T>) -> T {
         Poll::Pending => panic!("expected a scripted result"),
     }
 }
-fn driver(mock: Rc<Mock>) -> ModelDriver {
-    with_time(mock, Rc::new(Time::default())).build()
+fn driver(mock: Arc<Mock>) -> ModelDriver {
+    with_time(mock, Arc::new(Time::default())).build()
 }
 fn with_time<T: ClockPort + TimerPort + 'static>(
-    mock: Rc<Mock>,
-    time: Rc<T>,
+    mock: Arc<Mock>,
+    time: Arc<T>,
 ) -> ModelDriverBuilder {
     let config = Configured {
         providers: vec![Definition {
@@ -347,7 +350,7 @@ fn run_retried(
 #[test]
 fn opencode_uses_the_run_session_in_both_request_styles() {
     for style in [ApiStyle::Chat, ApiStyle::Messages] {
-        let mock = Rc::new(Mock {
+        let mock = Arc::new(Mock {
             opencode_style: Some(style),
             ..Mock::default()
         });
@@ -360,26 +363,26 @@ fn opencode_uses_the_run_session_in_both_request_styles() {
             }],
             ..Configured::default()
         };
-        let time = Rc::new(Time::default());
+        let time = Arc::new(Time::default());
         let driver =
             ModelDriver::builder(config, mock.clone(), time.clone(), time, mock.clone()).build();
         for _ in 0..2 {
             run(&driver, vec![text_message(Role::User, "turn")]);
         }
-        assert_eq!(mock.http.get(), 2);
+        assert_eq!(mock.http.load(Ordering::SeqCst), 2);
     }
 }
 
 #[test]
 fn measured_context_follows_the_run_not_the_shared_route() {
-    let mock = Rc::new(Mock::default());
+    let mock = Arc::new(Mock::default());
     let driver = driver(mock.clone());
     let measured = |input, tokens| {
         let mut response = terminal("measured");
         response["response"]["usage"] = json!({"input_tokens":tokens,"output_tokens":1});
-        mock.response.borrow_mut().clear();
+        mock.response.lock().clear();
         mock.response
-            .borrow_mut()
+            .lock()
             .push_back(serde_json::to_vec(&response).unwrap());
         let reply = scripted_reply(&driver, input);
         assert_eq!(reply.usage.unwrap().input, tokens);
@@ -416,17 +419,17 @@ fn measured_context_follows_the_run_not_the_shared_route() {
 
 #[test]
 fn codex_context_estimate_does_not_reject_an_accepted_request() {
-    let mock = Rc::new(Mock::default());
+    let mock = Arc::new(Mock::default());
     let driver = driver(mock.clone());
-    driver.0.config.borrow_mut().providers[0].models[0].input_limit = Some(272_000);
+    driver.0.config.lock().providers[0].models[0].input_limit = Some(272_000);
     let input = call(vec![text_message(Role::User, "a".repeat(700_000))]);
     assert!(scripted_frames(&driver, input).is_ok());
-    assert_eq!(mock.sent.borrow().len(), 1);
+    assert_eq!(mock.sent.lock().len(), 1);
 }
 
 #[test]
 fn codex_context_error_without_http_status_reaches_overflow_recovery() {
-    let mock = Rc::new(Mock::default());
+    let mock = Arc::new(Mock::default());
     let failure = json!({
         "type": "response.failed",
         "response": {"status": "failed", "error": {
@@ -435,7 +438,7 @@ fn codex_context_error_without_http_status_reaches_overflow_recovery() {
         }}
     });
     mock.response
-        .borrow_mut()
+        .lock()
         .push_back(serde_json::to_vec(&failure).unwrap());
     let driver = driver(mock);
     let mut frames = ready(driver.request(call(vec![text_message(Role::User, "hello")]))).unwrap();
@@ -457,41 +460,41 @@ fn codex_context_error_without_http_status_reaches_overflow_recovery() {
 
 #[test]
 fn sends_only_the_proven_suffix_on_the_same_socket() {
-    let mock = Rc::new(Mock::default());
+    let mock = Arc::new(Mock::default());
     let driver = driver(mock.clone());
     let mut history = vec![text_message(Role::User, "one")];
     let result = run(&driver, history.clone());
     history.push(Message::new(Role::Assistant, result));
     history.push(text_message(Role::User, "two"));
     run(&driver, history);
-    let sent = mock.sent.borrow();
-    assert_eq!(mock.handshakes.get(), 1);
-    assert_eq!(mock.http.get(), 0);
+    let sent = mock.sent.lock();
+    assert_eq!(mock.handshakes.load(Ordering::SeqCst), 1);
+    assert_eq!(mock.http.load(Ordering::SeqCst), 0);
     assert_eq!(sent[1]["previous_response_id"], "resp_first");
     assert_eq!(sent[1]["input"].as_array().unwrap().len(), 1);
-    assert_eq!(mock.aborted.get(), 0);
+    assert_eq!(mock.aborted.load(Ordering::SeqCst), 0);
     drop(driver);
-    assert_eq!(mock.aborted.get(), 1);
+    assert_eq!(mock.aborted.load(Ordering::SeqCst), 1);
 }
 
 #[test]
 fn failed_upgrade_uses_sse_and_remembers_the_transport_limit() {
-    let mock = Rc::new(Mock::default());
-    mock.reject.set(true);
+    let mock = Arc::new(Mock::default());
+    mock.reject.store(true, Ordering::SeqCst);
     let driver = driver(mock.clone());
     for _ in 0..2 {
         run(&driver, vec![text_message(Role::User, "one")]);
     }
-    assert_eq!(mock.handshakes.get(), 1);
-    assert_eq!(mock.http.get(), 2);
-    assert_eq!(mock.aborted.get(), 2);
+    assert_eq!(mock.handshakes.load(Ordering::SeqCst), 1);
+    assert_eq!(mock.http.load(Ordering::SeqCst), 2);
+    assert_eq!(mock.aborted.load(Ordering::SeqCst), 2);
 }
 
 #[test]
 fn requested_stream_without_a_content_type_is_read_as_sse() {
-    let mock = Rc::new(Mock::default());
-    mock.reject.set(true);
-    mock.untyped_body.set(true);
+    let mock = Arc::new(Mock::default());
+    mock.reject.store(true, Ordering::SeqCst);
+    mock.untyped_body.store(true, Ordering::SeqCst);
     let driver = driver(mock.clone());
     let result = run(&driver, vec![text_message(Role::User, "one")]);
     assert!(
@@ -500,23 +503,23 @@ fn requested_stream_without_a_content_type_is_read_as_sse() {
             .any(|p| matches!(&p.content, Content::Text { text } if text == "first")),
         "{result:?}"
     );
-    assert_eq!(mock.http.get(), 1);
+    assert_eq!(mock.http.load(Ordering::SeqCst), 1);
 }
 
 #[test]
 fn rejected_cursor_reconnects_and_replays_the_complete_input() {
-    let mock = Rc::new(Mock::default());
-    mock.reject_cursor.set(true);
+    let mock = Arc::new(Mock::default());
+    mock.reject_cursor.store(true, Ordering::SeqCst);
     let driver = driver(mock.clone());
     let mut history = vec![text_message(Role::User, "one")];
     let result = run(&driver, history.clone());
     history.push(Message::new(Role::Assistant, result));
     history.push(text_message(Role::User, "two"));
     run(&driver, history);
-    let sent = mock.sent.borrow();
-    assert_eq!(mock.handshakes.get(), 2);
-    assert_eq!(mock.http.get(), 0);
-    assert_eq!(mock.aborted.get(), 1);
+    let sent = mock.sent.lock();
+    assert_eq!(mock.handshakes.load(Ordering::SeqCst), 2);
+    assert_eq!(mock.http.load(Ordering::SeqCst), 0);
+    assert_eq!(mock.aborted.load(Ordering::SeqCst), 1);
     assert_eq!(sent.len(), 3);
     assert_eq!(sent[1]["previous_response_id"], "resp_first");
     assert!(sent[2].get("previous_response_id").is_none());
@@ -525,9 +528,9 @@ fn rejected_cursor_reconnects_and_replays_the_complete_input() {
 
 #[test]
 fn dropping_the_provider_stream_aborts_the_open_body() {
-    let mock = Rc::new(Mock::default());
-    mock.reject.set(true);
-    mock.hold_body.set(true);
+    let mock = Arc::new(Mock::default());
+    mock.reject.store(true, Ordering::SeqCst);
+    mock.hold_body.store(true, Ordering::SeqCst);
     let driver = driver(mock.clone());
     let request = call(vec![text_message(Role::User, "hold")]);
     let mut frames = ready(driver.request(request)).unwrap();
@@ -537,17 +540,17 @@ fn dropping_the_provider_stream_aborts_the_open_body() {
             .poll_frame(&mut Context::from_waker(Waker::noop()))
             .is_pending()
     );
-    assert_eq!(mock.http.get(), 1);
-    assert_eq!(mock.aborted.get(), 0);
+    assert_eq!(mock.http.load(Ordering::SeqCst), 1);
+    assert_eq!(mock.aborted.load(Ordering::SeqCst), 0);
     drop(frames);
-    assert_eq!(mock.aborted.get(), 1);
+    assert_eq!(mock.aborted.load(Ordering::SeqCst), 1);
 }
 
 #[derive(Default)]
 struct ScriptedHttp {
-    calls: RefCell<Vec<HttpRequest>>,
-    replies: RefCell<VecDeque<(u16, Headers, Vec<u8>)>>,
-    held_count: Option<Rc<Cell<usize>>>,
+    calls: Lock<Vec<HttpRequest>>,
+    replies: Lock<VecDeque<(u16, Headers, Vec<u8>)>>,
+    held_count: Option<Arc<AtomicUsize>>,
 }
 
 impl HttpPort for ScriptedHttp {
@@ -556,7 +559,7 @@ impl HttpPort for ScriptedHttp {
             .held_count
             .as_ref()
             .filter(|_| request.url.ends_with("/count_tokens"));
-        self.calls.borrow_mut().push(request);
+        self.calls.lock().push(request);
         if let Some(aborts) = held {
             return Box::pin(async {
                 Ok(HttpResponse {
@@ -567,17 +570,13 @@ impl HttpPort for ScriptedHttp {
                 })
             });
         }
-        let (status, headers, bytes) = self
-            .replies
-            .borrow_mut()
-            .pop_front()
-            .expect("scripted reply");
+        let (status, headers, bytes) = self.replies.lock().pop_front().expect("scripted reply");
         Box::pin(async move {
             Ok(HttpResponse {
                 status,
                 headers,
-                chunks: Box::pin(Chunks(Rc::new(RefCell::new(VecDeque::from([bytes]))))),
-                abort: Box::new(AbortCount(Rc::default())),
+                chunks: Box::pin(Chunks(Arc::new(Lock::new(VecDeque::from([bytes]))))),
+                abort: Box::new(AbortCount(Arc::default())),
             })
         })
     }
@@ -585,9 +584,9 @@ impl HttpPort for ScriptedHttp {
 
 fn scripted_reply(driver: &ModelDriver, input: CallRequest) -> FinalResponse {
     let mut stream = ready(driver.request(input)).unwrap();
-    let observed = Rc::new(std::cell::Cell::new(None));
+    let observed = Arc::new(vis_codec::lock::Lock::new(None));
     let sink = observed.clone();
-    stream.as_mut().observe_input(Rc::new(move |count| {
+    stream.as_mut().observe_input(Arc::new(move |count| {
         sink.set(Some(count));
         Box::pin(async {})
     }));
@@ -610,9 +609,9 @@ fn scripted_reply(driver: &ModelDriver, input: CallRequest) -> FinalResponse {
     }
 }
 
-fn vision_driver(replies: &[&str]) -> (ModelDriver, Rc<ScriptedHttp>) {
-    let transport = Rc::new(ScriptedHttp {
-        replies: RefCell::new(replies.iter().map(|text| (200, Headers::from([("content-type".into(), "application/json".into())]), json!({"choices":[{"index":0,"message":{"role":"assistant","content":text},"finish_reason":"stop"}]}).to_string().into_bytes())).collect()),
+fn vision_driver(replies: &[&str]) -> (ModelDriver, Arc<ScriptedHttp>) {
+    let transport = Arc::new(ScriptedHttp {
+        replies: Lock::new(replies.iter().map(|text| (200, Headers::from([("content-type".into(), "application/json".into())]), json!({"choices":[{"index":0,"message":{"role":"assistant","content":text},"finish_reason":"stop"}]}).to_string().into_bytes())).collect()),
         ..ScriptedHttp::default()
     });
     let mut eyes = Model::from_name("eyes");
@@ -627,13 +626,13 @@ fn vision_driver(replies: &[&str]) -> (ModelDriver, Rc<ScriptedHttp>) {
         }],
         ..Configured::default()
     };
-    let time = Rc::new(Time::default());
+    let time = Arc::new(Time::default());
     let driver = ModelDriver::builder(
         config,
         transport.clone(),
         time.clone(),
         time,
-        Rc::new(Mock::default()),
+        Arc::new(Mock::default()),
     )
     .build();
     (driver, transport)
@@ -663,7 +662,7 @@ fn replayed_image_keeps_the_text_model_and_reuses_the_description() {
         assert_eq!(reply.route.unwrap().model, "glm-5.3");
         assert!(reply.continuation.routing_trace.is_empty());
     }
-    let calls = transport.calls.borrow();
+    let calls = transport.calls.lock();
     let bodies: Vec<_> = calls
         .iter()
         .map(|r| String::from_utf8_lossy(&r.body))
@@ -685,7 +684,7 @@ fn failed_description_does_not_move_the_turn_or_retry_on_replay() {
         let reply = scripted_reply(&driver, image_call());
         assert_eq!(reply.route.unwrap().model, "glm-5.3");
     }
-    let calls = transport.calls.borrow();
+    let calls = transport.calls.lock();
     assert_eq!(calls.len(), 3);
     assert!(String::from_utf8_lossy(&calls[1].body).contains("Image unavailable"));
 }
@@ -715,7 +714,7 @@ fn evicted_pixels_only_reach_the_helper_once() {
         );
         scripted_reply(&driver, input);
     }
-    let calls = transport.calls.borrow();
+    let calls = transport.calls.lock();
     assert_eq!(calls.len(), 4);
     assert!(!String::from_utf8_lossy(&calls[0].body).contains("BBBB"));
     let helper = String::from_utf8_lossy(&calls[1].body);
@@ -740,7 +739,7 @@ fn vision_target_or_disabled_descriptions_use_the_normal_image_route() {
             )]));
         }
         assert_eq!(scripted_reply(&driver, input).route.unwrap().model, "eyes");
-        let calls = transport.calls.borrow();
+        let calls = transport.calls.lock();
         assert_eq!(calls.len(), 1);
         let body = String::from_utf8_lossy(&calls[0].body);
         assert!(body.contains("data:image") && body.contains("private history"));
@@ -755,8 +754,8 @@ fn quota_blocks_the_provider_across_turns_until_reset() {
     let ok = || {
         (200, Headers::from([("content-type".into(), "application/json".into())]), br#"{"choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}"#.to_vec())
     };
-    let transport = Rc::new(ScriptedHttp {
-        replies: RefCell::new(VecDeque::from([
+    let transport = Arc::new(ScriptedHttp {
+        replies: Lock::new(VecDeque::from([
             (
                 429,
                 Headers::new(),
@@ -779,13 +778,13 @@ fn quota_blocks_the_provider_across_turns_until_reset() {
         providers: vec![define("p1", "m1"), define("p2", "m2")],
         ..Configured::default()
     };
-    let time = Rc::new(Time::default());
+    let time = Arc::new(Time::default());
     let driver = ModelDriver::builder(
         config,
         transport.clone(),
         time.clone(),
         time.clone(),
-        Rc::new(Mock::default()),
+        Arc::new(Mock::default()),
     )
     .build();
     let turn = || {
@@ -795,21 +794,21 @@ fn quota_blocks_the_provider_across_turns_until_reset() {
             .model
     };
     assert_eq!(turn(), "m2");
-    time.0.set(119_999);
+    time.0.store(119_999, Ordering::SeqCst);
     assert!(!driver.route_available("p1"));
     let scoped = |id| {
         driver.scoped(
             "project",
             vec![define(id, "custom")],
-            Rc::new(Mock::default()),
+            Arc::new(Mock::default()),
         )
     };
     assert!(!scoped("project").route_available("p1"));
     assert!(scoped("p1").route_available("p1"));
     assert_eq!(turn(), "m2");
-    time.0.set(120_000);
+    time.0.store(120_000, Ordering::SeqCst);
     assert_eq!(turn(), "m1");
-    assert_eq!(transport.calls.borrow().len(), 4);
+    assert_eq!(transport.calls.lock().len(), 4);
 }
 
 #[test]
@@ -823,8 +822,8 @@ fn fallback_trace_matches_the_recorded_routing() {
         let status = u16::try_from(row["status"].as_u64().unwrap()).unwrap();
         let headers = serde_json::from_value(row["headers"].clone()).unwrap_or_default();
         let model_error = status == 400;
-        let transport = Rc::new(ScriptedHttp {
-            replies: RefCell::new(VecDeque::from([
+        let transport = Arc::new(ScriptedHttp {
+            replies: Lock::new(VecDeque::from([
                 (status, headers, row["body"].as_str().unwrap().as_bytes().to_vec()),
                 (200, Headers::from([("content-type".into(), "application/json".into())]), br#"{"choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}"#.to_vec()),
             ])),
@@ -845,13 +844,13 @@ fn fallback_trace_matches_the_recorded_routing() {
             },
             ..Configured::default()
         };
-        let time = Rc::new(Time::default());
+        let time = Arc::new(Time::default());
         let driver = ModelDriver::builder(
             config,
             transport.clone(),
             time.clone(),
             time,
-            Rc::new(Mock::default()),
+            Arc::new(Mock::default()),
         )
         .with_retry_policy(RetryPolicy {
             delays_ms: vec![],
@@ -863,7 +862,7 @@ fn fallback_trace_matches_the_recorded_routing() {
         assert_eq!(reply.route.unwrap().model, "m2");
         let calls: Vec<_> = transport
             .calls
-            .borrow()
+            .lock()
             .iter()
             .map(|call| {
                 let id = call
@@ -887,16 +886,16 @@ fn fallback_trace_matches_the_recorded_routing() {
 
 #[test]
 fn response_header_timeout_reports_same_route_retry_evidence() {
-    let time = Rc::new(Time::default());
-    time.1.set(true);
-    let mock = Rc::new(Mock {
+    let time = Arc::new(Time::default());
+    time.1.store(true, Ordering::SeqCst);
+    let mock = Arc::new(Mock {
         late_headers: Some(time.clone()),
         ..Mock::default()
     });
-    mock.reject.set(true);
+    mock.reject.store(true, Ordering::SeqCst);
     let driver = with_time(mock.clone(), time)
         .with_policy(
-            Rc::new(()),
+            Arc::new(()),
             Timeouts {
                 headers: 5,
                 ..Timeouts::default()
@@ -909,7 +908,7 @@ fn response_header_timeout_reports_same_route_retry_evidence() {
         vec![text_message(Role::User, "Headers")],
         &mut retries,
     );
-    assert_eq!(mock.http.get(), 2);
+    assert_eq!(mock.http.load(Ordering::SeqCst), 2);
     assert_eq!(
         retries,
         [Retry {
@@ -925,13 +924,13 @@ fn response_header_timeout_reports_same_route_retry_evidence() {
 
 #[test]
 fn ready_comment_pings_do_not_extend_the_semantic_deadline() {
-    let time = Rc::new(Time::default());
-    let mock = Rc::new(Mock::default());
-    mock.reject.set(true);
+    let time = Arc::new(Time::default());
+    let mock = Arc::new(Mock::default());
+    mock.reject.store(true, Ordering::SeqCst);
     mock.ping_clock.replace(Some(time.clone()));
     let driver = with_time(mock.clone(), time)
         .with_policy(
-            Rc::new(()),
+            Arc::new(()),
             Timeouts {
                 semantic: 5,
                 ..Timeouts::default()
@@ -953,21 +952,21 @@ fn ready_comment_pings_do_not_extend_the_semantic_deadline() {
         failure.stream.message,
         "Stream semantic timeout (5ms without model/progress event)."
     );
-    assert_eq!(mock.aborted.get(), 1);
+    assert_eq!(mock.aborted.load(Ordering::SeqCst), 1);
 }
 
 #[test]
 fn first_byte_deadline_owns_the_phase_before_body_progress() {
-    let time = Rc::new(Time::default());
-    let mock = Rc::new(Mock {
+    let time = Arc::new(Time::default());
+    let mock = Arc::new(Mock {
         late_first_byte: true,
         ..Mock::default()
     });
-    mock.reject.set(true);
+    mock.reject.store(true, Ordering::SeqCst);
     mock.ping_clock.replace(Some(time.clone()));
     let driver = with_time(mock.clone(), time)
         .with_policy(
-            Rc::new(()),
+            Arc::new(()),
             Timeouts {
                 semantic: 5,
                 first_byte: 8,
@@ -976,22 +975,22 @@ fn first_byte_deadline_owns_the_phase_before_body_progress() {
         )
         .build();
     run(&driver, vec![text_message(Role::User, "first byte")]);
-    assert_eq!(mock.http.get(), 1);
-    assert_eq!(mock.aborted.get(), 1);
+    assert_eq!(mock.http.load(Ordering::SeqCst), 1);
+    assert_eq!(mock.aborted.load(Ordering::SeqCst), 1);
 }
 
 #[test]
 fn provider_network_limits_override_the_driver_defaults() {
-    let time = Rc::new(Time::default());
-    let mock = Rc::new(Mock {
+    let time = Arc::new(Time::default());
+    let mock = Arc::new(Mock {
         late_first_byte: true,
         ..Mock::default()
     });
-    mock.reject.set(true);
+    mock.reject.store(true, Ordering::SeqCst);
     mock.ping_clock.replace(Some(time.clone()));
     let driver = with_time(mock.clone(), time)
         .with_policy(
-            Rc::new(()),
+            Arc::new(()),
             Timeouts {
                 first_byte: 8,
                 ..Timeouts::default()
@@ -1019,8 +1018,8 @@ fn provider_network_limits_override_the_driver_defaults() {
     );
     assert!(failure.classification.retryable);
     assert!(!failure.stream.reached_output);
-    assert_eq!(mock.http.get(), 1);
-    assert_eq!(mock.aborted.get(), 1);
+    assert_eq!(mock.http.load(Ordering::SeqCst), 1);
+    assert_eq!(mock.aborted.load(Ordering::SeqCst), 1);
 }
 
 #[test]
@@ -1047,12 +1046,12 @@ fn idle_and_total_deadlines_are_not_first_byte_timeouts() {
             Category::UpstreamTimeout,
         ),
     ] {
-        let time = Rc::new(Time::default());
-        let mock = Rc::new(Mock::default());
-        mock.reject.set(true);
+        let time = Arc::new(Time::default());
+        let mock = Arc::new(Mock::default());
+        mock.reject.store(true, Ordering::SeqCst);
         mock.ping_clock.replace(Some(time.clone()));
         let driver = with_time(mock.clone(), time)
-            .with_policy(Rc::new(()), limits)
+            .with_policy(Arc::new(()), limits)
             .build();
         let mut request = call(vec![text_message(Role::User, "idle")]);
         request.turn_features = json!({"retry":false}).as_object().cloned();
@@ -1064,7 +1063,7 @@ fn idle_and_total_deadlines_are_not_first_byte_timeouts() {
         assert_eq!(failure.stream.code.as_deref(), Some(expected));
         assert_eq!(failure.stream.message, message);
         assert_eq!(failure.classification.category, category);
-        assert_eq!(mock.aborted.get(), 1);
+        assert_eq!(mock.aborted.load(Ordering::SeqCst), 1);
     }
 }
 
@@ -1087,7 +1086,7 @@ fn scripted_frames(driver: &ModelDriver, input: CallRequest) -> Result<FinalResp
 fn routed(
     replies: Vec<(u16, &'static [u8])>,
     policy: RetryPolicy,
-) -> (ModelDriver, Rc<ScriptedHttp>) {
+) -> (ModelDriver, Arc<ScriptedHttp>) {
     routed_to(&["p1", "p2"], replies, policy)
 }
 
@@ -1095,10 +1094,10 @@ fn routed_to(
     ids: &[&str],
     replies: Vec<(u16, &'static [u8])>,
     policy: RetryPolicy,
-) -> (ModelDriver, Rc<ScriptedHttp>) {
+) -> (ModelDriver, Arc<ScriptedHttp>) {
     let json = || Headers::from([("content-type".into(), "application/json".into())]);
-    let transport = Rc::new(ScriptedHttp {
-        replies: RefCell::new(
+    let transport = Arc::new(ScriptedHttp {
+        replies: Lock::new(
             replies
                 .into_iter()
                 .map(|(status, body)| (status, json(), body.to_vec()))
@@ -1121,13 +1120,13 @@ fn routed_to(
             .collect(),
         ..Configured::default()
     };
-    let time = Rc::new(Time::default());
+    let time = Arc::new(Time::default());
     let driver = ModelDriver::builder(
         config,
         transport.clone(),
         time.clone(),
         time,
-        Rc::new(Mock::default()),
+        Arc::new(Mock::default()),
     )
     .with_retry_policy(policy)
     .build();
@@ -1143,7 +1142,7 @@ fn router_budget_refuses_calls_after_the_spend_limit() {
     assert!(scripted_frames(&driver, call(vec![text_message(Role::User, "hi")])).is_ok());
     let refused = scripted_frames(&driver, call(vec![text_message(Role::User, "hi")])).unwrap_err();
     assert!(refused.contains("Token budget exhausted"), "{refused}");
-    assert_eq!(transport.calls.borrow().len(), 1);
+    assert_eq!(transport.calls.lock().len(), 1);
     // `tokens.pricing` prices the model for the cost limit: 15 + 5 tokens at 1 USD per token.
     let policy = RetryPolicy::default().router(&json!({
         "budget":{"max_cost":20.0},
@@ -1160,7 +1159,7 @@ fn router_transient_status_codes_decide_the_fallback() {
     let routed_ids = |transport: &ScriptedHttp| -> Vec<String> {
         transport
             .calls
-            .borrow()
+            .lock()
             .iter()
             .map(|c| {
                 c.url
@@ -1215,18 +1214,18 @@ fn one_failing_call_does_not_cool_the_provider_for_later_calls() {
     // The first call retries and then fails with the provider's own status.
     let failed = scripted_frames(&driver, one("first")).unwrap_err();
     assert!(!failed.contains("cooldown"), "{failed}");
-    assert_eq!(transport.calls.borrow().len(), 5);
+    assert_eq!(transport.calls.lock().len(), 5);
     // A later call still reaches the provider.
     assert!(scripted_frames(&driver, one("second")).is_ok());
-    assert_eq!(transport.calls.borrow().len(), 6);
+    assert_eq!(transport.calls.lock().len(), 6);
 }
 
 /// Each attempt takes 190 s and then drops the connection, before any byte.
-struct SlowDrop(Rc<Time>, Cell<usize>);
+struct SlowDrop(Arc<Time>, AtomicUsize);
 impl HttpPort for SlowDrop {
     fn send(&self, _: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
-        self.1.set(self.1.get() + 1);
-        self.0.0.set(self.0.0.get() + 190_000);
+        self.1.fetch_add(1, Ordering::SeqCst);
+        self.0.0.fetch_add(190_000, Ordering::SeqCst);
         Box::pin(async { Err(PortError::Transport) })
     }
 }
@@ -1236,8 +1235,8 @@ fn slow_dropped_attempts_still_use_the_whole_retry_ladder() {
     // Session be229bca: one 190 s attempt spent the 180 s budget, so a
     // dropped connection was never retried. As in Codex, only the waits
     // between attempts count.
-    let time = Rc::new(Time(Cell::new(0), Cell::new(true)));
-    let transport = Rc::new(SlowDrop(time.clone(), Cell::new(0)));
+    let time = Arc::new(Time(AtomicU64::new(0), AtomicBool::new(true)));
+    let transport = Arc::new(SlowDrop(time.clone(), AtomicUsize::new(0)));
     let config = Configured {
         providers: vec![Definition {
             id: "p1".into(),
@@ -1253,7 +1252,7 @@ fn slow_dropped_attempts_still_use_the_whole_retry_ladder() {
         transport.clone(),
         time.clone(),
         time,
-        Rc::new(Mock::default()),
+        Arc::new(Mock::default()),
     )
     .with_retry_policy(RetryPolicy {
         delays_ms: vec![1000, 1000, 1000],
@@ -1261,7 +1260,7 @@ fn slow_dropped_attempts_still_use_the_whole_retry_ladder() {
     })
     .build();
     let failed = scripted_frames(&driver, call(vec![text_message(Role::User, "hi")])).unwrap_err();
-    assert_eq!(transport.1.get(), 4, "{failed}");
+    assert_eq!(transport.1.load(Ordering::SeqCst), 4, "{failed}");
     assert!(
         failed.contains("Provider connection dropped. Gave up after 4 attempts in 763 s."),
         "{failed}"
@@ -1269,14 +1268,14 @@ fn slow_dropped_attempts_still_use_the_whole_retry_ladder() {
 }
 
 /// One call on a driver whose sleeps end at once; answers the parts and the sleeps.
-fn run_sleeping(mock: &Rc<Mock>, calls: usize) -> (Vec<Part>, Vec<u64>) {
-    let time = Rc::new(Sleeps::default());
+fn run_sleeping(mock: &Arc<Mock>, calls: usize) -> (Vec<Part>, Vec<u64>) {
+    let time = Arc::new(Sleeps::default());
     let driver = with_time(mock.clone(), time.clone()).build();
     let mut parts = Vec::new();
     for _ in 0..calls {
         parts = run(&driver, vec![text_message(Role::User, "one")]);
     }
-    let sleeps = time.1.borrow().clone();
+    let sleeps = time.1.lock().clone();
     (parts, sleeps)
 }
 fn texts(parts: &[Part]) -> String {
@@ -1285,40 +1284,40 @@ fn texts(parts: &[Part]) -> String {
 
 #[test]
 fn failed_websocket_connects_retry_then_the_same_call_ends_over_http() {
-    let mock = Rc::new(Mock::default());
+    let mock = Arc::new(Mock::default());
     mock.connect_errors
-        .borrow_mut()
+        .lock()
         .extend((0..6).map(|_| PortError::Transport));
     let (parts, sleeps) = run_sleeping(&mock, 2);
     assert!(texts(&parts).contains("first"));
-    assert_eq!(mock.handshakes.get(), 6);
-    assert_eq!(mock.http.get(), 2);
+    assert_eq!(mock.handshakes.load(Ordering::SeqCst), 6);
+    assert_eq!(mock.http.load(Ordering::SeqCst), 2);
     assert_eq!(sleeps, [250, 500, 1000, 2000, 4000]);
 }
 
 #[test]
 fn dropped_websocket_streams_retry_then_the_same_call_ends_over_http() {
-    let mock = Rc::new(Mock::default());
+    let mock = Arc::new(Mock::default());
     mock.read_errors
-        .borrow_mut()
+        .lock()
         .extend((0..6).map(|_| PortError::Transport));
     let (parts, sleeps) = run_sleeping(&mock, 2);
     assert!(texts(&parts).contains("first"));
-    assert_eq!(mock.handshakes.get(), 6);
-    assert_eq!(mock.http.get(), 2);
+    assert_eq!(mock.handshakes.load(Ordering::SeqCst), 6);
+    assert_eq!(mock.http.load(Ordering::SeqCst), 2);
     assert_eq!(sleeps, [250, 500, 1000, 2000, 4000]);
 }
 
 /// The caller already got thinking, so the route retries and says that the thinking is void.
 #[test]
 fn a_socket_lost_after_thinking_is_a_visible_retry() {
-    let mock = Rc::new(Mock::default());
+    let mock = Arc::new(Mock::default());
     let thinking = json!({"type":"response.reasoning_summary_text.delta","item_id":"rs_1",
         "output_index":0,"summary_index":0,"delta":"old"});
     mock.response
-        .borrow_mut()
+        .lock()
         .extend([thinking.to_string().into_bytes(), b"lost".to_vec()]);
-    let driver = with_time(mock, Rc::new(Sleeps::default())).build();
+    let driver = with_time(mock, Arc::new(Sleeps::default())).build();
     let mut retries = Vec::new();
     run_retried(
         &driver,
@@ -1330,50 +1329,50 @@ fn a_socket_lost_after_thinking_is_a_visible_retry() {
 
 #[test]
 fn busy_websocket_upgrade_keeps_its_retry_after_across_the_switch_to_http() {
-    let mock = Rc::new(Mock::default());
+    let mock = Arc::new(Mock::default());
     mock.connect_errors
-        .borrow_mut()
+        .lock()
         .extend((0..6).map(|_| PortError::Rejected {
             status: 429,
             headers: Headers::from([("retry-after".into(), "3".into())]),
         }));
     let (parts, sleeps) = run_sleeping(&mock, 1);
     assert!(texts(&parts).contains("first"));
-    assert_eq!(mock.handshakes.get(), 6);
-    assert_eq!(mock.http.get(), 1);
+    assert_eq!(mock.handshakes.load(Ordering::SeqCst), 6);
+    assert_eq!(mock.http.load(Ordering::SeqCst), 1);
     assert_eq!(sleeps, [3000; 6]);
 }
 
 #[test]
 fn request_too_large_for_the_websocket_goes_to_http_at_once() {
     for read in [false, true] {
-        let mock = Rc::new(Mock::default());
+        let mock = Arc::new(Mock::default());
         let errors = if read {
             &mock.read_errors
         } else {
             &mock.send_errors
         };
-        errors.borrow_mut().push_back(PortError::LimitExceeded);
+        errors.lock().push_back(PortError::LimitExceeded);
         let (parts, sleeps) = run_sleeping(&mock, 2);
         assert!(texts(&parts).contains("first"));
-        assert_eq!(mock.handshakes.get(), 1);
-        assert_eq!(mock.http.get(), 2);
+        assert_eq!(mock.handshakes.load(Ordering::SeqCst), 1);
+        assert_eq!(mock.http.load(Ordering::SeqCst), 2);
         assert!(sleeps.is_empty(), "{sleeps:?}");
     }
 }
 
 #[test]
 fn paired_result_continues_the_stamped_assistant_reply() {
-    let mock = Rc::new(Mock::default());
+    let mock = Arc::new(Mock::default());
     let driver = driver(mock.clone());
     let mut history = vec![text_message(Role::User, "one")];
     let mut reply = terminal("first");
     reply["response"]["output"] = json!([{"type":"function_call","name":"py3","id":"fc_1","call_id":"call_1","arguments":"{}"}]);
     mock.response
-        .borrow_mut()
+        .lock()
         .push_back(serde_json::to_vec(&reply).unwrap());
     let parts = run(&driver, history.clone());
-    mock.response.borrow_mut().clear();
+    mock.response.lock().clear();
     let Content::ToolCall(call) = &parts[0].content else {
         panic!("expected a tool call")
     };
@@ -1398,7 +1397,7 @@ fn paired_result_continues_the_stamped_assistant_reply() {
         ],
     ));
     run(&driver, history);
-    let sent = mock.sent.borrow();
+    let sent = mock.sent.lock();
     assert_eq!(sent[1]["previous_response_id"], "resp_first");
     assert_eq!(
         sent[1]["input"],
@@ -1408,19 +1407,19 @@ fn paired_result_continues_the_stamped_assistant_reply() {
 
 #[test]
 fn http_unsupported_encoding_retries_identical_plain_body_once() {
-    let mock = Rc::new(Mock::default());
-    mock.reject.set(true);
-    mock.reject_encoding.set(true);
+    let mock = Arc::new(Mock::default());
+    mock.reject.store(true, Ordering::SeqCst);
+    mock.reject_encoding.store(true, Ordering::SeqCst);
     let driver = driver(mock.clone());
     run(&driver, vec![text_message(Role::User, "abc".repeat(4096))]);
-    assert_eq!(mock.http.get(), 2);
-    let bodies = mock.sent_bodies.borrow();
+    assert_eq!(mock.http.load(Ordering::SeqCst), 2);
+    let bodies = mock.sent_bodies.lock();
     assert_eq!(bodies[0], bodies[1]);
 }
 
 #[test]
 fn changed_history_replays_the_whole_transcript() {
-    let mock = Rc::new(Mock::default());
+    let mock = Arc::new(Mock::default());
     let driver = driver(mock.clone());
     let answer = run(&driver, vec![text_message(Role::User, "one")]);
     run(
@@ -1431,7 +1430,7 @@ fn changed_history_replays_the_whole_transcript() {
             text_message(Role::User, "next"),
         ],
     );
-    let sent = mock.sent.borrow();
+    let sent = mock.sent.lock();
     assert!(sent[1].get("previous_response_id").is_none());
     assert_eq!(sent[1]["input"].as_array().unwrap().len(), 3);
 }
@@ -1502,8 +1501,8 @@ fn partial_or_duplicate_tool_results_never_advance_the_cursor() {
 fn settled_upload_turn_mark_keeps_the_cursor_only_for_identical_pixels() {
     use vis_llm_providers::canonical::MessageKind;
     for (changed, reject) in [(false, false), (true, false), (false, true)] {
-        let mock = Rc::new(Mock::default());
-        mock.reject_cursor.set(reject);
+        let mock = Arc::new(Mock::default());
+        mock.reject_cursor.store(reject, Ordering::SeqCst);
         let driver = driver(mock.clone());
         let mut user = text_message(Role::User, "one").with_kind(MessageKind::UserRequest);
         user.parts.push(
@@ -1533,7 +1532,7 @@ fn settled_upload_turn_mark_keeps_the_cursor_only_for_identical_pixels() {
                 break;
             }
         }
-        let sent = mock.sent.borrow();
+        let sent = mock.sent.lock();
         assert_eq!(sent[1]["previous_response_id"].is_string(), !changed);
         assert_eq!(
             sent[1]["input"].as_array().unwrap().len(),

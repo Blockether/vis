@@ -1,6 +1,6 @@
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::rc::Rc;
+use std::sync::Arc;
 use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request,
     ports::Readiness,
@@ -109,14 +109,14 @@ fn overview_counts_only_unread_sessions_as_stopped() {
             ..Config::default()
         },
         Ports {
-            clock: Rc::new(ManualClock::default()),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::default()),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
-            store: Rc::new(Host),
-            events: Rc::new(Running::default()),
+            store: Arc::new(Host),
+            events: Arc::new(Running::default()),
             ..Services::default()
         },
     );

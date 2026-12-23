@@ -9,8 +9,8 @@ mod tests;
 use super::*;
 use crate::host::extensions::loose_review::{self, worker};
 use crate::server::Canonical;
-use std::{cell::RefCell, collections::VecDeque};
-use vis_codec::etag::sha256_hex;
+use std::collections::VecDeque;
+use vis_codec::{etag::sha256_hex, lock::Lock};
 use vis_guest::native::{CallbackCancel, HostCalls, HostFailure, HostRequest};
 use vis_guest::{
     HostResult,
@@ -27,23 +27,39 @@ struct Identity {
     source: String,
 }
 
-#[derive(Default)]
 struct Cache {
     epoch: u64,
     declarations: VecDeque<(Identity, Value, usize)>,
     bytes: usize,
 }
 
-thread_local! {
-    static CACHE: RefCell<Cache> = RefCell::default();
-}
+static CACHE: Lock<Cache> = Lock::new(Cache {
+    epoch: 0,
+    declarations: VecDeque::new(),
+    bytes: 0,
+});
 
 pub(in crate::host) fn clear() {
-    CACHE.with_borrow_mut(|cache| {
-        cache.epoch = cache.epoch.wrapping_add(1);
-        cache.declarations.clear();
-        cache.bytes = 0;
-    });
+    let mut cache = CACHE.lock();
+    cache.epoch = cache.epoch.wrapping_add(1);
+    cache.declarations.clear();
+    cache.bytes = 0;
+}
+
+/// Keep a declaration, unless a reload cleared the cache after `epoch`.
+fn remember(epoch: u64, key: Identity, value: Value, size: usize) {
+    let mut cache = CACHE.lock();
+    if cache.epoch != epoch {
+        return;
+    }
+    while cache.declarations.len() >= 256 || cache.bytes + size > 32 * 1024 * 1024 {
+        let Some((_, _, removed)) = cache.declarations.pop_front() else {
+            break;
+        };
+        cache.bytes -= removed;
+    }
+    cache.bytes += size;
+    cache.declarations.push_back((key, value, size));
 }
 
 pub(super) struct NoCalls;
@@ -272,7 +288,7 @@ pub(super) async fn pick(
         return Ok((vec![], vec![]));
     };
     let config = Config::read(
-        Rc::new(NativeConfigFiles::default()),
+        Arc::new(NativeConfigFiles::default()),
         ConfigPaths {
             home: text(home)?.into(),
             root: session_root.map(text).transpose()?.map(str::to_owned),
@@ -318,7 +334,7 @@ pub(super) async fn pick(
         .map_err(io::Error::other)??
     };
     let mut selected = BTreeMap::new();
-    let epoch = CACHE.with_borrow(|cache| cache.epoch);
+    let epoch = CACHE.lock().epoch;
     let interpreter_identity = interpreter::approval_version(runtime);
     let mut rows = Vec::new();
     for source in sources {
@@ -336,13 +352,12 @@ pub(super) async fn pick(
                 continue;
             }
         };
-        let cached = CACHE.with_borrow(|cache| {
-            cache
-                .declarations
-                .iter()
-                .find(|row| row.0 == key)
-                .map(|row| row.1.clone())
-        });
+        let cached = CACHE
+            .lock()
+            .declarations
+            .iter()
+            .find(|row| row.0 == key)
+            .map(|row| row.1.clone());
         rows.push((key, snapshot, cached));
     }
     // Each unknown file needs its own process. Read them at the same time.
@@ -372,21 +387,7 @@ pub(super) async fn pick(
                 }
             };
             let size = serde_json::to_vec(&value)?.len();
-            CACHE.with_borrow_mut(|cache| {
-                if cache.epoch != epoch {
-                    return;
-                }
-                while cache.declarations.len() >= 256 || cache.bytes + size > 32 * 1024 * 1024 {
-                    let Some((_, _, removed)) = cache.declarations.pop_front() else {
-                        break;
-                    };
-                    cache.bytes -= removed;
-                }
-                cache.bytes += size;
-                cache
-                    .declarations
-                    .push_back((key.clone(), value.clone(), size));
-            });
+            remember(epoch, key.clone(), value.clone(), size);
             value
         };
         let Some(name) = snapshot.declaration["name"].as_str() else {

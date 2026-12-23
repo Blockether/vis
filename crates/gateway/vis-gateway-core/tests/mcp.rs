@@ -1,9 +1,12 @@
 use serde_json::{Value, json};
 use std::{
-    cell::{Cell, RefCell},
     collections::BTreeMap,
-    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
 };
+use vis_codec::lock::Lock;
 use vis_gateway_core::{
     ApiError, Body, Config, Gateway, Ports, Request,
     mcp::{Catalog, Connection, Definition, Host, MemoryHost, Registry},
@@ -15,7 +18,7 @@ use vis_gateway_core::{
 use vis_testkit::assert_schema;
 
 #[derive(Default)]
-struct Fixture(MemoryHost, Cell<usize>);
+struct Fixture(MemoryHost, AtomicUsize);
 
 impl Host for Fixture {
     fn definitions(&self, owner: SettingOwner) -> ApiFuture<'_, Vec<Definition>> {
@@ -24,9 +27,9 @@ impl Host for Fixture {
     fn write(&self, owner: SettingOwner, name: String, def: Option<Value>) -> ApiFuture<'_, ()> {
         self.0.write(owner, name, def)
     }
-    fn connect(&self, def: Definition) -> ApiFuture<'_, Rc<dyn Connection>> {
+    fn connect(&self, def: Definition) -> ApiFuture<'_, Arc<dyn Connection>> {
         Box::pin(async move {
-            self.1.set(self.1.get() + 1);
+            self.1.fetch_add(1, Ordering::SeqCst);
             let needed = def.spec["url"] == "http://127.0.0.1/auth";
             let tools = if needed {
                 vec![]
@@ -36,22 +39,22 @@ impl Host for Fixture {
                     json!({"name":"private","_meta":{"ui":{"visibility":["model"]}}}),
                 ]
             };
-            Ok(Rc::new(Peer(Catalog {
+            Ok(Arc::new(Peer(Catalog {
                 tools,
                 needs_auth: needed,
                 ..Catalog::default()
-            })) as Rc<dyn Connection>)
+            })) as Arc<dyn Connection>)
         })
     }
 }
 
 #[derive(Default)]
-struct FirstConnectWaits(Cell<bool>);
+struct FirstConnectWaits(AtomicBool);
 
 impl Host for FirstConnectWaits {
-    fn connect(&self, _: Definition) -> ApiFuture<'_, Rc<dyn Connection>> {
-        if self.0.replace(true) {
-            Box::pin(async { Ok(Rc::new(Peer(Catalog::default())) as Rc<dyn Connection>) })
+    fn connect(&self, _: Definition) -> ApiFuture<'_, Arc<dyn Connection>> {
+        if self.0.swap(true, Ordering::SeqCst) {
+            Box::pin(async { Ok(Arc::new(Peer(Catalog::default())) as Arc<dyn Connection>) })
         } else {
             Box::pin(std::future::pending())
         }
@@ -64,7 +67,7 @@ fn a_cancelled_stdio_start_does_not_hold_the_link_open() {
         future::Future,
         task::{Context, Poll, Waker},
     };
-    let registry = Registry::new(Rc::new(FirstConnectWaits::default()));
+    let registry = Registry::new(Arc::new(FirstConnectWaits::default()));
     let owner = SettingOwner::Global;
     let def = Definition {
         name: "fixture".into(),
@@ -89,8 +92,8 @@ fn a_cancelled_stdio_start_does_not_hold_the_link_open() {
 #[derive(Default)]
 struct RestartHost {
     definitions: MemoryHost,
-    opened: Cell<usize>,
-    calls: Rc<Cell<usize>>,
+    opened: AtomicUsize,
+    calls: Arc<AtomicUsize>,
     fail_handshake: bool,
 }
 
@@ -98,21 +101,21 @@ impl Host for RestartHost {
     fn definitions(&self, owner: SettingOwner) -> ApiFuture<'_, Vec<Definition>> {
         self.definitions.definitions(owner)
     }
-    fn connect(&self, _: Definition) -> ApiFuture<'_, Rc<dyn Connection>> {
-        let first = self.opened.get() == 0;
-        self.opened.set(self.opened.get() + 1);
+    fn connect(&self, _: Definition) -> ApiFuture<'_, Arc<dyn Connection>> {
+        let first = self.opened.load(Ordering::SeqCst) == 0;
+        self.opened.fetch_add(1, Ordering::SeqCst);
         let calls = self.calls.clone();
         let fail = self.fail_handshake;
         Box::pin(async move {
             if first && fail {
                 return Err(ApiError::new(503, "mcp/unavailable", "Handshake failed."));
             }
-            Ok(Rc::new(RestartPeer {
+            Ok(Arc::new(RestartPeer {
                 catalog: Catalog::default(),
                 is_first: first,
-                closed: Cell::new(false),
+                closed: AtomicBool::new(false),
                 calls,
-            }) as Rc<dyn Connection>)
+            }) as Arc<dyn Connection>)
         })
     }
 }
@@ -120,21 +123,21 @@ impl Host for RestartHost {
 struct RestartPeer {
     catalog: Catalog,
     is_first: bool,
-    closed: Cell<bool>,
-    calls: Rc<Cell<usize>>,
+    closed: AtomicBool,
+    calls: Arc<AtomicUsize>,
 }
 impl Connection for RestartPeer {
     fn catalog(&self) -> &Catalog {
         &self.catalog
     }
     fn is_closed(&self) -> bool {
-        self.closed.get()
+        self.closed.load(Ordering::SeqCst)
     }
     fn call<'a>(&'a self, _: &'a str, _: Value) -> ApiFuture<'a, Value> {
         Box::pin(async move {
-            self.calls.set(self.calls.get() + 1);
+            self.calls.fetch_add(1, Ordering::SeqCst);
             if self.is_first {
-                self.closed.set(true);
+                self.closed.store(true, Ordering::SeqCst);
                 return Err(ApiError::new(
                     400,
                     "mcp/timeout",
@@ -148,7 +151,7 @@ impl Connection for RestartPeer {
 
 #[test]
 fn background_reconcile_repairs_global_links_but_respects_kill_and_scope() {
-    let host = Rc::new(RestartHost {
+    let host = Arc::new(RestartHost {
         fail_handshake: true,
         ..Default::default()
     });
@@ -168,13 +171,13 @@ fn background_reconcile_repairs_global_links_but_respects_kill_and_scope() {
     ))
     .unwrap();
     ready(registry.reconcile_global()).unwrap();
-    assert_eq!(host.opened.get(), 1);
+    assert_eq!(host.opened.load(Ordering::SeqCst), 1);
     ready(registry.reconcile_global()).unwrap();
     let def = ready(registry.own(&owner)).unwrap().remove(&name).unwrap();
     let summary = || registry.summary(std::slice::from_ref(&owner), &owner, &def, "global");
     assert_eq!(summary()["is_connected"], true);
     ready(registry.reconcile_global()).unwrap();
-    assert_eq!(host.opened.get(), 2);
+    assert_eq!(host.opened.load(Ordering::SeqCst), 2);
     ready(host.definitions.write(owner.clone(), name.clone(), None)).unwrap();
     ready(registry.reconcile_global()).unwrap();
     assert_eq!(summary()["is_connected"], false);
@@ -184,16 +187,16 @@ fn background_reconcile_repairs_global_links_but_respects_kill_and_scope() {
     )
     .unwrap();
     ready(registry.reconcile_global()).unwrap();
-    assert_eq!(host.opened.get(), 3);
+    assert_eq!(host.opened.load(Ordering::SeqCst), 3);
     ready(registry.disconnect(owner.clone(), name, true));
     ready(registry.reconcile_global()).unwrap();
-    assert_eq!(host.opened.get(), 3);
+    assert_eq!(host.opened.load(Ordering::SeqCst), 3);
     assert_eq!(summary()["is_killed"], true);
 }
 
 #[test]
 fn a_closed_connection_is_replaced_without_retrying_the_failed_request() {
-    let host = Rc::new(RestartHost::default());
+    let host = Arc::new(RestartHost::default());
     let registry = Registry::new(host.clone());
     let owner = SettingOwner::Global;
     let name = "fixture";
@@ -206,7 +209,13 @@ fn a_closed_connection_is_replaced_without_retrying_the_failed_request() {
     let owners = std::slice::from_ref(&owner);
     let call = || ready(registry.call(owners, name, "resources/list", json!({}), false));
     assert!(call().is_err());
-    assert_eq!((host.opened.get(), host.calls.get()), (1, 1));
+    assert_eq!(
+        (
+            host.opened.load(Ordering::SeqCst),
+            host.calls.load(Ordering::SeqCst)
+        ),
+        (1, 1)
+    );
     let def = ready(registry.effective(owners))
         .unwrap()
         .remove(name)
@@ -216,12 +225,18 @@ fn a_closed_connection_is_replaced_without_retrying_the_failed_request() {
     assert_eq!(row["status"], "unhealthy");
     assert_eq!(row["is_connected"], false);
     assert_eq!(call().unwrap(), json!({"resources": []}));
-    assert_eq!((host.opened.get(), host.calls.get()), (2, 2));
+    assert_eq!(
+        (
+            host.opened.load(Ordering::SeqCst),
+            host.calls.load(Ordering::SeqCst)
+        ),
+        (2, 2)
+    );
 }
 
 #[test]
 fn a_failed_handshake_does_not_block_the_next_request() {
-    let host = Rc::new(RestartHost {
+    let host = Arc::new(RestartHost {
         fail_handshake: true,
         ..Default::default()
     });
@@ -243,9 +258,21 @@ fn a_failed_handshake_does_not_block_the_next_request() {
         ))
     };
     assert!(call().is_err());
-    assert_eq!((host.opened.get(), host.calls.get()), (1, 0));
+    assert_eq!(
+        (
+            host.opened.load(Ordering::SeqCst),
+            host.calls.load(Ordering::SeqCst)
+        ),
+        (1, 0)
+    );
     assert_eq!(call().unwrap(), json!({"resources": []}));
-    assert_eq!((host.opened.get(), host.calls.get()), (2, 1));
+    assert_eq!(
+        (
+            host.opened.load(Ordering::SeqCst),
+            host.calls.load(Ordering::SeqCst)
+        ),
+        (2, 1)
+    );
 }
 
 struct Peer(Catalog);
@@ -264,13 +291,13 @@ fn setup() -> Gateway {
     Gateway::with_services(
         Config::default(),
         Ports {
-            clock: Rc::new(ManualClock::default()),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::default()),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
-            mcp: Rc::new(Registry::new(Rc::new(Fixture::default()))),
+            mcp: Arc::new(Registry::new(Arc::new(Fixture::default()))),
             ..Services::default()
         },
     )
@@ -456,20 +483,13 @@ fn probe_asks_for_oauth_without_writing_and_missing_flow_is_typed() {
 
 #[derive(Default)]
 struct Scopes {
-    values: RefCell<BTreeMap<SettingOwner, Settings>>,
-    reject_write: Cell<bool>,
+    values: Lock<BTreeMap<SettingOwner, Settings>>,
+    reject_write: AtomicBool,
 }
 
 impl Store for Scopes {
     fn settings_read(&self, owner: SettingOwner) -> StoreFuture<'_, Settings> {
-        Box::pin(async move {
-            Ok(self
-                .values
-                .borrow()
-                .get(&owner)
-                .cloned()
-                .unwrap_or_default())
-        })
+        Box::pin(async move { Ok(self.values.lock().get(&owner).cloned().unwrap_or_default()) })
     }
 
     fn settings_write(
@@ -479,9 +499,9 @@ impl Store for Scopes {
         changes: SettingChanges,
     ) -> StoreFuture<'_, Settings> {
         Box::pin(async move {
-            let mut rows = self.values.borrow_mut();
+            let mut rows = self.values.lock();
             let values = rows.entry(owner).or_default();
-            if self.reject_write.replace(false) {
+            if self.reject_write.swap(false, Ordering::SeqCst) {
                 values.insert("sounds".into(), json!(false));
             }
             if *values != expected {
@@ -504,11 +524,11 @@ impl Store for Scopes {
 
 #[test]
 fn scoped_definitions_keep_the_pinned_keys_and_reveal_inherited_rows() {
-    let store = Rc::new(Scopes::default());
+    let store = Arc::new(Scopes::default());
     let group = SettingOwner::Session("outer".into());
     let session = SettingOwner::Session("session".into());
     let owners = [SettingOwner::Global, group.clone(), session.clone()];
-    let host = Rc::new(MemoryHost::default());
+    let host = Arc::new(MemoryHost::default());
     let make = || Registry::new(host.clone()).with_scoped_store(store.clone());
     let registry = make();
     let group_spec = json!({"transport":"stdio","command":"group"});
@@ -526,7 +546,7 @@ fn scoped_definitions_keep_the_pinned_keys_and_reveal_inherited_rows() {
         ]),
     ))
     .unwrap();
-    store.reject_write.set(true);
+    store.reject_write.store(true, Ordering::SeqCst);
     ready(registry.write(group.clone(), "local-tool".into(), Some(group_spec.clone()))).unwrap();
     let group_settings = ready(store.settings_read(group.clone())).unwrap();
     assert_eq!(group_settings.len(), 3);
@@ -574,7 +594,7 @@ fn scoped_definitions_keep_the_pinned_keys_and_reveal_inherited_rows() {
 
 #[test]
 fn project_servers_connect_once_per_session_and_refresh_after_edits() {
-    let host = Rc::new(Fixture::default());
+    let host = Arc::new(Fixture::default());
     let registry = Registry::new(host.clone());
     let group = SettingOwner::Project("project".into());
     let scope = |id: &str| {
@@ -595,12 +615,12 @@ fn project_servers_connect_once_per_session_and_refresh_after_edits() {
     assert_eq!(list("first")["tools"][0]["name"], name);
     list("first");
     list("second");
-    assert_eq!(host.1.get(), 2);
+    assert_eq!(host.1.load(Ordering::SeqCst), 2);
     ready(registry.release_session("first"));
     list("second");
-    assert_eq!(host.1.get(), 2);
+    assert_eq!(host.1.load(Ordering::SeqCst), 2);
     list("first");
-    assert_eq!(host.1.get(), 3);
+    assert_eq!(host.1.load(Ordering::SeqCst), 3);
     ready(registry.write(
         group.clone(),
         name.into(),
@@ -609,7 +629,7 @@ fn project_servers_connect_once_per_session_and_refresh_after_edits() {
     .unwrap();
     list("first");
     list("second");
-    assert_eq!(host.1.get(), 5);
+    assert_eq!(host.1.load(Ordering::SeqCst), 5);
 }
 
 // An edit from a client cannot read the saved env values. It names the values to keep,

@@ -2,14 +2,14 @@
 
 use serde_json::{Value, json};
 use std::{
-    cell::RefCell,
     future::poll_fn,
-    rc::Rc,
+    sync::Arc,
     task::{Context, Poll, Waker},
     time::Duration,
 };
 use tokio::time::{Instant, sleep_until, timeout};
 use vis_codec::base64::base64_encode;
+use vis_codec::lock::Lock;
 use vis_gateway_core::{
     events::{ByteStream, ExtensionSession},
     ports::LocalBoxFuture,
@@ -175,7 +175,7 @@ impl Table {
 }
 
 #[derive(Clone, Default)]
-pub(super) struct Streams(Rc<RefCell<Table>>);
+pub(super) struct Streams(Arc<Lock<Table>>);
 
 /// Release a reservation if an open is interrupted before it can reply.
 struct Reservation<'a> {
@@ -187,7 +187,7 @@ struct Reservation<'a> {
 impl Drop for Reservation<'_> {
     fn drop(&mut self) {
         if !self.keep {
-            self.table.0.borrow_mut().remove(self.id);
+            self.table.0.lock().remove(self.id);
         }
     }
 }
@@ -249,7 +249,7 @@ impl Streams {
                 if matches!(door, Door::Read) {
                     self.read(call, id).await
                 } else {
-                    let mut table = self.0.borrow_mut();
+                    let mut table = self.0.lock();
                     if table.row(id).is_some_and(|row| row.owner == call) {
                         table.remove(id);
                     }
@@ -265,7 +265,7 @@ impl Streams {
         source: impl Future<Output = (u16, &'static str, Source)>,
     ) -> HostResult {
         let id = {
-            let mut table = self.0.borrow_mut();
+            let mut table = self.0.lock();
             if table.rows.len() >= MAX_STREAMS || table.next == MAX_ID {
                 return fault(
                     "stream-limit",
@@ -297,8 +297,8 @@ impl Streams {
             return fault("service-error", "The source stream did not open in time.");
         };
         {
-            let weak = Rc::downgrade(&self.0);
-            let mut table = self.0.borrow_mut();
+            let weak = Arc::downgrade(&self.0);
+            let mut table = self.0.lock();
             let Some(row) = table.row(id) else {
                 return unavailable();
             };
@@ -309,7 +309,7 @@ impl Streams {
                 loop {
                     sleep_until(until).await;
                     let Some(table) = weak.upgrade() else { break };
-                    let mut table = table.borrow_mut();
+                    let mut table = table.lock();
                     let Some(row) = table.row(id) else { break };
                     until = row.last_demand + IDLE;
                     if until <= Instant::now() {
@@ -329,7 +329,7 @@ impl Streams {
 
     async fn read(&self, call: CallId, id: u64) -> HostResult {
         let deadline = {
-            let mut table = self.0.borrow_mut();
+            let mut table = self.0.lock();
             let Some(row) = table
                 .row(id)
                 .filter(|row| row.owner == call && !row.reading && row.source.is_some())
@@ -343,7 +343,7 @@ impl Streams {
         let result = tokio::time::timeout_at(
             deadline.min(Instant::now() + READ),
             poll_fn(|cx| {
-                let mut table = self.0.borrow_mut();
+                let mut table = self.0.lock();
                 match table.row(id) {
                     Some(row) => row.poll_chunk(cx).map(Some),
                     None => Poll::Ready(None),
@@ -351,7 +351,7 @@ impl Streams {
             }),
         )
         .await;
-        let mut table = self.0.borrow_mut();
+        let mut table = self.0.lock();
         let Some(row) = table.row(id) else {
             return unavailable();
         };
@@ -374,7 +374,7 @@ impl Streams {
 
     pub(super) fn close_call(&self, owner: Option<&CallId>) {
         self.0
-            .borrow_mut()
+            .lock()
             .rows
             .retain(|row| owner.is_some_and(|call| *call != row.owner));
     }
@@ -426,7 +426,7 @@ mod tests {
     }
 
     fn supply(streams: &Streams, item: Option<Result<Vec<u8>, ()>>) {
-        let mut table = streams.0.borrow_mut();
+        let mut table = streams.0.lock();
         let Source::Script(items) = table.row(1).unwrap().source.as_mut().unwrap() else {
             panic!("expected script")
         };
@@ -484,7 +484,7 @@ mod tests {
                     })
                     .await;
                     streams.close_call(Some(&call));
-                    assert!(streams.0.borrow().rows.is_empty());
+                    assert!(streams.0.lock().rows.is_empty());
                     // The pump suppresses the reverse reply when it cancels this call.
                     assert_eq!(
                         &rows.next().unwrap()["guest"],
@@ -567,7 +567,7 @@ mod tests {
             HostResult::Error { .. }
         ));
         streams.close_call(Some(&call));
-        assert!(streams.0.borrow().rows.is_empty());
+        assert!(streams.0.lock().rows.is_empty());
         let HostResult::Value { value } = streams
             .open(call, async {
                 (200, "text/event-stream", Source::Script(VecDeque::new()))

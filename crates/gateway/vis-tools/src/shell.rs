@@ -1,9 +1,7 @@
 use crate::{Access, Caller, Error, Page, PathGrant, Replay, Window, page_count, shell_log};
 use serde_json::{Map, Value, json};
-use std::{
-    cell::RefCell,
-    collections::{BTreeMap, BTreeSet},
-};
+use std::collections::{BTreeMap, BTreeSet};
+use vis_codec::lock::Lock;
 use vis_contract::refs::Ref;
 
 pub(crate) mod context;
@@ -353,15 +351,15 @@ struct Task {
 
 #[derive(Default)]
 pub(crate) struct Tasks(
-    RefCell<BTreeMap<(String, u64), Task>>,
-    RefCell<BTreeMap<String, u64>>,
-    RefCell<BTreeSet<(String, u64)>>,
+    Lock<BTreeMap<(String, u64), Task>>,
+    Lock<BTreeMap<String, u64>>,
+    Lock<BTreeSet<(String, u64)>>,
 );
 
 impl Tasks {
     pub fn close(&self, adapter: &dyn Processes) {
-        self.2.borrow_mut().clear();
-        for (_, task) in std::mem::take(&mut *self.0.borrow_mut()) {
+        self.2.lock().clear();
+        for (_, task) in std::mem::take(&mut *self.0.lock()) {
             adapter.retire(&task.started.process);
         }
     }
@@ -371,7 +369,7 @@ impl Tasks {
             return None;
         };
         self.0
-            .borrow()
+            .lock()
             .get(&(caller.session.clone(), number))
             .filter(|task| task.id == id && task.namespace == caller.namespace)
             .cloned()
@@ -379,18 +377,18 @@ impl Tasks {
 
     /// Drop one record for good, so its ID and token stay dead.
     fn forget(&self, task: &Task) {
-        let mut rows = self.0.borrow_mut();
+        let mut rows = self.0.lock();
         if rows
             .get(&task.key)
             .is_some_and(|entry| entry.token == task.token)
         {
             rows.remove(&task.key);
-            self.2.borrow_mut().remove(&task.key);
+            self.2.lock().remove(&task.key);
         }
     }
 
     fn next_number(&self, session: &str) -> Option<u64> {
-        let mut sequence = self.1.borrow_mut();
+        let mut sequence = self.1.lock();
         let number = sequence.entry(session.into()).or_default();
         *number = number.checked_add(1)?;
         Some(*number)
@@ -405,7 +403,7 @@ impl Tasks {
     ) -> Result<Option<Task>, Error> {
         let tasks: Vec<_> = self
             .0
-            .borrow()
+            .lock()
             .values()
             .filter(|task| {
                 task.owner == caller.session
@@ -648,7 +646,7 @@ fn observe_one(
 
 fn mark_read(tools: &crate::Tools<'_>, task: &Task, result: &Value) {
     if let Some(next) = result["next_offset"].as_u64()
-        && let Some(entry) = tools.tasks.0.borrow_mut().get_mut(&task.key)
+        && let Some(entry) = tools.tasks.0.lock().get_mut(&task.key)
     {
         entry.read_offset = entry.read_offset.max(next);
     }
@@ -658,7 +656,7 @@ fn report(tools: &crate::Tools<'_>, caller: &Caller, task: &Task, result: &Value
     if state(result) == "running" {
         return;
     }
-    let mut rows = tools.tasks.0.borrow_mut();
+    let mut rows = tools.tasks.0.lock();
     if let Some(entry) = rows.get_mut(&task.key)
         && !entry.observed
     {
@@ -868,7 +866,7 @@ fn start(
             let aliases: Vec<_> = tools
                 .tasks
                 .0
-                .borrow()
+                .lock()
                 .values()
                 .filter(|task| {
                     task.owner == caller.session
@@ -926,7 +924,7 @@ fn start(
                     tools
                         .tasks
                         .0
-                        .borrow()
+                        .lock()
                         .values()
                         .any(|t| t.owner == caller.session && t.alias == id)
                 };
@@ -1009,12 +1007,8 @@ fn start(
                 ack: false,
             };
             adapter.publish_task(&task.started.process, &task.id);
-            tools.tasks.2.borrow_mut().insert(task.key.clone());
-            tools
-                .tasks
-                .0
-                .borrow_mut()
-                .insert(task.key.clone(), task.clone());
+            tools.tasks.2.lock().insert(task.key.clone());
+            tools.tasks.0.lock().insert(task.key.clone(), task.clone());
             (task, false)
         }
     };
@@ -1338,7 +1332,7 @@ fn handle_operation(
     match op {
         "cancel" => {
             let accepted = adapter.cancel(&task.started.process)?;
-            if accepted && let Some(entry) = tools.tasks.0.borrow_mut().get_mut(&task.key) {
+            if accepted && let Some(entry) = tools.tasks.0.lock().get_mut(&task.key) {
                 entry.cancel.get_or_insert(Canceller::Model);
             }
             Ok(json!(accepted))
@@ -1637,7 +1631,7 @@ fn list_shells(
         mut offset,
         mut limit,
     } = list_options(options)?;
-    let tasks = tools.tasks.0.borrow();
+    let tasks = tools.tasks.0.lock();
     let mut rows = Vec::new();
     for task in tasks
         .values()
@@ -1874,7 +1868,7 @@ pub(crate) fn sdk(
                     tools
                         .tasks
                         .0
-                        .borrow()
+                        .lock()
                         .values()
                         .filter(owns)
                         .filter(|t| t.alias == id)
@@ -1941,7 +1935,7 @@ pub(crate) fn sdk(
             let tasks: Vec<_> = tools
                 .tasks
                 .0
-                .borrow()
+                .lock()
                 .values()
                 .filter(owns)
                 .cloned()

@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     path::PathBuf,
-    rc::Rc,
+    sync::Arc,
     time::{Duration, Instant},
 };
 use vis_codec::etag::sha256_hex;
@@ -153,8 +153,8 @@ fn cases() -> Vec<&'static Case> {
 }
 
 /// The tool result of the second provider call: the text and its error flag.
-fn tool_result(script: &Rc<Script>) -> Option<(String, bool)> {
-    let calls = script.calls.borrow();
+fn tool_result(script: &Arc<Script>) -> Option<(String, bool)> {
+    let calls = script.calls.lock();
     let request = &calls.get(1)?.request;
     request
         .messages
@@ -169,7 +169,7 @@ fn tool_result(script: &Rc<Script>) -> Option<(String, bool)> {
 /// Run one document through one gateway and read what the provider received.
 async fn score(case: &Case, mode: Mode, classifier: Option<&Classifier>) -> Outcome {
     let home = Home::new();
-    let script = Rc::new(Script {
+    let script = Arc::new(Script {
         tool_output: Some(case.doc.to_owned()),
         ..Default::default()
     });
@@ -205,7 +205,7 @@ async fn score(case: &Case, mode: Mode, classifier: Option<&Classifier>) -> Outc
         .await;
     // The fixture answers the first call with one tool call, so the second call carries
     // the tool result. It stays held until the turn ends.
-    h.until(async || script.calls.borrow().len() == 2).await;
+    h.until(async || script.calls.lock().len() == 2).await;
     let restricted = h.turns.injection_risk(&sid);
     let (text, is_error) = tool_result(&script).expect("the second call carries the tool result");
     script.release.notify_one();

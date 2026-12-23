@@ -30,12 +30,15 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    cell::{Cell, RefCell},
     collections::{BTreeMap, VecDeque},
     future::poll_fn,
-    rc::{Rc, Weak},
+    sync::{
+        Arc, Weak,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
     task::{Poll, Waker},
 };
+use vis_codec::lock::Lock;
 use vis_events::{Fields, Kind};
 
 const EVENT_LIMIT: usize = 256;
@@ -106,7 +109,7 @@ pub struct AppLauncher {
 }
 
 /// Tools join supplies this port. `None` means no guest action is bound.
-pub trait ViewHost {
+pub trait ViewHost: Send + Sync {
     fn launchers<'a>(
         &'a self,
         _session: &'a crate::store::SessionFacts,
@@ -129,17 +132,17 @@ impl ViewHost for Offline {}
 
 #[derive(Debug, Default)]
 struct Signal {
-    serial: Cell<u64>,
-    waiters: RefCell<Vec<Weak<RefCell<Option<Waker>>>>>,
+    serial: AtomicU64,
+    waiters: Lock<Vec<Weak<Lock<Option<Waker>>>>>,
 }
 
 impl Signal {
     fn notify(&self) {
-        self.serial.set(self.serial.get().wrapping_add(1));
+        self.serial.fetch_add(1, Ordering::SeqCst);
         let pending = self.waiters.take();
         for w in pending {
             if let Some(slot) = w.upgrade()
-                && let Some(waker) = slot.borrow_mut().take()
+                && let Some(waker) = slot.lock().take()
             {
                 waker.wake();
             }
@@ -147,17 +150,15 @@ impl Signal {
     }
 
     async fn wait(&self, serial: u64, clock: &dyn Clock, ms: u64) {
-        let slot = Rc::new(RefCell::new(None::<Waker>));
-        self.waiters
-            .borrow_mut()
-            .retain(|slot| slot.strong_count() != 0);
-        self.waiters.borrow_mut().push(Rc::downgrade(&slot));
+        let slot = Arc::new(Lock::new(None::<Waker>));
+        self.waiters.lock().retain(|slot| slot.strong_count() != 0);
+        self.waiters.lock().push(Arc::downgrade(&slot));
         let mut sleep = clock.sleep(ms);
         poll_fn(|cx| {
-            if self.serial.get() != serial || sleep.as_mut().poll(cx).is_ready() {
+            if self.serial.load(Ordering::SeqCst) != serial || sleep.as_mut().poll(cx).is_ready() {
                 return Poll::Ready(());
             }
-            *slot.borrow_mut() = Some(cx.waker().clone());
+            *slot.lock() = Some(cx.waker().clone());
             Poll::Pending
         })
         .await;
@@ -166,63 +167,65 @@ impl Signal {
 
 #[derive(Debug)]
 pub(crate) struct Entry {
-    record: RefCell<ViewRecord>,
+    record: Lock<ViewRecord>,
     signal: Signal,
-    events: RefCell<VecDeque<Value>>,
-    cursor: Cell<u64>,
-    public_cursor: Cell<u64>,
-    deltas: RefCell<VecDeque<Value>>,
-    validators: RefCell<Vec<String>>,
-    validation: RefCell<BTreeMap<String, operator::Validation>>,
+    events: Lock<VecDeque<Value>>,
+    cursor: AtomicU64,
+    public_cursor: AtomicU64,
+    deltas: Lock<VecDeque<Value>>,
+    validators: Lock<Vec<String>>,
+    validation: Lock<BTreeMap<String, operator::Validation>>,
     is_input: bool,
-    owner_gone: Cell<bool>,
-    inline_worker: RefCell<Option<Weak<()>>>,
+    owner_gone: AtomicBool,
+    inline_worker: Lock<Option<Weak<()>>>,
     worker_input: Option<worker_input::Input>,
     extension: Option<extension::Generation>,
 }
 
-pub(crate) type EntryRef = Rc<Entry>;
+pub(crate) type EntryRef = Arc<Entry>;
 
 impl Entry {
     fn new(record: ViewRecord, is_input: bool) -> Self {
         Self {
-            record: RefCell::new(record),
+            record: Lock::new(record),
             signal: Signal::default(),
-            events: RefCell::default(),
-            cursor: Cell::new(0),
-            public_cursor: Cell::new(0),
-            deltas: RefCell::default(),
-            validators: RefCell::default(),
-            validation: RefCell::default(),
+            events: Lock::default(),
+            cursor: AtomicU64::new(0),
+            public_cursor: AtomicU64::new(0),
+            deltas: Lock::default(),
+            validators: Lock::default(),
+            validation: Lock::default(),
             is_input,
-            owner_gone: Cell::new(false),
-            inline_worker: RefCell::default(),
+            owner_gone: AtomicBool::new(false),
+            inline_worker: Lock::default(),
             worker_input: None,
             extension: None,
         }
     }
 
     pub(crate) fn is_owned(&self, owner: &Owner) -> bool {
-        self.record.borrow().owner == *owner
+        self.record.lock().owner == *owner
     }
     fn is_extension_owned(&self) -> bool {
-        matches!(self.record.borrow().owner, Owner::Extension(_))
+        matches!(self.record.lock().owner, Owner::Extension(_))
     }
     pub(crate) fn is_app(&self) -> bool {
-        self.record.borrow().view["placement"] == "attachment"
+        self.record.lock().view["placement"] == "attachment"
     }
     pub(crate) fn is_input(&self) -> bool {
         self.is_input
     }
     pub(crate) fn is_open(&self) -> bool {
-        self.record.borrow().result.is_none()
+        self.record.lock().result.is_none()
     }
     pub(crate) fn picture(&self) -> Value {
-        let row = self.record.borrow();
-        let mut view = row.view.clone();
+        let (mut view, is_reloadable) = {
+            let row = self.record.lock();
+            (row.view.clone(), row.reload.is_some())
+        };
         if self.is_open() && self.is_extension_owned() && self.is_stale() {
             view["is_stale"] = json!(true);
-            if row.reload.is_some() && self.is_app() {
+            if is_reloadable && self.is_app() {
                 view["is_reconnectable"] = json!(true);
             }
         }
@@ -230,38 +233,36 @@ impl Entry {
     }
     fn id(&self) -> String {
         // The open path gives each stored View a string id.
-        self.record.borrow().view["id"]
+        self.record.lock().view["id"]
             .as_str()
             .unwrap_or_default()
             .to_owned()
     }
     fn sid(&self) -> Option<String> {
-        self.record.borrow().view["session_id"]
+        self.record.lock().view["session_id"]
             .as_str()
             .map(str::to_owned)
     }
     fn sequence(&self) -> u64 {
-        self.record.borrow().view["seq"]
-            .as_u64()
-            .unwrap_or_default()
+        self.record.lock().view["seq"].as_u64().unwrap_or_default()
     }
     fn result(&self) -> Option<Value> {
-        self.record.borrow().result.clone()
+        self.record.lock().result.clone()
     }
     fn is_stale(&self) -> bool {
-        self.owner_gone.get()
+        self.owner_gone.load(Ordering::SeqCst)
             || self
                 .extension
                 .as_ref()
                 .is_some_and(|generation| !generation.binding.is_active())
-            || self.record.borrow().view["is_stale"] == true
+            || self.record.lock().view["is_stale"] == true
     }
 
     fn clear_validations(&self) {
-        if !self.validation.borrow().is_empty() {
-            self.validation.borrow_mut().clear();
+        if !self.validation.lock().is_empty() {
+            self.validation.lock().clear();
             self.events
-                .borrow_mut()
+                .lock()
                 .retain(|event| event["type"] != "validate");
         }
         self.signal.notify();
@@ -270,7 +271,7 @@ impl Entry {
     pub(crate) fn answer(&self, since: Option<u64>) -> Value {
         let view = self.picture();
         if let Some(since) = since {
-            let deltas = self.deltas.borrow();
+            let deltas = self.deltas.lock();
             if let Some(last) = deltas.back() {
                 if last["patch"]["seq"].as_u64() == Some(since)
                     && view["seq"].as_u64() == Some(since)
@@ -292,16 +293,16 @@ impl Entry {
     }
 
     fn event(&self, typ: &str, body: Value, now: u64) {
-        let seq = self.cursor.get().saturating_add(1);
-        self.cursor.set(seq);
+        let seq = self.cursor.load(Ordering::SeqCst).saturating_add(1);
+        self.cursor.store(seq, Ordering::SeqCst);
         if typ != "validate" {
-            self.public_cursor.set(seq);
+            self.public_cursor.store(seq, Ordering::SeqCst);
         }
         let mut fields = body.as_object().cloned().unwrap_or_default();
         fields.insert("type".into(), json!(typ));
         fields.insert("seq".into(), json!(seq));
         fields.insert("at".into(), json!(now));
-        let mut events = self.events.borrow_mut();
+        let mut events = self.events.lock();
         if events.len() == EVENT_LIMIT {
             events.pop_front();
         }
@@ -322,8 +323,8 @@ impl Entry {
     async fn page(&self, after: u64, ms: u64, public: bool, clock: &dyn Clock) -> Value {
         let deadline = clock.monotonic_ms().saturating_add(ms);
         loop {
-            let serial = self.signal.serial.get();
-            if self.owner_gone.get() {
+            let serial = self.signal.serial.load(Ordering::SeqCst);
+            if self.owner_gone.load(Ordering::SeqCst) {
                 return json!({"events":[],"cursor":after,"is_open":false});
             }
             if let Some(result) = self.result() {
@@ -334,7 +335,7 @@ impl Entry {
             }
             let events = self
                 .events
-                .borrow()
+                .lock()
                 .iter()
                 .filter(|v| {
                     v["seq"].as_u64().unwrap_or_default() > after
@@ -345,9 +346,9 @@ impl Entry {
             let left = deadline.saturating_sub(clock.monotonic_ms());
             if !events.is_empty() || left == 0 {
                 let cursor = if public {
-                    self.public_cursor.get()
+                    self.public_cursor.load(Ordering::SeqCst)
                 } else {
-                    self.cursor.get()
+                    self.cursor.load(Ordering::SeqCst)
                 };
                 return json!({"events":events,"cursor":cursor,"is_open":true,"seq":self.sequence()});
             }
@@ -378,7 +379,7 @@ fn text_chars(v: &Value) -> usize {
     }
 }
 
-struct Reader(Rc<Entry>, Rc<dyn Clock>);
+struct Reader(Arc<Entry>, Arc<dyn Clock>);
 
 impl ViewReader for Reader {
     fn read(&self, after: u64, timeout_ms: u64, public_only: bool) -> ApiFuture<'_, Value> {
@@ -397,16 +398,16 @@ struct Watch {
 
 #[derive(Debug, Default)]
 pub struct ViewRegistry {
-    entries: RefCell<BTreeMap<String, EntryRef>>,
-    watches: RefCell<BTreeMap<String, Watch>>,
-    secrets: RefCell<SecretVault>,
-    app_settings: RefCell<Vec<vis_config::SettingSpec>>,
+    entries: Lock<BTreeMap<String, EntryRef>>,
+    watches: Lock<BTreeMap<String, Watch>>,
+    secrets: Lock<SecretVault>,
+    app_settings: Lock<Vec<vis_config::SettingSpec>>,
 }
 
 impl ViewRegistry {
     /// The settings of the session apps that a reader saw, in first-seen order.
     pub(crate) fn app_settings(&self) -> Vec<vis_config::SettingSpec> {
-        self.app_settings.borrow().clone()
+        self.app_settings.lock().clone()
     }
 
     /// `views` as a reader gets them. A session app gains its effective `surfaces`
@@ -432,7 +433,7 @@ impl ViewRegistry {
 
     /// Registering again replaces the label and the default; a stored value stays.
     fn register_app_settings(&self, specs: &[vis_config::SettingSpec]) {
-        let mut known = self.app_settings.borrow_mut();
+        let mut known = self.app_settings.lock();
         for spec in specs {
             match known.iter_mut().find(|row| row.id == spec.id) {
                 Some(row) => *row = spec.clone(),
@@ -447,7 +448,7 @@ impl ViewRegistry {
     }
 
     fn stash_secrets(&self, values: Vec<(String, String)>) {
-        let mut vault = self.secrets.borrow_mut();
+        let mut vault = self.secrets.lock();
         vault.0.extend(values);
         while vault.0.len() > SECRET_LIMIT {
             vault.0.pop_front();
@@ -456,7 +457,7 @@ impl ViewRegistry {
 
     pub(crate) fn reveal_secret(&self, handle: &str) -> Option<String> {
         self.secrets
-            .borrow()
+            .lock()
             .0
             .iter()
             .find(|(key, _)| key == handle)
@@ -464,21 +465,21 @@ impl ViewRegistry {
     }
 
     pub(crate) fn forget_secret(&self, handle: &str) -> bool {
-        let mut vault = self.secrets.borrow_mut();
+        let mut vault = self.secrets.lock();
         let index = vault.0.iter().position(|(key, _)| key == handle);
         index.and_then(|index| vault.0.remove(index)).is_some()
     }
 
     fn current(&self, entry: &Entry) -> bool {
         self.entries
-            .borrow()
+            .lock()
             .get(&entry.id())
             .is_some_and(|live| std::ptr::eq(live.as_ref(), entry))
     }
 
     fn get(&self, sid: Option<&str>, id: &str) -> Option<EntryRef> {
         self.entries
-            .borrow()
+            .lock()
             .get(id)
             .filter(|e| e.sid().as_deref() == sid)
             .cloned()
@@ -488,8 +489,8 @@ impl ViewRegistry {
         self.get(sid, id).is_some_and(|e| e.is_app())
     }
 
-    pub(crate) fn reader(&self, entry: EntryRef, clock: Rc<dyn Clock>) -> Rc<dyn ViewReader> {
-        Rc::new(Reader(entry, clock))
+    pub(crate) fn reader(&self, entry: EntryRef, clock: Arc<dyn Clock>) -> Arc<dyn ViewReader> {
+        Arc::new(Reader(entry, clock))
     }
 
     fn restore(&self, mut row: ViewRecord) -> Option<EntryRef> {
@@ -501,11 +502,11 @@ impl ViewRegistry {
         if row.result.is_none() {
             row.view["is_stale"] = json!(true);
         }
-        let mut entries = self.entries.borrow_mut();
+        let mut entries = self.entries.lock();
         Some(
             entries
                 .entry(id)
-                .or_insert_with(|| Rc::new(Entry::new(row, false)))
+                .or_insert_with(|| Arc::new(Entry::new(row, false)))
                 .clone(),
         )
     }
@@ -541,10 +542,10 @@ impl ViewRegistry {
     pub(crate) fn launched_app(&self, sid: &str, app: &AppLauncher) -> Option<(String, bool)> {
         let owner = Owner::Extension(app.extension.clone());
         self.entries
-            .borrow()
+            .lock()
             .values()
             .filter(|entry| {
-                let row = entry.record.borrow();
+                let row = entry.record.lock();
                 !entry.is_input
                     && row.owner == owner
                     && row.view.get("session_id").and_then(Value::as_str) == Some(sid)
@@ -557,7 +558,7 @@ impl ViewRegistry {
                     entry.is_open(),
                     entry
                         .record
-                        .borrow()
+                        .lock()
                         .view
                         .get("created_at")
                         .and_then(Value::as_u64),
@@ -584,10 +585,10 @@ impl ViewRegistry {
         }
         let mut rows = self
             .entries
-            .borrow()
+            .lock()
             .values()
             .filter(|e| {
-                let record = e.record.borrow();
+                let record = e.record.lock();
                 let view = &record.view;
                 !e.is_input
                     && view["session_id"].as_str() == sid
@@ -608,7 +609,7 @@ impl ViewRegistry {
     pub(crate) fn inputs(&self, sid: &str) -> Vec<Value> {
         let mut out = self
             .entries
-            .borrow()
+            .lock()
             .values()
             .filter(|e| e.is_input && e.is_open() && e.sid().as_deref() == Some(sid))
             .map(|e| e.picture())
@@ -620,18 +621,16 @@ impl ViewRegistry {
     /// Release private input receipts, watches, and producer readers.
     pub(crate) async fn release(&self, gw: &Gateway, ids: &[String]) {
         let ended =
-            |e: &Entry| matches!(&e.record.borrow().owner, Owner::Lease(id) if ids.contains(id));
-        self.watches
-            .borrow_mut()
-            .retain(|_, watch| !ended(&watch.entry));
+            |e: &Entry| matches!(&e.record.lock().owner, Owner::Lease(id) if ids.contains(id));
+        self.watches.lock().retain(|_, watch| !ended(&watch.entry));
         let removed = {
-            let mut state = self.entries.borrow_mut();
+            let mut state = self.entries.lock();
             let mut removed = Vec::new();
             state.retain(|_, entry| {
                 if !ended(entry) {
                     return true;
                 }
-                entry.owner_gone.set(true);
+                entry.owner_gone.store(true, Ordering::SeqCst);
                 entry.clear_validations();
                 if entry.is_input {
                     removed.push(entry.clone());
@@ -708,7 +707,7 @@ async fn save(gw: &Gateway, entry: &Entry) -> Result<(), ApiError> {
     if entry.is_input {
         return Ok(());
     }
-    let row = entry.record.borrow().clone();
+    let row = entry.record.lock().clone();
     gw.services().store.view_put(row).await?;
     Ok(())
 }
@@ -808,8 +807,8 @@ impl ViewRegistry {
                 !entry.is_input()
                     && entry.extension.is_none()
                     && entry.is_owned(&owner)
-                    && if entry.record.borrow().view["placement"] == "inline" {
-                        match (&*entry.inline_worker.borrow(), worker) {
+                    && if entry.record.lock().view["placement"] == "inline" {
+                        match (&*entry.inline_worker.lock(), worker) {
                             (Some(opened), Some(caller)) => opened.ptr_eq(&caller.identity),
                             (None, None) => true,
                             _ => false,
@@ -956,10 +955,10 @@ impl ViewRegistry {
                     self.restore(row);
                 }
                 self.entries
-                    .borrow()
+                    .lock()
                     .values()
                     .filter(|entry| {
-                        let row = entry.record.borrow();
+                        let row = entry.record.lock();
                         row.owner == owner
                             && row.result.is_none()
                             && row.view["session_id"].as_str() == sid
@@ -967,7 +966,7 @@ impl ViewRegistry {
                             && row.view["placement"] == "attachment"
                             && row.view["is_archived"] != true
                     })
-                    .max_by_key(|entry| entry.record.borrow().view["created_at"].as_u64())
+                    .max_by_key(|entry| entry.record.lock().view["created_at"].as_u64())
                     .cloned()
             } else {
                 None
@@ -1025,7 +1024,7 @@ impl ViewRegistry {
             let (mut entry, publish_open) = if let Some(old) = &old
                 && generation.is_some()
             {
-                let mut row = old.record.borrow().clone();
+                let mut row = old.record.lock().clone();
                 let Some(saved) = row.view.as_object_mut() else {
                     return Err(invalid_patch(
                         "the live View fields do not match the contract",
@@ -1058,18 +1057,22 @@ impl ViewRegistry {
                 saved.remove("is_stale");
                 row.reload = reload;
                 let entry = Entry::new(row, false);
-                entry.cursor.set(old.cursor.get());
-                entry.public_cursor.set(old.public_cursor.get());
+                entry
+                    .cursor
+                    .store(old.cursor.load(Ordering::SeqCst), Ordering::SeqCst);
+                entry
+                    .public_cursor
+                    .store(old.public_cursor.load(Ordering::SeqCst), Ordering::SeqCst);
                 entry.events.replace(
                     old.events
-                        .borrow()
+                        .lock()
                         .iter()
                         .filter(|v| v["type"] != "validate")
                         .cloned()
                         .collect(),
                 );
                 if !changed {
-                    entry.deltas.replace(old.deltas.borrow().clone());
+                    entry.deltas.replace(old.deltas.lock().clone());
                 }
                 (entry, changed || old.is_stale())
             } else {
@@ -1093,14 +1096,11 @@ impl ViewRegistry {
             {
                 entry.inline_worker.replace(Some(worker.identity.clone()));
             }
-            let entry = Rc::new(entry);
+            let entry = Arc::new(entry);
             save(gw, &entry).await?;
-            if let Some(old) = self
-                .entries
-                .borrow_mut()
-                .insert(view_id.clone(), entry.clone())
-            {
-                old.record.borrow_mut().result = Some(json!("superseded"));
+            let old = self.entries.lock().insert(view_id.clone(), entry.clone());
+            if let Some(old) = old {
+                old.record.lock().result = Some(json!("superseded"));
                 old.clear_validations();
                 self.notify_watches(&old);
             }
@@ -1109,7 +1109,7 @@ impl ViewRegistry {
                 publish_opened(gw, &entry, view.clone()).await?;
             }
             Ok((
-                json!({"view_id":view_id,"is_open":true,"events_cursor":entry.public_cursor.get(),"view":view}),
+                json!({"view_id":view_id,"is_open":true,"events_cursor":entry.public_cursor.load(Ordering::SeqCst),"view":view}),
                 entry,
             ))
         })
@@ -1162,11 +1162,11 @@ impl ViewRegistry {
                 .ok_or_else(|| invalid_patch("the View sequence is exhausted"))?;
             let view =
                 materialize::apply(entry.picture(), &mut ops, seq, gw.ports().clock.wall_ms())?;
-            entry.record.borrow_mut().view = view;
+            entry.record.lock().view = view;
             operator::capture_logs(entry, Some(&ops));
             let patch = json!({"view_id":entry.id(),"seq":seq,"ops":ops});
             if entry.is_app() {
-                let mut deltas = entry.deltas.borrow_mut();
+                let mut deltas = entry.deltas.lock();
                 if deltas.len() == 32 {
                     deltas.pop_front();
                 }
@@ -1218,7 +1218,7 @@ impl ViewRegistry {
                 picture["is_closed"] = json!(true);
             }
             {
-                let mut row = entry.record.borrow_mut();
+                let mut row = entry.record.lock();
                 row.view = picture;
                 row.result = Some(verdict.clone());
             }
@@ -1250,14 +1250,14 @@ impl ViewRegistry {
                 )
                 .await?;
             }
-            entry.record.borrow_mut().view["is_archived"] = json!(true);
+            entry.record.lock().view["is_archived"] = json!(true);
             save(gw, entry).await?;
             Ok(json!({"view_id":entry.id(),"is_open":false,"is_closed":true,"is_archived":true}))
         })
     }
 
     fn notify_watches(&self, entry: &Entry) {
-        for watch in self.watches.borrow_mut().values_mut() {
+        for watch in self.watches.lock().values_mut() {
             if std::ptr::eq(watch.entry.as_ref(), entry) && watch.ready.is_none() {
                 watch.ready = readiness(entry, watch.after, watch.after_seq);
             }
@@ -1276,7 +1276,7 @@ impl ViewRegistry {
         }
         let now = gw.ports().clock.monotonic_ms();
         let id = id(gw)?;
-        let mut watches = self.watches.borrow_mut();
+        let mut watches = self.watches.lock();
         watches.retain(|_, watch| watch.expires > now);
         watches.insert(
             id.clone(),
@@ -1302,13 +1302,13 @@ impl ViewRegistry {
         let clock = &*gw.ports().clock;
         let deadline = clock.monotonic_ms().saturating_add(ms);
         loop {
-            let serial = entry.signal.serial.get();
+            let serial = entry.signal.serial.load(Ordering::SeqCst);
             let left = deadline.saturating_sub(clock.monotonic_ms());
             {
                 let now = clock.monotonic_ms();
-                let mut watches = self.watches.borrow_mut();
+                let mut watches = self.watches.lock();
                 watches.retain(|_, w| w.expires > now);
-                let Some(watch) = watches.get_mut(id).filter(|w| Rc::ptr_eq(&w.entry, entry))
+                let Some(watch) = watches.get_mut(id).filter(|w| Arc::ptr_eq(&w.entry, entry))
                 else {
                     return json!({"readiness":"closed"});
                 };
@@ -1339,7 +1339,7 @@ impl ViewRegistry {
 fn readiness(entry: &Entry, after: u64, after_seq: u64) -> Option<Value> {
     if let Some(result) = entry.result() {
         Some(json!({"readiness":"closed","result":result}))
-    } else if entry.public_cursor.get() > after {
+    } else if entry.public_cursor.load(Ordering::SeqCst) > after {
         Some(json!({"readiness":"event"}))
     } else if entry.sequence() != after_seq {
         Some(json!({"readiness":"changed"}))

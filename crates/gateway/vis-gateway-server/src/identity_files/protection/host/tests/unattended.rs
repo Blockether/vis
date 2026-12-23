@@ -1,11 +1,12 @@
 use super::*;
 use IdentityMode::{Auto, Disabled, Local, Remote};
-use std::cell::Cell;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use vis_codec::lock::Lock;
 
 // The platform boundary reports Locked for a locked vault, missing
 // entitlement or required interaction. None of these means item not found.
 struct Denied {
-    reads: Cell<usize>,
+    reads: AtomicUsize,
     owner_only: bool,
 }
 
@@ -14,7 +15,7 @@ impl Vault for &Denied {
         "test-platform"
     }
     fn find(&self, slot: Slot) -> Result<Option<Item>, StoreError> {
-        self.reads.set(self.reads.get().checked_add(1).unwrap());
+        self.reads.fetch_add(1, Ordering::SeqCst);
         if self.owner_only && matches!(slot.owner, Custodian::Gateway) {
             return Ok(None);
         }
@@ -39,7 +40,7 @@ fn snapshot(host: &Host) -> BTreeMap<PathBuf, Vec<u8>> {
 
 fn denied(host: &Host, mode: Option<IdentityMode>, owner_only: bool, expected_reads: usize) {
     let vault = Denied {
-        reads: Cell::new(0),
+        reads: AtomicUsize::new(0),
         owner_only,
     };
     let before = snapshot(host);
@@ -54,7 +55,7 @@ fn denied(host: &Host, mode: Option<IdentityMode>, owner_only: bool, expected_re
             |startup| startup.open(&host.home, KeyStore::Platform).map(drop),
         ),
     };
-    assert_eq!(vault.reads.get(), expected_reads);
+    assert_eq!(vault.reads.load(Ordering::SeqCst), expected_reads);
     if expected_reads == 0 {
         assert!(matches!(result, Err(Conflict)));
     } else {
@@ -64,7 +65,7 @@ fn denied(host: &Host, mode: Option<IdentityMode>, owner_only: bool, expected_re
 }
 
 struct PresenceOnly {
-    calls: RefCell<Vec<Custodian>>,
+    calls: Lock<Vec<Custodian>>,
     uncertain: bool,
 }
 
@@ -73,7 +74,7 @@ impl Vault for &PresenceOnly {
         "test-platform"
     }
     fn require_absent(&self, slot: Slot) -> Result<(), StoreError> {
-        self.calls.borrow_mut().push(slot.owner);
+        self.calls.lock().push(slot.owner);
         if self.uncertain {
             return Err(StoreError::Locked);
         }
@@ -99,7 +100,7 @@ fn disabled_only_checks_presence_before_enrollment() {
             for uncertain in [false, true] {
                 let before = snapshot(&host);
                 let vault = PresenceOnly {
-                    calls: RefCell::default(),
+                    calls: Lock::default(),
                     uncertain,
                 };
                 let result = launch(&host.root, &host.home, Disabled, KeyStore::Auto, |_| {
@@ -110,7 +111,7 @@ fn disabled_only_checks_presence_before_enrollment() {
                 } else {
                     assert!(result.unwrap().is_some());
                 }
-                let calls = vault.calls.borrow();
+                let calls = vault.calls.lock();
                 if local && !uncertain {
                     assert!(matches!(
                         calls.as_slice(),
@@ -138,11 +139,11 @@ fn startup_cannot_provision_from_a_first_use_grant() {
                 for store in [KeyStore::Auto, KeyStore::Platform] {
                     let before = snapshot(&host);
                     let vault = Denied {
-                        reads: Cell::new(0),
+                        reads: AtomicUsize::new(0),
                         owner_only: false,
                     };
                     let result = launch(&host.root, &host.home, selected, store, |_| Ok(&vault));
-                    assert_eq!(vault.reads.get(), 0);
+                    assert_eq!(vault.reads.load(Ordering::SeqCst), 0);
                     assert!(result.is_err());
                     assert_eq!(snapshot(&host), before);
                 }
@@ -176,7 +177,7 @@ fn unattended_first_use_upgrade_and_restart() {
                 denied(&host, Some(Disabled), false, 0);
                 assert!(host.start(selected).unwrap().is_none());
                 assert_eq!(snapshot(&host), enrolled);
-                assert_eq!(host.vault.0.borrow().len(), if local { 2 } else { 1 });
+                assert_eq!(host.vault.0.lock().len(), if local { 2 } else { 1 });
                 if upgrade {
                     assert_eq!(fs::read(legacy).unwrap(), b"existing installation");
                 }

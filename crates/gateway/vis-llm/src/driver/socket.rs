@@ -1,5 +1,6 @@
 use super::replay::settled;
 use super::*;
+use std::sync::atomic::Ordering;
 use vis_llm_providers::{
     canonical::{Message, Role},
     codec::responses::{CodexCursor, CodexSocketRequest, cursor_rejected, socket_event},
@@ -145,11 +146,11 @@ impl ModelDriver {
         timeout: Timeouts,
     ) -> Option<Result<FinalResponse, Failed>> {
         let port = self.0.socket.as_ref()?.as_ref();
-        if self.0.sockets.borrow().disabled.contains(session) {
+        if self.0.sockets.lock().disabled.contains(session) {
             return None;
         }
         let mut replayed = false;
-        let mut existing = self.0.sockets.borrow_mut().sockets.remove(session);
+        let mut existing = self.0.sockets.lock().sockets.remove(session);
         let mut retries = 0;
         loop {
             let now = self.now();
@@ -177,13 +178,11 @@ impl ModelDriver {
                 socket.cursor.as_ref().filter(|_| resumed).map(|c| (c, 0)),
                 socket.turn_state.as_deref(),
                 false,
-                &mut self.0.fields.borrow_mut(),
+                &mut self.0.fields.lock(),
             );
             slot.encoded(self.now().saturating_sub(started));
             if let Some(stats) = &slot.traffic {
-                stats
-                    .borrow_mut()
-                    .request(true, &frame, frame.len(), self.now());
+                stats.lock().request(true, &frame, frame.len(), self.now());
             }
             let result = self
                 .socket_reply(&mut socket.socket, request, facts, slot, frame, timeout)
@@ -226,7 +225,7 @@ impl ModelDriver {
         }
         *existing = None;
         let generation = {
-            let mut pool = self.0.sockets.borrow_mut();
+            let mut pool = self.0.sockets.lock();
             pool.generation = pool.generation.wrapping_add(1);
             pool.generation
         };
@@ -271,7 +270,7 @@ impl ModelDriver {
         });
         self.0
             .sockets
-            .borrow_mut()
+            .lock()
             .retain(session.into(), socket, self.now());
     }
 
@@ -286,11 +285,11 @@ impl ModelDriver {
     ) -> Option<Option<Result<FinalResponse, Failed>>> {
         // As in Codex: a request too large for the WebSocket goes to HTTP at once.
         if error.failure.code.as_deref() == Some(TOO_LARGE) {
-            self.0.sockets.borrow_mut().disable(session);
+            self.0.sockets.lock().disable(session);
             return Some(None);
         }
         // The caller must drop what it got first, also thinking. The retry of the route does it.
-        if error.failure.reached_output || slot.shown.get() {
+        if error.failure.reached_output || slot.shown.load(Ordering::SeqCst) {
             return Some(Some(Err(error)));
         }
         if !*replayed && cursor_rejected(&error.failure) {
@@ -352,7 +351,7 @@ impl ModelDriver {
             }
             Ok(Err(PortError::Transport)) | Err(()) => None,
             Ok(Err(_)) => {
-                self.0.sockets.borrow_mut().disable(session);
+                self.0.sockets.lock().disable(session);
                 return Connect::Http;
             }
         };
@@ -371,7 +370,7 @@ impl ModelDriver {
         session: &str,
     ) -> bool {
         if *retries >= SOCKET_RETRIES {
-            self.0.sockets.borrow_mut().disable(session);
+            self.0.sockets.lock().disable(session);
             // As in Codex: changing transport must not bypass the server's retry deadline.
             if let Some(after) = retry_after {
                 self.0.timer.sleep_ms(after).await;

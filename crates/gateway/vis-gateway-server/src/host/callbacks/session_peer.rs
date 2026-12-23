@@ -11,6 +11,7 @@ use std::{
     sync::{Mutex as SyncMutex, PoisonError},
 };
 use tokio::sync::Notify;
+use vis_codec::lock::Lock;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 use vis_guest::native::session_peer::supervise::{PreparedReply, ReplyEncoder};
 use vis_guest::{CallId, Namespace, runtime::Object};
@@ -173,22 +174,22 @@ fn overloaded() -> ApiError {
 pub(in crate::host) struct EvalScope {
     pub ticket: Ticket,
     pub block: CallId,
-    pub catalog: Rc<Catalog>,
-    pub current: Rc<dyn Fn() -> bool>,
+    pub catalog: Arc<Catalog>,
+    pub current: Arc<dyn Fn() -> bool + Send + Sync>,
 }
 
 type AttachmentReads = BTreeMap<u64, (String, usize)>;
 
 #[derive(Default, Clone)]
 pub(in crate::host) struct ScopeControl {
-    current: Rc<RefCell<Option<Rc<EvalScope>>>>,
-    attachments: Rc<RefCell<AttachmentReads>>,
+    current: Arc<Lock<Option<Arc<EvalScope>>>>,
+    attachments: Arc<Lock<AttachmentReads>>,
 }
 
 impl ScopeControl {
     pub(in crate::host) fn set(&self, scope: Option<EvalScope>) {
-        self.attachments.borrow_mut().clear();
-        self.current.replace(scope.map(Rc::new));
+        self.attachments.lock().clear();
+        self.current.replace(scope.map(Arc::new));
     }
 
     fn recheck(&self, admitted: &EvalScope) -> Result<(), ApiError> {
@@ -199,8 +200,8 @@ impl ScopeControl {
         Ok(())
     }
 
-    fn get(&self, ticket: Ticket) -> Result<Rc<EvalScope>, ApiError> {
-        let current = self.current.borrow().clone();
+    fn get(&self, ticket: Ticket) -> Result<Arc<EvalScope>, ApiError> {
+        let current = self.current.lock().clone();
         current
             .filter(|scope| scope.ticket == ticket && (scope.current)())
             .ok_or_else(stale)
@@ -221,7 +222,7 @@ pub(in crate::host) struct Ports {
 pub(in crate::host) fn start(ports: Ports) -> (Bridge, ScopeControl) {
     let (send, mut recv) = mpsc::channel::<Job>(IN_FLIGHT);
     let scope = ScopeControl::default();
-    let services = Rc::new(Services::new(ports, scope.clone()));
+    let services = Arc::new(Services::new(ports, scope.clone()));
     crate::server::spawn_local(Box::pin(async move {
         let mut running = JoinSet::new();
         loop {
@@ -324,7 +325,7 @@ impl Services {
         &self,
         ticket: Ticket,
         tool: &str,
-    ) -> Result<(Rc<EvalScope>, Rc<Gateway>), ApiError> {
+    ) -> Result<(Arc<EvalScope>, Arc<Gateway>), ApiError> {
         let scope = self.scope.get(ticket)?;
         let gw = self.dispatch.gw.upgrade().ok_or_else(stale)?;
         let bindings = &self.dispatch.bindings;

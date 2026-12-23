@@ -5,16 +5,15 @@ use crate::host::callbacks::{Bindings, session_peer as callbacks};
 use crate::host::runtime::catalog::{Catalog, CatalogCache};
 use serde_json::{Value, json};
 use std::{
-    cell::{Cell, RefCell},
     io,
-    rc::{Rc, Weak},
     sync::{
-        Arc, Mutex, PoisonError,
-        atomic::{AtomicU64, Ordering},
+        Arc, Mutex, PoisonError, Weak,
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
     time::{Duration, Instant},
 };
+use vis_codec::lock::Lock;
 use vis_guest::{
     CallId,
     native::{
@@ -76,14 +75,14 @@ impl CallHandler for Relay {
     }
 }
 
-pub(in super::super) type Started = Rc<RefCell<Option<Rc<Peer>>>>;
+pub(in super::super) type Started = Arc<Lock<Option<Arc<Peer>>>>;
 
 pub(in super::super) fn factory(
     package: Arc<Package>,
     launcher: Arc<dyn Launcher>,
     scope: Scope,
 ) -> (RuntimeFactory, Started) {
-    let started: Started = Rc::default();
+    let started: Started = Arc::default();
     let slot = started.clone();
     let factory = Box::new(move |native| -> Box<dyn Runtime> {
         Box::new(RuntimeStart {
@@ -151,17 +150,17 @@ impl Runtime for RuntimeStart {
             })
             .await
             .map_err(fault)?;
-            let peer = Rc::new(Peer {
+            let peer = Arc::new(Peer {
                 session: Arc::new(session),
                 relay,
                 native: self.native.clone(),
                 scope: self.scope.clone(),
                 codec,
-                revision: Cell::new(0),
-                interrupt_requested: Cell::new(false),
-                binding: RefCell::new(None),
-                catalogs: RefCell::default(),
-                configured: Cell::default(),
+                revision: AtomicU64::new(0),
+                interrupt_requested: AtomicBool::new(false),
+                binding: Lock::new(None),
+                catalogs: Lock::default(),
+                configured: Lock::default(),
                 generation,
             });
             self.slot.replace(Some(peer.clone()));
@@ -218,41 +217,41 @@ pub(in super::super) struct Peer {
     native: Arc<dyn HostCalls>,
     scope: Scope,
     codec: Codec,
-    revision: Cell<u64>,
-    interrupt_requested: Cell<bool>,
-    binding: RefCell<Option<Binding>>,
-    catalogs: RefCell<CatalogCache>,
-    configured: Cell<Weak<Catalog>>,
+    revision: AtomicU64,
+    interrupt_requested: AtomicBool,
+    binding: Lock<Option<Binding>>,
+    catalogs: Lock<CatalogCache>,
+    configured: Lock<Weak<Catalog>>,
     generation: u64,
 }
 
 #[derive(Clone)]
 struct Binding {
     scope: callbacks::ScopeControl,
-    catalog: Rc<Catalog>,
-    current: Rc<dyn Fn() -> bool>,
+    catalog: Arc<Catalog>,
+    current: Arc<dyn Fn() -> bool + Send + Sync>,
 }
 
 impl Peer {
     pub(in super::super) fn interrupt(&self) {
-        self.interrupt_requested.set(true);
+        self.interrupt_requested.store(true, Ordering::SeqCst);
         drop(self.session.interrupt(InterruptReason::User));
     }
 
     pub(in super::super) fn interrupted(&self) -> bool {
-        self.interrupt_requested.get()
+        self.interrupt_requested.load(Ordering::SeqCst)
     }
 
     pub(in super::super) fn bind(
         &self,
         host: &LazyWorker,
         bindings: Bindings,
-        declarations: Rc<crate::host::runtime::catalog::Declarations>,
+        declarations: Arc<crate::host::runtime::catalog::Declarations>,
         shell: bool,
     ) -> io::Result<()> {
         let catalog = self
             .catalogs
-            .borrow_mut()
+            .lock()
             .resolve(&bindings, declarations, shell)
             .map_err(|error| io::Error::other(error.envelope().to_string()))?;
         let lease = host.lease.clone();
@@ -270,7 +269,7 @@ impl Peer {
         self.binding.replace(Some(Binding {
             scope,
             catalog,
-            current: Rc::new(move || lease.current()),
+            current: Arc::new(move || lease.current()),
         }));
         self.relay.set(Some(bridge));
         Ok(())
@@ -287,12 +286,12 @@ impl Peer {
         }
         let revision = self
             .revision
-            .get()
+            .load(Ordering::SeqCst)
             .checked_add(1)
             .ok_or_else(|| io::Error::other("Session revision limit reached."))?;
         let catalog = self
             .binding
-            .borrow()
+            .lock()
             .as_ref()
             .ok_or_else(|| io::Error::other("The session peer has no binding."))?
             .catalog
@@ -300,14 +299,14 @@ impl Peer {
         // Only an acknowledged catalog in this process can be retained. A failed
         // or cancelled update forces the next configure to send all declarations.
         let previous = self.configured.take();
-        let current = Rc::downgrade(&catalog);
+        let current = Arc::downgrade(&catalog);
         let tools =
             (!self.session.reuses_tools() || !previous.ptr_eq(&current)).then(|| catalog.tools());
         let session = self.session.clone();
         blocking(move || session.configure(revision, context, tools, deadline(CONTROL_LIMIT)))
             .await?;
         self.configured.set(current);
-        self.revision.set(revision);
+        self.revision.store(revision, Ordering::SeqCst);
         Ok(())
     }
 
@@ -333,12 +332,12 @@ impl Peer {
 }
 
 pub(in super::super) struct Live {
-    pub peer: Rc<Peer>,
+    pub peer: Arc<Peer>,
     checkpoint: ledger::Generation,
 }
 
 impl Live {
-    pub(in super::super) async fn start(peer: Rc<Peer>, host: &LazyWorker) -> io::Result<Self> {
+    pub(in super::super) async fn start(peer: Arc<Peer>, host: &LazyWorker) -> io::Result<Self> {
         let facts = &host.facts.session;
         let identity = CheckpointIdentity {
             owner: facts.owner_id.as_deref().unwrap_or("local").into(),
@@ -361,7 +360,7 @@ impl Live {
     }
 
     pub(in super::super) fn before_eval(&mut self) -> io::Result<()> {
-        self.peer.interrupt_requested.set(false);
+        self.peer.interrupt_requested.store(false, Ordering::SeqCst);
         self.checkpoint.before_eval()
     }
 
@@ -417,7 +416,7 @@ impl Live {
     }
 }
 
-struct Worker(Rc<Peer>);
+struct Worker(Arc<Peer>);
 
 impl RuntimeWorker for Worker {
     fn abort(&self) {
@@ -449,7 +448,7 @@ impl RuntimeWorker for Worker {
             let binding = self
                 .0
                 .binding
-                .borrow()
+                .lock()
                 .clone()
                 .ok_or_else(|| fault("Missing peer bindings."))?;
             let _guard = ScopeGuard(binding.scope.clone());
@@ -477,7 +476,7 @@ impl RuntimeWorker for Worker {
             if let Some(key) = key {
                 // Cancellation can race ticket reservation on the blocking lane.
                 // Fence the reserved ticket before allowing it to reach the writer.
-                if self.0.interrupt_requested.get() {
+                if self.0.interrupt_requested.load(Ordering::SeqCst) {
                     self.0.interrupt();
                 }
                 binding.scope.set(Some(callbacks::EvalScope {

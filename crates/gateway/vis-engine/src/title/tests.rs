@@ -128,7 +128,7 @@ fn settings_and_routes_follow_the_titling_block() {
     };
     use tests_support::Silent;
     let titler = Titler {
-        provider: Rc::new(Silent),
+        provider: Arc::new(Silent),
         fleet: vec![
             provider("openai"),
             provider("github-copilot"),
@@ -151,7 +151,7 @@ fn settings_and_routes_follow_the_titling_block() {
     assert_eq!(title_route(&titler, &pinned), None);
     assert!(title_call(&titler, &pinned, "sid", "hello", None, "").is_none());
     let plain = Titler {
-        provider: Rc::new(Silent),
+        provider: Arc::new(Silent),
         fleet: vec![provider("openai")],
     };
     assert_eq!(
@@ -190,7 +190,7 @@ fn the_title_model_is_the_cheapest_then_the_fastest() {
         ..Default::default()
     };
     let titler = |models: Vec<vis_llm_providers::catalog::Model>| Titler {
-        provider: Rc::new(tests_support::Silent),
+        provider: Arc::new(tests_support::Silent),
         fleet: vec![vis_llm_providers::router::Provider {
             id: "zai-coding-plan".into(),
             label: String::new(),

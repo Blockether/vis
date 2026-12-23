@@ -1,5 +1,5 @@
 use serde_json::Value;
-use std::rc::Rc;
+use std::sync::Arc;
 use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request,
     testing::{CountedIds, InlineSpawner, ManualClock, ready},
@@ -13,9 +13,9 @@ fn default_settings_nest_their_toggles_and_answer_in_batches() {
             ..Config::default()
         },
         Ports {
-            clock: Rc::new(ManualClock::default()),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::default()),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Default::default(),
     );

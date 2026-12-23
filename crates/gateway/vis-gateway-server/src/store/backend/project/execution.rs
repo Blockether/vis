@@ -181,15 +181,15 @@ fn execute_cannot_revive_after_expiry_or_clock_rollback() {
         assert!(!row.current(u64::MAX));
         assert!(!child.current(u64::MAX));
     }
-    let observed = std::cell::Cell::new(0);
+    let observed = std::sync::atomic::AtomicU64::new(0);
     assert!(
         checked_wall(&Mutex::new(Clock::new()), 1, |wall| {
-            observed.set(wall);
+            observed.store(wall, std::sync::atomic::Ordering::SeqCst);
             false
         })
         .is_err()
     );
-    assert!(observed.get() > 1);
+    assert!(observed.load(std::sync::atomic::Ordering::SeqCst) > 1);
     let parent = Lifetime::new();
     let child = parent.delegated();
     *parent.clock.lock().unwrap() = clock();

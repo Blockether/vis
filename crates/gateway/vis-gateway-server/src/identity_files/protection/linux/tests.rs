@@ -7,7 +7,7 @@ use crate::{
         protection::Protection,
     },
 };
-use std::cell::Cell;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use vis_gateway_core::ports::identity::IdentitySecrets;
 
 const SLOT: Slot = Slot {
@@ -22,9 +22,9 @@ const OS: Policy = Policy {
 #[test]
 fn no_discovery_or_fallback_for_unapproved_or_locked_providers() {
     let seal = WrappingKey::import(vec![7; 32]).unwrap();
-    let calls = Cell::new(0);
+    let calls = AtomicUsize::new(0);
     let missing = || {
-        calls.set(calls.get() + 1);
+        calls.fetch_add(1, Ordering::SeqCst);
         Err(Locked)
     };
     for provider in [Collection::KWallet, Collection::Unverified] {
@@ -50,10 +50,10 @@ fn no_discovery_or_fallback_for_unapproved_or_locked_providers() {
     assert!(secrets.pin(KeyStore::Platform).is_ok());
     assert_eq!(secrets.pin(KeyStore::Passphrase), Err(Locked));
     assert_eq!(secrets.check_disabled(), Err(Locked));
-    assert_eq!(calls.get(), 0);
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
     assert_eq!(secrets.lookup().unwrap_err(), Locked);
     assert_eq!(secrets.provision(), Err(Locked));
-    assert_eq!(calls.get(), 2);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
 }
 
 #[test]

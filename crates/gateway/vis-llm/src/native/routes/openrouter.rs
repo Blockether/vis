@@ -2,10 +2,12 @@
 use super::*;
 use crate::native::credentials::{read, write_at};
 use std::{
-    cell::Cell,
     fs,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
     time::UNIX_EPOCH,
 };
 use tokio::sync::Mutex;
@@ -21,8 +23,8 @@ pub(super) fn stock(def: &Definition) -> bool {
 
 pub(super) struct Cache {
     path: PathBuf,
-    ready: Cell<bool>,
-    next_ms: Cell<u64>,
+    ready: AtomicBool,
+    next_ms: AtomicU64,
     refresh: Arc<Mutex<()>>,
 }
 
@@ -37,8 +39,8 @@ impl Cache {
     pub(super) fn new(home: &Path) -> Self {
         Self {
             path: home.join("cache/openrouter/models.json"),
-            ready: Cell::new(false),
-            next_ms: Cell::new(0),
+            ready: AtomicBool::new(false),
+            next_ms: AtomicU64::new(0),
             refresh: Arc::default(),
         }
     }
@@ -128,25 +130,26 @@ impl Cache {
 impl Routes {
     pub(super) fn load_openrouter(&self) {
         let cache = &self.openrouter;
-        cache.ready.set(false);
-        cache.next_ms.set(0);
+        cache.ready.store(false, Ordering::SeqCst);
+        cache.next_ms.store(0, Ordering::SeqCst);
         if self.lookup("openrouter").as_ref().is_some_and(stock)
             && let Some((rows, fresh_ms)) = cache.load(self.time.wall_ms())
         {
             self.driver.live_models("openrouter", rows);
-            cache.ready.set(true);
-            cache
-                .next_ms
-                .set(self.time.monotonic_ms().saturating_add(fresh_ms));
+            cache.ready.store(true, Ordering::SeqCst);
+            cache.next_ms.store(
+                self.time.monotonic_ms().saturating_add(fresh_ms),
+                Ordering::SeqCst,
+            );
         }
     }
 
     pub(super) async fn openrouter_models(&self) {
         let cache = &self.openrouter;
-        if self.time.monotonic_ms() < cache.next_ms.get() {
+        if self.time.monotonic_ms() < cache.next_ms.load(Ordering::SeqCst) {
             return;
         }
-        if cache.ready.get() {
+        if cache.ready.load(Ordering::SeqCst) {
             if let Ok(guard) = cache.refresh.clone().try_lock_owned()
                 && let Some(routes) = self.weak.upgrade()
             {
@@ -164,7 +167,9 @@ impl Routes {
     async fn refresh_openrouter(&self) {
         let cache = &self.openrouter;
         let now = self.time.monotonic_ms();
-        if now < cache.next_ms.get() || !self.lookup("openrouter").as_ref().is_some_and(stock) {
+        if now < cache.next_ms.load(Ordering::SeqCst)
+            || !self.lookup("openrouter").as_ref().is_some_and(stock)
+        {
             return;
         }
         let Some(preset) = preset("openrouter") else {
@@ -191,14 +196,15 @@ impl Routes {
         let keep_ms = if let Some(models) = refreshed {
             cache.save(&models);
             self.driver.live_models("openrouter", models);
-            cache.ready.set(true);
+            cache.ready.store(true, Ordering::SeqCst);
             catalog::OPENROUTER_FRESH_MS
         } else {
             catalog::LIVE_FRESH_MS
         };
-        cache
-            .next_ms
-            .set(self.time.monotonic_ms().saturating_add(keep_ms));
+        cache.next_ms.store(
+            self.time.monotonic_ms().saturating_add(keep_ms),
+            Ordering::SeqCst,
+        );
     }
 
     pub(super) async fn openrouter_status(&self, def: &Definition) -> Value {
@@ -251,15 +257,15 @@ mod tests {
         fn abort(&self) {}
     }
 
-    struct Script(RefCell<VecDeque<(&'static str, u16, Value)>>);
+    struct Script(Lock<VecDeque<(&'static str, u16, Value)>>);
     impl Script {
-        fn new(replies: impl IntoIterator<Item = (&'static str, u16, Value)>) -> Rc<Self> {
-            Rc::new(Self(RefCell::new(replies.into_iter().collect())))
+        fn new(replies: impl IntoIterator<Item = (&'static str, u16, Value)>) -> Arc<Self> {
+            Arc::new(Self(Lock::new(replies.into_iter().collect())))
         }
     }
     impl HttpPort for Script {
         fn send(&self, req: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
-            let (path, status, body) = self.0.borrow_mut().pop_front().expect("unexpected request");
+            let (path, status, body) = self.0.lock().pop_front().expect("unexpected request");
             assert_eq!(req.url, format!("https://openrouter.ai/api/v1/{path}"));
             assert_eq!(req.method, Method::Get);
             if path == "models" {
@@ -299,7 +305,7 @@ mod tests {
     #[tokio::test]
     async fn catalog_refresh_is_public_and_auth_checks_the_key() {
         let home = tempfile::tempdir().unwrap();
-        let script = Rc::new(Script(RefCell::new(VecDeque::from([
+        let script = Arc::new(Script(Lock::new(VecDeque::from([
             (
                 "models",
                 200,
@@ -347,7 +353,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(status["status"]["auth_state"], "rejected");
-        assert!(script.0.borrow().is_empty());
+        assert!(script.0.lock().is_empty());
         // A new driver hydrates from the same disk catalog without a network request.
         let host =
             native_providers_with_http(config(), NativeOptions::new(home.path().into()), script);
@@ -391,13 +397,13 @@ mod tests {
             fleet["providers"][0]["status"]["auth_state"].clone()
         };
         assert_eq!(read(Probe::Recent).await, "verified");
-        assert_eq!(script.0.borrow().len(), 2);
+        assert_eq!(script.0.lock().len(), 2);
         assert_eq!(read(Probe::Recent).await, "verified");
-        assert_eq!(script.0.borrow().len(), 2);
+        assert_eq!(script.0.lock().len(), 2);
         assert_eq!(read(Probe::All).await, "rejected");
         // A bad check does not hold.
         assert_eq!(read(Probe::Recent).await, "verified");
-        assert!(script.0.borrow().is_empty());
+        assert!(script.0.lock().is_empty());
     }
 
     #[tokio::test]
@@ -425,7 +431,7 @@ mod tests {
             assert_eq!(report["report"]["status"], "error");
             assert_eq!(report["report"]["error"]["data"]["status"], 429);
         }
-        assert!(script.0.borrow().is_empty());
+        assert!(script.0.lock().is_empty());
     }
 
     #[tokio::test]
@@ -448,19 +454,19 @@ mod tests {
         let started = routes.time.monotonic_ms();
         let ((), report) = tokio::join!(routes.refresh_limits(), read);
         assert_eq!(report.unwrap()["report"]["status"], "ok");
-        let expires = routes.reports.borrow()["openrouter"].expires_at_ms;
+        let expires = routes.reports.lock()["openrouter"].expires_at_ms;
         assert!((started + 180_000..=routes.time.monotonic_ms() + 180_000).contains(&expires));
         assert!(!driver.route_available("openrouter"));
         assert!(!routes.route_available("openrouter"));
         routes
             .reports
-            .borrow_mut()
+            .lock()
             .get_mut("openrouter")
             .unwrap()
             .expires_at_ms = 0;
         routes.refresh_limits().await;
         assert!(driver.route_available("openrouter"));
-        assert!(script.0.borrow().is_empty());
+        assert!(script.0.lock().is_empty());
     }
 
     #[tokio::test]
@@ -487,7 +493,7 @@ mod tests {
         assert_eq!(spent(during.unwrap()), 1.0);
         // The answer from before the flush is not kept: the next read asks again.
         assert_eq!(spent(read().await.unwrap()), 2.0);
-        assert!(script.0.borrow().is_empty());
+        assert!(script.0.lock().is_empty());
     }
 
     #[tokio::test]
@@ -511,7 +517,7 @@ mod tests {
         assert_eq!(read().await.unwrap()["report"]["status"], "ok");
         routes
             .reports
-            .borrow_mut()
+            .lock()
             .get_mut("openrouter")
             .unwrap()
             .expires_at_ms = 0;
@@ -527,9 +533,9 @@ mod tests {
                 "Showing the last known usage; the provider's usage endpoint returned HTTP 429, so Vis is backing off."
             );
         }
-        let expires = routes.reports.borrow()["openrouter"].expires_at_ms;
+        let expires = routes.reports.lock()["openrouter"].expires_at_ms;
         assert!((started + 180_000..=routes.time.monotonic_ms() + 180_000).contains(&expires));
-        assert!(script.0.borrow().is_empty());
+        assert!(script.0.lock().is_empty());
     }
 
     #[test]
@@ -571,7 +577,7 @@ mod tests {
             .unwrap()
             .set_modified(UNIX_EPOCH)
             .unwrap();
-        let failed = Rc::new(Script(RefCell::new(VecDeque::from([(
+        let failed = Arc::new(Script(Lock::new(VecDeque::from([(
             "models",
             503,
             Value::Null,
@@ -602,7 +608,7 @@ mod tests {
                     );
                     tokio::task::yield_now().await;
                 }
-                assert!(failed.0.borrow().is_empty());
+                assert!(failed.0.lock().is_empty());
                 assert_eq!(cache.load(100).unwrap().0[0].tool_call, Some(false));
             })
             .await;

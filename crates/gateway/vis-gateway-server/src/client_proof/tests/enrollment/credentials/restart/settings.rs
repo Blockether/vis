@@ -21,7 +21,7 @@ struct Project {
     gateway: IdentityId,
     members: [(IdentityId, String, String); 2],
     defaults: Features,
-    revoked: std::cell::Cell<Option<IdentityId>>,
+    revoked: vis_codec::lock::Lock<Option<IdentityId>>,
 }
 impl Members for Project {
     fn owner(&self, gateway: IdentityId, human: IdentityId) -> Result<String, Invalid> {
@@ -76,7 +76,7 @@ impl Policy for Project {
 fn load(dir: &Path, root: &Path) -> Option<Config> {
     tokio::runtime::Handle::current()
         .block_on(Config::read(
-            std::rc::Rc::new(crate::config::NativeConfigFiles::default()),
+            std::sync::Arc::new(crate::config::NativeConfigFiles::default()),
             ConfigPaths {
                 home: dir.join("config-home").to_str().unwrap().into(),
                 root: Some(root.to_str().unwrap().into()),
@@ -153,7 +153,7 @@ pub(super) fn check(dir: &Path, create: bool, tickets: &mut [Ticket; 2]) {
     let mut project = Project {
         gateway: gateway.id(),
         defaults: defaults(dir, &root).unwrap(),
-        revoked: std::cell::Cell::new(None),
+        revoked: vis_codec::lock::Lock::new(None),
         members: if create {
             targets.map(|t| {
                 (

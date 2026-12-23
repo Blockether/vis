@@ -3,15 +3,15 @@
 use hyper::Uri;
 use serde_json::{Value, json};
 use std::{
-    cell::RefCell,
     collections::BTreeMap,
     future::poll_fn,
     io,
     path::PathBuf,
-    rc::{Rc, Weak},
+    sync::{Arc, Weak},
     time::Duration,
 };
 use tokio::{net::TcpListener, task::JoinHandle, time::timeout};
+use vis_codec::lock::Lock;
 use vis_gateway_core::{
     ApiError,
     mcp::{
@@ -35,12 +35,12 @@ const FLOW_MS: u64 = 600_000;
 const CLIENT_DOCUMENT: &str = "https://vis.blockether.com/oauth/mcp-client.json";
 
 pub(super) struct Login {
-    http: Rc<dyn HttpPort>,
+    http: Arc<dyn HttpPort>,
     home: PathBuf,
-    flows: RefCell<BTreeMap<String, Flow>>,
+    flows: Lock<BTreeMap<String, Flow>>,
     refresh: tokio::sync::Mutex<()>,
     /// The last `DPoP-Nonce` of each token endpoint.
-    nonces: RefCell<BTreeMap<String, String>>,
+    nonces: Lock<BTreeMap<String, String>>,
 }
 
 /// How a saved token goes to its server.
@@ -340,13 +340,13 @@ fn authorize_resource(def: &Definition) -> Option<&str> {
 }
 
 impl Login {
-    pub(super) fn new(http: Rc<dyn HttpPort>, home: PathBuf) -> Self {
+    pub(super) fn new(http: Arc<dyn HttpPort>, home: PathBuf) -> Self {
         Self {
             http,
             home,
-            flows: RefCell::default(),
+            flows: Lock::default(),
             refresh: tokio::sync::Mutex::new(()),
-            nonces: RefCell::default(),
+            nonces: Lock::default(),
         }
     }
 
@@ -439,7 +439,7 @@ impl Login {
             );
             sent.insert("accept".into(), "application/json".into());
             if let Some(key) = key {
-                let nonce = self.nonces.borrow().get(endpoint).cloned();
+                let nonce = self.nonces.lock().get(endpoint).cloned();
                 let proof = key
                     .proof("POST", endpoint, None, nonce.as_deref(), now())
                     .ok_or_else(|| refuse("cannot make a proof"))?;
@@ -449,7 +449,7 @@ impl Login {
                 .fetch(Method::Post, endpoint, sent, form(fields).into_bytes())
                 .await?;
             if let Some(nonce) = &reply.nonce {
-                let mut nonces = self.nonces.borrow_mut();
+                let mut nonces = self.nonces.lock();
                 if nonces.len() < 64 || nonces.contains_key(endpoint) {
                     nonces.insert(endpoint.into(), nonce.clone());
                 }
@@ -607,7 +607,7 @@ impl Login {
     }
 
     pub(super) fn owner(&self, id: &str) -> Option<SettingOwner> {
-        self.flows.borrow().get(id).map(|flow| flow.owner.clone())
+        self.flows.lock().get(id).map(|flow| flow.owner.clone())
     }
 
     async fn save(&self, owner: &SettingOwner, name: &str, row: Value) -> Result<(), ApiError> {
@@ -639,7 +639,7 @@ impl Login {
 
     pub(super) async fn forget(&self, owner: &SettingOwner, name: &str) -> io::Result<()> {
         self.flows
-            .borrow_mut()
+            .lock()
             .retain(|_, f| f.server != name || &f.owner != owner);
         let _lock = self.refresh.lock().await;
         // An empty record of a project owner keeps a Vis sign-in in `<name>.json`
@@ -653,7 +653,7 @@ impl Login {
     }
 
     pub(super) async fn start(
-        self: &Rc<Self>,
+        self: &Arc<Self>,
         owner: SettingOwner,
         def: Definition,
         mode: CallbackMode,
@@ -817,13 +817,13 @@ impl Login {
                          "expires_at":expires_at,"status":"pending"});
         let socket = listener.map(|socket| {
             tokio::task::spawn_local(callback(
-                Rc::downgrade(self),
+                Arc::downgrade(self),
                 id.clone(),
                 redirect.clone(),
                 socket,
             ))
         });
-        let mut flows = self.flows.borrow_mut();
+        let mut flows = self.flows.lock();
         flows.retain(|_, f| {
             (f.server != def.name || f.owner != owner)
                 && f.row["expires_at"].as_u64().is_some_and(|at| at > now())
@@ -862,12 +862,12 @@ impl Login {
     pub(super) async fn action(&self, id: &str, action: Action) -> Result<Value, ApiError> {
         match action {
             Action::Cancel => {
-                self.flows.borrow_mut().remove(id);
+                self.flows.lock().remove(id);
                 Ok(json!({"flow_id":id,"is_cancelled":true}))
             }
             Action::Poll => self
                 .flows
-                .borrow()
+                .lock()
                 .get(id)
                 .filter(|f| f.row["expires_at"].as_u64().is_some_and(|at| at > now()))
                 .map(|f| f.row.clone())
@@ -884,7 +884,7 @@ impl Login {
     ) -> LocalFuture<'a, Result<Value, ApiError>> {
         Box::pin(async move {
             let (code, verifier, owner, server, attrs, redirect, secret, key) = {
-                let mut flows = self.flows.borrow_mut();
+                let mut flows = self.flows.lock();
                 let flow = flows.get_mut(id).ok_or_else(oauth::not_found)?;
                 let proof = flow.proof.as_ref().ok_or_else(oauth::not_found)?;
                 let (code, state) = flow.callback(input, proof.mode)?;
@@ -926,7 +926,7 @@ impl Login {
                     key.as_ref(),
                 )
                 .await;
-            if !self.flows.borrow().contains_key(id) {
+            if !self.flows.lock().contains_key(id) {
                 return Err(oauth::not_found());
             }
             let result = match token {
@@ -934,7 +934,7 @@ impl Login {
                 Err(e) => Err(e),
             };
             drop(locked);
-            let mut flows = self.flows.borrow_mut();
+            let mut flows = self.flows.lock();
             flows
                 .get_mut(id)
                 .ok_or_else(oauth::not_found)?
@@ -1178,7 +1178,7 @@ impl Login {
             return Binding::Broken;
         };
         let token = access.to_owned();
-        Binding::Bound(Rc::new(move |method, url, nonce| {
+        Binding::Bound(Arc::new(move |method, url, nonce| {
             key.proof(method, url, Some(&token), nonce, now())
         }))
     }
@@ -1353,7 +1353,7 @@ async fn callback(login: Weak<Login>, id: String, redirect: String, listener: Tc
                 if login.complete(&id, &input).await.is_ok() {
                     return Some(Outcome::Complete);
                 }
-                let flows = login.flows.borrow();
+                let flows = login.flows.lock();
                 let flow = flows.get(&id)?;
                 if flow.proof.is_some() {
                     return Some(Outcome::Retry);
@@ -1392,7 +1392,7 @@ mod tests {
             serde_json::to_vec(&vis_row()).unwrap(),
         )
         .unwrap();
-        let login = Login::new(Rc::new(NoHttp), home.clone());
+        let login = Login::new(Arc::new(NoHttp), home.clone());
         let project = SettingOwner::Project("p1".into());
         let def = def(json!({}));
         assert_eq!(

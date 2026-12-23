@@ -1,6 +1,7 @@
 //! Native file adapter for the shared configuration reader.
 
-use std::{cell::RefCell, collections::VecDeque, env, fmt, fs, io, path::Path, sync::Mutex};
+use std::{collections::VecDeque, env, fmt, fs, io, path::Path, sync::Mutex};
+use vis_codec::lock::Lock;
 
 use crate::discovery::{lock, write_atomic};
 use vis_config::{ConfigError, ConfigFiles, ConfigFuture, ConfigPaths, FileEdit, FileSet};
@@ -10,7 +11,7 @@ const PARSED_INPUT_LIMIT: usize = 32 * 1024;
 
 #[derive(Default)]
 pub struct NativeConfigFiles {
-    parsed: RefCell<VecDeque<(String, Option<serde_json::Value>)>>,
+    parsed: Lock<VecDeque<(String, Option<serde_json::Value>)>>,
 }
 
 impl fmt::Debug for NativeConfigFiles {
@@ -29,7 +30,7 @@ impl NativeConfigFiles {
         let Some(mut budget) = PARSED_INPUT_LIMIT.checked_sub(text.len()) else {
             return parse(text);
         };
-        let mut entries = self.parsed.borrow_mut();
+        let mut entries = self.parsed.lock();
         if let Some(position) = entries.iter().position(|(key, _)| key == text)
             && let Some(entry) = entries.remove(position)
         {
@@ -133,7 +134,7 @@ pub(crate) async fn read_config(
     };
     let read = || {
         vis_config::Config::read(
-            std::rc::Rc::new(NativeConfigFiles::default()),
+            std::sync::Arc::new(NativeConfigFiles::default()),
             paths.clone(),
             sources,
         )
@@ -441,8 +442,8 @@ mod tests {
 
     #[test]
     fn host_notices_warn_about_jail_keys_only_where_session_commands_ignore_them() {
-        let files = std::rc::Rc::new(vis_config::MemoryConfigFiles::default());
-        files.values.borrow_mut().text.insert(
+        let files = std::sync::Arc::new(vis_config::MemoryConfigFiles::default());
+        files.values.lock().text.insert(
             "/p/vis.yml".into(),
             "jail:\n  enabled: false\n  keychain: true\n  network:\n    allowed_domains: [github.com]\n    allow_private: false\n    inbound_ports: [5273]\n".into(),
         );
@@ -482,6 +483,7 @@ mod tests {
     }
 
     use super::*;
+    use std::sync::atomic::Ordering;
 
     #[cfg(unix)]
     #[test]
@@ -496,9 +498,9 @@ mod tests {
         };
         let key = path.to_string_lossy().into_owned();
         assert_eq!(read(&paths).text[&key], "model: small");
-        let reads = std::cell::Cell::new(0);
+        let reads = std::sync::atomic::AtomicUsize::new(0);
         let counted = |paths: &ConfigPaths| {
-            reads.set(reads.get() + 1);
+            reads.fetch_add(1, Ordering::SeqCst);
             read_files(paths)
         };
         let settled = std::time::Duration::ZERO;
@@ -510,7 +512,11 @@ mod tests {
             read_cached_after(&paths, counted, settled).text[&key],
             "model: small"
         );
-        assert_eq!(reads.get(), 0, "an unchanged set is read again");
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            0,
+            "an unchanged set is read again"
+        );
         let modified = fs::metadata(&path).unwrap().modified().unwrap();
         let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
         std::io::Write::write_all(&mut &file, b"model: large").unwrap();

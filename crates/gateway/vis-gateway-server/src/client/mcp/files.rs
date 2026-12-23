@@ -7,7 +7,7 @@ use serde_json::{Map, Value, json};
 use std::{
     fs, io,
     path::{Path, PathBuf},
-    rc::Rc,
+    sync::Arc,
 };
 use vis_config::{Config, ConfigPaths, ConfigSources, Tier};
 
@@ -144,7 +144,7 @@ impl Files {
             home: Self::text(&self.home)?,
             root: Some(Self::text(&self.root)?),
         };
-        let files = Rc::new(NativeConfigFiles::default());
+        let files = Arc::new(NativeConfigFiles::default());
         Self::block_on(Config::read(files, paths, ConfigSources::default()))?
             .map_err(|error| config_error(&error))
     }

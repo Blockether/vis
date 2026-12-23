@@ -2,12 +2,12 @@
 mod absent;
 
 use super::*;
-use std::{
-    cell::Cell,
-    rc::Weak,
-    sync::{Arc, Mutex as SharedMutex, PoisonError, Weak as SharedWeak},
+use std::sync::{
+    Arc, Mutex as SharedMutex, PoisonError, Weak,
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 use tokio::sync::watch;
+use vis_codec::lock::Lock;
 use vis_gateway_core::extensions::{AuthPrint, ProviderBindings, ProviderCallback};
 
 const MAX_SCOPES: usize = 16;
@@ -15,8 +15,8 @@ const CALLBACK_MS: u64 = 5_000;
 
 #[derive(Default)]
 pub(super) struct Scopes {
-    generation: Cell<u64>,
-    loaded: RefCell<BTreeMap<String, Loaded>>,
+    generation: AtomicU64,
+    loaded: Lock<BTreeMap<String, Loaded>>,
     loading: ScopeLoads,
     absent: absent::Absent,
 }
@@ -26,7 +26,7 @@ struct Loaded {
     runtime: String,
     sources: ConfigSources,
     used: Instant,
-    lease: Rc<Lease>,
+    lease: Arc<Lease>,
 }
 
 /// Whether a reload of `root` ends a scope at `held`. A turn can use a folder of
@@ -37,37 +37,35 @@ pub(super) fn covers(root: Option<&Path>, held: Option<&Path>) -> bool {
 
 impl Drop for Loaded {
     fn drop(&mut self) {
-        self.lease.active.set(false);
+        self.lease.active.store(false, Ordering::SeqCst);
     }
 }
 
 impl Scopes {
     pub(super) fn reap(&self) {
-        self.loaded
-            .borrow_mut()
-            .retain(|_, entry| entry.lease.live());
+        self.loaded.lock().retain(|_, entry| entry.lease.live());
     }
 
     pub(super) fn release(&self, sid: &str) {
-        self.loaded.borrow_mut().remove(sid);
+        self.loaded.lock().remove(sid);
     }
 
     pub(super) fn invalidate(&self, root: Option<&Path>) {
-        self.generation.set(self.generation.get().wrapping_add(1));
+        self.generation.fetch_add(1, Ordering::SeqCst);
         self.absent.clear();
         let root = root.map(|root| root.canonicalize().unwrap_or_else(|_| root.into()));
         self.loaded
-            .borrow_mut()
+            .lock()
             .retain(|_, entry| !covers(root.as_deref(), entry.root.as_deref()));
     }
 }
 
 pub(in crate::host) struct Lease {
     session: String,
-    active: Cell<bool>,
-    worker: Rc<crate::host::extensions::Installed>,
-    probe: RefCell<BTreeMap<(String, &'static str), Value>>,
-    auth: RefCell<BTreeMap<String, Weak<AuthFlight>>>,
+    active: AtomicBool,
+    worker: Arc<crate::host::extensions::Installed>,
+    probe: Lock<BTreeMap<(String, &'static str), Value>>,
+    auth: Lock<BTreeMap<String, Weak<AuthFlight>>>,
 }
 
 type AuthResult = Result<Value, ApiError>;
@@ -76,7 +74,7 @@ type Printer = dyn Fn(&str) + Send + Sync;
 #[derive(Default)]
 struct AuthOutput {
     lines: Vec<String>,
-    printers: Vec<SharedWeak<Printer>>,
+    printers: Vec<Weak<Printer>>,
 }
 
 struct AuthFlight {
@@ -166,7 +164,7 @@ impl Lease {
         if !self.managed(id) {
             return self.invoke_callback(id, "auth_fn", Vec::new(), print).await;
         }
-        let current = self.auth.borrow().get(id).and_then(Weak::upgrade);
+        let current = self.auth.lock().get(id).and_then(Weak::upgrade);
         if let Some(current) = current {
             current.follow(print.as_ref());
             let mut done = current.done.subscribe();
@@ -177,14 +175,12 @@ impl Lease {
                 .map_err(|_| revoked())?;
             return outcome.clone().ok_or_else(revoked)?;
         }
-        let flight = Rc::new(AuthFlight {
+        let flight = Arc::new(AuthFlight {
             output: Default::default(),
             done: watch::channel(None).0,
         });
         flight.follow(print.as_ref());
-        self.auth
-            .borrow_mut()
-            .insert(id.into(), Rc::downgrade(&flight));
+        self.auth.lock().insert(id.into(), Arc::downgrade(&flight));
         // A failed lookup is not evidence that a new sign-in is necessary.
         let known = async || {
             let token = self.invoke(id, "get_token_fn", Vec::new()).await?;
@@ -199,8 +195,8 @@ impl Lease {
             Ok(Value::Bool(true))
         }
         .await;
-        self.probe.borrow_mut().retain(|(owner, _), _| owner != id);
-        self.auth.borrow_mut().remove(id);
+        self.probe.lock().retain(|(owner, _), _| owner != id);
+        self.auth.lock().remove(id);
         flight.done.send_replace(Some(result.clone()));
         result
     }
@@ -261,11 +257,11 @@ impl Lease {
 
 impl ProviderBindings for Lease {
     fn live(&self) -> bool {
-        self.active.get() && self.worker.is_active()
+        self.active.load(Ordering::SeqCst) && self.worker.is_active()
     }
     fn cached(&self, id: &str, callback: ProviderCallback) -> Option<Value> {
         self.probe
-            .borrow()
+            .lock()
             .get(&(id.into(), callback.slot()))
             .cloned()
     }
@@ -281,7 +277,7 @@ impl ProviderBindings for Lease {
     ) -> vis_gateway_core::services::ApiFuture<'a, Value> {
         Box::pin(async move {
             let answer = self.authorize_worker(id, Some(print)).await;
-            self.probe.borrow_mut().retain(|(owner, _), _| owner != id);
+            self.probe.lock().retain(|(owner, _), _| owner != id);
             answer
         })
     }
@@ -296,7 +292,7 @@ impl ProviderBindings for Lease {
             if callback == ProviderCallback::AuthPrompt
                 && self
                     .auth
-                    .borrow()
+                    .lock()
                     .get(id)
                     .is_some_and(|flight| flight.strong_count() > 0)
             {
@@ -326,11 +322,11 @@ impl ProviderBindings for Lease {
                     | ProviderCallback::EnrichModels
             ) {
                 self.probe
-                    .borrow_mut()
+                    .lock()
                     .insert((id.into(), callback.slot()), result.clone());
             }
             if matches!(callback, ProviderCallback::Auth | ProviderCallback::Logout) {
-                self.probe.borrow_mut().retain(|(owner, _), _| owner != id);
+                self.probe.lock().retain(|(owner, _), _| owner != id);
             }
             Ok(result)
         })
@@ -344,15 +340,15 @@ impl Installed {
         &self,
         session: &str,
         turn: bool,
-    ) -> Result<Option<Rc<Lease>>, ApiError> {
+    ) -> Result<Option<Arc<Lease>>, ApiError> {
         let Some(facts) = self.store.session_scope(session.into()).await? else {
             return Ok(None);
         };
         if facts.session.archived_at.is_some() {
-            self.provider_scopes.loaded.borrow_mut().remove(session);
+            self.provider_scopes.loaded.lock().remove(session);
             return Ok(None);
         }
-        if self.resources.is_none() || self.gateway.borrow().strong_count() == 0 {
+        if self.resources.is_none() || self.gateway.lock().strong_count() == 0 {
             return Ok(None);
         }
         let root = facts.root.as_ref().map(PathBuf::from);
@@ -375,13 +371,13 @@ impl Installed {
                 }) && path.is_dir()
             },
         ) {
-            self.provider_scopes.loaded.borrow_mut().remove(session);
+            self.provider_scopes.loaded.lock().remove(session);
             return Ok(None);
         }
         let scopes = &self.provider_scopes;
         let _load = scopes.loading.lock(session).await;
         {
-            let mut rows = scopes.loaded.borrow_mut();
+            let mut rows = scopes.loaded.lock();
             if let Some(row) = rows.get_mut(session).filter(|row| {
                 row.runtime == *runtime
                     && row.root == root
@@ -393,7 +389,7 @@ impl Installed {
             }
             rows.remove(session);
         }
-        let generation = scopes.generation.get();
+        let generation = scopes.generation.load(Ordering::SeqCst);
         let Some(package) = self.package(runtime).filter(|package| can_run(package)) else {
             return Ok(None);
         };
@@ -427,7 +423,7 @@ impl Installed {
             .unwrap_or(true);
             if !declares {
                 if let Some(stamp) = stamp
-                    && generation == scopes.generation.get()
+                    && generation == scopes.generation.load(Ordering::SeqCst)
                 {
                     scopes.absent.note(scope, stamp);
                 }
@@ -441,17 +437,17 @@ impl Installed {
                 .await
                 .map_err(|_| revoked())?,
         };
-        if generation != scopes.generation.get() || !catalog.workers.is_active() {
+        if generation != scopes.generation.load(Ordering::SeqCst) || !catalog.workers.is_active() {
             return Err(revoked());
         }
-        let lease = Rc::new(Lease {
+        let lease = Arc::new(Lease {
             session: session.into(),
-            active: Cell::new(true),
+            active: AtomicBool::new(true),
             worker: catalog.workers.clone(),
             probe: Default::default(),
             auth: Default::default(),
         });
-        let mut rows = scopes.loaded.borrow_mut();
+        let mut rows = scopes.loaded.lock();
         if rows.len() >= MAX_SCOPES
             && let Some(id) = rows
                 .iter()

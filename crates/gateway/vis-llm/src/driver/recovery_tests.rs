@@ -3,6 +3,7 @@ use super::*;
 use crate::Resolved;
 use serde_json::json;
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
 use vis_engine::transcript::text_message;
 use vis_llm_providers::{
     canonical::Role,
@@ -14,20 +15,20 @@ use vis_llm_providers::{
 struct Answer(u16, Vec<(&'static str, &'static str)>, Vec<Value>);
 
 struct Host {
-    answers: RefCell<VecDeque<Answer>>,
+    answers: Lock<VecDeque<Answer>>,
     last: Answer,
-    sent: RefCell<Vec<String>>,
-    now: Rc<Cell<u64>>,
+    sent: Lock<Vec<String>>,
+    now: Arc<AtomicU64>,
     /// Time between two frames.
     pace: u64,
-    sleeps: RefCell<Vec<u64>>,
+    sleeps: Lock<Vec<u64>>,
 }
 impl ClockPort for Host {
     fn wall_ms(&self) -> i64 {
         0
     }
     fn monotonic_ms(&self) -> u64 {
-        self.now.get()
+        self.now.load(Ordering::SeqCst)
     }
 }
 impl TimerPort for Host {
@@ -36,18 +37,18 @@ impl TimerPort for Host {
         if ms > 100_000 {
             return Box::pin(std::future::pending());
         }
-        self.sleeps.borrow_mut().push(ms);
-        self.now.set(self.now.get() + ms);
+        self.sleeps.lock().push(ms);
+        self.now.fetch_add(ms, Ordering::SeqCst);
         Box::pin(async {})
     }
 }
-struct Chunks(VecDeque<Vec<u8>>, Rc<Cell<u64>>, u64);
+struct Chunks(VecDeque<Vec<u8>>, Arc<AtomicU64>, u64);
 impl ByteStream for Chunks {
     fn poll_chunk(
         mut self: Pin<&mut Self>,
         _: &mut Context<'_>,
     ) -> Poll<Option<Result<Vec<u8>, PortError>>> {
-        self.1.set(self.1.get() + self.2);
+        self.1.fetch_add(self.2, Ordering::SeqCst);
         Poll::Ready(self.0.pop_front().map(Ok))
     }
 }
@@ -57,8 +58,8 @@ impl Abort for NoAbort {
 }
 impl HttpPort for Host {
     fn send(&self, request: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
-        self.sent.borrow_mut().push(request.url);
-        let answer = self.answers.borrow_mut().pop_front();
+        self.sent.lock().push(request.url);
+        let answer = self.answers.lock().pop_front();
         let Answer(status, headers, frames) = answer.unwrap_or_else(|| self.last.clone());
         let chunks = frames
             .iter()
@@ -109,7 +110,7 @@ fn error(kind: &str, message: &str) -> Value {
 }
 
 struct Outcome {
-    host: Rc<Host>,
+    host: Arc<Host>,
     retries: Vec<Retry>,
     /// What the caller shows at the end.
     shown: String,
@@ -119,17 +120,17 @@ struct Outcome {
 fn host(answers: Vec<Answer>) -> Host {
     Host {
         last: answers.last().unwrap().clone(),
-        answers: RefCell::new(answers.into()),
-        sent: RefCell::default(),
-        now: Rc::default(),
+        answers: Lock::new(answers.into()),
+        sent: Lock::default(),
+        now: Arc::default(),
         pace: 0,
-        sleeps: RefCell::default(),
+        sleeps: Lock::default(),
     }
 }
 
 /// Ask providers with these models in order, until the stream ends.
 fn ask(host: Host, models: &[(&str, Model)], change: impl FnOnce(&mut CallRequest)) -> Outcome {
-    let host = Rc::new(host);
+    let host = Arc::new(host);
     let config = Configured {
         providers: models
             .iter()
@@ -247,8 +248,8 @@ fn transient_failures_after_output_share_one_budget() {
     ] {
         let frames: Vec<_> = [text("half")].into_iter().chain(end.clone()).collect();
         let out = ask(host(vec![sse(&frames)]), &[("p", model())], |_| {});
-        assert_eq!(&*out.host.sleeps.borrow(), waits, "{end:?}");
-        assert_eq!(out.host.sent.borrow().len(), waits.len() + 1, "{end:?}");
+        assert_eq!(&*out.host.sleeps.lock(), waits, "{end:?}");
+        assert_eq!(out.host.sent.lock().len(), waits.len() + 1, "{end:?}");
         assert_eq!(out.retries.len(), waits.len(), "{end:?}");
         for (at, retry) in out.retries.iter().enumerate() {
             assert_eq!((retry.attempt, retry.max_retries), (at + 1, waits.len()));
@@ -289,7 +290,7 @@ fn the_delay_of_the_provider_replaces_the_ladder() {
         |_| {},
     );
     assert!(out.result.is_ok());
-    assert_eq!(&*out.host.sleeps.borrow(), &[250, 7500]);
+    assert_eq!(&*out.host.sleeps.lock(), &[250, 7500]);
 }
 
 #[test]
@@ -305,7 +306,7 @@ fn final_errors_and_calls_without_retry_are_sent_once() {
             &[("p", model())],
             |_| {},
         );
-        assert_eq!(out.host.sent.borrow().len(), 1, "{frame}");
+        assert_eq!(out.host.sent.lock().len(), 1, "{frame}");
         assert!(out.result.is_err(), "{frame}");
         assert_eq!(out.shown, "half");
     }
@@ -314,7 +315,7 @@ fn final_errors_and_calls_without_retry_are_sent_once() {
         &[("p", model())],
         |call| call.turn_features = json!({"retry":false}).as_object().cloned(),
     );
-    assert_eq!(out.host.sent.borrow().len(), 1);
+    assert_eq!(out.host.sent.lock().len(), 1);
     assert!(out.result.is_err());
 }
 
@@ -346,9 +347,9 @@ fn a_spent_budget_after_output_uses_the_next_provider_with_a_clean_step() {
         out.result.unwrap().route.unwrap().provider,
         "b",
         "{:?}",
-        out.host.sent.borrow()
+        out.host.sent.lock()
     );
-    assert_eq!(out.host.sent.borrow().len(), 5);
+    assert_eq!(out.host.sent.lock().len(), 5);
 }
 
 #[test]
@@ -370,7 +371,7 @@ fn an_unknown_window_sends_a_long_input() {
         out.result.unwrap_err().classification.category,
         Category::ContextLengthExceeded
     );
-    assert!(out.host.sent.borrow().is_empty());
+    assert!(out.host.sent.lock().is_empty());
 }
 
 #[test]

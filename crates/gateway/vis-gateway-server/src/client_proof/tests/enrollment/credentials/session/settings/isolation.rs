@@ -217,7 +217,7 @@ fn private_preferences_stay_with_the_session_in_every_space() {
             let pref = store.session_get(id).unwrap().unwrap().model_pref.unwrap();
             assert_eq!(pref.account.as_deref(), Some("fixture-account"));
         }
-        assert!(host.overlay.borrow().is_empty());
+        assert!(host.overlay.lock().is_empty());
         drop(store);
         fs::remove_dir_all(home).unwrap();
     });

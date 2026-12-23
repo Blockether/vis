@@ -4,7 +4,6 @@ use crate::{ATTACH_MATERIALIZE_MS, ATTACH_MATERIALIZE_READS, Event, Sleep, Strea
 use std::{
     future::Future,
     pin::Pin,
-    rc::Rc,
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
@@ -39,7 +38,8 @@ impl Drop for AttachReadPermit {
 
 pub type AttachReadFuture = Pin<Box<dyn Future<Output = Option<Vec<Event>>>>>;
 /// Return `None` when the captured events do not need journal I/O.
-pub type AttachReader = Rc<dyn Fn(AttachRead, AttachReadPermit) -> Option<AttachReadFuture>>;
+pub type AttachReader =
+    Arc<dyn Fn(AttachRead, AttachReadPermit) -> Option<AttachReadFuture> + Send + Sync>;
 
 #[derive(Default)]
 pub(crate) struct ReadSlots {

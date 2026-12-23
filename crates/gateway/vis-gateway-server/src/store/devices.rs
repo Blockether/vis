@@ -6,7 +6,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
-    rc::Rc,
+    sync::Arc,
 };
 use vis_gateway_core::{
     ApiError,
@@ -15,16 +15,16 @@ use vis_gateway_core::{
 };
 
 pub(crate) struct NativeDevices {
-    store: Rc<NativeStore>,
-    sender: Option<Rc<dyn PushSender>>,
+    store: Arc<NativeStore>,
+    sender: Option<Arc<dyn PushSender>>,
     home: PathBuf,
 }
 
 impl NativeDevices {
     pub(crate) fn new(
-        store: Rc<NativeStore>,
+        store: Arc<NativeStore>,
         home: PathBuf,
-        sender: Option<Rc<dyn PushSender>>,
+        sender: Option<Arc<dyn PushSender>>,
     ) -> Self {
         Self {
             store,

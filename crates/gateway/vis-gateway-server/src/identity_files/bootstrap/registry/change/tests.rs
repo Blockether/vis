@@ -4,8 +4,9 @@ use crate::identity_files::{
     WrappingKey,
     protection::{Passphrase, Policy, Protection, Secrets},
 };
-use std::{cell::Cell, fs};
-thread_local! { static STOP: Cell<Option<usize>> = const { Cell::new(None) }; }
+use std::fs;
+// Each test sets the failure of its own thread.
+thread_local! { static STOP: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) }; }
 pub(super) fn interrupt() -> Result<(), StoreError> {
     if let Some(n) = STOP.get() {
         STOP.set(n.checked_sub(1));

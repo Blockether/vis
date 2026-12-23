@@ -176,7 +176,7 @@ impl Jobs {
     /// the row then names that engine and the provider error under `fallback`.
     pub(crate) fn submit_remote(
         self: &Arc<Self>,
-        remote: std::rc::Rc<dyn RemoteSpeech>,
+        remote: Arc<dyn RemoteSpeech>,
         worker: Arc<Worker>,
         work: SpeechBatch,
     ) -> Result<Value, ApiError> {

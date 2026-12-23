@@ -2,11 +2,12 @@
 
 use crate::store::guest_files::Active;
 use serde_json::Value;
-use std::{
-    cell::{Cell, RefCell},
-    rc::{Rc, Weak},
+use std::sync::{
+    Arc, Weak,
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 use tokio::sync::RwLock;
+use vis_codec::lock::Lock;
 use vis_gateway_core::{
     ApiError, Gateway,
     views::{WorkerListener, WorkerViews},
@@ -22,33 +23,32 @@ use vis_guest::{
 pub(in super::super) struct WorkerPeer {
     wire: Box<dyn RuntimeWorker>,
     connection: RwLock<()>,
-    tools: Cell<usize>,
-    identity: RefCell<Option<Rc<()>>>,
+    tools: AtomicUsize,
+    identity: Lock<Option<Arc<()>>>,
     sid: String,
-    turn_context: RefCell<Option<(Active, Weak<Relay>)>>,
+    turn_context: Lock<Option<(Active, Weak<Relay>)>>,
 }
 
 impl WorkerPeer {
-    pub(in super::super) fn new(wire: Box<dyn RuntimeWorker>, sid: String) -> Rc<Self> {
-        let peer = Rc::new(Self {
+    pub(in super::super) fn new(wire: Box<dyn RuntimeWorker>, sid: String) -> Arc<Self> {
+        let peer = Arc::new(Self {
             wire,
             connection: RwLock::new(()),
-            tools: Cell::new(0),
-            identity: RefCell::new(Some(Rc::new(()))),
+            tools: AtomicUsize::new(0),
+            identity: Lock::new(Some(Arc::new(()))),
             sid,
-            turn_context: RefCell::default(),
+            turn_context: Lock::default(),
         });
         if !peer.sid.is_empty() {
-            PEERS.with_borrow_mut(|peers| {
-                peers.retain(|peer| peer.strong_count() > 0);
-                peers.push(Rc::downgrade(&peer));
-            });
+            let mut peers = PEERS.lock();
+            peers.retain(|peer| peer.strong_count() > 0);
+            peers.push(Arc::downgrade(&peer));
         }
         peer
     }
 
     pub(in super::super) fn is_revoked(&self) -> bool {
-        self.identity.borrow().is_none()
+        self.identity.lock().is_none()
     }
 
     pub(in super::super) fn abort(&self) {
@@ -61,14 +61,14 @@ impl WorkerPeer {
             let _admitted = self.connection.read().await;
             let turn = self
                 .turn_context
-                .borrow()
+                .lock()
                 .as_ref()
                 .and_then(|(active, relay)| {
                     active
                         .invocation(&self.sid)
                         .map(|(run, _)| (relay.clone(), run.turn_id))
                 });
-            self.tools.set(self.tools.get().saturating_add(1));
+            self.tools.fetch_add(1, Ordering::SeqCst);
             let mut work = RunningTool {
                 peer: self,
                 finished: false,
@@ -95,8 +95,8 @@ struct RunningTool<'a> {
 impl Drop for RunningTool<'_> {
     fn drop(&mut self) {
         let peer = self.peer;
-        peer.tools.set(peer.tools.get().saturating_sub(1));
-        if !self.finished && peer.tools.get() == 0 {
+        let last = peer.tools.fetch_sub(1, Ordering::SeqCst) == 1;
+        if !self.finished && last {
             if let Some((relay, turn)) = self.turn.take()
                 && let Some(relay) = relay.upgrade()
             {
@@ -115,7 +115,7 @@ impl RuntimeWorker for WorkerPeer {
         Box::pin(self.request(op))
     }
     fn is_active(&self) -> bool {
-        self.identity.borrow().is_some() && self.wire.is_active()
+        self.identity.lock().is_some() && self.wire.is_active()
     }
     fn process_key(&self) -> usize {
         self.wire.process_key()
@@ -141,60 +141,62 @@ impl RuntimeWorker for WorkerPeer {
     }
 }
 
-thread_local! {
-    static PEERS: RefCell<Vec<Weak<WorkerPeer>>> = const { RefCell::new(Vec::new()) };
-}
+static PEERS: Lock<Vec<Weak<WorkerPeer>>> = Lock::new(Vec::new());
 
 /// Stop every worker of a session that closed or moved, also in the middle of a call.
 /// A reload does not come here: it lets the running work finish.
 pub(in crate::host) fn release_session(sid: &str) {
-    PEERS.with_borrow_mut(|peers| {
-        peers.retain(|peer| {
-            let Some(peer) = peer.upgrade() else {
-                return false;
-            };
-            if peer.sid == sid {
-                peer.abort();
-                false
-            } else {
-                true
-            }
-        })
+    let mut closed = Vec::new();
+    PEERS.lock().retain(|peer| {
+        let Some(peer) = peer.upgrade() else {
+            return false;
+        };
+        let keep = peer.sid != sid;
+        if !keep {
+            closed.push(peer);
+        }
+        keep
     });
+    // Stop them when the list is open again: a stop can take time.
+    for peer in closed {
+        peer.abort();
+    }
 }
 
 #[derive(Default)]
 pub(in super::super) struct Relay {
-    peer: RefCell<Weak<WorkerPeer>>,
-    input_validators: Cell<bool>,
-    call_owned_input: Cell<bool>,
-    closing_turn: RefCell<Option<String>>,
-    inline: RefCell<Option<Rc<WorkerViews>>>,
+    peer: Lock<Weak<WorkerPeer>>,
+    input_validators: AtomicBool,
+    call_owned_input: AtomicBool,
+    closing_turn: Lock<Option<String>>,
+    inline: Lock<Option<Arc<WorkerViews>>>,
 }
 
 impl Relay {
     pub(in super::super) fn install(
-        self: &Rc<Self>,
-        peer: &Rc<WorkerPeer>,
+        self: &Arc<Self>,
+        peer: &Arc<WorkerPeer>,
         caps: &Capabilities,
         active: Active,
     ) {
         peer.turn_context
-            .replace(Some((active, Rc::downgrade(self))));
-        self.peer.replace(Rc::downgrade(peer));
+            .replace(Some((active, Arc::downgrade(self))));
+        self.peer.replace(Arc::downgrade(peer));
         let can_listen = caps.supports(VIEW_EVENTS);
         self.inline.replace(
             peer.identity
-                .borrow()
+                .lock()
                 .as_ref()
-                .map(|id| Rc::new(WorkerViews::new(id, can_listen))),
+                .map(|id| Arc::new(WorkerViews::new(id, can_listen))),
         );
-        self.input_validators.set(caps.supports(INPUT_VALIDATORS));
-        self.call_owned_input.set(caps.supports(CALL_OWNED_INPUT));
+        self.input_validators
+            .store(caps.supports(INPUT_VALIDATORS), Ordering::SeqCst);
+        self.call_owned_input
+            .store(caps.supports(CALL_OWNED_INPUT), Ordering::SeqCst);
     }
 
     pub(super) async fn after_turn(&self, gw: &Gateway, sid: &str) {
-        let Some(turn) = self.closing_turn.borrow().clone() else {
+        let Some(turn) = self.closing_turn.lock().clone() else {
             return;
         };
         let hub = gw.services().events.hub();
@@ -226,13 +228,13 @@ impl Relay {
         if let Some(gw) = gateway.upgrade() {
             self.close_inline(&gw, sid).await;
         }
-        if let Some(peer) = self.peer.borrow().upgrade() {
+        if let Some(peer) = self.peer.lock().upgrade() {
             peer.identity.take();
         }
     }
 
     pub(super) async fn close_inline(&self, gw: &Gateway, sid: &str) {
-        let worker = self.inline.borrow().clone();
+        let worker = self.inline.lock().clone();
         if let Some(worker) = worker {
             self.after_turn(gw, sid).await;
             let _ = worker.close_inline(gw, sid).await;
@@ -240,32 +242,32 @@ impl Relay {
     }
 
     pub(super) fn can_validate(&self) -> bool {
-        self.input_validators.get()
+        self.input_validators.load(Ordering::SeqCst)
     }
 
     pub(super) fn call_owned_input(&self) -> bool {
-        self.call_owned_input.get()
+        self.call_owned_input.load(Ordering::SeqCst)
     }
 
     pub(super) async fn live(
         &self,
-        gw: &Rc<Gateway>,
+        gw: &Arc<Gateway>,
         sid: &str,
         owner: &str,
         payload: Value,
     ) -> Result<Value, ApiError> {
         let stopped = || ApiError::new(410, "view-not-found", "The View worker stopped.");
-        let peer = self.peer.borrow().upgrade().ok_or_else(stopped)?;
-        let worker = self.inline.borrow().clone().ok_or_else(stopped)?;
+        let peer = self.peer.lock().upgrade().ok_or_else(stopped)?;
+        let worker = self.inline.lock().clone().ok_or_else(stopped)?;
         let (value, listener) = worker.live(gw, sid, owner, payload).await?;
-        if peer.identity.borrow().is_none() {
+        if peer.identity.lock().is_none() {
             self.close_inline(gw, sid).await;
             return Err(stopped());
         }
         if let Some(listener) = listener {
             crate::server::spawn_local(Box::pin(forward(
                 peer,
-                Rc::downgrade(gw),
+                Arc::downgrade(gw),
                 sid.to_owned(),
                 listener,
             )));
@@ -275,7 +277,7 @@ impl Relay {
 }
 
 async fn forward(
-    peer: Rc<WorkerPeer>,
+    peer: Arc<WorkerPeer>,
     gateway: Weak<Gateway>,
     sid: String,
     listener: WorkerListener,
@@ -324,6 +326,7 @@ mod tests {
     use serde_json::json;
     use std::{
         future::Future,
+        sync::atomic::Ordering,
         task::{Context, Waker},
     };
     use vis_events::Kind;
@@ -338,17 +341,17 @@ mod tests {
 
     #[test]
     fn lint_runs_while_tests_wait_and_dropping_lint_keeps_tests_alive() {
-        struct Waiting(Rc<Cell<usize>>);
+        struct Waiting(Arc<AtomicUsize>);
         impl RuntimeWorker for Waiting {
             fn abort(&self) {
-                self.0.set(0);
+                self.0.store(0, Ordering::SeqCst);
             }
             fn request(&self, _: Operation) -> RuntimeFuture<'_, Value> {
-                self.0.set(self.0.get() + 1);
+                self.0.fetch_add(1, Ordering::SeqCst);
                 Box::pin(std::future::pending())
             }
         }
-        let count = Rc::new(Cell::new(0));
+        let count = Arc::new(AtomicUsize::new(0));
         let peer = WorkerPeer::new(Box::new(Waiting(count.clone())), String::new());
         let tool = |name: &str| {
             Operation::Call(Call {
@@ -365,13 +368,13 @@ mod tests {
         let mut lint = Box::pin(peer.request(tool("check")));
         assert!(tests.as_mut().poll(&mut cx).is_pending());
         assert!(lint.as_mut().poll(&mut cx).is_pending());
-        assert_eq!(count.get(), 2);
+        assert_eq!(count.load(Ordering::SeqCst), 2);
         drop(lint);
         assert!(peer.is_active());
         assert!(tests.as_mut().poll(&mut cx).is_pending());
-        assert_eq!(count.get(), 2);
+        assert_eq!(count.load(Ordering::SeqCst), 2);
         drop(tests);
-        assert_eq!(count.get(), 0);
+        assert_eq!(count.load(Ordering::SeqCst), 0);
     }
 
     struct EmptyStore;
@@ -383,16 +386,16 @@ mod tests {
 
     #[test]
     fn cancelled_turn_precedes_the_exact_input_and_live_view_closes() {
-        let gw = Rc::new(Gateway::with_services(
+        let gw = Arc::new(Gateway::with_services(
             Config::default(),
             Ports {
-                clock: Rc::new(ManualClock::new(1)),
-                random: Rc::new(CountedIds::default()),
-                spawner: Rc::new(InlineSpawner),
+                clock: Arc::new(ManualClock::new(1)),
+                random: Arc::new(CountedIds::default()),
+                spawner: Arc::new(InlineSpawner),
             },
             Readiness::Ready,
             Services {
-                store: Rc::new(EmptyStore),
+                store: Arc::new(EmptyStore),
                 ..Services::default()
             },
         ));
@@ -402,10 +405,10 @@ mod tests {
         let turn = [("turn_id".into(), json!("turn"))].into_iter().collect();
         hub.publish(Kind::TurnStarted, sid, 1, turn, true).unwrap();
 
-        let weak = Rc::downgrade(&gw);
+        let weak = Arc::downgrade(&gw);
         let relay = Relay::default();
-        let identity = Rc::new(());
-        let worker = Rc::new(WorkerViews::new(&identity, true));
+        let identity = Arc::new(());
+        let worker = Arc::new(WorkerViews::new(&identity, true));
         relay.inline.replace(Some(worker.clone()));
         let (live, _) = ready(worker.live(
             &gw,

@@ -1,8 +1,9 @@
 //! Account routing: rule 2 across the accounts of one provider.
 use super::*;
 use crate::Resolved;
-use std::cell::Cell;
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
+use vis_codec::lock::Lock;
 use vis_engine::transcript::text_message;
 use vis_llm_providers::{
     canonical::Role,
@@ -10,13 +11,13 @@ use vis_llm_providers::{
 };
 
 #[derive(Default)]
-struct Time(Cell<u64>);
+struct Time(AtomicU64);
 impl ClockPort for Time {
     fn wall_ms(&self) -> i64 {
         0
     }
     fn monotonic_ms(&self) -> u64 {
-        self.0.get()
+        self.0.load(Ordering::SeqCst)
     }
 }
 impl TimerPort for Time {
@@ -42,23 +43,23 @@ impl Abort for NoAbort {
 /// `order` lists the account ids, primary first. `spent` lists the `credential/model`
 /// pairs whose quota is gone.
 struct Accounts {
-    order: RefCell<Vec<&'static str>>,
-    spent: RefCell<BTreeSet<String>>,
-    missing: RefCell<BTreeSet<String>>,
+    order: Lock<Vec<&'static str>>,
+    spent: Lock<BTreeSet<String>>,
+    missing: Lock<BTreeSet<String>>,
     /// `credential/model` pairs refused with a quota error that names the model.
-    model_spent: RefCell<BTreeSet<String>>,
-    sent: RefCell<Vec<String>>,
-    sessions: RefCell<Vec<String>>,
+    model_spent: Lock<BTreeSet<String>>,
+    sent: Lock<Vec<String>>,
+    sessions: Lock<Vec<String>>,
 }
 impl Default for Accounts {
     fn default() -> Self {
         Self {
-            order: RefCell::new(vec!["a", "b"]),
-            spent: RefCell::default(),
-            missing: RefCell::default(),
-            model_spent: RefCell::default(),
-            sent: RefCell::default(),
-            sessions: RefCell::default(),
+            order: Lock::new(vec!["a", "b"]),
+            spent: Lock::default(),
+            missing: Lock::default(),
+            model_spent: Lock::default(),
+            sent: Lock::default(),
+            sessions: Lock::default(),
         }
     }
 }
@@ -69,23 +70,23 @@ impl HttpPort for Accounts {
             .unwrap_or_default();
         let body: Value = serde_json::from_slice(&request.body).unwrap_or_default();
         let route = format!("{token}/{}", body["model"].as_str().unwrap_or_default());
-        self.sent.borrow_mut().push(route.clone());
+        self.sent.lock().push(route.clone());
         if let Some(session) = request.headers.get("x-opencode-session") {
-            self.sessions.borrow_mut().push(session.clone());
+            self.sessions.lock().push(session.clone());
         }
-        let (status, body) = if self.spent.borrow().contains(&route) {
+        let (status, body) = if self.spent.lock().contains(&route) {
             (
                 402,
                 br#"{"error":{"code":"insufficient_quota","message":"insufficient_quota"}}"#
                     .to_vec(),
             )
-        } else if self.model_spent.borrow().contains(&route) {
+        } else if self.model_spent.lock().contains(&route) {
             (
                 402,
                 br#"{"error":{"code":"insufficient_quota","message":"Quota exceeded for model astra."}}"#
                     .to_vec(),
             )
-        } else if self.missing.borrow().contains(&route) {
+        } else if self.missing.lock().contains(&route) {
             (
                 404,
                 br#"{"error":{"code":"model_not_found","message":"The model does not exist."}}"#
@@ -118,7 +119,7 @@ impl Credentials for Accounts {
     }
     fn accounts(&self, provider: &str) -> Vec<Account> {
         self.order
-            .borrow()
+            .lock()
             .iter()
             .enumerate()
             .map(|(at, id)| Account {
@@ -136,7 +137,7 @@ impl Credentials for Accounts {
         account: Option<&'a str>,
         _: Option<&'a str>,
     ) -> LocalFuture<'a, Result<Resolved, CredentialError>> {
-        let primary = self.order.borrow()[0];
+        let primary = self.order.lock()[0];
         let credential = account.unwrap_or(primary).to_uppercase();
         Box::pin(async move {
             Ok(Resolved {
@@ -187,9 +188,9 @@ fn call() -> CallRequest {
 /// `astra@A -> astra@B -> opus@A`, and the next turn stays on `astra@B`.
 #[test]
 fn a_spent_account_moves_to_the_same_model_on_the_next_account() {
-    let accounts = Rc::new(Accounts::default());
-    accounts.spent.borrow_mut().insert("A/astra".into());
-    let time = Rc::new(Time::default());
+    let accounts = Arc::new(Accounts::default());
+    accounts.spent.lock().insert("A/astra".into());
+    let time = Arc::new(Time::default());
     let config = Configured {
         providers: vec![Definition {
             id: "p".into(),
@@ -211,7 +212,7 @@ fn a_spent_account_moves_to_the_same_model_on_the_next_account() {
 
     let slot = Slot::silent();
     let reply = ready(driver.run(&call(), &slot));
-    assert_eq!(*accounts.sent.borrow(), ["A/astra", "B/astra"]);
+    assert_eq!(*accounts.sent.lock(), ["A/astra", "B/astra"]);
     // The reply names the account it ran on, so the turn row keeps it.
     let Ok(reply) = reply else {
         panic!("account b serves astra");
@@ -219,30 +220,30 @@ fn a_spent_account_moves_to_the_same_model_on_the_next_account() {
     assert_eq!(reply.continuation.account.as_deref(), Some("b"));
 
     // The primary's quota is spent; the next turn goes straight to account b.
-    accounts.sent.borrow_mut().clear();
+    accounts.sent.lock().clear();
     assert!(
         ready(driver.run(&call(), &slot)).is_ok(),
         "account b serves astra again: {:?}",
         accounts.sent
     );
-    assert_eq!(*accounts.sent.borrow(), ["B/astra"]);
+    assert_eq!(*accounts.sent.lock(), ["B/astra"]);
 
     // Quota blocks a whole account until its reset; with both spent, nothing is sent again.
-    accounts.sent.borrow_mut().clear();
-    accounts.spent.borrow_mut().insert("B/astra".into());
+    accounts.sent.lock().clear();
+    accounts.spent.lock().insert("B/astra".into());
     assert!(ready(driver.run(&call(), &slot)).is_err());
-    assert_eq!(*accounts.sent.borrow(), ["B/astra"]);
+    assert_eq!(*accounts.sent.lock(), ["B/astra"]);
 }
 
 /// Rule 2 with a refusal of one model: `astra@A -> astra@B -> opus@A`.
 #[test]
 fn a_refused_model_is_tried_on_every_account_before_the_next_model() {
-    let accounts = Rc::new(Accounts::default());
+    let accounts = Arc::new(Accounts::default());
     accounts
         .missing
-        .borrow_mut()
+        .lock()
         .extend(["A/astra".into(), "B/astra".into()]);
-    let time = Rc::new(Time::default());
+    let time = Arc::new(Time::default());
     let config = Configured {
         providers: vec![Definition {
             id: "p".into(),
@@ -266,15 +267,15 @@ fn a_refused_model_is_tried_on_every_account_before_the_next_model() {
         "{:?}",
         accounts.sent
     );
-    assert_eq!(*accounts.sent.borrow(), ["A/astra", "B/astra", "A/opus"]);
+    assert_eq!(*accounts.sent.lock(), ["A/astra", "B/astra", "A/opus"]);
 }
 
 /// A project overlay keeps the machine accounts of the providers it does not define.
 #[test]
 fn a_scoped_driver_keeps_the_machine_accounts() {
-    let accounts = Rc::new(Accounts::default());
-    accounts.spent.borrow_mut().insert("A/astra".into());
-    let time = Rc::new(Time::default());
+    let accounts = Arc::new(Accounts::default());
+    accounts.spent.lock().insert("A/astra".into());
+    let time = Arc::new(Time::default());
     let config = Configured {
         providers: vec![Definition {
             id: "p".into(),
@@ -292,10 +293,10 @@ fn a_scoped_driver_keeps_the_machine_accounts() {
         accounts.clone(),
     )
     .build()
-    .scoped("project", Vec::new(), Rc::new(Accounts::default()));
+    .scoped("project", Vec::new(), Arc::new(Accounts::default()));
     assert_eq!(driver.fleet()[0].accounts, ["b"]);
     assert!(ready(driver.run(&call(), &Slot::silent())).is_ok());
-    assert_eq!(*accounts.sent.borrow(), ["A/astra", "B/astra"]);
+    assert_eq!(*accounts.sent.lock(), ["A/astra", "B/astra"]);
 }
 
 #[test]
@@ -303,8 +304,8 @@ fn thread_state_of_a_fallback_account_has_its_own_key() {
     assert_eq!(thread_key("s", None), "s");
     assert_eq!(thread_key("s", Some("b")), "s@b");
     assert_eq!(thread_key("", Some("b")), "");
-    let accounts = Rc::new(Accounts::default());
-    let time = Rc::new(Time::default());
+    let accounts = Arc::new(Accounts::default());
+    let time = Arc::new(Time::default());
     let driver = ModelDriver::builder(
         Configured::default(),
         accounts.clone(),
@@ -318,8 +319,8 @@ fn thread_state_of_a_fallback_account_has_its_own_key() {
     assert_eq!(driver.account_id("p", Some("b")).as_deref(), Some("b"));
 }
 
-fn driver_for(accounts: &Rc<Accounts>, id: &str) -> ModelDriver {
-    let time = Rc::new(Time::default());
+fn driver_for(accounts: &Arc<Accounts>, id: &str) -> ModelDriver {
+    let time = Arc::new(Time::default());
     let config = Configured {
         providers: vec![Definition {
             id: id.into(),
@@ -342,7 +343,7 @@ fn driver_for(accounts: &Rc<Accounts>, id: &str) -> ModelDriver {
 /// The kept provider rows follow each change of the configuration and the live models.
 #[test]
 fn fleet_rows_follow_configuration_and_live_models() {
-    let accounts = Rc::new(Accounts::default());
+    let accounts = Arc::new(Accounts::default());
     let driver = driver_for(&accounts, "p");
     let read = || {
         let models = driver.fleet().remove(0).models.into_iter();
@@ -367,17 +368,17 @@ fn fleet_rows_follow_configuration_and_live_models() {
 /// A new account order does not hand the old primary's quota block to the new primary.
 #[test]
 fn health_follows_the_account_when_the_order_changes() {
-    let accounts = Rc::new(Accounts::default());
-    accounts.spent.borrow_mut().insert("A/astra".into());
+    let accounts = Arc::new(Accounts::default());
+    accounts.spent.lock().insert("A/astra".into());
     let driver = driver_for(&accounts, "p");
     assert!(ready(driver.run(&call(), &Slot::silent())).is_ok());
-    assert_eq!(*accounts.sent.borrow(), ["A/astra", "B/astra"]);
+    assert_eq!(*accounts.sent.lock(), ["A/astra", "B/astra"]);
 
     // The person makes b the primary; a keeps its block.
-    *accounts.order.borrow_mut() = vec!["b", "a"];
-    accounts.sent.borrow_mut().clear();
+    *accounts.order.lock() = vec!["b", "a"];
+    accounts.sent.lock().clear();
     assert!(ready(driver.run(&call(), &Slot::silent())).is_ok());
-    assert_eq!(*accounts.sent.borrow(), ["B/astra"]);
+    assert_eq!(*accounts.sent.lock(), ["B/astra"]);
 
     // A usage report for the provider blocks its current primary, b.
     #[cfg(feature = "native")]
@@ -390,7 +391,7 @@ fn health_follows_the_account_when_the_order_changes() {
 /// A pin that names an account runs there first; the primary's id means the primary.
 #[test]
 fn a_pinned_account_goes_first() {
-    let accounts = Rc::new(Accounts::default());
+    let accounts = Arc::new(Accounts::default());
     let driver = driver_for(&accounts, "p");
     let pinned = |account: &str| CallRequest {
         route: Some(Route {
@@ -401,23 +402,23 @@ fn a_pinned_account_goes_first() {
         ..call()
     };
     assert!(ready(driver.run(&pinned("b"), &Slot::silent())).is_ok());
-    assert_eq!(*accounts.sent.borrow(), ["B/astra"]);
-    accounts.sent.borrow_mut().clear();
+    assert_eq!(*accounts.sent.lock(), ["B/astra"]);
+    accounts.sent.lock().clear();
     let primary = driver.account_id("p", None).unwrap();
     let reply = ready(driver.run(&pinned(&primary), &Slot::silent()));
-    assert_eq!(*accounts.sent.borrow(), ["A/astra"]);
+    assert_eq!(*accounts.sent.lock(), ["A/astra"]);
     assert!(reply.is_ok_and(|reply| reply.continuation.account.is_none()));
 }
 
 /// OpenCode keys its cache session per account, as Vis keys thread state.
 #[test]
 fn the_opencode_session_names_the_account() {
-    let accounts = Rc::new(Accounts::default());
-    accounts.spent.borrow_mut().insert("A/astra".into());
+    let accounts = Arc::new(Accounts::default());
+    accounts.spent.lock().insert("A/astra".into());
     let driver = driver_for(&accounts, "opencode-go");
     let _ = ready(driver.run(&call(), &Slot::silent()));
     assert_eq!(
-        *accounts.sessions.borrow(),
+        *accounts.sessions.lock(),
         ["session@a", "session@b"],
         "{:?}",
         accounts.sent
@@ -429,10 +430,10 @@ fn the_opencode_session_names_the_account() {
 /// the blocked model.
 #[test]
 fn a_model_quota_blocks_only_that_model_of_the_account() {
-    let accounts = Rc::new(Accounts::default());
+    let accounts = Arc::new(Accounts::default());
     accounts
         .model_spent
-        .borrow_mut()
+        .lock()
         .extend(["A/astra".into(), "B/astra".into()]);
     let driver = driver_for(&accounts, "p");
     assert!(
@@ -440,11 +441,11 @@ fn a_model_quota_blocks_only_that_model_of_the_account() {
         "{:?}",
         accounts.sent
     );
-    assert_eq!(*accounts.sent.borrow(), ["A/astra", "B/astra", "A/opus"]);
+    assert_eq!(*accounts.sent.lock(), ["A/astra", "B/astra", "A/opus"]);
     assert!(driver.account_available("p", None));
-    accounts.sent.borrow_mut().clear();
+    accounts.sent.lock().clear();
     assert!(ready(driver.run(&call(), &Slot::silent())).is_ok());
-    assert_eq!(*accounts.sent.borrow(), ["A/opus"]);
+    assert_eq!(*accounts.sent.lock(), ["A/opus"]);
 }
 
 /// Project credentials with one primary account and no ids.
@@ -468,9 +469,9 @@ impl Credentials for Project {
 /// next turn's driver and by route choice, and not by another project.
 #[test]
 fn a_project_provider_shares_its_health_across_turns_of_the_project() {
-    let accounts = Rc::new(Accounts::default());
-    accounts.spent.borrow_mut().insert("A/astra".into());
-    let time = Rc::new(Time::default());
+    let accounts = Arc::new(Accounts::default());
+    accounts.spent.lock().insert("A/astra".into());
+    let time = Arc::new(Time::default());
     let base = ModelDriver::builder(
         Configured::default(),
         accounts.clone(),
@@ -495,15 +496,15 @@ fn a_project_provider_shares_its_health_across_turns_of_the_project() {
         }),
         ..call()
     };
-    let first = base.scoped("/work/one", defined(), Rc::new(Project));
+    let first = base.scoped("/work/one", defined(), Arc::new(Project));
     assert!(ready(first.run(&on_x, &Slot::silent())).is_err());
-    assert_eq!(*accounts.sent.borrow(), ["A/astra"]);
-    let next = base.scoped("/work/one", defined(), Rc::new(Project));
+    assert_eq!(*accounts.sent.lock(), ["A/astra"]);
+    let next = base.scoped("/work/one", defined(), Arc::new(Project));
     assert!(!next.route_available("x"));
     assert_eq!(base.project_blocked("/work/one"), ["x"]);
     assert!(base.project_blocked("/work/two").is_empty());
     assert!(
-        base.scoped("/work/two", defined(), Rc::new(Project))
+        base.scoped("/work/two", defined(), Arc::new(Project))
             .route_available("x")
     );
 }

@@ -9,20 +9,20 @@ pub(super) fn numbers(table: &mut Value) {
         .get("columns")
         .and_then(Value::as_array)
         .map_or(0, Vec::len);
-    let cells: Vec<Vec<Cell>> = table
+    let cells: Vec<Vec<Lock>> = table
         .get("rows")
         .and_then(Value::as_array)
         .map_or(&[][..], Vec::as_slice)
         .iter()
-        .map(|row| (0..width).map(|at| Cell::read(row, at)).collect())
+        .map(|row| (0..width).map(|at| Lock::read(row, at)).collect())
         .collect();
     let numeric: Vec<bool> = (0..width)
         .map(|at| {
             let mut column = cells.iter().filter_map(|row| row.get(at));
             let mut filled = false;
             column.all(|cell| {
-                filled |= !matches!(cell, Cell::Empty);
-                !matches!(cell, Cell::Text)
+                filled |= !matches!(cell, Lock::Empty);
+                !matches!(cell, Lock::Text)
             }) && filled
         })
         .collect();
@@ -51,8 +51,8 @@ pub(super) fn numbers(table: &mut Value) {
                 .iter()
                 .zip(&numeric)
                 .map(|(cell, is_numeric)| match cell {
-                    Cell::Number(n) if *is_numeric => json!(n),
-                    Cell::Number(_) | Cell::Empty | Cell::Text => Value::Null,
+                    Lock::Number(n) if *is_numeric => json!(n),
+                    Lock::Number(_) | Lock::Empty | Lock::Text => Value::Null,
                 });
             row.insert("numbers".into(), Value::Array(values.collect()));
         }
@@ -107,13 +107,13 @@ pub(super) fn derive(table: &mut Value, op: &mut Value) -> Option<Value> {
 }
 
 /// One cell, read like JavaScript `Number()` without its empty-string zero.
-enum Cell {
+enum Lock {
     Empty,
     Number(f64),
     Text,
 }
 
-impl Cell {
+impl Lock {
     fn read(row: &Value, at: usize) -> Self {
         let text = row
             .get("cells")

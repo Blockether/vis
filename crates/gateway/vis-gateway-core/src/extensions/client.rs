@@ -6,13 +6,13 @@ use super::Names;
 use crate::ApiError;
 use serde_json::{Value, json};
 use std::{
-    cell::RefCell,
     collections::{BTreeMap, BTreeSet, VecDeque},
     future::Future,
     pin::Pin,
-    rc::Rc,
+    sync::Arc,
     task::{Context, Poll, Waker},
 };
+use vis_codec::lock::Lock;
 
 pub const RESULT_LIMIT: usize = 1_048_576;
 const PENDING_LIMIT: usize = 64;
@@ -23,12 +23,12 @@ struct Registration {
     specs: Vec<Value>,
     calls: BTreeMap<String, Call>,
     finished: VecDeque<String>,
-    era: Rc<()>,
+    era: Arc<()>,
 }
 
 struct Call {
     wire: Value,
-    cell: Rc<RefCell<State>>,
+    cell: Arc<Lock<State>>,
     response: Option<Value>,
 }
 
@@ -49,17 +49,17 @@ pub struct Reply {
 #[derive(Clone, Debug)]
 pub struct Binding {
     sid: String,
-    era: Rc<()>,
+    era: Arc<()>,
 }
 
 /// The host polls a call while its invoking turn is alive. It owns timeout and
 /// cancellation. Dropping this handle cancels the pending invocation.
 pub struct Pending {
-    cell: Rc<RefCell<State>>,
-    era: Rc<()>,
+    cell: Arc<Lock<State>>,
+    era: Arc<()>,
     id: String,
     sid: String,
-    registry: Rc<Registry>,
+    registry: Arc<Registry>,
 }
 
 impl std::fmt::Debug for Pending {
@@ -70,14 +70,14 @@ impl std::fmt::Debug for Pending {
 
 impl Pending {
     pub fn take_activity(&self) -> Option<Value> {
-        self.cell.borrow_mut().activity.take()
+        self.cell.lock().activity.take()
     }
 }
 
 impl Future for Pending {
     type Output = Result<Reply, ApiError>;
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        let mut state = self.cell.borrow_mut();
+        let mut state = self.cell.lock();
         if let Some(reply) = state.reply.take() {
             Poll::Ready(reply)
         } else {
@@ -89,8 +89,8 @@ impl Future for Pending {
 
 impl Drop for Pending {
     fn drop(&mut self) {
-        if let Some(r) = self.registry.0.borrow_mut().get_mut(&self.sid)
-            && Rc::ptr_eq(&r.era, &self.era)
+        if let Some(r) = self.registry.0.lock().get_mut(&self.sid)
+            && Arc::ptr_eq(&r.era, &self.era)
             && r.calls.get(&self.id).is_some_and(|c| c.response.is_none())
         {
             r.calls.remove(&self.id);
@@ -99,7 +99,7 @@ impl Drop for Pending {
 }
 
 #[derive(Default)]
-pub struct Registry(RefCell<BTreeMap<String, Registration>>);
+pub struct Registry(Lock<BTreeMap<String, Registration>>);
 
 impl std::fmt::Debug for Registry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -226,16 +226,13 @@ fn check_names(
 
 impl Registry {
     pub(crate) fn attach_new(&self, sid: String, owner: String, manifest: Manifest) {
-        self.0
-            .borrow_mut()
-            .entry(sid)
-            .or_insert_with(|| Registration {
-                owner,
-                specs: manifest.0,
-                calls: BTreeMap::new(),
-                finished: VecDeque::new(),
-                era: Rc::new(()),
-            });
+        self.0.lock().entry(sid).or_insert_with(|| Registration {
+            owner,
+            specs: manifest.0,
+            calls: BTreeMap::new(),
+            finished: VecDeque::new(),
+            era: Arc::new(()),
+        });
     }
 
     /// Replace the registration with an extension of the old declaration set.
@@ -248,7 +245,7 @@ impl Registry {
         existing: &Names,
     ) -> Result<Vec<(String, String)>, ApiError> {
         let specs = validate::manifest(wire)?;
-        let mut all = self.0.borrow_mut();
+        let mut all = self.0.lock();
         let prior = all.get_mut(&sid);
         if prior.as_ref().is_some_and(|r| r.owner != owner) {
             return Err(owner_error("Another client owns these session extensions"));
@@ -279,7 +276,7 @@ impl Registry {
                     specs,
                     calls: BTreeMap::new(),
                     finished: VecDeque::new(),
-                    era: Rc::new(()),
+                    era: Arc::new(()),
                 },
             );
         }
@@ -288,13 +285,13 @@ impl Registry {
 
     pub fn declarations(&self, sid: &str) -> Vec<Value> {
         self.0
-            .borrow()
+            .lock()
             .get(sid)
             .map_or_else(Vec::new, |r| r.specs.clone())
     }
 
     pub fn binding(&self, sid: &str) -> Option<Binding> {
-        self.0.borrow().get(sid).map(|r| Binding {
+        self.0.lock().get(sid).map(|r| Binding {
             sid: sid.into(),
             era: r.era.clone(),
         })
@@ -303,13 +300,13 @@ impl Registry {
     /// Check that the declaration era has not been detached or replaced.
     pub fn is_current(&self, binding: &Binding) -> bool {
         self.0
-            .borrow()
+            .lock()
             .get(&binding.sid)
-            .is_some_and(|row| Rc::ptr_eq(&row.era, &binding.era))
+            .is_some_and(|row| Arc::ptr_eq(&row.era, &binding.era))
     }
 
     pub fn detach_owned(&self, sid: &str, owner: &str) -> Result<(), ApiError> {
-        let mut all = self.0.borrow_mut();
+        let mut all = self.0.lock();
         if let Some(r) = all.get_mut(sid) {
             owned(Some(r), owner)?;
         }
@@ -320,14 +317,14 @@ impl Registry {
     }
 
     pub fn detach_session(&self, sid: &str) {
-        let row = self.0.borrow_mut().remove(sid);
+        let row = self.0.lock().remove(sid);
         detach(row);
     }
 
     pub fn release(&self, owners: &[String]) {
         let ids: Vec<_> = self
             .0
-            .borrow()
+            .lock()
             .iter()
             .filter(|(_, r)| owners.contains(&r.owner))
             .map(|(id, _)| id.clone())
@@ -338,7 +335,7 @@ impl Registry {
     }
 
     pub fn pending(&self, sid: &str, owner: &str) -> Result<Value, ApiError> {
-        let mut all = self.0.borrow_mut();
+        let mut all = self.0.lock();
         let r = owned(all.get_mut(sid), owner)?;
         Ok(
             json!({"calls":r.calls.values().filter(|c|c.response.is_none()).map(|c|&c.wire).collect::<Vec<_>>()}),
@@ -347,7 +344,7 @@ impl Registry {
 
     /// Queue a declared symbol with a fresh call ID.
     pub fn invoke(
-        self: &Rc<Self>,
+        self: &Arc<Self>,
         binding: &Binding,
         id: String,
         name: &str,
@@ -355,10 +352,10 @@ impl Registry {
         kwargs: Value,
     ) -> Result<Pending, ApiError> {
         let sid = &binding.sid;
-        let mut all = self.0.borrow_mut();
+        let mut all = self.0.lock();
         let r = all
             .get_mut(sid)
-            .filter(|r| Rc::ptr_eq(&r.era, &binding.era))
+            .filter(|r| Arc::ptr_eq(&r.era, &binding.era))
             .ok_or_else(gone)?;
         if !r.specs.iter().any(|d| {
             d["symbols"]
@@ -380,7 +377,7 @@ impl Registry {
                 "Too many pending application calls",
             ));
         }
-        let cell = Rc::new(RefCell::new(State::default()));
+        let cell = Arc::new(Lock::new(State::default()));
         r.calls.insert(
             id.clone(),
             Call {
@@ -407,13 +404,13 @@ impl Registry {
             ));
         }
         let wake = {
-            let mut all = self.0.borrow_mut();
+            let mut all = self.0.lock();
             let call = owned(all.get_mut(sid), owner)?
                 .calls
                 .get(id)
                 .filter(|c| c.response.is_none())
                 .ok_or_else(gone)?;
-            let mut state = call.cell.borrow_mut();
+            let mut state = call.cell.lock();
             state.activity = Some(value);
             state.wake.take()
         };
@@ -432,7 +429,7 @@ impl Registry {
         value: &Value,
     ) -> Result<Option<Vec<String>>, ApiError> {
         let ids = validate::result(value)?;
-        let mut all = self.0.borrow_mut();
+        let mut all = self.0.lock();
         let call = owned(all.get_mut(sid), owner)?
             .calls
             .get(id)
@@ -460,11 +457,11 @@ impl Registry {
             return Ok(());
         }
         let wake = {
-            let mut all = self.0.borrow_mut();
+            let mut all = self.0.lock();
             let r = owned(all.get_mut(sid), owner)?;
             let call = r.calls.get_mut(id).ok_or_else(gone)?;
             call.response = Some(payload.clone());
-            let mut state = call.cell.borrow_mut();
+            let mut state = call.cell.lock();
             state.reply = Some(Ok(Reply {
                 payload,
                 attachments,
@@ -501,7 +498,7 @@ fn detach(r: Option<Registration>) {
         .filter(|c| c.response.is_none())
     {
         let wake = {
-            let mut state = c.cell.borrow_mut();
+            let mut state = c.cell.lock();
             state.reply = Some(Err(ApiError::new(
                 410,
                 "client_call_gone",

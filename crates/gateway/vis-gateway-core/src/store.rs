@@ -287,7 +287,7 @@ macro_rules! store_methods {
 /// The core calls this port on its local executor. Its futures need not be `Send`.
 /// The host implements it over one `vis_store::Store` on the store thread, so the
 /// core never blocks on storage.
-pub trait Store {
+pub trait Store: Send + Sync {
     /// Look up session and root facts without transcript statistics.
     fn session_scope(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
         self.session_get(id)

@@ -210,7 +210,7 @@ fn current_folds_keep_the_signed_prefix_but_history_edits_drop_it() {
             provider: provider.into(),
             model: model.into(),
         };
-        let prior = std::rc::Rc::new(rescue(&route));
+        let prior = std::sync::Arc::new(rescue(&route));
         let mut pending = Pending {
             prior: Some(prior.clone()),
             turn_position: 3,

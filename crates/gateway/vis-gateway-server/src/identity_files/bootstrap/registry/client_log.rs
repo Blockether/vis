@@ -42,6 +42,7 @@ struct Slot {
 }
 #[cfg(test)]
 std::thread_local! {
+    // Each test sets the failure of its own thread.
     static FAIL_SYNC: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
 

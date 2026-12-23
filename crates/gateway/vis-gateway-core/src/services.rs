@@ -7,7 +7,7 @@ use crate::{
     store::{ModelPin, NewSession, SessionFacts, Store, UnavailableStore},
 };
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, rc::Rc};
+use std::{collections::BTreeSet, sync::Arc};
 pub use vis_contract::shell::ShellStart;
 
 pub type ApiFuture<'a, T> = LocalBoxFuture<'a, Result<T, ApiError>>;
@@ -60,7 +60,7 @@ impl RouteRow {
 }
 
 /// The router owns the model catalog and makes no live call for `Probe::None`.
-pub trait Routing {
+pub trait Routing: Send + Sync {
     /// Refresh shared quota state without probing model catalogs.
     fn refresh_limits(&self) -> LocalBoxFuture<'_, ()> {
         Box::pin(async {})
@@ -140,12 +140,12 @@ pub trait Routing {
 }
 
 /// Running work, journal cursors and event delivery use one event hub.
-pub trait Events {
+pub trait Events: Send + Sync {
     fn hub(&self) -> &vis_events::Hub;
     fn metrics(&self) -> serde_json::Map<String, Value> {
         serde_json::Map::new()
     }
-    fn sources(&self) -> Option<Rc<dyn Sources>> {
+    fn sources(&self) -> Option<Arc<dyn Sources>> {
         None
     }
     fn release_leases(&self, ids: &[String]) {
@@ -268,7 +268,7 @@ pub struct PromptOptions {
 /// the host took to build it.
 #[derive(Clone, Debug)]
 pub struct PromptReply {
-    pub json: Rc<[u8]>,
+    pub json: Arc<[u8]>,
     pub micros: u64,
 }
 
@@ -316,7 +316,7 @@ pub struct HistoryLog {
 }
 
 /// Runtime-independent hooks. The default does not bind or inspect guest code.
-pub trait SessionHost {
+pub trait SessionHost: Send + Sync {
     /// The logs of the turns `turns` of a session. The host reads files, never the store.
     fn history_logs(
         &self,
@@ -675,8 +675,8 @@ pub struct ShellUpdate {
 /// Encode once on the sampling worker, not once per HTTP client.
 #[derive(Clone, Debug)]
 pub struct ResourceReport {
-    json: std::sync::Arc<[u8]>,
-    gzip: Option<std::sync::Arc<[u8]>>,
+    json: Arc<[u8]>,
+    gzip: Option<Arc<[u8]>>,
 }
 
 impl ResourceReport {
@@ -716,7 +716,7 @@ impl ResourceReport {
     }
 }
 
-pub trait ShellHost {
+pub trait ShellHost: Send + Sync {
     fn processes(&self) -> ApiFuture<'_, ResourceReport> {
         Box::pin(async { Ok(ResourceReport::unavailable()) })
     }
@@ -837,7 +837,7 @@ pub enum FileContent {
     },
 }
 
-pub trait FileHost {
+pub trait FileHost: Send + Sync {
     /// Check that the session may read the referenced file. Do not retain the grant.
     fn check_reference<'a>(
         &'a self,
@@ -904,7 +904,7 @@ pub enum ProviderOp {
 }
 
 /// The host owns provider HTTP, OAuth state, persistent picks and the SDK vault.
-pub trait ProviderRoutes {
+pub trait ProviderRoutes: Send + Sync {
     fn provider(
         &self,
         _op: ProviderOp,
@@ -975,7 +975,7 @@ impl std::fmt::Debug for VoiceTicket {
 
 /// A request-scoped host adapter pairs a successful ticket claim with the
 /// socket upgrade when it gets HTTP 101. Never upgrade on claim alone.
-pub trait VoiceMedia {
+pub trait VoiceMedia: Send + Sync {
     fn start(&self, request: LiveStart) -> ApiFuture<'_, Value>;
     fn snapshot(&self, session: String, voice: String) -> ApiFuture<'_, Option<Value>>;
     fn close(&self, session: String, voice: String) -> ApiFuture<'_, bool>;
@@ -985,9 +985,9 @@ pub trait VoiceMedia {
 /// Configuration file paths and the host that owns them.
 #[derive(Clone)]
 pub struct Configuration {
-    pub files: Rc<dyn vis_config::ConfigFiles>,
+    pub files: Arc<dyn vis_config::ConfigFiles>,
     pub paths: vis_config::ConfigPaths,
-    pub settings: Rc<dyn SettingHost>,
+    pub settings: Arc<dyn SettingHost>,
 }
 
 impl std::fmt::Debug for Configuration {
@@ -1020,7 +1020,7 @@ pub struct HostSettings {
 }
 
 /// Additional settings come from the extensions and tools that the host loads.
-pub trait SettingHost {
+pub trait SettingHost: Send + Sync {
     fn catalog<'a>(&'a self, _target: SettingTarget<'a>) -> ApiFuture<'a, HostSettings> {
         Box::pin(async { Ok(HostSettings::default()) })
     }
@@ -1093,42 +1093,42 @@ impl SettingHost for NoSettingHost {}
 impl Default for Configuration {
     fn default() -> Self {
         Self {
-            files: Rc::new(vis_config::MemoryConfigFiles::default()),
+            files: Arc::new(vis_config::MemoryConfigFiles::default()),
             paths: vis_config::ConfigPaths {
                 home: "/.vis".into(),
                 root: None,
             },
-            settings: Rc::new(NoSettingHost),
+            settings: Arc::new(NoSettingHost),
         }
     }
 }
 
 pub struct Services {
     pub configuration: Configuration,
-    pub store: Rc<dyn Store>,
-    pub routing: Rc<dyn Routing>,
-    pub providers: Rc<dyn ProviderRoutes>,
-    pub events: Rc<dyn Events>,
-    pub sessions: Rc<dyn SessionHost>,
-    pub shell: Rc<dyn ShellHost>,
-    pub files: Rc<dyn FileHost>,
-    pub turns: Rc<dyn crate::turns::Turns>,
-    pub inference: Option<Rc<dyn Inference>>,
-    pub voice_media: Option<Rc<dyn VoiceMedia>>,
-    pub views: Rc<dyn crate::views::ViewHost>,
-    pub devices: Option<Rc<dyn crate::devices::Devices>>,
-    pub automation_io: Option<Rc<dyn crate::automation::AutomationIo>>,
-    pub council: Rc<dyn crate::council::Host>,
-    pub mcp: Rc<crate::mcp::Registry>,
-    pub extensions: Rc<dyn crate::extensions::Host>,
-    pub client_extensions: Rc<crate::extensions::client::Registry>,
-    pub site: Option<Rc<dyn SiteHost>>,
-    pub snapshots: Option<Rc<dyn Snapshots>>,
-    pub audit: Rc<dyn PromptAuditStore>,
-    pub review: Option<Rc<dyn ReviewHost>>,
+    pub store: Arc<dyn Store>,
+    pub routing: Arc<dyn Routing>,
+    pub providers: Arc<dyn ProviderRoutes>,
+    pub events: Arc<dyn Events>,
+    pub sessions: Arc<dyn SessionHost>,
+    pub shell: Arc<dyn ShellHost>,
+    pub files: Arc<dyn FileHost>,
+    pub turns: Arc<dyn crate::turns::Turns>,
+    pub inference: Option<Arc<dyn Inference>>,
+    pub voice_media: Option<Arc<dyn VoiceMedia>>,
+    pub views: Arc<dyn crate::views::ViewHost>,
+    pub devices: Option<Arc<dyn crate::devices::Devices>>,
+    pub automation_io: Option<Arc<dyn crate::automation::AutomationIo>>,
+    pub council: Arc<dyn crate::council::Host>,
+    pub mcp: Arc<crate::mcp::Registry>,
+    pub extensions: Arc<dyn crate::extensions::Host>,
+    pub client_extensions: Arc<crate::extensions::client::Registry>,
+    pub site: Option<Arc<dyn SiteHost>>,
+    pub snapshots: Option<Arc<dyn Snapshots>>,
+    pub audit: Arc<dyn PromptAuditStore>,
+    pub review: Option<Arc<dyn ReviewHost>>,
 }
 
-pub trait ReviewHost {
+pub trait ReviewHost: Send + Sync {
     fn review<'a>(
         &'a self,
         gateway: &'a crate::Gateway,
@@ -1149,26 +1149,26 @@ impl Default for Services {
         impl PromptAuditStore for Offline {}
         Self {
             configuration: Configuration::default(),
-            store: Rc::new(UnavailableStore),
-            routing: Rc::new(Offline),
-            providers: Rc::new(Offline),
-            events: Rc::new(vis_events::Hub::default()),
-            sessions: Rc::new(Offline),
-            shell: Rc::new(Offline),
-            files: Rc::new(Offline),
-            turns: Rc::new(Offline),
+            store: Arc::new(UnavailableStore),
+            routing: Arc::new(Offline),
+            providers: Arc::new(Offline),
+            events: Arc::new(vis_events::Hub::default()),
+            sessions: Arc::new(Offline),
+            shell: Arc::new(Offline),
+            files: Arc::new(Offline),
+            turns: Arc::new(Offline),
             inference: None,
             voice_media: None,
-            views: Rc::new(crate::views::Offline),
+            views: Arc::new(crate::views::Offline),
             devices: None,
             automation_io: None,
-            council: Rc::new(crate::council::Offline),
-            mcp: Rc::default(),
-            extensions: Rc::new(crate::extensions::Offline),
-            client_extensions: Rc::default(),
+            council: Arc::new(crate::council::Offline),
+            mcp: Arc::default(),
+            extensions: Arc::new(crate::extensions::Offline),
+            client_extensions: Arc::default(),
             site: None,
             snapshots: None,
-            audit: Rc::new(Offline),
+            audit: Arc::new(Offline),
             review: None,
         }
     }
@@ -1199,7 +1199,7 @@ pub enum AuditWrite {
 }
 
 /// The host reads and writes the ledger files. The core keeps no files.
-pub trait PromptAuditStore {
+pub trait PromptAuditStore: Send + Sync {
     fn audit_read(&self, _session: SessionFacts) -> ApiFuture<'_, AuditLedger> {
         Box::pin(async { Ok(AuditLedger::default()) })
     }
@@ -1216,7 +1216,7 @@ pub trait PromptAuditStore {
 }
 
 /// Installed site files are supplied by the host. A missing file falls through.
-pub trait SiteHost {
+pub trait SiteHost: Send + Sync {
     /// A snapshot of an already authorized proxy listener. Never opens a connection.
     fn proxy(&self) -> ApiFuture<'_, Option<Value>> {
         Box::pin(async { Ok(None) })
@@ -1239,7 +1239,7 @@ pub struct SnapshotImport {
 }
 
 /// Snapshot store operations run on the host. Imports must publish atomically.
-pub trait Snapshots {
+pub trait Snapshots: Send + Sync {
     fn trajectory(
         &self,
         _id: String,

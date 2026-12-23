@@ -1,5 +1,6 @@
 use serde_json::{Value, json};
-use std::{cell::RefCell, rc::Rc};
+use std::sync::Arc;
+use vis_codec::lock::Lock;
 use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request, Response,
     ports::Readiness,
@@ -24,9 +25,9 @@ fn fixture() -> Value {
 
 #[derive(Default)]
 struct Host {
-    calls: RefCell<Vec<(ProviderOp, Value)>>,
-    pin: RefCell<Option<Value>>,
-    secret: RefCell<Option<String>>,
+    calls: Lock<Vec<(ProviderOp, Value)>>,
+    pin: Lock<Option<Value>>,
+    secret: Lock<Option<String>>,
 }
 
 impl ProviderRoutes for Host {
@@ -37,7 +38,7 @@ impl ProviderRoutes for Host {
         _: Option<String>,
         input: Value,
     ) -> ApiFuture<'_, Value> {
-        self.calls.borrow_mut().push((op, input));
+        self.calls.lock().push((op, input));
         Box::pin(async move {
             Ok(match op {
                 ProviderOp::Presets => json!({"presets":[]}),
@@ -76,7 +77,7 @@ impl ProviderRoutes for Host {
         Box::pin(async { Ok(()) })
     }
     fn reveal_secret(&self, _: String) -> ApiFuture<'_, Option<String>> {
-        Box::pin(async { Ok(self.secret.borrow().clone()) })
+        Box::pin(async { Ok(self.secret.lock().clone()) })
     }
     fn forget_secret(&self, _: String) -> ApiFuture<'_, bool> {
         Box::pin(async { Ok(self.secret.take().is_some()) })
@@ -115,7 +116,7 @@ impl Store for Host {
                     imported_from: None,
                     provider: None,
                     project_name: None,
-                    model_pref: self.pin.borrow().clone(),
+                    model_pref: self.pin.lock().clone(),
                     forked_from: None,
                 },
                 root: None,
@@ -175,17 +176,17 @@ impl Routing for Host {
     }
 }
 
-fn gateway() -> (Gateway, Rc<Host>) {
-    let host = Rc::new(Host::default());
+fn gateway() -> (Gateway, Arc<Host>) {
+    let host = Arc::new(Host::default());
     let g = Gateway::with_services(
         Config {
             token: "test-token".into(),
             ..Config::default()
         },
         Ports {
-            clock: Rc::new(ManualClock::default()),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::default()),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
@@ -313,7 +314,7 @@ fn fleet_routes_dispatch_and_write_contract_values() {
     ] {
         success(&g, request(method, path, body), schema);
     }
-    let calls = host.calls.borrow();
+    let calls = host.calls.lock();
     assert_eq!(
         calls[1],
         (
@@ -462,7 +463,7 @@ fn account_routes_name_the_account_and_refuse_unknown_ids() {
     ] {
         success(&g, request(method, &format!("{base}/{tail}"), body), schema);
     }
-    let calls = host.calls.borrow().clone();
+    let calls = host.calls.lock().clone();
     assert_eq!(
         calls,
         [
@@ -522,7 +523,7 @@ fn account_routes_name_the_account_and_refuse_unknown_ids() {
         )));
         assert_eq!(res.status, 400, "{confirm}");
     }
-    assert_eq!(host.calls.borrow().len(), calls.len());
+    assert_eq!(host.calls.lock().len(), calls.len());
     success(
         &g,
         request(
@@ -533,7 +534,7 @@ fn account_routes_name_the_account_and_refuse_unknown_ids() {
         "provider_auth",
     );
     assert_eq!(
-        host.calls.borrow().last().unwrap(),
+        host.calls.lock().last().unwrap(),
         &(
             ProviderOp::AuthComplete,
             json!({"flow_id":"f","input":null,"confirm":"same","account":ACCOUNT})
@@ -585,15 +586,15 @@ fn a_pin_names_an_account_of_its_provider() {
     ] {
         let res = ready(g.handle(request("PATCH", &path, body.clone())));
         assert_eq!(res.status, status, "{body}");
-        assert_eq!(host.pin.borrow().as_ref(), Some(&pin), "{body}");
+        assert_eq!(host.pin.lock().as_ref(), Some(&pin), "{body}");
         let res = ready(g.handle(request("POST", "/v1/sessions", body.clone())));
         assert_eq!(res.status, status, "create {body}");
     }
     let plain = json!({"provider":"openai-codex","model":"gpt-5"});
     success(&g, request("PATCH", &path, plain.clone()), "session_model");
-    assert_eq!(host.pin.borrow().as_ref(), Some(&plain));
+    assert_eq!(host.pin.lock().as_ref(), Some(&plain));
     host.pin.replace(None);
     let res = ready(g.handle(request("POST", "/v1/sessions", pin.clone())));
     assert_eq!(res.status, 201, "{}", value(&res));
-    assert_eq!(host.pin.borrow().as_ref(), Some(&pin));
+    assert_eq!(host.pin.lock().as_ref(), Some(&pin));
 }

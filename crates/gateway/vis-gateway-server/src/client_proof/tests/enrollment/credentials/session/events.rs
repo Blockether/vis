@@ -1,6 +1,6 @@
 use super::*;
 use crate::client_proof::sse::session::{Attachment, Live};
-use std::{future::poll_fn, rc::Rc, task::Poll, time::Duration};
+use std::{future::poll_fn, sync::Arc, task::Poll, time::Duration};
 use tokio::{io::AsyncReadExt, net::UnixStream};
 use vis_events::Kind::{SessionGoalUpdated, SessionTitleUpdated};
 
@@ -99,7 +99,7 @@ async fn exercise() {
         )
         .unwrap();
 
-    let clock = Rc::new(Clock);
+    let clock = Arc::new(Clock);
     assert!(
         sessions
             .attach(&second, b, &member, &sid, &pins, clock.clone())

@@ -1,11 +1,11 @@
 use super::tests::{Ids, TestFile, TestPolicy, args, call, caller};
 use super::*;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use std::cell::RefCell;
+use vis_codec::lock::Lock;
 use vis_testkit::{assert_schema, load_fixture};
 
 #[derive(Default)]
-struct Store(RefCell<Vec<(String, Value, Vec<u8>)>>);
+struct Store(Lock<Vec<(String, Value, Vec<u8>)>>);
 impl Attachments for Store {
     fn classify(&self, name: &str, _: &[u8], explicit: Option<&str>) -> MediaInfo {
         let csv = name.ends_with(".csv");
@@ -22,7 +22,7 @@ impl Attachments for Store {
         caller: &Caller,
         draft: AttachmentDraft,
     ) -> Result<(Value, Option<String>), Error> {
-        let mut rows = self.0.borrow_mut();
+        let mut rows = self.0.lock();
         let position = rows
             .iter()
             .filter(|(owner, _, _)| owner == &caller.session)
@@ -46,7 +46,7 @@ impl Attachments for Store {
     fn rows(&self, caller: &Caller, outside: bool) -> Result<Vec<Value>, Error> {
         Ok(self
             .0
-            .borrow()
+            .lock()
             .iter()
             .filter(|(owner, _, _)| !outside && owner == &caller.session)
             .map(|(_, row, _)| row.clone())
@@ -55,7 +55,7 @@ impl Attachments for Store {
     fn bytes(&self, caller: &Caller, row: &Value) -> Result<Option<Vec<u8>>, Error> {
         Ok(self
             .0
-            .borrow()
+            .lock()
             .iter()
             .find(|(owner, data, _)| owner == &caller.session && data["id"] == row["id"])
             .map(|(_, _, b)| b.clone()))
@@ -79,7 +79,7 @@ fn attachment_fixture_validates_normalization_and_readers() {
     let expected = |i: usize| &source["cases"][i]["expect"];
     let ids = Ids::default();
     let store = Store::default();
-    let file = TestFile(RefCell::new(Vec::new()), None);
+    let file = TestFile(Lock::new(Vec::new()), None);
     let mut tools = Tools::new(&file, &TestPolicy, &ids).with_attachments(&store);
     let session = caller("attach");
     let result = call(
@@ -171,7 +171,7 @@ fn attachment_fixture_validates_normalization_and_readers() {
 fn a_model_only_table_stays_private_and_can_be_read() {
     let ids = Ids::default();
     let store = Store::default();
-    let file = TestFile(RefCell::new(Vec::new()), None);
+    let file = TestFile(Lock::new(Vec::new()), None);
     let mut tools = Tools::new(&file, &TestPolicy, &ids).with_attachments(&store);
     let session = caller("model-table");
     let bytes = b"a,b\n1,2\n";
@@ -211,7 +211,7 @@ fn app_bridge_preserves_live_view_contract() {
     let fixture = load_fixture("live-primitives");
     let view = &fixture;
     let ids = Ids::default();
-    let file = TestFile(RefCell::new(Vec::new()), None);
+    let file = TestFile(Lock::new(Vec::new()), None);
     let store = Store::default();
     let mut tools = Tools::new(&file, &TestPolicy, &ids).with_attachments(&store);
     let reply = call(
@@ -231,7 +231,7 @@ fn visualize_stores_user_only_versions_through_the_attachment_door() {
     use vis_guest::native::{session_arguments, session_result};
 
     let ids = Ids::default();
-    let file = TestFile(RefCell::new(Vec::new()), None);
+    let file = TestFile(Lock::new(Vec::new()), None);
     let store = Store::default();
     let mut tools = Tools::new(&file, &TestPolicy, &ids).with_attachments(&store);
     let owner = caller("visualize");

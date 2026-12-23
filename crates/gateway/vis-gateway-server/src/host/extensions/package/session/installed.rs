@@ -1,14 +1,15 @@
 //! Restart stopped extension workers on the next independent call. Never replay a call.
 use super::*;
-use std::cell::{Cell, RefCell};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
     collections::HashMap,
     sync::{LazyLock, Mutex as Shared, PoisonError},
 };
 use tokio::sync::Mutex;
+use vis_codec::lock::Lock;
 use vis_guest::runtime::{Capabilities, Fault, RuntimeFuture};
 
-type Opened = (Rc<dyn RuntimeWorker>, Capabilities);
+type Opened = (Arc<dyn RuntimeWorker>, Capabilities);
 
 /// Greeting and bind answer of each package, learned from its first worker.
 /// A later session binds from here and starts the worker on first use.
@@ -55,7 +56,7 @@ impl RuntimeWorker for Idle {
 }
 
 pub(super) async fn start(
-    launch: impl Fn() -> RuntimeFuture<'static, Box<dyn RuntimeWorker>> + 'static,
+    launch: impl Fn() -> RuntimeFuture<'static, Box<dyn RuntimeWorker>> + Send + Sync + 'static,
     greeting: Hello,
     bind: &Bind,
     session: String,
@@ -68,11 +69,11 @@ pub(super) async fn start(
         Box::pin(async move {
             let peer = start.await?;
             let hello = peer.hello(greeting).await?;
-            Ok((Rc::from(peer), hello))
+            Ok((Arc::from(peer), hello))
         })
     };
     if let Some((hello, bound)) = key.as_deref().and_then(learned) {
-        let worker = installed(Rc::new(Idle), hello.clone(), session, name, open);
+        let worker = installed(Arc::new(Idle), hello.clone(), session, name, open);
         worker.deferred.replace(Some(bound));
         worker.key.replace(key);
         return Ok((Box::new(worker), hello));
@@ -85,47 +86,47 @@ pub(super) async fn start(
 
 #[cfg(unix)]
 pub(super) fn supervise(
-    wire: Rc<dyn RuntimeWorker>,
+    wire: Arc<dyn RuntimeWorker>,
     hello: Capabilities,
     session: String,
     name: String,
-    open: impl Fn() -> RuntimeFuture<'static, Opened> + 'static,
+    open: impl Fn() -> RuntimeFuture<'static, Opened> + Send + Sync + 'static,
 ) -> Box<dyn RuntimeWorker> {
     Box::new(installed(wire, hello, session, name, open))
 }
 
 fn installed(
-    wire: Rc<dyn RuntimeWorker>,
+    wire: Arc<dyn RuntimeWorker>,
     hello: Capabilities,
     session: String,
     name: String,
-    open: impl Fn() -> RuntimeFuture<'static, Opened> + 'static,
+    open: impl Fn() -> RuntimeFuture<'static, Opened> + Send + Sync + 'static,
 ) -> Installed {
     Installed {
         open: Box::new(open),
         session,
         name,
         hello,
-        live: RefCell::new(wire),
-        bound: RefCell::new(None),
-        closed: Cell::new(false),
+        live: Lock::new(wire),
+        bound: Lock::new(None),
+        closed: AtomicBool::new(false),
         restart: Mutex::new(()),
-        deferred: RefCell::new(None),
-        key: RefCell::new(None),
+        deferred: Lock::new(None),
+        key: Lock::new(None),
     }
 }
 struct Installed {
-    open: Box<dyn Fn() -> RuntimeFuture<'static, Opened>>,
+    open: Box<dyn Fn() -> RuntimeFuture<'static, Opened> + Send + Sync>,
     session: String,
     name: String,
-    live: RefCell<Rc<dyn RuntimeWorker>>,
+    live: Lock<Arc<dyn RuntimeWorker>>,
     hello: Capabilities,
-    bound: RefCell<Option<(Bind, Value)>>,
-    closed: Cell<bool>,
+    bound: Lock<Option<(Bind, Value)>>,
+    closed: AtomicBool,
     restart: Mutex<()>,
     /// The learned bind answer while no process has started.
-    deferred: RefCell<Option<Value>>,
-    key: RefCell<Option<String>>,
+    deferred: Lock<Option<Value>>,
+    key: Lock<Option<String>>,
 }
 
 pub(super) fn worker_fault(message: impl Into<String>) -> Fault {
@@ -137,20 +138,24 @@ pub(super) fn worker_fault(message: impl Into<String>) -> Fault {
 }
 
 impl Installed {
-    async fn current(&self) -> Result<Rc<dyn RuntimeWorker>, Fault> {
+    fn live(&self) -> Arc<dyn RuntimeWorker> {
+        self.live.lock().clone()
+    }
+
+    async fn current(&self) -> Result<Arc<dyn RuntimeWorker>, Fault> {
         let _restart = self.restart.lock().await;
-        if self.closed.get() {
+        if self.closed.load(Ordering::SeqCst) {
             return Err(worker_fault("The extension scope is closed."));
         }
-        let prior = self.live.borrow().clone();
+        let prior = self.live();
         if prior.is_active() {
             return Ok(prior);
         }
         // Finish closing the old lane before the new one can use its host services.
         prior.abort();
-        let first = self.deferred.borrow_mut().take().is_some();
+        let first = self.deferred.lock().take().is_some();
         let next = self.rebind().await.inspect_err(|error| {
-            if first && let Some(key) = self.key.borrow().as_deref() {
+            if first && let Some(key) = self.key.lock().as_deref() {
                 // A new worker answered differently. The next session starts it at once.
                 learn(key, None);
             }
@@ -166,21 +171,21 @@ impl Installed {
         Ok(next)
     }
 
-    async fn rebind(&self) -> Result<Rc<dyn RuntimeWorker>, Fault> {
+    async fn rebind(&self) -> Result<Arc<dyn RuntimeWorker>, Fault> {
         let (bind, expected) = self
             .bound
-            .borrow()
+            .lock()
             .clone()
             .ok_or_else(|| worker_fault("The worker stopped before binding."))?;
         let (next, hello) = (self.open)().await?;
-        if hello != self.hello || self.closed.get() {
+        if hello != self.hello || self.closed.load(Ordering::SeqCst) {
             next.abort();
             return Err(worker_fault(
                 "The runtime capabilities changed after restart.",
             ));
         }
         let bound = next.request(Frame::Bind(bind)).await?;
-        if expected != bound || self.closed.get() {
+        if expected != bound || self.closed.load(Ordering::SeqCst) {
             next.abort();
             return Err(worker_fault("The runtime binding changed after restart."));
         }
@@ -193,11 +198,11 @@ impl Installed {
             return Ok(Value::Null);
         }
         if matches!(op, Frame::Cancel { .. }) {
-            let wire = self.live.borrow().clone();
+            let wire = self.live();
             return wire.request(op).await;
         }
         let binding = if let Frame::Bind(bind) = &op {
-            if let Some(bound) = self.deferred.borrow().clone() {
+            if let Some(bound) = self.deferred.lock().clone() {
                 self.bound.replace(Some((bind.clone(), bound.clone())));
                 return Ok(bound);
             }
@@ -208,7 +213,7 @@ impl Installed {
         let value = self.current().await?.request(op).await?;
         if let Some(bind) = binding {
             // `finish` still validates the original bind and installs its grants.
-            if let Some(key) = self.key.borrow().as_deref() {
+            if let Some(key) = self.key.lock().as_deref() {
                 learn(key, Some((self.hello.clone(), value.clone())));
             }
             self.bound.replace(Some((bind, value.clone())));
@@ -218,7 +223,7 @@ impl Installed {
 
     async fn nested(&self, call: Call, parent: Option<CallId>) -> Result<Value, Fault> {
         let wire = if parent.is_some() {
-            self.live.borrow().clone()
+            self.live()
         } else {
             self.current().await?
         };
@@ -228,20 +233,21 @@ impl Installed {
 
 impl RuntimeWorker for Installed {
     fn abort(&self) {
-        self.closed.set(true);
-        self.live.borrow().abort();
+        self.closed.store(true, Ordering::SeqCst);
+        self.live().abort();
     }
 
     fn is_active(&self) -> bool {
-        !self.closed.get() && (self.deferred.borrow().is_some() || self.live.borrow().is_active())
+        !self.closed.load(Ordering::SeqCst)
+            && (self.deferred.lock().is_some() || self.live().is_active())
     }
 
     fn process_key(&self) -> usize {
-        self.live.borrow().process_key()
+        self.live().process_key()
     }
 
     fn is_busy(&self) -> bool {
-        self.live.borrow().is_busy()
+        self.live().is_busy()
     }
 
     fn request(&self, op: Frame) -> RuntimeFuture<'_, Value> {
@@ -260,20 +266,20 @@ impl RuntimeWorker for Installed {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::Cell;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     struct Hook {
-        active: Cell<bool>,
-        calls: Rc<Cell<usize>>,
+        active: AtomicBool,
+        calls: Arc<AtomicUsize>,
         changed: bool,
     }
 
     impl RuntimeWorker for Hook {
         fn abort(&self) {
-            self.active.set(false);
+            self.active.store(false, Ordering::SeqCst);
         }
         fn is_active(&self) -> bool {
-            self.active.get()
+            self.active.load(Ordering::SeqCst)
         }
         fn request(&self, op: Frame) -> RuntimeFuture<'_, Value> {
             Box::pin(async move {
@@ -283,9 +289,9 @@ mod tests {
                     }
                     Frame::Bind(_) if self.changed => Ok(json!({"bound":["other"]})),
                     Frame::Bind(_) => Ok(json!({"bound":["before_block"]})),
-                    Frame::Call(_) if self.active.get() => {
-                        self.calls.set(self.calls.get() + 1);
-                        if self.calls.get() > 1 {
+                    Frame::Call(_) if self.active.load(Ordering::SeqCst) => {
+                        self.calls.fetch_add(1, Ordering::SeqCst);
+                        if self.calls.load(Ordering::SeqCst) > 1 {
                             return Ok(Value::Null);
                         }
                         self.abort();
@@ -305,16 +311,16 @@ mod tests {
         }
     }
 
-    async fn interrupted_hook(change_binding: bool) -> (Box<dyn RuntimeWorker>, Rc<Cell<usize>>) {
-        let calls = Rc::new(Cell::new(0));
+    async fn interrupted_hook(change_binding: bool) -> (Box<dyn RuntimeWorker>, Arc<AtomicUsize>) {
+        let calls = Arc::new(AtomicUsize::new(0));
         let count = calls.clone();
         let (peer, _) = start(
             move || {
                 let calls = count.clone();
                 Box::pin(async move {
                     Ok(Box::new(Hook {
-                        active: Cell::new(true),
-                        changed: change_binding && calls.get() > 0,
+                        active: AtomicBool::new(true),
+                        changed: change_binding && calls.load(Ordering::SeqCst) > 0,
                         calls,
                     }) as Box<dyn RuntimeWorker>)
                 })
@@ -343,7 +349,7 @@ mod tests {
         .unwrap();
         let call = || views::callback("before_block".into(), "s", Object::new()).unwrap();
         assert!(peer.timed_call(call(), 100).await.is_err());
-        assert_eq!(calls.get(), 1);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
         (peer, calls)
     }
 
@@ -353,7 +359,7 @@ mod tests {
         let call = views::callback("before_block".into(), "s", Object::new()).unwrap();
         let err = peer.timed_call(call, 100).await.unwrap_err();
         assert!(err.message.contains("binding changed"));
-        assert_eq!(calls.get(), 1);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]
@@ -361,15 +367,15 @@ mod tests {
         let (peer, calls) = interrupted_hook(false).await;
         let call = || views::callback("before_block".into(), "s", Object::new()).unwrap();
         peer.timed_call(call(), 100).await.unwrap();
-        assert_eq!(calls.get(), 2);
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
         peer.abort();
         assert!(peer.timed_call(call(), 100).await.is_err());
-        assert_eq!(calls.get(), 2);
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
 
     #[tokio::test]
     async fn a_learned_package_starts_on_first_call() {
-        let launches = Rc::new(Cell::new(0));
+        let launches = Arc::new(AtomicUsize::new(0));
         let greeting = Hello {
             protocol_version: PROTOCOL_VERSION,
             role: Role::Extension,
@@ -379,14 +385,14 @@ mod tests {
             json!({"package_dir":"x","declaration":{"name":"lazy-test"},"implementation":"x","prepared":{}}),
         )
         .unwrap();
-        let open = |count: Rc<Cell<usize>>| {
+        let open = |count: Arc<AtomicUsize>| {
             move || -> RuntimeFuture<'static, Box<dyn RuntimeWorker>> {
-                count.set(count.get() + 1);
+                count.fetch_add(1, Ordering::SeqCst);
                 Box::pin(async {
                     Ok(Box::new(Hook {
-                        active: Cell::new(true),
+                        active: AtomicBool::new(true),
                         changed: false,
-                        calls: Rc::new(Cell::new(1)),
+                        calls: Arc::new(AtomicUsize::new(1)),
                     }) as Box<dyn RuntimeWorker>)
                 })
             }
@@ -401,7 +407,7 @@ mod tests {
         .await
         .unwrap();
         first.bind(bind.clone()).await.unwrap();
-        assert_eq!(launches.get(), 1);
+        assert_eq!(launches.load(Ordering::SeqCst), 1);
         let (second, _) = start(
             open(launches.clone()),
             greeting,
@@ -414,12 +420,12 @@ mod tests {
         second.bind(bind).await.unwrap();
         assert!(second.is_active());
         assert_eq!(
-            launches.get(),
+            launches.load(Ordering::SeqCst),
             1,
             "a learned package must not start before use"
         );
         let call = views::callback("before_block".into(), "b", Object::new()).unwrap();
         second.timed_call(call, 100).await.unwrap();
-        assert_eq!(launches.get(), 2);
+        assert_eq!(launches.load(Ordering::SeqCst), 2);
     }
 }

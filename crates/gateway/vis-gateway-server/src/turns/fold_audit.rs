@@ -4,7 +4,14 @@ use crate::store::{
     ImageReplay,
     folds::{Entry, Prior},
 };
-use std::{cmp::Ordering, ops::Range, sync::Arc};
+use std::{
+    cmp,
+    ops::Range,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 use vis_engine::{
     fold::{FoldSnapshot, Scope, TransportReason},
     request_health::estimate_input,
@@ -130,12 +137,12 @@ impl Replay {
 
 #[derive(Default)]
 pub(crate) struct FoldAudit {
-    replay: RefCell<Option<Replay>>,
-    pub(super) images: RefCell<ImageReplay>,
-    measured: Cell<Option<u64>>,
-    cap: Cell<u64>,
-    pub(super) hint: Cell<bool>,
-    pending: RefCell<Vec<Value>>,
+    replay: Lock<Option<Replay>>,
+    pub(super) images: Lock<ImageReplay>,
+    measured: Lock<Option<u64>>,
+    cap: AtomicU64,
+    pub(super) hint: AtomicBool,
+    pending: Lock<Vec<Value>>,
 }
 
 fn pressure(input: Option<u64>, cap: u64) -> Option<&'static str> {
@@ -161,7 +168,7 @@ impl FoldAudit {
             view.and_then(|v| v.get("latest_measured_input_tokens")?.as_u64())
                 .filter(|n| *n > 0),
         );
-        self.hint.set(false);
+        self.hint.store(false, Ordering::SeqCst);
     }
 
     pub(super) fn capture(
@@ -177,10 +184,11 @@ impl FoldAudit {
             iteration: request.iteration,
             spans,
         }));
-        self.cap.set(
+        self.cap.store(
             policy
                 .context_budget(request, request.route.as_ref())
                 .auto_compress_above,
+            Ordering::SeqCst,
         );
     }
 
@@ -191,10 +199,10 @@ impl FoldAudit {
 
     fn record(&self, kind: &str, outcome: &str, ledger: &FoldSnapshot, prices: Option<(u64, u64)>) {
         let measured = self.measured.get();
-        let cap = self.cap.get();
+        let cap = self.cap.load(Ordering::SeqCst);
         let revision = ledger.committed_head().map_or(ledger.revision(), |h| h.0);
         let mut event = json!({"fold_kind":kind,"outcome":outcome,"fold_revision":revision,
-            "before_input_tokens":measured,"budget_tokens":cap,"hint_before":pressure(measured,cap),"hint_emitted_before":self.hint.get()});
+            "before_input_tokens":measured,"budget_tokens":cap,"hint_before":pressure(measured,cap),"hint_emitted_before":self.hint.load(Ordering::SeqCst)});
         if let Some((before, after)) = prices {
             event["estimated_before_input_tokens"] = json!(before);
             event["estimated_after_input_tokens"] = json!(after);
@@ -207,13 +215,13 @@ impl FoldAudit {
                 _ => "no replay projection",
             });
         }
-        self.pending.borrow_mut().push(event);
+        self.pending.lock().push(event);
     }
 
     /// The conversation of the pending request, for a compaction.
     pub(super) fn entries(&self, ledger: &FoldSnapshot) -> Vec<Entry> {
         self.replay
-            .borrow()
+            .lock()
             .as_ref()
             .map_or_else(Vec::new, |replay| replay.entries(ledger))
     }
@@ -230,7 +238,7 @@ impl FoldAudit {
             TransportReason::OperatingBudget => "proactive",
             TransportReason::Overflow => "emergency",
         };
-        let prices = self.replay.borrow().as_ref().and_then(|replay| {
+        let prices = self.replay.lock().as_ref().and_then(|replay| {
             let old = replay.price(before, images)?;
             Some((
                 old,
@@ -254,18 +262,18 @@ impl FoldAudit {
             self.record("manual", "unchanged", before, None);
             return;
         }
-        let images = self.images.borrow();
+        let images = self.images.lock();
         let prices = self
             .replay
-            .borrow()
+            .lock()
             .as_ref()
             .and_then(|r| Some((r.price(before, &images)?, r.price(after, &images)?)));
         self.record("manual", "applied", after, prices);
         if let Some((old, new)) = prices {
             let delta = match old.cmp(&new) {
-                Ordering::Greater => format!("reduction {}", old.abs_diff(new)),
-                Ordering::Less => format!("growth {}", new.abs_diff(old)),
-                Ordering::Equal => "no reduction".into(),
+                cmp::Ordering::Greater => format!("reduction {}", old.abs_diff(new)),
+                cmp::Ordering::Less => format!("growth {}", new.abs_diff(old)),
+                cmp::Ordering::Equal => "no reduction".into(),
             };
             receipt.push_str(&format!(
                 " · estimated {delta} tokens ({old} → {new}, before receipt)"
@@ -276,8 +284,8 @@ impl FoldAudit {
         if let Some(input) = self.measured.get() {
             receipt.push_str(&format!(" · last measured input {input}"));
         }
-        if self.cap.get() > 0 {
-            receipt.push_str(&format!(" · budget {}", self.cap.get()));
+        if self.cap.load(Ordering::SeqCst) > 0 {
+            receipt.push_str(&format!(" · budget {}", self.cap.load(Ordering::SeqCst)));
         }
     }
 
@@ -290,7 +298,7 @@ impl FoldAudit {
     ) {
         let measured = tokens.map(|u| u.input).filter(|n| *n > 0);
         self.measured.set(measured);
-        self.cap.set(cap);
+        self.cap.store(cap, Ordering::SeqCst);
         let mut events = self.pending.take();
         if events.is_empty() {
             return;
@@ -302,7 +310,7 @@ impl FoldAudit {
                     json!(i128::from(after).saturating_sub(i128::from(before)));
             }
             event["hint_after"] = json!(pressure(measured, cap));
-            event["hint_emitted"] = json!(self.hint.get());
+            event["hint_emitted"] = json!(self.hint.load(Ordering::SeqCst));
             event["reusable_prefix_tokens"] = json!(cache.map(|c| c.0));
             event["cache_read_tokens"] = json!(tokens.map(|u| u.cache_read));
         }
@@ -314,6 +322,7 @@ impl FoldAudit {
 mod tests {
     use super::*;
     use canonical::{CanonicalRequest, Role};
+    use std::sync::atomic::Ordering;
     use vis_engine::{fold::Intent, transcript::text_message};
 
     fn snapshot(gist: &str) -> FoldSnapshot {
@@ -341,7 +350,7 @@ mod tests {
         let event = &fields["fold_events"][0];
         assert_eq!(event["outcome"], "unchanged");
         assert!(event["after_input_tokens"].is_null());
-        assert!(audit.pending.borrow().is_empty());
+        assert!(audit.pending.lock().is_empty());
     }
 
     #[test]
@@ -375,7 +384,7 @@ mod tests {
             spans: vec![(1, 2..4)],
         }));
         audit.measured.set(Some(980));
-        audit.cap.set(1000);
+        audit.cap.store(1000, Ordering::SeqCst);
         let first = snapshot("done");
         let expected = CanonicalRequest {
             messages: vec![prefix, fold_message(&first.intents()[0]).unwrap(), tail],
@@ -410,7 +419,7 @@ mod tests {
         audit.manual(&first, &snapshot(&"larger".repeat(300)), &mut replacement);
         assert!(replacement.contains("estimated growth"));
         assert!(
-            audit.pending.borrow()[0]["estimated_reduction_tokens"]
+            audit.pending.lock()[0]["estimated_reduction_tokens"]
                 .as_i64()
                 .unwrap()
                 < 0

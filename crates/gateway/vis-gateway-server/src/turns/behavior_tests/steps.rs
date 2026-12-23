@@ -2,18 +2,19 @@
 
 use super::*;
 use std::path::Path;
+use std::sync::atomic::{AtomicU32, Ordering};
 use vis_testkit::assert_schema;
 
 /// A tool that runs until the test releases it.
 #[derive(Default)]
 pub(super) struct Held {
-    pub(super) started: Cell<u32>,
+    pub(super) started: AtomicU32,
     pub(super) release: Notify,
 }
 impl Tools for Held {
     fn run(&self, _: Invocation) -> LocalFuture<'_, ToolResult> {
         Box::pin(async move {
-            self.started.set(self.started.get().saturating_add(1));
+            self.started.fetch_add(1, Ordering::SeqCst);
             self.release.notified().await;
             ToolResult {
                 stdout: Some("read".into()),
@@ -24,9 +25,9 @@ impl Tools for Held {
 }
 
 /// A turn whose first step runs a held tool and whose second step answers.
-pub(super) async fn held_turn(home: &Home) -> (Harness, Rc<Held>, String, String) {
-    let tools = Rc::<Held>::default();
-    let script = Rc::new(Script {
+pub(super) async fn held_turn(home: &Home) -> (Harness, Arc<Held>, String, String) {
+    let tools = Arc::<Held>::default();
+    let script = Arc::new(Script {
         tool_output: Some("read".into()),
         tools: Some(tools.clone()),
         ..Default::default()
@@ -37,11 +38,12 @@ pub(super) async fn held_turn(home: &Home) -> (Harness, Rc<Held>, String, String
     let sid = h.session(Some("Steps")).await;
     let turn = h.submit(&sid, json!({"request":"work"})).await;
     let tid = turn["turn_id"].as_str().unwrap().to_owned();
-    h.until(async || tools.started.get() == 1).await;
+    h.until(async || tools.started.load(Ordering::SeqCst) == 1)
+        .await;
     (h, tools, sid, tid)
 }
 
-pub(super) async fn harness(home: &Home, script: Rc<Script>) -> Harness {
+pub(super) async fn harness(home: &Home, script: Arc<Script>) -> Harness {
     let factories = Scripted {
         script,
         titles: false,
@@ -239,7 +241,7 @@ fn a_crash_in_a_block_leaves_no_open_step_at_the_next_start() {
             .await;
         h.stop().await;
 
-        let h = harness(&dead, Rc::default()).await;
+        let h = harness(&dead, Arc::default()).await;
         // Start-up does this before the gateway is ready. The owner here is this process.
         assert!(h.store.recover_turns(true).await.unwrap().is_empty());
         let end = read(&h, &sid, &tid, "").await;
@@ -261,7 +263,7 @@ fn a_resumed_turn_opens_a_new_step() {
         let (h, _tools, sid, tid) = held_turn(&home).await;
         h.stop().await;
 
-        let script = Rc::<Script>::default();
+        let script = Arc::<Script>::default();
         script.reply("Done after the restart.");
         let h = harness(&home, script).await;
         // The old gateway was another process.
@@ -300,7 +302,7 @@ fn a_resumed_turn_opens_a_new_step() {
 fn every_read_shows_a_turn_of_a_stopped_gateway_as_interrupted() {
     run(async {
         let home = Home::new();
-        let h = harness(&home, Rc::default()).await;
+        let h = harness(&home, Arc::default()).await;
         let sid = h.session(Some("Stopped")).await;
         let gone = i64::from(i32::MAX);
         let tid = h.store.running_turn(sid.clone(), gone).await.unwrap();

@@ -1,12 +1,14 @@
 //! Cache verdicts per guard and keep restrictions scoped to a single run.
 use crate::rules;
 use std::{
-    cell::{Cell, RefCell},
     collections::HashMap,
-    rc::Rc,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use vis_codec::etag::sha256;
+use vis_codec::lock::Lock;
 use vis_gateway_core::turns::Inspection;
 use vis_inference_c::BertClassifier;
 
@@ -25,20 +27,20 @@ pub struct Guard {
     model: Option<Arc<BertClassifier>>,
     // A verdict depends only on masked bytes and this immutable guard. Never
     // cache a run's restriction or the underlying message.
-    cache: RefCell<HashMap<[u8; 32], (Inspection, bool)>>,
+    cache: Lock<HashMap<[u8; 32], (Inspection, bool)>>,
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct Run(Rc<Decisions>);
+pub struct Run(Arc<Decisions>);
 
 #[derive(Debug, Default)]
 struct Decisions {
-    restricted: Cell<bool>,
+    restricted: AtomicBool,
 }
 
 impl Run {
     pub fn restricted(&self) -> bool {
-        self.0.restricted.get()
+        self.0.restricted.load(Ordering::SeqCst)
     }
 
     pub async fn inspect(&self, guard: &Guard, text: &str) -> Inspection {
@@ -50,7 +52,7 @@ impl Run {
             || result != Inspection::Pass
             || (guard.mode == Mode::Auto && guard.model.is_none())
         {
-            self.0.restricted.set(true);
+            self.0.restricted.store(true, Ordering::SeqCst);
         }
         result
     }
@@ -78,14 +80,14 @@ impl Guard {
 
     async fn verdict(&self, text: &str) -> (Inspection, bool) {
         let key = sha256(text.as_bytes());
-        if let Some(hit) = self.cache.borrow().get(&key).copied() {
+        if let Some(hit) = self.cache.lock().get(&key).copied() {
             return hit;
         }
         let verdict = self.classify(text).await;
         if verdict.0 == Inspection::Unavailable {
             return verdict;
         }
-        let mut cache = self.cache.borrow_mut();
+        let mut cache = self.cache.lock();
         if cache.len() >= 4096 {
             cache.clear();
         }
@@ -168,7 +170,7 @@ mod tests {
         let replay = Run::default();
         assert_eq!(replay.inspect(&guard, guide).await, Inspection::Pass);
         assert!(replay.restricted());
-        assert_eq!(guard.cache.borrow().len(), 1);
+        assert_eq!(guard.cache.lock().len(), 1);
     }
 
     #[tokio::test]

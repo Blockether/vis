@@ -1,6 +1,7 @@
 use super::*;
 use crate::cache_warmer::tests::{ManualTime, poll, rates};
-use std::{cell::Cell, collections::VecDeque, task::Waker};
+use std::{collections::VecDeque, task::Waker};
+use vis_codec::lock::Lock;
 use vis_engine::transcript::text_message;
 use vis_llm_providers::{
     canonical::{Role, Usage},
@@ -8,7 +9,8 @@ use vis_llm_providers::{
 };
 
 thread_local! {
-    static TASKS: RefCell<Vec<LocalFuture<'static, ()>>> = RefCell::default();
+    // The tasks are not Send. Each test runs its own.
+    static TASKS: std::cell::RefCell<Vec<LocalFuture<'static, ()>>> = std::cell::RefCell::default();
 }
 
 fn spawn(task: LocalFuture<'static, ()>) {
@@ -24,8 +26,8 @@ fn tick() {
 }
 
 struct Key {
-    token: Cell<&'static str>,
-    account: Cell<&'static str>,
+    token: Lock<&'static str>,
+    account: Lock<&'static str>,
     project: Option<&'static str>,
 }
 
@@ -48,8 +50,8 @@ impl Credentials for Key {
 
 #[derive(Default)]
 struct Http {
-    seen: RefCell<Vec<HttpRequest>>,
-    replies: RefCell<VecDeque<(u16, Value)>>,
+    seen: Lock<Vec<HttpRequest>>,
+    replies: Lock<VecDeque<(u16, Value)>>,
 }
 
 struct Bytes(Option<Vec<u8>>);
@@ -70,10 +72,10 @@ impl Abort for Close {
 impl HttpPort for Http {
     fn send(&self, request: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
         Box::pin(async move {
-            self.seen.borrow_mut().push(request);
+            self.seen.lock().push(request);
             let (status, reply) = self
                 .replies
-                .borrow_mut()
+                .lock()
                 .pop_front()
                 .expect("scripted HTTP reply");
             Ok(HttpResponse {
@@ -94,9 +96,9 @@ fn message(usage: Value, finish: &str) -> Value {
 struct Harness {
     provider: &'static str,
     driver: ModelDriver,
-    clock: Rc<ManualTime>,
-    http: Rc<Http>,
-    credentials: Rc<Key>,
+    clock: Arc<ManualTime>,
+    http: Arc<Http>,
+    credentials: Arc<Key>,
     warmer: CacheWarmer,
 }
 
@@ -107,11 +109,11 @@ impl Harness {
 
     fn for_provider(provider: &'static str, style: ApiStyle) -> Self {
         clear();
-        let http = Rc::new(Http::default());
-        let clock = Rc::new(ManualTime::default());
-        let credentials = Rc::new(Key {
-            token: Cell::new("first"),
-            account: Cell::new("account"),
+        let http = Arc::new(Http::default());
+        let clock = Arc::new(ManualTime::default());
+        let credentials = Arc::new(Key {
+            token: Lock::new("first"),
+            account: Lock::new("account"),
             project: (style == ApiStyle::CloudCode).then_some("test-project"),
         });
         let warmer = CacheWarmer::default();
@@ -167,7 +169,7 @@ impl Harness {
         reply: Value,
         extra_body: Option<serde_json::Map<String, Value>>,
     ) {
-        self.http.replies.borrow_mut().push_back((200, reply));
+        self.http.replies.lock().push_back((200, reply));
         let route = Route {
             provider: self.provider.into(),
             model: "cache-model".into(),
@@ -229,9 +231,9 @@ fn replay_keeps_the_wire_prefix_and_refreshes_only_the_same_account() {
     tick();
     h.clock.set(3_239_999);
     tick();
-    assert_eq!(h.http.seen.borrow().len(), 1);
+    assert_eq!(h.http.seen.lock().len(), 1);
     h.credentials.token.set("renewed");
-    h.http.replies.borrow_mut().push_back((
+    h.http.replies.lock().push_back((
         200,
         message(
             json!({"cache_read_input_tokens":100_000,"input_tokens":1,"output_tokens":1}),
@@ -240,7 +242,7 @@ fn replay_keeps_the_wire_prefix_and_refreshes_only_the_same_account() {
     ));
     h.clock.set(3_240_000);
     tick();
-    let seen = h.http.seen.borrow();
+    let seen = h.http.seen.lock();
     assert_eq!(seen.len(), 2);
     let (real, warm) = (&seen[0], &seen[1]);
     assert_eq!(real.url, warm.url);
@@ -281,13 +283,13 @@ fn failed_warm_has_no_retry_or_fallback() {
     tick();
     h.http
         .replies
-        .borrow_mut()
+        .lock()
         .push_back((503, json!({"error":{"message":"Unavailable"}})));
     h.clock.set(270_000);
     tick();
     h.clock.set(540_000);
     tick();
-    assert_eq!(h.http.seen.borrow().len(), 2);
+    assert_eq!(h.http.seen.lock().len(), 2);
     assert!(h.warmer.take_costs().is_empty());
     assert!(TASKS.with_borrow(Vec::is_empty));
 }
@@ -300,7 +302,7 @@ fn replay_skips_changed_accounts_and_budget_thinking() {
     h.credentials.account.set("different");
     h.clock.set(270_000);
     tick();
-    assert_eq!(h.http.seen.borrow().len(), 1);
+    assert_eq!(h.http.seen.lock().len(), 1);
     assert!(TASKS.with_borrow(Vec::is_empty));
     h.real(
         CacheTtl::FiveMinutes,
@@ -313,7 +315,7 @@ fn replay_skips_changed_accounts_and_budget_thinking() {
 fn a_server_thread_request_does_not_arm_a_standalone_warm() {
     let h = Harness::for_provider("anthropic", ApiStyle::Messages);
     h.real(CacheTtl::FiveMinutes, None);
-    let real: Value = serde_json::from_slice(&h.http.seen.borrow()[0].body).unwrap();
+    let real: Value = serde_json::from_slice(&h.http.seen.lock()[0].body).unwrap();
     assert_eq!(real["thread"]["type"], "create");
     assert!(TASKS.with_borrow(Vec::is_empty));
 }
@@ -336,14 +338,11 @@ fn chat_replays_the_same_body_with_one_output_token() {
     tick();
     h.clock.set(269_999);
     tick();
-    assert_eq!(h.http.seen.borrow().len(), 1);
-    h.http
-        .replies
-        .borrow_mut()
-        .push_back((200, chat_reply(100_000)));
+    assert_eq!(h.http.seen.lock().len(), 1);
+    h.http.replies.lock().push_back((200, chat_reply(100_000)));
     h.clock.set(270_000);
     tick();
-    let seen = h.http.seen.borrow();
+    let seen = h.http.seen.lock();
     assert_eq!(seen.len(), 2);
     assert_eq!(
         seen[1].url,
@@ -391,11 +390,11 @@ fn gemini_and_cloud_code_keep_the_prefix_and_use_the_native_output_limit() {
             result.clone(),
             extra.as_object().cloned(),
         );
-        h.http.replies.borrow_mut().push_back((200, result));
+        h.http.replies.lock().push_back((200, result));
         tick();
         h.clock.set(270_000);
         tick();
-        let seen = h.http.seen.borrow();
+        let seen = h.http.seen.lock();
         assert_eq!(seen.len(), 2, "{provider}");
         assert!(seen[1].url.ends_with(suffix), "{provider}: {}", seen[1].url);
         assert!(!seen[1].headers.contains_key("accept"));

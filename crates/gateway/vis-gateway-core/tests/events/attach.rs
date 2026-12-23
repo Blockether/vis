@@ -465,7 +465,7 @@ fn projects_live_and_missed_app_frames_before_measuring() {
 
 #[test]
 fn slow_reader_is_closed_without_affecting_other_streams() {
-    let service = Rc::new(vis_events::Hub::new(vis_events::Limits {
+    let service = Arc::new(vis_events::Hub::new(vis_events::Limits {
         queue_count: 4,
         ..Default::default()
     }));
@@ -501,10 +501,13 @@ fn slow_reader_is_closed_without_affecting_other_streams() {
 
 #[test]
 fn delete_tree_fences_descendants_and_failed_delete_releases_fence() {
-    use std::{cell::Cell, future::poll_fn};
+    use std::{
+        future::poll_fn,
+        sync::atomic::{AtomicBool, Ordering},
+    };
     use vis_gateway_core::store::{Store, StoreError, StoreFuture};
     #[derive(Debug, Default)]
-    struct Delete(Cell<bool>);
+    struct Delete(AtomicBool);
     impl Store for Delete {
         fn session_delete_scope(&self, roots: Vec<String>) -> StoreFuture<'_, Vec<String>> {
             assert_eq!(roots, [A]);
@@ -513,7 +516,7 @@ fn delete_tree_fences_descendants_and_failed_delete_releases_fence() {
         fn session_delete(&self, id: String) -> StoreFuture<'_, Vec<String>> {
             assert_eq!(id, A);
             Box::pin(poll_fn(|_| {
-                if self.0.get() {
+                if self.0.load(Ordering::SeqCst) {
                     Poll::Ready(Err(StoreError::Conflict))
                 } else {
                     Poll::Pending
@@ -521,7 +524,7 @@ fn delete_tree_fences_descendants_and_failed_delete_releases_fence() {
             }))
         }
     }
-    let store = Rc::new(Delete::default());
+    let store = Arc::new(Delete::default());
     let (gw, _) = setup_with(vis_gateway_core::services::Services {
         store: store.clone(),
         ..Default::default()
@@ -546,7 +549,7 @@ fn delete_tree_fences_descendants_and_failed_delete_releases_fence() {
     let retry = json_body(control(&gw, &hello, json!({"attach":[selector(TURN,3)]})));
     assert_eq!(retry["attached"], json!([selector(TURN, 3)]));
     assert!(poll(&mut stream).is_pending());
-    store.0.set(true);
+    store.0.store(true, Ordering::SeqCst);
     assert!(
         matches!(delete.as_mut().poll(&mut cx),Poll::Ready(response) if response.status >= 400)
     );
@@ -604,12 +607,15 @@ fn starts_live_activity_diffs_from_the_snapshot_receipt() {
 
 #[test]
 fn delete_or_close_wins_while_capture_is_loading() {
-    use std::{cell::Cell, future::poll_fn};
+    use std::{
+        future::poll_fn,
+        sync::atomic::{AtomicBool, Ordering},
+    };
     use vis_gateway_core::services::{ApiFuture, Events, Services};
     #[derive(Default)]
     struct Load {
         hub: vis_events::Hub,
-        resolve: Cell<bool>,
+        resolve: AtomicBool,
     }
     impl Events for Load {
         fn hub(&self) -> &vis_events::Hub {
@@ -617,7 +623,7 @@ fn delete_or_close_wins_while_capture_is_loading() {
         }
         fn load_attach<'a>(&'a self, _: &'a str) -> ApiFuture<'a, bool> {
             Box::pin(poll_fn(|_| {
-                if self.resolve.get() {
+                if self.resolve.load(Ordering::SeqCst) {
                     Poll::Ready(Ok(true))
                 } else {
                     Poll::Pending
@@ -626,7 +632,7 @@ fn delete_or_close_wins_while_capture_is_loading() {
         }
     }
     for close in [false, true] {
-        let load = Rc::new(Load::default());
+        let load = Arc::new(Load::default());
         let (gw, _) = setup_with(Services {
             events: load.clone(),
             ..Default::default()
@@ -648,7 +654,7 @@ fn delete_or_close_wins_while_capture_is_loading() {
         } else {
             Some(load.hub.attach_delete_fence(&[A.into()]))
         };
-        load.resolve.set(true);
+        load.resolve.store(true, Ordering::SeqCst);
         let Poll::Ready(response) = future.as_mut().poll(&mut cx) else {
             panic!("expected control response")
         };
@@ -719,20 +725,20 @@ fn drops_open_step_after_the_matching_publisher_parks() {
 
 #[test]
 fn rejects_oversized_start_fields_but_accepts_long_prompt_text() {
-    use std::cell::Cell;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use vis_gateway_core::{
         services::{ApiFuture, Services},
         turns::{Call, Operation, Turns},
     };
     struct Admit {
-        hub: Rc<vis_events::Hub>,
-        calls: Cell<usize>,
+        hub: Arc<vis_events::Hub>,
+        calls: AtomicUsize,
     }
     impl Turns for Admit {
         fn call(&self, call: Call) -> ApiFuture<'_, Response> {
             Box::pin(async move {
                 assert_eq!(call.op, Operation::Submit);
-                self.calls.set(self.calls.get() + 1);
+                self.calls.fetch_add(1, Ordering::SeqCst);
                 let mut start = call.body.as_object().unwrap().clone();
                 start.insert("turn_id".into(), json!(TURN));
                 self.hub
@@ -742,15 +748,15 @@ fn rejects_oversized_start_fields_but_accepts_long_prompt_text() {
             })
         }
     }
-    let hub = Rc::new(vis_events::Hub::default());
-    let turns = Rc::new(Admit {
+    let hub = Arc::new(vis_events::Hub::default());
+    let turns = Arc::new(Admit {
         hub: hub.clone(),
-        calls: Cell::new(0),
+        calls: AtomicUsize::new(0),
     });
     let (gw, _) = setup_with(Services {
         events: hub.clone(),
         turns: turns.clone(),
-        store: Rc::new(Sessions),
+        store: Arc::new(Sessions),
         ..Default::default()
     });
     hub.ensure_session(A, 0);
@@ -769,7 +775,7 @@ fn rejects_oversized_start_fields_but_accepts_long_prompt_text() {
         assert_eq!(response.status, 400);
         assert_eq!(json_body(response)["error"]["type"], "invalid-request");
     }
-    assert_eq!(turns.calls.get(), 0);
+    assert_eq!(turns.calls.load(Ordering::SeqCst), 0);
     let (mut stream, hello) = start(&gw, false, None);
     assert_eq!(
         control(&gw, &hello, json!({"attach":[selector(A,1)]})).status,
@@ -809,36 +815,32 @@ fn rejects_oversized_start_fields_but_accepts_long_prompt_text() {
         vis_testkit::assert_schema("gateway", "turn_started_payload", seed);
         wire(&mut stream);
     }
-    assert_eq!(turns.calls.get(), 2);
+    assert_eq!(turns.calls.load(Ordering::SeqCst), 2);
 }
 
 #[test]
 fn a_direct_block_holds_its_activation_while_it_runs() {
-    use std::cell::RefCell;
+    use vis_codec::lock::Lock;
     use vis_gateway_core::{
         services::{ApiFuture, Services, SessionHost},
         turns::Turns,
     };
     #[derive(Default)]
-    struct Held(RefCell<Vec<(String, String)>>);
+    struct Held(Lock<Vec<(String, String)>>);
     impl Turns for Held {
         fn begin_block(&self, session: &str, activation: &str) {
-            self.0
-                .borrow_mut()
-                .push((session.into(), activation.into()));
+            self.0.lock().push((session.into(), activation.into()));
         }
         fn end_block(&self, session: &str, activation: &str) {
             self.0
-                .borrow_mut()
+                .lock()
                 .retain(|row| row != &(session.into(), activation.into()));
         }
         fn active_activation(&self, session: &str, activation: &str) -> bool {
-            self.0
-                .borrow()
-                .contains(&(session.into(), activation.into()))
+            self.0.lock().contains(&(session.into(), activation.into()))
         }
     }
-    struct Guest(Rc<Held>);
+    struct Guest(Arc<Held>);
     impl SessionHost for Guest {
         fn run_block(
             &self,
@@ -851,11 +853,11 @@ fn a_direct_block_holds_its_activation_while_it_runs() {
             Box::pin(async move { Ok((active.to_string(), false)) })
         }
     }
-    let turns = Rc::new(Held::default());
+    let turns = Arc::new(Held::default());
     let (gw, _) = setup_with(Services {
         turns: turns.clone(),
-        sessions: Rc::new(Guest(turns.clone())),
-        store: Rc::new(Sessions),
+        sessions: Arc::new(Guest(turns.clone())),
+        store: Arc::new(Sessions),
         ..Default::default()
     });
     let mut request = Request::new("POST", &format!("/v1/sessions/{A}/run"))
@@ -865,14 +867,14 @@ fn a_direct_block_holds_its_activation_while_it_runs() {
     assert_eq!(response.status, 200);
     assert_eq!(json_body(response)["result"], "true");
     assert!(
-        turns.0.borrow().is_empty(),
+        turns.0.lock().is_empty(),
         "The block must release its activation."
     );
 }
 
 #[test]
 fn a_queued_capture_does_not_keep_evicted_frames_alive() {
-    let hub = Rc::new(vis_events::Hub::new(vis_events::Limits {
+    let hub = Arc::new(vis_events::Hub::new(vis_events::Limits {
         ring_count: 2,
         ..Default::default()
     }));
@@ -883,7 +885,7 @@ fn a_queued_capture_does_not_keep_evicted_frames_alive() {
     let evicted = hub
         .publish(Kind::SessionTitleUpdated, A, 0, Fields::new(), true)
         .unwrap();
-    let weak = Rc::downgrade(&evicted);
+    let weak = Arc::downgrade(&evicted);
     drop(evicted);
     let (mut stream, hello) = start(&gw, false, None);
     let watch = json!({"session_id":A,"attach_id":1,"after":0,"epoch":hello["epoch"]});
@@ -919,8 +921,8 @@ fn a_queued_capture_does_not_keep_evicted_frames_alive() {
 #[derive(Default)]
 struct HeldJournal {
     hub: vis_events::Hub,
-    workers: Rc<std::cell::RefCell<Vec<vis_events::AttachReadPermit>>>,
-    outcome: Rc<std::cell::RefCell<ReadOutcome>>,
+    workers: Arc<vis_codec::lock::Lock<Vec<vis_events::AttachReadPermit>>>,
+    outcome: Arc<vis_codec::lock::Lock<ReadOutcome>>,
 }
 
 #[derive(Default)]
@@ -939,13 +941,13 @@ impl vis_gateway_core::services::Events for HeldJournal {
     fn attach_reader(&self) -> Option<vis_events::AttachReader> {
         let workers = self.workers.clone();
         let outcome = self.outcome.clone();
-        Some(Rc::new(move |read, permit| match read {
+        Some(Arc::new(move |read, permit| match read {
             vis_events::AttachRead::Range { .. } => {
                 // The worker stays stuck after the wait future is dropped.
-                workers.borrow_mut().push(permit);
+                workers.lock().push(permit);
                 let outcome = outcome.clone();
                 Some(Box::pin(std::future::poll_fn(
-                    move |_| match std::mem::take(&mut *outcome.borrow_mut()) {
+                    move |_| match std::mem::take(&mut *outcome.lock()) {
                         ReadOutcome::Held => Poll::Pending,
                         ReadOutcome::Damaged => Poll::Ready(None),
                         ReadOutcome::Ready(rows) => Poll::Ready(Some(rows)),
@@ -957,8 +959,8 @@ impl vis_gateway_core::services::Events for HeldJournal {
     }
 }
 
-fn held_read() -> (Rc<HeldJournal>, Gateway, Rc<ManualClock>) {
-    let journal = Rc::new(HeldJournal::default());
+fn held_read() -> (Arc<HeldJournal>, Gateway, Arc<ManualClock>) {
+    let journal = Arc::new(HeldJournal::default());
     let (gw, clock) = setup_with(vis_gateway_core::services::Services {
         events: journal.clone(),
         ..Default::default()
@@ -1019,7 +1021,7 @@ fn resets_a_slow_read_and_sends_the_other_session_within_the_read_limit() {
     assert_eq!(snapshot["session_id"], A);
     assert_eq!(snapshot["reset"], true);
     assert!(snapshot.get("missed").is_none());
-    assert!(journal.workers.borrow()[0].cancelled());
+    assert!(journal.workers.lock()[0].cancelled());
     assert_eq!(wire(&mut stream)["type"], "session.detail");
     for seq in end - 99..=end {
         let event = wire(&mut stream);
@@ -1048,7 +1050,7 @@ fn completed_read_precedes_all_queued_live_frames_and_damage_only_resets_attach(
             )
         })
         .collect::<Vec<_>>();
-    *journal.outcome.borrow_mut() = ReadOutcome::Ready(vec![good.clone()]);
+    *journal.outcome.lock() = ReadOutcome::Ready(vec![good.clone()]);
     let snapshot = wire(&mut stream);
     assert_eq!(snapshot["reset"], false);
     assert_eq!(snapshot["missed"], json!([good.as_wire()]));
@@ -1056,7 +1058,7 @@ fn completed_read_precedes_all_queued_live_frames_and_damage_only_resets_attach(
     for seq in live {
         assert_eq!(wire(&mut stream)["seq"], seq);
     }
-    *journal.outcome.borrow_mut() = ReadOutcome::Damaged;
+    *journal.outcome.lock() = ReadOutcome::Damaged;
     resume(&gw, &hello, 2);
     let reset = wire(&mut stream);
     assert_eq!(reset["reset"], true);
@@ -1073,8 +1075,8 @@ fn bounds_reads_that_ignore_cancellation_through_ten_generations() {
     assert!(poll(&mut stream).is_pending());
     resume(&gw, &hello, 2);
     assert!(poll(&mut stream).is_pending());
-    assert!(journal.workers.borrow()[0].cancelled());
-    assert!(!journal.workers.borrow()[1].cancelled());
+    assert!(journal.workers.lock()[0].cancelled());
+    assert!(!journal.workers.lock()[1].cancelled());
     for id in 3..=10 {
         resume(&gw, &hello, id);
         let snapshot = wire(&mut stream);
@@ -1083,27 +1085,23 @@ fn bounds_reads_that_ignore_cancellation_through_ten_generations() {
         assert_eq!(wire(&mut stream)["type"], "session.detail");
     }
     assert_eq!(
-        journal.workers.borrow().len(),
+        journal.workers.lock().len(),
         vis_events::ATTACH_MATERIALIZE_READS
     );
     assert!(
         journal
             .workers
-            .borrow()
+            .lock()
             .iter()
             .all(vis_events::AttachReadPermit::cancelled)
     );
     let (mut other, other_id) = start(&gw, false, None);
     resume(&gw, &other_id, 1);
     assert!(poll(&mut other).is_pending());
-    assert_eq!(
-        journal.workers.borrow().len(),
-        3,
-        "The limit is per stream."
-    );
+    assert_eq!(journal.workers.lock().len(), 3, "The limit is per stream.");
     drop(other);
-    assert!(journal.workers.borrow()[2].cancelled());
-    journal.workers.borrow_mut().remove(0);
+    assert!(journal.workers.lock()[2].cancelled());
+    journal.workers.lock().remove(0);
     resume(&gw, &hello, 11);
     assert!(
         poll(&mut stream).is_pending(),
@@ -1111,7 +1109,7 @@ fn bounds_reads_that_ignore_cancellation_through_ten_generations() {
     );
     assert_eq!(control(&gw, &hello, json!({"detach":[A]})).status, 200);
     assert!(poll(&mut stream).is_pending());
-    assert!(journal.workers.borrow().last().unwrap().cancelled());
+    assert!(journal.workers.lock().last().unwrap().cancelled());
     drop(stream);
     assert_eq!(gw.events().activity_counts().0, 0);
 }
@@ -1240,13 +1238,13 @@ fn live_close_with_artifact_keeps_explicit_null_on_all_sockets() {
             ..Default::default()
         },
         Ports {
-            clock: Rc::new(ManualClock::new(10_000)),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::new(10_000)),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         vis_gateway_core::services::Services {
-            store: Rc::new(Sessions),
+            store: Arc::new(Sessions),
             ..Default::default()
         },
     );
@@ -1369,7 +1367,7 @@ fn a_steps_read_joins_the_stored_steps_with_the_newer_live_step() {
             "status":status,"blocks":[]})
     };
     let (gw, _) = setup_with(vis_gateway_core::services::Services {
-        store: Rc::new(Steps(vec![step(1, 4, "done"), step(2, 1, "running")])),
+        store: Arc::new(Steps(vec![step(1, 4, "done"), step(2, 1, "running")])),
         ..Default::default()
     });
     let read = |turn: &str, query: &str| {

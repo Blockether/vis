@@ -1,10 +1,11 @@
 //! A leader continues a child that ended or that it cancelled.
 use super::*;
+use std::sync::atomic::Ordering;
 
 /// A leader in a running turn, and one child of it.
 struct Team {
     h: Harness,
-    script: Rc<Script>,
+    script: Arc<Script>,
     leader: String,
     turn: String,
     child: String,
@@ -12,13 +13,13 @@ struct Team {
 
 impl Team {
     async fn start(home: &Home, script: Script) -> Self {
-        let script = Rc::new(script);
+        let script = Arc::new(script);
         let (h, child) = team(home, &script).await;
         let row = h.store.agent_get(child.clone()).await.unwrap().unwrap();
         let leader = row["leader_id"].as_str().unwrap().to_owned();
         script.hold("Done.");
         let turn = h.submit(&leader, json!({"request":"Lead."})).await;
-        h.until(async || script.calls.borrow().len() == 1).await;
+        h.until(async || script.calls.lock().len() == 1).await;
         Self {
             turn: turn["turn_id"].as_str().unwrap().into(),
             h,
@@ -30,13 +31,13 @@ impl Team {
 
     /// Start a turn of the child and wait for its model call.
     async fn work(&self) -> String {
-        let calls = self.script.calls.borrow().len();
+        let calls = self.script.calls.lock().len();
         let turn = self
             .h
             .submit(&self.child, json!({"request":"Check."}))
             .await;
         self.h
-            .until(async || self.script.calls.borrow().len() > calls)
+            .until(async || self.script.calls.lock().len() > calls)
             .await;
         turn["turn_id"].as_str().unwrap().into()
     }
@@ -62,7 +63,7 @@ impl Team {
         let mut seen = String::new();
         for _ in 0..200 {
             let row = self.row().await;
-            let calls = self.script.calls.borrow().len();
+            let calls = self.script.calls.lock().len();
             if row["status"] == "completed" && row["finished_at"].is_i64() && calls == 3 {
                 return;
             }
@@ -73,7 +74,7 @@ impl Team {
     }
 
     /// Mark the running turn of the child as cancelled, but do not stop it yet.
-    async fn mark_cancelled(&self, slot: &mut Session, turn: &str) -> Rc<Cancel> {
+    async fn mark_cancelled(&self, slot: &mut Session, turn: &str) -> Arc<Cancel> {
         slot.queue.cancel_turn(turn, 1_000).unwrap();
         let patch = json!({"status":"cancelled"});
         self.h
@@ -105,7 +106,7 @@ fn a_ping_before_the_cancelled_turn_settles_starts_the_next_turn() {
         let state = t.h.turns.session(&t.child);
         let cancel = t.mark_cancelled(&mut *state.lock().await, &old).await;
         // The run leaves Council before it settles.
-        t.h.turns.0.contexts.borrow_mut().remove(&t.child);
+        t.h.turns.0.contexts.lock().remove(&t.child);
         let entry = t.ping().await;
         assert_eq!(entry["tasks"][0]["session_id"], t.child.as_str(), "{entry}");
         cancel.stop();
@@ -123,10 +124,11 @@ fn a_ping_after_the_cancelled_turn_settles_survives_its_late_finish() {
         t.script.hold("Old.");
         t.script.reply("Checked again.");
         t.work().await;
-        t.h.host.hold_end.set(true);
+        t.h.host.hold_end.store(true, Ordering::SeqCst);
         t.council("council.cancel", json!({"task":t.child})).await;
         // The queue of the child is settled, and the end of its agent waits.
-        t.h.until(async || !t.h.host.hold_end.get()).await;
+        t.h.until(async || !t.h.host.hold_end.load(Ordering::SeqCst))
+            .await;
         let entry = t.ping().await;
         assert_eq!(entry["tasks"][0]["session_id"], t.child.as_str(), "{entry}");
         t.followed_up().await;
@@ -140,7 +142,7 @@ fn a_ping_after_the_cancelled_turn_settles_survives_its_late_finish() {
 /// A tool that needs time to stop.
 #[derive(Default)]
 struct SlowStop {
-    started: Cell<bool>,
+    started: AtomicBool,
     release: Notify,
 }
 impl Tools for SlowStop {
@@ -153,7 +155,7 @@ impl Tools for SlowStop {
         _: &'a Cancel,
     ) -> LocalFuture<'a, Option<ToolResult>> {
         Box::pin(async {
-            if !self.started.replace(true) {
+            if !self.started.swap(true, Ordering::SeqCst) {
                 self.release.notified().await;
             }
             Some(ToolResult::default())
@@ -161,7 +163,7 @@ impl Tools for SlowStop {
     }
 }
 
-fn slow(tools: &Rc<SlowStop>) -> Script {
+fn slow(tools: &Arc<SlowStop>) -> Script {
     Script {
         tools: Some(tools.clone()),
         tool_output: Some(String::new()),
@@ -173,12 +175,13 @@ fn slow(tools: &Rc<SlowStop>) -> Script {
 fn a_ping_while_the_cancelled_tool_stops_starts_the_next_turn() {
     run(async {
         let home = Home::new();
-        let tools = Rc::new(SlowStop::default());
+        let tools = Arc::new(SlowStop::default());
         let t = Team::start(&home, slow(&tools)).await;
         t.script.call("wait()");
         t.script.reply("Checked again.");
         t.work().await;
-        t.h.until(async || tools.started.get()).await;
+        t.h.until(async || tools.started.load(Ordering::SeqCst))
+            .await;
         t.council("council.cancel", json!({"task":t.child})).await;
         let entry = t.ping().await;
         assert_eq!(entry["tasks"][0]["session_id"], t.child.as_str(), "{entry}");
@@ -212,7 +215,7 @@ impl Team {
     }
 
     fn last_scope(&self) -> (Option<String>, Option<String>) {
-        self.script.scopes.borrow().last().cloned().unwrap()
+        self.script.scopes.lock().last().cloned().unwrap()
     }
 
     async fn completed(&self) {
@@ -225,7 +228,7 @@ impl Team {
     }
 
     fn releases(&self) -> usize {
-        let released = self.h.host.released.borrow();
+        let released = self.h.host.released.lock();
         released.iter().filter(|id| **id == self.child).count()
     }
 }
@@ -234,12 +237,13 @@ impl Team {
 fn a_waiting_follow_up_starts_in_the_new_root_of_the_leader() {
     run(async {
         let home = Home::new();
-        let tools = Rc::new(SlowStop::default());
+        let tools = Arc::new(SlowStop::default());
         let t = Team::start(&home, slow(&tools)).await;
         t.script.call("wait()");
         t.script.reply("Checked again.");
         t.work().await;
-        t.h.until(async || tools.started.get()).await;
+        t.h.until(async || tools.started.load(Ordering::SeqCst))
+            .await;
         t.council("council.cancel", json!({"task":t.child})).await;
         t.ping().await;
         let moved = t.move_leader(&home).await;
@@ -272,13 +276,14 @@ fn a_message_of_a_person_starts_the_child_in_the_new_root() {
 fn a_working_child_keeps_its_root_when_the_leader_moves() {
     run(async {
         let home = Home::new();
-        let tools = Rc::new(SlowStop::default());
+        let tools = Arc::new(SlowStop::default());
         let t = Team::start(&home, slow(&tools)).await;
         let before = t.scope(&t.child).await;
         t.script.call("wait()");
         t.script.reply("Checked.");
         t.work().await;
-        t.h.until(async || tools.started.get()).await;
+        t.h.until(async || tools.started.load(Ordering::SeqCst))
+            .await;
         t.move_leader(&home).await;
         tools.release.notify_one();
         t.followed_up().await;

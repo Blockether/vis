@@ -11,12 +11,15 @@ use super::{
 };
 use serde_json::{Value, json};
 use std::{
-    cell::{Cell, RefCell},
     collections::{BTreeMap, VecDeque},
     future::poll_fn,
-    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
     task::{Poll, Waker},
 };
+use vis_codec::lock::Lock;
 use vis_codec::sse::{Decoder, Event, Item};
 use vis_gateway_core::{
     ApiError,
@@ -30,15 +33,15 @@ const PROBE_MS: u64 = 10_000;
 
 /// Signs the DPoP proof (RFC 9449) of one request with a bound token. The
 /// arguments are the method, the URL and the last nonce of the server.
-pub type Prover = Rc<dyn Fn(&str, &str, Option<&str>) -> Option<String>>;
+pub type Prover = Arc<dyn Fn(&str, &str, Option<&str>) -> Option<String> + Send + Sync>;
 
 /// The supplied HTTP host must not follow redirects with MCP credentials.
 #[derive(Clone)]
 pub struct HttpMcp {
-    http: Rc<dyn HttpPort>,
-    clock: Rc<dyn Clock>,
-    spawner: Option<Rc<dyn Spawner>>,
-    challenges: Rc<RefCell<BTreeMap<String, String>>>,
+    http: Arc<dyn HttpPort>,
+    clock: Arc<dyn Clock>,
+    spawner: Option<Arc<dyn Spawner>>,
+    challenges: Arc<Lock<BTreeMap<String, String>>>,
 }
 
 impl std::fmt::Debug for HttpMcp {
@@ -48,36 +51,36 @@ impl std::fmt::Debug for HttpMcp {
 }
 
 impl HttpMcp {
-    pub fn new(http: Rc<dyn HttpPort>, clock: Rc<dyn Clock>) -> Self {
+    pub fn new(http: Arc<dyn HttpPort>, clock: Arc<dyn Clock>) -> Self {
         Self {
             http,
             clock,
             spawner: None,
-            challenges: Rc::default(),
+            challenges: Arc::default(),
         }
     }
 
     /// The last `WWW-Authenticate` header that the server at `url` sent. A
     /// sign-in reads the scope and the DPoP demand of the server from it.
     pub fn challenge(&self, url: &str) -> Option<String> {
-        self.challenges.borrow().get(url).cloned()
+        self.challenges.lock().get(url).cloned()
     }
 
     fn remember(&self, url: &str, challenge: &str) {
-        let mut challenges = self.challenges.borrow_mut();
+        let mut challenges = self.challenges.lock();
         if challenge.len() <= 4096 && (challenges.len() < 64 || challenges.contains_key(url)) {
             challenges.insert(url.into(), challenge.into());
         }
     }
 
-    pub fn with_spawner(mut self, spawner: Rc<dyn Spawner>) -> Self {
+    pub fn with_spawner(mut self, spawner: Arc<dyn Spawner>) -> Self {
         self.spawner = Some(spawner);
         self
     }
 
     /// The caller resolves the definition and supplies credentials only for the
     /// configured server origin.
-    pub async fn connect(&self, definition: &Definition) -> Result<Rc<dyn Connection>, ApiError> {
+    pub async fn connect(&self, definition: &Definition) -> Result<Arc<dyn Connection>, ApiError> {
         self.connect_for(definition, None).await
     }
 
@@ -86,7 +89,7 @@ impl HttpMcp {
         &self,
         definition: &Definition,
         access_token: Option<&str>,
-    ) -> Result<Rc<dyn Connection>, ApiError> {
+    ) -> Result<Arc<dyn Connection>, ApiError> {
         self.open(definition, access_token, None).await
     }
 
@@ -96,7 +99,7 @@ impl HttpMcp {
         definition: &Definition,
         access_token: &str,
         prover: Prover,
-    ) -> Result<Rc<dyn Connection>, ApiError> {
+    ) -> Result<Arc<dyn Connection>, ApiError> {
         self.open(definition, Some(access_token), Some(prover))
             .await
     }
@@ -106,7 +109,7 @@ impl HttpMcp {
         definition: &Definition,
         access_token: Option<&str>,
         prover: Option<Prover>,
-    ) -> Result<Rc<dyn Connection>, ApiError> {
+    ) -> Result<Arc<dyn Connection>, ApiError> {
         let spec = &definition.spec;
         let url = spec["url"]
             .as_str()
@@ -130,19 +133,19 @@ impl HttpMcp {
             headers,
             oauth: access_token.is_some(),
             prover,
-            nonce: RefCell::new(None),
-            version: RefCell::new(None),
-            parameters: RefCell::new(Parameters::default()),
-            session: RefCell::new(None),
-            resource_metadata: RefCell::new(None),
+            nonce: Lock::new(None),
+            version: Lock::new(None),
+            parameters: Lock::new(Parameters::default()),
+            session: Lock::new(None),
+            resource_metadata: Lock::new(None),
             legacy: None,
-            busy: Cell::new(false),
-            expired: Cell::new(false),
-            listen_stopped: Cell::new(false),
-            listen_waker: RefCell::new(None),
+            busy: AtomicBool::new(false),
+            expired: AtomicBool::new(false),
+            listen_stopped: AtomicBool::new(false),
+            listen_waker: Lock::new(None),
             callers: input::Active::default(),
             features: Features::new(spec, self.clock.clone()),
-            id: Cell::new(0),
+            id: AtomicU64::new(0),
             ms: spec["timeout_ms"].as_u64().unwrap_or(30_000).max(1),
         };
         match spec["transport"].as_str() {
@@ -154,17 +157,17 @@ impl HttpMcp {
                 {
                     Ok(info) if stateless::supported(&info) => {
                         let catalog = read_catalog(&rpc, &info).await.map(|mut catalog| {
-                            rpc.parameters.borrow_mut().admit(&mut catalog.tools);
+                            rpc.parameters.lock().admit(&mut catalog.tools);
                             catalog
                         });
-                        return connected(Rc::new(rpc), catalog);
+                        return connected(Arc::new(rpc), catalog);
                     }
                     Err(error) if !probe_fallback(&error) => {
-                        return connected(Rc::new(rpc), Err(error));
+                        return connected(Arc::new(rpc), Err(error));
                     }
                     _ => (),
                 }
-                rpc.version.borrow_mut().take();
+                rpc.version.lock().take();
                 let info = initial_request(&rpc).await;
                 if let Err(first) = &info
                     && matches!(
@@ -174,7 +177,7 @@ impl HttpMcp {
                 {
                     return rpc.connect_legacy().await.map_err(|_| first.clone());
                 }
-                let rpc = Rc::new(rpc);
+                let rpc = Arc::new(rpc);
                 let connection = connect_initialized(rpc.clone(), info).await?;
                 if spec["listen"] != false
                     && !connection.catalog().needs_auth
@@ -265,19 +268,19 @@ struct HttpRpc {
     headers: Headers,
     oauth: bool,
     prover: Option<Prover>,
-    nonce: RefCell<Option<String>>,
-    version: RefCell<Option<String>>,
-    parameters: RefCell<Parameters>,
-    session: RefCell<Option<String>>,
-    resource_metadata: RefCell<Option<String>>,
-    legacy: Option<RefCell<Option<Legacy>>>,
-    busy: Cell<bool>,
-    expired: Cell<bool>,
-    listen_stopped: Cell<bool>,
-    listen_waker: RefCell<Option<Waker>>,
+    nonce: Lock<Option<String>>,
+    version: Lock<Option<String>>,
+    parameters: Lock<Parameters>,
+    session: Lock<Option<String>>,
+    resource_metadata: Lock<Option<String>>,
+    legacy: Option<Lock<Option<Legacy>>>,
+    busy: AtomicBool,
+    expired: AtomicBool,
+    listen_stopped: AtomicBool,
+    listen_waker: Lock<Option<Waker>>,
     callers: input::Active,
-    features: Rc<Features>,
-    id: Cell<u64>,
+    features: Arc<Features>,
+    id: AtomicU64,
     ms: u64,
 }
 
@@ -291,11 +294,12 @@ impl Rpc for HttpRpc {
         &self.features
     }
     fn resource_metadata(&self) -> Option<String> {
-        self.resource_metadata.borrow().clone()
+        self.resource_metadata.lock().clone()
     }
     fn is_closed(&self) -> bool {
-        self.expired.get()
-            || (!self.busy.get() && self.legacy.as_ref().is_some_and(|s| s.borrow().is_none()))
+        self.expired.load(Ordering::SeqCst)
+            || (!self.busy.load(Ordering::SeqCst)
+                && self.legacy.as_ref().is_some_and(|s| s.lock().is_none()))
     }
     fn send<'a>(&'a self, method: &'a str, params: Value, answer: bool) -> ApiFuture<'a, Value> {
         self.request(method, params, answer, self.ms, None)
@@ -312,8 +316,8 @@ impl Rpc for HttpRpc {
         self.stateless().then_some(&self.client)
     }
     fn stop_listener(&self) {
-        self.listen_stopped.set(true);
-        let waker = self.listen_waker.borrow_mut().take();
+        self.listen_stopped.store(true, Ordering::SeqCst);
+        let waker = self.listen_waker.lock().take();
         if let Some(waker) = waker {
             waker.wake();
         }
@@ -321,9 +325,9 @@ impl Rpc for HttpRpc {
     fn close(&self) -> ApiFuture<'_, ()> {
         Box::pin(async move {
             self.stop_listener();
-            if self.expired.replace(true)
+            if self.expired.swap(true, Ordering::SeqCst)
                 || self.legacy.is_some()
-                || self.session.borrow().is_none()
+                || self.session.lock().is_none()
             {
                 return Ok(());
             }
@@ -338,13 +342,13 @@ impl Rpc for HttpRpc {
         })
     }
     fn set_version(&self, version: &str) {
-        *self.version.borrow_mut() = Some(version.into());
+        *self.version.lock() = Some(version.into());
     }
 }
 
 impl HttpRpc {
     fn stateless(&self) -> bool {
-        self.version.borrow().as_deref() == Some(STATELESS)
+        self.version.lock().as_deref() == Some(STATELESS)
     }
 
     fn request<'a>(
@@ -356,7 +360,7 @@ impl HttpRpc {
         input: Option<&'a dyn CallInput>,
     ) -> ApiFuture<'a, Value> {
         Box::pin(async move {
-            if self.expired.get() {
+            if self.expired.load(Ordering::SeqCst) {
                 return Err(fault(503, "mcp/unavailable", "MCP connection closed."));
             }
             let (id, frame) = crate::frame(
@@ -368,7 +372,7 @@ impl HttpRpc {
             )?;
             let work = async {
                 let inbox = input.map(|_| {
-                    let inbox = Rc::new(input::Inbox::default());
+                    let inbox = Arc::new(input::Inbox::default());
                     self.callers.register(&inbox);
                     inbox
                 });
@@ -388,17 +392,17 @@ impl HttpRpc {
         })
     }
 
-    async fn connect_legacy(mut self) -> Result<Rc<dyn Connection>, ApiError> {
+    async fn connect_legacy(mut self) -> Result<Arc<dyn Connection>, ApiError> {
         match deadline(&*self.host.clock, self.ms, Box::pin(self.open_legacy())).await {
-            Ok(legacy) => self.legacy = Some(RefCell::new(Some(legacy))),
+            Ok(legacy) => self.legacy = Some(Lock::new(Some(legacy))),
             Err(e) if e.status == 401 => {
-                return Ok(Rc::new(AuthNeeded::new(
+                return Ok(Arc::new(AuthNeeded::new(
                     self.resource_metadata.into_inner(),
                 )));
             }
             Err(e) => return Err(e),
         }
-        initialize(Rc::new(self)).await
+        initialize(Arc::new(self)).await
     }
 
     fn send(
@@ -438,7 +442,7 @@ impl HttpRpc {
                     let params = &frame["params"];
                     annotate(name, params, &mut headers);
                     if name == "tools/call" {
-                        self.parameters.borrow().write(params, &mut headers);
+                        self.parameters.lock().write(params, &mut headers);
                     }
                 }
                 headers.insert("content-type".into(), "application/json".into());
@@ -447,10 +451,10 @@ impl HttpRpc {
                     return Err(limit());
                 }
             }
-            if let Some(version) = &*self.version.borrow() {
+            if let Some(version) = &*self.version.lock() {
                 headers.insert("mcp-protocol-version".into(), version.clone());
             }
-            if let Some(id) = &*self.session.borrow() {
+            if let Some(id) = &*self.session.lock() {
                 headers.insert("mcp-session-id".into(), id.clone());
             }
             let again = self
@@ -471,10 +475,10 @@ impl HttpRpc {
             }
             let status = response.status;
             if method != Method::Get
-                && ((status == 404 && self.session.borrow().is_some())
+                && ((status == 404 && self.session.lock().is_some())
                     || (status == 401 && self.oauth))
             {
-                self.expired.set(true);
+                self.expired.store(true, Ordering::SeqCst);
             }
             let challenge = header(&response.headers, "www-authenticate")
                 .map(|value| {
@@ -488,7 +492,7 @@ impl HttpRpc {
             let bearer = !self.headers.contains_key("authorization") && challenge.is_some();
             let scope = missing_scope(status, &response.headers);
             if status == 401 && (bearer || self.oauth) {
-                *self.resource_metadata.borrow_mut() = challenge.and_then(metadata_hint);
+                *self.resource_metadata.lock() = challenge.and_then(metadata_hint);
                 Err(auth())
             } else if let Some(grant) = scope {
                 // A new sign-in asks for the scope of this challenge (step-up).
@@ -518,7 +522,7 @@ impl HttpRpc {
         body: Vec<u8>,
     ) -> Result<HttpResponse, ApiError> {
         if let Some(prover) = &self.prover {
-            let nonce = self.nonce.borrow().clone();
+            let nonce = self.nonce.lock().clone();
             let proof = prover(method_name(method), url, nonce.as_deref()).ok_or_else(transport)?;
             headers.insert("dpop".into(), proof);
         }
@@ -534,7 +538,7 @@ impl HttpRpc {
             .await
             .map_err(|_| transport())?;
         if let Some(nonce) = header(&response.headers, "dpop-nonce").filter(|n| valid_nonce(n)) {
-            *self.nonce.borrow_mut() = Some(nonce.into());
+            *self.nonce.lock() = Some(nonce.into());
         }
         let challenge = header(&response.headers, "www-authenticate");
         if let Some(challenge) = challenge.filter(|_| !(200..300).contains(&response.status)) {
@@ -578,14 +582,14 @@ impl HttpRpc {
     async fn listen(&self) {
         let mut work = std::pin::pin!(self.listen_events());
         poll_fn(|cx| {
-            if self.listen_stopped.get() {
+            if self.listen_stopped.load(Ordering::SeqCst) {
                 return Poll::Ready(());
             }
-            *self.listen_waker.borrow_mut() = Some(cx.waker().clone());
+            *self.listen_waker.lock() = Some(cx.waker().clone());
             work.as_mut().poll(cx).map(|_| ())
         })
         .await;
-        self.listen_waker.borrow_mut().take();
+        self.listen_waker.lock().take();
     }
 
     async fn get_stream(&self, cursor: &Cursor) -> Result<HttpResponse, ApiError> {
@@ -601,7 +605,7 @@ impl HttpRpc {
     async fn listen_events(&self) -> Result<(), ApiError> {
         let mut cursor = Cursor::default();
         let mut backoff = 1000;
-        while !self.expired.get() {
+        while !self.expired.load(Ordering::SeqCst) {
             match self.get_stream(&cursor).await {
                 Ok(response) if content_type(&response) == "text/event-stream" => {
                     let mut events = cursor.start(response);
@@ -691,7 +695,7 @@ impl HttpRpc {
         inbox: Option<&input::Inbox>,
     ) -> Result<Value, ApiError> {
         if let Some(old) = &self.legacy {
-            let legacy = old.borrow_mut().take().ok_or_else(|| {
+            let legacy = old.lock().take().ok_or_else(|| {
                 fault(
                     503,
                     "mcp/unavailable",
@@ -741,7 +745,7 @@ impl HttpRpc {
             {
                 return Err(invalid());
             }
-            let mut old = self.session.borrow_mut();
+            let mut old = self.session.lock();
             if old.as_deref().is_some_and(|value| value != session) {
                 return Err(invalid());
             }
@@ -770,14 +774,14 @@ impl HttpRpc {
 }
 
 struct LegacySlot<'a> {
-    slot: &'a RefCell<Option<Legacy>>,
+    slot: &'a Lock<Option<Legacy>>,
     peer: Option<Legacy>,
     restore: bool,
 }
 impl Drop for LegacySlot<'_> {
     fn drop(&mut self) {
         if self.restore {
-            *self.slot.borrow_mut() = self.peer.take();
+            *self.slot.lock() = self.peer.take();
         }
     }
 }

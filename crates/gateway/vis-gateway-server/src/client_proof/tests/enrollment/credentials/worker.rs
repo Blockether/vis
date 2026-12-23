@@ -10,11 +10,12 @@ use crate::client_proof::{
 use crate::store::project_admin::Right;
 use projects::{LEFT, Projects, RIGHT};
 use std::{
-    cell::{Cell, RefCell},
     fs,
     path::{Path, PathBuf},
     process::Command,
+    sync::atomic::{AtomicBool, AtomicU8, Ordering},
 };
+use vis_codec::lock::Lock;
 use vis_guest::{
     CallId,
     jail::Jail,
@@ -36,14 +37,14 @@ struct HostPolicy {
     gateway: IdentityId,
     owners: [(IdentityId, String); 2],
     entry: PathBuf,
-    grants: RefCell<[crate::store::project_admin::Execution; 3]>,
-    agent: RefCell<Option<Permit>>,
-    direct_slot: Cell<&'static str>,
-    agent_slot: Cell<&'static str>,
-    active: Cell<bool>,
-    revoke_after: Cell<Option<u8>>,
-    revision: Cell<u8>,
-    moved: Cell<bool>,
+    grants: Lock<[crate::store::project_admin::Execution; 3]>,
+    agent: Lock<Option<Permit>>,
+    direct_slot: Lock<&'static str>,
+    agent_slot: Lock<&'static str>,
+    active: AtomicBool,
+    revoke_after: Lock<Option<u8>>,
+    revision: AtomicU8,
+    moved: AtomicBool,
     shared_project: bool,
 }
 impl Members for HostPolicy {
@@ -60,44 +61,46 @@ impl Members for HostPolicy {
 }
 impl Policy for HostPolicy {
     fn delegation(&self) -> Result<Permit, Invalid> {
-        self.agent.borrow().clone().ok_or(Invalid)
+        self.agent.lock().clone().ok_or(Invalid)
     }
     fn execution(&self, t: Target, _: &str, source: Source) -> Result<Grant, Invalid> {
         if let Some(remaining) = self.revoke_after.get() {
             if remaining == 0 {
-                self.active.set(false);
+                self.active.store(false, Ordering::SeqCst);
                 self.revoke_after.set(None);
             } else {
                 self.revoke_after.set(Some(remaining - 1));
             }
         }
-        if !self.active.get() {
+        if !self.active.load(Ordering::SeqCst) {
             return Err(Invalid);
         }
         let on_left = t.human == self.owners[0].0 || self.shared_project;
-        let project = if on_left ^ self.moved.get() {
+        let project = if on_left ^ self.moved.load(Ordering::SeqCst) {
             LEFT
         } else {
             RIGHT
         };
         let slot = match source {
-            Source::Direct if self.moved.get() && t.human == self.owners[0].0 => "moved",
+            Source::Direct if self.moved.load(Ordering::SeqCst) && t.human == self.owners[0].0 => {
+                "moved"
+            }
             Source::Direct if t.human == self.owners[0].0 => self.direct_slot.get(),
             Source::Direct => "right",
             Source::Agent(_) => self.agent_slot.get(),
         };
         let ix = if t.human != self.owners[0].0 {
             1
-        } else if self.moved.get() {
+        } else if self.moved.load(Ordering::SeqCst) {
             2
         } else {
             0
         };
         Ok(Grant {
-            execution: self.grants.borrow()[ix].clone(),
+            execution: self.grants.lock()[ix].clone(),
             checkpoint: self.entry.with_file_name(slot),
             project: project.into(),
-            generation: [self.revision.get(); 32],
+            generation: [self.revision.load(Ordering::SeqCst); 32],
             entry: self.entry.clone(),
         })
     }
@@ -234,17 +237,17 @@ fn exercise_pair(resources: Option<&Path>, shared_project: bool) {
         projects.issue(0, RIGHT, Right::Execute).unwrap(),
     ];
     let policy = HostPolicy {
-        grants: RefCell::new(grants),
+        grants: Lock::new(grants),
         gateway: a.gateway,
         owners: [a, b].map(|t| (t.human, owner_row(&store, t.gateway, t.human).unwrap())),
         entry: dir.join("probe"),
-        agent: RefCell::new(None),
-        direct_slot: Cell::new("left"),
-        agent_slot: Cell::new("agent"),
-        active: Cell::new(false),
-        revoke_after: Cell::new(None),
-        revision: Cell::new(1),
-        moved: Cell::new(false),
+        agent: Lock::new(None),
+        direct_slot: Lock::new("left"),
+        agent_slot: Lock::new("agent"),
+        active: AtomicBool::new(false),
+        revoke_after: Lock::new(None),
+        revision: AtomicU8::new(1),
+        moved: AtomicBool::new(false),
         shared_project,
     };
     let sessions = Sessions {
@@ -288,7 +291,7 @@ fn exercise_pair(resources: Option<&Path>, shared_project: bool) {
     };
     let bind = |who: &Caller<'_>, id: &str, mode| Worker::bind(&sessions, &policy, who, id, mode);
     assert!(bind(&left, &sid, Start::Create).is_err());
-    policy.active.set(true);
+    policy.active.store(true, Ordering::SeqCst);
     assert!(bind(&right, &sid, Start::Create).is_err());
     assert!(bind(&left, &other, Start::Create).is_err());
     assert!(bind(&left, &sid, Start::Resume).is_err());
@@ -321,7 +324,7 @@ fn exercise_pair(resources: Option<&Path>, shared_project: bool) {
             .agent
             .replace(Some(Permit::issue(&agent, &sid, grant).unwrap()));
     };
-    authorize_agent(policy.grants.borrow()[0].clone(), "agent");
+    authorize_agent(policy.grants.lock()[0].clone(), "agent");
     assert!(
         bind(
             &Caller {
@@ -381,15 +384,15 @@ fn exercise_pair(resources: Option<&Path>, shared_project: bool) {
     assert_ne!(ac.target, cc.target);
     // Existing handles, including the agent's, must recheck the grant
     // without an extension reload or a fresh client login.
-    policy.active.set(false);
+    policy.active.store(false, Ordering::SeqCst);
     assert!(l.binding(&left).is_err());
     assert!(child.binding(&agent).is_err());
-    policy.active.set(true);
-    policy.revision.set(2);
+    policy.active.store(true, Ordering::SeqCst);
+    policy.revision.store(2, Ordering::SeqCst);
     assert!(l.binding(&left).is_err());
     assert!(child.binding(&agent).is_err());
     // Restore the original fixture for the independent jail checks below.
-    policy.revision.set(1);
+    policy.revision.store(1, Ordering::SeqCst);
     assert!(Jail::load(&dir, &dir).is_err());
     if let Some(resources) = resources {
         use crate::client_proof::worker::leaf_spawns;
@@ -445,17 +448,17 @@ fn exercise_pair(resources: Option<&Path>, shared_project: bool) {
         // Revoke on the launch check after load and scratch creation.
         policy.revoke_after.set(Some(2));
         assert!(l.invoke(&ac, &left, &jail).is_err());
-        assert!(!policy.active.get());
+        assert!(!policy.active.load(Ordering::SeqCst));
         assert!(child.invoke(&cc, &agent, &jail).is_err());
         assert_eq!(leaf_spawns(), before);
-        policy.active.set(true);
+        policy.active.store(true, Ordering::SeqCst);
         // Permit load, scratch, launch and input. Revoke before publish.
         // The next successful invocation must still see an empty checkpoint.
         policy.revoke_after.set(Some(4));
         assert!(l.invoke(&ac, &left, &jail).is_err());
-        assert!(!policy.active.get());
+        assert!(!policy.active.load(Ordering::SeqCst));
         assert_eq!(leaf_spawns(), (before.0 + 1, before.1 + 1));
-        policy.active.set(true);
+        policy.active.store(true, Ordering::SeqCst);
         assert_eq!(&**l.invoke(&ac, &left, &jail).unwrap(), b"x");
         let direct = leaf_spawns();
         assert_eq!(direct, (before.0 + 2, before.1 + 2));
@@ -497,22 +500,25 @@ fn exercise_pair(resources: Option<&Path>, shared_project: bool) {
         // The two-byte checkpoint makes this leaf sleep past the timeout.
         policy.revoke_after.set(Some(4));
         assert!(l.invoke(&ac, &left, &jail).is_err());
-        assert!(!policy.active.get(), "must recheck while child is running");
-        policy.active.set(true);
-        policy.moved.set(true);
+        assert!(
+            !policy.active.load(Ordering::SeqCst),
+            "must recheck while child is running"
+        );
+        policy.active.store(true, Ordering::SeqCst);
+        policy.moved.store(true, Ordering::SeqCst);
         let moved_before = leaf_spawns();
         assert!(l.invoke(&ac, &left, &jail).is_err());
         assert_eq!(leaf_spawns(), moved_before);
         let mut moved = bind(&left, &sid, Start::Create).unwrap();
         let mc = call(moved.binding(&left).unwrap().tool);
         assert_eq!(&**moved.invoke(&mc, &left, &jail).unwrap(), b"x");
-        policy.revision.set(2);
+        policy.revision.store(2, Ordering::SeqCst);
         let revised = leaf_spawns();
         assert!(moved.invoke(&mc, &left, &jail).is_err());
         assert_eq!(leaf_spawns(), revised);
         drop(moved);
         assert!(bind(&left, &sid, Start::Resume).is_err());
-        policy.revision.set(1);
+        policy.revision.store(1, Ordering::SeqCst);
         assert!(bind(&left, &sid, Start::Resume).is_ok());
         fs::copy(
             dir.join("left/worker.state"),
@@ -520,14 +526,14 @@ fn exercise_pair(resources: Option<&Path>, shared_project: bool) {
         )
         .unwrap();
         assert!(bind(&left, &sid, Start::Resume).is_err());
-        policy.active.set(false);
+        policy.active.store(false, Ordering::SeqCst);
         assert!(r.invoke(&bc, &right, &jail).is_err());
         assert_eq!(leaf_spawns(), revised);
     } else {
         drop(l);
     }
-    policy.active.set(true);
-    policy.moved.set(false);
+    policy.active.store(true, Ordering::SeqCst);
+    policy.moved.store(false, Ordering::SeqCst);
     policy.agent.take();
     assert!(bind(&left, &sid, Start::Resume).is_ok());
     assert!(child.binding(&agent).is_err());
@@ -540,9 +546,9 @@ fn exercise_pair(resources: Option<&Path>, shared_project: bool) {
             .is_ok()
     );
     drop(child);
-    authorize_agent(policy.grants.borrow()[0].clone(), "agent");
+    authorize_agent(policy.grants.lock()[0].clone(), "agent");
     assert!(bind(&agent, &sid, Start::Resume).is_err());
-    authorize_agent(policy.grants.borrow()[0].clone(), "next");
+    authorize_agent(policy.grants.lock()[0].clone(), "next");
     let child = bind(&agent, &sid, Start::Create).unwrap();
     projects.withdraw(0, LEFT);
     assert!(child.binding(&agent).is_err());
@@ -550,19 +556,19 @@ fn exercise_pair(resources: Option<&Path>, shared_project: bool) {
     let replacement = projects.issue(0, LEFT, Right::Execute).unwrap();
     assert!(replacement.guard(a, LEFT).is_ok());
     assert!(child.binding(&agent).is_err());
-    policy.grants.borrow_mut()[0] = replacement.clone();
+    policy.grants.lock()[0] = replacement.clone();
     assert!(bind(&left, &sid, Start::Resume).is_err());
     drop(child);
     authorize_agent(replacement.clone(), "next");
     assert!(bind(&agent, &sid, Start::Resume).is_err());
     drop(r);
-    policy.active.set(true);
-    policy.moved.set(false);
-    policy.revision.set(1);
+    policy.active.store(true, Ordering::SeqCst);
+    policy.moved.store(false, Ordering::SeqCst);
+    policy.revision.store(1, Ordering::SeqCst);
     // Bob keeps the same directory: only the project ID changes.
-    policy.moved.set(true);
+    policy.moved.store(true, Ordering::SeqCst);
     assert!(bind(&right, &other, Start::Resume).is_err());
-    policy.moved.set(false);
+    policy.moved.store(false, Ordering::SeqCst);
     assert!(bind(&right, &other, Start::Resume).is_ok());
     let original = fs::read(dir.join("right/worker.state")).unwrap();
     fs::copy(

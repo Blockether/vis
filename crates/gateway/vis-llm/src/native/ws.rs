@@ -5,7 +5,7 @@ use core::{
     task::{Context, Poll, Waker},
 };
 use futures_util::{Sink, Stream};
-use std::{cell::RefCell, future::poll_fn, rc::Rc};
+use std::{future::poll_fn, sync::Arc};
 use tokio::net::TcpStream;
 use tokio_tungstenite::{
     Connector, MaybeTlsStream, WebSocketStream, connect_async_tls_with_config,
@@ -15,6 +15,7 @@ use tokio_tungstenite::{
         protocol::{WebSocketConfig, frame::coding::CloseCode},
     },
 };
+use vis_codec::lock::Lock;
 
 /// The largest request frame the server accepts, as Codex reads it.
 const MAX_MESSAGE_HEADER: &str = "x-codex-websocket-max-message-bytes";
@@ -28,7 +29,7 @@ use vis_llm_providers::{
 
 #[derive(Clone, Debug)]
 pub struct NativeWebSocket {
-    tls: std::sync::Arc<rustls::ClientConfig>,
+    tls: Arc<rustls::ClientConfig>,
 }
 impl Default for NativeWebSocket {
     fn default() -> Self {
@@ -53,7 +54,7 @@ struct State {
     /// The largest request frame: the server's header, else our event limit.
     limit: usize,
 }
-type Shared = Rc<RefCell<State>>;
+type Shared = Arc<Lock<State>>;
 struct Frames(Shared);
 struct Writer(Shared);
 struct Stop(Shared);
@@ -69,7 +70,7 @@ impl fmt::Debug for State {
 impl Abort for Stop {
     fn abort(&self) {
         let (reader, writer) = {
-            let mut s = self.0.borrow_mut();
+            let mut s = self.0.lock();
             s.socket = None;
             s.aborted = true;
             (s.reader.take(), s.writer.take())
@@ -85,7 +86,7 @@ impl ByteStream for Frames {
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Vec<u8>, PortError>>> {
-        let mut state = self.0.borrow_mut();
+        let mut state = self.0.lock();
         if core::mem::take(&mut state.aborted) {
             return Poll::Ready(Some(Err(PortError::Cancelled)));
         }
@@ -134,12 +135,12 @@ impl Drop for Frames {
 impl SocketSender for Writer {
     fn send(&mut self, frame: Vec<u8>) -> LocalFuture<'_, Result<(), PortError>> {
         Box::pin(async move {
-            if frame.len() > self.0.borrow().limit {
+            if frame.len() > self.0.lock().limit {
                 return Err(PortError::LimitExceeded);
             }
             let text = String::from_utf8(frame).map_err(|_| PortError::Unavailable)?;
             let mut frame = Some(Message::Text(text.into()));
-            poll_fn(|cx| poll_write(&mut self.0.borrow_mut(), &mut frame, cx)).await
+            poll_fn(|cx| poll_write(&mut self.0.lock(), &mut frame, cx)).await
         })
     }
 }
@@ -244,7 +245,7 @@ impl WebSocketPort for NativeWebSocket {
                 .get(MAX_MESSAGE_HEADER)
                 .and_then(|value| value.to_str().ok()?.parse().ok())
                 .unwrap_or(MAX_EVENT_BYTES);
-            let state = Rc::new(RefCell::new(State {
+            let state = Arc::new(Lock::new(State {
                 socket: Some(socket),
                 limit,
                 ..State::default()

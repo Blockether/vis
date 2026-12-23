@@ -44,7 +44,7 @@ use crate::{
     store::NativeStore,
     turns::{Execution, Factories, NativeTurns},
 };
-use std::{io, path::PathBuf, rc::Rc};
+use std::{io, path::PathBuf, sync::Arc};
 use vis_engine::{
     driver::{Invocation, Tools},
     queue::Turn,
@@ -98,19 +98,19 @@ pub(crate) fn retention_duration(name: &str, default: i64) -> std::time::Duratio
 
 pub(crate) async fn join(
     home: PathBuf,
-    store: Rc<NativeStore>,
-    events: Rc<NativeEvents>,
-    clock: Rc<dyn Clock>,
+    store: Arc<NativeStore>,
+    events: Arc<NativeEvents>,
+    clock: Arc<dyn Clock>,
     owned_stdio: bool,
 ) -> io::Result<(
     Services,
     NativeTurns,
-    Rc<dyn vis_gateway_core::ports::RemoteSpeech>,
+    Arc<dyn vis_gateway_core::ports::RemoteSpeech>,
 )> {
     #[cfg(any(unix, windows))]
-    let settings = Rc::new(crate::policy_settings::NativeSettingHost::new(home.clone()));
+    let settings = Arc::new(crate::policy_settings::NativeSettingHost::new(home.clone()));
     let configuration = Configuration {
-        files: Rc::new(NativeConfigFiles::default()),
+        files: Arc::new(NativeConfigFiles::default()),
         paths: vis_config::ConfigPaths {
             home: home.to_string_lossy().into_owned(),
             root: std::env::current_dir()
@@ -120,16 +120,16 @@ pub(crate) async fn join(
         #[cfg(any(unix, windows))]
         settings: settings.clone(),
         #[cfg(not(any(unix, windows)))]
-        settings: Rc::new(vis_gateway_core::services::NoSettingHost),
+        settings: Arc::new(vis_gateway_core::services::NoSettingHost),
     };
     let native_http = NativeHttp::from_env()?;
-    let http: Rc<dyn HttpPort> = Rc::new(native_http.clone());
-    let callbacks = Rc::new(crate::push::NativeCallbacks::new(http.clone()));
+    let http: Arc<dyn HttpPort> = Arc::new(native_http.clone());
+    let callbacks = Arc::new(crate::push::NativeCallbacks::new(http.clone()));
     let push = crate::runtime_dir::prepare_push(&home)?;
-    let devices = Rc::new(crate::store::devices::NativeDevices::new(
+    let devices = Arc::new(crate::store::devices::NativeDevices::new(
         store.clone(),
         push.clone(),
-        Some(Rc::new(crate::push::NativePush::with_state(
+        Some(Arc::new(crate::push::NativePush::with_state(
             native_http.clone(),
             push,
         ))),
@@ -141,7 +141,7 @@ pub(crate) async fn join(
         ),
         all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
-    let runtime = Rc::new(
+    let runtime = Arc::new(
         runtime::Installed::discover(home.clone(), configuration.clone(), store.as_ref().clone())
             .await,
     );
@@ -153,7 +153,7 @@ pub(crate) async fn join(
         all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
     {
-        settings.extensions.replace(Rc::downgrade(&runtime));
+        settings.extensions.replace(Arc::downgrade(&runtime));
         runtime.start_shell_retention();
     }
     let providers = providers::start(
@@ -183,9 +183,9 @@ pub(crate) async fn join(
     let execution = NativeExecution {
         configuration: configuration.clone(),
         callbacks: callbacks.clone(),
-        provider: Rc::new(providers.driver),
+        provider: Arc::new(providers.driver),
         routes: providers.routes.clone(),
-        gateway: std::cell::RefCell::default(),
+        gateway: vis_codec::lock::Lock::default(),
         #[cfg(any(
             all(
                 any(target_os = "macos", target_os = "linux"),
@@ -195,7 +195,7 @@ pub(crate) async fn join(
         ))]
         runtime: runtime.clone(),
     };
-    let mcp = Rc::new(mcp::registry(
+    let mcp = Arc::new(mcp::registry(
         configuration.clone(),
         store.clone(),
         http,
@@ -204,7 +204,7 @@ pub(crate) async fn join(
     ));
     mcp::supervise(&mcp);
     let turns =
-        NativeTurns::with_factories(store.clone(), events.clone(), clock, Rc::new(execution));
+        NativeTurns::with_factories(store.clone(), events.clone(), clock, Arc::new(execution));
     let sessions = crate::server::NativeSessionHost {
         turns: Some(turns.clone()),
         logs: Some(crate::runtime_dir::logs(&home)),
@@ -225,7 +225,7 @@ pub(crate) async fn join(
         ),
         all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
-    let files = Rc::new(files::SessionFiles {
+    let files = Arc::new(files::SessionFiles {
         configuration: configuration.clone(),
         store: store.clone(),
     });
@@ -246,7 +246,7 @@ pub(crate) async fn join(
             all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
         ))]
         files,
-        sessions: Rc::new(sessions),
+        sessions: Arc::new(sessions),
         configuration,
         mcp,
         automation_io: Some(callbacks),
@@ -259,7 +259,7 @@ pub(crate) async fn join(
             all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
         ))]
         views: runtime.clone(),
-        extensions: Rc::new(extensions::NativeExtensions {
+        extensions: Arc::new(extensions::NativeExtensions {
             #[cfg(any(
                 all(
                     any(target_os = "macos", target_os = "linux"),
@@ -269,11 +269,11 @@ pub(crate) async fn join(
             ))]
             runtime,
         }),
-        audit: Rc::new(crate::prompt_audit::AuditFiles),
-        review: Some(Rc::new(crate::review::Review)),
+        audit: Arc::new(crate::prompt_audit::AuditFiles),
+        review: Some(Arc::new(crate::review::Review)),
         routing: providers.routing,
         providers: providers.routes,
-        turns: Rc::new(turns.clone()),
+        turns: Arc::new(turns.clone()),
         store,
         events,
         ..Services::default()
@@ -283,11 +283,11 @@ pub(crate) async fn join(
 
 struct NativeExecution {
     configuration: Configuration,
-    callbacks: Rc<crate::push::NativeCallbacks>,
-    provider: Rc<vis_llm::ModelDriver>,
-    routes: Rc<dyn ProviderRoutes>,
+    callbacks: Arc<crate::push::NativeCallbacks>,
+    provider: Arc<vis_llm::ModelDriver>,
+    routes: Arc<dyn ProviderRoutes>,
     /// Set by `attach`; masks the secrets in MCP sampling requests.
-    gateway: std::cell::RefCell<std::rc::Weak<vis_gateway_core::Gateway>>,
+    gateway: vis_codec::lock::Lock<std::sync::Weak<vis_gateway_core::Gateway>>,
     #[cfg(any(
         all(
             any(target_os = "macos", target_os = "linux"),
@@ -295,7 +295,7 @@ struct NativeExecution {
         ),
         all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
-    runtime: Rc<runtime::Installed>,
+    runtime: Arc<runtime::Installed>,
 }
 
 fn pricing(fleet: Vec<vis_llm_providers::router::Provider>, route: &Route) -> serde_json::Value {
@@ -361,9 +361,9 @@ async fn turn_limits(
 }
 
 impl Factories for NativeExecution {
-    fn attach(&self, gateway: &Rc<vis_gateway_core::Gateway>) {
+    fn attach(&self, gateway: &Arc<vis_gateway_core::Gateway>) {
         self.callbacks.attach(gateway);
-        self.gateway.replace(Rc::downgrade(gateway));
+        self.gateway.replace(Arc::downgrade(gateway));
         #[cfg(any(
             all(
                 any(target_os = "macos", target_os = "linux"),
@@ -442,20 +442,21 @@ impl Factories for NativeExecution {
                 ),
                 all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
             ))]
-            let provider = if let Some(lease) =
-                self.runtime.provider_scope(&facts.session.id, true).await?
-            {
-                if route.is_none() {
-                    route = lease.session_default(facts).map(|pin| Route {
-                        provider: pin.provider,
-                        model: pin.model,
-                    });
-                }
-                let project = providers::project_key(facts);
-                Rc::new(providers::project::driver(&self.runtime, &provider, &project, lease).await)
-            } else {
-                provider
-            };
+            let provider =
+                if let Some(lease) = self.runtime.provider_scope(&facts.session.id, true).await? {
+                    if route.is_none() {
+                        route = lease.session_default(facts).map(|pin| Route {
+                            provider: pin.provider,
+                            model: pin.model,
+                        });
+                    }
+                    let project = providers::project_key(facts);
+                    Arc::new(
+                        providers::project::driver(&self.runtime, &provider, &project, lease).await,
+                    )
+                } else {
+                    provider
+                };
             let route = match route {
                 Some(route) => Some(route),
                 None => self.routes.session_default(facts).await?.map(|pin| Route {
@@ -473,11 +474,11 @@ impl Factories for NativeExecution {
             let tool = {
                 // A sampling request of an MCP server gets its answer from the
                 // model of this turn.
-                let sampling = Rc::new(mcp::SamplingModel {
+                let sampling = Arc::new(mcp::SamplingModel {
                     // Masked with the secrets of the session, as the turn is.
                     provider: crate::turns::guard::sampling(
                         provider.clone(),
-                        self.gateway.borrow().clone(),
+                        self.gateway.lock().clone(),
                         &facts.session.id,
                     ),
                     route: route.clone(),
@@ -502,7 +503,7 @@ impl Factories for NativeExecution {
             let (tools, definitions, source_key, language, runtime_prompt) = {
                 let _ = turn;
                 (
-                    Rc::new(Unavailable) as Rc<dyn Tools>,
+                    Arc::new(Unavailable) as Arc<dyn Tools>,
                     vec![],
                     String::new(),
                     None,
@@ -519,7 +520,7 @@ impl Factories for NativeExecution {
             let (tools, definitions, source_key, language, runtime_prompt) = tool.map_or_else(
                 || {
                     (
-                        Rc::new(Unavailable) as Rc<dyn Tools>,
+                        Arc::new(Unavailable) as Arc<dyn Tools>,
                         vec![],
                         String::new(),
                         None,
@@ -528,7 +529,7 @@ impl Factories for NativeExecution {
                 },
                 |(tools, definition, source_key, language, prompt)| {
                     (
-                        tools as Rc<dyn Tools>,
+                        tools as Arc<dyn Tools>,
                         vec![definition],
                         source_key,
                         Some(language),
@@ -549,7 +550,7 @@ impl Factories for NativeExecution {
                     })
                 },
                 limits,
-                provider: Rc::new(provider.warming(warmer, crate::server::spawn_local)),
+                provider: Arc::new(provider.warming(warmer, crate::server::spawn_local)),
                 tools,
                 request: CanonicalRequest {
                     stream: true,

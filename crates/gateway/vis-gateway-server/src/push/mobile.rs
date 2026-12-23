@@ -3,13 +3,13 @@ use super::web::url64;
 use ring::{digest, rand, signature};
 use serde_json::Value;
 use std::{
-    cell::RefCell,
     fs,
     future::poll_fn,
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use vis_codec::base64::base64_decode;
+use vis_codec::lock::Lock;
 use vis_llm_providers::ports::{HttpPort, HttpRequest, LocalFuture};
 
 pub(super) fn setting(side: &Value, key: &str) -> Option<String> {
@@ -79,11 +79,11 @@ pub(super) fn now() -> u64 {
 }
 
 #[derive(Default)]
-pub(super) struct Token(RefCell<Option<(digest::Digest, Instant, String)>>);
+pub(super) struct Token(Lock<Option<(digest::Digest, Instant, String)>>);
 
 impl Token {
     pub(super) fn get(&self, stamp: digest::Digest) -> Option<String> {
-        let cache = self.0.borrow();
+        let cache = self.0.lock();
         let (key, expiry, token) = cache.as_ref()?;
         (key.as_ref() == stamp.as_ref() && Instant::now() < *expiry).then(|| token.clone())
     }

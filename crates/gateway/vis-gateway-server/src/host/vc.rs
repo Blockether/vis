@@ -12,15 +12,18 @@
 use crate::events::NativeEvents;
 use serde_json::{Value, json};
 use std::{
-    cell::{Cell, RefCell},
     collections::{BTreeSet, HashMap},
     io::Read,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    rc::{Rc, Weak},
+    sync::{
+        Arc, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use vis_codec::lock::Lock;
 use vis_events::{Fields, Kind};
 
 /// Quiet time after a file change before a new status read.
@@ -52,16 +55,16 @@ struct Snapshot {
 }
 
 struct Root {
-    snapshot: RefCell<Snapshot>,
+    snapshot: Lock<Snapshot>,
     kick: UnboundedSender<Kick>,
-    sessions: RefCell<BTreeSet<String>>,
-    used: Cell<Instant>,
-    watched: Cell<bool>,
+    sessions: Lock<BTreeSet<String>>,
+    used: Lock<Instant>,
+    watched: AtomicBool,
 }
 
 impl Root {
     fn send(&self, kick: Kick) {
-        let mut snapshot = self.snapshot.borrow_mut();
+        let mut snapshot = self.snapshot.lock();
         snapshot.computing = true;
         if kick == Kick::Changed {
             snapshot.stale = true;
@@ -73,75 +76,74 @@ impl Root {
 
 /// The shared version-control cache of one gateway.
 pub(crate) struct VcWatch {
-    events: Rc<NativeEvents>,
-    roots: RefCell<HashMap<PathBuf, Rc<Root>>>,
-    sessions: RefCell<HashMap<String, PathBuf>>,
+    events: Arc<NativeEvents>,
+    roots: Lock<HashMap<PathBuf, Arc<Root>>>,
+    sessions: Lock<HashMap<String, PathBuf>>,
 }
 
 impl VcWatch {
-    pub(crate) fn new(events: Rc<NativeEvents>) -> Rc<Self> {
-        Rc::new(Self {
+    pub(crate) fn new(events: Arc<NativeEvents>) -> Arc<Self> {
+        Arc::new(Self {
             events,
-            roots: RefCell::default(),
-            sessions: RefCell::default(),
+            roots: Lock::default(),
+            sessions: Lock::default(),
         })
     }
 
     /// Answer at once. Start a refresher on a cold root.
-    pub(crate) fn read(self: &Rc<Self>, sid: &str, root: &str) -> Value {
+    pub(crate) fn read(self: &Arc<Self>, sid: &str, root: &str) -> Value {
         let Some(top) = work_tree(root) else {
             return json!({"kind":"none","computed_at":null,"stale":false,"computing":false});
         };
         let entry = self.root(top);
         entry.used.set(Instant::now());
-        entry.sessions.borrow_mut().insert(sid.to_owned());
+        entry.sessions.lock().insert(sid.to_owned());
         self.sessions
-            .borrow_mut()
+            .lock()
             .insert(sid.to_owned(), top.to_path_buf());
         let (cold, old) = {
-            let snapshot = entry.snapshot.borrow();
-            let old = !entry.watched.get() && snapshot.at.is_some_and(|at| at.elapsed() >= FRESH);
+            let snapshot = entry.snapshot.lock();
+            let old = !entry.watched.load(Ordering::SeqCst)
+                && snapshot.at.is_some_and(|at| at.elapsed() >= FRESH);
             (snapshot.state.is_none(), old)
         };
-        if (cold || old) && !entry.snapshot.borrow().computing {
+        if (cold || old) && !entry.snapshot.lock().computing {
             entry.send(Kick::Read);
         }
-        let snapshot = entry.snapshot.borrow();
+        let snapshot = entry.snapshot.lock();
         wire(&snapshot)
     }
 
     /// A turn of the session ended: its tools can have changed the work tree.
     pub(crate) fn turn_ended(&self, sid: &str) {
-        let Some(top) = self.sessions.borrow().get(sid).cloned() else {
+        let Some(top) = self.sessions.lock().get(sid).cloned() else {
             return;
         };
-        if let Some(entry) = self.roots.borrow().get(&top) {
+        if let Some(entry) = self.roots.lock().get(&top) {
             entry.used.set(Instant::now());
             entry.send(Kick::Changed);
         }
     }
 
-    fn root(self: &Rc<Self>, top: &Path) -> Rc<Root> {
-        if let Some(entry) = self.roots.borrow().get(top) {
+    fn root(self: &Arc<Self>, top: &Path) -> Arc<Root> {
+        if let Some(entry) = self.roots.lock().get(top) {
             return entry.clone();
         }
         let (kick, receive) = unbounded_channel();
-        let entry = Rc::new(Root {
-            snapshot: RefCell::default(),
+        let entry = Arc::new(Root {
+            snapshot: Lock::default(),
             kick: kick.clone(),
-            sessions: RefCell::default(),
-            used: Cell::new(Instant::now()),
-            watched: Cell::new(false),
+            sessions: Lock::default(),
+            used: Lock::new(Instant::now()),
+            watched: AtomicBool::new(false),
         });
-        self.roots
-            .borrow_mut()
-            .insert(top.to_path_buf(), entry.clone());
+        self.roots.lock().insert(top.to_path_buf(), entry.clone());
         let watcher = watch(top, kick);
-        entry.watched.set(watcher.is_some());
+        entry.watched.store(watcher.is_some(), Ordering::SeqCst);
         crate::server::spawn_local(Box::pin(refresh(
-            Rc::downgrade(self),
+            Arc::downgrade(self),
             top.to_path_buf(),
-            Rc::downgrade(&entry),
+            Arc::downgrade(&entry),
             receive,
             watcher,
         )));
@@ -149,18 +151,18 @@ impl VcWatch {
     }
 
     fn forget(&self, top: &Path) {
-        self.roots.borrow_mut().remove(top);
-        self.sessions.borrow_mut().retain(|_, root| root != top);
+        self.roots.lock().remove(top);
+        self.sessions.lock().retain(|_, root| root != top);
     }
 
     async fn publish(&self, entry: &Root) {
-        let Value::Object(fields) = wire(&entry.snapshot.borrow()) else {
+        let Value::Object(fields) = wire(&entry.snapshot.lock()) else {
             return;
         };
         let hub = self.events.hub();
         let sessions: Vec<String> = entry
             .sessions
-            .borrow()
+            .lock()
             .iter()
             .filter(|sid| hub.head(sid).is_some())
             .cloned()
@@ -214,7 +216,7 @@ async fn refresh(
             Err(_) => continue,
         };
         let Some(alive) = entry.upgrade() else { return };
-        let first = alive.snapshot.borrow().state.is_none();
+        let first = alive.snapshot.lock().state.is_none();
         drop(alive);
         if kick == Kick::Changed && !first && !quiet(&mut receive).await {
             return;
@@ -227,7 +229,7 @@ async fn refresh(
             return;
         };
         let changed = {
-            let mut snapshot = entry.snapshot.borrow_mut();
+            let mut snapshot = entry.snapshot.lock();
             let changed = snapshot.state.as_ref() != Some(&state);
             snapshot.state = Some(state);
             snapshot.computed_at = Some(crate::server::wall_ms());
@@ -254,11 +256,7 @@ fn stops(watch: &Weak<VcWatch>, entry: &Weak<Root>) -> bool {
 /// No read or turn end for [`IDLE`], and no client has a session of the root open.
 fn idle(entry: &Root, hub: &vis_events::Hub) -> bool {
     entry.used.get().elapsed() >= IDLE
-        && !entry
-            .sessions
-            .borrow()
-            .iter()
-            .any(|sid| hub.is_watched(sid))
+        && !entry.sessions.lock().iter().any(|sid| hub.is_watched(sid))
 }
 
 /// Wait for [`QUIET`] without a change, at most for [`QUIET_LIMIT`]. False when
@@ -447,11 +445,11 @@ mod tests {
             .checked_sub(IDLE + Duration::from_secs(1))
             .expect("the clock reaches back");
         let entry = Root {
-            snapshot: RefCell::default(),
+            snapshot: Lock::default(),
             kick,
-            sessions: RefCell::new(BTreeSet::from(["s1".to_owned()])),
-            used: Cell::new(old),
-            watched: Cell::new(true),
+            sessions: Lock::new(BTreeSet::from(["s1".to_owned()])),
+            used: Lock::new(old),
+            watched: AtomicBool::new(true),
         };
         let hub = vis_events::Hub::default();
         hub.ensure_session("s1", 0);

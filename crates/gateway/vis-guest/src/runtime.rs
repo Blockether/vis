@@ -263,7 +263,7 @@ pub trait Runtime {
     ) -> RuntimeFuture<'_, Box<dyn RuntimeWorker>>;
 }
 
-pub trait RuntimeWorker {
+pub trait RuntimeWorker: Send + Sync {
     /// Revoke this worker and start its shutdown without blocking the host.
     /// Shutdown must proceed even if the caller drops all worker requests.
     fn abort(&self);

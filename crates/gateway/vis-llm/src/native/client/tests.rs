@@ -60,7 +60,7 @@ async fn connect_auth_stays_at_the_proxy_and_tls_reaches_the_origin() {
                 proxy.local_addr().unwrap()
             ))
             .build();
-        let client = NativeHttp(Rc::new(Client::new(tls, matcher)));
+        let client = NativeHttp(Arc::new(Client::new(tls, matcher)));
         let tunnel = tokio::spawn(async move {
             let (mut client, _) = proxy.accept().await.unwrap();
             let head = read_head(&mut client).await;

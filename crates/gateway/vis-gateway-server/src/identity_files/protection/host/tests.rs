@@ -3,31 +3,31 @@ mod unattended;
 use super::super::{Item, WrappingKey};
 use super::*;
 use std::{
-    cell::RefCell,
     collections::BTreeMap,
     fs,
     io::Write,
     os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt, symlink},
 };
+use vis_codec::lock::Lock;
 use zeroize::Zeroizing;
 
 // Only the platform item store is simulated. The locks, grants, encrypted
 // records, signing keys and durable installation pins are real.
 #[derive(Default)]
-struct Memory(RefCell<BTreeMap<[u8; 32], Zeroizing<Vec<u8>>>>);
+struct Memory(Lock<BTreeMap<[u8; 32], Zeroizing<Vec<u8>>>>);
 impl Vault for &Memory {
     fn namespace(&self) -> &'static str {
         "test-platform"
     }
     fn require_absent(&self, slot: Slot) -> Result<(), StoreError> {
-        if self.0.borrow().contains_key(&slot.id) {
+        if self.0.lock().contains_key(&slot.id) {
             return Err(StoreError::Locked);
         }
         Ok(())
     }
     fn find(&self, slot: Slot) -> Result<Option<Item>, StoreError> {
         self.0
-            .borrow()
+            .lock()
             .get(&slot.id)
             .map(|key| {
                 Ok(Item {
@@ -38,7 +38,7 @@ impl Vault for &Memory {
             .transpose()
     }
     fn insert(&self, slot: Slot, bytes: &[u8]) -> Result<(), StoreError> {
-        let mut items = self.0.borrow_mut();
+        let mut items = self.0.lock();
         let entry = items.entry(slot.id);
         let std::collections::btree_map::Entry::Vacant(entry) = entry else {
             return Err(Conflict);
@@ -164,16 +164,16 @@ fn solo_owner_rechecks_both_slots_without_unlocking_or_enrolling() {
         fs::rename(&saved, path).unwrap();
         assert_eq!(check().unwrap(), Role::Owner);
     }
-    let slots: Vec<_> = host.vault.0.borrow().keys().copied().collect();
+    let slots: Vec<_> = host.vault.0.lock().keys().copied().collect();
     assert_eq!(slots.len(), 2);
     for id in slots {
-        let saved = host.vault.0.borrow_mut().remove(&id).unwrap();
+        let saved = host.vault.0.lock().remove(&id).unwrap();
         assert!(check().is_err());
         let mut changed = saved.clone();
         *changed.last_mut().unwrap() ^= 1;
-        host.vault.0.borrow_mut().insert(id, changed);
+        host.vault.0.lock().insert(id, changed);
         assert!(check().is_err());
-        host.vault.0.borrow_mut().insert(id, saved);
+        host.vault.0.lock().insert(id, saved);
     }
     assert_eq!(check().unwrap(), Role::Owner);
     for path in [
@@ -350,7 +350,7 @@ fn explicit_provisioning_creates_one_distinct_pair() {
         host.grant(true, false);
         assert!(host.start(IdentityMode::Auto).unwrap().is_none());
         assert!(host.start(IdentityMode::Disabled).is_err());
-        assert_eq!(host.vault.0.borrow().len(), 2);
+        assert_eq!(host.vault.0.lock().len(), 2);
         assert_eq!(snapshot(), before);
         if upgrade {
             assert_eq!(fs::read(legacy).unwrap(), b"legacy");
@@ -378,11 +378,11 @@ fn disabled_rejects_surviving_platform_items_after_disk_loss() {
             let files = LocalFiles::open(&host.root, Custodian::Gateway).unwrap();
             let grant = Grant::read(&files).unwrap();
             let gateway = grant.slot(&host.root, Custodian::Gateway).unwrap();
-            assert!(host.vault.0.borrow_mut().remove(&gateway.id).is_some());
+            assert!(host.vault.0.lock().remove(&gateway.id).is_some());
         }
         assert!(host.start(IdentityMode::Disabled).is_err());
         assert!(host.start(IdentityMode::Auto).is_err());
-        assert_eq!(host.vault.0.borrow().len(), 1);
+        assert_eq!(host.vault.0.lock().len(), 1);
     }
 }
 
@@ -396,7 +396,7 @@ fn remote_never_uses_an_owner_or_becomes_local() {
     assert!(host.start(IdentityMode::Remote).unwrap().is_none());
     host.grant(true, true);
     assert!(host.start(IdentityMode::Auto).is_err());
-    assert_eq!(host.vault.0.borrow().len(), 1);
+    assert_eq!(host.vault.0.lock().len(), 1);
     assert_eq!(fs::read_dir(&host.owner).unwrap().count(), 0);
 }
 
@@ -439,6 +439,6 @@ fn missing_malformed_or_misdirected_grant_never_authorizes_first_use() {
     fs::rename(&file, &other).unwrap();
     symlink(other, file).unwrap();
     reject();
-    assert!(host.vault.0.borrow().is_empty());
+    assert!(host.vault.0.lock().is_empty());
     assert_eq!(fs::read_dir(&host.root).unwrap().count(), 1);
 }

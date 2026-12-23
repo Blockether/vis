@@ -67,7 +67,7 @@ mod picker;
 
 impl<F> FileHost for NativeFilesHost<F>
 where
-    F: Fn(&Request, Option<&str>, &FileCall) -> Result<FileGrant, ApiError>,
+    F: Fn(&Request, Option<&str>, &FileCall) -> Result<FileGrant, ApiError> + Send + Sync,
 {
     fn check_reference<'a>(
         &'a self,

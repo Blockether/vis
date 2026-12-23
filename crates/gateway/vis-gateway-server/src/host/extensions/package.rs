@@ -30,10 +30,10 @@ pub(crate) use session::built_in;
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, symlink};
 use std::{
-    env, fs, io,
-    io::ErrorKind,
+    env, fs,
+    io::{self, ErrorKind},
     path::{Component, Path, PathBuf},
-    rc::Rc,
+    sync::Arc,
     time::{Duration, Instant},
 };
 use vis_cli::{Arguments, Globals, Output};
@@ -93,7 +93,7 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
         let config = cli_wait(
             &rt,
             Config::read(
-                Rc::new(NativeConfigFiles::default()),
+                Arc::new(NativeConfigFiles::default()),
                 ConfigPaths {
                     home: text(&home)?.into(),
                     root: Some(text(&cwd)?.into()),

@@ -4,7 +4,7 @@ use super::bindings;
 use crate::host::callbacks::Bindings;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use std::rc::Rc;
+use std::sync::Arc;
 use vis_gateway_core::ApiError;
 use vis_guest::runtime::{Object, ToolBinding};
 
@@ -29,10 +29,10 @@ pub(in crate::host) struct Catalog(BTreeMap<String, Tool>);
 
 /// Keep only the most recent catalog. A new activation always binds fresh callbacks.
 #[derive(Default)]
-pub(in crate::host) struct CatalogCache(Option<(Inputs, Rc<Catalog>)>);
+pub(in crate::host) struct CatalogCache(Option<(Inputs, Arc<Catalog>)>);
 
 struct Inputs {
-    declarations: Rc<Declarations>,
+    declarations: Arc<Declarations>,
     shell: bool,
     subagents: bool,
 }
@@ -42,12 +42,12 @@ struct Inputs {
 #[derive(Default)]
 pub(in crate::host) struct Declarations {
     rows: Vec<ToolBinding>,
-    exports: std::rc::Weak<crate::host::extensions::Installed>,
+    exports: std::sync::Weak<crate::host::extensions::Installed>,
     features: [bool; 5],
 }
 
 impl Declarations {
-    pub(in crate::host) fn capture(bindings: &Bindings, prior: Option<&Rc<Self>>) -> Rc<Self> {
+    pub(in crate::host) fn capture(bindings: &Bindings, prior: Option<&Arc<Self>>) -> Arc<Self> {
         let features = [
             bindings.council,
             bindings.subagents,
@@ -55,23 +55,23 @@ impl Declarations {
             bindings.history,
             bindings.fold.is_some(),
         ];
-        let exports = bindings.fixed_exports().map(Rc::downgrade);
+        let exports = bindings.fixed_exports().map(Arc::downgrade);
         if let (Some(saved), Some(current)) = (prior, &exports)
             && current.ptr_eq(&saved.exports)
             && features == saved.features
         {
-            return Rc::clone(saved);
+            return Arc::clone(saved);
         }
         let rows = bindings.declarations();
-        Rc::new(Self {
+        Arc::new(Self {
             rows,
             exports: exports.unwrap_or_default(),
             features,
         })
     }
 
-    pub(super) fn same_rows(self: &Rc<Self>, other: &Rc<Self>) -> bool {
-        Rc::ptr_eq(self, other) || self.rows == other.rows
+    pub(super) fn same_rows(self: &Arc<Self>, other: &Arc<Self>) -> bool {
+        Arc::ptr_eq(self, other) || self.rows == other.rows
     }
 }
 
@@ -79,9 +79,9 @@ impl CatalogCache {
     pub(in crate::host) fn resolve(
         &mut self,
         bindings: &Bindings,
-        declarations: Rc<Declarations>,
+        declarations: Arc<Declarations>,
         shell: bool,
-    ) -> Result<Rc<Catalog>, ApiError> {
+    ) -> Result<Arc<Catalog>, ApiError> {
         let inputs = Inputs {
             declarations,
             shell,
@@ -90,18 +90,18 @@ impl CatalogCache {
         if let Some((saved, catalog)) = &mut self.0
             && saved.shell == shell
             && saved.subagents == inputs.subagents
-            && (Rc::ptr_eq(&saved.declarations, &inputs.declarations)
+            && (Arc::ptr_eq(&saved.declarations, &inputs.declarations)
                 || saved.declarations.rows == inputs.declarations.rows)
         {
             saved.declarations = inputs.declarations;
-            return Ok(Rc::clone(catalog));
+            return Ok(Arc::clone(catalog));
         }
         let rows = bindings::with_session_services(inputs.declarations.rows.clone(), shell);
-        let catalog = Rc::new(Catalog::new(
+        let catalog = Arc::new(Catalog::new(
             rows.into_iter()
                 .chain(bindings::session_services(inputs.subagents)),
         )?);
-        self.0 = Some((inputs, Rc::clone(&catalog)));
+        self.0 = Some((inputs, Arc::clone(&catalog)));
         Ok(catalog)
     }
 }

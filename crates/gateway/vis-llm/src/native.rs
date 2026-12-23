@@ -4,7 +4,8 @@ use core::{
     task::{Context, Poll, Waker},
 };
 use hyper_util::client::proxy::matcher::Matcher;
-use std::{cell::RefCell, io, path::Path, rc::Rc};
+use std::{io, path::Path, sync::Arc};
+use vis_codec::lock::Lock;
 use vis_llm_providers::ports::{
     Abort, ByteStream, HttpPort, HttpRequest, HttpResponse, LocalFuture, PortError,
 };
@@ -39,7 +40,7 @@ pub use ws::NativeWebSocket;
 
 /// HTTP/1.1 connections with platform trust and TLS 1.2 or 1.3.
 #[derive(Clone, Debug)]
-pub struct NativeHttp(Rc<client::Client>);
+pub struct NativeHttp(Arc<client::Client>);
 
 impl Default for NativeHttp {
     fn default() -> Self {
@@ -92,7 +93,7 @@ impl NativeHttp {
 
     /// Load the machine trust and proxy settings for the gateway at startup.
     pub fn from_env() -> io::Result<Self> {
-        Ok(Self(Rc::new(client::Client::new(
+        Ok(Self(Arc::new(client::Client::new(
             tls::from_env()?,
             Matcher::from_env(),
         ))))
@@ -105,7 +106,7 @@ impl NativeHttp {
 
     /// A caller-supplied trust store. Do not use a proxy.
     pub fn with_tls_config(tls: rustls::ClientConfig) -> Self {
-        Self(Rc::new(client::Client::new(
+        Self(Arc::new(client::Client::new(
             tls,
             Matcher::builder().build(),
         )))
@@ -134,7 +135,7 @@ impl ResponseState {
     }
 }
 
-type Shared = Rc<RefCell<ResponseState>>;
+type Shared = Arc<Lock<ResponseState>>;
 struct ResponseBody(Shared);
 
 impl ByteStream for ResponseBody {
@@ -142,7 +143,7 @@ impl ByteStream for ResponseBody {
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Vec<u8>, PortError>>> {
-        let mut state = self.0.borrow_mut();
+        let mut state = self.0.lock();
         if core::mem::take(&mut state.aborted) {
             return Poll::Ready(Some(Err(PortError::Cancelled)));
         }
@@ -174,13 +175,13 @@ impl ByteStream for ResponseBody {
     }
 
     fn finish(self: Pin<&mut Self>) {
-        self.0.borrow_mut().finished = true;
+        self.0.lock().finished = true;
     }
 }
 
 impl Drop for ResponseBody {
     fn drop(&mut self) {
-        let mut state = self.0.borrow_mut();
+        let mut state = self.0.lock();
         state.release();
         state.reader = None;
     }
@@ -191,7 +192,7 @@ struct CancelBody(Shared);
 impl Abort for CancelBody {
     fn abort(&self) {
         let reader = {
-            let mut state = self.0.borrow_mut();
+            let mut state = self.0.lock();
             if !state.release() {
                 return;
             }
@@ -208,7 +209,7 @@ impl HttpPort for NativeHttp {
     fn send(&self, request: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
         Box::pin(async move {
             let (response, lease) = self.0.request(request).await?;
-            let state = Rc::new(RefCell::new(ResponseState {
+            let state = Arc::new(Lock::new(ResponseState {
                 lease: Some(lease),
                 framing: response.body,
                 reuse: response.reuse,

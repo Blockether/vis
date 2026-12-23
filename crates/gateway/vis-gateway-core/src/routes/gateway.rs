@@ -62,7 +62,7 @@ pub(super) fn register<'a>(
             .random
             .uuid()
             .ok_or_else(|| ApiError::new(500, "engine-error", "Cannot allocate a client id"))?;
-        let effects = gateway.leases.borrow_mut().step(leases::Input::Register {
+        let effects = gateway.leases.lock().step(leases::Input::Register {
             id: id.clone(),
             pid: body["pid"].as_i64(),
             kind: body["kind"].as_str().map(str::to_owned),
@@ -97,10 +97,7 @@ pub(super) fn release<'a>(
     Box::pin(async move {
         let raw = params.get("cid").unwrap_or_default();
         let id = decode(raw, false).unwrap_or_else(|| raw.into());
-        let effects = gateway
-            .leases
-            .borrow_mut()
-            .step(leases::Input::Release(&id));
+        let effects = gateway.leases.lock().step(leases::Input::Release(&id));
         gateway.release_lease_resources(effects.removed).await;
         Ok(Response::json(
             200,

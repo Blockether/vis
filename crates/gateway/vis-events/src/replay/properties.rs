@@ -1,7 +1,7 @@
 //! Offline Proptest 1.11.0 (alloc), ChaCha [42; 32], Vec(0..10, 12..49).
 //! Compare each prefix with an ordered list, recomputing wire sizes from scratch.
 use super::{Event, Kind, Limits, Session, Value, json};
-use std::rc::Rc;
+use std::sync::Arc;
 
 #[derive(Default)]
 struct Log {
@@ -61,7 +61,7 @@ impl Log {
                 }
             }
         }
-        let event = Rc::new(Event::new(kind, "A", self.head, 1, fields));
+        let event = Arc::new(Event::new(kind, "A", self.head, 1, fields));
         session.accept(event.clone(), matches!(op, 0 | 9), limits);
         if op == 6 {
             return;

@@ -3,8 +3,9 @@
 use super::{Authority, Credential, Histories, IdentityId, Invalid, Roster, Target};
 use crate::client_proof::authority::Client;
 use crate::store::project_admin::{Action, Pin, ProjectAdmin, ProjectStore, Requests, Right};
-use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
+use std::{collections::HashMap, sync::Arc};
 use tokio::sync::Mutex;
+use vis_codec::lock::Lock;
 use vis_crypto::genesis::HumanId;
 
 /// One login, owned by the request. The store thread checks it again.
@@ -20,16 +21,16 @@ pub(crate) struct Caller {
 pub(crate) struct Projects {
     pub(super) store: ProjectStore,
     /// Every change holds this lock until its pin is recorded.
-    pub(super) admin: Rc<Mutex<ProjectAdmin>>,
-    shares: Rc<RefCell<HashMap<(IdentityId, String), Pin>>>,
+    pub(super) admin: Arc<Mutex<ProjectAdmin>>,
+    shares: Arc<Lock<HashMap<(IdentityId, String), Pin>>>,
 }
 
 impl Projects {
     pub(crate) fn new(store: ProjectStore, admin: ProjectAdmin) -> Self {
         Self {
             store,
-            admin: Rc::new(Mutex::new(admin)),
-            shares: Rc::default(),
+            admin: Arc::new(Mutex::new(admin)),
+            shares: Arc::default(),
         }
     }
 
@@ -45,7 +46,7 @@ impl Projects {
             .grant(human, &project, vec![(Right::Read, u64::MAX)])
             .await
             .map_err(|_| Invalid)?;
-        self.shares.borrow_mut().insert((human.id(), project), pin);
+        self.shares.lock().insert((human.id(), project), pin);
         Ok(())
     }
 
@@ -59,7 +60,7 @@ impl Projects {
 
     /// Who can read what: person and project.
     pub(crate) fn shares(&self) -> Vec<(IdentityId, String)> {
-        self.shares.borrow().keys().cloned().collect()
+        self.shares.lock().keys().cloned().collect()
     }
 
     /// Projects that this person can read now.
@@ -67,7 +68,7 @@ impl Projects {
         let human = caller.target.human;
         let pins: Vec<_> = self
             .shares
-            .borrow()
+            .lock()
             .iter()
             .filter(|((id, _), _)| *id == human)
             .map(|((_, project), pin)| (project.clone(), pin.clone()))
@@ -99,7 +100,7 @@ impl Projects {
         read: impl FnOnce(&Requests<'_>, &str) -> vis_store::Result<T> + Send + 'static,
     ) -> Result<T, Invalid> {
         let key = (caller.target.human, project);
-        let pin = self.shares.borrow().get(&key).cloned().ok_or(Invalid)?;
+        let pin = self.shares.lock().get(&key).cloned().ok_or(Invalid)?;
         let (_, project) = key;
         self.store
             .call(move |mut requests| {
@@ -129,7 +130,7 @@ impl Projects {
     pub(crate) async fn withdraw(&self, human: HumanId, project: String) -> Result<(), Invalid> {
         let mut admin = self.admin.lock().await;
         admin.withdraw(human, &project).await.map_err(|_| Invalid)?;
-        self.shares.borrow_mut().remove(&(human.id(), project));
+        self.shares.lock().remove(&(human.id(), project));
         Ok(())
     }
 }

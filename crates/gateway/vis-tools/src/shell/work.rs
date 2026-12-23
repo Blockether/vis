@@ -73,7 +73,7 @@ pub(crate) fn call(tools: &Tools<'_>, session: &str, request: WorkCall) -> Resul
     let Some(processes) = tools.processes else {
         return request.offline();
     };
-    let mut entries = tools.tasks.0.borrow_mut();
+    let mut entries = tools.tasks.0.lock();
     let mut rows: Vec<_> = entries
         .values_mut()
         .filter(|task| task.owner == session)

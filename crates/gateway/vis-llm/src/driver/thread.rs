@@ -6,7 +6,7 @@ use vis_llm_providers::ports::HttpRequest;
 
 /// Saved thread cursors: a cache of session history, not a store.
 /// The host removes a saved cursor before returning it. A failure is a cache miss.
-pub trait ThreadCursors {
+pub trait ThreadCursors: Send + Sync {
     fn accepts(&self, _session: &str) -> bool {
         true
     }
@@ -22,7 +22,7 @@ const MAX_HISTORY_BYTES: usize = 256 * 1024;
 #[derive(Default)]
 pub(super) struct Pool {
     states: BTreeMap<String, State>,
-    durable: Option<(Rc<dyn ThreadCursors>, Rc<dyn ClockPort>)>,
+    durable: Option<(Arc<dyn ThreadCursors>, Arc<dyn ClockPort>)>,
 }
 
 struct State {
@@ -86,14 +86,14 @@ impl Repair {
 }
 
 impl Pool {
-    pub(super) fn persistent(store: Rc<dyn ThreadCursors>, clock: Rc<dyn ClockPort>) -> Self {
+    pub(super) fn persistent(store: Arc<dyn ThreadCursors>, clock: Arc<dyn ClockPort>) -> Self {
         Self {
             states: BTreeMap::new(),
             durable: Some((store, clock)),
         }
     }
 
-    pub(super) fn store(&self) -> Option<Rc<dyn ThreadCursors>> {
+    pub(super) fn store(&self) -> Option<Arc<dyn ThreadCursors>> {
         self.durable.as_ref().map(|(store, _)| store.clone())
     }
 
@@ -604,14 +604,14 @@ mod tests {
     }
 
     #[derive(Default)]
-    struct Saved(RefCell<BTreeMap<String, Value>>);
+    struct Saved(Lock<BTreeMap<String, Value>>);
 
     impl ThreadCursors for Saved {
         fn take(&self, session: &str) -> Option<Value> {
-            self.0.borrow_mut().remove(session)
+            self.0.lock().remove(session)
         }
         fn put(&self, session: &str, cursor: Value) {
-            self.0.borrow_mut().insert(session.into(), cursor);
+            self.0.lock().insert(session.into(), cursor);
         }
     }
 
@@ -634,8 +634,8 @@ mod tests {
             ("account", 10),
             ("history", 10),
         ] {
-            let saved = Rc::new(Saved::default());
-            let mut first = Pool::persistent(saved.clone(), Rc::new(Time(9)));
+            let saved = Arc::new(Saved::default());
+            let mut first = Pool::persistent(saved.clone(), Arc::new(Time(9)));
             let mut input = wire(input());
             input
                 .headers
@@ -657,7 +657,7 @@ mod tests {
                 value["messages"][0]["content"][0]["text"] = json!("changed");
                 next.body = value.to_string().into_bytes();
             }
-            let mut restarted = Pool::persistent(saved.clone(), Rc::new(Time(wall)));
+            let mut restarted = Pool::persistent(saved.clone(), Arc::new(Time(wall)));
             let plan = restarted.plan("a", &next, 0).unwrap();
             let send = body(plan.wire(&next));
             assert_eq!(
@@ -675,13 +675,13 @@ mod tests {
 
     #[test]
     fn a_rejected_resume_does_not_consume_a_saved_pause() {
-        let saved = Rc::new(Saved::default());
-        let mut first = Pool::persistent(saved.clone(), Rc::new(Time(9)));
+        let saved = Arc::new(Saved::default());
+        let mut first = Pool::persistent(saved.clone(), Arc::new(Time(9)));
         let plan = first.plan("a", &wire(input()), 0).unwrap();
         let mut paused = accepted();
         paused.continuation.raw_finish_reason = Some("pause_turn".into());
         first.accept("a", plan, Some(&paused), false, 0);
-        let mut restarted = Pool::persistent(saved.clone(), Rc::new(Time(10)));
+        let mut restarted = Pool::persistent(saved.clone(), Arc::new(Time(10)));
         let wrong = wire(json!([{"role":"user","content":"wrong history"}]));
         assert!(restarted.plan("a", &wrong, 0).unwrap().invalid_input());
         let resume =

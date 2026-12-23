@@ -14,7 +14,7 @@ use crate::{
     },
 };
 use serde_json::{Value, json};
-use std::rc::Rc;
+use std::sync::Arc;
 
 pub(super) const ROUTES: &[(Method, &str, Handler)] = &[
     (
@@ -156,7 +156,7 @@ pub(super) async fn owned_reader(
     gw: &Gateway,
     req: &Request,
     p: Params<'_>,
-) -> Result<Rc<dyn ViewReader>, ApiError> {
+) -> Result<Arc<dyn ViewReader>, ApiError> {
     let owner = caller(gw, req)?;
     let sid = sdk_scope(gw, &p).await?;
     let entry = gw

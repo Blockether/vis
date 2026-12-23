@@ -57,11 +57,9 @@ mod voice;
 use jobs::Jobs;
 use serde_json::{Value, json};
 use std::{
-    cell::OnceCell,
     io,
     path::{Path, PathBuf},
-    rc::Rc,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     time::Instant,
 };
 use vis_gateway_core::{
@@ -87,8 +85,8 @@ pub struct NativeInference {
 /// Speech engines of the configured providers, bound once by the host.
 #[derive(Default)]
 struct Remote(
-    OnceCell<Rc<dyn RemoteSpeech>>,
-    std::cell::RefCell<std::collections::BTreeMap<String, Utterance>>,
+    OnceLock<Arc<dyn RemoteSpeech>>,
+    vis_codec::lock::Lock<std::collections::BTreeMap<String, Utterance>>,
 );
 
 /// Live audio of one utterance for a provider recognizer, which takes whole recordings.
@@ -169,12 +167,12 @@ impl NativeInference {
     }
 
     /// Offer provider speech engines beside the local ones. Bind once.
-    pub fn bind_remote(&self, remote: Rc<dyn RemoteSpeech>) {
+    pub fn bind_remote(&self, remote: Arc<dyn RemoteSpeech>) {
         let _ = self.remote.0.set(remote);
     }
 
     /// The provider port for `engine`, when it names a provider engine.
-    fn remote_for(&self, engine: &str) -> Option<Result<&Rc<dyn RemoteSpeech>, ApiError>> {
+    fn remote_for(&self, engine: &str) -> Option<Result<&Arc<dyn RemoteSpeech>, ApiError>> {
         remote_engine(engine).then(|| {
             self.remote.0.get().ok_or_else(|| {
                 let message = "Provider speech engines are not available";
@@ -648,7 +646,7 @@ impl Inference for NativeInference {
     fn live(&self, id: String, work: LiveWork) -> ApiFuture<'_, LiveUpdates> {
         let worker = self.work.clone();
         Box::pin(async move {
-            let held = self.remote.1.borrow().contains_key(&id);
+            let held = self.remote.1.lock().contains_key(&id);
             let updates = match work {
                 LiveWork::Synthesize { text, .. } => {
                     return self
@@ -667,17 +665,17 @@ impl Inference for NativeInference {
                         language,
                         pcm: Vec::new(),
                     };
-                    self.remote.1.borrow_mut().insert(id, utterance);
+                    self.remote.1.lock().insert(id, utterance);
                     vec![LiveUpdate::Opened]
                 }
                 LiveWork::FeedAsr { offset, pcm } if held => {
                     let start = offset as usize;
                     let end = start.saturating_add(pcm.len());
                     if end > MAX_LIVE_SAMPLES {
-                        self.remote.1.borrow_mut().remove(&id);
+                        self.remote.1.lock().remove(&id);
                         return Err(failure("Invalid speech offset or sample limit"));
                     }
-                    if let Some(utterance) = self.remote.1.borrow_mut().get_mut(&id) {
+                    if let Some(utterance) = self.remote.1.lock().get_mut(&id) {
                         if utterance.pcm.len() < end {
                             utterance.pcm.resize(end, 0);
                         }
@@ -686,7 +684,7 @@ impl Inference for NativeInference {
                     Vec::new()
                 }
                 LiveWork::FinishAsr if held => {
-                    let utterance = self.remote.1.borrow_mut().remove(&id);
+                    let utterance = self.remote.1.lock().remove(&id);
                     match utterance {
                         // A provider outage loses this utterance, not the session.
                         Some(utterance) => match self.transcribe_utterance(utterance).await {
@@ -697,7 +695,7 @@ impl Inference for NativeInference {
                     }
                 }
                 LiveWork::Abort if held => {
-                    self.remote.1.borrow_mut().remove(&id);
+                    self.remote.1.lock().remove(&id);
                     vec![LiveUpdate::Aborted]
                 }
                 work => blocking(move || worker.live_asr(id, work)).await?,
@@ -792,7 +790,7 @@ mod tests {
         }
         let home = std::env::temp_dir().join(format!("vis-remote-down-{}", std::process::id()));
         let port = NativeInference::open(&home);
-        port.bind_remote(Rc::new(Down));
+        port.bind_remote(Arc::new(Down));
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap();
@@ -836,8 +834,8 @@ mod tests {
     #[test]
     fn live_voice_sends_whole_utterances_and_frames_provider_speech() {
         use futures_util::StreamExt;
-        use std::cell::RefCell;
-        struct Live(RefCell<Vec<(usize, Option<String>)>>);
+        use vis_codec::lock::Lock;
+        struct Live(Lock<Vec<(usize, Option<String>)>>);
         impl RemoteSpeech for Live {
             fn engines(&self, _: Direction) -> Vec<SpeechEngine> {
                 Vec::new()
@@ -849,7 +847,7 @@ mod tests {
                 language: Option<String>,
             ) -> ApiFuture<'_, String> {
                 let samples = speech::mono(&wav).map_or(0, |(_, pcm)| pcm.len());
-                self.0.borrow_mut().push((samples, language));
+                self.0.lock().push((samples, language));
                 Box::pin(async { Ok("cześć".into()) })
             }
             fn synthesize(&self, _: SpeechWork) -> ApiFuture<'_, Audio> {
@@ -859,7 +857,7 @@ mod tests {
         }
         let home = std::env::temp_dir().join(format!("vis-remote-live-{}", std::process::id()));
         let port = NativeInference::open(&home);
-        let live = Rc::new(Live(RefCell::default()));
+        let live = Arc::new(Live(Lock::default()));
         port.bind_remote(live.clone());
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
@@ -897,7 +895,7 @@ mod tests {
         assert!(matches!(opened[..], [LiveUpdate::Opened]));
         assert_eq!(empty_feed, 0);
         assert!(matches!(&finals[..], [LiveUpdate::Final { text }] if text == "cześć"));
-        assert_eq!(*live.0.borrow(), [(960, Some("pl".to_owned()))]);
+        assert_eq!(*live.0.lock(), [(960, Some("pl".to_owned()))]);
         let pcm: usize = frames
             .iter()
             .map(|update| match update {
@@ -915,8 +913,8 @@ mod tests {
 
     #[test]
     fn provider_engines_join_the_catalog_and_take_their_own_work() {
-        use std::cell::RefCell;
-        struct Fake(RefCell<Vec<String>>);
+        use vis_codec::lock::Lock;
+        struct Fake(Lock<Vec<String>>);
         impl RemoteSpeech for Fake {
             fn engines(&self, direction: Direction) -> Vec<SpeechEngine> {
                 (direction == Direction::Synthesize)
@@ -937,7 +935,7 @@ mod tests {
                 Box::pin(async { Ok("hej".into()) })
             }
             fn synthesize(&self, work: SpeechWork) -> ApiFuture<'_, Audio> {
-                self.0.borrow_mut().push(work.engine);
+                self.0.lock().push(work.engine);
                 Box::pin(async {
                     Ok(Audio {
                         bytes: b"RIFF".to_vec(),
@@ -948,7 +946,7 @@ mod tests {
         }
         let home = std::env::temp_dir().join(format!("vis-remote-speech-{}", std::process::id()));
         let port = NativeInference::open(&home);
-        let fake = Rc::new(Fake(RefCell::default()));
+        let fake = Arc::new(Fake(Lock::default()));
         port.bind_remote(fake.clone());
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
@@ -973,7 +971,7 @@ mod tests {
         assert!(ids.contains(&"openai/gpt-4o-mini-tts"));
         assert!(asr.engines.iter().all(|e| !remote_engine(&e.id)));
         assert_eq!(audio.bytes, b"RIFF");
-        assert_eq!(*fake.0.borrow(), ["openai/gpt-4o-mini-tts"]);
+        assert_eq!(*fake.0.lock(), ["openai/gpt-4o-mini-tts"]);
         let _ = std::fs::remove_dir_all(home);
     }
 

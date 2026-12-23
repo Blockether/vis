@@ -2,28 +2,29 @@
 
 use super::*;
 use crate::server::NativeRandom;
-use std::{cell::RefCell, rc::Weak, time::Duration};
+use std::{sync::Weak, time::Duration};
 use tokio::sync::mpsc;
+use vis_codec::lock::Lock;
 use vis_gateway_core::{ports::Random, views::ExtensionViewBinding};
 
 #[derive(Debug)]
 pub(super) struct Binding {
-    current: RefCell<Option<Weak<dyn RuntimeWorker>>>,
-    targets: RefCell<BTreeSet<String>>,
+    current: Lock<Option<Weak<dyn RuntimeWorker>>>,
+    targets: Lock<BTreeSet<String>>,
     events: mpsc::Sender<Call>,
     session: String,
 }
 
 impl Binding {
-    pub(super) fn start(session: String) -> Rc<Self> {
+    pub(super) fn start(session: String) -> Arc<Self> {
         let (events, mut recv) = mpsc::channel::<Call>(64);
-        let binding = Rc::new(Self {
-            current: RefCell::default(),
-            targets: RefCell::default(),
+        let binding = Arc::new(Self {
+            current: Lock::default(),
+            targets: Lock::default(),
             events,
             session,
         });
-        let generation = Rc::downgrade(&binding);
+        let generation = Arc::downgrade(&binding);
         crate::server::spawn_local(Box::pin(async move {
             while let Some(call) = recv.recv().await {
                 let until = tokio::time::Instant::now() + Duration::from_secs(5);
@@ -45,8 +46,8 @@ impl Binding {
         binding
     }
 
-    pub(super) fn bind(&self, peer: &Rc<dyn RuntimeWorker>, bound: &Bound) {
-        self.current.replace(Some(Rc::downgrade(peer)));
+    pub(super) fn bind(&self, peer: &Arc<dyn RuntimeWorker>, bound: &Bound) {
+        self.current.replace(Some(Arc::downgrade(peer)));
         self.targets.replace(
             bound
                 .bound
@@ -57,12 +58,9 @@ impl Binding {
         );
     }
 
-    fn peer(&self) -> Option<Rc<dyn RuntimeWorker>> {
-        self.current
-            .borrow()
-            .as_ref()?
-            .upgrade()
-            .filter(|p| p.is_active())
+    fn peer(&self) -> Option<Arc<dyn RuntimeWorker>> {
+        let peer = self.current.lock().as_ref()?.upgrade()?;
+        peer.is_active().then_some(peer)
     }
 }
 
@@ -72,7 +70,7 @@ impl ExtensionViewBinding for Binding {
     }
 
     fn has_callback(&self, target: &str) -> bool {
-        self.targets.borrow().contains(target)
+        self.targets.lock().contains(target)
     }
 
     fn event(&self, target: &str, event: Value) {

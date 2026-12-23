@@ -34,17 +34,19 @@ use crate::compat::fs::{DirBuilderExt, canonicalize};
 use crate::{policy_settings, server::NativeRandom};
 use serde_json::{Value, json};
 use std::{
-    cell::{Cell, RefCell},
     collections::BTreeMap,
     env, fs, io,
     path::{Path, PathBuf},
-    rc::{Rc, Weak},
-    sync::Arc,
+    sync::{
+        Arc, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 #[cfg(unix)]
 use std::{fs::canonicalize, os::unix::fs::DirBuilderExt};
 use tokio::sync::Mutex;
+use vis_codec::lock::Lock;
 use vis_config::{Config, ConfigSources};
 use vis_engine::{
     context::{Root, RootMode, RootSource, SessionContext, WorkerAccess},
@@ -85,13 +87,13 @@ use crate::store::{
 /// Keep a session's gate alive only while a load holds or awaits it.
 #[derive(Default)]
 struct ScopeLoads {
-    sessions: RefCell<BTreeMap<String, std::sync::Weak<Mutex<()>>>>,
+    sessions: Lock<BTreeMap<String, Weak<Mutex<()>>>>,
 }
 
 impl ScopeLoads {
     async fn lock(&self, sid: &str) -> tokio::sync::OwnedMutexGuard<()> {
         let gate = {
-            let mut sessions = self.sessions.borrow_mut();
+            let mut sessions = self.sessions.lock();
             sessions.retain(|_, gate| gate.strong_count() != 0);
             let entry = sessions.entry(sid.to_owned()).or_default();
             entry.upgrade().unwrap_or_else(|| {
@@ -109,19 +111,19 @@ pub(crate) struct Installed {
     home: PathBuf,
     configuration: Configuration,
     packages: Vec<Arc<Package>>,
-    active_prompts: RefCell<BTreeMap<String, Weak<crate::turns::LiveCapabilities>>>,
+    active_prompts: Lock<BTreeMap<String, Weak<crate::turns::LiveCapabilities>>>,
     resources: Option<PathBuf>,
     /// Why `resources` is absent, with the path that the gateway looked for.
     resources_error: Option<String>,
     /// The provider driver that counts inspected prompts, set after providers start.
-    prompt_counter: RefCell<Option<vis_llm::ModelDriver>>,
+    prompt_counter: Lock<Option<vis_llm::ModelDriver>>,
     pub(crate) shells: sdk_shell::Shells,
     shell_context: vis_tools::native::ShellContext,
     resource_cache: resources::Cache,
-    gateway: RefCell<Weak<vis_gateway_core::Gateway>>,
+    gateway: Lock<Weak<vis_gateway_core::Gateway>>,
     provider_scopes: provider_scope::Scopes,
     retained: retained::Cache,
-    automation_runtimes: RefCell<automation::RuntimeCatalog>,
+    automation_runtimes: Lock<automation::RuntimeCatalog>,
     extension_reload: Mutex<()>,
     extension_scopes: extension_scope::Scopes,
     /// The skill view of each session that its worker shares.
@@ -133,7 +135,7 @@ pub(crate) struct Installed {
 }
 
 type Tool = (
-    Rc<LazyWorker>,
+    Arc<LazyWorker>,
     ToolDefinition,
     String,
     String,
@@ -169,7 +171,7 @@ impl Installed {
             shells: Default::default(),
             shell_context: Default::default(),
             resource_cache: Default::default(),
-            gateway: RefCell::default(),
+            gateway: Lock::default(),
             provider_scopes: Default::default(),
             retained: Default::default(),
             automation_runtimes: Default::default(),
@@ -179,9 +181,9 @@ impl Installed {
         }
     }
 
-    pub(super) fn attach(self: &Rc<Self>, gateway: &Rc<vis_gateway_core::Gateway>) {
-        let previous = self.gateway.replace(Rc::downgrade(gateway));
-        let watching = Rc::downgrade(gateway);
+    pub(super) fn attach(self: &Arc<Self>, gateway: &Arc<vis_gateway_core::Gateway>) {
+        let previous = self.gateway.replace(Arc::downgrade(gateway));
+        let watching = Arc::downgrade(gateway);
         self.retained.watch(move |sid| {
             watching
                 .upgrade()
@@ -204,7 +206,7 @@ impl Installed {
         ]
     }
 
-    pub(crate) fn start_shell_retention(self: &Rc<Self>) {
+    pub(crate) fn start_shell_retention(self: &Arc<Self>) {
         sdk_shell::Shells::start_retention(self);
     }
 
@@ -216,7 +218,7 @@ impl Installed {
         drop(self.shell_context.owner_ended(id).await);
         self.retained.release(id);
         self.prompt_cache.release(id);
-        self.shell_states.rows.borrow_mut().remove(id);
+        self.shell_states.rows.lock().remove(id);
         self.skill_gates.release(id);
         self.shells.release(|(_, session)| session == id);
         super::extensions::release_worker_views(id);
@@ -259,7 +261,7 @@ impl Installed {
                 super::extensions::clear_loose_discovery();
                 self.extension_scopes.reload(root.as_deref());
                 self.stop_unapproved().await;
-                let gateway = self.gateway.borrow().upgrade();
+                let gateway = self.gateway.lock().upgrade();
                 if let Some(gw) = &gateway {
                     gw.views().retire_extension_views(gw, None).await;
                 }
@@ -521,7 +523,7 @@ impl Installed {
     }
 
     pub(crate) async fn run_block(
-        self: &Rc<Self>,
+        self: &Arc<Self>,
         facts: SessionFacts,
         id: String,
         source: String,
@@ -576,12 +578,12 @@ impl Installed {
     /// A direct block needs the live worker and its grants. Only a model turn
     /// needs a tool description, standing prompt and extension prompt callbacks.
     async fn worker(
-        self: &Rc<Self>,
+        self: &Arc<Self>,
         facts: &SessionFacts,
         activation: &str,
         turn: Option<&vis_engine::queue::Turn>,
-        sampling: Option<Rc<super::mcp::SamplingModel>>,
-    ) -> Result<Option<Rc<LazyWorker>>, ApiError> {
+        sampling: Option<Arc<super::mcp::SamplingModel>>,
+    ) -> Result<Option<Arc<LazyWorker>>, ApiError> {
         let id = &facts.session.runtime_id;
         let Some(package) = self.package(id) else {
             return Ok(None);
@@ -600,7 +602,7 @@ impl Installed {
             .tool
             .name
             .clone();
-        let gateway = self.gateway.borrow().clone();
+        let gateway = self.gateway.lock().clone();
 
         let base = self.prompt_base(facts).await?;
         let (lease, prior) = self.retained.checkout(&facts.session.id);
@@ -626,7 +628,7 @@ impl Installed {
                         entry.worker.link.owner.clone()
                     });
                 TurnScope {
-                    extensions: Rc::new(super::extensions::Installed::for_session(
+                    extensions: Arc::new(super::extensions::Installed::for_session(
                         gateway.clone(),
                         owner.clone(),
                         facts.session.id.clone(),
@@ -637,12 +639,12 @@ impl Installed {
                 }
             }
         };
-        let live = Rc::new(RefCell::new(None));
+        let live = Arc::new(Lock::new(None));
         let lazy = LazyWorker {
-            host: Rc::downgrade(self),
+            host: Arc::downgrade(self),
             sources,
-            scope: RefCell::new(scope),
-            notice: RefCell::default(),
+            scope: Lock::new(scope),
+            notice: Lock::default(),
             store: self.store.clone(),
             home: self.home.clone(),
             configuration: self.configuration.clone(),
@@ -652,7 +654,7 @@ impl Installed {
             tool_name,
             worker: Mutex::new(None),
             lease,
-            prior: RefCell::new(prior),
+            prior: Lock::new(prior),
             gateway,
             activation: activation.into(),
             turn_id: turn.map(|turn| turn.turn_id.clone()),
@@ -662,29 +664,29 @@ impl Installed {
             session_context: Default::default(),
             shell_context: self.shell_context.clone(),
             live: live.clone(),
-            audit: Rc::default(),
-            folds: Rc::default(),
-            block_folds: Rc::default(),
+            audit: Arc::default(),
+            folds: Arc::default(),
+            block_folds: Arc::default(),
             sampling,
             skills: self.skill_gate(&facts.session.id),
         };
-        let mut active = self.active_prompts.borrow_mut();
+        let mut active = self.active_prompts.lock();
         active.retain(|_, entry| entry.strong_count() != 0);
-        active.insert(facts.session.id.clone(), Rc::downgrade(&live));
-        Ok(Some(Rc::new(lazy)))
+        active.insert(facts.session.id.clone(), Arc::downgrade(&live));
+        Ok(Some(Arc::new(lazy)))
     }
 
     pub(super) async fn tool(
-        self: &Rc<Self>,
+        self: &Arc<Self>,
         facts: &SessionFacts,
         activation: &str,
         turn: Option<&vis_engine::queue::Turn>,
-        sampling: Option<Rc<super::mcp::SamplingModel>>,
+        sampling: Option<Arc<super::mcp::SamplingModel>>,
     ) -> Result<Option<Tool>, ApiError> {
         let Some(lazy) = self.worker(facts, activation, turn, sampling).await? else {
             return Ok(None);
         };
-        let scope = lazy.scope.borrow().clone();
+        let scope = lazy.scope.lock().clone();
         let (mut definition, source_key, language, prompt) = package_tool(
             lazy.package.descriptor(),
             self.shell_on(&facts.session.id).await,
@@ -721,16 +723,16 @@ impl Installed {
             lazy.prestart();
         }
         Ok(Some((
-            Rc::clone(&lazy),
+            Arc::clone(&lazy),
             definition,
             source_key,
             language,
             crate::turns::RuntimePrompt {
                 runtime: prompt,
                 input,
-                live: Rc::clone(&lazy.live),
-                audit: Rc::clone(&lazy.audit),
-                folds: Rc::clone(&lazy.folds),
+                live: Arc::clone(&lazy.live),
+                audit: Arc::clone(&lazy.audit),
+                folds: Arc::clone(&lazy.folds),
             },
         )))
     }
@@ -783,24 +785,22 @@ fn public_descriptor(d: &Descriptor, tool_name: &str, persistent: bool, availabl
 /// The session setting `bash` of each session, kept until the configuration changes.
 #[derive(Default)]
 struct ShellStates {
-    admission: RefCell<vis_config::settings::ShellSwitch>,
-    rows: RefCell<BTreeMap<String, (u64, bool)>>,
+    admission: Lock<vis_config::settings::ShellSwitch>,
+    rows: Lock<BTreeMap<String, (u64, bool)>>,
 }
 
 impl ShellStates {
     /// The kept value for this configuration generation, if the session has one.
     fn kept(&self, sid: &str, generation: u64) -> Option<bool> {
         self.rows
-            .borrow()
+            .lock()
             .get(sid)
             .filter(|(kept, _)| *kept == generation)
             .map(|(_, value)| *value)
     }
 
     fn keep(&self, sid: &str, generation: u64, value: bool) {
-        self.rows
-            .borrow_mut()
-            .insert(sid.into(), (generation, value));
+        self.rows.lock().insert(sid.into(), (generation, value));
     }
 }
 
@@ -812,7 +812,7 @@ impl Installed {
         if let Some(value) = self.shell_states.kept(sid, generation) {
             return value;
         }
-        let gateway = self.gateway.borrow().clone();
+        let gateway = self.gateway.lock().clone();
         let value = read_shell_on(&gateway, sid).await;
         self.shell_states.keep(sid, generation, value);
         value
@@ -1074,15 +1074,15 @@ fn discover_at_startup(home: &Path) -> (Vec<Package>, Result<PathBuf, String>, O
 /// the running block: hooks, tools and workers. The turn then takes the new ones as one unit.
 #[derive(Clone, Default)]
 struct TurnScope {
-    catalog: Option<Rc<extension_scope::Catalog>>,
-    extensions: Rc<super::extensions::Installed>,
+    catalog: Option<Arc<extension_scope::Catalog>>,
+    extensions: Arc<super::extensions::Installed>,
     owner: AttachmentOwner,
     /// The first load failed. The next block tries again.
     missing: bool,
 }
 
 impl TurnScope {
-    fn new(catalog: Rc<extension_scope::Catalog>) -> Self {
+    fn new(catalog: Arc<extension_scope::Catalog>) -> Self {
         Self {
             extensions: catalog.workers.clone(),
             owner: catalog.attachments.clone(),
@@ -1095,9 +1095,9 @@ impl TurnScope {
 pub(super) struct LazyWorker {
     host: Weak<Installed>,
     sources: ConfigSources,
-    scope: RefCell<TurnScope>,
+    scope: Lock<TurnScope>,
     /// What a reload changed. The next block result tells the model.
-    notice: RefCell<Option<String>>,
+    notice: Lock<Option<String>>,
     store: NativeStore,
     home: PathBuf,
     configuration: Configuration,
@@ -1107,21 +1107,21 @@ pub(super) struct LazyWorker {
     tool_name: String,
     worker: Mutex<Option<retained::Worker>>,
     lease: retained::Lease,
-    prior: RefCell<Option<retained::Entry>>,
+    prior: Lock<Option<retained::Entry>>,
     gateway: Weak<vis_gateway_core::Gateway>,
     activation: String,
     turn_id: Option<String>,
     live_turn: bool,
     position: Option<u64>,
     automation: bool,
-    session_context: RefCell<SessionContext>,
+    session_context: Lock<SessionContext>,
     shell_context: vis_tools::native::ShellContext,
-    live: Rc<crate::turns::LiveCapabilities>,
-    audit: Rc<crate::turns::FoldAudit>,
-    folds: Rc<vis_engine::fold::Ledger>,
-    block_folds: Rc<crate::store::folds::BlockFolds>,
+    live: Arc<crate::turns::LiveCapabilities>,
+    audit: Arc<crate::turns::FoldAudit>,
+    folds: Arc<vis_engine::fold::Ledger>,
+    block_folds: Arc<crate::store::folds::BlockFolds>,
     /// The model of the turn, for an MCP sampling request.
-    sampling: Option<Rc<super::mcp::SamplingModel>>,
+    sampling: Option<Arc<super::mcp::SamplingModel>>,
     skills: vis_tools::native::SkillGate,
 }
 
@@ -1129,7 +1129,7 @@ impl Drop for LazyWorker {
     fn drop(&mut self) {
         let entry = if let Some(mut worker) = self.worker.get_mut().take() {
             if let Some(saved) = &mut worker.continuity {
-                saved.capabilities.clone_from(&self.live.borrow());
+                saved.capabilities.clone_from(&self.live.lock());
             }
             worker.retire()
         } else {
@@ -1175,7 +1175,7 @@ impl Tools for LazyWorker {
                 let finished = interrupt.finished.take();
                 return finished.filter(|_| !cancel.parking());
             }
-            let settled = interrupt.settled.get();
+            let settled = interrupt.settled.load(Ordering::SeqCst);
             let result = run.await;
             Some(if settled {
                 result
@@ -1192,7 +1192,7 @@ impl Tools for LazyWorker {
 }
 
 async fn take_folds(
-    ledger: &Rc<vis_engine::fold::Ledger>,
+    ledger: &Arc<vis_engine::fold::Ledger>,
     block: &crate::store::folds::BlockFolds,
 ) -> (u64, Option<std::ops::Range<usize>>) {
     let _guard = crate::store::folds::publication(ledger).await;
@@ -1204,8 +1204,8 @@ async fn take_folds(
 async fn settlement_counts_only_committed_folds_after_callback_cancellation() {
     tokio::task::LocalSet::new()
         .run_until(async {
-            let ledger = Rc::new(vis_engine::fold::Ledger::default());
-            let block = Rc::new(crate::store::folds::BlockFolds::default());
+            let ledger = Arc::new(vis_engine::fold::Ledger::default());
+            let block = Arc::new(crate::store::folds::BlockFolds::default());
             for commit in [true, false] {
                 let (release, wait) = tokio::sync::oneshot::channel();
                 let guard = crate::store::folds::publication(&ledger).await;
@@ -1244,14 +1244,14 @@ async fn settlement_counts_only_committed_folds_after_callback_cancellation() {
 
 #[derive(Default)]
 struct EvalInterrupt {
-    sent: Cell<bool>,
-    settled: Cell<bool>,
+    sent: AtomicBool,
+    settled: AtomicBool,
     /// The result of a block whose `after` hooks still run.
-    finished: RefCell<Option<ToolResult>>,
+    finished: Lock<Option<ToolResult>>,
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     capture_cancel: tokio::sync::Notify,
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-    peer: Cell<Option<Rc<session_peer::live::Peer>>>,
+    peer: Lock<Option<Arc<session_peer::live::Peer>>>,
 }
 
 impl EvalInterrupt {
@@ -1266,14 +1266,14 @@ impl EvalInterrupt {
     fn unbind(&self) -> bool {
         #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         self.peer.take();
-        self.sent.get()
+        self.sent.load(Ordering::SeqCst)
     }
 
     fn send(&self) -> bool {
         #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         if let Some(peer) = self.peer.take() {
-            self.sent.set(true);
-            if self.settled.get() {
+            self.sent.store(true, Ordering::SeqCst);
+            if self.settled.load(Ordering::SeqCst) {
                 self.capture_cancel.notify_one();
             } else {
                 peer.interrupt();
@@ -1285,16 +1285,16 @@ impl EvalInterrupt {
 }
 
 impl LazyWorker {
-    fn extensions(&self) -> Rc<super::extensions::Installed> {
-        self.scope.borrow().extensions.clone()
+    fn extensions(&self) -> Arc<super::extensions::Installed> {
+        self.scope.lock().extensions.clone()
     }
 
     fn attachment_owner(&self) -> AttachmentOwner {
-        self.scope.borrow().owner.clone()
+        self.scope.lock().owner.clone()
     }
 
     fn is_scope_closed(&self) -> bool {
-        let scope = self.scope.borrow();
+        let scope = self.scope.lock();
         let catalog = scope.catalog.as_ref();
         scope.missing || catalog.is_some_and(|catalog| catalog.is_closed())
     }
@@ -1373,8 +1373,8 @@ impl LazyWorker {
     /// first tool call does not wait for the start. The tool call takes the same
     /// slot: it waits for a start in progress, and it starts the worker again
     /// when this start failed.
-    fn prestart(self: &Rc<Self>) {
-        let lazy = Rc::downgrade(self);
+    fn prestart(self: &Arc<Self>) {
+        let lazy = Arc::downgrade(self);
         crate::server::spawn_local(Box::pin(async move {
             let Some(lazy) = lazy.upgrade() else { return };
             let mut slot = lazy.worker.lock().await;
@@ -1542,11 +1542,11 @@ impl LazyWorker {
             })
             .await;
         if let Some(interrupt) = interrupt {
-            interrupt.settled.set(true);
+            interrupt.settled.store(true, Ordering::SeqCst);
         }
         #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         let capture_cancel = interrupt
-            .filter(|interrupt| !interrupt.sent.get())
+            .filter(|interrupt| !interrupt.sent.load(Ordering::SeqCst))
             .map(|interrupt| &interrupt.capture_cancel);
         #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         let retire_peer = self.settle_peer(worker, &mut result, capture_cancel).await;
@@ -2043,7 +2043,7 @@ impl LazyWorker {
         // store snapshot, shell status or Council membership.
         let root = self
             .session_context
-            .borrow()
+            .lock()
             .project_root()
             .map(PathBuf::from);
         let (snapshot, _, environment, council) = tokio::join!(
@@ -2058,7 +2058,7 @@ impl LazyWorker {
             .and_then(Value::as_object)
             .map(SessionContext::from_snapshot)
             .unwrap_or_default()
-            .with_worker(&self.session_context.borrow());
+            .with_worker(&self.session_context.lock());
         data.set_shells(self.shell_context.current(sid))?;
         if let Some(position) = self.position {
             data.set_scope(position, call.iteration, call.index.saturating_add(1));
@@ -2084,7 +2084,7 @@ impl LazyWorker {
         }
         data.set_environment(
             environment,
-            extension_scope::context_digest(self.scope.borrow().catalog.as_deref()),
+            extension_scope::context_digest(self.scope.lock().catalog.as_deref()),
         )?;
         if !self.live_turn {
             return worker.configure_context(data.runtime()).await;
@@ -2124,7 +2124,7 @@ impl LazyWorker {
             gw.set_secrets_redact(vis_gateway_core::secrets::redact_setting(
                 &settings.global_raw(),
             ));
-            gw.secrets().borrow_mut().reset();
+            gw.secrets().lock().reset();
         }
         let host = self
             .host
@@ -2133,7 +2133,7 @@ impl LazyWorker {
         let shell_on = host
             .shell_states
             .admission
-            .borrow_mut()
+            .lock()
             .resolve(settings, &inputs.session)
             .ok_or_else(|| io::Error::other("Invalid bash setting."))?;
         Ok((inputs, config, shell_on))
@@ -2160,9 +2160,9 @@ impl LazyWorker {
             bindings.fold = Some(super::callbacks::FoldBinding {
                 store: self.store.clone(),
                 active: scope.owner.clone(),
-                audit: Rc::clone(&self.audit),
-                ledger: Rc::clone(&self.folds),
-                block: Rc::clone(&self.block_folds),
+                audit: Arc::clone(&self.audit),
+                ledger: Arc::clone(&self.folds),
+                block: Arc::clone(&self.block_folds),
             });
             bindings.mcp_sampling.clone_from(&self.sampling);
             bindings.installed = Some(scope.extensions.clone());
@@ -2205,7 +2205,7 @@ impl LazyWorker {
         let reviewed = self.package.clone();
         let store = self.home.join("runtimes");
         let review = crate::host::spawn_blocking(move || session_peer::review(&reviewed, &store));
-        let scope = self.scope.borrow().clone();
+        let scope = self.scope.lock().clone();
         let mut bindings = self.bindings(&scope).await;
         review.await.map_err(io::Error::other)??;
         let reusable = interpreter
@@ -2254,7 +2254,7 @@ impl LazyWorker {
                     let link = &mut entry.worker.link;
                     bindings.handles = link.handles.clone();
                     link.mcp_roots.clone_from(&bindings.mcp_roots);
-                    saved.key.declarations = Rc::clone(&declarations);
+                    saved.key.declarations = Arc::clone(&declarations);
                     self.session_context.replace(saved.context.clone());
                     self.live.replace(saved.capabilities.take());
                     if let Some(peer) = &entry.worker.peer {
@@ -2320,7 +2320,7 @@ impl LazyWorker {
         let authority_enabled = policy.enabled;
         if let Some(gw) = self.gateway.upgrade() {
             gw.secrets()
-                .borrow_mut()
+                .lock()
                 .set_jailed(&self.facts.session.id, authority_enabled);
         }
         bindings.mcp_roots = super::mcp::session_roots(
@@ -2462,11 +2462,11 @@ impl LazyWorker {
             .take()
             .ok_or_else(|| io::Error::other("Session peer did not start."))?;
         peer.bind(self, bindings, declarations, has_shell)?;
-        let context = self.session_context.borrow().clone();
+        let context = self.session_context.lock().clone();
         peer.configure(context.runtime()).await?;
         let live = session_peer::live::Live::start(peer, self).await?;
         if let Some(saved) = &mut continuity {
-            saved.context.clone_from(&self.session_context.borrow());
+            saved.context.clone_from(&self.session_context.lock());
         }
         Ok(retained::Worker {
             session,
@@ -3249,6 +3249,7 @@ mod file_gate_tests {
 #[cfg(test)]
 mod public_context_tests {
     use super::*;
+    use std::sync::atomic::Ordering;
 
     #[tokio::test]
     async fn failed_configure_keeps_previous_public_facts() {
@@ -3265,7 +3266,7 @@ mod public_context_tests {
         let cache = retained::Cache::default();
         let hub = vis_events::Hub::default();
         let (old, _) = cache.checkout("s");
-        let public = Cell::new("");
+        let public = Lock::new("");
         let configure = async {
             let (new, _) = cache.checkout("s");
             configure_public(&new, &hub, "s", async { Ok(()) }, || public.set("new")).await
@@ -3286,18 +3287,18 @@ mod public_context_tests {
             fence = Some(hub.attach_delete_fence(&["s".into()]));
             Ok(())
         };
-        let published = Cell::new(false);
-        let publish = || published.set(true);
+        let published = AtomicBool::new(false);
+        let publish = || published.store(true, Ordering::SeqCst);
         configure_public(&lease, &hub, "s", configure, publish)
             .await
             .unwrap();
-        assert!(!published.get());
+        assert!(!published.load(Ordering::SeqCst));
         cache.release("s");
         drop(fence);
         configure_public(&lease, &hub, "s", async { Ok(()) }, publish)
             .await
             .unwrap();
-        assert!(!published.get());
+        assert!(!published.load(Ordering::SeqCst));
     }
 }
 

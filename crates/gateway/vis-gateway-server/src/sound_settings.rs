@@ -3,13 +3,13 @@
 #[cfg(any(unix, windows))]
 use serde_json::Value;
 use std::{
-    cell::RefCell,
     env,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
 };
 use tokio::task::JoinHandle;
+use vis_codec::lock::Lock;
 use vis_config::settings::SOUND_BUILTINS;
 use vis_gateway_core::{ApiError, services::ApiFuture};
 
@@ -121,7 +121,7 @@ impl Drop for Playing {
 }
 
 #[derive(Default)]
-pub(crate) struct PreviewPlayer(RefCell<Option<JoinHandle<()>>>);
+pub(crate) struct PreviewPlayer(Lock<Option<JoinHandle<()>>>);
 
 impl Drop for PreviewPlayer {
     fn drop(&mut self) {
@@ -157,7 +157,7 @@ impl PreviewPlayer {
             let Some(mut player) = player(&path) else {
                 return Ok(false);
             };
-            if let Some(task) = self.0.borrow_mut().take() {
+            if let Some(task) = self.0.lock().take() {
                 task.abort();
             }
             let child = player

@@ -4,14 +4,15 @@ use crate::{coding, ports::LocalBoxFuture};
 use futures_core::Stream;
 use serde_json::{Map, Value};
 use std::{
-    cell::{OnceCell, RefCell},
     collections::BTreeMap,
     fmt,
     future::poll_fn,
     pin::Pin,
     str::FromStr,
+    sync::OnceLock,
     task::{Context, Poll},
 };
+use vis_codec::lock::Lock;
 use vis_codec::wire::{canonical_json_str, parse_json};
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -56,8 +57,8 @@ type BodyRead = Result<Vec<u8>, ApiError>;
 enum InputBody {
     Absent,
     Bytes(Vec<u8>),
-    Deferred(RefCell<Option<LocalBoxFuture<'static, BodyRead>>>),
-    Stream(RefCell<Option<BodyChunks>>),
+    Deferred(Lock<Option<LocalBoxFuture<'static, BodyRead>>>),
+    Stream(Lock<Option<BodyChunks>>),
 }
 
 pub(crate) type BodyChunks = Pin<Box<dyn Stream<Item = BodyRead>>>;
@@ -86,8 +87,8 @@ pub struct Request {
     pub(super) admission: Option<crate::Admission>,
     body: InputBody,
     gzip: bool,
-    decoded: OnceCell<BodyRead>,
-    json_refusal: OnceCell<ApiError>,
+    decoded: OnceLock<BodyRead>,
+    json_refusal: OnceLock<ApiError>,
 }
 
 impl fmt::Debug for Request {
@@ -116,8 +117,8 @@ impl Request {
             admission: None,
             body: InputBody::Absent,
             gzip: false,
-            decoded: OnceCell::new(),
-            json_refusal: OnceCell::new(),
+            decoded: OnceLock::new(),
+            json_refusal: OnceLock::new(),
         }
     }
 
@@ -160,7 +161,7 @@ impl Request {
 
     /// The host supplies a reader that runs only if a handler needs the request body.
     pub fn with_body_reader(mut self, reader: LocalBoxFuture<'static, BodyRead>) -> Self {
-        self.body = InputBody::Deferred(RefCell::new(Some(reader)));
+        self.body = InputBody::Deferred(Lock::new(Some(reader)));
         self
     }
 
@@ -170,7 +171,7 @@ impl Request {
         mut self,
         poll: impl FnMut(&mut Context<'_>) -> Poll<Option<BodyRead>> + Unpin + 'static,
     ) -> Self {
-        self.body = InputBody::Stream(RefCell::new(Some(Box::pin(Chunks(poll)))));
+        self.body = InputBody::Stream(Lock::new(Some(Box::pin(Chunks(poll)))));
         self
     }
 
@@ -178,7 +179,7 @@ impl Request {
         if !self.gzip
             && let InputBody::Stream(stream) = &self.body
         {
-            let mut chunks = stream.borrow_mut().take().ok_or_else(body_taken)?;
+            let mut chunks = stream.lock().take().ok_or_else(body_taken)?;
             let mut bytes = Vec::new();
             while let Some(chunk) = next_chunk(&mut chunks).await {
                 let chunk = chunk?;
@@ -242,11 +243,11 @@ impl Request {
         }
         let result = match &self.body {
             InputBody::Deferred(reader) => {
-                let read = reader.borrow_mut().take().ok_or_else(body_taken)?;
+                let read = reader.lock().take().ok_or_else(body_taken)?;
                 read.await
             }
             InputBody::Stream(stream) => {
-                let mut stream = stream.borrow_mut().take().ok_or_else(body_taken)?;
+                let mut stream = stream.lock().take().ok_or_else(body_taken)?;
                 let mut bytes = Vec::new();
                 while let Some(chunk) = next_chunk(&mut stream).await {
                     bytes.extend_from_slice(&chunk?);

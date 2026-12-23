@@ -28,7 +28,7 @@ pub(crate) struct NativeSettingHost {
         ),
         all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
-    pub(crate) extensions: std::cell::RefCell<std::rc::Weak<crate::host::runtime::Installed>>,
+    pub(crate) extensions: vis_codec::lock::Lock<std::sync::Weak<crate::host::runtime::Installed>>,
 }
 
 impl NativeSettingHost {
@@ -78,7 +78,7 @@ impl SettingHost for NativeSettingHost {
         &'a self,
         target: vis_gateway_core::services::SettingTarget<'a>,
     ) -> ApiFuture<'a, vis_gateway_core::services::HostSettings> {
-        let runtime = self.extensions.borrow().upgrade();
+        let runtime = self.extensions.lock().upgrade();
         Box::pin(async move {
             match runtime {
                 Some(runtime) => Ok(runtime.setting_rows(target).await),
@@ -100,7 +100,7 @@ impl SettingHost for NativeSettingHost {
         spec: &'a vis_config::SettingSpec,
         value: Option<Value>,
     ) -> ApiFuture<'a, ()> {
-        let runtime = self.extensions.borrow().upgrade();
+        let runtime = self.extensions.lock().upgrade();
         Box::pin(async move {
             use serde_json::json;
             let unavailable = || {
@@ -155,7 +155,7 @@ impl SettingHost for NativeSettingHost {
         old: &'a Value,
         new: &'a Value,
     ) -> ApiFuture<'a, ()> {
-        let runtime = self.extensions.borrow().upgrade();
+        let runtime = self.extensions.lock().upgrade();
         Box::pin(async move {
             use serde_json::json;
             let Some(runtime) = runtime.filter(|_| spec.owner != "vis" && !spec.is_external) else {

@@ -3,13 +3,13 @@
 //! The review that finds this copies each package, and each open of a session asks. Only
 //! "none" is kept: a scope with a provider always gets a full review before it starts.
 use std::{
-    cell::RefCell,
     collections::VecDeque,
     fs,
     hash::{DefaultHasher, Hash, Hasher},
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime},
 };
+use vis_codec::lock::Lock;
 use vis_config::ConfigSources;
 
 const MAX_ROWS: usize = 64;
@@ -65,18 +65,18 @@ fn stamp(path: &Path, hash: &mut DefaultHasher, left: &mut usize) -> Option<()> 
 }
 
 #[derive(Default)]
-pub(super) struct Absent(RefCell<VecDeque<(Scope, Stamp, Instant)>>);
+pub(super) struct Absent(Lock<VecDeque<(Scope, Stamp, Instant)>>);
 
 impl Absent {
     pub(super) fn holds(&self, scope: &Scope, stamp: Stamp) -> bool {
         self.0
-            .borrow()
+            .lock()
             .iter()
             .any(|(held, seen, at)| held == scope && *seen == stamp && at.elapsed() < MAX_AGE)
     }
 
     pub(super) fn note(&self, scope: Scope, stamp: Stamp) {
-        let mut rows = self.0.borrow_mut();
+        let mut rows = self.0.lock();
         rows.retain(|(held, _, _)| *held != scope);
         if rows.len() >= MAX_ROWS {
             rows.pop_front();
@@ -85,7 +85,7 @@ impl Absent {
     }
 
     pub(super) fn clear(&self) {
-        self.0.borrow_mut().clear();
+        self.0.lock().clear();
     }
 }
 

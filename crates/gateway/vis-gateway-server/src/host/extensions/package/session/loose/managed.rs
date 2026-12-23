@@ -4,7 +4,8 @@ use super::*;
 use crate::host::extensions::loose_review::worker::{
     Access, Environment, Launch, Proxy, Services, ShellHost, Shells,
 };
-use std::cell::{Cell, RefCell};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use vis_codec::lock::Lock;
 use vis_guest::runtime::{Fault, RuntimeFuture};
 
 pub(in super::super) struct WorkerLaunch {
@@ -32,23 +33,23 @@ pub(in super::super) struct WorkerLaunch {
 /// Each restart takes a new lane name: a process does not reuse one.
 #[cfg(unix)]
 pub(in super::super) struct Shared {
-    pub pool: Rc<pool::Pool>,
+    pub pool: Arc<pool::Pool>,
     pub resources: PathBuf,
     pub owner: String,
-    pub lanes: Cell<u32>,
+    pub lanes: AtomicU32,
 }
 
 struct Live {
-    wire: Rc<dyn RuntimeWorker>,
+    wire: Arc<dyn RuntimeWorker>,
     _files: Scratch,
 }
 
 struct Managed {
     launch: WorkerLaunch,
-    live: RefCell<Live>,
+    live: Lock<Live>,
     bound: Bound,
     hello: Capabilities,
-    closed: Cell<bool>,
+    closed: AtomicBool,
     restart: tokio::sync::Mutex<()>,
 }
 
@@ -57,10 +58,10 @@ impl WorkerLaunch {
         let (live, hello, bound) = self.launch().await?;
         let worker = Box::new(Managed {
             launch: self,
-            live: RefCell::new(live),
+            live: Lock::new(live),
             bound: bound.clone(),
             hello: hello.clone(),
-            closed: Cell::new(false),
+            closed: AtomicBool::new(false),
             restart: tokio::sync::Mutex::new(()),
         });
         Ok((worker, hello, bound))
@@ -192,7 +193,7 @@ impl WorkerLaunch {
                     }
                     return Ok((
                         Live {
-                            wire: Rc::new(wire),
+                            wire: Arc::new(wire),
                             _files: files,
                         },
                         hello,
@@ -235,7 +236,7 @@ impl WorkerLaunch {
         }
         Ok((
             Live {
-                wire: Rc::from(wire),
+                wire: Arc::from(wire),
                 _files: files,
             },
             hello,
@@ -267,8 +268,7 @@ impl WorkerLaunch {
         if let Some(proxy) = proxy {
             environment.extend(proxy.environment());
         }
-        let lane = shared.lanes.get();
-        shared.lanes.set(lane.saturating_add(1));
+        let lane = shared.lanes.fetch_add(1, Ordering::SeqCst);
         let owner = pool::Owner {
             runtime: self.runtime.clone(),
             resources: &shared.resources,
@@ -302,12 +302,16 @@ fn fault(error: io::Error) -> Fault {
 }
 
 impl Managed {
-    async fn current(&self) -> Result<Rc<dyn RuntimeWorker>, Fault> {
+    fn wire(&self) -> Arc<dyn RuntimeWorker> {
+        self.live.lock().wire.clone()
+    }
+
+    async fn current(&self) -> Result<Arc<dyn RuntimeWorker>, Fault> {
         let _restart = self.restart.lock().await;
-        if self.closed.get() {
+        if self.closed.load(Ordering::SeqCst) {
             return Err(fault(bad("The extension scope is closed.")));
         }
-        let prior = self.live.borrow().wire.clone();
+        let prior = self.wire();
         if prior.is_active() {
             return Ok(prior);
         }
@@ -323,9 +327,9 @@ impl Managed {
                 );
             })
             .map_err(fault)?;
-        if self.closed.get() || self.hello != hello || self.bound != bound {
+        if self.closed.load(Ordering::SeqCst) || self.hello != hello || self.bound != bound {
             next.wire.abort();
-            let error = if self.closed.get() {
+            let error = if self.closed.load(Ordering::SeqCst) {
                 "The extension scope is closed."
             } else {
                 "The runtime binding changed after restart."
@@ -344,14 +348,14 @@ impl Managed {
 
 impl RuntimeWorker for Managed {
     fn abort(&self) {
-        self.closed.set(true);
-        self.live.borrow().wire.abort();
+        self.closed.store(true, Ordering::SeqCst);
+        self.wire().abort();
     }
     fn is_active(&self) -> bool {
-        !self.closed.get() && self.live.borrow().wire.is_active()
+        !self.closed.load(Ordering::SeqCst) && self.wire().is_active()
     }
     fn is_busy(&self) -> bool {
-        self.live.borrow().wire.is_busy()
+        self.wire().is_busy()
     }
     fn request(&self, op: Frame) -> RuntimeFuture<'_, Value> {
         Box::pin(async move { self.current().await?.request(op).await })
@@ -362,7 +366,7 @@ impl RuntimeWorker for Managed {
     fn nested_call(&self, call: Call, parent: Option<CallId>) -> RuntimeFuture<'_, Value> {
         Box::pin(async move {
             let peer = if parent.is_some() {
-                self.live.borrow().wire.clone()
+                self.wire()
             } else {
                 self.current().await?
             };

@@ -268,14 +268,17 @@ pub fn install_d3_projector(home: &Path) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{cell::Cell, fs};
+    use std::{
+        fs,
+        sync::atomic::{AtomicUsize, Ordering},
+    };
 
     #[test]
     fn downloads_require_consent_for_liquid_but_not_edge() {
         let dir = assets::Scratch(std::env::temp_dir().join(crate::nonce().unwrap()));
-        let calls = Cell::new(0);
+        let calls = AtomicUsize::new(0);
         let fetch = |_: &Value, _: &Path| {
-            calls.set(calls.get() + 1);
+            calls.fetch_add(1, Ordering::SeqCst);
             Ok(())
         };
         for (i, id) in ["d1-omni-600M", "d1-3B"].into_iter().enumerate() {
@@ -284,13 +287,13 @@ mod tests {
                 ensure_installed(model, &dir.0, false, fetch),
                 Err(DecisionRefusal::LicenseRequired),
             );
-            assert_eq!(calls.get(), i);
+            assert_eq!(calls.load(Ordering::SeqCst), i);
             assert_eq!(ensure_installed(model, &dir.0, true, fetch), Ok(()));
-            assert_eq!(calls.get(), i + 1);
+            assert_eq!(calls.load(Ordering::SeqCst), i + 1);
         }
         let edge = catalog::decision("d3-edge").unwrap();
         assert_eq!(ensure_installed(edge, &dir.0, false, fetch), Ok(()));
-        assert_eq!(calls.get(), 3);
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
         assert!(!dir.0.exists());
     }
 

@@ -18,9 +18,9 @@ pub(super) fn open<'a>(
         }
         let key = stream_key(gw)?;
         let epoch = gw.ports().random.uuid().ok_or_else(random_error)?;
-        let clock = Rc::new(EventClock(gw.ports().clock.clone()));
+        let clock = Arc::new(EventClock(gw.ports().clock.clone()));
         if let Some(vis_events::AttachOwner::Lease(id)) = &owner
-            && !gw.leases.borrow().contains(id)
+            && !gw.leases.lock().contains(id)
         {
             return Ok(Response::sse(Body::Empty));
         }
@@ -39,7 +39,7 @@ pub(super) fn open<'a>(
                     summarize_app_opens: request.query_str("app_opens").as_deref()
                         == Some("summary"),
                 },
-                Rc::new(move |sid, id| {
+                Arc::new(move |sid, id| {
                     registry.is_app(sid, id)
                         || producers.as_ref().is_some_and(|p| p.is_app(sid, id))
                 }),

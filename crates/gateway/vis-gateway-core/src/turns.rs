@@ -48,7 +48,7 @@ pub enum Inspection {
     Unavailable,
 }
 
-pub trait Turns {
+pub trait Turns: Send + Sync {
     /// Inspect masked tool output before the provider sees it.
     fn inspect_tool<'a>(&'a self, _session: &'a str, _text: &'a str) -> ApiFuture<'a, Inspection> {
         Box::pin(async { Ok(Inspection::Pass) })

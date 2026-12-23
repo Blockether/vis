@@ -170,7 +170,7 @@ fn connect(bridge: Bridge, tools: Value) -> Session {
 
 async fn wait_for_view(views: &Views, ready: impl Fn(&ViewLog) -> bool) {
     tokio::time::timeout(IO_LIMIT, async {
-        while !ready(&views.1.borrow()) {
+        while !ready(&views.1.lock()) {
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
     })
@@ -217,7 +217,7 @@ async fn supervisor_routes_replies_and_cancels_a_parked_input() {
                 ticket: install.await.unwrap().into(),
                 block: CallId("block".into()),
                 catalog,
-                current: Rc::new(|| true),
+                current: Arc::new(|| true),
             }));
             installed.send(()).unwrap();
 

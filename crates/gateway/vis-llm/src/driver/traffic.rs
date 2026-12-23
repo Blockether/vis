@@ -90,13 +90,13 @@ impl Traffic {
 impl Slot {
     pub(super) fn encoded(&self, elapsed: u64) {
         if let Some(stats) = &self.traffic {
-            stats.borrow_mut().encoding += elapsed;
+            stats.lock().encoding += elapsed;
         }
     }
 
     pub(super) fn received(&self, bytes: usize) {
         if let Some(stats) = &self.traffic {
-            stats.borrow_mut().received += bytes;
+            stats.lock().received += bytes;
         }
     }
 
@@ -115,7 +115,7 @@ impl Slot {
                 | StreamEvent::Error { .. } => false,
             }
         {
-            stats.borrow_mut().first.get_or_insert(now);
+            stats.lock().first.get_or_insert(now);
         }
     }
 }

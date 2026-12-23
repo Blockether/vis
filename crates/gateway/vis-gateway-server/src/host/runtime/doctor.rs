@@ -9,8 +9,7 @@ use serde_json::Value;
 use std::{
     io,
     path::{Path, PathBuf},
-    rc::{Rc, Weak},
-    sync::Arc,
+    sync::{Arc, Weak},
 };
 use vis_config::{Config, ConfigPaths, ConfigSources};
 use vis_guest::native::Package;
@@ -92,7 +91,7 @@ struct Gateway {
 
 async fn read_config(inputs: &Inputs<'_>) -> Option<Config> {
     Config::read(
-        Rc::new(NativeConfigFiles::default()),
+        Arc::new(NativeConfigFiles::default()),
         ConfigPaths {
             home: inputs.home.to_string_lossy().into_owned(),
             root: Some(inputs.root.to_string_lossy().into_owned()),

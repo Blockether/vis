@@ -40,7 +40,8 @@ fn lookup_and_creation_pin_the_same_group_without_calling_keychain() {
     }
 }
 use Protection::{Hardware, Software, Wrapped};
-use std::cell::{Cell, RefCell};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use vis_codec::lock::Lock;
 
 const SLOT: Slot = Slot {
     owner: Custodian::Human,
@@ -52,43 +53,47 @@ const OS: Policy = Policy {
 };
 #[derive(Default)]
 struct Fake {
-    reads: Cell<usize>,
-    locked: Cell<bool>,
+    reads: AtomicUsize,
+    locked: AtomicBool,
     #[cfg(feature = "identity-bootstrap")]
-    missing: Cell<bool>,
-    revision: Cell<u8>,
-    item: RefCell<Option<Zeroizing<Vec<u8>>>>,
+    missing: AtomicBool,
+    revision: AtomicU8,
+    item: Lock<Option<Zeroizing<Vec<u8>>>>,
 }
 impl Vault for Fake {
     #[cfg(feature = "identity-bootstrap")]
     fn namespace(&self) -> &'static str {
-        if self.missing.get() { "" } else { "test-vault" }
+        if self.missing.load(Ordering::SeqCst) {
+            ""
+        } else {
+            "test-vault"
+        }
     }
     fn find(&self, _: Slot) -> Result<Option<Item>, StoreError> {
-        self.reads.set(self.reads.get() + 1);
-        if self.locked.get() {
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        if self.locked.load(Ordering::SeqCst) {
             return Err(Locked);
         }
         self.item
-            .borrow()
+            .lock()
             .as_ref()
             .map(|b| {
                 Ok(Item {
                     key: WrappingKey::import(b.to_vec())?,
-                    reference: Zeroizing::new(vec![self.revision.get()]),
+                    reference: Zeroizing::new(vec![self.revision.load(Ordering::SeqCst)]),
                 })
             })
             .transpose()
     }
     fn insert(&self, _: Slot, bytes: &[u8]) -> Result<(), StoreError> {
-        if self.locked.get() {
+        if self.locked.load(Ordering::SeqCst) {
             return Err(Locked);
         }
-        let mut item = self.item.borrow_mut();
+        let mut item = self.item.lock();
         if item.is_some() {
             return Err(StoreError::Conflict);
         }
-        self.revision.set(self.revision.get().wrapping_add(1));
+        self.revision.fetch_add(1, Ordering::SeqCst);
         *item = Some(Zeroizing::new(bytes.to_vec()));
         Ok(())
     }
@@ -106,6 +111,7 @@ fn supervisor_restart_pins_generation_and_retires_access_outside_registry() {
     };
     use Custodian::Gateway;
     use std::fs;
+    use std::sync::atomic::Ordering;
     let scratch = || {
         crate::host::runtime::scratch::create("vis-protection-")
             .unwrap()
@@ -197,13 +203,13 @@ fn supervisor_restart_pins_generation_and_retires_access_outside_registry() {
         Err(StoreError::Conflict)
     );
     assert_eq!(alias.current(&plan, &target), Err(StoreError::Conflict));
-    vault.revision.set(2);
+    vault.revision.store(2, Ordering::SeqCst);
     assert_eq!(
         grant().migrate(&plan, &target, source, &supervisor),
         Err(StoreError::Conflict)
     );
     assert!(!home.join("identity.next").exists());
-    vault.revision.set(1);
+    vault.revision.store(1, Ordering::SeqCst);
     // Interrupt staging, cutover, then replacement of the supervisor credential.
     for index in [1, 3, 2] {
         let resumed = bind();
@@ -349,12 +355,12 @@ fn locking_or_removing_the_item_invalidates_existing_handles() {
     let record = handle.wrap(vec![17; 64]).unwrap();
     let sealed = record.as_sealed();
     s.validate(sealed, &handle).unwrap();
-    vault.locked.set(true);
+    vault.locked.store(true, Ordering::SeqCst);
     assert_eq!(s.lookup().unwrap_err(), Locked);
     assert_eq!(s.provision(), Err(Locked));
     assert_eq!(s.validate(sealed, &handle), Err(Locked));
     assert_eq!(handle.wrap(vec![1]).unwrap_err(), Locked);
-    vault.locked.set(false);
+    vault.locked.store(false, Ordering::SeqCst);
     assert_eq!(handle.unlock(sealed).unwrap().expose(), [17; 64]);
     let saved = vault.item.take().unwrap();
     vault.insert(SLOT, &saved).unwrap();
@@ -373,7 +379,7 @@ fn locking_or_removing_the_item_invalidates_existing_handles() {
 #[cfg(feature = "identity-bootstrap")]
 struct MutablePlatform<'a> {
     vault: &'a Fake,
-    policy: Cell<Policy>,
+    policy: Lock<Policy>,
 }
 #[cfg(feature = "identity-bootstrap")]
 impl Provider for MutablePlatform<'_> {
@@ -405,7 +411,7 @@ fn activation_denial_precedes_platform_access() {
             },
         },
     };
-    use std::{fs, os::unix::fs::DirBuilderExt};
+    use std::{fs, os::unix::fs::DirBuilderExt, sync::atomic::Ordering};
     enum Consent {
         Cancel,
         Deny,
@@ -464,7 +470,13 @@ fn activation_denial_precedes_platform_access() {
     let clean = || {
         assert_eq!(fs::read_dir(&home).unwrap().count(), 1);
         assert_eq!(fs::read_dir(&human).unwrap().count(), 0);
-        assert_eq!((vault.revision.get(), second.revision.get()), (0, 0));
+        assert_eq!(
+            (
+                vault.revision.load(Ordering::SeqCst),
+                second.revision.load(Ordering::SeqCst)
+            ),
+            (0, 0)
+        );
         crate::unconfigured(crate::IdentityMode::Auto, KeyStore::Auto).unwrap();
     };
     assert_eq!(activate(Consent::Cancel), Err(Locked));
@@ -472,23 +484,38 @@ fn activation_denial_precedes_platform_access() {
     assert_eq!(activate(Consent::Deny), Err(StoreError::Conflict));
     clean();
     // Missing provider binding, not a missing item in a working vault.
-    second.missing.set(true);
+    second.missing.store(true, Ordering::SeqCst);
     assert_eq!(activate(Consent::Allow), Err(Locked));
     clean();
-    second.missing.set(false);
-    vault.locked.set(true);
-    assert_eq!((vault.reads.get(), second.reads.get()), (0, 0));
+    second.missing.store(false, Ordering::SeqCst);
+    vault.locked.store(true, Ordering::SeqCst);
+    assert_eq!(
+        (
+            vault.reads.load(Ordering::SeqCst),
+            second.reads.load(Ordering::SeqCst)
+        ),
+        (0, 0)
+    );
     assert_eq!(activate(Consent::Allow), Err(Locked));
     clean();
-    assert_eq!(vault.reads.get(), 1);
+    assert_eq!(vault.reads.load(Ordering::SeqCst), 1);
     assert_eq!(fs::read_dir(&home).unwrap().count(), 1);
-    vault.locked.set(false);
+    vault.locked.store(false, Ordering::SeqCst);
     assert_eq!(activate(Consent::Allow), Err(StoreError::Unreadable));
     assert!(home.join("activation.pending").exists());
     assert!(!home.join("installation.pins").exists());
-    let before = (vault.reads.get(), second.reads.get());
+    let before = (
+        vault.reads.load(Ordering::SeqCst),
+        second.reads.load(Ordering::SeqCst),
+    );
     crate::unconfigured(crate::IdentityMode::Auto, KeyStore::Auto).unwrap();
-    assert_eq!(before, (vault.reads.get(), second.reads.get()));
+    assert_eq!(
+        before,
+        (
+            vault.reads.load(Ordering::SeqCst),
+            second.reads.load(Ordering::SeqCst)
+        )
+    );
     fs::remove_dir_all(home).unwrap();
 }
 
@@ -502,7 +529,7 @@ fn platform_restart_never_replaces_or_adopts_an_item() {
             bootstrap::{Slot as HostSlot, Startup},
         },
     };
-    use std::{fs, os::unix::fs::DirBuilderExt};
+    use std::{fs, os::unix::fs::DirBuilderExt, sync::atomic::Ordering};
     let home = std::env::temp_dir()
         .canonicalize()
         .unwrap()
@@ -529,13 +556,13 @@ fn platform_restart_never_replaces_or_adopts_an_item() {
     };
     let backend = MutablePlatform {
         vault: &vault,
-        policy: Cell::new(OS),
+        policy: Lock::new(OS),
     };
     let platform = |first| open(first, KeyStore::Auto, &backend, backend.policy());
     assert!(platform(false).is_err());
-    vault.locked.set(true);
+    vault.locked.store(true, Ordering::SeqCst);
     assert_eq!(platform(true), Err(Locked));
-    vault.locked.set(false);
+    vault.locked.store(false, Ordering::SeqCst);
     vault.insert(slot, &[5; 32]).unwrap();
     assert_eq!(platform(true), Err(Locked));
     vault.item.take();
@@ -563,17 +590,17 @@ fn platform_restart_never_replaces_or_adopts_an_item() {
         backend.policy.set(policy);
         assert!(Secrets::bind(slot, policy, &backend).is_ok());
         assert_eq!(platform(true), Err(Locked));
-        assert_eq!(vault.revision.get(), 2);
+        assert_eq!(vault.revision.load(Ordering::SeqCst), 2);
         assert_eq!(snapshot(), before);
     }
     backend.policy.set(OS);
     assert_eq!(platform(false), Ok(first));
-    vault.locked.set(true);
+    vault.locked.store(true, Ordering::SeqCst);
     assert_eq!(platform(true), Err(Locked));
-    vault.locked.set(false);
+    vault.locked.store(false, Ordering::SeqCst);
     let saved = vault.item.take().unwrap();
     assert_eq!(platform(true), Err(Locked));
-    assert!(vault.item.borrow().is_none());
+    assert!(vault.item.lock().is_none());
     vault.item.replace(Some(Zeroizing::new(vec![1])));
     assert!(platform(false).is_err());
     vault.item.replace(Some(saved.clone()));
@@ -592,10 +619,10 @@ fn platform_restart_never_replaces_or_adopts_an_item() {
 
 // Model the operation boundary, not a hardware security guarantee.
 struct Device {
-    policy: Cell<Policy>,
-    actual: Cell<Policy>,
-    generation: Cell<u8>,
-    saved: RefCell<Option<Sample>>,
+    policy: Lock<Policy>,
+    actual: Lock<Policy>,
+    generation: AtomicU8,
+    saved: Lock<Option<Sample>>,
 }
 struct Sample {
     id: Vec<u8>,
@@ -624,7 +651,7 @@ impl Operation for Session<'_> {
     fn open(&self, record: &Sealed) -> Result<Zeroizing<Vec<u8>>, StoreError> {
         self.device
             .saved
-            .borrow()
+            .lock()
             .as_ref()
             .filter(|s| s.generation == self.generation && s.id == record.ciphertext())
             .map(|s| s.plain.clone())
@@ -646,7 +673,7 @@ impl Provider for Device {
         Ok(Some(Box::new(Session {
             device: self,
             policy: self.actual.get(),
-            generation: self.generation.get(),
+            generation: self.generation.load(Ordering::SeqCst),
         })))
     }
 }
@@ -655,10 +682,10 @@ impl Provider for Device {
 fn device_wrapping_is_not_native_signing_and_cannot_downgrade() {
     let level = Policy::both(Protection::HardwareWrapped);
     let device = Device {
-        policy: Cell::new(level),
-        actual: Cell::new(level),
-        generation: Cell::new(11),
-        saved: RefCell::default(),
+        policy: Lock::new(level),
+        actual: Lock::new(level),
+        generation: AtomicU8::new(11),
+        saved: Lock::default(),
     };
     let store = Secrets::bind(SLOT, level, &device).unwrap();
     let handle = store.lookup().unwrap().unwrap();
@@ -723,7 +750,7 @@ fn device_wrapping_is_not_native_signing_and_cannot_downgrade() {
         }
     }
     device.policy.set(level);
-    device.generation.set(12);
+    device.generation.store(12, Ordering::SeqCst);
     assert_eq!(handle.protection(), Err(Locked));
     assert_eq!(handle.wrap(vec![2]).unwrap_err(), Locked);
     assert_eq!(handle.unlock(sealed).unwrap_err(), Locked);

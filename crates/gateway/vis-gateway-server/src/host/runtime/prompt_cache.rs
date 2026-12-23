@@ -9,13 +9,13 @@
 use super::{Installed, host_roots, prompt_inspector::BuiltinGuides};
 use crate::host::prompt_watch::{self, Watch};
 use std::{
-    cell::RefCell,
     collections::HashMap,
     path::PathBuf,
-    rc::{Rc, Weak},
+    sync::{Arc, Weak},
     time::{Duration, Instant},
 };
 use tokio::sync::{OnceCell, mpsc};
+use vis_codec::lock::Lock;
 use vis_config::ConfigSources;
 use vis_engine::{context, prompt};
 use vis_gateway_core::{
@@ -77,7 +77,7 @@ impl Key {
     }
 }
 
-type Slot = Rc<OnceCell<Option<Rc<Base>>>>;
+type Slot = Arc<OnceCell<Option<Arc<Base>>>>;
 
 struct Entry {
     facts: SessionFacts,
@@ -85,14 +85,14 @@ struct Entry {
     /// At most two parts: the session root and the root of a nested project turn.
     slots: Vec<(Key, Slot)>,
     /// The last rendered prompt of each inspection query.
-    rendered: Vec<(Rc<Rendered>, Shown)>,
+    rendered: Vec<(Arc<Rendered>, Shown)>,
 }
 
 /// A rendered prompt: the JSON bytes with byte estimates and the whole text.
 #[derive(Clone)]
 pub(super) struct Shown {
-    pub(super) bytes: Rc<[u8]>,
-    pub(super) whole: Rc<str>,
+    pub(super) bytes: Arc<[u8]>,
+    pub(super) whole: Arc<str>,
 }
 
 /// The provider, the model and a hash of the whole prompt text.
@@ -132,31 +132,31 @@ impl FoundKey {
 type Found = (Vec<vis_gateway_core::skills::Skill>, SkillView);
 
 pub(super) struct Cache {
-    sessions: RefCell<HashMap<String, Entry>>,
+    sessions: Lock<HashMap<String, Entry>>,
     /// The skill lists that sessions with the same root share.
-    found: RefCell<Vec<(FoundKey, Found)>>,
+    found: Lock<Vec<(FoundKey, Found)>>,
     watch: Watch,
-    changed: RefCell<Option<mpsc::UnboundedReceiver<()>>>,
+    changed: Lock<Option<mpsc::UnboundedReceiver<()>>>,
     /// Provider counts of whole prompts. A failed count is kept as `None`.
-    counts: RefCell<Vec<(CountKey, Option<u64>)>>,
+    counts: Lock<Vec<(CountKey, Option<u64>)>>,
 }
 
 impl Default for Cache {
     fn default() -> Self {
         let (kick, changed) = mpsc::unbounded_channel();
         Self {
-            sessions: RefCell::default(),
-            found: RefCell::default(),
+            sessions: Lock::default(),
+            found: Lock::default(),
             watch: Watch::new(kick),
-            changed: RefCell::new(Some(changed)),
-            counts: RefCell::default(),
+            changed: Lock::new(Some(changed)),
+            counts: Lock::default(),
         }
     }
 }
 
 impl Cache {
     pub(super) fn release(&self, sid: &str) {
-        self.sessions.borrow_mut().remove(sid);
+        self.sessions.lock().remove(sid);
     }
 
     pub(super) fn reload_session(&self, facts: &SessionFacts, sources: ConfigSources) {
@@ -164,13 +164,13 @@ impl Cache {
         // Repeat discovery on the next read. Keep other sessions' rendered prompts.
         let key = FoundKey::new(facts, sources);
         self.found
-            .borrow_mut()
+            .lock()
             .retain(|(old, _)| old.root != key.root || old.sources != key.sources);
     }
 
     pub(super) fn found(&self, key: &FoundKey) -> Option<Found> {
         self.found
-            .borrow()
+            .lock()
             .iter()
             .find(|(kept, _)| kept == key)
             .map(|(_, found)| found.clone())
@@ -182,7 +182,7 @@ impl Cache {
         key: &FoundKey,
     ) -> Option<Vec<vis_gateway_core::skills::PackageDir>> {
         self.found
-            .borrow()
+            .lock()
             .iter()
             .find(|(old, _)| {
                 old.packages == key.packages && old.root == key.root && old.sources == key.sources
@@ -191,7 +191,7 @@ impl Cache {
     }
 
     pub(super) fn keep_found(&self, key: FoundKey, found: Found) {
-        let mut kept = self.found.borrow_mut();
+        let mut kept = self.found.lock();
         kept.retain(|(old, _)| {
             old.packages == key.packages && (old.root != key.root || old.sources != key.sources)
         });
@@ -203,7 +203,7 @@ impl Cache {
 
     /// The kept prompt rendered from equal inputs.
     pub(super) fn rendered(&self, sid: &str, inputs: &Rendered) -> Option<Shown> {
-        let sessions = self.sessions.borrow();
+        let sessions = self.sessions.lock();
         let entry = sessions.get(sid)?;
         entry
             .rendered
@@ -213,12 +213,12 @@ impl Cache {
     }
 
     pub(super) fn keep_rendered(&self, sid: &str, inputs: Rendered, shown: Shown) {
-        if let Some(entry) = self.sessions.borrow_mut().get_mut(sid) {
+        if let Some(entry) = self.sessions.lock().get_mut(sid) {
             entry
                 .rendered
                 .retain(|(kept, _)| kept.query != inputs.query);
             entry.rendered.truncate(3);
-            entry.rendered.push((Rc::new(inputs), shown));
+            entry.rendered.push((Arc::new(inputs), shown));
         }
     }
 
@@ -228,14 +228,14 @@ impl Cache {
     )]
     pub(super) fn count(&self, key: &CountKey) -> Option<Option<u64>> {
         self.counts
-            .borrow()
+            .lock()
             .iter()
             .find(|(kept, _)| kept == key)
             .map(|(_, tokens)| *tokens)
     }
 
     pub(super) fn keep_count(&self, key: CountKey, tokens: Option<u64>) {
-        let mut counts = self.counts.borrow_mut();
+        let mut counts = self.counts.lock();
         counts.retain(|(kept, _)| *kept != key);
         if counts.len() >= COUNTS {
             counts.remove(0);
@@ -245,7 +245,7 @@ impl Cache {
 
     fn slot(&self, facts: &SessionFacts) -> Slot {
         let key = Key::new(facts);
-        let mut sessions = self.sessions.borrow_mut();
+        let mut sessions = self.sessions.lock();
         if sessions.len() >= SESSIONS && !sessions.contains_key(&facts.session.id) {
             sessions.clear();
         }
@@ -284,10 +284,10 @@ impl Cache {
 
 impl Installed {
     /// The kept prompt parts of a session. Concurrent callers share one build.
-    pub(super) async fn prompt_base(&self, facts: &SessionFacts) -> Result<Rc<Base>, ApiError> {
+    pub(super) async fn prompt_base(&self, facts: &SessionFacts) -> Result<Arc<Base>, ApiError> {
         let slot = self.prompt_cache.slot(facts);
         let kept = slot
-            .get_or_init(|| async { self.build_base(facts).await.ok().map(Rc::new) })
+            .get_or_init(|| async { self.build_base(facts).await.ok().map(Arc::new) })
             .await
             .clone();
         let base = if let Some(base) = kept {
@@ -295,7 +295,7 @@ impl Installed {
         } else {
             // Give the error of a failed build to the caller.
             self.prompt_cache.release(&facts.session.id);
-            Rc::new(self.build_base(facts).await?)
+            Arc::new(self.build_base(facts).await?)
         };
         if let Some(view) = &base.skills {
             self.refresh_skill_gate(&facts.session.id, view);
@@ -309,7 +309,7 @@ impl Installed {
         &self,
         facts: &SessionFacts,
         projects: &[PathBuf],
-    ) -> Result<(Rc<Base>, prompt::PromptInput, context::Fields), ApiError> {
+    ) -> Result<(Arc<Base>, prompt::PromptInput, context::Fields), ApiError> {
         let base = self.prompt_base(facts).await?;
         let snapshot = self.store.session_context(facts.session.id.clone()).await?;
         let standing = standing_fields(snapshot, facts.root.as_deref()).await;
@@ -326,7 +326,7 @@ impl Installed {
 
     async fn build_base(&self, facts: &SessionFacts) -> Result<Base, ApiError> {
         let sources = self.prompt_sources(facts).await?;
-        let gateway = self.gateway.borrow().clone();
+        let gateway = self.gateway.lock().clone();
         let (mut guides, listing, guidance) = tokio::join!(
             BuiltinGuides::read(&gateway, facts),
             self.skill_listing(facts),
@@ -382,11 +382,11 @@ impl Installed {
     }
 
     /// Build the parts of the recent sessions again after each change.
-    pub(super) fn start_prompt_warmer(self: &Rc<Self>) {
-        let Some(changed) = self.prompt_cache.changed.borrow_mut().take() else {
+    pub(super) fn start_prompt_warmer(self: &Arc<Self>) {
+        let Some(changed) = self.prompt_cache.changed.lock().take() else {
             return;
         };
-        let host: Weak<Self> = Rc::downgrade(self);
+        let host: Weak<Self> = Arc::downgrade(self);
         crate::server::spawn_local(Box::pin(warm_recent(host.clone())));
         crate::server::spawn_local(Box::pin(rebuild_on_change(host, changed)));
     }
@@ -396,7 +396,7 @@ impl Installed {
         let mut recent: Vec<_> = self
             .prompt_cache
             .sessions
-            .borrow()
+            .lock()
             .values()
             .filter(|entry| entry.used.elapsed() < RECENT)
             .map(|entry| (entry.used, entry.facts.clone()))
@@ -408,8 +408,8 @@ impl Installed {
     }
 
     /// Build the prompt parts of a new session in the background.
-    pub(crate) fn warm_prompt(self: &Rc<Self>, facts: SessionFacts) {
-        let host = Rc::downgrade(self);
+    pub(crate) fn warm_prompt(self: &Arc<Self>, facts: SessionFacts) {
+        let host = Arc::downgrade(self);
         crate::server::spawn_local(Box::pin(async move {
             let Some(host) = host.upgrade() else { return };
             let _ = host.prompt_base(&facts).await;

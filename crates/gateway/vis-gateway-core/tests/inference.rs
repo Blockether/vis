@@ -4,13 +4,16 @@
 use futures_core::Stream;
 use serde_json::{Value, json};
 use std::{
-    cell::{Cell, RefCell},
     collections::VecDeque,
     future::poll_fn,
     pin::Pin,
-    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     task::{Context, Poll},
 };
+use vis_codec::lock::Lock;
 use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request, Response,
     ports::{
@@ -87,8 +90,8 @@ impl Store for StoredSession {
     }
 }
 
-fn gateway(services: Services, auth: bool) -> (Gateway, Rc<ManualClock>) {
-    let clock = Rc::new(ManualClock::default());
+fn gateway(services: Services, auth: bool) -> (Gateway, Arc<ManualClock>) {
+    let clock = Arc::new(ManualClock::default());
     let g = Gateway::with_services(
         Config {
             token: "token".into(),
@@ -98,8 +101,8 @@ fn gateway(services: Services, auth: bool) -> (Gateway, Rc<ManualClock>) {
         },
         Ports {
             clock: clock.clone(),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         services,
@@ -110,7 +113,7 @@ fn gateway(services: Services, auth: bool) -> (Gateway, Rc<ManualClock>) {
 fn stub() -> Gateway {
     gateway(
         Services {
-            store: Rc::new(StoredSession { archived: false }),
+            store: Arc::new(StoredSession { archived: false }),
             ..Default::default()
         },
         false,
@@ -344,7 +347,7 @@ fn upgrade(path: &str, ticket: &str) -> Request {
 fn live_missing_assets_preserve_protocol_auth_lease_and_readiness_order() {
     let (g, _) = gateway(
         Services {
-            store: Rc::new(StoredSession { archived: false }),
+            store: Arc::new(StoredSession { archived: false }),
             ..Default::default()
         },
         true,
@@ -469,7 +472,7 @@ fn live_missing_assets_preserve_protocol_auth_lease_and_readiness_order() {
     refusal(&stub(), upgrade(&media, ""), 401, "invalid-voice-ticket");
     let archived = gateway(
         Services {
-            store: Rc::new(StoredSession { archived: true }),
+            store: Arc::new(StoredSession { archived: true }),
             ..Default::default()
         },
         false,
@@ -505,7 +508,7 @@ fn generation_wav(rate: u32, channels: u16, frames: u32) -> Vec<u8> {
 #[test]
 fn generation_dispatches_validated_requests_and_lists_models() {
     #[derive(Default)]
-    struct Generator(RefCell<Vec<LocalGeneration>>);
+    struct Generator(Lock<Vec<LocalGeneration>>);
     impl Inference for Generator {
         fn generation_models(&self) -> ApiFuture<'_, Value> {
             Box::pin(async {
@@ -522,7 +525,7 @@ fn generation_dispatches_validated_requests_and_lists_models() {
             })
         }
         fn generate(&self, input: LocalGeneration) -> ApiFuture<'_, Value> {
-            self.0.borrow_mut().push(input);
+            self.0.lock().push(input);
             Box::pin(async { Ok(json!({"text":"hello","prompt_tokens":12,"generated_tokens":1})) })
         }
     }
@@ -532,7 +535,7 @@ fn generation_dispatches_validated_requests_and_lists_models() {
         503,
         "engine-unavailable",
     );
-    let generator = Rc::new(Generator::default());
+    let generator = Arc::new(Generator::default());
     let g = gateway(
         Services {
             inference: Some(generator.clone()),
@@ -604,7 +607,7 @@ fn generation_dispatches_validated_requests_and_lists_models() {
         413,
         "invalid-request",
     );
-    assert!(generator.0.borrow().is_empty());
+    assert!(generator.0.lock().is_empty());
     for row in [
         base,
         json!({"model":"test_1-a","prompt":"Hi","images":[png,jpeg],"temperature":2,"max_tokens":2048}),
@@ -615,7 +618,7 @@ fn generation_dispatches_validated_requests_and_lists_models() {
             check(&g, post(&row), 200, "generation_answer")["text"],
             "hello"
         );
-        let input = generator.0.borrow_mut().pop().unwrap();
+        let input = generator.0.lock().pop().unwrap();
         assert_eq!(input.model, "test_1-a");
         assert_eq!(input.prompt, "Hi");
         assert_eq!(input.audio, row.get("audio").is_some());
@@ -729,12 +732,12 @@ fn decisions_expose_only_local_models_and_validate_before_dispatch() {
 
 #[derive(Default)]
 struct Models {
-    status: Cell<&'static str>,
-    seen: RefCell<Vec<String>>,
+    status: Lock<&'static str>,
+    seen: Lock<Vec<String>>,
 }
 impl Models {
     fn record(&self, call: &str) {
-        self.seen.borrow_mut().push(call.into());
+        self.seen.lock().push(call.into());
     }
 }
 fn row(dir: &str, done: bool) -> Value {
@@ -935,8 +938,8 @@ impl Inference for Models {
 
 #[test]
 fn installed_batch_uses_readiness_prepare_job_and_voice_ports() {
-    let models = Rc::new(Models {
-        status: Cell::new("absent"),
+    let models = Arc::new(Models {
+        status: Lock::new("absent"),
         ..Default::default()
     });
     let g = gateway(
@@ -954,7 +957,7 @@ fn installed_batch_uses_readiness_prepare_job_and_voice_ports() {
         "pocket"
     );
     assert_eq!(
-        models.seen.borrow().as_slice(),
+        models.seen.lock().as_slice(),
         ["read:Transcribe:fake", "read:Synthesize:fake"]
     );
     let state = check(&g, request("GET", "/v1/voice/model"), 200, "voice_model");
@@ -984,7 +987,7 @@ fn installed_batch_uses_readiness_prepare_job_and_voice_ports() {
         "voice_model",
     );
     let prepares = {
-        let seen = models.seen.borrow();
+        let seen = models.seen.lock();
         seen[seen.len() - 3..].to_vec()
     };
     assert_eq!(
@@ -1074,14 +1077,14 @@ fn installed_batch_uses_readiness_prepare_job_and_voice_ports() {
     assert!(
         models
             .seen
-            .borrow()
+            .lock()
             .iter()
             .any(|entry| entry == "forget:speech-job")
     );
     assert!(
         !models
             .seen
-            .borrow()
+            .lock()
             .iter()
             .any(|entry| entry == "forget:voice-job")
     );
@@ -1166,9 +1169,9 @@ fn installed_batch_uses_readiness_prepare_job_and_voice_ports() {
 
 #[derive(Default)]
 struct Media {
-    caps: RefCell<Value>,
-    claimed: Cell<bool>,
-    closed: Cell<bool>,
+    caps: Lock<Value>,
+    claimed: AtomicBool,
+    closed: AtomicBool,
 }
 
 fn voice_state() -> Value {
@@ -1182,7 +1185,7 @@ impl VoiceMedia for Media {
             assert_eq!(req.origin.as_deref(), Some("https://companion.example"));
             assert_eq!(req.session, SID);
             assert!(req.readiness.asr && req.readiness.tts.is_some());
-            let caps = self.caps.borrow();
+            let caps = self.caps.lock();
             Ok(
                 json!({"voice_session_id": VID, "client_id": req.body["client_id"],
                 "media_path": scoped(&format!("voice/live/{VID}/media")), "ticket":"test-ticket",
@@ -1192,12 +1195,16 @@ impl VoiceMedia for Media {
     }
     fn snapshot(&self, sid: String, vid: String) -> ApiFuture<'_, Option<Value>> {
         Box::pin(async move {
-            Ok((sid == SID && vid == VID && !self.closed.get())
-                .then(|| json!({"state":voice_state(),"receipts":[]})))
+            Ok(
+                (sid == SID && vid == VID && !self.closed.load(Ordering::SeqCst))
+                    .then(|| json!({"state":voice_state(),"receipts":[]})),
+            )
         })
     }
     fn close(&self, sid: String, vid: String) -> ApiFuture<'_, bool> {
-        Box::pin(async move { Ok(sid == SID && vid == VID && !self.closed.replace(true)) })
+        Box::pin(async move {
+            Ok(sid == SID && vid == VID && !self.closed.swap(true, Ordering::SeqCst))
+        })
     }
     fn claim(&self, req: VoiceTicket) -> ApiFuture<'_, bool> {
         Box::pin(async move {
@@ -1205,20 +1212,20 @@ impl VoiceMedia for Media {
                 && req.voice == VID
                 && req.origin.as_deref() == Some("https://companion.example")
                 && req.ticket == "test-ticket"
-                && !self.closed.get()
-                && !self.claimed.replace(true))
+                && !self.closed.load(Ordering::SeqCst)
+                && !self.claimed.swap(true, Ordering::SeqCst))
         })
     }
 }
 
 #[test]
 fn live_host_can_claim_a_scoped_ticket_before_bearer_auth() {
-    let media = Rc::new(Media::default());
+    let media = Arc::new(Media::default());
     let g = gateway(
         Services {
-            inference: Some(Rc::new(Models::default())),
+            inference: Some(Arc::new(Models::default())),
             voice_media: Some(media.clone()),
-            store: Rc::new(StoredSession { archived: false }),
+            store: Arc::new(StoredSession { archived: false }),
             ..Default::default()
         },
         true,
@@ -1235,7 +1242,7 @@ fn live_host_can_claim_a_scoped_ticket_before_bearer_auth() {
         "voice_live_capabilities",
     );
     assert_eq!(caps["available"], true);
-    *media.caps.borrow_mut() = caps;
+    *media.caps.lock() = caps;
     let start = ready(g.handle(auth(origin(body(
         request("POST", &scoped("voice/live")),
         &live_start(),
@@ -1278,7 +1285,7 @@ fn live_host_can_claim_a_scoped_ticket_before_bearer_auth() {
 
 #[test]
 fn load_accepts_only_catalog_models() {
-    let models = Rc::new(Models::default());
+    let models = Arc::new(Models::default());
     let g = gateway(
         Services {
             inference: Some(models.clone()),
@@ -1312,12 +1319,12 @@ fn load_accepts_only_catalog_models() {
         200,
         "decision_model",
     );
-    assert_eq!(models.seen.borrow().as_slice(), ["load", "load"]);
+    assert_eq!(models.seen.lock().as_slice(), ["load", "load"]);
 }
 
 #[test]
 fn decision_ports_keep_json_state_and_typed_local_refusals() {
-    let models = Rc::new(Models::default());
+    let models = Arc::new(Models::default());
     let g = gateway(
         Services {
             inference: Some(models.clone()),
@@ -1350,7 +1357,7 @@ fn decision_ports_keep_json_state_and_typed_local_refusals() {
     assert_eq!(empty["routing"]["precision"], "int8");
     assert_eq!(empty["model"], "d3-edge");
 
-    assert_eq!(models.seen.borrow().as_slice(), ["decision", "decision"]);
+    assert_eq!(models.seen.lock().as_slice(), ["decision", "decision"]);
     for input in [
         json!({"state":{"z":1,"a":[2,"é"]},"task":"routing","criteria":["local","delegate"]}),
         json!({"state":["finished"],"task":"completion"}),

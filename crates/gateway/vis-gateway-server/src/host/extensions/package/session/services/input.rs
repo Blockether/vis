@@ -3,11 +3,13 @@
 use super::Relay;
 use serde_json::{Value, json};
 use std::{
-    cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
-    rc::{Rc, Weak},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
 };
+use vis_codec::lock::Lock;
 use vis_gateway_core::{
     ApiError, Gateway,
     views::{InputDelivery, Owner, WorkerReceipt},
@@ -21,8 +23,8 @@ struct Owned {
 }
 
 pub(super) struct Inputs {
-    receipts: RefCell<BTreeMap<String, Rc<Owned>>>,
-    closed: Cell<bool>,
+    receipts: Lock<BTreeMap<String, Arc<Owned>>>,
+    closed: AtomicBool,
     secrets: Secrets,
 }
 
@@ -41,8 +43,8 @@ fn stopped() -> ApiError {
 impl Inputs {
     pub(super) fn new(secrets: Secrets) -> Self {
         Self {
-            receipts: RefCell::default(),
-            closed: Cell::new(false),
+            receipts: Lock::default(),
+            closed: AtomicBool::new(false),
             secrets,
         }
     }
@@ -56,9 +58,9 @@ impl Inputs {
     ) {
         let mut closed = Vec::new();
         if call.is_none() {
-            self.closed.set(true);
+            self.closed.store(true, Ordering::SeqCst);
         }
-        self.receipts.borrow_mut().retain(|_, receipt| {
+        self.receipts.lock().retain(|_, receipt| {
             if call.is_none() || receipt.call.as_ref() == call {
                 closed.push(receipt.clone());
                 false
@@ -79,8 +81,8 @@ impl Inputs {
     pub(super) fn register(&self, call: Option<CallId>, input: WorkerReceipt) -> String {
         let id = input.id();
         self.receipts
-            .borrow_mut()
-            .insert(id.clone(), Rc::new(Owned { call, input }));
+            .lock()
+            .insert(id.clone(), Arc::new(Owned { call, input }));
         id
     }
 
@@ -95,7 +97,7 @@ impl Inputs {
     ) -> Result<Value, ApiError> {
         let (sid, owner) = caller;
         let gw = gateway.upgrade().ok_or_else(stopped)?;
-        if self.closed.get() || cancel.is_cancelled() {
+        if self.closed.load(Ordering::SeqCst) || cancel.is_cancelled() {
             return Err(stopped());
         }
         let fields = payload.as_object_mut().ok_or_else(invalid)?;
@@ -104,7 +106,7 @@ impl Inputs {
             return Err(invalid());
         };
         if op == "open" {
-            if self.receipts.borrow().len() >= 64 {
+            if self.receipts.lock().len() >= 64 {
                 return Err(invalid());
             }
             let request = fields.shift_remove("request").ok_or_else(invalid)?;
@@ -142,7 +144,10 @@ impl Inputs {
                     validators.as_ref().unwrap_or(&Value::Null),
                 )
                 .await?;
-            if self.closed.get() || cancel.is_cancelled() || self.receipts.borrow().len() >= 64 {
+            if self.closed.load(Ordering::SeqCst)
+                || cancel.is_cancelled()
+                || self.receipts.lock().len() >= 64
+            {
                 relay.after_turn(&gw, sid).await;
                 let _ = receipt.close(&gw, true).await;
                 return Err(stopped());
@@ -155,7 +160,7 @@ impl Inputs {
         let id = id.as_str().ok_or_else(invalid)?;
         let receipt = self
             .receipts
-            .borrow()
+            .lock()
             .get(id)
             .filter(|receipt| receipt.call.as_ref().is_none_or(|owner| owner == call))
             .cloned()
@@ -174,10 +179,10 @@ impl Inputs {
                     delivery = input.poll(clock, wait) => delivery,
                 };
                 if delivery.value.get("is_submitted").is_some() {
-                    let mut receipts = self.receipts.borrow_mut();
+                    let mut receipts = self.receipts.lock();
                     if receipts
                         .get(id)
-                        .is_some_and(|row| Rc::ptr_eq(row, &receipt))
+                        .is_some_and(|row| Arc::ptr_eq(row, &receipt))
                     {
                         receipts.remove(id);
                     } else {

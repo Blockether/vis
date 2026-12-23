@@ -1,7 +1,7 @@
 //! Map the core secret records to the `secret` table on the worker.
 
 use super::{NativeStore, db};
-use std::{path::PathBuf, rc::Rc};
+use std::{path::PathBuf, sync::Arc};
 use vis_config::{Config, ConfigPaths, ConfigSources};
 use vis_gateway_core::{
     secrets::{SecretRow, Source},
@@ -105,7 +105,7 @@ impl NativeStore {
         };
         let project = root.is_some();
         let config = Config::read(
-            Rc::new(NativeConfigFiles::default()),
+            Arc::new(NativeConfigFiles::default()),
             ConfigPaths {
                 home: self.home.to_string_lossy().into_owned(),
                 root,
@@ -129,7 +129,7 @@ impl NativeStore {
                 .await?
                 .and_then(|facts| facts.root);
             let read = Config::read(
-                Rc::new(NativeConfigFiles::default()),
+                Arc::new(NativeConfigFiles::default()),
                 ConfigPaths {
                     home: self.home.to_string_lossy().into_owned(),
                     root: root.clone(),

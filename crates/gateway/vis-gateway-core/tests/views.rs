@@ -1,9 +1,9 @@
 #[test]
 fn app_settings_decide_the_surfaces_that_a_reader_gets() {
-    let gw = setup_store(Rc::new(ManualClock::new(10_000)), Rc::new(ViewSession));
+    let gw = setup_store(Arc::new(ManualClock::new(10_000)), Arc::new(ViewSession));
     let sid = "00000000-0000-4000-8000-000000000001";
-    let binding = Rc::new(ExtensionGeneration::default());
-    binding.active.set(true);
+    let binding = Arc::new(ExtensionGeneration::default());
+    binding.active.store(true, Ordering::SeqCst);
     let nodes = load_fixture("view")["live"]["nodes"].clone();
     let view = json!({"title":"Board","key":"board","placement":"attachment","nodes":nodes,
                       "surfaces":{"inline":true,"session":"chat"}});
@@ -80,7 +80,7 @@ fn app_settings_decide_the_surfaces_that_a_reader_gets() {
 use serde_json::{Value, json};
 use std::{
     future::Future,
-    rc::Rc,
+    sync::{Arc, atomic::Ordering},
     task::{Context, Waker},
 };
 use vis_gateway_core::{
@@ -94,7 +94,7 @@ use vis_gateway_core::{
 use vis_testkit::{assert_schema, load_fixture};
 
 fn setup() -> Gateway {
-    setup_clock(Rc::new(ManualClock::new(10_000)))
+    setup_clock(Arc::new(ManualClock::new(10_000)))
 }
 
 struct ViewSession;
@@ -152,11 +152,11 @@ impl Store for EmptyStore {
     }
 }
 
-fn setup_clock(clock: Rc<ManualClock>) -> Gateway {
-    setup_store(clock, Rc::new(EmptyStore))
+fn setup_clock(clock: Arc<ManualClock>) -> Gateway {
+    setup_store(clock, Arc::new(EmptyStore))
 }
 
-fn setup_store(clock: Rc<ManualClock>, store: Rc<dyn Store>) -> Gateway {
+fn setup_store(clock: Arc<ManualClock>, store: Arc<dyn Store>) -> Gateway {
     Gateway::with_services(
         Config {
             token: "test-token".into(),
@@ -164,8 +164,8 @@ fn setup_store(clock: Rc<ManualClock>, store: Rc<dyn Store>) -> Gateway {
         },
         Ports {
             clock,
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
@@ -641,8 +641,8 @@ fn extension_producer_checks_both_session_and_package_owner() {
     let gw = setup();
     let sid = "00000000-0000-4000-8000-000000000001";
     let nodes = load_fixture("view")["live"]["nodes"].clone();
-    let binding = Rc::new(ExtensionGeneration::default());
-    binding.active.set(true);
+    let binding = Arc::new(ExtensionGeneration::default());
+    binding.active.store(true, Ordering::SeqCst);
     let open = |body: Value| {
         ready(
             gw.views()
@@ -690,8 +690,8 @@ fn extension_producer_checks_both_session_and_package_owner() {
 fn a_worker_owns_its_inline_handle_and_events_stay_in_order_until_replaced() {
     let g = setup();
     let sid = "00000000-0000-4000-8000-000000000001";
-    let first = Rc::new(());
-    let second = Rc::new(());
+    let first = Arc::new(());
+    let second = Arc::new(());
     let worker = WorkerViews::new(&first, true);
     let other = WorkerViews::new(&second, true);
     let legacy = WorkerViews::new(&first, false);
@@ -772,8 +772,8 @@ fn a_worker_owns_its_inline_handle_and_events_stay_in_order_until_replaced() {
 fn a_retired_worker_closes_only_its_inline_views() {
     let g = setup();
     let sid = "00000000-0000-4000-8000-000000000001";
-    let first = Rc::new(());
-    let second = Rc::new(());
+    let first = Arc::new(());
+    let second = Arc::new(());
     let worker = WorkerViews::new(&first, true);
     let other = WorkerViews::new(&second, true);
     let view = |placement: &str| {
@@ -809,7 +809,7 @@ fn a_retired_worker_closes_only_its_inline_views() {
 
 #[test]
 fn a_worker_input_delivers_each_verdict_once_and_leaves_no_public_secret() {
-    let clock = Rc::new(ManualClock::new(10_000));
+    let clock = Arc::new(ManualClock::new(10_000));
     let g = setup_clock(clock.clone());
     let sid = "00000000-0000-4000-8000-000000000001";
     let owner = Owner::Extension("sample".into());
@@ -926,13 +926,13 @@ fn a_worker_input_delivers_each_verdict_once_and_leaves_no_public_secret() {
 
 #[derive(Debug, Default)]
 struct ExtensionGeneration {
-    active: std::cell::Cell<bool>,
-    seen: std::cell::RefCell<Vec<Value>>,
+    active: std::sync::atomic::AtomicBool,
+    seen: vis_codec::lock::Lock<Vec<Value>>,
 }
 
 impl vis_gateway_core::views::ExtensionViewBinding for ExtensionGeneration {
     fn is_active(&self) -> bool {
-        self.active.get()
+        self.active.load(Ordering::SeqCst)
     }
 
     fn has_callback(&self, target: &str) -> bool {
@@ -941,18 +941,18 @@ impl vis_gateway_core::views::ExtensionViewBinding for ExtensionGeneration {
 
     fn event(&self, target: &str, event: Value) {
         assert_eq!(target, "app_actions/act");
-        self.seen.borrow_mut().push(event);
+        self.seen.lock().push(event);
     }
 }
 
 #[test]
 fn a_view_validates_only_with_its_own_extension_generation() {
     let g = setup();
-    let first = Rc::new(ExtensionGeneration::default());
-    let second = Rc::new(ExtensionGeneration::default());
-    first.active.set(true);
-    second.active.set(true);
-    let open = |generation: Rc<ExtensionGeneration>, action: &str| {
+    let first = Arc::new(ExtensionGeneration::default());
+    let second = Arc::new(ExtensionGeneration::default());
+    first.active.store(true, Ordering::SeqCst);
+    second.active.store(true, Ordering::SeqCst);
+    let open = |generation: Arc<ExtensionGeneration>, action: &str| {
         ready(g.views().extension_live(
             &g,
             None,
@@ -986,11 +986,11 @@ fn a_view_validates_only_with_its_own_extension_generation() {
             .poll(&mut Context::from_waker(Waker::noop()))
             .is_pending()
     );
-    let event = first.seen.borrow()[0].clone();
+    let event = first.seen.lock()[0].clone();
     assert_eq!(event["view_id"], *view);
     assert_eq!(event["type"], "validate");
     let validation = json!({"op":"validated","view_id":view,"request_id":event["request_id"],"errors":{"port":"Use port 443."}});
-    let send = |generation: Rc<ExtensionGeneration>, envelope| {
+    let send = |generation: Arc<ExtensionGeneration>, envelope| {
         ready(
             g.views()
                 .extension_live(&g, None, "build", generation, envelope),
@@ -1021,7 +1021,7 @@ fn a_view_validates_only_with_its_own_extension_generation() {
         }),
     )
     .unwrap();
-    first.active.set(false);
+    first.active.store(false, Ordering::SeqCst);
     ready(g.views().retire_extension_views(&g, None));
     let disconnected = call(
         &g,
@@ -1045,7 +1045,7 @@ fn a_view_validates_only_with_its_own_extension_generation() {
 }
 
 // A view file on disk can be corrupt. Loading it must not stop the gateway.
-struct CorruptViewStore(std::cell::RefCell<Option<vis_gateway_core::views::ViewRecord>>);
+struct CorruptViewStore(vis_codec::lock::Lock<Option<vis_gateway_core::views::ViewRecord>>);
 impl Store for CorruptViewStore {
     fn session_get(&self, _: String) -> StoreFuture<'_, Option<SessionFacts>> {
         Box::pin(async { Ok(None) })
@@ -1055,7 +1055,7 @@ impl Store for CorruptViewStore {
         _: Option<String>,
         id: String,
     ) -> StoreFuture<'_, Option<vis_gateway_core::views::ViewRecord>> {
-        let row = self.0.borrow().clone().filter(|row| row.view["id"] == id);
+        let row = self.0.lock().clone().filter(|row| row.view["id"] == id);
         Box::pin(async move { Ok(row) })
     }
 }
@@ -1077,16 +1077,16 @@ fn a_corrupt_stored_view_cannot_stop_a_patch_or_an_action() {
         json!({"id":"bad","title":"App","nodes":[{"type":node["type"],"text":"x"}]}),
         json!({"id":"bad","title":"App","nodes":[{"type":node["type"],"id":7}]}),
     ] {
-        let store = Rc::new(CorruptViewStore(Default::default()));
+        let store = Arc::new(CorruptViewStore(Default::default()));
         let g = Gateway::with_services(
             Config {
                 token: "test-token".into(),
                 ..Config::default()
             },
             Ports {
-                clock: Rc::new(ManualClock::new(10_000)),
-                random: Rc::new(CountedIds::default()),
-                spawner: Rc::new(InlineSpawner),
+                clock: Arc::new(ManualClock::new(10_000)),
+                random: Arc::new(CountedIds::default()),
+                spawner: Arc::new(InlineSpawner),
             },
             Readiness::Ready,
             Services {
@@ -1095,7 +1095,7 @@ fn a_corrupt_stored_view_cannot_stop_a_patch_or_an_action() {
             },
         );
         let a = lease(&g);
-        *store.0.borrow_mut() = Some(vis_gateway_core::views::ViewRecord {
+        *store.0.lock() = Some(vis_gateway_core::views::ViewRecord {
             owner: Owner::Lease(a.clone()),
             view: view.clone(),
             result: None,

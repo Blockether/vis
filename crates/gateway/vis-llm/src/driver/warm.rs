@@ -37,7 +37,7 @@ impl ModelDriver {
     /// Keep a refreshable cache alive for this session. The host runs the local timer task.
     pub fn warming(&self, warmer: CacheWarmer, spawn: fn(LocalFuture<'static, ()>)) -> Self {
         let binding = Binding { warmer, spawn };
-        Self(self.0.clone(), Some(Rc::new(binding)))
+        Self(self.0.clone(), Some(Arc::new(binding)))
     }
 
     pub(super) fn warm_generation(&self) -> Option<u64> {
@@ -55,7 +55,7 @@ impl ModelDriver {
         };
         // The task must not keep the session warmer alive.
         let driver = Self(self.0.clone(), None);
-        let replay = Rc::new(replay);
+        let replay = Arc::new(replay);
         if let Some(task) = binding.warmer.schedule(
             generation,
             Plan { ttl, savings },
@@ -78,12 +78,12 @@ impl ModelDriver {
         let def = self
             .0
             .config
-            .borrow()
+            .lock()
             .providers
             .iter()
             .find(|def| &def.id == id)?
             .clone();
-        let trial = match health.borrow_mut().claim(key, self.now(), true) {
+        let trial = match health.lock().claim(key, self.now(), true) {
             Admission::Ready => false,
             Admission::Trial => true,
             _ => return None,
@@ -118,7 +118,7 @@ impl ModelDriver {
             )
             .await
             .ok()?;
-        health.borrow_mut().accepted(key);
+        health.lock().accepted(key);
         let usage = reply.usage?;
         Some(WarmCost {
             started_at,

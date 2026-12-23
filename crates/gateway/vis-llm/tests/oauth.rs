@@ -1,11 +1,12 @@
 use serde_json::{Value, json};
-use std::{cell::RefCell, collections::VecDeque, rc::Rc, time::Duration};
+use std::{collections::VecDeque, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
     task::LocalSet,
     time::timeout,
 };
+use vis_codec::lock::Lock;
 use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request,
     extensions::{ProviderBindings, ProviderCallback},
@@ -32,13 +33,13 @@ fn auth_path(home: &std::path::Path, kind: &str) -> std::path::PathBuf {
 // A request to any other URL fails without opening a socket.
 struct Script {
     root: String,
-    urls: RefCell<VecDeque<&'static str>>,
-    sent: RefCell<Vec<HttpRequest>>,
+    urls: Lock<VecDeque<&'static str>>,
+    sent: Lock<Vec<HttpRequest>>,
     http: NativeHttp,
 }
 impl HttpPort for Script {
     fn send(&self, mut req: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
-        let expected = self.urls.borrow_mut().pop_front();
+        let expected = self.urls.lock().pop_front();
         assert_eq!(expected, Some(req.url.as_str()));
         let path = req
             .url
@@ -49,7 +50,7 @@ impl HttpPort for Script {
             .unwrap()
             .1;
         let url = format!("{}/{}", self.root, path);
-        self.sent.borrow_mut().push(req.clone());
+        self.sent.lock().push(req.clone());
         req.url = url;
         self.http.send(req)
     }
@@ -83,7 +84,7 @@ async fn read_head(socket: &mut TcpStream) -> String {
 
 async fn scripted(
     replies: Vec<(&'static str, u16, Value)>,
-) -> (Rc<Script>, tokio::task::JoinHandle<()>) {
+) -> (Arc<Script>, tokio::task::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let root = format!("http://{}", listener.local_addr().unwrap());
     let urls = replies.iter().map(|(url, _, _)| *url).collect();
@@ -120,23 +121,23 @@ async fn scripted(
         }
     });
     (
-        Rc::new(Script {
+        Arc::new(Script {
             root,
-            urls: RefCell::new(urls),
-            sent: RefCell::default(),
+            urls: Lock::new(urls),
+            sent: Lock::default(),
             http: NativeHttp::default(),
         }),
         task,
     )
 }
 
-fn gateway(home: &std::path::Path, http: Rc<Script>, callback: Option<TcpListener>) -> Gateway {
+fn gateway(home: &std::path::Path, http: Arc<Script>, callback: Option<TcpListener>) -> Gateway {
     gateway_with_callback(home, http, callback, false)
 }
 
 fn gateway_with_callback(
     home: &std::path::Path,
-    http: Rc<Script>,
+    http: Arc<Script>,
     callback: Option<TcpListener>,
     app: bool,
 ) -> Gateway {
@@ -144,8 +145,8 @@ fn gateway_with_callback(
     if app {
         options.app_callbacks.insert(ANTHROPIC.into());
     }
-    let callback = RefCell::new(callback);
-    options.bind_callback = Rc::new(move |_| {
+    let callback = Lock::new(callback);
+    options.bind_callback = Arc::new(move |_| {
         assert!(!app, "App callbacks do not allocate a loopback listener.");
         let callback = callback.take();
         Box::pin(async move { callback })
@@ -162,7 +163,7 @@ fn gateway_with_callback(
     provider_gateway(options, http)
 }
 
-fn provider_gateway(options: NativeOptions, http: Rc<Script>) -> Gateway {
+fn provider_gateway(options: NativeOptions, http: Arc<Script>) -> Gateway {
     gateway_for_host(native_providers_with_http(
         ProviderConfig::default(),
         options,
@@ -177,9 +178,9 @@ fn gateway_for_host(host: vis_llm::native::NativeProviders) -> Gateway {
             ..Config::default()
         },
         Ports {
-            clock: Rc::new(ManualClock::default()),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::default()),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
@@ -220,33 +221,33 @@ async fn auth(g: &Gateway, id: &str, op: &str, body: Value) -> Value {
 
 #[tokio::test]
 async fn project_binding_only_exposes_public_callback_results() {
-    struct Bindings(Value, RefCell<Vec<ProviderCallback>>);
+    struct Bindings(Value, Lock<Vec<ProviderCallback>>);
     impl ProviderBindings for Bindings {
         fn provider(&self, id: &str) -> Option<&Value> {
             (id == "fixture").then_some(&self.0)
         }
         fn call<'a>(&'a self, id: &'a str, callback: ProviderCallback) -> ApiFuture<'a, Value> {
             assert_eq!(id, "fixture");
-            self.1.borrow_mut().push(callback);
+            self.1.lock().push(callback);
             Box::pin(async { Ok(json!({"is_authenticated":true,"token":"private-fixture"})) })
         }
     }
-    struct Hooks(Rc<Bindings>);
+    struct Hooks(Arc<Bindings>);
     impl HostHooks for Hooks {
         fn project_bindings<'a>(
             &'a self,
             session: &'a str,
-        ) -> ApiFuture<'a, Option<Rc<dyn ProviderBindings>>> {
+        ) -> ApiFuture<'a, Option<Arc<dyn ProviderBindings>>> {
             Box::pin(async move {
-                Ok((session == "admitted").then(|| self.0.clone() as Rc<dyn ProviderBindings>))
+                Ok((session == "admitted").then(|| self.0.clone() as Arc<dyn ProviderBindings>))
             })
         }
     }
-    let hooks = Hooks(Rc::new(Bindings(
+    let hooks = Hooks(Arc::new(Bindings(
         json!({"id":"fixture","label":"Fixture",
         "callbacks":{"get_token_fn":"private","status_fn":"check","logout_fn":"forget"},
         "preset":{"default_models":["test-model"]}}),
-        RefCell::default(),
+        Lock::default(),
     )));
     assert!(
         hooks
@@ -288,7 +289,7 @@ async fn project_binding_only_exposes_public_callback_results() {
     assert_schema("gateway", "provider_auth", &logout);
     assert_eq!(logout, json!({"status":"logged-out"}));
     assert_eq!(
-        *hooks.0.1.borrow(),
+        *hooks.0.1.lock(),
         [ProviderCallback::Status, ProviderCallback::Logout]
     );
 }
@@ -296,7 +297,7 @@ async fn project_binding_only_exposes_public_callback_results() {
 #[tokio::test]
 async fn project_auth_uses_the_starting_registration_even_without_context() {
     #[derive(Default)]
-    struct Project(RefCell<Vec<ProviderOp>>);
+    struct Project(Lock<Vec<ProviderOp>>);
     impl ProviderRoutes for Project {
         fn provider(
             &self,
@@ -307,7 +308,7 @@ async fn project_auth_uses_the_starting_registration_even_without_context() {
         ) -> ApiFuture<'_, Value> {
             assert_eq!(id.as_deref(), Some("openai"));
             assert!(context.is_none());
-            self.0.borrow_mut().push(op);
+            self.0.lock().push(op);
             Box::pin(async move {
                 Ok(match op {
                     ProviderOp::AuthStart => json!({
@@ -332,7 +333,7 @@ async fn project_auth_uses_the_starting_registration_even_without_context() {
             })
         }
     }
-    struct Projects(Rc<Project>, Rc<Project>);
+    struct Projects(Arc<Project>, Arc<Project>);
     impl HostHooks for Projects {
         fn project_fleet<'a>(
             &'a self,
@@ -369,10 +370,10 @@ async fn project_auth_uses_the_starting_registration_even_without_context() {
             &'a self,
             session: &'a str,
             id: &'a str,
-        ) -> ApiFuture<'a, Option<Rc<dyn ProviderRoutes>>> {
+        ) -> ApiFuture<'a, Option<Arc<dyn ProviderRoutes>>> {
             assert_eq!(id, "openai");
             Box::pin(async move {
-                let selected: Option<Rc<dyn ProviderRoutes>> = match session {
+                let selected: Option<Arc<dyn ProviderRoutes>> = match session {
                     "one" => Some(self.0.clone()),
                     "two" => Some(self.1.clone()),
                     _ => None,
@@ -382,14 +383,14 @@ async fn project_auth_uses_the_starting_registration_even_without_context() {
         }
     }
     let home = tempfile::tempdir().unwrap();
-    let first = Rc::new(Project::default());
-    let second = Rc::new(Project::default());
+    let first = Arc::new(Project::default());
+    let second = Arc::new(Project::default());
     let mut options = NativeOptions::new(home.path().into());
-    options.hooks = Rc::new(Projects(first.clone(), second.clone()));
-    let http = Rc::new(Script {
+    options.hooks = Arc::new(Projects(first.clone(), second.clone()));
+    let http = Arc::new(Script {
         root: String::new(),
-        urls: RefCell::default(),
-        sent: RefCell::default(),
+        urls: Lock::default(),
+        sent: Lock::default(),
         http: NativeHttp::default(),
     });
     let config = ProviderConfig {
@@ -414,9 +415,9 @@ async fn project_auth_uses_the_starting_registration_even_without_context() {
             ..Config::default()
         },
         Ports {
-            clock: Rc::new(ManualClock::default()),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::default()),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
@@ -517,11 +518,11 @@ async fn project_auth_uses_the_starting_registration_even_without_context() {
     )
     .await;
     assert_eq!(
-        *first.0.borrow(),
+        *first.0.lock(),
         [ProviderOp::AuthStart, ProviderOp::AuthComplete]
     );
     assert_eq!(
-        *second.0.borrow(),
+        *second.0.lock(),
         [
             ProviderOp::AuthStart,
             ProviderOp::Status,
@@ -570,7 +571,7 @@ async fn pkce_callback_validates_state_and_status_refreshes_the_saved_token() {
         assert!(redirect(port, redirect_uri, "code=pasted%2Bcode&state=wrong").await.starts_with("HTTP/1.1 400"));
         let input = json!({"flow_id":flow["flow_id"]});
         assert_eq!(auth(&g, ANTHROPIC, "poll", input.clone()).await["status"], "pending");
-        assert!(script.sent.borrow().is_empty());
+        assert!(script.sent.lock().is_empty());
         assert!(redirect(port, redirect_uri, &format!("code=pasted%2Bcode&state={state}")).await.starts_with("HTTP/1.1 200"));
         assert_eq!(auth(&g, ANTHROPIC, "poll", input).await["status"], "ok");
         let token_path = auth_path(home.path(), "anthropic-coding-plan");
@@ -581,7 +582,7 @@ async fn pkce_callback_validates_state_and_status_refreshes_the_saved_token() {
         assert_eq!(saved["refresh_token"], "fixture-next");
         assert_eq!(saved["account_uuid"], "fixture-account");
         {
-            let requests = script.sent.borrow();
+            let requests = script.sent.lock();
             let exchange: Value = serde_json::from_slice(&requests[0].body).unwrap();
             assert_eq!(exchange["grant_type"], "authorization_code");
             assert_eq!(exchange["client_id"], "fixture-client");
@@ -622,12 +623,12 @@ async fn app_callback_binds_the_uri_and_state_to_the_exchange() {
             send(&g, "POST", format!("/v1/providers/{ANTHROPIC}/auth/complete"),
                 json!({"flow_id":flow["flow_id"],"redirect_url":input}), 400).await;
         }
-        assert!(script.sent.borrow().is_empty());
+        assert!(script.sent.lock().is_empty());
         let body = json!({"flow_id":flow["flow_id"],"redirect_url":format!("{callback}?code=code&state={state}")});
         assert_eq!(auth(&g, ANTHROPIC, "complete", body.clone()).await["status"], "ok");
         assert_eq!(auth(&g, ANTHROPIC, "complete", body).await["status"], "ok");
         {
-            let requests = script.sent.borrow();
+            let requests = script.sent.lock();
             assert_eq!(requests.len(), 1);
             let exchange: Value = serde_json::from_slice(&requests[0].body).unwrap();
             assert_eq!(exchange["redirect_uri"], callback);
@@ -662,7 +663,7 @@ async fn codex_device_worker_retains_verdict_and_does_not_need_client_polling() 
         assert_eq!(credentials["account_id"], "sample");
         assert_eq!(credentials["refresh_token"], "test-refresh");
         {
-            let requests = script.sent.borrow();
+            let requests = script.sent.lock();
             assert_eq!(serde_json::from_slice::<Value>(&requests[0].body).unwrap(), json!({"client_id":"fixture-client"}));
             assert_eq!(serde_json::from_slice::<Value>(&requests[1].body).unwrap(), json!({"device_auth_id":"internal-device","user_code":"FIXTURE"}));
             assert_eq!(requests[1].body, requests[2].body);
@@ -700,7 +701,7 @@ async fn copilot_device_login_exchanges_the_saved_github_token_for_a_lease() {
             assert_eq!(status["status"]["is_authenticated"], true);
         }
         {
-            let requests = script.sent.borrow();
+            let requests = script.sent.lock();
             let form = std::str::from_utf8(&requests[1].body).unwrap();
             assert!(form.contains("device_code=private-device"));
             assert_eq!(requests[2].headers["authorization"], "Bearer fixture-github");
@@ -732,7 +733,7 @@ async fn copilot_enterprise_uses_only_the_configured_realm_and_its_credential() 
         ]).await;
         let mut options = NativeOptions::new(home.path().into());
         options.copilot_enterprise_domain = Some("git.example.test".into());
-        options.copilot_keychain = Some(Rc::new(|| panic!("Enterprise must not use a public Keychain token")));
+        options.copilot_keychain = Some(Arc::new(|| panic!("Enterprise must not use a public Keychain token")));
         options.oauth_clients.insert(COPILOT.into(), OAuthClient { id: "fixture-client".into(), secret: None });
         let g = provider_gateway(options, script.clone());
         let flow = auth(&g, COPILOT, "start", Value::Null).await;
@@ -743,11 +744,11 @@ async fn copilot_enterprise_uses_only_the_configured_realm_and_its_credential() 
         }
         let status = send(&g, "GET", format!("/v1/providers/{COPILOT}/status"), Value::Null, 200).await;
         assert_eq!(status["status"]["is_authenticated"], true);
-        assert_eq!(script.sent.borrow()[2].headers["authorization"], "Bearer fixture-enterprise");
-        assert_eq!(script.sent.borrow()[3].headers["authorization"], "Bearer fixture-lease");
+        assert_eq!(script.sent.lock()[2].headers["authorization"], "Bearer fixture-enterprise");
+        assert_eq!(script.sent.lock()[3].headers["authorization"], "Bearer fixture-lease");
         let limits = send(&g, "GET", format!("/v1/providers/{COPILOT}/limits"), Value::Null, 200).await;
         assert_eq!(limits["report"]["status"], "unsupported");
-        assert_eq!(script.sent.borrow().len(), 4, "no public GitHub quota request");
+        assert_eq!(script.sent.lock().len(), 4, "no public GitHub quota request");
         let logout = send(&g, "POST", format!("/v1/providers/{COPILOT}/logout"), Value::Null, 200).await;
         assert_eq!(logout["status"], "logged-out");
         assert_eq!(std::fs::read(public_file).unwrap(), public);
@@ -774,7 +775,7 @@ async fn antigravity_manual_callback_saves_user_info_without_exposing_the_client
         assert_eq!(auth(&g, ANTIGRAVITY, "complete", input).await["status"], "ok");
         assert_eq!(auth(&g, ANTIGRAVITY, "poll", json!({"flow_id":flow["flow_id"]})).await["status"], "ok");
         {
-            let requests = script.sent.borrow();
+            let requests = script.sent.lock();
             let form = std::str::from_utf8(&requests[0].body).unwrap();
             assert!(form.contains("code=pasted%2Bcode"));
             assert!(form.contains("code_verifier="));
@@ -905,7 +906,7 @@ async fn expiry_during_stream_does_not_replay_and_new_login_replaces_rejected_ac
                     _ => {}
                 }
             }
-            assert_eq!(script.sent.borrow().len(), 1);
+            assert_eq!(script.sent.lock().len(), 1);
             let mut expired = hub.driver.request(call()).await.unwrap();
             let ProviderFrame::Classified(failure) =
                 poll_fn(|cx| expired.as_mut().poll_frame(cx)).await.unwrap()
@@ -937,7 +938,7 @@ async fn expiry_during_stream_does_not_replay_and_new_login_replaces_rejected_ac
             .await;
             assert_schema("gateway", "provider_status", &status);
             assert_eq!(status["status"], recorded["status"]);
-            assert_eq!(script.sent.borrow().len(), 2);
+            assert_eq!(script.sent.lock().len(), 2);
 
             let flow = auth(&g, ANTHROPIC, "start", Value::Null).await;
             let state = flow["url"]
@@ -976,7 +977,7 @@ async fn expiry_during_stream_does_not_replay_and_new_login_replaces_rejected_ac
                 }
             }
             {
-                let sent = script.sent.borrow();
+                let sent = script.sent.lock();
                 assert_eq!(sent[0].headers["authorization"], "Bearer sk-ant-oat-a");
                 assert_eq!(sent[3].headers["authorization"], "Bearer sk-ant-oat-b");
                 let refresh: Value = serde_json::from_slice(&sent[1].body).unwrap();
@@ -1021,7 +1022,7 @@ async fn anthropic_limits_refresh_once_on_rejection() {
             } else {
                 assert_eq!(report["status"], "unauthenticated");
             }
-            assert_eq!(script.sent.borrow()[2].headers["authorization"], "Bearer sk-ant-oat-b");
+            assert_eq!(script.sent.lock()[2].headers["authorization"], "Bearer sk-ant-oat-b");
             server.await.unwrap();
         }
     }).await;
@@ -1142,7 +1143,7 @@ async fn a_shared_organization_id_asks_the_person_before_it_saves() {
             }
         }
         let mut options = NativeOptions::new(home.path().into());
-        options.hooks = Rc::new(Saves);
+        options.hooks = Arc::new(Saves);
         options.oauth_clients.insert(ANTHROPIC.into(), OAuthClient { id: "fixture-client".into(), secret: None });
         let g = provider_gateway(options, script.clone());
         let base = format!("/v1/providers/{ANTHROPIC}");
@@ -1218,7 +1219,7 @@ async fn a_shared_codex_workspace_asks_the_person_before_a_device_sign_in_saves(
             }
         }
         let mut options = NativeOptions::new(home.path().into());
-        options.hooks = Rc::new(Saves);
+        options.hooks = Arc::new(Saves);
         options.oauth_clients.insert(CODEX.into(), OAuthClient { id: "fixture-client".into(), secret: None });
         let g = provider_gateway(options, script.clone());
         let base = format!("/v1/providers/{CODEX}");

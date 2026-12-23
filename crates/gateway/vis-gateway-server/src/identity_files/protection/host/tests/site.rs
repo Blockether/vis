@@ -236,6 +236,7 @@ async fn post(
 
 #[tokio::test(flavor = "current_thread")]
 async fn the_signer_is_served_only_by_an_activated_gateway_that_embeds_it() {
+    let _turn = crate::server::identity::alone().await;
     use http_body_util::Full;
     let path = "/v1/identity/signer";
     assert!(!crate::server::identity::accepts(path));
@@ -263,16 +264,17 @@ async fn the_signer_is_served_only_by_an_activated_gateway_that_embeds_it() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn the_owner_claims_logs_in_and_logs_out_over_http() {
+    let _turn = crate::server::identity::alone().await;
     use serde_json::json;
     let (host, secret, gateway) = remote("site-http");
     let (alice, phone) = (Key::new(Kind::Human, 7), Key::new(Kind::Client, 40));
     let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
     assert!(!crate::server::identity::accepts("/v1/identity/status"));
     // The vault outlives the portal only here; the real one opens the platform store.
-    let vault: &'static Memory = Box::leak(Box::new(Memory(std::cell::RefCell::new(
+    let vault: &'static Memory = Box::leak(Box::new(Memory(vis_codec::lock::Lock::new(
         host.vault
             .0
-            .borrow()
+            .lock()
             .iter()
             .map(|(k, v)| (*k, v.clone()))
             .collect(),
@@ -428,9 +430,9 @@ fn text(bytes: Vec<u8>) -> String {
 /// Stop the portal, if any, and start it again from disk.
 fn restart(host: &Host) {
     crate::server::identity::close();
-    let items = host.vault.0.borrow();
+    let items = host.vault.0.lock();
     let items = items.iter().map(|(k, v)| (*k, v.clone())).collect();
-    let vault = Memory(std::cell::RefCell::new(items));
+    let vault = Memory(vis_codec::lock::Lock::new(items));
     let vault: &'static Memory = Box::leak(Box::new(vault));
     let installed = Installed::new(&host.root, &host.home, move |_: &str| Ok(vault));
     crate::server::identity::install(Box::new(Site::open(installed, &host.root).unwrap()));
@@ -440,9 +442,9 @@ fn restart(host: &Host) {
 fn serve(host: &Host, projects: crate::client_proof::site::projects::Projects) {
     use crate::client_proof::{portal::Portal, site::council::Places};
     crate::server::identity::close();
-    let items = host.vault.0.borrow();
+    let items = host.vault.0.lock();
     let items = items.iter().map(|(k, v)| (*k, v.clone())).collect();
-    let vault: &'static Memory = Box::leak(Box::new(Memory(std::cell::RefCell::new(items))));
+    let vault: &'static Memory = Box::leak(Box::new(Memory(vis_codec::lock::Lock::new(items))));
     let installed = Installed::new(&host.root, &host.home, move |_: &str| Ok(vault));
     let mut site = Site::open(installed, &host.root).unwrap();
     site.attach(
@@ -517,6 +519,7 @@ async fn join_changed(
 
 #[tokio::test(flavor = "current_thread")]
 async fn the_owner_admits_one_person_who_never_manages_the_gateway() {
+    let _turn = crate::server::identity::alone().await;
     use serde_json::json;
     let (host, secret, gateway) = remote("site-invite");
     let (alice, phone) = (Key::new(Kind::Human, 7), Key::new(Kind::Client, 40));
@@ -680,6 +683,7 @@ async fn the_owner_admits_one_person_who_never_manages_the_gateway() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn each_person_keeps_a_private_personal_after_restart() {
+    let _turn = crate::server::identity::alone().await;
     use serde_json::json;
     let (host, secret, gateway) = remote("site-personal");
     let (alice, phone) = (Key::new(Kind::Human, 7), Key::new(Kind::Client, 40));
@@ -759,6 +763,7 @@ async fn each_person_keeps_a_private_personal_after_restart() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_removed_person_loses_access_at_once_and_the_data_stays() {
+    let _turn = crate::server::identity::alone().await;
     use serde_json::json;
     let (host, secret, gateway) = remote("site-remove");
     let (alice, phone) = (Key::new(Kind::Human, 7), Key::new(Kind::Client, 40));
@@ -841,6 +846,7 @@ async fn a_removed_person_loses_access_at_once_and_the_data_stays() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
+    let _turn = crate::server::identity::alone().await;
     use crate::client_proof::site::projects::Projects;
     use crate::store::{backend::Backend, project_admin::ProjectAdmin};
     use serde_json::json;
@@ -1113,6 +1119,7 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_member_sends_one_file_that_only_the_owner_links_and_opens() {
+    let _turn = crate::server::identity::alone().await;
     use crate::client_proof::site::projects::Projects;
     use crate::store::{backend::Backend, project_admin::ProjectAdmin};
     use serde_json::json;
@@ -1293,6 +1300,7 @@ async fn a_member_sends_one_file_that_only_the_owner_links_and_opens() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_join_with_a_wrong_proof_or_an_unsigned_name_admits_nobody() {
+    let _turn = crate::server::identity::alone().await;
     use serde_json::json;
     let (host, secret, gateway) = remote("site-join-proof");
     let (alice, phone) = (Key::new(Kind::Human, 7), Key::new(Kind::Client, 40));

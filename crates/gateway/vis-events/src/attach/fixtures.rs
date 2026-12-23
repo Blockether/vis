@@ -29,7 +29,7 @@ fn contract_attach_stream_fixture() {
         for raw in case["log"].as_array().unwrap() {
             LiveTurn::apply(
                 &mut step,
-                &Rc::new(Event::from_wire(raw.clone()).unwrap()),
+                &Arc::new(Event::from_wire(raw.clone()).unwrap()),
                 limits,
             );
         }
@@ -87,7 +87,7 @@ fn snapshot_plus_tail_matches_full_replay_for_interleavings() {
     fn take(
         stream: &mut Attachment,
         cx: &mut Context<'_>,
-        tail: &mut Option<Rc<LiveTurn>>,
+        tail: &mut Option<Arc<LiveTurn>>,
         seq: &mut u64,
     ) {
         let Poll::Ready(Some((_, item))) = stream.poll_item(cx) else {
@@ -196,7 +196,7 @@ fn snapshot_plus_tail_matches_full_replay_for_interleavings() {
 #[test]
 fn seed_preserves_maximum_length_identity_and_correlation() {
     let limits = AttachLimits::default();
-    let frame = Rc::new(Event::new(
+    let frame = Arc::new(Event::new(
         Kind::TurnStarted,
         "00000000-0000-0000-0000-000000000001",
         42,
@@ -275,7 +275,7 @@ fn a_queued_large_live_event_does_not_keep_its_body_alive() {
         )
         .unwrap();
     let seq = large.seq();
-    let reference = Rc::downgrade(&large);
+    let reference = Arc::downgrade(&large);
     drop(large);
     hub.publish(Kind::SessionTitleUpdated, "A", 2, Fields::new(), true)
         .unwrap();
@@ -295,8 +295,8 @@ fn step_cases() -> Vec<Value> {
     fixture["cases"].as_array().unwrap().clone()
 }
 
-fn event(raw: &Value) -> Rc<Event> {
-    Rc::new(Event::from_wire(raw.clone()).unwrap())
+fn event(raw: &Value) -> Arc<Event> {
+    Arc::new(Event::from_wire(raw.clone()).unwrap())
 }
 
 fn revisions(steps: &Value) -> Vec<Value> {
@@ -313,10 +313,10 @@ fn open_step(steps: &Value) -> Option<&Value> {
 
 /// The state that attach has after a restart before `log[at]`: the resumed start and the
 /// stored revisions.
-fn restarted(log: &[Value], stored: &Value) -> Option<Rc<LiveTurn>> {
+fn restarted(log: &[Value], stored: &Value) -> Option<Arc<LiveTurn>> {
     let mut state = None;
     LiveTurn::apply(&mut state, &event(&log[0]), AttachLimits::default());
-    Rc::make_mut(state.as_mut().unwrap()).seed_steps(&revisions(stored));
+    Arc::make_mut(state.as_mut().unwrap()).seed_steps(&revisions(stored));
     state
 }
 
@@ -386,11 +386,11 @@ fn a_lost_event_never_gives_a_wrong_open_step() {
     }
 }
 
-fn long_turn(positions: u64, code: usize) -> Rc<LiveTurn> {
+fn long_turn(positions: u64, code: usize) -> Arc<LiveTurn> {
     let mut state = None;
     let mut feed = |kind, body: Value| {
         let fields = body.as_object().unwrap().clone();
-        let event = Rc::new(Event::new(kind, "A", 1, 1, fields));
+        let event = Arc::new(Event::new(kind, "A", 1, 1, fields));
         LiveTurn::apply(&mut state, &event, AttachLimits::default());
     };
     feed(

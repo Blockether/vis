@@ -1,7 +1,8 @@
 use serde_json::{Value, json};
-use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
-use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use vis_codec::lock::Lock;
 use vis_gateway_core::{
     ApiError, Body, Config, Gateway, Ports, Request, Response,
     ports::Readiness,
@@ -72,19 +73,19 @@ fn owner_key(owner: &SettingOwner) -> String {
 /// A gateway with an in-memory ledger, one canned prompt and a turn queue.
 #[derive(Default)]
 struct World {
-    rules: RefCell<String>,
-    baseline: RefCell<Option<String>>,
-    decisions: RefCell<Option<String>>,
-    sessions: RefCell<Vec<SessionFacts>>,
-    settings: RefCell<BTreeMap<String, Settings>>,
-    created: Cell<usize>,
-    sent: RefCell<Vec<Value>>,
+    rules: Lock<String>,
+    baseline: Lock<Option<String>>,
+    decisions: Lock<Option<String>>,
+    sessions: Lock<Vec<SessionFacts>>,
+    settings: Lock<BTreeMap<String, Settings>>,
+    created: AtomicUsize,
+    sent: Lock<Vec<Value>>,
 }
 
 impl World {
-    fn with_rules(rules: &str) -> Rc<Self> {
-        let world = Rc::new(Self::default());
-        *world.rules.borrow_mut() = rules.into();
+    fn with_rules(rules: &str) -> Arc<Self> {
+        let world = Arc::new(Self::default());
+        *world.rules.lock() = rules.into();
         world
     }
 
@@ -92,7 +93,7 @@ impl World {
         let runtime = opts.runtime.as_deref().unwrap_or("alpha").to_owned();
         let audience = opts.audience.as_deref().unwrap_or("leader").to_owned();
         let interactive = opts.interactive.unwrap_or(true);
-        let rules = self.rules.borrow().clone();
+        let rules = self.rules.lock().clone();
         json!({
             "runtime": {"id": runtime, "display_name": runtime, "tool_name": runtime},
             "runtimes": ["alpha", "beta"],
@@ -123,7 +124,10 @@ impl World {
 
     /// The session that the store makes for an auditor: one id per create.
     fn auditor_facts(&self) -> SessionFacts {
-        let id = format!("00000000-0000-4000-8000-0000000000a{}", self.created.get());
+        let id = format!(
+            "00000000-0000-4000-8000-0000000000a{}",
+            self.created.load(Ordering::SeqCst)
+        );
         let mut facts = facts(&id);
         facts.session.title = Some("Prompt audit".into());
         facts
@@ -131,7 +135,7 @@ impl World {
 
     fn settings_of(&self, owner: &SettingOwner) -> Settings {
         self.settings
-            .borrow()
+            .lock()
             .get(&owner_key(owner))
             .cloned()
             .unwrap_or_default()
@@ -146,7 +150,7 @@ impl Store for World {
             Some(facts(OTHER))
         } else {
             self.sessions
-                .borrow()
+                .lock()
                 .iter()
                 .find(|facts| facts.session.id == id)
                 .cloned()
@@ -157,7 +161,7 @@ impl Store for World {
     fn session_create(&self, input: NewSession) -> StoreFuture<'_, SessionCreation> {
         if let Some(prior) = self
             .sessions
-            .borrow()
+            .lock()
             .iter()
             .find(|facts| facts.session.external_id == input.external_id)
             .cloned()
@@ -172,8 +176,8 @@ impl Store for World {
         let created = self.auditor_facts();
         let mut created = created;
         created.session.external_id = input.external_id.clone();
-        self.sessions.borrow_mut().push(created.clone());
-        self.created.set(self.created.get() + 1);
+        self.sessions.lock().push(created.clone());
+        self.created.fetch_add(1, Ordering::SeqCst);
         Box::pin(async move {
             Ok(SessionCreation {
                 facts: created,
@@ -202,7 +206,7 @@ impl Store for World {
             };
         }
         self.settings
-            .borrow_mut()
+            .lock()
             .insert(owner_key(&owner), settings.clone());
         Box::pin(async move { Ok(settings) })
     }
@@ -229,8 +233,8 @@ impl vis_gateway_core::services::SessionHost for World {
 impl vis_gateway_core::services::PromptAuditStore for World {
     fn audit_read(&self, _session: SessionFacts) -> ApiFuture<'_, AuditLedger> {
         let ledger = AuditLedger {
-            baseline: self.baseline.borrow().clone(),
-            decisions: self.decisions.borrow().clone(),
+            baseline: self.baseline.lock().clone(),
+            decisions: self.decisions.lock().clone(),
         };
         Box::pin(async move { Ok(ledger) })
     }
@@ -238,13 +242,13 @@ impl vis_gateway_core::services::PromptAuditStore for World {
     fn audit_write(&self, _session: SessionFacts, write: AuditWrite) -> ApiFuture<'_, ()> {
         match write {
             AuditWrite::Decision(row) => {
-                let mut text = self.decisions.borrow().clone().unwrap_or_default();
+                let mut text = self.decisions.lock().clone().unwrap_or_default();
                 text.push_str(&serde_json::to_string(&row).unwrap());
                 text.push('\n');
-                *self.decisions.borrow_mut() = Some(text);
+                *self.decisions.lock() = Some(text);
             }
             AuditWrite::Baseline(doc) => {
-                *self.baseline.borrow_mut() = Some(doc.to_string());
+                *self.baseline.lock() = Some(doc.to_string());
             }
         }
         Box::pin(async { Ok(()) })
@@ -253,16 +257,16 @@ impl vis_gateway_core::services::PromptAuditStore for World {
 
 impl Turns for World {
     fn call(&self, call: Call) -> ApiFuture<'_, Response> {
-        self.sent.borrow_mut().push(call.body);
+        self.sent.lock().push(call.body);
         Box::pin(async { Ok(Response::json(202, &json!({"turn_id": "turn-1"}))) })
     }
 }
 
-fn gateway(world: &Rc<World>) -> Gateway {
+fn gateway(world: &Arc<World>) -> Gateway {
     gateway_with(world, true)
 }
 
-fn gateway_with(world: &Rc<World>, dev: bool) -> Gateway {
+fn gateway_with(world: &Arc<World>, dev: bool) -> Gateway {
     Gateway::with_services(
         Config {
             kind: if dev {
@@ -273,9 +277,9 @@ fn gateway_with(world: &Rc<World>, dev: bool) -> Gateway {
             ..Config::default()
         },
         Ports {
-            clock: Rc::new(ManualClock::new(1_000)),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::new(1_000)),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
@@ -381,7 +385,7 @@ fn a_part_is_new_then_same_after_accept_then_changed() {
     assert_eq!(alpha["parts"][0]["status"], "same");
     assert_eq!(alpha["baseline_at"], 1000);
 
-    *world.rules.borrow_mut() = "rules, longer".into();
+    *world.rules.lock() = "rules, longer".into();
     let (_, audit) = vis_gateway_core::testing::ready(call(&g, "GET", &path, None, None)).unwrap();
     let alpha = variant(&audit, "alpha/leader/interactive");
     assert_eq!(alpha["parts"][0]["status"], "changed");
@@ -537,7 +541,7 @@ fn two_sessions_of_one_root_get_their_own_auditor() {
     // The second call of each session answers the same auditor.
     assert_eq!(open_auditor(&g, LEADER), first);
     assert_eq!(open_auditor(&g, OTHER), second);
-    assert_eq!(world.created.get(), 2);
+    assert_eq!(world.created.load(Ordering::SeqCst), 2);
     // Each audit names its own auditor, and each auditor has its own role.
     for (sid, auditor) in [(LEADER, &first), (OTHER, &second)] {
         let (status, audit) = vis_gateway_core::testing::ready(call(
@@ -589,7 +593,7 @@ fn an_auditor_is_refused_on_the_audit_of_another_session() {
 fn logged(world: &World) -> Vec<Value> {
     world
         .decisions
-        .borrow()
+        .lock()
         .as_deref()
         .unwrap_or_default()
         .lines()
@@ -635,7 +639,7 @@ fn a_decision_is_logged_in_unix_seconds_and_answered_in_milliseconds() {
 #[test]
 fn a_ledger_written_in_milliseconds_reads_back_on_the_second() {
     let world = World::with_rules("rules");
-    *world.baseline.borrow_mut() = Some(
+    *world.baseline.lock() = Some(
         json!({
             "alpha/leader/interactive": {
                 "at": 1_797_101_858_695i64,
@@ -647,7 +651,7 @@ fn a_ledger_written_in_milliseconds_reads_back_on_the_second() {
         })
         .to_string(),
     );
-    *world.decisions.borrow_mut() = Some(
+    *world.decisions.lock() = Some(
         "{\"id\":\"a\",\"at\":1797101858695,\"by\":\"human\",\"key\":\"vis | Common rules\",\
          \"variant\":\"alpha/leader/interactive\",\"digest\":\"0000000000000000\",\
          \"verdict\":\"keep\",\"note\":\"\"}\n"
@@ -749,7 +753,7 @@ fn send_queues_the_open_requests_and_refuses_when_none_is_open() {
     .unwrap();
     assert_eq!(status, 202);
     assert_eq!(sent["turn_id"], "turn-1");
-    let queued = world.sent.borrow();
+    let queued = world.sent.lock();
     let request = queued[0]["request"].as_str().unwrap();
     assert!(request.contains("The prompt audit sent change requests"));
     assert!(request.contains(&format!("- id: {}", row["id"].as_str().unwrap())));
@@ -777,7 +781,7 @@ fn send_queues_the_open_requests_and_refuses_when_none_is_open() {
 #[test]
 fn the_ledger_of_the_extension_reads() {
     let world = World::with_rules("rules");
-    *world.baseline.borrow_mut() = Some(
+    *world.baseline.lock() = Some(
         json!({
             "alpha/leader/interactive": {
                 "at": 400,
@@ -793,7 +797,7 @@ fn the_ledger_of_the_extension_reads() {
         })
         .to_string(),
     );
-    *world.decisions.borrow_mut() = Some(
+    *world.decisions.lock() = Some(
         concat!(
             "{\"id\":\"a\",\"at\":10,\"by\":\"human\",\"key\":\"vis | Common rules\",",
             "\"variant\":\"alpha/leader/interactive\",\"digest\":\"1111111111111111\",",

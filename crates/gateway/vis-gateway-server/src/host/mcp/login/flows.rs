@@ -53,13 +53,13 @@ type Answer = (u16, Vec<(&'static str, String)>, Value);
 struct Fake {
     resource: Value,
     meta: Value,
-    tokens: RefCell<VecDeque<Answer>>,
-    other: RefCell<BTreeMap<String, Answer>>,
-    seen: RefCell<Vec<Seen>>,
+    tokens: Lock<VecDeque<Answer>>,
+    other: Lock<BTreeMap<String, Answer>>,
+    seen: Lock<Vec<Seen>>,
 }
 
 impl Fake {
-    fn new(resource: Value, meta: Value) -> Rc<Self> {
+    fn new(resource: Value, meta: Value) -> Arc<Self> {
         let mut base_resource =
             json!({"resource":MCP,"authorization_servers":["https://auth.example.test"]});
         let mut base_meta = json!({"issuer":"https://auth.example.test",
@@ -69,22 +69,22 @@ impl Fake {
                 base[k] = v.clone();
             }
         }
-        Rc::new(Self {
+        Arc::new(Self {
             resource: base_resource,
             meta: base_meta,
-            tokens: RefCell::default(),
-            other: RefCell::default(),
-            seen: RefCell::default(),
+            tokens: Lock::default(),
+            other: Lock::default(),
+            seen: Lock::default(),
         })
     }
 
     fn token(&self, status: u16, headers: Vec<(&'static str, String)>, body: Value) {
-        self.tokens.borrow_mut().push_back((status, headers, body));
+        self.tokens.lock().push_back((status, headers, body));
     }
 
     fn at(&self, url: &str) -> Vec<Seen> {
         self.seen
-            .borrow()
+            .lock()
             .iter()
             .filter(|s| s.url == url)
             .cloned()
@@ -100,7 +100,7 @@ impl HttpPort for Fake {
                 headers: r.headers.clone(),
                 body: String::from_utf8(r.body).unwrap(),
             };
-            self.seen.borrow_mut().push(seen.clone());
+            self.seen.lock().push(seen.clone());
             let (status, headers, body): Answer = if r.url == MCP {
                 match seen.headers.get("authorization").map(String::as_str) {
                     Some("Bearer narrow") => (
@@ -125,8 +125,8 @@ impl HttpPort for Fake {
             } else if r.url == AS_META {
                 (200, vec![], self.meta.clone())
             } else if r.url == TOKEN {
-                self.tokens.borrow_mut().pop_front().unwrap()
-            } else if let Some(answer) = self.other.borrow().get(&r.url) {
+                self.tokens.lock().pop_front().unwrap()
+            } else if let Some(answer) = self.other.lock().get(&r.url) {
                 answer.clone()
             } else {
                 (404, vec![], json!({}))
@@ -170,10 +170,10 @@ fn def(auth: Value) -> Definition {
     }
 }
 
-fn setup(fake: &Rc<Fake>) -> (Home, Rc<Login>, HttpMcp) {
+fn setup(fake: &Arc<Fake>) -> (Home, Arc<Login>, HttpMcp) {
     let home = Home::new();
-    let login = Rc::new(Login::new(fake.clone(), home.0.clone()));
-    let transport = HttpMcp::new(fake.clone(), Rc::new(ManualClock::default()));
+    let login = Arc::new(Login::new(fake.clone(), home.0.clone()));
+    let transport = HttpMcp::new(fake.clone(), Arc::new(ManualClock::default()));
     (home, login, transport)
 }
 
@@ -188,7 +188,7 @@ fn query(url: &str) -> BTreeMap<String, String> {
 
 /// Start a browser sign-in that returns to the app and complete it.
 async fn sign_in(
-    login: &Rc<Login>,
+    login: &Arc<Login>,
     transport: &HttpMcp,
     def: Definition,
 ) -> (BTreeMap<String, String>, Result<Value, ApiError>) {
@@ -237,7 +237,7 @@ async fn encoded_callback_reports_token_rejection() {
     assert!(login.action(id, Action::Complete(input)).await.is_err());
     assert_eq!(fake.at(TOKEN)[0].fields()["code"], "a:b:c");
     assert_eq!(
-        login.flows.borrow()[id].row["error"],
+        login.flows.lock()[id].row["error"],
         "The authorization code was rejected. Start sign-in again in Vis."
     );
 }
@@ -430,7 +430,7 @@ async fn a_server_that_reads_client_documents_gets_the_vis_document() {
         json!({"client_id_metadata_document_supported":true}),
     );
     fake.other
-        .borrow_mut()
+        .lock()
         .insert(CLIENT_DOCUMENT.into(), (200, vec![], document));
     let (_home, login, transport) = setup(&fake);
     fake.token(200, vec![], json!({"access_token":"t1"}));
@@ -467,7 +467,7 @@ async fn a_server_that_reads_client_documents_gets_the_vis_document() {
             .contains("registration endpoint")
     );
     // A document that does not list the redirect is not used.
-    fake.other.borrow_mut().insert(
+    fake.other.lock().insert(
         CLIENT_DOCUMENT.into(),
         (
             200,
@@ -637,7 +637,7 @@ async fn an_enterprise_grant_exchanges_the_identity_token_first() {
     let fake = Fake::new(json!({}), json!({}));
     let idp = "https://idp.example.test/token";
     fake.other
-        .borrow_mut()
+        .lock()
         .insert(idp.into(), (200, vec![], json!({"access_token":"jag"})));
     let (_home, login, transport) = setup(&fake);
     let def = def(json!({"grant":"enterprise_managed","client_id":"svc",

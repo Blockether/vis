@@ -4,6 +4,7 @@
 //! bearer, so a value read over HTTP would reach every holder of that token.
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::Ordering;
 
 use serde_json::{Value, json};
 use vis_secrets_masking::{InsertError, Vault, marker_names};
@@ -529,18 +530,18 @@ fn host_in(allowed: &[String], host: &str) -> bool {
 
 impl Gateway {
     /// The secrets of the loaded sessions.
-    pub fn secrets(&self) -> &std::cell::RefCell<Secrets> {
+    pub fn secrets(&self) -> &vis_codec::lock::Lock<Secrets> {
         &self.secrets
     }
 
     /// Whether text on its way to a model is masked: `jail.secrets_redact`, on by default.
     pub fn secrets_redact(&self) -> bool {
-        self.secrets_redact.get()
+        self.secrets_redact.load(Ordering::SeqCst)
     }
 
     /// Set `jail.secrets_redact` from the global configuration layer.
     pub fn set_secrets_redact(&self, on: bool) {
-        self.secrets_redact.set(on);
+        self.secrets_redact.store(on, Ordering::SeqCst);
     }
 
     /// Mask `text` of `session` on its way to the model. New secrets are stored and
@@ -556,11 +557,11 @@ impl Gateway {
             return Ok(text.to_owned());
         }
         self.secrets_load(session).await?;
-        if !self.secrets.borrow().is_jailed(session) {
+        if !self.secrets.lock().is_jailed(session) {
             return Ok(text.to_owned());
         }
         let now = i64::try_from(self.ports().clock.wall_ms()).unwrap_or(i64::MAX);
-        let masked = self.secrets.borrow_mut().mask(session, text, now);
+        let masked = self.secrets.lock().mask(session, text, now);
         self.secrets_announce(session, masked.found, origin).await?;
         Ok(masked.text)
     }
@@ -599,7 +600,7 @@ impl Gateway {
         let now = i64::try_from(self.ports().clock.wall_ms()).unwrap_or(i64::MAX);
         let gone = self.services().store.secret_maintain(now).await?;
         if gone > 0 {
-            self.secrets.borrow_mut().reset();
+            self.secrets.lock().reset();
         }
         Ok(gone)
     }
@@ -607,13 +608,13 @@ impl Gateway {
     /// Load the stored secrets of `session`, and whether it runs jailed, unless they
     /// are loaded. Later calls read only memory.
     pub async fn secrets_load(&self, session: &str) -> Result<(), StoreError> {
-        if self.secrets.borrow().is_loaded(session) {
+        if self.secrets.lock().is_loaded(session) {
             return Ok(());
         }
         let store = &self.services().store;
         let jailed = store.secret_jail(session.to_owned()).await.unwrap_or(false);
         let rows = store.secret_rows(session.to_owned()).await?;
-        let mut secrets = self.secrets.borrow_mut();
+        let mut secrets = self.secrets.lock();
         if !secrets.is_loaded(session) {
             secrets.load(session, rows);
             if jailed {

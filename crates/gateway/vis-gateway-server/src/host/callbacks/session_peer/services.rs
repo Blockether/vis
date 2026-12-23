@@ -12,7 +12,7 @@ impl Services {
         &self,
         call: Invoke,
         scope: &EvalScope,
-        gw: &Rc<Gateway>,
+        gw: &Arc<Gateway>,
         reply: &dyn Reply,
         cancel: &Cancellation,
     ) -> Result<Output, ApiError> {
@@ -215,7 +215,7 @@ impl Services {
             .and_then(|v| v.get("__vis_attachment_next__"))
         {
             let id = cursor.as_u64().ok_or_else(invalid)?;
-            reads.borrow_mut().remove(&id).ok_or_else(invalid)?
+            reads.lock().remove(&id).ok_or_else(invalid)?
         } else {
             let result = self.attachment_bytes(request, args).await?;
             let Value::String(data) = result else {
@@ -225,7 +225,7 @@ impl Services {
                 return Ok(Value::String(data));
             }
             self.scope.recheck(request.scope)?;
-            let used: usize = reads.borrow().values().map(|(s, _)| s.len()).sum();
+            let used: usize = reads.lock().values().map(|(s, _)| s.len()).sum();
             if data.len().saturating_add(used) > CACHE_BYTES {
                 return Err(overloaded());
             }
@@ -239,7 +239,7 @@ impl Services {
         }
         let part = data.get(offset..end).ok_or_else(failed)?;
         let result = json!({"data":part,"__vis_attachment_next__":request.id});
-        reads.borrow_mut().insert(request.id, (data, end));
+        reads.lock().insert(request.id, (data, end));
         Ok(result)
     }
 
@@ -499,7 +499,7 @@ fn interruptible<'a>(
 
 struct Request<'a> {
     scope: &'a EvalScope,
-    gw: &'a Rc<Gateway>,
+    gw: &'a Arc<Gateway>,
     id: u64,
     cancel: &'a Cancellation,
     reply: &'a dyn Reply,
@@ -934,7 +934,7 @@ mod tests {
     }
 
     /// The tasks that each wait call asked for.
-    type Picks = Rc<RefCell<Vec<Vec<usize>>>>;
+    type Picks = Arc<Lock<Vec<Vec<usize>>>>;
 
     /// A wait that answers each call with the next scripted reply.
     fn scripted(
@@ -943,12 +943,12 @@ mod tests {
         Picks,
         impl Fn(Vec<usize>) -> std::future::Ready<Result<Value, ApiError>>,
     ) {
-        let seen = Rc::new(RefCell::new(Vec::new()));
-        let replies = RefCell::new(replies.into_iter());
+        let seen = Arc::new(Lock::new(Vec::new()));
+        let replies = Lock::new(replies.into_iter());
         let log = seen.clone();
         let wait = move |pick: Vec<usize>| {
-            log.borrow_mut().push(pick);
-            std::future::ready(Ok(replies.borrow_mut().next().unwrap()))
+            log.lock().push(pick);
+            std::future::ready(Ok(replies.lock().next().unwrap()))
         };
         (seen, wait)
     }
@@ -967,7 +967,7 @@ mod tests {
             json!({"done":[0,1],"pending":[],"outcomes":[{"state":"done","value":"a"},{"state":"cancelled"}]}),
         ]);
         let reply = block_on(wait_all(3, wait)).unwrap();
-        assert_eq!(*seen.borrow(), vec![vec![0, 1, 2], vec![0, 2]]);
+        assert_eq!(*seen.lock(), vec![vec![0, 1, 2], vec![0, 2]]);
         assert_eq!(reply["done"], json!([0, 1, 2]));
         assert_eq!(reply["pending"], json!([]));
         assert_eq!(
@@ -983,7 +983,7 @@ mod tests {
             json!({"done":[0],"pending":[1],"outcomes":[{"state":"detached"}]}),
         ]);
         let reply = block_on(wait_all(2, wait)).unwrap();
-        assert_eq!(seen.borrow().len(), 1);
+        assert_eq!(seen.lock().len(), 1);
         assert_eq!(reply["done"], json!([0]));
         assert_eq!(reply["pending"], json!([1]));
         let (_, wait) = scripted(vec![json!({"done":[],"pending":[0,1],"outcomes":[]})]);

@@ -56,7 +56,7 @@ mod favicon;
 mod login;
 
 use serde_json::{Value, json};
-use std::{path::PathBuf, rc::Rc};
+use std::{path::PathBuf, sync::Arc};
 use vis_config::{Config, ConfigSources, Tier};
 use vis_gateway_core::{
     ApiError,
@@ -71,9 +71,9 @@ use vis_mcp::HttpMcp;
 struct Host {
     icons: favicon::Cache,
     configuration: Configuration,
-    store: Rc<dyn Store>,
+    store: Arc<dyn Store>,
     http: HttpMcp,
-    login: Rc<login::Login>,
+    login: Arc<login::Login>,
     #[cfg(any(
         all(
             any(target_os = "macos", target_os = "linux"),
@@ -81,25 +81,26 @@ struct Host {
         ),
         all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
-    clock: Rc<dyn Clock>,
+    clock: Arc<dyn Clock>,
 }
 
 pub(super) fn registry(
     configuration: Configuration,
-    store: Rc<dyn Store>,
-    http: Rc<dyn HttpPort>,
+    store: Arc<dyn Store>,
+    http: Arc<dyn HttpPort>,
     native_http: vis_llm::native::NativeHttp,
-    clock: Rc<dyn Clock>,
+    clock: Arc<dyn Clock>,
 ) -> Registry {
-    Registry::new(Rc::new(Host {
+    Registry::new(Arc::new(Host {
         icons: favicon::Cache::new(&configuration.paths.home, native_http),
-        login: Rc::new(login::Login::new(
+        login: Arc::new(login::Login::new(
             http.clone(),
             PathBuf::from(&configuration.paths.home),
         )),
         configuration,
         store: store.clone(),
-        http: HttpMcp::new(http, clock.clone()).with_spawner(Rc::new(crate::server::NativeSpawner)),
+        http: HttpMcp::new(http, clock.clone())
+            .with_spawner(Arc::new(crate::server::NativeSpawner)),
         #[cfg(any(
             all(
                 any(target_os = "macos", target_os = "linux"),
@@ -112,8 +113,8 @@ pub(super) fn registry(
     .with_scoped_store(store)
 }
 
-pub(super) fn supervise(registry: &Rc<Registry>) {
-    let registry = Rc::downgrade(registry);
+pub(super) fn supervise(registry: &Arc<Registry>) {
+    let registry = Arc::downgrade(registry);
     crate::server::spawn_local(Box::pin(async move {
         // Connect at start, then check the pool every 30 seconds.
         loop {
@@ -187,7 +188,7 @@ impl Host {
         owner: &SettingOwner,
         server: &Definition,
         access: &str,
-    ) -> Result<Rc<dyn Connection>, ApiError> {
+    ) -> Result<Arc<dyn Connection>, ApiError> {
         match self.login.binding(owner, server, access).await {
             login::Binding::Bearer => self.http.connect_for(server, Some(access)).await,
             login::Binding::Bound(prover) => self.http.connect_bound(server, access, prover).await,
@@ -342,7 +343,7 @@ impl mcp::Host for Host {
         &self,
         owner: SettingOwner,
         mut server: Definition,
-    ) -> ApiFuture<'_, Rc<dyn Connection>> {
+    ) -> ApiFuture<'_, Arc<dyn Connection>> {
         Box::pin(async move {
             self.expand(&mut server.spec);
             if server.spec["transport"] != "stdio" {
@@ -398,8 +399,8 @@ impl mcp::Host for Host {
                     global: config.global_raw(),
                     raw: config.raw(),
                 };
-                vis_mcp::stdio::StdioMcp::new(Rc::new(jail), self.clock.clone())
-                    .with_spawner(Rc::new(crate::server::NativeSpawner))
+                vis_mcp::stdio::StdioMcp::new(Arc::new(jail), self.clock.clone())
+                    .with_spawner(Arc::new(crate::server::NativeSpawner))
                     .connect(server)
                     .await
             }
@@ -517,7 +518,7 @@ async fn restore_secrets(
     registry: &Registry,
     owners: &[SettingOwner],
     server: &str,
-    gateway: &std::rc::Weak<vis_gateway_core::Gateway>,
+    gateway: &std::sync::Weak<vis_gateway_core::Gateway>,
     sid: &str,
     arguments: &mut Value,
 ) -> Result<(), ApiError> {

@@ -341,7 +341,7 @@ pub type LiveUpdates = Pin<Box<dyn Stream<Item = Result<LiveUpdate, ApiError>>>>
 /// Speech engines of the configured model providers. An engine id is
 /// `<provider>/<model>`; local engine ids have no slash. Each call signs its
 /// own request, so no credential crosses this port.
-pub trait RemoteSpeech {
+pub trait RemoteSpeech: Send + Sync {
     /// Engines of signed-in providers. Must not touch the network.
     fn engines(&self, direction: Direction) -> Vec<SpeechEngine>;
     /// The text of one WAV recording. `language` is a BCP 47 hint.
@@ -362,7 +362,7 @@ pub fn remote_engine(engine: &str) -> bool {
 
 /// Reads must not load a model or start a download. Preparation starts only on
 /// request. Work owns its inputs and returns local futures and streams.
-pub trait Inference {
+pub trait Inference: Send + Sync {
     fn generate(&self, _input: LocalGeneration) -> ApiFuture<'_, Value> {
         unavailable()
     }

@@ -2,10 +2,8 @@
 
 use crate::store::guest_files::Active;
 use serde_json::{Value, json};
-use std::{
-    cell::RefCell,
-    rc::{Rc, Weak},
-};
+use std::sync::{Arc, Weak};
+use vis_codec::lock::Lock;
 use vis_engine::driver::Run;
 use vis_gateway_core::{ApiError, Gateway};
 use vis_guest::CallId;
@@ -14,7 +12,7 @@ pub(in super::super) struct Activity {
     gateway: Weak<Gateway>,
     active: Active,
     sid: String,
-    projection: RefCell<Option<Projection>>,
+    projection: Lock<Option<Projection>>,
 }
 
 type Form = (Run, u64, usize);
@@ -54,7 +52,7 @@ impl Scope<'_> {
     /// Show the selection before the worker starts. A worker's own card always wins.
     pub(in super::super) async fn show_tests(&self, args: &vis_guest::runtime::Object) {
         {
-            let mut slot = self.0.projection.borrow_mut();
+            let mut slot = self.0.projection.lock();
             let Some(row) = slot
                 .as_mut()
                 .and_then(|p| p.rows.iter_mut().find(|r| r.call == *self.1))
@@ -71,7 +69,7 @@ impl Scope<'_> {
 
     pub(in super::super) async fn finish(&self, state: State, result: Option<&Value>) {
         let card = result.and_then(|value| {
-            let slot = self.0.projection.borrow();
+            let slot = self.0.projection.lock();
             slot.as_ref()?
                 .rows
                 .iter()
@@ -165,12 +163,12 @@ impl Row {
 }
 
 impl Activity {
-    pub(in super::super) fn new(gateway: Weak<Gateway>, active: Active, sid: String) -> Rc<Self> {
-        Rc::new(Self {
+    pub(in super::super) fn new(gateway: Weak<Gateway>, active: Active, sid: String) -> Arc<Self> {
+        Arc::new(Self {
             gateway,
             active,
             sid,
-            projection: RefCell::default(),
+            projection: Lock::default(),
         })
     }
 
@@ -198,7 +196,7 @@ impl Activity {
                 .contains(name)
             })
             .unwrap_or("generic");
-        let mut projection = self.projection.borrow_mut();
+        let mut projection = self.projection.lock();
         if projection.as_ref().is_some_and(|old| old.form != form) {
             *projection = None;
         }
@@ -231,7 +229,7 @@ impl Activity {
                 .await
                 .map(Value::Bool);
         }
-        Ok(json!(self.projection.borrow().as_ref().is_some_and(|p| {
+        Ok(json!(self.projection.lock().as_ref().is_some_and(|p| {
             p.rows
                 .iter()
                 .any(|row| row.call == *call && row.state == State::Running)
@@ -245,7 +243,7 @@ impl Activity {
         new: Option<(Value, usize)>,
     ) -> Result<bool, ApiError> {
         let fields = {
-            let mut slot = self.projection.borrow_mut();
+            let mut slot = self.projection.lock();
             let Some(p) = slot
                 .as_mut()
                 .filter(|p| self.active.form(&self.sid).as_ref() == Some(&p.form))
@@ -284,7 +282,7 @@ impl Activity {
             return;
         };
         let fields = {
-            let mut slot = self.projection.borrow_mut();
+            let mut slot = self.projection.lock();
             if slot.as_ref().is_some_and(|p| p.form != form) {
                 *slot = None;
             }
@@ -312,7 +310,7 @@ impl Activity {
     }
 
     pub(in super::super) fn finish(&self, receipt: &mut Option<Value>) {
-        let Some(mut projection) = self.projection.borrow_mut().take() else {
+        let Some(mut projection) = self.projection.lock().take() else {
             return;
         };
         if self.active.form(&self.sid).as_ref() != Some(&projection.form) {
@@ -330,7 +328,7 @@ impl Activity {
         iteration: u64,
         index: usize,
     ) -> Option<Value> {
-        let mut slot = self.projection.borrow_mut();
+        let mut slot = self.projection.lock();
         let (old, step, form) = &slot.as_ref()?.form;
         if old != run || *step != iteration || *form != index {
             return None;
@@ -492,7 +490,7 @@ mod tests {
         let fields = || {
             activity
                 .projection
-                .borrow()
+                .lock()
                 .as_ref()
                 .unwrap()
                 .fields()
@@ -556,7 +554,7 @@ mod tests {
         clj.show_tests(json!({"cwd":"/private/work/project"}).as_object().unwrap())
             .await;
         {
-            let slot = activity.projection.borrow();
+            let slot = activity.projection.lock();
             let rows = &slot.as_ref().unwrap().rows;
             assert_eq!(rows[0].shown().unwrap()["headline"], "Rust · vis-lang");
             assert_eq!(rows[1].shown().unwrap()["headline"], "Clojure · project");
@@ -564,7 +562,7 @@ mod tests {
                 rows[0].shown().unwrap()
             ));
         }
-        let live = activity.projection.borrow().as_ref().unwrap().wire(None);
+        let live = activity.projection.lock().as_ref().unwrap().wire(None);
         activity.finish(&mut None);
         assert_eq!(live.unwrap()["counts"]["running"], 2);
         let run_tests = || {
@@ -623,7 +621,7 @@ mod tests {
             presentation: Some(presentation.clone()),
             bytes: 0,
         };
-        *activity.projection.borrow_mut() = Some(Projection {
+        *activity.projection.lock() = Some(Projection {
             native: None,
             form: (run.clone(), 1, 0),
             bytes: 0,
@@ -634,7 +632,7 @@ mod tests {
         });
         let before = activity
             .projection
-            .borrow()
+            .lock()
             .as_ref()
             .unwrap()
             .wire(None)

@@ -1,6 +1,7 @@
 //! Keep provider exports from the same reviewed snapshot as their worker.
 
 use super::*;
+use std::sync::atomic::Ordering;
 use vis_gateway_core::{ApiError, extensions::AuthPrint};
 
 const SLOTS: [&str; 10] = [
@@ -70,26 +71,26 @@ impl Extensions {
     }
 
     /// Keep the workers for one block or command.
-    pub(in crate::host) fn hold(self: &Rc<Self>) -> Hold {
-        self.holds.set(self.holds.get().saturating_add(1));
+    pub(in crate::host) fn hold(self: &Arc<Self>) -> Hold {
+        self.holds.fetch_add(1, Ordering::SeqCst);
         Hold(self.clone())
     }
 
     /// True when the scope ended. Work that holds it can still finish.
     pub(in crate::host) fn is_retired(&self) -> bool {
-        self.retired.get()
+        self.retired.load(Ordering::SeqCst)
     }
 
     /// End the scope. The workers stop now, or when the last hold ends.
     pub(in crate::host) fn retire(&self) {
-        self.retired.set(true);
-        if self.holds.get() == 0 {
+        self.retired.store(true, Ordering::SeqCst);
+        if self.holds.load(Ordering::SeqCst) == 0 {
             self.stop();
         }
     }
 
     pub(in crate::host) fn is_held(&self) -> bool {
-        self.holds.get() != 0
+        self.holds.load(Ordering::SeqCst) != 0
     }
 
     /// Stop the installed packages that are not in `approved`, also in the middle of a

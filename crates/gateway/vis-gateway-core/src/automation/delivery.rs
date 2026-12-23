@@ -32,7 +32,7 @@ impl std::fmt::Debug for Delivery {
     }
 }
 
-pub trait AutomationIo {
+pub trait AutomationIo: Send + Sync {
     fn callback(
         &self,
         url: String,

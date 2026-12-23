@@ -346,7 +346,7 @@ fn check_snapshot(ledger: &Ledger, snapshot: &FoldSnapshot) -> Result<(), RunErr
 impl TurnPolicy {
     async fn check_saved_snapshot(
         &self,
-        ledger: &Rc<Ledger>,
+        ledger: &Arc<Ledger>,
         snapshot: &FoldSnapshot,
     ) -> Result<(), RunError> {
         // A failed summary still needs the head check provided by the save CAS
@@ -369,7 +369,7 @@ impl TurnPolicy {
 
     async fn save_summary(
         &self,
-        ledger: &Rc<Ledger>,
+        ledger: &Arc<Ledger>,
         request: &CallRequest,
         cut: Scope,
         gist: String,
@@ -515,12 +515,12 @@ impl TurnPolicy {
         let Some(mut gist) = summary else {
             self.check_saved_snapshot(ledger, &snapshot).await?;
             self.audit
-                .compacted(reason, &snapshot, None, &self.images.borrow());
+                .compacted(reason, &snapshot, None, &self.images.lock());
             return Ok(false);
         };
         let ids = self
             .images
-            .borrow()
+            .lock()
             .references(|place| is_folded(place, cut))
             .join(", ");
         if !ids.is_empty() {
@@ -532,14 +532,14 @@ impl TurnPolicy {
             reason,
             &snapshot,
             Some(&ledger.snapshot()),
-            &self.images.borrow(),
+            &self.images.lock(),
         );
         Ok(true)
     }
 
     /// The size of the request and of each entry, each with its pictures.
     fn sizes(&self, request: &CallRequest, entries: &[Entry]) -> (u64, Vec<u64>) {
-        let images = self.images.borrow();
+        let images = self.images.lock();
         let messages = &request.request.messages;
         let total = estimate_input(&request.request).saturating_add(images.extra(messages));
         let unplaced = images.extra(&[]);

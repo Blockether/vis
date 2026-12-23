@@ -2,15 +2,15 @@
 
 use super::*;
 use crate::review::Review;
-use std::cell::RefCell;
+use vis_codec::lock::Lock;
 use vis_gateway_core::council::{Host, Member};
 
 #[derive(Default)]
-struct Active(RefCell<Vec<Member>>);
+struct Active(Lock<Vec<Member>>);
 impl Host for Active {}
 impl vis_gateway_core::turns::Turns for Active {
     fn council_members(&self) -> Vec<Member> {
-        self.0.borrow().clone()
+        self.0.lock().clone()
     }
 }
 
@@ -35,22 +35,22 @@ async fn review_stays_offline_and_council_only_accepts_direct_pings_and_broadcas
     std::fs::create_dir(&root).unwrap();
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
     opened.await.unwrap().unwrap();
-    let store = Rc::new(store);
-    let host = Rc::new(Active::default());
+    let store = Arc::new(store);
+    let host = Arc::new(Active::default());
     let g = Gateway::with_services(
         Config::default(),
         Ports {
-            clock: Rc::new(ManualClock::new(1_750_000_000_000)),
-            random: Rc::new(CountedIds::default()),
-            spawner: Rc::new(InlineSpawner),
+            clock: Arc::new(ManualClock::new(1_750_000_000_000)),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
         },
         Readiness::Ready,
         Services {
             store: store.clone(),
             council: host.clone(),
             turns: host.clone(),
-            routing: Rc::new(TestRouting),
-            review: Some(Rc::new(Review)),
+            routing: Arc::new(TestRouting),
+            review: Some(Arc::new(Review)),
             ..Default::default()
         },
     );
@@ -61,7 +61,7 @@ async fn review_stays_offline_and_council_only_accepts_direct_pings_and_broadcas
         let body = json!({"title":format!("Lead {number}"),"root":root,"channel":"tui","runtime_id":"guest","space_ids":[space["id"]]});
         let session = call(&g, "POST", "/v1/sessions", body, 201, None).await;
         let id = session["id"].as_str().unwrap().to_owned();
-        host.0.borrow_mut().push(Member {
+        host.0.lock().push(Member {
             session_id: id.clone(),
             activation_id: format!("act-{id}"),
             state: "running",

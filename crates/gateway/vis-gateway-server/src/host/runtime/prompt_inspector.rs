@@ -7,7 +7,7 @@ use std::{
     fs::File,
     io::Read,
     path::{Path, PathBuf},
-    rc::Rc,
+    sync::Arc,
 };
 use vis_config::{Config, ConfigSources, SESSION_SOURCES};
 use vis_engine::{context, prompt};
@@ -27,7 +27,7 @@ pub(super) struct BuiltinGuides {
 
 impl BuiltinGuides {
     pub(super) async fn read(
-        gateway: &std::rc::Weak<vis_gateway_core::Gateway>,
+        gateway: &std::sync::Weak<vis_gateway_core::Gateway>,
         facts: &SessionFacts,
     ) -> Self {
         let Some(gw) = gateway.upgrade() else {
@@ -140,7 +140,7 @@ impl Installed {
         &self,
         facts: SessionFacts,
         opts: PromptOptions,
-    ) -> Result<Option<Rc<[u8]>>, ApiError> {
+    ) -> Result<Option<Arc<[u8]>>, ApiError> {
         let id = facts.session.id.clone();
         let own = facts.session.runtime_id.clone();
         let requested = opts
@@ -182,15 +182,15 @@ impl Installed {
         if let Some(catalog) = &catalog {
             rendered.extensions = catalog
                 .prompts
-                .borrow()
+                .lock()
                 .clone()
                 .unwrap_or_else(|| catalog.workers.static_prompts());
         }
         let live = self
             .active_prompts
-            .borrow()
+            .lock()
             .get(&id)
-            .and_then(|entry| entry.upgrade().and_then(|entry| entry.borrow().clone()))
+            .and_then(|entry| entry.upgrade().and_then(|entry| entry.lock().clone()))
             .or_else(|| self.retained.prompt(&facts));
         let audience = audience.or_else(|| {
             standing
@@ -287,7 +287,7 @@ impl Installed {
     async fn provider_count(&self, facts: &SessionFacts, whole: &str) -> Option<u64> {
         let provider = facts.session.provider.clone()?;
         let model = facts.session.model.clone()?;
-        let driver = self.prompt_counter.borrow().clone()?;
+        let driver = self.prompt_counter.lock().clone()?;
         let key = (provider, model, {
             use std::hash::{Hash, Hasher};
             let mut hasher = std::collections::hash_map::DefaultHasher::new();

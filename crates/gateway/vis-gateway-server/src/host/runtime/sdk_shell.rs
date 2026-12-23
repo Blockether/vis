@@ -83,7 +83,7 @@ impl ShellHost for Installed {
         Box::pin(async move {
             let gateway = self
                 .gateway
-                .borrow()
+                .lock()
                 .upgrade()
                 .filter(|gateway| gateway.has_named_lease(request))
                 .ok_or_else(|| denied("A live named SDK client lease is required"))?;
@@ -98,7 +98,7 @@ impl ShellHost for Installed {
         call: ShellCall,
     ) -> ApiFuture<'a, Value> {
         Box::pin(async move {
-            let gateway = self.gateway.borrow().upgrade().ok_or_else(unavailable)?;
+            let gateway = self.gateway.lock().upgrade().ok_or_else(unavailable)?;
             native::extension(self, &gateway, session, caller, call).await
         })
     }
@@ -112,13 +112,12 @@ mod native {
     };
     use crate::server::NativeRandom;
     use std::{
-        cell::{Cell, RefCell},
         collections::BTreeMap,
         path::{Path, PathBuf},
-        rc::{Rc, Weak},
-        sync::{Arc, PoisonError, RwLock},
+        sync::{Arc, PoisonError, RwLock, Weak},
         time::{Duration, Instant},
     };
+    use vis_codec::lock::Lock;
     use vis_gateway_core::Gateway;
     use vis_gateway_core::services::ShellStart;
     #[cfg(unix)]
@@ -197,7 +196,7 @@ mod native {
     const IDLE_MS: i64 = 600_000;
     type Key = (String, String);
     #[derive(Default)]
-    pub(crate) struct Shells(RefCell<BTreeMap<Key, Rc<Entry>>>);
+    pub(crate) struct Shells(Lock<BTreeMap<Key, Arc<Entry>>>);
 
     struct Entry {
         extension: Option<String>,
@@ -205,7 +204,7 @@ mod native {
         root: PathBuf,
         authority: Arc<LivePolicy>,
         scratch: PathBuf,
-        used: Cell<Instant>,
+        used: Lock<Instant>,
     }
 
     impl Entry {
@@ -297,27 +296,27 @@ mod native {
     }
 
     impl Shells {
-        pub(crate) fn start_retention(host: &Rc<Installed>) {
+        pub(crate) fn start_retention(host: &Arc<Installed>) {
             let ttl = crate::host::retention_duration("VIS_SDK_SHELL_IDLE_TTL_MS", IDLE_MS);
             let period =
                 crate::host::retention_duration("VIS_SDK_SHELL_REAPER_INTERVAL_MS", 60_000);
             if !ttl.is_zero() && !period.is_zero() {
                 crate::server::spawn_local(Box::pin(retention_loop(
-                    Rc::downgrade(host),
+                    Arc::downgrade(host),
                     period,
                     ttl,
                 )));
             }
         }
 
-        fn get(&self, key: &Key) -> Option<Rc<Entry>> {
-            let entry = self.0.borrow().get(key)?.clone();
+        fn get(&self, key: &Key) -> Option<Arc<Entry>> {
+            let entry = self.0.lock().get(key)?.clone();
             entry.used.set(Instant::now());
             Some(entry)
         }
 
         async fn sweep_idle(&self, now: Instant, ttl: Duration) {
-            let keys: Vec<_> = self.0.borrow().keys().cloned().collect();
+            let keys: Vec<_> = self.0.lock().keys().cloned().collect();
             for key in keys {
                 self.expire(&key, now, ttl).await;
             }
@@ -326,9 +325,9 @@ mod native {
         async fn expire(&self, key: &Key, now: Instant, ttl: Duration) {
             let Some(entry) = self
                 .0
-                .borrow()
+                .lock()
                 .get(key)
-                .filter(|entry| Rc::strong_count(entry) == 1 && entry.expired(now, ttl))
+                .filter(|entry| Arc::strong_count(entry) == 1 && entry.expired(now, ttl))
                 .cloned()
             else {
                 return;
@@ -341,27 +340,27 @@ mod native {
                 return;
             }
             // A call or lease release can run while the actor answers.
-            let mut entries = self.0.borrow_mut();
-            if Rc::strong_count(&entry) == 2
+            let mut entries = self.0.lock();
+            if Arc::strong_count(&entry) == 2
                 && entry.expired(now, ttl)
                 && entries
                     .get(key)
-                    .is_some_and(|saved| Rc::ptr_eq(saved, &entry))
+                    .is_some_and(|saved| Arc::ptr_eq(saved, &entry))
             {
                 entries.remove(key);
             }
         }
 
         pub(crate) fn release(&self, keep_out: impl Fn(&Key) -> bool) {
-            self.0.borrow_mut().retain(|key, _| !keep_out(key));
+            self.0.lock().retain(|key, _| !keep_out(key));
         }
 
-        fn entries(&self, sid: &str) -> Vec<Rc<Entry>> {
+        fn entries(&self, sid: &str) -> Vec<Arc<Entry>> {
             self.0
-                .borrow()
+                .lock()
                 .iter()
                 .filter(|((_, session), _)| session == sid)
-                .map(|(_, entry)| Rc::clone(entry))
+                .map(|(_, entry)| Arc::clone(entry))
                 .collect()
         }
 
@@ -370,7 +369,7 @@ mod native {
             match &call {
                 WorkCall::Tasks => list_tasks(entries).await,
                 WorkCall::Resources | WorkCall::ResourceLogs(_) | WorkCall::ResourceStop(_) => {
-                    let mut by_alias = BTreeMap::<String, (Value, Rc<Entry>)>::new();
+                    let mut by_alias = BTreeMap::<String, (Value, Arc<Entry>)>::new();
                     for entry in entries {
                         let mut answer = entry.actor.work(WorkCall::Resources).await?;
                         if let Some(rows) = answer["resources"].as_array_mut() {
@@ -380,7 +379,7 @@ mod native {
                                         saved["created_at"].as_u64() <= row["created_at"].as_u64()
                                     })
                                 {
-                                    by_alias.insert(alias.to_owned(), (row, Rc::clone(&entry)));
+                                    by_alias.insert(alias.to_owned(), (row, Arc::clone(&entry)));
                                 }
                             }
                         }
@@ -410,7 +409,7 @@ mod native {
         }
     }
 
-    async fn list_tasks(entries: Vec<Rc<Entry>>) -> Result<Value, ApiError> {
+    async fn list_tasks(entries: Vec<Arc<Entry>>) -> Result<Value, ApiError> {
         let mut tasks = Vec::new();
         for entry in entries {
             let mut answer = entry.actor.work(WorkCall::Tasks).await?;
@@ -538,7 +537,7 @@ mod native {
         key: Key,
         session: String,
         extra: Option<(String, Vec<PathBuf>, Vec<PathBuf>)>,
-    ) -> Result<Rc<Entry>, ApiError> {
+    ) -> Result<Arc<Entry>, ApiError> {
         let confinement = || denied("This session requires a confined Shell process.");
         let mut grant = files::grant(
             &*gateway.services().store,
@@ -583,8 +582,11 @@ mod native {
                 .unwrap_or_else(PoisonError::into_inner) = source;
             entry
         } else {
-            if host.shells.0.borrow().len() >= 128 && !host.shells.0.borrow().contains_key(&key) {
-                return Err(unavailable());
+            {
+                let shells = host.shells.0.lock();
+                if shells.len() >= 128 && !shells.contains_key(&key) {
+                    return Err(unavailable());
+                }
             }
             let resources = host.resources.as_deref().ok_or_else(unavailable)?;
             let (namespace, scratch) = turn_scratch().map_err(|_| unavailable())?;
@@ -655,15 +657,15 @@ mod native {
                 },
             )
             .map_err(|_| unavailable())?;
-            let entry = Rc::new(Entry {
+            let entry = Arc::new(Entry {
                 extension,
                 actor,
                 root: root_dir,
                 authority,
                 scratch: scratch.clone(),
-                used: Cell::new(Instant::now()),
+                used: Lock::new(Instant::now()),
             });
-            host.shells.0.borrow_mut().insert(key, entry.clone());
+            host.shells.0.lock().insert(key, entry.clone());
             entry
         };
         Ok(entry)
@@ -723,16 +725,16 @@ mod native {
         let id = live["id"].as_str().unwrap().to_owned();
         assert_eq!(live["status"], "running");
         let key = ("extension:tools".into(), "session".into());
-        let entry = Rc::new(Entry {
+        let entry = Arc::new(Entry {
             extension: Some("tools".into()),
             actor,
             root: root.clone(),
             scratch: root.clone(),
             authority,
-            used: Cell::new(now),
+            used: Lock::new(now),
         });
         let shells = Shells::default();
-        shells.0.borrow_mut().insert(key.clone(), entry.clone());
+        shells.0.lock().insert(key.clone(), entry.clone());
         let list = shells.work("session", WorkCall::Tasks).await.unwrap();
         assert_eq!(list["tasks"][0]["origin"]["extension"], "tools");
         let task = shells
@@ -749,13 +751,13 @@ mod native {
         let ttl = Duration::from_millis(IDLE_MS.unsigned_abs());
         let future = entry.used.get().checked_add(ttl).unwrap();
         shells.sweep_idle(future, ttl).await;
-        assert!(shells.0.borrow().contains_key(&key));
+        assert!(shells.0.lock().contains_key(&key));
         drop(entry);
         shells.sweep_idle(now, ttl).await;
-        assert!(shells.0.borrow().contains_key(&key));
+        assert!(shells.0.lock().contains_key(&key));
         shells.sweep_idle(future, ttl).await;
-        assert!(shells.0.borrow().contains_key(&key));
-        let entry = shells.0.borrow().get(&key).cloned().unwrap();
+        assert!(shells.0.lock().contains_key(&key));
+        let entry = shells.0.lock().get(&key).cloned().unwrap();
         std::fs::write(root.join("go"), b"").unwrap();
         let end = entry
             .actor
@@ -773,7 +775,7 @@ mod native {
         std::fs::remove_file(log).unwrap();
         drop(entry);
         shells.sweep_idle(future, ttl).await;
-        assert!(!shells.0.borrow().contains_key(&key));
+        assert!(!shells.0.lock().contains_key(&key));
         tokio::time::timeout(Duration::from_secs(5), async {
             while root.exists() {
                 tokio::time::sleep(Duration::from_millis(10)).await;
