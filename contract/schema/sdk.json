@@ -3990,7 +3990,7 @@
       "engine.Routes": {"to": "context.routes"},
       "engine.Session": {"to": "Session"},
       "engine.SessionAttachments": {"to": "Attachment"},
-      "engine.Space": {"to": "Space"},
+      "engine.SessionGroup": {"to": "Space"},
       "engine.SessionGroupChoice": {"to": "Session.add_space"},
       "engine.SessionKeybindings": {"to": "keybindings"},
       "engine.SessionModelChoice": {"to": "Session.select_model"},
